@@ -53,6 +53,11 @@
   .btn.play { background: linear-gradient(180deg, #ffd27a, #e0a94a); color: #2a1708; border-color: #ffe9b0; box-shadow: 0 6px 20px rgba(224, 169, 74, .35); font-size: 20px; }
   .btn.discord { background: #3b3f9e; border-color: #6b70e0; color: #fff; }
   .btn svg { width: 22px; height: 22px; flex: none; }
+  /* (2026-11-26) how many people hit Play / downloaded the app, on the button itself; hidden until the server answers */
+  .btn .cnt { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 14px; font-weight: 600; line-height: 1.4;
+    background: rgba(20, 13, 8, .55); color: var(--gold); white-space: nowrap; }
+  .btn.play .cnt { background: rgba(42, 23, 8, .8); color: #ffe9b0; }
+  .btn .cnt[hidden] { display: none; }
   .small { position: relative; margin-top: 14px; color: var(--dim); font-size: 14px; }
   .shot-main { position: relative; display: block; width: min(980px, 100%); margin: 34px auto 0; border-radius: 14px; border: 2px solid var(--line2);
     box-shadow: 0 18px 50px rgba(0,0,0,.6); }
@@ -84,7 +89,8 @@
     .bar { gap: 8px; }
     .bar nav a { padding: 4px 7px; }
     .bar .status > span { display: none; }   /* (just the light on phones, so the menu fits) */
-    .btn { width: 100%; justify-content: center; }
+    .btn { width: 100%; justify-content: center; flex-wrap: wrap; row-gap: 4px; }
+    .btn small { white-space: nowrap; }   /* (the counts wrap under the label instead of squeezing it) */
     .hero { padding-top: 28px; }
   }
 </style>
@@ -94,7 +100,7 @@
 <div class="bar">
   <a class="name" href="#top"><img src="site/icon_192.png" alt="">Card Hunters</a>
   <nav>
-    <a class="opt" href="play/">Play</a>
+    <a class="opt" href="play/" data-click="play">Play</a>
     <a href="play/guide/">How to Play</a>
     <a href="cards.html">Cards</a>
     <a class="opt" href="#android">Android</a>
@@ -107,8 +113,8 @@
   <img class="logo" src="site/title_logo.png" alt="Zenonia Card Hunters">
   <p class="tag">A cozy pixel card-hunting RPG. Fight with cards and spells, team up with up to three friends, then wind down on your farm.</p>
   <div class="btns">
-    <a class="btn play" href="play/"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>Play free in your browser</a>
-    <a class="btn" href="zenonia-card-hunters.apk" download><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.5H6.5v8a1 1 0 0 0 1 1h1v3h2v-3h3v3h2v-3h1a1 1 0 0 0 1-1zM4.5 9.5a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 4.5 9.5zm15 0a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 19.5 9.5zM15.3 4.2l1.1-1.6-.4-.3-1.2 1.7a6.6 6.6 0 0 0-5.6 0L8 2.3l-.4.3 1.1 1.6A5 5 0 0 0 6.5 8.5h11a5 5 0 0 0-2.2-4.3zM10 7a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2zm4 0a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2z"/></svg>Get the Android app <small style="opacity:.7">(32 MB)</small></a>
+    <a class="btn play" href="play/" data-click="play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>Play free in your browser <span class="cnt" data-count="play" hidden></span></a>
+    <a class="btn" href="zenonia-card-hunters.apk" download data-click="download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.5H6.5v8a1 1 0 0 0 1 1h1v3h2v-3h3v3h2v-3h1a1 1 0 0 0 1-1zM4.5 9.5a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 4.5 9.5zm15 0a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 19.5 9.5zM15.3 4.2l1.1-1.6-.4-.3-1.2 1.7a6.6 6.6 0 0 0-5.6 0L8 2.3l-.4.3 1.1 1.6A5 5 0 0 0 6.5 8.5h11a5 5 0 0 0-2.2-4.3zM10 7a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2zm4 0a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2z"/></svg>Get the Android app <small style="opacity:.7">(32 MB)</small> <span class="cnt" data-count="download" hidden></span></a>
     <a class="btn discord" href="https://discord.gg/p2NpUGDxS" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.6 5.3A16.6 16.6 0 0 0 15.5 4l-.5 1a15.4 15.4 0 0 0-6 0L8.5 4a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7a16.7 16.7 0 0 0 5 2.6l1.1-1.7a10.8 10.8 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11.6 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.6 16.6 0 0 0 5-2.6c.4-4.3-.7-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Join the Discord</a>
   </div>
   <p class="small">Works on PC, tablets and phones (turn the phone sideways) · Your hero is saved on your own device</p>
@@ -182,6 +188,40 @@
         .catch(function () { clearTimeout(slow); fail(); });
     }
     check();
+  })();
+
+  // (2026-11-26, the user: "add how many people downloaded or hit play on the website") the counts on the Play and Android
+  // buttons: different people, the past included (tools/serve.py _clicks). A click tells the server in the background
+  // (sendBeacon: the page goes on at once, even if the server is asleep). No answer from the server: no count shown.
+  (function () {
+    var srv = 'https://zenonia-card-hunters.onrender.com', base = srv ? srv + '/' : '';
+    function id() {
+      var d = null; try { d = localStorage.getItem('zch_device'); } catch (e) {}
+      if (!d || !/^[A-Za-z0-9]{12,40}$/.test(d)) {
+        var r = new Uint32Array(4); crypto.getRandomValues(r); d = Array.prototype.map.call(r, function (n) { return n.toString(36).padStart(7, '0'); }).join('').slice(0, 24);
+        try { localStorage.setItem('zch_device', d); } catch (e) {}
+      }
+      return d;
+    }
+    document.querySelectorAll('[data-click]').forEach(function (a) {
+      a.addEventListener('click', function () {
+        try {
+          if (navigator.webdriver) return;
+          var u = base + 'stats/click?d=' + id() + '&k=' + a.getAttribute('data-click');
+          if (!(navigator.sendBeacon && navigator.sendBeacon(u))) fetch(u, { method: 'POST', keepalive: true, mode: 'no-cors' }).catch(function () {});
+        } catch (e) {}
+      });
+    });
+    var words = { play: ' played', download: ' downloaded' };
+    fetch(base + 'stats/clicks', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
+      if (!c) return;
+      document.querySelectorAll('[data-count]').forEach(function (s) {
+        var k = s.getAttribute('data-count'), n = c[k];
+        if (typeof n !== 'number' || !(n > 0) || !words[k]) return;
+        s.textContent = n.toLocaleString('en') + words[k];
+        s.hidden = false;
+      });
+    }).catch(function () {});
   })();
 </script>
 </body>

@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/net/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -262,6 +262,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.split('?')[0] in ('/save', '/save/list', '/save/archive', '/save/share'): return self._save('GET')
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('GET')
         if self.path.split('?')[0] == '/stats': return self._stats('GET')
+        if self.path.split('?')[0] == '/stats/clicks': return self._clicks('GET')
         if self.path.split('?')[0] == '/photo/list': return self._photo_list()
         return super().do_GET()
 
@@ -281,6 +282,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.split('?')[0] in ('/save', '/save/share'): return self._save('POST')
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('POST')
         if self.path.split('?')[0] == '/stats/hello': return self._stats('POST')
+        if self.path.split('?')[0] == '/stats/click': return self._clicks('POST')
         if self.path.split('?')[0] == '/photo': return self._photo()
         self.send_error(405)
 
@@ -338,6 +340,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 for key in ('stats:all:' + day(), 'stats:%s:%s' % (plat, day())):
                     if KV_URL: kv(['PFADD', key, h]); kv(['EXPIRE', key, str(35 * 86400)])
                     else: STATS_MEM.setdefault(key, set()).add(h)
+                if plat == 'web': people_add('play', h)   # (opening the website's game counts as hitting Play: the same id as the landing page)
             except Exception: return self.send_error(503)
             self.send_response(204); self.end_headers(); return
         def count(keys):
@@ -349,9 +352,36 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             res = { 'today': count(['stats:all:' + day()]), 'last_7_days': count(['stats:all:' + day(i) for i in range(7)]),
                     'last_30_days': count(['stats:all:' + day(i) for i in range(30)]),
                     'today_app': count(['stats:app:' + day()]), 'today_website': count(['stats:web:' + day()]),
+                    'website_35_days': count(['stats:web:' + day(i) for i in range(35)]), 'app_35_days': count(['stats:app:' + day(i) for i in range(35)]),
+                    'people_play': people_count('play'), 'people_download': people_count('download'),
                     'days': { day(i): count(['stats:all:' + day(i)]) for i in range(14) }, 'note': 'different devices that opened the game (UTC days)' }
         except Exception: return self.send_error(503)
         b = json.dumps(res, indent=1).encode()
+        self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    # PLAY AND DOWNLOAD COUNTS ON THE WEBSITE (2026-11-26; the user: "add how many people downloaded or hit play on the website and
+    # include past play and download button"). The landing page shows how many different people hit Play and how many downloaded
+    # the Android app, next to those buttons. A click sends POST /stats/click?d=<id>&k=play|download with the same random device id
+    # the game's player count uses (localStorage zch_device, shared by the landing page and play/), and GET /stats/clicks gives
+    # {play, download}. Each person counts once: their hashed id goes into a HyperLogLog that never expires (people:play,
+    # people:download). The past is in them too: opening the website's game has said hello since 2026-11-21 (stats:web:<day>),
+    # and those devices are merged into people:play (the same hashes, so nobody counts twice), and the phone apps that said hello
+    # before this counter existed (stats:app:<day>) are merged once into people:download (people:merged marks it done).
+    def _clicks(self, method):
+        import json, re, hashlib, urllib.parse
+        try: people_merge_past()
+        except Exception: pass
+        if method == 'POST':
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            dev = (q.get('d') or [''])[0]; kind = (q.get('k') or [''])[0]
+            if not re.fullmatch(r'[A-Za-z0-9]{12,40}', dev) or kind not in ('play', 'download'): return self.send_error(400)
+            ip = (self.headers.get('X-Forwarded-For') or self.client_address[0]).split(',')[0].strip()
+            if not click_ok(ip, time.time()): return self.send_error(429)
+            try: people_add(kind, hashlib.sha256(('zenonia-count:' + dev).encode()).hexdigest()[:24])
+            except Exception: return self.send_error(503)
+            self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers(); return
+        try: b = json.dumps({ 'play': people_count('play'), 'download': people_count('download') }).encode()
+        except Exception: return self.send_error(503)
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 
     def _photo(self):
@@ -413,6 +443,43 @@ def market_item_ok(kind, it):
 def market_name(v, dflt='hero'):   # a hero's name on the board: printable, 24 letters at most
     s = ''.join(ch for ch in str(v or '') if ch.isprintable())[:24].strip()
     return s or dflt
+
+
+def people_add(kind, h):   # one person's hashed id into the never-expiring play or download count (Upstash, or memory on a PC)
+    if KV_URL: kv(['PFADD', 'people:' + kind, h])
+    else: STATS_MEM.setdefault('people:' + kind, set()).add(h)
+
+
+def people_count(kind):
+    if KV_URL: return int(kv(['PFCOUNT', 'people:' + kind]) or 0)
+    return len(STATS_MEM.get('people:' + kind, set()))
+
+
+PEOPLE_MERGED = [False]
+
+
+def people_merge_past():   # once: the website game's and the app's past hellos (the last 35 days, all that Upstash still keeps)
+    if PEOPLE_MERGED[0]: return
+    days = [time.strftime('%Y%m%d', time.gmtime(time.time() - i * 86400)) for i in range(36)]
+    if KV_URL:
+        if kv(['SET', 'people:merged', time.strftime('%Y%m%d', time.gmtime()), 'NX']) == 'OK':
+            kv(['PFMERGE', 'people:play', 'people:play', *['stats:web:' + d for d in days]])
+            kv(['PFMERGE', 'people:download', 'people:download', *['stats:app:' + d for d in days]])
+    else:
+        for kind, plat in (('play', 'web'), ('download', 'app')):
+            for d in days: STATS_MEM.setdefault('people:' + kind, set()).update(STATS_MEM.get('stats:%s:%s' % (plat, d), set()))
+    PEOPLE_MERGED[0] = True
+
+
+CLICKS = {}
+
+
+def click_ok(ip, now):   # 20 clicks in 10 minutes from one address at most, so nobody can pump the counts up
+    L = [t for t in CLICKS.get(ip, []) if now - t < 600]
+    if len(L) >= 20: CLICKS[ip] = L; return False
+    L.append(now); CLICKS[ip] = L
+    if len(CLICKS) > 5000: CLICKS.clear()
+    return True
 
 
 def market_post_ok(ip, now):   # a few listings a minute from one address (6), so nobody can flood the board

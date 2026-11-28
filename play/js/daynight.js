@@ -19,7 +19,11 @@ function nightK(pr) {
 const isNight = pr => nightK(pr) > 0.5;
 const nightNow = () => window.GAME && GAME.profile ? nightK(GAME.profile) : 0;
 // how much a night bonus applies right now: 1 by day, `full` at the dead of night
-const nightMul = full => 1 + (full - 1) * nightNow();
+// LIST2 decision 3 (gentle, 2026-11-28): below Lv NIGHT_CALM.lv the night only looks like night: no stronger foes, no extra
+// spawns or black holes (and so no night loot bonus either; every caller of nightMul is one of those boosts)
+const NIGHT_CALM = { lv: 5 };
+const nightCalm = pr => !!pr && (pr.lv || 1) < NIGHT_CALM.lv;
+const nightMul = full => (window.GAME && nightCalm(GAME.profile) ? 1 : 1 + (full - 1) * nightNow());
 function clockText(pr) {
   const h = (dayPhase(pr) * 24 + 6) % 24, hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
   return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
@@ -31,7 +35,7 @@ function dayTick(game, w, dt) {
   if (pr.clock + dt >= DAY.len) pr.day = (pr.day || 0) + 1;   // a new day (the rent counts these)
   pr.clock = (pr.clock + dt) % DAY.len;
   const now = isNight(pr);
-  if (now && !was) game.toast('Night falls — monsters grow stronger and bolder, but they carry more loot', '#9fb8ff');
+  if (now && !was) game.toast(nightCalm(pr) ? `Night falls — a calm one: the Wilds stay gentle for you until Lv ${NIGHT_CALM.lv}` : 'Night falls — monsters grow stronger and bolder, but they carry more loot', '#9fb8ff');
   if (!now && was) game.toast('Dawn breaks — the Wilds grow calmer', '#ffe9a8');
 }
 // the darkness: a blue veil over the world with soft holes of light around the hero and every lit lamp; a warm
@@ -177,14 +181,14 @@ function drawClock(now) {
   ctx.restore();
   // the rent: owed (red) or coming up within 5 days
   const R = pr.rent;
-  if (R && !R.owned && (R.owed || R.due - (pr.day || 0) <= 5)) {
+  if (R && !R.owned && !R.paused && (R.owed || (R.due != null && R.due - (pr.day || 0) <= 5))) {
     const away = R.lordNext != null && typeof gameNow === 'function' ? Math.max(0, Math.ceil((R.lordNext - gameNow(pr)) / (DAY.len / 24) * 60)) : 0;
     const s = R.hunted ? `⚔ HUNTED · RENT ${RENT.gold} G${away ? ` · landlord back in ${away} min` : ''}` : R.owed && R.back != null ? `RENT DUE · mercenaries back in ${Math.max(0, R.back - (pr.day || 0))} d` : R.owed ? `RENT DUE · ${RENT.gold} G` : `rent in ${R.due - (pr.day || 0)} day${R.due - (pr.day || 0) === 1 ? '' : 's'}`;
     text(s, VW / 2, py0 + (nk > 0.5 ? 32 : 19), R.owed ? `rgba(255,${R.hunted ? 90 : 160},90,${0.75 + 0.25 * Math.sin(now / 250)})` : '#ffd8a0', 6);
   }
   // what night means
   if (nk > 0.5) {
-    const ny = py0 + 20, nl = `☾ NIGHT · foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`, nw = Math.round(textW(nl, 5.5) + 14);
+    const ny = py0 + 20, nl = nightCalm(pr) ? `☾ NIGHT · calm until Lv ${NIGHT_CALM.lv}` : `☾ NIGHT · foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`, nw = Math.round(textW(nl, 5.5) + 14);
     ctx.save(); ctx.globalAlpha = Math.min(1, (nk - 0.5) * 4);
     ctx.fillStyle = '#0a0820'; ctx.fillRect(Math.round(VW / 2 - nw / 2) - 1, ny - 6, nw + 2, 12);
     ctx.fillStyle = '#5a6ab8'; ctx.fillRect(Math.round(VW / 2 - nw / 2), ny - 5, nw, 10); ctx.fillStyle = '#141a40'; ctx.fillRect(Math.round(VW / 2 - nw / 2) + 1, ny - 4, nw - 2, 8);

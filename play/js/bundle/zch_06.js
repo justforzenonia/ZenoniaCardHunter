@@ -2,7 +2,7 @@
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_06.js'] = 1;
 // ==== js/rent.js ====
 'use strict';
-// RENT: Grandpa warned you. Every RENT.days in-game days (counted by pr.day in daynight.js) the rent falls due:
+// RENT: Grandpa warned you. It begins only once Chapter I is complete (rentStoryOk, LIST2 decision 1). Every RENT.days in-game days (counted by pr.day in daynight.js) the rent falls due:
 // 2500 G. While it is owed, the landlord waits at the first bridge out of Hearthvale, the next time you
 // head out. Pay him there and you are square for another month. Can't (or won't) pay? He sets his MERCENARIES on
 // you: while you are in the Wilds they keep finding you, a few at a time, scaled to your level and casting cards —
@@ -26,10 +26,22 @@ const LANDLORD_BROKE = [
   'My mercenaries will hunt you down out there until you pay. I will be back here every hour — bring the gold to call them off.',
 ];
 
+// LIST2 decision 1 (gentle, 2026-11-28): no rent at all until Chapter I (The Road West) is complete: story.ch has moved past
+// it, or the story is over. Until then nothing is due, no landlord at the bridge and no mercenaries.
+const rentStoryOk = pr => !!(pr && pr.story && (pr.story.ch >= 1 || pr.story.step === -2));
+// a running rent from before (saved before Chapter I was done) is paused: nothing owed, no due day, the hunt and landlord called off.
+// R.paused marks it, so the first frame after Chapter I starts a fresh RENT.days countdown. Paid-so-far (R.paid) is kept.
+function rentPause(w, R) {
+  if (R.owned || R.paused) return;
+  Object.assign(R, { paused: true, owed: false, hunted: false, back: null, lordNext: null, due: null });
+  for (const a of w.actors) if ((a.hunter || a.landlord) && !a.dead) a.remove = true;
+}
 function rentTick(game, w, dt) {
   const pr = game.profile; if (!pr || !pr.grandpa || game.scene !== 'world') return;   // the rent starts once Grandpa has told you
+  if (!rentStoryOk(pr)) { if (pr.rent) rentPause(w, pr.rent); return; }
   const R = pr.rent || (pr.rent = { due: (pr.day || 0) + RENT.days, owed: false, hunted: false });
   if (R.owned) return;
+  if (R.paused || R.due == null) { delete R.paused; R.due = (pr.day || 0) + RENT.days; game.save(); }
   if (R.paid == null) R.paid = Math.min(RENT.buyout, (pr.stats && pr.stats.rentPaid) || 0);   // (older saves: what they have paid so far)
   if (R.paid >= RENT.buyout && !R.owed) { rentOwned(game, w, R); return; }
   const day = pr.day || 0;
@@ -2401,8 +2413,8 @@ function drawCharPick(game, m, now) {
   }
   const rows = Math.ceil(n / P.cols); if (rows > P.rows) { const h = P.rows * P.ch - 4, bh = h * P.rows / rows; ctx.fillStyle = 'rgba(255,255,255,0.12)'; rrect(ctx, VW - 16, P.y, 4, h, 2); ctx.fill(); ctx.fillStyle = '#ffd23f'; rrect(ctx, VW - 16, P.y + h * m.scroll / rows, 4, bh, 2); ctx.fill(); }
   text('Arrows or click: choose · Enter or click again: pick · Tab: next list · wheel: scroll · Esc: back', VW / 2, 322, '#c9c1a8', 8);
-  // H7: a gentler, warm line about partners (same rule: up to Lv 10 a fall is a short rest; from Lv 10 a fallen partner does not come back)
-  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, it is goodbye, and you keep a keepsake.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
+  // H7: a gentler, warm line about partners (LIST2 decision 2: until the first Guardian falls a fall is a short rest; after, a fallen partner does not come back)
+  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; after that, it is goodbye.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
 }
 
 ;

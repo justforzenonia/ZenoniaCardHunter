@@ -7,8 +7,9 @@
 // The card screen's Discard button becomes "Sell for N Souls" (or press X), and a second press within 4 s sells it. X on the
 // card grid does the same.
 const LSELL = { per: 5, minLv: 2, ask: 4000, col: '#6affc0' };
-// every kill it took to reach level L (100 for LV 2, 200 more for LV 3 ...) plus the kills toward the next, one Soul per LSELL.per
-const lsKills = (L, k) => 50 * L * (L - 1) + (k || 0);
+// every kill it took to reach level L (100 for LV 2, 200 more for LV 3 ..., capped at 500 a level: hollowsoul.js HSOUL.need) plus the
+// kills toward the next, one Soul per LSELL.per (LIST2 decision 5, 2026-11-28: the same capped curve endgaterows.js uses)
+const lsKills = (L, k) => (typeof hsoulTotal === 'function' ? hsoulTotal(L) : 50 * L * (L - 1)) + (k || 0);
 LSELL.souls = (L, k) => Math.floor(lsKills(L, k) / LSELL.per);
 const lsWorth = c => c && c.hl ? LSELL.souls(c.hl.lv || 1, c.hl.k) : 0;
 const lsArmed = (m, c) => !!(m.lsAsk && m.lsAsk.uid === c.uid && performance.now() - m.lsAsk.at < LSELL.ask);

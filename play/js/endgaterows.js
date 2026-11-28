@@ -54,6 +54,7 @@ function hubGateSync(game, m) {
   drawHub = (game, m, now) => { hubGateSync(game, m); return dh(game, m, now); };
   if (typeof drawHubRank === 'function') { const dr = drawHubRank; drawHubRank = now => (window.GAME && GAME.profile && !rowOpen(GAME.profile, 'rank') ? undefined : dr(now)); }
 }
-// G6 (2026-11-27): a level card now needs at most 2,000 kills a level (hollowsoul.js HSOUL.need), so selling one pays for the
+// G6 (2026-11-27): a level card needs at most a capped number of kills a level (hollowsoul.js HSOUL.need: 500 since LIST2 decision 5,
+// 2026-11-28; was 2,000), so selling one pays for the
 // kills it really took on that curve (levelsell.js still added up the old, uncapped steps)
 if (typeof LSELL === 'object' && typeof hsoulTotal === 'function') LSELL.souls = (L, k) => Math.floor((hsoulTotal(L) + (k || 0)) / LSELL.per);

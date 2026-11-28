@@ -41,7 +41,7 @@ const FIRSTDAY = {
     ['m030', 'Shadow Squire', 'Quiet as a shadow, fierce in a fight.'],
     ['m019', 'Orc Raider', 'Gruff, loud, and fiercely loyal once won over.'],
   ],
-  rule: 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, a fall is goodbye, and you keep a keepsake.',
+  rule: 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; then it is goodbye, with a keepsake.',   // (LIST2 decision 2)
 };
 const fdState = pr => (pr && pr.firstDay) || null;
 const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
@@ -273,7 +273,7 @@ function fdStartHere(game, o = {}) {
   // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
   const told = !!pr.grandpa, gold = FIRSTDAY.gold + (told ? 0 : GRANDPA.gold);
   m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
-    ...(told ? [] : ['One thing for later, no need to fret today: in a few days the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
+    ...(told ? [] : ['One thing for later, no need to fret today: once your first chapter’s work on the road west is done, the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
       'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
     'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
   m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };

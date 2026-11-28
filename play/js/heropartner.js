@@ -2,7 +2,7 @@
 // THE HERO PARTNER (pr.partner): after you make your hero you choose one companion from everyone in the game (the picker, charmake.js), after a warning
 // that you will need the help. They fight at your side, level up on the EXP you earn, wear your spare gear (P.eq) and hold Bond Cards (bondcards.js). When they fall they are gone
 // for good: no revive, their gear comes back to you, and the Hero Partner screen (G) keeps their record.
-// J7 (batch 5): a fall after Lv 10 is still goodbye, but you keep a keepsake (a small passive, in the bag and STATS), G keeps a memory card,
+// J7 (batch 5): a fall once the grace is over (first Guardian beaten, Lv 10+) is still goodbye, but you keep a keepsake (a small passive, in the bag and STATS), G keeps a memory card,
 // and a week later a letter brings a new friend to choose here (partnermemory.js).
 // In the game they are a partner like the hound (a.pet, so they follow and fight the same way), marked a.heroPartner. Dojo sparring can't kill them.
 const HERO_P = { key: 'KeyG', col: '#8fd8ff', theme: '#3a8ac8', regen: 0.02, calm: 130, spd: 84, tabs: ['RECORD', 'GEAR', 'BOND'], hud: { x: 6, y: 72, w: 104, h: 24 }, pill: { x: 6, y: VH - 158, w: 74, h: 14 },
@@ -59,15 +59,18 @@ function partnerExp(game, n) {
   if (P.lv >= 99) P.xp = 0;
 }
 // the end of them: no revive, and the save is written at once. What they carried comes back to you.
-// A NEW HERO'S GRACE: below Lv 10 a fall only knocks them out; they are back at your side half a minute later, so the first hour,
+// A NEW HERO'S GRACE: until the first Guardian falls (and below Lv 10) a fall only knocks them out; they are back at your side half a minute later, so the first hour,
 // while you are still learning to block and dodge, can't cost you your partner.
+// LIST2 decision 2 (gentle, 2026-11-28): the grace now lasts until the first zone's Guardian has fallen (pr.cleared[0], set by
+// journey.js only for a real Guardian win) AND the hero is Lv 10 or more; the Guardian is Lv 12, so for most heroes it is the Guardian.
 const PARTNER_GRACE = { lv: 10, back: 30000 };
+const partnerGraceOn = pr => !!pr && ((pr.lv || 1) < PARTNER_GRACE.lv || !(pr.cleared && pr.cleared[0]));
 function partnerFall(world, a) {
   const pr = window.GAME && GAME.profile, P = partnerOf(pr); setAnim(a, 'die'); a.remove = true; if (!P) return;
-  if ((pr.lv || 1) < PARTNER_GRACE.lv) {
+  if (partnerGraceOn(pr)) {
     floatText(world, a.x, a.y - 34, `${P.name} is knocked out`, '#ffd0a0', 10); world.rings.push({ x: a.x, y: a.y, r: 24, t: 0, col: '#ffd0a0' });
     // (gentle partner lines, 2026-11-27: the same rule, said warmly, as charmake.js says it)
-    GAME.toast(`${P.name} is resting and will be back in ${PARTNER_GRACE.back / 1000} s. Until Lv ${PARTNER_GRACE.lv} a fall is just a rest; after that, a fall is goodbye.`, '#ffd0a0');
+    GAME.toast(`${P.name} is resting and will be back in ${PARTNER_GRACE.back / 1000} s. Until you've beaten the first Guardian, a fall is just a rest; after that, a fall is goodbye.`, '#ffd0a0');
     world.timers.push({ t: PARTNER_GRACE.back, fn: () => { if (GAME.world === world && world.player && !world.player.dead && !P.dead) { const b = spawnPartner(world, world.player); if (b) { world.rings.push({ x: b.x, y: b.y, r: 18, t: 0, col: HERO_P.col }); GAME.toast(`${P.name} is back on their feet`, HERO_P.col); } } } });
     return;
   }
@@ -126,7 +129,7 @@ function drawPartnerWarn(game, m, now) {
   goldTitle('A WARNING', VW / 2, R.y + 28, 17, now);
   PARTNER_WARN.forEach((s, i) => petInk(s, VW / 2, R.y + 58 + i * 20, '#f0e6d2', 9, 'center'));
   ctx.fillStyle = 'rgba(90,16,16,0.55)'; rrect(ctx, R.x + 30, R.y + 120, R.w - 60, 54, 5); ctx.fill(); ctx.strokeStyle = '#c85a4a'; ctx.lineWidth = 1; rrect(ctx, R.x + 30.5, R.y + 120.5, R.w - 61, 53, 5); ctx.stroke();
-  petInk('They only get one life.', VW / 2, R.y + 137, '#ffb0a0', 11, 'center'); petInk(`Until you reach Lv ${PARTNER_GRACE.lv} a fall only knocks them out. After that, there is no revive and no second choice.`, VW / 2, R.y + 156, '#f0d8d0', 8, 'center');
+  petInk('They only get one life.', VW / 2, R.y + 137, '#ffb0a0', 11, 'center'); petInk('Until you have beaten the first Guardian a fall only knocks them out. After that, no revive and no second choice.', VW / 2, R.y + 156, '#f0d8d0', 8, 'center');   // (LIST2 decision 2: the grace lasts until the first Guardian falls)
   popupButton({ ...PW_BTN, label: 'I UNDERSTAND [Enter]', primary: true, col: '#ffd27a' }, now); petInk('Esc: back', VW / 2, 294, '#9aa4b8', 7.5, 'center', false);
 }
 // ---------------------------------------------------------------- the Hero Partner screen
@@ -189,7 +192,7 @@ function drawHeroPartner(game, m, now) {
   drawIronFrame(PU, sh.plate[0], sh.plate[1]);
   if (!P) {
     const C = { x: VW / 2 - 150, y: PU_L.y, w: 300, h: PU_L.h }; drawSlatePage(C, sh.page[0], sh.page[1]);
-    goldTitle('NO PARTNER YET', VW / 2, C.y + 90, 13, now); petInk('You need all the help you can get.', VW / 2, C.y + 118, '#f0e6d2', 8.5, 'center'); petInk('You walk with one partner, so choose with care.', VW / 2, C.y + 132, '#ffd98a', 8, 'center'); petInk('Until Lv 10 a fall is just a rest; after that, a fall is goodbye.', VW / 2, C.y + 145, '#ffe9c0', 7.5, 'center');
+    goldTitle('NO PARTNER YET', VW / 2, C.y + 90, 13, now); petInk('You need all the help you can get.', VW / 2, C.y + 118, '#f0e6d2', 8.5, 'center'); petInk('You walk with one partner, so choose with care.', VW / 2, C.y + 132, '#ffd98a', 8, 'center'); petInk('Until you beat the first Guardian a fall is just a rest; after that, goodbye.', VW / 2, C.y + 145, '#ffe9c0', 7.5, 'center');
     popupButton({ x: VW / 2 - 70, y: C.y + 160, w: 140, h: 22, label: 'CHOOSE [Enter]', primary: true, col: HERO_P.col }, now); petInk('G / Esc: close', VW / 2, C.y + C.h - 16, '#9aa4b8', 7.5, 'center', false); return;
   }
   drawSlatePage(PU_L, sh.page[0], sh.page[1]); drawSlatePage(PU_R, sh.page[0], sh.page[1]);

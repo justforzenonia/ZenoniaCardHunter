@@ -54,7 +54,7 @@ const TIPS = {
   lord:     ['BLACK HOLE LORD', 'A huge boss, once a real week. Eat the week\'s meal first (P shows which): the Lord then takes double damage and deals half.'],
   traveller:['TRAVELLER', 'Someone is far from home. Press Enter to talk: travellers offer quests and rare rewards.'],
   waystone: ['WAYSTONE', 'Press Enter here to TRAVEL. Touching a safe point or town stone adds it to the list for good.'],
-  night:    ['NIGHT', 'At night foes are stronger and twice as many spawn, but loot is 60% better.'],
+  night:    ['NIGHT', 'From Lv 5, at night foes are stronger and twice as many spawn, but loot is 60% better. Before that, nights are calm.'],
   // your farm
   farm:     ['YOUR FARM', 'Press Enter on a plot to till it, then again to plant. Seeds come from the Grocer, and crops only grow while the soil is wet.'],
   plots:    ['LOCKED PLOT', 'Each farm starts with four open plots. Buy more at that farm\'s Farm Board.'],
@@ -110,7 +110,7 @@ const TIP_WATCH = {
   spring: (g, w) => !!(w.event && w.event.kind === 'spring'), zoneevent: (g, w) => !!(w.event && w.event.kind !== 'spring'),
   node: (g, w) => !!w.nodeNear, sidearea: (g, w, p, pr, wild) => wild && inSideArea(w, p), waystone: (g, w) => w.overworld && !w.interior && nearWaystone(w), night: (g, w, p, pr, wild) => wild && isNight(pr),
   plots: (g, w, p, pr) => { const i = nearPlot(w); return i >= 0 && !plotLocked(pr, i) && !plotOpen(pr, i); }, yard: (g, w) => !!w.yardNear, build: (g, w, p, pr) => w.overworld && !w.interior && nearSpot(w, VILLAGE.board) && (pr.gold || 0) >= YARD.builds.coop.gold,
-  farm: (g, w, p) => w.overworld && !w.interior && inTown(p.x) && nearPlot(w) >= 0, water: (g, w, p, pr) => (pr.farm || []).some(P => P && P.crop && !plotWet(P)), rent: (g, w, p, pr) => !!pr.rent && !pr.rent.owned && (pr.rent.owed || pr.rent.due - (pr.day || 0) <= 1),
+  farm: (g, w, p) => w.overworld && !w.interior && inTown(p.x) && nearPlot(w) >= 0, water: (g, w, p, pr) => (pr.farm || []).some(P => P && P.crop && !plotWet(P)), rent: (g, w, p, pr) => !!pr.rent && !pr.rent.owned && !pr.rent.paused && (pr.rent.owed || (pr.rent.due != null && pr.rent.due - (pr.day || 0) <= 1)),
   gear: (g, w, p, pr) => pr.gear.some(q => q.tier >= 2), fusion: (g, w, p, pr) => pr.cards.length >= 12, cardsfull: (g, w, p, pr) => pr.cards.length >= 180, summon: (g, w, p, pr) => (pr.coins || 0) >= 10, relic: (g, w, p, pr) => (pr.relics || []).length > 0,
   ki: (g, w, p, pr) => !!pr.chi && !kiPicked(pr), kiready: (g, w, p, pr) => kiPicked(pr) && (p.chi || 0) >= CHI.need, kibomb: (g, w, p, pr) => !!pr.kiBomb, cannon: (g, w, p) => (p.spells || []).some(s => s && s.sx === 'cannon'),
   egg: (g, w, p, pr) => !!pr.drake && !drakeHatched(pr.drake), wolf: (g, w, p, pr) => !!pr.wolf,

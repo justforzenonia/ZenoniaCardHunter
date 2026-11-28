@@ -2,13 +2,14 @@
 // THE SOUL OF VELMOTH (2026-11-26): a LEVEL card. The secret raid boss, Velmoth the Hollow Sage, sometimes leaves his
 // soul behind as a card with NO RANK: it has a level instead (c.hl = { lv, k }), shown as "LV n" wherever a rank would be
 // (defs.js rankStr / rankLabel). It levels up from kills made while it is in your deck or spell slots: 100 kills for
-// level 2, 200 more for level 3, 300 more for level 4 ... up to 2,000 a level from level 20 on (G6, 2026-11-27: the steps stop
-// growing there, so LV 100 is ~179,000 kills, not ~495,000), and NO level cap: it levels forever (HSOUL.need). Inside, its level
+// level 2, 200 more for level 3, 300 more for level 4, 400 for level 5, then 500 a level from level 5 on (LIST2 decision 5,
+// 2026-11-28: was up to 2,000 a level from level 20; LV 100 is now ~48,500 kills), and NO level cap: it levels forever
+// (HSOUL.need). A card's saved level and kills are kept; it just needs fewer for its next levels. Inside, its level
 // stands for a rank (level 1 = A, level 5 = SSS+, hsoulTier) so every system that reads c.tier still works; its spell
 // hits harder again from level 6 (+12% a level to level 10, then +5% a level for ever, hsoulPow). It cannot be fused or fed (inventory.js). Its spell, Hollow Eclipse, is the showpiece:
 // effects from PVFX Foundry by nerijs (CC0, tools/build_hollow_fx.py -> assets/hollow_fx.png), more of them each level.
 // drop: the Fallen Goddess is extremely rare (1% of the day's full haul, 0.3% of the rest) and only ever once per player
-const HSOUL = { sp: 'rz056h', max: Infinity, need: L => 100 * Math.min(L, 20), drop: 0.01, dropAgain: 0.003, col: '#c9a8ff', boost: 0.12 };
+const HSOUL = { sp: 'rz056h', max: Infinity, need: L => 100 * Math.min(L, 5), drop: 0.01, dropAgain: 0.003, col: '#c9a8ff', boost: 0.12 };
 const hsoulTier = L => Math.min(9, 4 + L);
 // every kill it takes to reach level L from level 1 (G6: the capped curve, for selling and any totals)
 const hsoulTotal = L => { let t = 0; for (let i = 1; i < (L || 1); i++) t += HSOUL.need(i); return t; };

@@ -1,19 +1,44 @@
 'use strict';
 // GEAR DURABILITY: every piece of gear wears down in fights. The weapon loses a little with every blow you land, and a random
 // piece you wear loses a little with every blow you take (more for a heavy one). At 0 it is BROKEN: it stays on you but gives
-// nothing until it is mended. Any Smith in town mends it for gold (the REPAIR tab), more for higher ranks.
+// only half its stats (and none of its bonus passives) until it is mended. Any Smith in town mends it for gold (the REPAIR tab),
+// more for higher ranks. LIST2 decision 6 (gentle, 2026-11-28): wear in fights is a third of what it was (hit 0.35, hurt 0.6,
+// heavy 0.12 before), and broken gear keeps half its stats (it used to give nothing: defs.js profileStats skips it; wrapped below).
 // A fall out in the Wilds wears the gear you are wearing down (gearLossOnDeath, below); nothing is destroyed.
 // g.dur = what is left (missing on older gear = full); its most is gearDurMax(g).
-const DUR = { base: 120, perTier: 30, hit: 0.35, hurt: 0.6, heavy: 0.12, warn: 0.2, cost: 1.4 };
+const DUR = { base: 120, perTier: 30, hit: 0.35 / 3, hurt: 0.6 / 3, heavy: 0.12 / 3, warn: 0.2, cost: 1.4, brokenKeep: 0.5 };
 const gearDurMax = g => DUR.base + (g.tier || 0) * DUR.perTier;
 const gearDur = g => (g.dur == null ? gearDurMax(g) : g.dur);
 const gearBroken = g => g.dur != null && g.dur <= 0;
 function gearWearOne(game, g, n) {
   if (!g || gearBroken(g)) return; const was = gearDur(g), max = gearDurMax(g);
   g.dur = Math.max(0, was - n);
-  if (g.dur <= 0) { game.toast(`${g.name} BROKE — mend it at a Smith in town`, '#ff6a5a'); game.refreshPlayer(); }
+  if (g.dur <= 0) { game.toast(`${g.name} is broken: it gives half its stats until a Smith in town mends it`, '#ffb07a'); game.refreshPlayer(); }
   else if (was > max * DUR.warn && g.dur <= max * DUR.warn) game.toast(`${g.name} is badly worn (${Math.ceil(g.dur)}/${max})`, '#ffb07a');
 }
+// LIST2 decision 6: broken gear keeps half its stats. defs.js profileStats skips a piece at dur 0, so for that one call each broken
+// piece the hero wears stands in as unbroken with its stats halved and no bonus passives, then is put back exactly as it was
+// (try/finally; nothing saves in between).
+{
+  const base = profileStats;
+  profileStats = (pr, ...rest) => {
+    const swap = [];
+    if (pr && pr.eq && Array.isArray(pr.gear)) {
+      for (const s of GEAR_SLOTS) {
+        const g = pr.gear.find(q => q.uid === pr.eq[s]);
+        if (!g || !gearBroken(g) || !g.stats) continue;
+        const half = {};
+        for (const k in g.stats) { const v = g.stats[k]; half[k] = typeof v !== 'number' ? v : Number.isInteger(v) ? Math.round(v * DUR.brokenKeep) : Math.round(v * DUR.brokenKeep * 10) / 10; }
+        swap.push({ g, stats: g.stats, dur: g.dur, bonus: g.bonus, hadBonus: Object.prototype.hasOwnProperty.call(g, 'bonus') });
+        g.stats = half; g.dur = 1; g.bonus = [];
+      }
+    }
+    try { return base(pr, ...rest); }
+    finally { for (const S of swap) { S.g.stats = S.stats; S.g.dur = S.dur; if (S.hadBonus) S.g.bonus = S.bonus; else delete S.g.bonus; } }
+  };
+}
+// LIST2 decision 6: the item line says what a broken piece still does (defs.js gearLines wrote "BROKEN — mend it at a Smith")
+{ const base = gearLines; gearLines = (...a) => base(...a).map(t => (t === 'BROKEN — mend it at a Smith' ? 'BROKEN: half stats until a Smith mends it' : t)); }
 // a blow landed or taken by the hero (dealDamage, after the damage is known)
 function gearWear(world, att, def, dmg) {
   const game = window.GAME; if (!game || !game.profile || !game.world || !world.overworld && !world.cave && !world.rift) return;

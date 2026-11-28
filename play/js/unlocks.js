@@ -260,16 +260,20 @@ function drawGoalCard(game, now) {
   drawTitleFx = (game, now) => { drawGoalCard(game, now); return tf(game, now); };   // (an unlock card waits while it shows: drawUnlockCard)
 }
 // ---------------------------------------------------------------- the end of a new hero's grace, said once
-// Below Lv 10 a fall only knocks your partner out and only wears your gear (heropartner.js PARTNER_GRACE, durability.js
-// DEATH_GRACE). The first time a hero is Lv 10 or over in the world, the log and a toast say that from now on a fall costs both.
+// Until the first Guardian falls (and below Lv 10) a fall only knocks your partner out (heropartner.js PARTNER_GRACE). The first
+// time that grace is over in the world, the log and a toast say that from now on a fallen partner is goodbye.
 {
   const uw = updateWorldScene;
   updateWorldScene = dt => {
     const G = window.GAME, pr = G && G.profile;
-    if (pr && !pr.graceOver && (pr.lv || 1) >= DEATH_GRACE.lv && !G.levelFx) {
-      pr.graceOver = true; if ((pr.lv || 1) > DEATH_GRACE.lv + 1) return uw(dt);   // (a hero long past it already knows)
-      const msg = `Lv ${DEATH_GRACE.lv}: from now on a fallen partner is gone for good. (A fall only wears your gear down; a Smith mends it.)`;
-      G.toast(msg, '#ff9a7a'); if (typeof logAdd === 'function') logAdd(G, msg, '#ff9a7a'); G.save();
+    // LIST2 decision 2 (gentle, 2026-11-28): said when the partner's grace really ends (heropartner.js partnerGraceOn: the first
+    // Guardian beaten and Lv 10+). pr.pgraceOver is the new once-flag; a hero told under the old Lv 10 rule (pr.graceOver) who had
+    // already beaten the Guardian then is not told again.
+    if (pr && pr.graceOver && !pr.pgraceOver && typeof partnerGraceOn === 'function' && partnerGraceOn(pr)) pr.graceOver = false;   // (told under the old rule, but the grace is on again: tell them when it ends)
+    if (pr && !pr.pgraceOver && typeof partnerGraceOn === 'function' && !partnerGraceOn(pr) && !G.levelFx) {
+      const knew = !!pr.graceOver; pr.pgraceOver = pr.graceOver = true; if (knew) return uw(dt);
+      const msg = 'The first Guardian has fallen: your partner’s grace is over, and a fall from now on is goodbye. (A fall only wears your gear down; a Smith mends it.)';
+      G.toast(msg, '#ffd0a0'); if (typeof logAdd === 'function') logAdd(G, msg, '#ffd0a0'); G.save();
     }
     return uw(dt);
   };

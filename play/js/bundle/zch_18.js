@@ -1088,14 +1088,14 @@ function drawHubRank(now) {
 // ==== js/homecoming.js ====
 'use strict';
 // THE EPILOGUE: CHAPTER VII · HOMECOMING (2026-11-27, the user: "lets do epilogue chapter"; it opens right after the ending).
-// No fighting. When the story ends (pr.story.done) a letter from Grandpa comes. Then:
+// No fighting. When the whole story ends (the Sovereign fallen and Chapters V and VI complete) a letter from Grandpa comes. Then:
 //   1. ELDERS    visit the Elder of each of the five towns, in any order. Each has new words for you now the seals are broken,
 //                and gives you a KEEPSAKE for your house (in Decorate > PLACE; never sold in the catalogue). Their town hangs a
 //                string of paper lanterns over the Elder's square once you have been.
 //   2. PORCH     go home: Grandpa is there whatever the day, waiting for you.
 //   3. FESTIVAL  that evening the whole of Hearthvale gathers at the fountain: a quiet night scene with small fireworks, and the
 //                last page, HOMEWARD. It gives the last keepsake, the Homeward Lantern.
-// It runs beside Chapters V and VI (they go on as before). Kept in pr.homecoming = { step, towns: { i: day }, at }.
+// It begins after Chapter VI · The Last Light (batch 5 item 7: hcStoryOver; before, it began beside Chapters V and VI). Kept in pr.homecoming = { step, towns: { i: day }, at }.
 const HC = { col: '#ffc9a8', edge: '#3a2010', lines: 3, near: 60,
   keep: [
     { id: 'kmoss', name: 'Mossbrook Lantern', art: '034:0', comfort: 4 },
@@ -1123,7 +1123,7 @@ const HC = { col: '#ffc9a8', edge: '#3a2010', lines: 3, near: 60,
      'The travellers are back, too. Tents all along the dunes, music every night.',
      'A little of the spring, for your house. It will not dry up. Nothing here does any more.'],
   ],
-  letter: 'Hunter, I hear it is over. I knew you would do it, though I did not sleep much while you were at it. The Elders of all five towns keep sending me word that they want to see you, so go and let them make a fuss of you. Then come home. I will be on the porch. Grandpa',
+  letter: 'Hunter, I hear it is over. Truly over this time: the Raid Herald says the last of that fire went out when the Maw fell. I knew you would do it, though I did not sleep much while you were at it. The Elders of all five towns keep sending me word that they want to see you, so go and let them make a fuss of you. Then come home. I will be on the porch. Grandpa',
   porch: ['There you are. Sit down, sit down. Let me look at you.',
     'All five towns? They will be talking about you for a hundred years. Your grandmother would have liked that. She liked a fuss.',
     'You know what I thought about, the whole time you were gone? Not the seals. Not the Sovereign. Just this porch, and you coming up the road.',
@@ -1138,8 +1138,16 @@ for (const K of HC.keep) if (!decorOf(K.id)) HOME_DECOR.push({ gold: 0, ...K, ne
 const hcState = pr => pr.homecoming || null;
 const hcVisited = H => Object.keys(H.towns || {}).length;
 // the start: the ending is done, Grandpa writes
+// Batch 5 item 7: it waits until Chapter VI is complete as well (the same test as rank.js's 'ch6' line), so Grandpa's
+// "it is over" letter no longer lands while Chapter V is saying the fire went into things. A hero already in the Homecoming
+// (pr.homecoming set) keeps going as before; storyState first re-checks an old save against the chapters as they are now.
+function hcStoryOver(pr) {
+  if (!pr || !(pr.story && pr.story.done) || typeof CHAPTERS === 'undefined' || !CHAPTERS.length) return false;
+  const S = typeof storyState === 'function' ? storyState(pr) : pr.story, i = CHAPTERS.length - 1;
+  return S.ch > i || (S.ch >= i && S.step === -2);
+}
 function hcTick(game) {
-  const pr = game.profile; if (!pr || !(pr.story && pr.story.done) || pr.homecoming || typeof sendMail !== 'function') return;
+  const pr = game.profile; if (!pr || pr.homecoming || !hcStoryOver(pr) || typeof sendMail !== 'function') return;
   pr.homecoming = { step: 'elders', towns: {}, at: Date.now() };
   sendMail(game, { key: 'homecoming', title: 'A letter from Grandpa', from: 'Grandpa', text: HC.letter });
   game.toast('★ Chapter VII · Homecoming: visit the Elders of the five towns', '#ffd23f');
@@ -1962,7 +1970,8 @@ function hubGateSync(game, m) {
   drawHub = (game, m, now) => { hubGateSync(game, m); return dh(game, m, now); };
   if (typeof drawHubRank === 'function') { const dr = drawHubRank; drawHubRank = now => (window.GAME && GAME.profile && !rowOpen(GAME.profile, 'rank') ? undefined : dr(now)); }
 }
-// G6 (2026-11-27): a level card now needs at most 2,000 kills a level (hollowsoul.js HSOUL.need), so selling one pays for the
+// G6 (2026-11-27): a level card needs at most a capped number of kills a level (hollowsoul.js HSOUL.need: 500 since LIST2 decision 5,
+// 2026-11-28; was 2,000), so selling one pays for the
 // kills it really took on that curve (levelsell.js still added up the old, uncapped steps)
 if (typeof LSELL === 'object' && typeof hsoulTotal === 'function') LSELL.souls = (L, k) => Math.floor((hsoulTotal(L) + (k || 0)) / LSELL.per);
 

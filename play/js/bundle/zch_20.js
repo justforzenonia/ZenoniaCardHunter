@@ -951,7 +951,7 @@ const FIRSTDAY = {
     ['m030', 'Shadow Squire', 'Quiet as a shadow, fierce in a fight.'],
     ['m019', 'Orc Raider', 'Gruff, loud, and fiercely loyal once won over.'],
   ],
-  rule: 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, a fall is goodbye, and you keep a keepsake.',
+  rule: 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; then it is goodbye, with a keepsake.',   // (LIST2 decision 2)
 };
 const fdState = pr => (pr && pr.firstDay) || null;
 const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
@@ -1183,7 +1183,7 @@ function fdStartHere(game, o = {}) {
   // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
   const told = !!pr.grandpa, gold = FIRSTDAY.gold + (told ? 0 : GRANDPA.gold);
   m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
-    ...(told ? [] : ['One thing for later, no need to fret today: in a few days the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
+    ...(told ? [] : ['One thing for later, no need to fret today: once your first chapter’s work on the road west is done, the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
       'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
     'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
   m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
@@ -1636,7 +1636,7 @@ if (typeof fdNewHero === 'function') { const base = fdNewHero; fdNewHero = pr =>
 // SETTINGS > ONLINE: SHARE PLAY STATS (on unless turned off; pressing it toggles and says in one line what it shares)
 if (typeof SET.funnel !== 'boolean') SET.funnel = true;
 SET_ROWS.push({ id: 'funnel', name: 'SHARE PLAY STATS', steps: null, label: () => (SET.funnel ? 'On  (anonymous)' : 'Off'), act: () => {
-  SET.funnel = !SET.funnel; setSave();
+  SET.funnel = !SET.funnel; SET.funnelNote = 1; setSave();
   if (window.GAME) GAME.toast(SET.funnel ? 'Thank you! Only how far new heroes get is counted: no name, no save, nothing about you' : 'Play stats off: nothing is sent', '#9fd8ff');
 } });
 { const G = SET_GROUPS.find(g => g.name === 'ONLINE'); if (G) { const i = G.ids.indexOf('server'); G.ids.splice(i < 0 ? G.ids.length : i + 1, 0, 'funnel'); } }
@@ -1662,6 +1662,70 @@ function zfunTick() {
     .then(() => { ZFUN.busy = false; });
 }
 setInterval(() => { try { zfunTick(); } catch (e) { ZFUN.busy = false; } }, ZFUN.tick);
+// Batch 5 item 9: A ONE-TIME NOTE ABOUT PLAY STATS. The setting stays on by default, but a brand-new hero (one with a
+// pr.funnel record) is told once, calmly, what is counted: after Grandpa's errand (firstday.js) is done, at a quiet moment
+// (in the world, no menu, banner or tip up, no monster near, for a few seconds). [OK] keeps it on, [TURN OFF] turns it off.
+// Remembered in the settings (SET.funnelNote), not the save, so it is never shown again on this device. Only shown where the
+// stats could really be sent (zfunOn: the website's game or the app); window.zfunNoteShow() opens it anywhere for a look.
+// Keys: left / right, A / D or Tab move · Enter / Space pick · Esc = OK · a click or tap on a button. A gamepad works through
+// its menu keys (A = Enter, B = Escape, the d-pad = arrows).
+const ZFUN_NOTE = { quietMs: 4000, near: 220, guard: 450, quiet: 0, last: 0, box: { x: 130, y: 104, w: 380, h: 140 } };
+function zfunNoteBtn(i) { const B = ZFUN_NOTE.box; return { x: VW / 2 - 108 + i * 116, y: B.y + B.h - 34, w: 100, h: 20, label: i ? 'TURN OFF' : 'OK' }; }
+function zfunNoteQuiet(game) {
+  const w = game.world, p = w && w.player;
+  if (game.scene !== 'world' || game.menu || game.banner || game.tip || game.net || !p || p.dead || p.driving) return false;
+  return !w.actors.some(a => a.kind === 'monster' && !a.dead && Math.abs(a.x - p.x) < ZFUN_NOTE.near && Math.abs(a.y - p.y) < ZFUN_NOTE.near);
+}
+function zfunNoteDue(game) {
+  const pr = game.profile;
+  if (SET.funnelNote || !SET.funnel || navigator.webdriver || !pr || !pr.funnel || !zfunOn()) return false;
+  return !pr.firstDay || pr.firstDay.step === 'done';
+}
+function zfunNoteShow(game = window.GAME) {
+  if (!game) return;
+  SET.funnelNote = 1; setSave();
+  game.openMenu({ type: 'zfunnote', t: 0, sel: 0 });
+}
+window.zfunNoteShow = zfunNoteShow;
+if (typeof dailyTick === 'function') { const base = dailyTick; dailyTick = (game, w, ...r) => {
+  const out = base(game, w, ...r);
+  try {
+    const now = performance.now(), dt = Math.min(100, now - (ZFUN_NOTE.last || now)); ZFUN_NOTE.last = now;
+    if (!SET.funnelNote && zfunNoteDue(game) && zfunNoteQuiet(game)) { ZFUN_NOTE.quiet += dt; if (ZFUN_NOTE.quiet >= ZFUN_NOTE.quietMs) zfunNoteShow(game); }
+    else ZFUN_NOTE.quiet = 0;
+  } catch (e) {}
+  return out;
+}; }
+function zfunNotePick(game, i) {
+  game.closeMenu();
+  if (i === 1) { SET.funnel = false; setSave(); game.toast('Play stats off: nothing is sent. (SETTINGS > ONLINE to change it)', '#9fd8ff'); }
+}
+function updateZfunNote(game, m, dt) {
+  m.t += dt; if (m.t < ZFUN_NOTE.guard) return;
+  const k = navInput(), A = zfunNoteBtn(0), B = zfunNoteBtn(1);
+  const over = b => mouse.x >= b.x && mouse.x < b.x + b.w && mouse.y >= b.y && mouse.y < b.y + b.h;
+  if (over(A)) m.sel = 0; else if (over(B)) m.sel = 1;
+  if (clicked(A.x, A.y, A.w, A.h)) { mouse.click = false; return zfunNotePick(game, 0); }
+  if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; return zfunNotePick(game, 1); }
+  if (k.l || k.r || hit('Tab')) m.sel = 1 - m.sel;
+  else if (k.ok || hit('Space')) zfunNotePick(game, m.sel);
+  else if (k.back) zfunNotePick(game, 0);
+}
+function drawZfunNote(game, m, now) {
+  const B = ZFUN_NOTE.box, k = Math.min(1, m.t / 300);
+  ctx.save(); ctx.globalAlpha = k;
+  ctx.fillStyle = 'rgba(6,4,14,0.55)'; ctx.fillRect(0, 0, VW, VH);
+  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle('A SMALL NOTE', VW / 2, B.y + 24, 12, now);
+  text('This game counts, with no name or anything about you,', VW / 2, B.y + 46, '#fff4d8', 8);
+  text('how far new heroes get, to make the start friendlier.', VW / 2, B.y + 59, '#fff4d8', 8);
+  text('You can change it any time: SETTINGS > ONLINE > SHARE PLAY STATS', VW / 2, B.y + 78, '#e8dcc0', 7);
+  for (let i = 0; i < 2; i++) popupButton({ ...zfunNoteBtn(i), primary: m.sel === i, col: i ? '#c8d0de' : '#ffe08a' }, now);
+  text('Enter / click: choose  ·  Esc: OK', VW / 2, B.y + B.h + 10, '#e8e2cf', 7);
+  ctx.restore();
+}
+MAIN_MENU_UPDATE.zfunnote = (g, m2, d) => updateZfunNote(g, m2, d);
+MAIN_MENU_DRAW.zfunnote = (g, m2, t) => drawZfunNote(g, m2, t);
 
 ;
 // ==== js/calmstart.js ====

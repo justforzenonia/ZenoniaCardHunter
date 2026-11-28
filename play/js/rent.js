@@ -1,5 +1,5 @@
 'use strict';
-// RENT: Grandpa warned you. Every RENT.days in-game days (counted by pr.day in daynight.js) the rent falls due:
+// RENT: Grandpa warned you. It begins only once Chapter I is complete (rentStoryOk, LIST2 decision 1). Every RENT.days in-game days (counted by pr.day in daynight.js) the rent falls due:
 // 2500 G. While it is owed, the landlord waits at the first bridge out of Hearthvale, the next time you
 // head out. Pay him there and you are square for another month. Can't (or won't) pay? He sets his MERCENARIES on
 // you: while you are in the Wilds they keep finding you, a few at a time, scaled to your level and casting cards —
@@ -23,10 +23,22 @@ const LANDLORD_BROKE = [
   'My mercenaries will hunt you down out there until you pay. I will be back here every hour — bring the gold to call them off.',
 ];
 
+// LIST2 decision 1 (gentle, 2026-11-28): no rent at all until Chapter I (The Road West) is complete: story.ch has moved past
+// it, or the story is over. Until then nothing is due, no landlord at the bridge and no mercenaries.
+const rentStoryOk = pr => !!(pr && pr.story && (pr.story.ch >= 1 || pr.story.step === -2));
+// a running rent from before (saved before Chapter I was done) is paused: nothing owed, no due day, the hunt and landlord called off.
+// R.paused marks it, so the first frame after Chapter I starts a fresh RENT.days countdown. Paid-so-far (R.paid) is kept.
+function rentPause(w, R) {
+  if (R.owned || R.paused) return;
+  Object.assign(R, { paused: true, owed: false, hunted: false, back: null, lordNext: null, due: null });
+  for (const a of w.actors) if ((a.hunter || a.landlord) && !a.dead) a.remove = true;
+}
 function rentTick(game, w, dt) {
   const pr = game.profile; if (!pr || !pr.grandpa || game.scene !== 'world') return;   // the rent starts once Grandpa has told you
+  if (!rentStoryOk(pr)) { if (pr.rent) rentPause(w, pr.rent); return; }
   const R = pr.rent || (pr.rent = { due: (pr.day || 0) + RENT.days, owed: false, hunted: false });
   if (R.owned) return;
+  if (R.paused || R.due == null) { delete R.paused; R.due = (pr.day || 0) + RENT.days; game.save(); }
   if (R.paid == null) R.paid = Math.min(RENT.buyout, (pr.stats && pr.stats.rentPaid) || 0);   // (older saves: what they have paid so far)
   if (R.paid >= RENT.buyout && !R.owed) { rentOwned(game, w, R); return; }
   const day = pr.day || 0;

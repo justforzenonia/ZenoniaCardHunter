@@ -1356,7 +1356,8 @@ function lsDraw(game, m, now) {
 //       face the SUN SOVEREIGN, the thing that sealed the lands — and the ending.
 
 const STORY_KEEPER = { hp: 6, atk: 1.3, scale: 1.5 };
-const STORY_FINAL = { hp: 18, atk: 1.8, scale: 2.4, lv: 60, name: 'The Sun Sovereign' };
+// LIST2 decision 4 (gentle, 2026-11-28): the Sovereign's ward lifts at Lv 54 (was 60); its strength is unchanged
+const STORY_FINAL = { hp: 18, atk: 1.8, scale: 2.4, lv: 54, name: 'The Sun Sovereign' };
 const ROMAN4 = ['I', 'II', 'III', 'IV'];
 const ZONE_FIELD = ['the Fields', 'the Grove', 'the Depths', 'the Abyss'];
 // the steps every chapter shares, for its zone (k scales the rewards); `extra` steps go after the hunt

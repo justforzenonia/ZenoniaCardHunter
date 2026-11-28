@@ -66,7 +66,20 @@
   #ls-pop .meta { font-size: 15px; color: #ffffff; margin: 4px 0 10px; }
   #ls-pop .spell { font-size: 16px; font-weight: 600; color: #bfe8ff; }
   #ls-pop .desc { font-size: 15px; color: #f0ecff; line-height: 1.45; margin-top: 4px; }
-  #ls-pop .close { margin-top: 12px; font-size: 14px; color: #e0dcf4; }`;
+  #ls-pop .close { margin-top: 12px; font-size: 14px; color: #e0dcf4; }
+  /* (2026-11-28, the user: "a loading issue in mobile its misplaced") a phone held sideways is only ~300-412 px tall, but the
+     one centred column needs ~530 px, so the pedestal, planet and text piled up. On short landscape screens the art goes on
+     the left and the words on the right, the art sized from the height actually visible (svh: after a browser's bar). */
+  @media (orientation: landscape) and (max-height: 520px) {
+    #ls-mid { display: grid; grid-template-columns: auto auto; grid-template-areas: 'art .' 'art title' 'art sub' 'art status' 'art tip' 'art .';
+      grid-template-rows: 1fr auto auto auto auto 1fr; align-content: center; justify-content: center; column-gap: 7vw; }
+    #ls-title { grid-area: title; text-align: center; }
+    #ls-sub { grid-area: sub; text-align: center; }
+    #ls-status { grid-area: status; justify-self: center; }
+    #ls-tip { grid-area: tip; justify-self: center; max-width: 40vw; }
+    #ls-art { grid-area: art; --a: clamp(60px, calc((100vh - 24px) / 2.7), 170px); margin: calc(var(--a) * 1.3) 0 0; align-self: center; }
+    @supports (height: 100svh) { #ls-art { --a: clamp(60px, calc((100svh - 24px) / 2.7), 170px); } }
+  }`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => document.fonts.add(f)).catch(() => {}); } catch (e) {}
   const ls = document.createElement('div'); ls.id = 'ls';

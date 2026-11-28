@@ -519,7 +519,9 @@ function buildCrest(rank, T) {
   const key = `${rank}|${T}`; let C = CREST.get(key); if (C) return C;
   const P = crestPal(rank), R = crestR(T);
   const W = Math.ceil(R * 18), Hh = Math.ceil(R * 9), ox = Math.round(W / 2), oy = Math.round(Hh * 0.6);   // roomy: cropped to the drawing at the end
-  const c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d');
+  // (phone lag fix 2026-11-28: its pixels are read back below, so both canvases are kept in memory, willReadFrequently, not on the
+  // graphics card, where reading them back stalled the frame; perfmemo.js PWARM also builds the crest ahead when a hole opens)
+  const c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d', { willReadFrequently: true });
   g.translate(ox, oy);
   // --- the frame: gold rim, faceted band, gold ring, orb
   const octPt = (r, i) => { const an = Math.PI / 8 + i * Math.PI / 4; return [Math.cos(an) * r, Math.sin(an) * r]; };
@@ -572,7 +574,7 @@ function buildCrest(rank, T) {
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4 + 3; d0[i] = d0[i] >= 110 ? 255 : 0; if (d0[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
   g.putImageData(im0, 0, 0);
   const M3 = 3, cw2 = x1 - x0 + 1 + M3 * 2, ch2 = y1 - y0 + 1 + M3 * 2, c2 = document.createElement('canvas'); c2.width = cw2; c2.height = ch2;
-  const g2 = c2.getContext('2d'); g2.drawImage(c, x0 - M3, y0 - M3, cw2, ch2, 0, 0, cw2, ch2);
+  const g2 = c2.getContext('2d', { willReadFrequently: true }); g2.drawImage(c, x0 - M3, y0 - M3, cw2, ch2, 0, 0, cw2, ch2);
   const im = g2.getImageData(0, 0, cw2, ch2), d = im.data;
   const ring = (col, al) => {
     const [r0, g0, b0] = cssRgba(col), src = new Uint8Array(cw2 * ch2);
@@ -659,8 +661,12 @@ function drawHoleBanner(game, now) {
   ctx.restore();
   // the galaxy, swelling in behind the title (bigger for a bigger hole)
   // (tinted to the tier: violet, blue, crimson, gold, and every colour at once for the apocalypse)
-  ctx.save(); ctx.filter = B.rank >= 9 ? `hue-rotate(${(now / 8) % 360}deg) saturate(1.6)` : `grayscale(1) sepia(1) saturate(3.5) hue-rotate(${Math.round(hueOf(H.acc2) - 38)}deg) brightness(1.15)`;   // tinted wholly to the wings' colour
-  drawGalaxyLight(cx, cy, (50 + T * 9) + (16 + T * 4) * Math.min(1, t / 700), now * (2 + T * 0.4), a, 0.42, now * (2 + T * 0.4) / 2600, true);   // just the galaxy: no space window or glow round it
+  // (phone lag fix 2026-11-28: the tint is worked into the galaxy's colours, caves.js galTint, instead of a filter on every draw)
+  const gf = B.rank >= 9 ? `hue-rotate(${Math.round(now / 8) % 360}deg) saturate(1.6)` : `grayscale(1) sepia(1) saturate(3.5) hue-rotate(${Math.round(hueOf(H.acc2) - 38)}deg) brightness(1.15)`, GT = typeof galTint === 'function' ? galTint(gf) : null;
+  // (tinted wholly to the wings' colour; just the galaxy: no space window or glow round it)
+  ctx.save(); if (GT) GAL_TINT = GT; else ctx.filter = gf;
+  try { drawGalaxyLight(cx, cy, (50 + T * 9) + (16 + T * 4) * Math.min(1, t / 700), now * (2 + T * 0.4), a, 0.42, now * (2 + T * 0.4) / 2600, true); }
+  finally { GAL_TINT = null; }
   ctx.restore();
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   // a ring of runes turning round it (calamity and up)

@@ -23,25 +23,50 @@ const variantFilter = sp => { const S = typeof sp === 'string' && SPECIES[sp]; r
 // screen many times over, or 56 times in the Monster Book. So each variant's frames are coloured once, each in its own padded cell
 // (the gold rim and the glows can't bleed into a neighbour's frame), into one sheet per palette; the variant's bank is then a copy of
 // its monster's with those sheets (registered in IMGS under 'tint:<id>:<pal>') and the frames moved to their new cells.
-const TINT = { pad: 6, banks: {} };
+// PHONE LAG FIX (2026-11-28): a variant spawning in the Wilds had all its sheets coloured on the spot the first time it was drawn,
+// each frame through the filter on its own (40-80 filter passes per palette, three palettes), a hitch as it came into view. Now
+// the frames are laid out plain and the filter runs once over each whole sheet (the padding keeps each glow in its own cell, so it
+// comes out the same), and a variant spawned in the Wilds (out of sight) has its sheets coloured one palette at a time in idle
+// time (tintStep, queued by spawnMonster below and run by perfmemo.js PWARM); until they are ready it is drawn through the filter.
+const TINT = { pad: 6, banks: {}, part: {} };
+function tintStep(sp) {
+  if (TINT.banks[sp]) return true;
+  const f = variantFilter(sp), B = D.monsters[sp]; if (!f || !B || !B.frames) return true;
+  // (not loaded yet: next time)
+  const ims = (B.imgs || [B.img]).map(src => img(src)); if (ims.some(im => !im || !im.complete || !im.naturalWidth)) return false;
+  let Pt = TINT.part[sp];
+  if (!Pt) {
+    const P = TINT.pad, cells = [], frames = [];
+    let x = 0, y = 0, rowH = 0, W = 0; const MAXW = 1024;
+    B.frames.forEach((r, i) => {
+      if (!r) { frames.push(r); cells.push(null); return; }
+      const w = r[2] + P * 2, h = r[3] + P * 2;
+      if (x + w > MAXW) { x = 0; y += rowH; rowH = 0; }
+      cells.push([x, y]); frames.push([x, y, w, h, r[4] - P, r[5] - P]); x += w; rowH = Math.max(rowH, h); W = Math.max(W, x);
+    });
+    Pt = TINT.part[sp] = { cells, frames, W: Math.max(1, W), H: Math.max(1, y + rowH), keys: [] };
+  }
+  const k = Pt.keys.length, im = ims[k], P = TINT.pad;
+  // the plain frames in their padded cells, then the whole sheet through the filter in one pass
+  const a = document.createElement('canvas'); a.width = Pt.W; a.height = Pt.H; const ga = a.getContext('2d'); ga.imageSmoothingEnabled = false;
+  B.frames.forEach((r, i) => { if (r) ga.drawImage(im, r[0], r[1], r[2], r[3], Pt.cells[i][0] + P, Pt.cells[i][1] + P, r[2], r[3]); });
+  const c = document.createElement('canvas'); c.width = Pt.W; c.height = Pt.H; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.filter = f; g.drawImage(a, 0, 0);
+  const key = `tint:${sp}:${k}`; IMGS[key] = c; Pt.keys.push(key);
+  if (Pt.keys.length < ims.length) return false;
+  TINT.banks[sp] = { ...B, imgs: Pt.keys, frames: Pt.frames }; delete TINT.part[sp];
+  return true;
+}
 function tintedBank(sp) {
   if (TINT.banks[sp]) return TINT.banks[sp];
-  const f = variantFilter(sp), B = D.monsters[sp]; if (!f || !B || !B.frames) return null;
-  const ims = (B.imgs || [B.img]).map(src => img(src)); if (ims.some(im => !im || !im.complete || !im.naturalWidth)) return null;   // (not loaded yet: next time)
-  const P = TINT.pad, cells = [], frames = [];
-  let x = 0, y = 0, rowH = 0, W = 0; const MAXW = 1024;
-  B.frames.forEach((r, i) => {
-    if (!r) { frames.push(r); cells.push(null); return; }
-    const w = r[2] + P * 2, h = r[3] + P * 2;
-    if (x + w > MAXW) { x = 0; y += rowH; rowH = 0; }
-    cells.push([x, y]); frames.push([x, y, w, h, r[4] - P, r[5] - P]); x += w; rowH = Math.max(rowH, h); W = Math.max(W, x);
-  });
-  const H = y + rowH, keys = ims.map((im, k) => {
-    const c = document.createElement('canvas'); c.width = Math.max(1, W); c.height = Math.max(1, H); const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.filter = f;
-    B.frames.forEach((r, i) => { if (r) g.drawImage(im, r[0], r[1], r[2], r[3], cells[i][0] + P, cells[i][1] + P, r[2], r[3]); });
-    const key = `tint:${sp}:${k}`; IMGS[key] = c; return key;
-  });
-  return (TINT.banks[sp] = { ...B, imgs: keys, frames });
+  for (let n = 0; n < 8; n++) if (tintStep(sp)) break;
+  return TINT.banks[sp] || null;
+}
+// queued for idle time (perfmemo.js pwarmAdd); without it, built at once as before
+function tintSoon(sp) {
+  if (TINT.banks[sp] || !variantFilter(sp)) return;
+  if (typeof pwarmAdd !== 'function') { tintedBank(sp); return; }
+  // (each step's new sheet is painted there and then, pwarmFlush, not in the frame that first shows it)
+  pwarmAdd('tint:' + sp, () => { const r = tintStep(sp), P = TINT.part[sp], B = TINT.banks[sp], L = B ? B.imgs : P ? P.keys : []; if (L.length && typeof pwarmFlush === 'function') pwarmFlush(IMGS[L[L.length - 1]]); return r; });
 }
 {
   const mp = monsterPreview;
@@ -53,7 +78,8 @@ function tintedBank(sp) {
       return;
     }
     const f = variantFilter(sp); if (!f) return mp(sp, x, y, maxW, maxH, tier, now, anim, maxScale);
-    const TB = tintedBank(sp); if (TB) return mp(TB, x, y, maxW, maxH, tier, now, anim, maxScale);   // (the coloured sheet: no filter per draw)
+    // (the coloured sheet: no filter per draw. TINT.noBuild: a one-off picture, casino.js casinoWallBake, takes the filter instead)
+    const TB = TINT.noBuild ? TINT.banks[sp] : tintedBank(sp); if (TB) return mp(TB, x, y, maxW, maxH, tier, now, anim, maxScale);
     // (until it is ready: the filter, with the caller's own going last, so the book's dark silhouette of a monster not met yet stays dark)
     const prev = ctx.filter && ctx.filter !== 'none' ? ' ' + ctx.filter : '';
     ctx.save(); ctx.filter = f + prev; try { return mp(sp, x, y, maxW, maxH, tier, now, anim, maxScale); } finally { ctx.restore(); }
@@ -65,7 +91,8 @@ function tintedBank(sp) {
   const da = drawActor;
   drawActor = (a, now, opts) => {
     const f = a && a.kind === 'monster' && variantFilter(a.sp); if (!f) return da(a, now, opts);
-    if (!a.bank) { const TB = tintedBank(a.sp); if (TB) a.bank = TB; }   // (world.js draws a.bank when set: the coloured sheet)
+    // (world.js draws a.bank when set: the coloured sheet. In the world it is coloured in idle time: tintSoon above)
+    if (!a.bank) { const TB = TINT.banks[a.sp]; if (TB) a.bank = TB; else tintSoon(a.sp); }
     if (a.bank) return da(a, now, opts);
     ctx.save(); ctx.filter = f; try { return da(a, now, opts); } finally { ctx.restore(); }
   };
@@ -96,6 +123,8 @@ function makeVariantFoe(m, kind) {
   spawnMonster = (w, zi, initial, Rforce) => {
     const m = sm(w, zi, initial, Rforce);
     try { if (m && !m.boss && !m.elite && !SPECIES[m.sp].variant && Math.random() < MORESPAWN.chance) { const K = Math.random() < MORESPAWN.offZone ? MORE_KINDS : MORESPAWN.kinds[zi] || MORESPAWN.kinds[0]; makeVariantFoe(m, K[Math.floor(Math.random() * K.length)]); } } catch (e) {}
+    // (it spawns out of sight: its coloured sheets are made in idle time before it is seen)
+    try { if (m && SPECIES[m.sp] && SPECIES[m.sp].variant) tintSoon(m.sp); } catch (e) {}
     return m;
   };
 }

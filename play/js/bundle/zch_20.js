@@ -1594,567 +1594,350 @@ const MISSED = { away: 3 * 864e5, cap: 2 };
 }
 
 ;
-// ==== js/funnel.js ====
+// ==== js/playtestfix.js ====
 'use strict';
-// FIRST STEPS (2026-11-28; the user: "if 1000 people play i want atleast 20 to be players", BUILD IT). So the user can see
-// where new heroes stop, each hero tells the public game server once when it first reaches each step (ZFUN_STEPS):
-// started, entered the world, won a first fight, got a first card, played 10 minutes, came back another day, came back after
-// 7 days. One tiny POST /stats/step?s=<step>&b=<build>&h=<hero id> per step (tools/serve.py counts them; /stats/funnel shows
-// the table). The hero id is random, made fresh when the hero is created (pr.funnel.id): not the device id, the name, the
-// save or anything about the player. Sent steps are remembered in pr.funnel.sent, so each goes once.
-//   Only from the website's game and the app talking to an https game server (like js/playcount.js), so play on the PC's own
-//   server never counts; never from an automated browser (tools/smoke_test.js); never for heroes made before this file (they
-//   have no pr.funnel and send nothing); and not when SETTINGS > ONLINE > SHARE PLAY STATS is Off (on by default).
-const ZFUN = { tick: 3000, tries: 3, wait: 120000, idRe: /^[A-Za-z0-9]{16,40}$/, run: 0, busy: false, until: 0, fails: {} };
-// the step keys match tools/serve.py FUNNEL_STEPS; each test is asked of the hero in play (F: its pr.funnel)
-const ZFUN_STEPS = [
-  { k: 'start', ok: () => true },
-  { k: 'world', ok: g => g.scene === 'world' },
-  { k: 'fight', ok: (g, pr) => !!(pr.stats && pr.stats.kills > 0) },
-  { k: 'card',  ok: (g, pr, F) => zfunNewCard(pr, F) },
-  { k: 'min10', ok: (g, pr) => (pr.playMs || 0) >= 600000 },
-  // (a later session: the day this page was opened, not a clock that ticked past midnight while playing)
-  { k: 'day2',  ok: (g, pr, F) => typeof F.d0 === 'number' && ZFUN.run > F.d0 },
-  { k: 'day7',  ok: (g, pr, F) => typeof F.d0 === 'number' && ZFUN.run - F.d0 >= 7 },
-];
-const zfunDay = () => (typeof dayNo === 'function' ? dayNo() : Math.floor(Date.now() / 864e5));
-ZFUN.run = zfunDay();
-const zfunId = () => { const r = new Uint32Array(4); crypto.getRandomValues(r); return Array.from(r, n => n.toString(36).padStart(7, '0')).join('').slice(0, 24); };
-// a card the hero did not start with, in the bag or in storage (fusing makes one too)
-function zfunNewCard(pr, F) {
-  const had = new Set(F.c0 || []), all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])];
-  return all.some(c => c && c.uid != null && !had.has(c.uid));
-}
-// a new hero gets its funnel record at creation: the random id, the day it was made and its starting cards. LIST2 item 6: at real
-// hero creation (firstday.js fdNewHero, called by ui.js customDone), no longer in newProfile, so throwaway profiles (CPU and P2
-// opponents, the title's stand-in) get no id
-function zfunStart(pr) {
-  try { if (pr && !pr.funnel) pr.funnel = { id: zfunId(), d0: zfunDay(), c0: (pr.cards || []).map(c => c && c.uid).filter(u => u != null), sent: {} }; } catch (e) {}
-  return pr;
-}
-if (typeof fdNewHero === 'function') { const base = fdNewHero; fdNewHero = pr => { const r = base(pr); zfunStart(pr); return r; }; }
-// SETTINGS > ONLINE: SHARE PLAY STATS (on unless turned off; pressing it toggles and says in one line what it shares)
-if (typeof SET.funnel !== 'boolean') SET.funnel = true;
-SET_ROWS.push({ id: 'funnel', name: 'SHARE PLAY STATS', steps: null, label: () => (SET.funnel ? 'On  (anonymous)' : 'Off'), act: () => {
-  SET.funnel = !SET.funnel; SET.funnelNote = 1; setSave();
-  if (window.GAME) GAME.toast(SET.funnel ? 'Thank you! Only how far new heroes get is counted: no name, no save, nothing about you' : 'Play stats off: nothing is sent', '#9fd8ff');
-} });
-{ const G = SET_GROUPS.find(g => g.name === 'ONLINE'); if (G) { const i = G.ids.indexOf('server'); G.ids.splice(i < 0 ? G.ids.length : i + 1, 0, 'funnel'); } }
-const zfunOn = () => !!(SET.funnel && !navigator.webdriver && window.ZCH_STATIC && typeof srvBase === 'function' && /^https:/i.test(srvBase()));
-function zfunTick() {
-  const g = window.GAME; if (ZFUN.busy || Date.now() < ZFUN.until || !g || !g.profile || g.scene === 'title' || !zfunOn()) return;
-  const pr = g.profile, F = pr.funnel;
-  if (!F || typeof F !== 'object' || !ZFUN.idRe.test(F.id || '')) return;
-  // (only a hero that is saved on this device: not a co-op guest's stand-in made for one visit)
-  const S = g.saved && g.saved.funnel; if (!S || S.id !== F.id) return;
-  if (!F.sent || typeof F.sent !== 'object') F.sent = {};
-  const st = ZFUN_STEPS.find(s => !F.sent[s.k] && (ZFUN.fails[s.k] || 0) < ZFUN.tries && (() => { try { return s.ok(g, pr, F); } catch (e) { return false; } })());
-  if (!st) return;
-  const b = String(window.ZCH_BUILD || 'dev').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'dev';
-  ZFUN.busy = true;
-  fetch(srvUrl(`stats/step?s=${st.k}&b=${encodeURIComponent(b)}&h=${F.id}`), { method: 'POST', keepalive: true })
-    .then(r => {
-      if (!r.ok) throw new Error(r.status);
-      // (marked on the hero in play and on the saved one; the next save keeps it, and the server ignores a repeat anyway)
-      F.sent[st.k] = 1; if (S !== F) { S.sent = S.sent && typeof S.sent === 'object' ? S.sent : {}; S.sent[st.k] = 1; }
-    })
-    .catch(() => { ZFUN.fails[st.k] = (ZFUN.fails[st.k] || 0) + 1; ZFUN.until = Date.now() + ZFUN.wait; })
-    .then(() => { ZFUN.busy = false; });
-}
-setInterval(() => { try { zfunTick(); } catch (e) { ZFUN.busy = false; } }, ZFUN.tick);
-// Batch 5 item 9: A ONE-TIME NOTE ABOUT PLAY STATS. The setting stays on by default, but a brand-new hero (one with a
-// pr.funnel record) is told once, calmly, what is counted: after Grandpa's errand (firstday.js) is done, at a quiet moment
-// (in the world, no menu, banner or tip up, no monster near, for a few seconds). [OK] keeps it on, [TURN OFF] turns it off.
-// Remembered in the settings (SET.funnelNote), not the save, so it is never shown again on this device. Only shown where the
-// stats could really be sent (zfunOn: the website's game or the app); window.zfunNoteShow() opens it anywhere for a look.
-// Keys: left / right, A / D or Tab move · Enter / Space pick · Esc = OK · a click or tap on a button. A gamepad works through
-// its menu keys (A = Enter, B = Escape, the d-pad = arrows).
-const ZFUN_NOTE = { quietMs: 4000, near: 220, guard: 450, quiet: 0, last: 0, box: { x: 130, y: 104, w: 380, h: 140 } };
-function zfunNoteBtn(i) { const B = ZFUN_NOTE.box; return { x: VW / 2 - 108 + i * 116, y: B.y + B.h - 34, w: 100, h: 20, label: i ? 'TURN OFF' : 'OK' }; }
-function zfunNoteQuiet(game) {
-  const w = game.world, p = w && w.player;
-  if (game.scene !== 'world' || game.menu || game.banner || game.tip || game.net || !p || p.dead || p.driving) return false;
-  return !w.actors.some(a => a.kind === 'monster' && !a.dead && Math.abs(a.x - p.x) < ZFUN_NOTE.near && Math.abs(a.y - p.y) < ZFUN_NOTE.near);
-}
-function zfunNoteDue(game) {
-  const pr = game.profile;
-  if (SET.funnelNote || !SET.funnel || navigator.webdriver || !pr || !pr.funnel || !zfunOn()) return false;
-  return !pr.firstDay || pr.firstDay.step === 'done';
-}
-function zfunNoteShow(game = window.GAME) {
-  if (!game) return;
-  SET.funnelNote = 1; setSave();
-  game.openMenu({ type: 'zfunnote', t: 0, sel: 0 });
-}
-window.zfunNoteShow = zfunNoteShow;
-if (typeof dailyTick === 'function') { const base = dailyTick; dailyTick = (game, w, ...r) => {
-  const out = base(game, w, ...r);
-  try {
-    const now = performance.now(), dt = Math.min(100, now - (ZFUN_NOTE.last || now)); ZFUN_NOTE.last = now;
-    if (!SET.funnelNote && zfunNoteDue(game) && zfunNoteQuiet(game)) { ZFUN_NOTE.quiet += dt; if (ZFUN_NOTE.quiet >= ZFUN_NOTE.quietMs) zfunNoteShow(game); }
-    else ZFUN_NOTE.quiet = 0;
-  } catch (e) {}
-  return out;
-}; }
-function zfunNotePick(game, i) {
-  game.closeMenu();
-  if (i === 1) { SET.funnel = false; setSave(); game.toast('Play stats off: nothing is sent. (SETTINGS > ONLINE to change it)', '#9fd8ff'); }
-}
-function updateZfunNote(game, m, dt) {
-  m.t += dt; if (m.t < ZFUN_NOTE.guard) return;
-  const k = navInput(), A = zfunNoteBtn(0), B = zfunNoteBtn(1);
-  const over = b => mouse.x >= b.x && mouse.x < b.x + b.w && mouse.y >= b.y && mouse.y < b.y + b.h;
-  if (over(A)) m.sel = 0; else if (over(B)) m.sel = 1;
-  if (clicked(A.x, A.y, A.w, A.h)) { mouse.click = false; return zfunNotePick(game, 0); }
-  if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; return zfunNotePick(game, 1); }
-  if (k.l || k.r || hit('Tab')) m.sel = 1 - m.sel;
-  else if (k.ok || hit('Space')) zfunNotePick(game, m.sel);
-  else if (k.back) zfunNotePick(game, 0);
-}
-function drawZfunNote(game, m, now) {
-  const B = ZFUN_NOTE.box, k = Math.min(1, m.t / 300);
-  ctx.save(); ctx.globalAlpha = k;
-  ctx.fillStyle = 'rgba(6,4,14,0.55)'; ctx.fillRect(0, 0, VW, VH);
-  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
-  goldTitle('A SMALL NOTE', VW / 2, B.y + 24, 12, now);
-  text('This game counts, with no name or anything about you,', VW / 2, B.y + 46, '#fff4d8', 8);
-  text('how far new heroes get, to make the start friendlier.', VW / 2, B.y + 59, '#fff4d8', 8);
-  text('You can change it any time: SETTINGS > ONLINE > SHARE PLAY STATS', VW / 2, B.y + 78, '#e8dcc0', 7);
-  for (let i = 0; i < 2; i++) popupButton({ ...zfunNoteBtn(i), primary: m.sel === i, col: i ? '#c8d0de' : '#ffe08a' }, now);
-  text('Enter / click: choose  ·  Esc: OK', VW / 2, B.y + B.h + 10, '#e8e2cf', 7);
-  ctx.restore();
-}
-MAIN_MENU_UPDATE.zfunnote = (g, m2, d) => updateZfunNote(g, m2, d);
-MAIN_MENU_DRAW.zfunnote = (g, m2, t) => drawZfunNote(g, m2, t);
+// PHONE PLAYTEST FIXES (2026-11-28; the user sent a playtest list, then "1-12, BUILD IT"). In one file so nobody else's files change:
+//   6  SUMMON RESULTS: once the cards have flipped, a click or tap on one opens it big with its spell and passives (any key,
+//      click or tap closes it). Enter / Space / Esc, or a tap away from the cards, go back to the machine as before.
+//   7  AUTO BEST on the DECK page (the Magic Circuit): a button beside the element chips fills the deck with your strongest
+//      cards, keeping the cards on Q / E / R and locked cards (deckplus.js bestDeck's rule; level cards left out). U undoes it.
+//   11 THE ☰ MENU CORNER at the bottom right is not drawn on touch screens: touch.js already ignores taps there (it lies
+//      under ATTACK), so it was a button that did nothing. ☰ at the top left opens the menu on phones.
 
-;
-// ==== js/calmstart.js ====
-'use strict';
-// ONE THING AT A TIME (2026-11-28, the user: "Yes, fix then publish"). On a new hero's first fight the STATUS WINDOW tip, the
-// big place banner (VERDANT FIELDS, with its Chapter I line, journey.js game.banner) and the rest landed on screen at once.
-// Now a new tip waits while a place or chapter banner is showing, and for a short breath after it fades; a tip already on
-// screen is left alone, and nothing is lost: tips stay in their queue (tips.js tipQ) and come a moment later.
-const TIPHOLD = { after: 1500 };
+// ---------------------------------------------------------------- 6: tap a summoned card to see it
+const SPEEK = { card: { w: 150, h: 220 }, panel: { w: 260, h: 230 } };
+// where each card of the reveal rests (the same layout as gacha.js drawSummonReveal, without the bob)
+function speekRects(m) {
+  const V = REVEAL, R = m.results || [], n = R.length, S = n > 1 ? V.small : V.big, cols = n > 1 ? V.cols : 1, W = S.w, H = S.h, gapX = S.gapX || 0, gapY = S.gapY || 0;
+  const gx0 = VW / 2 - (cols * (W + gapX) - gapX) / 2, gy0 = S.y;
+  return R.map((c, i) => ({ c, x: gx0 + (i % cols) * (W + gapX), y: gy0 + Math.floor(i / cols) * (H + gapY), w: W, h: H }));
+}
 {
-  const base = drawTip;
-  drawTip = (game, now, dt) => {
-    const B = game && game.banner;
-    if (B) TIPHOLD.until = performance.now() + TIPHOLD.after;
-    // (no tip is up yet, and a banner is up or has just faded: hold the next tip back)
-    if (game && !game.tip && (B || performance.now() < (TIPHOLD.until || 0))) return;
-    return base(game, now, dt);
-  };
-}
-
-;
-// ==== js/touchwords.js ====
-'use strict';
-// TOUCH WORDS (LIST2 items 13 and 12, 2026-11-28, the user: "build it"). On a phone the tips, the UNLOCKED card, the title's
-// rotating tips and the TRY AGAIN / welcome-back cards said "Hold L", "Press V", "Press Z (or the pill on the left)", "X opens
-// the log", "Shift dashes", "Press 5-8": keys a phone does not have. While touch is on (touch.js TOUCH.on) those phrases are
-// said with the phone's own buttons (touch.js: ATTACK, DASH, BLOCK, LAYER, FUSE, TALK, POTION, BAG, MAP, MEALS, MORE and its
-// PARTNER, PETS, LOG, TITLES, WORKSHOP, SETS, TOWER, SEASON, BOOK and HUB, and ☰ for the pause menu). Keys named inside a menu
-// ("Tab ▸ STATS ▸ Auto spend (V)") stay: those menus' hint lines are tappable keys on a phone.
-// Item 12: Large text on a phone is about 1.3x (settings.js), so the busiest boxes are kept inside: a line too wide for its card
-// shrinks a little (never under ~9 px) and is then cut with an ellipsis; the UNLOCKED card's line wraps onto two; the tip's lines
-// and the FIRST STEPS rows get a little more room; the trackers' lines are cut short past TWORDS.trackW.
-// Nothing here is saved. A mouse and keyboard see everything exactly as before.
-const TWORDS = { memo: new Map(), minK: 0.86, unlockW: 284, goalW: 304, titleW: VW - 24, trackW: 300, tipRow: 10, fgRow: 11, fgW: 176, fg0: null,
-  rules: [
-    [/Press Z \(or the pill on the left\)/g, 'Tap MORE ▸ WORKSHOP'],
-    [/\bDash \(Shift\)/g, 'DASH'],
-    [/\(Shift or K\)/g, '(the DASH button)'],
-    [/\bShift dashes you\b/g, 'DASH gets you'],
-    [/\bShift dashes\b/g, 'DASH gets you'],
-    [/\bShift\b/g, 'DASH'],
-    [/Press 5, 6, 7 or 8 to use a potion from your item belt/g, 'Tap POTION, or a socket of your item belt, to drink a potion'],
-    [/\bkeys 5-8 drink one\b/g, 'POTION or the item belt drinks one'],
-    [/\bPress 5-8\b/g, 'Tap the item belt'],
-    [/\bpress 5-8\b/g, 'tap the item belt'],
-    [/\b(keys )?5-8\b/g, 'the item belt'],
-    [/\bHold L to block\b/g, 'Hold BLOCK to guard'],
-    [/\bHold L\b/g, 'Hold BLOCK'],
-    [/\bhold L\b/g, 'hold BLOCK'],
-    [/\bthe L button\b/g, 'the BLOCK button'],
-    [/\bPress V\b/g, 'Tap LAYER'],
-    [/\bpress V\b/g, 'tap LAYER'],
-    [/\bV releases it\b/g, 'LAYER releases it'],
-    [/\(Q\/E\/R\/C\)/g, '(the spell buttons and FUSE)'],
-    [/\bQ ?\/ ?E ?\/ ?R\b/g, 'the spell buttons'],
-    [/\bwith C in battle\b/g, 'with FUSE in battle'],
-    [/\bPress Enter\b/g, 'Tap TALK'],
-    [/\bpress Enter\b/g, 'tap TALK'],
-    [/\bEnter beside\b/g, 'TALK beside'],
-    [/\bPress M\b/g, 'Tap MAP'],
-    [/\(press B\)/g, '(MEALS)'],
-    [/\bPress B\b/g, 'Tap MEALS'],
-    [/\bpress B\b/g, 'tap MEALS'],
-    [/\(N ▸ FOOD\)/g, '(MORE ▸ PETS ▸ FOOD)'],
-    [/\bPress N\b/g, 'Tap MORE ▸ PETS'],
-    [/\bPress P\b/g, 'Tap MORE ▸ SEASON'],
-    [/\bP opens\b/g, 'MORE ▸ SEASON opens'],
-    [/\bPress X\b/g, 'Tap MORE ▸ LOG'],
-    [/\bX opens\b/g, 'MORE ▸ LOG opens'],
-    [/\bPress Z\b/g, 'Tap MORE ▸ WORKSHOP'],
-    [/\bPress O\b/g, 'Tap MORE ▸ SETS'],
-    [/\bPress U\b/g, 'Tap MORE ▸ TOWER'],
-    [/\bPress Y\b/g, 'Tap MORE ▸ TITLES'],
-    [/\bY opens your titles\b/g, 'MORE ▸ TITLES opens your titles'],
-    [/\(H\)/g, '(MORE ▸ HUB)'],
-    [/Monster Book \(-\)/g, 'Monster Book (MORE ▸ BOOK)'],
-    [/Press 0 to turn the music and sound on or off\./g, '☰ ▸ SETTINGS ▸ SOUND sets the music and sound.'],
-    [/\bEsc ▸/g, '☰ ▸'],
-    [/\bEsc now shows\b/g, '☰ now shows'],
-    [/\bOpen Tab\b/g, 'Open BAG'],
-    [/\bTab ▸ BAG ▸/g, 'BAG ▸'],
-    [/\bTab ▸/g, 'BAG ▸'],
-    [/\(Tab\)/g, '(BAG)'],
-    [/\bHold its key\b/g, 'Hold its button'],
-    [/\bHold the skill key\b/g, 'Hold the spell button'],
-    [/\bPress attack\b/g, 'Tap ATTACK'],
-    [/\bpress attack\b/g, 'tap ATTACK'],
-    [/\bclick or tap\b/g, 'tap'],
-    [/\bClick\b/g, 'Tap'],
-    [/\bclick\b/g, 'tap'],
-  ] };
-const twOn = () => typeof TOUCH !== 'undefined' && TOUCH.on;
-const twLarge = () => twOn() && typeof SET !== 'undefined' && SET.textSize === 'large';
-// a string in touch wording (kept, as the same few lines are drawn every frame)
-function twTouch(str) {
-  if (typeof str !== 'string' || !str) return str;
-  const M = TWORDS.memo; let out = M.get(str); if (out !== undefined) return out;
-  out = str; for (const [re, to] of TWORDS.rules) out = out.replace(re, to);
-  if (M.size > 600) M.clear();
-  M.set(str, out); return out;
-}
-// a string cut with an ellipsis until it is no wider than maxW (k: the scale it will be drawn at)
-function twTrim(str, size, bold, maxW, k = 1) {
-  let s = String(str); while (s.length > 4 && textW(s, size, bold) * k > maxW) s = s.slice(0, -2) + '…';
-  return s;
-}
-// text() through t1, kept within maxW: drawn a little smaller first (TWORDS.minK at most), then cut
-function twFit(t1, self, str, x, y, col, size = 10, align = 'center', bold = true, maxW = VW) {
-  const s0 = String(str), w = textW(s0, size, bold);
-  if (w <= maxW) return t1.call(self, s0, x, y, col, size, align, bold);
-  const k = Math.max(TWORDS.minK, maxW / w), s = twTrim(s0, size, bold, maxW, k);
-  ctx.save(); ctx.translate(x, y); ctx.scale(k, k);
-  try { return t1.call(self, s, 0, 0, col, size, align, bold); } finally { ctx.restore(); }
-}
-// runs draw() with text() swapped for fn(t1, ...its arguments), and always puts it back
-function twWithText(fn, draw) {
-  const t1 = text;
-  text = function (...a) { return fn(t1, this, ...a); };
-  try { return draw(); } finally { text = t1; }
-}
-// ---------------------------------------------------------------- the tip window (tips.js drawTip)
-// its message is reworded for the time it draws (TIPS itself is put back at once); on Large text its lines sit 10 px apart (9:
-// the letters touched) and the tip's title is kept inside the window
-if (typeof drawTip === 'function') {
-  const base = drawTip;
-  drawTip = (game, now, dt) => {
-    if (!twOn() || !game || typeof TIPS === 'undefined') return base(game, now, dt);
-    const id = game.tip ? game.tip.id : (game.tipQ || [])[0], T0 = id && TIPS[id];
-    if (!T0) return base(game, now, dt);
-    TIPS[id] = [T0[0], twTouch(T0[1])];
-    const large = twLarge(), titleW = 178 * 886 / 1082 - 35;
-    let n = 0, y0 = 0;
+  const base = updateGacha;
+  updateGacha = (game, m, dt) => {
     try {
-      return twWithText((t1, self, str, x, y, col, size, align, bold) => {
-        if (large && size === 6.5 && bold === false) { if (!n) y0 = y; y = y0 + n * TWORDS.tipRow; n++; }
-        if (size === 9 && align === 'left') return twFit(t1, self, str, x, y, col, size, align, bold, titleW);
-        return t1.call(self, str, x, y, col, size, align, bold);
-      }, () => base(game, now, dt));
-    } finally { TIPS[id] = T0; }
-  };
-}
-// ---------------------------------------------------------------- the UNLOCKED card (unlocks.js drawUnlockCard)
-// its how-to line in touch wording, on one line or wrapped onto two inside the card (it was one line, which Large text pushed
-// past the card's edges)
-if (typeof drawUnlockCard === 'function') {
-  const base = drawUnlockCard;
-  drawUnlockCard = (game, now, ...r) => {
-    const C = game && game.unlockCard, U = C && typeof UNLOCK_BY !== 'undefined' && UNLOCK_BY[C.id];
-    if (!twOn() || !U || !U.how) return base(game, now, ...r);
-    const how = U.how;
-    return twWithText((t1, self, str, x, y, col, size = 10, align = 'center', bold = true) => {
-      if (str !== how) return t1.call(self, str, x, y, col, size, align, bold);
-      const s = twTouch(how), W = TWORDS.unlockW;
-      if (textW(s, size, bold) <= W) return t1.call(self, s, x, y, col, size, align, bold);
-      let L = wrap(s, W - 8, size);
-      if (L.length > 2) L = wrap(s, (W - 8) / TWORDS.minK, size);
-      if (L.length > 2) L = [L[0], L.slice(1).join(' ')];
-      twFit(t1, self, L[0], x, y - 5.5, col, size, align, bold, W);
-      if (L[1]) twFit(t1, self, L[1], x, y + 5.5, col, size, align, bold, W);
-    }, () => base(game, now, ...r));
-  };
-}
-// ---------------------------------------------------------------- the story cards (unlocks.js drawGoalCard)
-// TRY AGAIN's tips and the welcome-back lines (sessionrecap.js), the FIRST STEPS welcome (firstgoals.js): touch wording, and each
-// line kept inside the 320 px card
-if (typeof drawGoalCard === 'function') {
-  const base = drawGoalCard;
-  drawGoalCard = (game, now, ...r) => {
-    if (!twOn() || !game || !game.goalCard) return base(game, now, ...r);
-    return twWithText((t1, self, str, x, y, col, size, align, bold) => twFit(t1, self, twTouch(str), x, y, col, size, align, bold, TWORDS.goalW), () => base(game, now, ...r));
-  };
-}
-// ---------------------------------------------------------------- the title (sessionrecap.js: its rotating tips and THIS SESSION)
-if (typeof drawTitle === 'function') {
-  const base = drawTitle;
-  drawTitle = (game, m, now, ...r) => {
-    if (!twOn()) return base(game, m, now, ...r);
-    const y0 = typeof RECAP !== 'undefined' ? RECAP.y - 2 : VH, y1 = y0 + 30;
-    return twWithText((t1, self, str, x, y, col, size, align, bold) => {
-      const s = typeof str === 'string' ? str : String(str);
-      if (s.startsWith('Tip: ') || (y >= y0 && y <= y1)) return twFit(t1, self, twTouch(s), x, y, col, size, align, bold, TWORDS.titleW);
-      return t1.call(self, str, x, y, col, size, align, bold);
-    }, () => base(game, m, now, ...r));
-  };
-}
-// ---------------------------------------------------------------- the spell bar's LAYER line (hud.js drawSpellBar)
-// while transcended it said "press V" and "Q / E / R / C or click": on a phone, tap LAYER and tap the cards on the bar
-if (typeof drawSpellBar === 'function') {
-  const base = drawSpellBar;
-  drawSpellBar = function (...a) {
-    if (!twOn()) return base.apply(this, a);
-    return twWithText((t1, self, str, ...r) => {
-      let s = str;
-      if (typeof s === 'string') {
-        if (s.startsWith('Pick cards to layer:')) s = 'Pick cards to layer: tap them on the bar';
-        else if (/^LAYER ×\d+ ready — press /.test(s)) s = s.replace(/— press .*$/, '— tap LAYER');
+      if (m.peek) {
+        m.t += dt;
+        if (mouse.click || hit('Enter', 'Space', 'Escape', 'KeyJ', 'KeyF')) { mouse.click = false; consume('Enter'); consume('Space'); consume('Escape'); m.peek = null; }
+        return;
       }
-      return t1.call(self, s, ...r);
-    }, () => base.apply(this, a));
+      if (m.results && !m.allView && mouse.click && m.t > 300) {
+        const done = m.t > m.intro + REVEAL.flipAt + m.results.length * REVEAL.flipEach + 500;
+        if (done) for (const R of speekRects(m)) if (mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y - 3 && mouse.y < R.y + R.h + 3) { mouse.click = false; m.peek = { c: R.c, at: performance.now() }; return; }
+      }
+    } catch (e) { m.peek = null; }
+    return base(game, m, dt);
   };
 }
-// ---------------------------------------------------------------- the trackers (chapters.js, quests.js, daily.js)
-// on Large text a very long goal line is cut short (an ellipsis) so it never runs under the phone's ☰ button. The side list's
-// lines are cut while it gathers them (drawQuestTracker sizes its band to what it gathered), the story tracker's as it draws.
-if (typeof drawStoryTracker === 'function' && typeof drawQuestTrackerLines === 'function') {
-  const trim = (t1, self, str, x, y, col, size = 10, align = 'center', bold = true) =>
-    t1.call(self, typeof str === 'string' && align === 'right' ? twTrim(str, size, bold, TWORDS.trackW) : str, x, y, col, size, align, bold);
-  const bs = drawStoryTracker;
-  drawStoryTracker = (game, w, now, ...r) => (twLarge() ? twWithText(trim, () => bs(game, w, now, ...r)) : bs(game, w, now, ...r));
-  const bq = drawQuestTrackerLines;
-  drawQuestTrackerLines = (game, now, ...r) => (twLarge() ? twWithText(trim, () => bq(game, now, ...r)) : bq(game, now, ...r));
-}
-// ---------------------------------------------------------------- FIRST STEPS (firstgoals.js)
-// on Large text on a phone its rows are 11 px apart (9: the 10 px letters overlapped) and the panel a little wider; set back
-// to firstgoals.js's own values otherwise
-if (typeof FGOAL === 'object' && typeof drawQuestTracker === 'function') {
-  TWORDS.fg0 = { row: FGOAL.row, w: FGOAL.w };
-  const base = drawQuestTracker;
-  drawQuestTracker = (game, now, ...r) => {
-    const big = twLarge(), F = TWORDS.fg0;
-    FGOAL.row = big ? Math.max(F.row, TWORDS.fgRow) : F.row; FGOAL.w = big ? Math.max(F.w, TWORDS.fgW) : F.w;
-    return base(game, now, ...r);
-  };
-}
-
-;
-// ==== js/phonefit.js ====
-'use strict';
-// PHONE FIT (LIST2 items 15 and 16, 2026-11-28, the user: "build it"). Touch only (touch.js TOUCH.on).
-// 15 BIGGER TAP TARGETS: the first-day screens' small buttons (firstday.js: the name box and its dice, 22 px; START, 26 px; the
-//    look button and the partner picker's CHOOSE / See all, 22 px) and the folded FIRST STEPS pill (firstgoals.js, 13 px) are
-//    targets at least PFIT.need game px tall and wide for a finger, through touch.js's near-miss slack (CLK.grow). They look the same.
-// 16 FAST ON A SLOW PHONE: a phone starts at SHARP (2x) rendering. On a touch device with little memory or few cores
-//    (navigator.deviceMemory <= 4 or hardwareConcurrency <= 4), or whose frames take over PFIT.slowMs (the median over the first
-//    PFIT.sampleMs of play), a calm card offers once to switch PERFORMANCE to FAST, which applies the next time the game loads.
-//    The answer is kept (settings.js SET.fastAsked) and nothing changes without a yes; choosing PERFORMANCE in SETTINGS counts too.
-const PFIT = { need: 34, slowMs: 40, sampleMs: 20000, waitMs: 20000, firstDayMs: 90000, gaps: [], playMs: 0, last: 0, slow: null, low: null, at: 0 };
-// ---------------------------------------------------------------- 15: the small first-day buttons
-if (typeof CLK === 'object' && Array.isArray(CLK.grow)) {
-  const same = (b, R) => !!R && b.x === R.x && b.y === R.y && b.w === R.w && b.h === R.h;
-  CLK.grow.push(b => {
-    if (typeof FDQ !== 'undefined' && (same(b, FDQ.name) || same(b, FDQ.dice) || same(b, FDQ.start) || same(b, FDQ.look))) return PFIT.need;
-    if (typeof FDP !== 'undefined' && (same(b, FDP.see) || same(b, FDP.pick))) return PFIT.need;
-    if (typeof FGOAL !== 'undefined' && FGOAL.rect && FGOAL.rect.h < PFIT.need && same(b, FGOAL.rect)) return PFIT.need;
-    if (PFIT.btns && PFIT.btns.some(B => same(b, B))) return PFIT.need;
-    return 0;
-  });
-}
-// ---------------------------------------------------------------- 16: a slow phone is offered FAST once
-const pfitLowEnd = () => {
-  if (PFIT.low == null) { const n = navigator, m = n.deviceMemory, c = n.hardwareConcurrency; PFIT.low = (m > 0 && m <= 4) || (c > 0 && c <= 4); }
-  return PFIT.low;
-};
-const pfitWanted = () => typeof TOUCH !== 'undefined' && TOUCH.on && typeof SET !== 'undefined' && !SET.fast && !SET.fastAsked && typeof RES !== 'undefined' && RES !== 1;
-// frame times: the gap between drawn frames while you play in the world (no menu, page in view), the first PFIT.sampleMs of it
 {
-  const base = endFrameInput;
-  endFrameInput = (...a) => {
+  const base = drawGacha;
+  drawGacha = (game, m, now) => {
+    const r = base(game, m, now);
+    const P = m.peek; if (!P || !P.c) return r;
     try {
-      const G = window.GAME, t = performance.now(), d = t - (PFIT.last || t); PFIT.last = t;
-      if (pfitWanted() && G && G.scene === 'world' && !G.menu && !document.hidden && d > 0 && d < 250) {
-        PFIT.playMs += d;
-        if (PFIT.slow == null) {
-          PFIT.gaps.push(d);
-          if (PFIT.playMs >= PFIT.sampleMs) { const s = PFIT.gaps.slice().sort((x, y) => x - y); PFIT.slow = s[Math.floor(s.length / 2)] > PFIT.slowMs; PFIT.gaps = []; }
-        }
-        pfitMaybeAsk(G);
+      const k = Math.min(1, (performance.now() - P.at) / 180), C = SPEEK.card, Pn = SPEEK.panel, gap = 14, total = C.w + gap + Pn.w, x0 = VW / 2 - total / 2;
+      ctx.save(); ctx.globalAlpha = k;
+      ctx.fillStyle = 'rgba(8,5,14,0.78)'; ctx.fillRect(0, 0, VW, VH);
+      drawCardFlip(P.c, x0 + C.w / 2, VH / 2 - 4, C.w, C.h, 1, now);
+      drawCardDetails(P.c, x0 + C.w + gap, VH / 2 - Pn.h / 2 - 4, Pn.w, Pn.h, now);
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; rrect(ctx, VW / 2 - 90, VH - 20, 180, 14, 5); ctx.fill();
+      text('Tap or press any key to go back', VW / 2, VH - 13, '#ffe9a8', 7);
+      ctx.restore();
+    } catch (e) { m.peek = null; }
+    return r;
+  };
+}
+// a hint under the cards once they have all turned
+{
+  const base = drawGacha;
+  drawGacha = (game, m, now) => {
+    const r = base(game, m, now);
+    try {
+      if (m.results && !m.peek && !m.allView && m.t > m.intro + REVEAL.flipAt + m.results.length * REVEAL.flipEach + 500) {
+        const s = typeof TOUCH === 'object' && TOUCH.on ? 'Tap a card to see it · tap away to go on' : 'Click a card to see it · Enter to go on', w = textW(s, 7) + 16;
+        ctx.fillStyle = 'rgba(0,0,0,0.62)'; rrect(ctx, VW / 2 - w / 2, VH - 21, w, 14, 5); ctx.fill();
+        text(s, VW / 2, VH - 14, '#ffe9a8', 7);
       }
     } catch (e) {}
-    return base(...a);
+    return r;
   };
 }
-// a calm moment: alone in the world, nothing else on screen, no monster close, past the first steps of a new hero
-function pfitCalm(G) {
-  const w = G.world, p = w && w.player, pr = G.profile; if (!p || p.dead || !pr || G.net) return false;
-  if (G.goalCard || G.unlockCard || G.levelFx || G.banner || G.holeBanner || G.tip) return false;
-  if (typeof fdActive === 'function' && fdActive(pr) && PFIT.playMs < PFIT.firstDayMs) return false;
-  return !(w.actors || []).some(o => o.kind === 'monster' && !o.dead && !o.ally && Math.hypot(o.x - p.x, o.y - p.y) < 170);
+
+// ---------------------------------------------------------------- 7: AUTO BEST on the Magic Circuit page
+const ABEST = () => ({ x: PAGE_R.x + PAGE_R.w - 13 - 50, y: 85, w: 50, h: 15 });
+function abestFill(game, m) {
+  const pr = game.profile, max = deckMax(pr), keep = deckKeep(pr).filter(u => { const c = pr.cards.find(x => x.uid === u); return c && !c.hl; });
+  const score = c => (c.tier || 0) * 1000 + cardPassives(c).length * 100 + ((cardSpell(c) || {}).power || 0) / 10;
+  const kinds = new Set(keep.map(u => (pr.cards.find(c => c.uid === u) || {}).sp)), deck = keep.slice();
+  for (const c of pr.cards.filter(c => c && !c.fusion && !c.hl && !deck.includes(c.uid)).sort((a, b) => score(b) - score(a))) {
+    if (deck.length >= max) break; if (kinds.has(c.sp)) continue; kinds.add(c.sp); deck.push(c.uid);
+  }
+  const same = deck.length === pr.deck.length && deck.every(u => pr.deck.includes(u));
+  if (same) { game.toast('Your deck is already your best', '#8fffd0'); return; }
+  // (the undo step is kept by deckplus.js's updateInventory wrapper, which sees the deck change)
+  pr.deck = deck; if (typeof deckSynCache !== 'undefined') deckSynCache = { key: null };
+  game.save(); if (game.refreshPlayer) game.refreshPlayer();
+  if (m.circuit) m.circuit.cur = Math.min(pr.deck.length, max - 1);
+  game.toast(`Best deck: ${deck.length} strongest cards in, your spell keys${(pr.deckLock || []).length ? ' and locked cards' : ''} kept (U: undo)`, '#8fffd0');
 }
-function pfitMaybeAsk(G) {
-  if (PFIT.playMs < PFIT.waitMs || !(pfitLowEnd() || PFIT.slow)) return;
-  if (performance.now() - PFIT.at < 3000) return;
-  PFIT.at = performance.now();
-  if (!pfitCalm(G)) return;
-  G.openMenu({ type: 'pfast', t: 0, sel: 0 });
+{
+  const base = updateCircuit;
+  updateCircuit = (game, m) => {
+    try {
+      const B = ABEST();
+      if (!m.circuit.pass && !m.circuit.list && clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; abestFill(game, m); return; }
+    } catch (e) {}
+    return base(game, m);
+  };
 }
-// the card: the game's own popup look (inventory.js drawIronFrame, drawSlatePage, goldTitle, popupButton)
-const pfitBox = () => { const w = 380, h = 136; return { x: Math.round((VW - w) / 2), y: Math.round((VH - h) / 2) - 10, w, h }; };
-function pfitBtns(m) {
-  const B = pfitBox(), touch = typeof TOUCH !== 'undefined' && TOUCH.on, h = touch ? 26 : 20, w = 150, y = B.y + B.h - h - 14;
-  const out = [{ x: VW / 2 - w - 6, y, w, h, label: 'SWITCH TO FAST', primary: m.sel === 0, col: '#8fffd0' }, { x: VW / 2 + 6, y, w, h, label: 'KEEP SHARP', primary: m.sel === 1, col: '#c8d0de' }];
-  PFIT.btns = out; return out;
+{
+  const base = drawCircuit;
+  drawCircuit = (game, m, now) => {
+    const r = base(game, m, now);
+    try {
+      if (!m.circuit || m.circuit.pass || m.circuit.list) return r;
+      const B = ABEST(), hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
+      ctx.fillStyle = hov ? 'rgba(40,110,80,0.95)' : 'rgba(24,70,52,0.92)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
+      ctx.strokeStyle = hov ? '#b8ffd8' : 'rgba(143,255,208,0.75)'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 4); ctx.stroke();
+      text('★ AUTO BEST', B.x + B.w / 2, B.y + B.h / 2 + 0.4, '#e8fff2', 7);
+    } catch (e) {}
+    return r;
+  };
 }
-function pfitAnswer(game, m, yes) {
-  SET.fastAsked = yes ? 'yes' : 'no';
-  if (yes) SET.fast = true;
-  if (typeof setSave === 'function') setSave();
-  game.menu = null;
-  game.toast(yes ? 'FAST is on: it starts the next time the game loads (☰ ▸ SETTINGS ▸ DISPLAY ▸ PERFORMANCE)' : 'Kept SHARP · you can change it any time: ☰ ▸ SETTINGS ▸ DISPLAY ▸ PERFORMANCE', yes ? '#8fffd0' : '#c9c1a8');
-}
-function updatePfitCard(game, m, dt) {
-  m.t += dt; if (m.t < 350) { mouse.click = false; return; }
-  const k = navInput(), [Y, N] = pfitBtns(m);
-  if (k.l || k.r || hit('Tab')) m.sel = 1 - m.sel;
-  if (mouse.x >= Y.x && mouse.x < Y.x + Y.w && mouse.y >= Y.y && mouse.y < Y.y + Y.h) m.sel = 0;
-  else if (mouse.x >= N.x && mouse.x < N.x + N.w && mouse.y >= N.y && mouse.y < N.y + N.h) m.sel = 1;
-  if (clicked(Y.x, Y.y, Y.w, Y.h)) { mouse.click = false; return pfitAnswer(game, m, true); }
-  if (clicked(N.x, N.y, N.w, N.h)) { mouse.click = false; return pfitAnswer(game, m, false); }
-  if (k.ok) return pfitAnswer(game, m, m.sel === 0);
-  if (k.back) return pfitAnswer(game, m, false);
-}
-function drawPfitCard(game, m, now) {
-  const B = pfitBox(), k = Math.min(1, m.t / 300);
-  ctx.save(); ctx.globalAlpha = k;
-  ctx.fillStyle = 'rgba(6,4,14,0.5)'; ctx.fillRect(0, 0, VW, VH);
-  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
-  goldTitle('SMOOTHER PLAY?', VW / 2, B.y + 24, 12, now);
-  // (two short paragraphs, wrapped to the card: Large text on a phone takes two lines each, four at most)
-  const lines = [];
-  for (const [s, c] of [['This phone may run more smoothly in FAST mode. The picture is a little softer.', '#f0e6d2'],
-    ['It starts the next time the game loads. Change it any time: ☰ ▸ SETTINGS ▸ PERFORMANCE', '#b8d8f8']]) for (const L of wrap(s, B.w - 48, 7.5).slice(0, 2)) lines.push([L, c]);
-  lines.forEach(([s, c], i) => { let L = s; while (L.length > 8 && textW(L, 7.5) > B.w - 28) L = L.slice(0, -2) + '…'; text(L, VW / 2, B.y + 42 + i * 12, c, 7.5); });
-  for (const b of pfitBtns(m)) popupButton(b, now);
-  ctx.restore();
-}
-if (typeof MAIN_MENU_UPDATE === 'object' && typeof MAIN_MENU_DRAW === 'object') {
-  MAIN_MENU_UPDATE.pfast = (g, m2, d) => updatePfitCard(g, m2, d);
-  MAIN_MENU_DRAW.pfast = (g, m2, t) => drawPfitCard(g, m2, t);
+
+// ---------------------------------------------------------------- 11: no dead ☰ Menu corner on touch screens
+{
+  const base = drawMenuCorner;
+  drawMenuCorner = now => { if (typeof TOUCH === 'object' && TOUCH.on) return; return base(now); };
 }
 
 ;
-// ==== js/confirmask.js ====
+// ==== js/zonemood.js ====
 'use strict';
-// J3: ONE CLEAR CONFIRM STEP FOR RARE CARDS (2026-11-27, the user: BUILD IT). Selling, melting and awakening a card used
-// "press twice in 4 s" only. For a card of rank A and up (RARE.from, defs.js) that step is now a small panel in the game's
-// own popup style: the card's name, what will happen, and YES / NO. Enter or Y: yes · Esc, Backspace or N: no · left / right
-// or Tab: move between them · a click or tap on a button · a click outside: no. A gamepad works through its menu keys
-// (A = Enter, B = Escape, the d-pad = arrows). Below rank A the old press-twice stays.
-// Used by inventory.js (sell / discard), soulawaken.js (awaken), levelsell.js (level-card sale), bigsummon.js (melt) and
-// market.js (quick sell); J3 the rest (2026-11-27): soulengrave.js (engraving), soulframes.js (Soul Frames) and the fusion altar
-// (its wrapper at the end of this file). While the panel is up, the menu under it gets no input (the wrappers at the end of this file).
-const ZASK = { cur: null, w: 340, h: 124, guard: 150 };
-const zAskRare = c => !!(c && typeof RARE !== 'undefined' && (c.tier || 0) >= RARE.from);
-// o: { title, name, lines: [up to three short lines], yes, no, col, onYes, onNo }
-function zAsk(o) {
-  const g = window.GAME; if (!g) return;
-  ZASK.cur = Object.assign({ title: 'ARE YOU SURE?', name: '', lines: [], yes: 'YES', no: 'NO', col: '#ffd27a' }, o, { sel: 0, at: performance.now(), menu: g.menu, idle: 0 });
-}
-function zAskBox() { const w = ZASK.w, h = ZASK.h; return { x: Math.round((VW - w) / 2), y: Math.round((VH - h) / 2), w, h }; }
-function zAskBtn(i) {
-  const A = ZASK.cur, B = zAskBox(), on = A && A.sel === i;
-  return { x: VW / 2 - 104 + i * 110, y: B.y + B.h - 30, w: 98, h: 18, label: i ? `${A ? A.no : 'NO'} [Esc]` : `${A ? A.yes : 'YES'} [Enter]`, primary: on, col: i ? '#c8d0de' : (A && A.col) || '#ffd27a' };
-}
-// true while the panel is up (the caller then skips its own menu's update)
-function zAskUpdate(game) {
-  const A = ZASK.cur; if (!A) return false;
-  if (game.menu !== A.menu) { ZASK.cur = null; return false; }   // (the screen changed under it: nothing happens)
-  A.idle = 0;
-  const eat = () => { pressed.clear(); typed.length = 0; mouse.click = false; };
-  if (performance.now() - A.at < ZASK.guard) { eat(); return true; }   // (the press or tap that opened it never answers it)
-  const Y = zAskBtn(0), N = zAskBtn(1), B = zAskBox();
-  let pick = null;
-  if (clicked(Y.x, Y.y, Y.w, Y.h)) pick = 0;
-  else if (clicked(N.x, N.y, N.w, N.h)) pick = 1;
-  else if (hit('Escape', 'Backspace', 'KeyN')) pick = 1;
-  else if (hit('KeyY')) pick = 0;
-  else if (hit('Enter', 'NumpadEnter', 'Space')) pick = A.sel;
-  else if (hit('ArrowLeft', 'ArrowRight', 'Tab', 'KeyA', 'KeyD')) A.sel = 1 - A.sel;
-  else if (mouse.click && !clicked(B.x, B.y, B.w, B.h)) pick = 1;
-  // (the pointer over a button picks it, so Enter after a hover does what the eye sees)
-  if (mouse.x >= Y.x && mouse.x < Y.x + Y.w && mouse.y >= Y.y && mouse.y < Y.y + Y.h) A.sel = 0;
-  else if (mouse.x >= N.x && mouse.x < N.x + N.w && mouse.y >= N.y && mouse.y < N.y + N.h) A.sel = 1;
-  eat();
-  if (pick != null) {
-    ZASK.cur = null;
-    const fn = pick === 0 ? A.onYes : A.onNo;
-    try { if (fn) fn(); } catch (e) { console.warn('confirmask', e); }
-  }
-  return true;
-}
-function drawZAsk(now) {
-  const A = ZASK.cur; if (!A) return;
-  const g = window.GAME;
-  // (a screen whose update is not wrapped here would never answer it: after a few silent frames it quietly closes, doing nothing)
-  if (!g || g.menu !== A.menu || ++A.idle > 4) { ZASK.cur = null; return; }
-  const B = zAskBox();
-  ctx.save();
-  ctx.fillStyle = 'rgba(6,6,14,0.7)'; ctx.fillRect(0, 0, VW, VH);
-  drawIronFrame(B, '#3a2a1e', '#1a120c'); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 }, '#2e2218', '#18110b');
-  goldTitle(A.title, VW / 2, B.y + 24, 12, now);
-  let y = B.y + 42;
-  // (each line shrinks to fit, never under 7 px, and is cut with an ellipsis if it is still too long)
-  const fit = (str, big) => { const mw = B.w - 30; let L = String(str), sz = typeof fitSize === 'function' ? fitSize(L, mw, big, 7) : big; while (L.length > 4 && textW(L, sz) > mw) L = L.slice(0, -2) + '…'; return [L, sz]; };
-  if (A.name) { const [L, sz] = fit(A.name, 9); petInk(L, VW / 2, y, A.nameCol || '#ffe9a8', sz, 'center'); y += 14; }
-  for (const S of (A.lines || []).slice(0, 3)) { const [L, sz] = fit(S, 8); petInk(L, VW / 2, y, '#f0e6d2', sz, 'center'); y += 11; }
-  popupButton(zAskBtn(0), now); popupButton(zAskBtn(1), now);
-  ctx.restore();
-}
-// the panel draws over every menu, under the toasts
-{ const base = drawToasts; drawToasts = (dt, ...a) => { try { drawZAsk(performance.now()); } catch (e) { ZASK.cur = null; } return base(dt, ...a); }; }
-// the screens that can open it: while it is up their own update is skipped (this file loads last, so these wrap outermost)
-{ const base = updateInventory; updateInventory = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
-{ const base = updateGacha; updateGacha = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
-{ const base = updateMarket; updateMarket = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
-{ const base = updateStorage; updateStorage = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
-// J3, the rest (2026-11-27): engraving (soulengrave.js) and Soul Frames (soulframes.js) open it from the card popup, inside the
-// inventory (wrapped above; the popup is wrapped too in case another screen ever opens it); the fusion altar has its own screen
-if (typeof updateCardPopup === 'function') { const base = updateCardPopup; updateCardPopup = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
-// J3: FUSION. A merge with a card of rank A and up among those going in asks once here: the first press arms the altar as
-// before (m.confirm), then this panel says what is made, the odds and what a failure costs. YES merges at once (the altar's own
-// merge step runs, given one G press); NO disarms it. A Ki enhance, and merges of lower cards, keep the altar's press twice.
-if (typeof updateFusion === 'function') { const base = updateFusion; updateFusion = (game, m, ...a) => {
-  if (zAskUpdate(game)) return undefined;
-  const was = m.confirm, r = base(game, m, ...a);
-  if (was || m.confirm !== true || game.menu !== m) return r;
-  const pr = game.profile, cards = (m.sel || []).map(u => pr.cards.find(c => c.uid === u)).filter(Boolean);
-  if (cards.length < 2 || (typeof kiPlan === 'function' && kiPlan(cards)) || !cards.some(zAskRare)) return r;
-  const fz = fuseCards(cards), fail = Math.round(mergeFail(fz.tier) * 100), cost = PROTECT_COST[fz.tier];
-  const go = () => {
-    // (the altar's own merge step, exactly as a second press would run it)
-    m.confirm = true; pressed.add('KeyG');
-    try { base(game, m, 0); } finally { pressed.delete('KeyG'); }
+// ZONE LOOKS (2026-11-28; the user picked all four from _mockups/zone_look_options.jpg). Each zone of the overworld gets its own
+// light and colour and a few small, slow ambient touches. Calm and modest (a bedtime game): no flashing, no shake, never covering
+// the screen, and the trees do not move.
+//   1 Twilight Grove:   violet dusk grade, a soft dark edge, a warm pool of light round the hero, fireflies, a few purple leaves
+//   2 Skyreach Isles:   sky-blue grade (takes the glare off the white clouds), warm sun glow top left, thin cloud wisps, feathers
+//   3 Frozen Abyss:     cool grade, faint aurora ribbons along the top, light snowfall, a frosty edge, slow twinkles on the ice
+//   4 Sunscorch Desert: golden grade, sun glow top right, thin wind streaks, dust motes, warm shade toward the bottom
+// Drawn after the world and before the day/night veil and the weather (drawDayNight is wrapped: the look first, then the night).
+// Only in the overworld's zones: never in towns, caves, interiors, rifts, arenas or the title. Between two zones (and into a town)
+// the look fades by distance over ZMOOD.fade px, like z2tint.js's Z2T_FADE. The colour grade is one multiply fill; edges, glows and
+// shade are baked once per zone and screen size into small canvases (drawn scaled up); particles come from fixed pools worked out
+// from their index and the time (nothing is allocated per frame). Where the land's own weather (journey.js drawWeather) already
+// has fireflies, leaves, snow or sand, this adds fewer or none of its own. PERFORMANCE Fast: no particles, only the light.
+// mid: the grade's colour (multiplied over the world at strength a); edge / low: what it shades to at the edges / the bottom;
+// sun: [side (-1 left, 1 right), colour, alpha]; frame: [colour, alpha, band width as a part of the screen]
+const ZMOOD = {
+  fade: 160,
+  grove: { mid: [176, 158, 222], edge: [70, 52, 128], edgeFrom: 0.5, a: 0.5, firefly: 16, leaf: 4 },
+  sky: { mid: [188, 210, 248], edge: [150, 178, 232], edgeFrom: 0.5, a: 0.55, sun: [-1, [255, 226, 160], 0.4], wisp: 4, feather: 6 },
+  frost: { mid: [196, 214, 255], a: 0.5, frame: [[234, 244, 255], 0.42, 0.14], snow: 30, twinkle: 7 },
+  desert: { mid: [255, 216, 150], low: [200, 128, 76], a: 0.45, sun: [1, [255, 236, 175], 0.38], streak: 7, mote: 14 },
+  bake: {}, size: '',
+};
+const ZMOOD_KEY = { 1: 'grove', 2: 'sky', 3: 'frost', 4: 'desert' };
+const zmClamp = v => (v < 0 ? 0 : v > 1 ? 1 : v);
+const zmMod = (a, n) => ((a % n) + n) % n;
+// how much of each zone's look shows at world x: { zone: weight }, fading over ZMOOD.fade px across each border
+function zmoodWeights(x) {
+  const out = {};
+  if (typeof REGIONS === 'undefined' || typeof regionIndexAt !== 'function') return out;
+  if (typeof inTown === 'function' && inTown(x)) return out;
+  const i = regionIndexAt(x), R = REGIONS[i]; if (!R) return out;
+  const F = ZMOOD.fade, z = R.zone;
+  let own = 1;
+  const side = (N, d) => {
+    if (!N || N.zone === z) return;
+    if (z >= 0 && N.zone >= 0) { const t = zmClamp(0.5 + d / (2 * F)); own = Math.min(own, t); out[N.zone] = Math.max(out[N.zone] || 0, 1 - t); }
+    else if (z >= 0) own = Math.min(own, zmClamp(d / F));
   };
-  zAsk({ title: 'MERGE THESE CARDS?', name: cards.map(c => `${cardName(c)} (${RANKS[c.tier]})`).join(' + '), nameCol: '#ffe9a8',
-    lines: [`They become ${fz.name}, rank ${RANKS[fz.tier]}. The cards that go in are used up.`,
-      m.protect ? `${fail}% chance it fails: your protection (${cost} G) keeps the cards safe.` : `${fail}% chance it fails, and then the cards break. T: protection.`],
-    yes: 'MERGE', no: 'NOT NOW', col: '#9fd8ff', onYes: go, onNo: () => { m.confirm = false; } });
-  return r;
-}; }
+  side(REGIONS[i - 1], x - R.ox * T);
+  if (REGIONS[i + 1]) side(REGIONS[i + 1], REGIONS[i + 1].ox * T - x);
+  if (z >= 0) out[z] = Math.max(out[z] || 0, own);
+  return out;
+}
+// the land's own weather here (journey.js), so the looks don't stack the same particles twice
+function zmoodWeatherKind(w) {
+  const R = typeof REGIONS !== 'undefined' && REGIONS[w.region]; if (!R || R.zone < 0) return null;
+  return (typeof WEATHER !== 'undefined' && WEATHER[R.tileset]) || (R.zone === 1 ? 'fireflies' : null);
+}
+function zmoodFireflyHere(w) {
+  const R = typeof REGIONS !== 'undefined' && REGIONS[w.region]; if (!R) return false;
+  const k = zmoodWeatherKind(w); return k === 'fireflies' || (R.zone === 1 && R.tileset === 1);
+}
+// ---- baked layers, at the canvas's full pixel size (drawn 1:1, no scaling: cheap even where the canvas is drawn without the
+// graphics card). The grade: one opaque canvas drawn with multiply, its colour shading from the centre to the edges (the dark
+// edge, the warm shade) so the grade and the edge are a single fill. Glows (lightening) are separate and baked only over the
+// part of the screen they cover.
+function zmCanvas(wd, ht) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(wd)); c.height = Math.max(1, Math.round(ht)); return c; }
+function zmRadial(g, x, y, r, stops) { const rg = g.createRadialGradient(x, y, 0, x, y, r); for (const [o, c] of stops) rg.addColorStop(o, c); return rg; }
+const zmRgb = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function zmoodBake(key, D) {
+  const size = `${VW}x${VH}x${D}`;
+  if (ZMOOD.size !== size) { ZMOOD.size = size; ZMOOD.bake = {}; }
+  if (ZMOOD.bake[key]) return ZMOOD.bake[key];
+  const C = ZMOOD[key], W = Math.round(VW * D), H = Math.round(VH * D), B = {};
+  // the grade
+  const m = zmCanvas(W, H), g = m.getContext('2d');
+  g.fillStyle = zmRgb(C.mid); g.fillRect(0, 0, W, H);
+  if (C.edge) { g.fillStyle = zmRadial(g, W / 2, H / 2, Math.hypot(W, H) / 2, [[0, zmRgb(C.edge, 0)], [C.edgeFrom, zmRgb(C.edge, 0)], [1, zmRgb(C.edge, 1)]]); g.fillRect(0, 0, W, H); }
+  if (C.low) { const lg = g.createLinearGradient(0, H * 0.5, 0, H); lg.addColorStop(0, zmRgb(C.low, 0)); lg.addColorStop(1, zmRgb(C.low, 1)); g.fillStyle = lg; g.fillRect(0, 0, W, H); }
+  B.mul = m;
+  // a sun glow in one top corner: baked only over its square
+  if (C.sun) {
+    const [side, col, al] = C.sun, S = Math.round(Math.min(W, H) * 0.95), s = zmCanvas(S, S), sg = s.getContext('2d'), sx = side < 0 ? 0 : S;
+    sg.fillStyle = zmRadial(sg, sx, 0, S, [[0, zmRgb(col, al)], [0.4, zmRgb(col, al * 0.4)], [1, zmRgb(col, 0)]]); sg.fillRect(0, 0, S, S);
+    B.sun = s; B.sunX = side < 0 ? 0 : W - S;
+  }
+  // the frosty edge: a frame of four soft bands (drawn as four strips, the clear middle skipped)
+  if (C.frame) {
+    const [col, al, fr] = C.frame, f = zmCanvas(W, H), fg = f.getContext('2d'), bx = Math.round(W * fr), by = Math.round(H * fr * 1.4);
+    const band = (x0, y0, x1, y1, rx, ry, rw, rh) => { const lg = fg.createLinearGradient(x0, y0, x1, y1); lg.addColorStop(0, zmRgb(col, al)); lg.addColorStop(1, zmRgb(col, 0)); fg.fillStyle = lg; fg.fillRect(rx, ry, rw, rh); };
+    band(0, 0, 0, by, 0, 0, W, by); band(0, H, 0, H - by, 0, H - by, W, by); band(0, 0, bx, 0, 0, 0, bx, H); band(W, 0, W - bx, 0, W - bx, 0, bx, H);
+    B.frame = f; B.bx = bx; B.by = by;
+  }
+  if (key === 'frost') {
+    // the aurora: a strip twice the screen wide (it tiles), two soft ribbons waving along it, built pixel by pixel once
+    const AW = W * 2, AH = Math.ceil(H * 0.3), a = zmCanvas(AW, AH), ag = a.getContext('2d'), im = ag.createImageData(AW, AH), d = im.data;
+    const rib = [[0.34, 0.16, 2, 0, [110, 255, 196], 0.62], [0.6, 0.13, 3, 1.7, [150, 196, 255], 0.5]];
+    for (let x = 0; x < AW; x++) for (const [yc, amp, k, ph, col, al] of rib) {
+      const u = (x / AW) * Math.PI * 2, mid = (yc + amp * Math.sin(u * k + ph) + 0.04 * Math.sin(u * k * 3 + ph)) * AH, th = AH * 0.11;
+      const fade = 0.6 + 0.4 * Math.sin(u * (k + 1) + ph * 2);
+      for (let y = 0; y < AH; y++) {
+        const e = Math.exp(-(((y - mid) / th) ** 2)) * al * fade * (1 - y / AH * 0.6); if (e < 0.004) continue;
+        const i = (y * AW + x) * 4, A0 = d[i + 3] / 255, A = e + A0 * (1 - e);
+        for (let ch = 0; ch < 3; ch++) d[i + ch] = Math.round((col[ch] * e + d[i + ch] * A0 * (1 - e)) / A);
+        d[i + 3] = Math.round(A * 255);
+      }
+    }
+    ag.putImageData(im, 0, 0); B.aurora = a;
+  }
+  if (key === 'sky') {
+    // a thin cloud wisp: a soft flat ellipse
+    const s = zmCanvas(64, 10), sg = s.getContext('2d');
+    sg.save(); sg.translate(32, 5); sg.scale(1, 10 / 64); sg.fillStyle = zmRadial(sg, 0, 0, 32, [[0, 'rgba(255,255,255,0.75)'], [0.5, 'rgba(255,255,255,0.35)'], [1, 'rgba(255,255,255,0)']]); sg.fillRect(-32, -32, 64, 64); sg.restore();
+    B.wisp = s;
+  }
+  if (key === 'grove') {
+    const s = zmCanvas(16, 16), sg = s.getContext('2d');
+    sg.fillStyle = zmRadial(sg, 8, 8, 8, [[0, 'rgba(220,255,140,0.55)'], [0.4, 'rgba(220,255,140,0.18)'], [1, 'rgba(220,255,140,0)']]); sg.fillRect(0, 0, 16, 16);
+    B.fly = s;
+    const p = zmCanvas(64, 64), pg = p.getContext('2d');
+    pg.fillStyle = zmRadial(pg, 32, 32, 32, [[0, 'rgba(255,196,120,0.24)'], [0.5, 'rgba(255,186,110,0.10)'], [1, 'rgba(255,180,100,0)']]); pg.fillRect(0, 0, 64, 64);
+    B.pool = p;
+  }
+  return (ZMOOD.bake[key] = B);
+}
+// ---- one zone's look at strength k
+function zmoodDraw(key, k, w, cam, now, fast, Z) {
+  const C = ZMOOD[key], D = ctx.canvas.width / VW, B = zmoodBake(key, D), nk = typeof nightK === 'function' && window.GAME ? nightK(GAME.profile) : 0, day = 1 - nk;
+  const camX = cam.x * Z, camY = cam.y * Z;
+  // the big layers in device pixels, 1:1
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // the colour grade and its edge or shade: one multiply (lighter at night: the night's own veil does the rest)
+  ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = k * C.a * (1 - 0.45 * nk); ctx.drawImage(B.mul, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  // the sun's glow (it fades out through dusk)
+  if (B.sun) { ctx.globalAlpha = k * day; ctx.drawImage(B.sun, B.sunX, 0); }
+  if (B.frame) {
+    const f = B.frame, W = f.width, H = f.height, bx = B.bx, by = B.by;
+    ctx.globalAlpha = k; ctx.drawImage(f, 0, 0, W, by, 0, 0, W, by); ctx.drawImage(f, 0, H - by, W, by, 0, H - by, W, by);
+    ctx.drawImage(f, 0, by, bx, H - by * 2, 0, by, bx, H - by * 2); ctx.drawImage(f, W - bx, by, bx, H - by * 2, W - bx, by, bx, H - by * 2);
+  }
+  if (B.aurora) {
+    const AW = B.aurora.width, off = Math.round(zmMod((now / 90 + camX * 0.15) * D, AW));
+    ctx.globalAlpha = k * (0.85 + 0.15 * Math.sin(now / 6000)) * (0.85 + 0.15 * nk);
+    ctx.drawImage(B.aurora, -off, 0); if (AW - off < ctx.canvas.width) ctx.drawImage(B.aurora, AW - off, 0);
+  }
+  ctx.restore();
+  if (B.pool && w.player) {
+    const p = w.player, R = 74 * Z / 1.5, x = (p.x - cam.x) * Z, y = (p.y - 12 - cam.y) * Z;
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = k; ctx.drawImage(B.pool, x - R, y - R, R * 2, R * 2); ctx.globalCompositeOperation = 'source-over';
+  }
+  if (fast) return;
+  const kind = zmoodWeatherKind(w), pad = 24, SW = VW + pad * 2, SH = VH + pad * 2;
+  // a spot in screen space anchored to the world (it stays put as the camera moves), wrapping round the screen
+  const sx = (u, par) => zmMod(u * SW - camX * par, SW) - pad, sy = (v, par) => zmMod(v * SH - camY * par, SH) - pad;
+  const rnd = (i, s) => ((i * 9301 + 49297 + s * 7919) % 233280) / 233280;
+  if (key === 'grove') {
+    const nf = zmoodFireflyHere(w) ? 0 : C.firefly;
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < nf; i++) {
+      const x = sx(rnd(i, 1), 1) + Math.sin(now / 2300 + i * 1.7) * 18, y = sy(rnd(i, 2), 1) + Math.cos(now / 2900 + i * 2.3) * 12;
+      const glow = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now / 1400 + i * 1.3));
+      ctx.globalAlpha = k * glow; ctx.drawImage(B.fly, x - 5, y - 5, 10, 10);
+      ctx.globalAlpha = k * (0.4 + 0.5 * glow); ctx.fillStyle = '#f4ffc0'; ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    const nl = kind === 'leaves' ? Math.min(3, C.leaf) : C.leaf;
+    for (let i = 0; i < nl; i++) {
+      const q = zmMod(now / (16000 + rnd(i, 3) * 8000) + rnd(i, 4), 1), sw = Math.sin(now / (1400 + rnd(i, 5) * 600) + i * 2);
+      const x = zmMod(rnd(i, 6) * SW + q * 90 + sw * 8 - camX, SW) - pad, y = q * (VH + 20) - 10, flip = Math.cos(now / (900 + i * 130) + i);
+      ctx.save(); ctx.globalAlpha = k * 0.8 * Math.sin(q * Math.PI); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(sw * 0.5); ctx.scale(Math.max(0.3, Math.abs(flip)), 1);
+      ctx.fillStyle = i % 2 ? '#b48ae0' : '#9a6cc8'; ctx.fillRect(-2.5, -1.2, 5, 2.4); ctx.fillRect(-1.5, -2, 3, 0.8);
+      ctx.fillStyle = '#6a4a98'; ctx.fillRect(-1.5, -0.3, 4, 0.6); ctx.restore();
+    }
+  }
+  if (key === 'sky') {
+    for (let i = 0; i < C.wisp; i++) {
+      const L = 110 + rnd(i, 1) * 90, x = zmMod(rnd(i, 2) * (VW + L) + now / (140 + i * 30) - camX * 0.5, VW + L) - L, y = 20 + rnd(i, 3) * (VH - 60) - zmMod(camY * 0.3, 1);
+      ctx.globalAlpha = k * (0.4 + 0.1 * Math.sin(now / 5000 + i)); ctx.drawImage(B.wisp, x, y, L, 10 + rnd(i, 4) * 6);
+    }
+    for (let i = 0; i < C.feather; i++) {
+      const q = zmMod(now / (14000 + rnd(i, 5) * 7000) + rnd(i, 6), 1), sw = Math.sin(now / (1600 + i * 170) + i);
+      const x = zmMod(rnd(i, 7) * SW + q * 120 + sw * 10 - camX, SW) - pad, y = q * (VH + 20) - 10, flip = Math.cos(now / (1100 + i * 90) + i);
+      ctx.save(); ctx.globalAlpha = k * 0.8 * Math.sin(q * Math.PI); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(0.6 + sw * 0.4); ctx.scale(Math.max(0.3, Math.abs(flip)), 1);
+      if (i % 2) { ctx.fillStyle = '#ffffff'; ctx.fillRect(-3, -0.8, 6, 1.6); ctx.fillStyle = '#c8d8f0'; ctx.fillRect(-3, -0.2, 6, 0.4); }
+      else { ctx.fillStyle = '#ffc8dc'; ctx.fillRect(-1.5, -1.2, 3, 2.4); ctx.fillStyle = '#ff9ec0'; ctx.fillRect(-0.5, -0.5, 1, 1); }
+      ctx.restore();
+    }
+  }
+  if (key === 'frost') {
+    const ns = kind === 'snow' ? 0 : C.snow;
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < ns; i++) {
+      const q = zmMod(now / (11000 + rnd(i, 1) * 7000) + rnd(i, 2), 1), x = zmMod(rnd(i, 3) * SW + Math.sin(now / 1500 + i) * 10 + q * 26 - camX * 0.6, SW) - pad, y = q * (VH + 10) - 5;
+      const big = i % 4 === 0; ctx.globalAlpha = k * (big ? 0.8 : 0.6);
+      if (big) ctx.fillRect(x - 1, y - 1, 2, 2); else ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
+    }
+    for (let i = 0; i < C.twinkle; i++) {
+      const tw = 0.5 + 0.5 * Math.sin(now / 1800 + i * 2.4); if (tw < 0.25) continue;
+      const x = sx(rnd(i, 4), 1), y = sy(rnd(i, 5), 1), L = 1.2 + 1.2 * tw;
+      ctx.globalAlpha = k * 0.6 * tw; ctx.fillStyle = '#e8f6ff'; ctx.fillRect(x - L, y - 0.35, L * 2, 0.7); ctx.fillRect(x - 0.35, y - L, 0.7, L * 2);
+    }
+  }
+  if (key === 'desert') {
+    const storm = typeof sandstormK === 'function' ? 1 - sandstormK() : 1, sand = kind === 'sand';
+    for (let i = 0; i < C.streak; i++) {
+      const q = zmMod(now / (5200 + rnd(i, 1) * 2600) + rnd(i, 2), 1), L = 18 + rnd(i, 3) * 22, x = VW + 30 - q * (VW + 80), y = zmMod(rnd(i, 4) * SH - camY, SH) - pad;
+      ctx.globalAlpha = k * storm * 0.22 * Math.sin(q * Math.PI); ctx.fillStyle = '#fff4d8'; ctx.fillRect(x, y, L, 0.8);
+    }
+    const nm = sand ? Math.round(C.mote / 2) : C.mote;
+    ctx.fillStyle = '#ffe8b0';
+    for (let i = 0; i < nm; i++) {
+      const x = sx(rnd(i, 5), 1) + Math.sin(now / 2600 + i * 1.9) * 14 - zmMod(now / 160 + i * 40, 60), y = sy(rnd(i, 6), 1) + Math.cos(now / 3100 + i) * 8;
+      ctx.globalAlpha = k * storm * (0.3 + 0.25 * Math.sin(now / 2000 + i)); ctx.fillRect(x, y, 1.1, 1.1);
+    }
+  }
+}
+// the whole thing, for the hero's spot in the overworld
+function drawZoneMood(w, cam, now) {
+  if (!w || !cam || !w.overworld || w.interior || w.cave || w.rift || w.arena) return;
+  if (window.GAME && GAME.scene && GAME.scene !== 'world') return;
+  const Z = w.zoom || ZOOM, cx = cam.x + VW / Z / 2, W = zmoodWeights(cx), fast = !!(typeof SET !== 'undefined' && SET.fast);
+  ctx.save(); ctx.imageSmoothingEnabled = true;
+  try { for (const z in W) { const key = ZMOOD_KEY[z], k = W[z]; if (key && k > 0.01) zmoodDraw(key, k, w, cam, now, fast, Z); } }
+  finally { ctx.restore(); }
+}
+{
+  const base = drawDayNight;
+  drawDayNight = (w, cam, now, ...r) => {
+    try { drawZoneMood(w, cam, now); } catch (e) { if (!drawZoneMood.warned) { drawZoneMood.warned = true; console.warn('zone mood', e); } }
+    return base(w, cam, now, ...r);
+  };
+}
 
 ;
 //# sourceMappingURL=zch_20.js.map

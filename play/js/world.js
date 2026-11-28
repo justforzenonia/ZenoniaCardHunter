@@ -427,12 +427,58 @@ function fcPad(f) {
   if (FCACHE.pads.size > 400) FCACHE.pads.clear();
   FCACHE.pads.set(f, v); return v;
 }
+// COLOUR-ONLY FILTERS AT THE ART'S OWN SIZE (2026-11-28, phone lag fix). Hue, saturation, sepia, brightness, contrast, greyscale,
+// invert and opacity change each pixel's colour on its own, so filtering the art first and then scaling it comes out the same as
+// scaling and then filtering. Such a filter (a skill effect's element tint, a hit's white flash, a burn or freeze tint) is run
+// once over the whole sheet (or, for a sheet over FC_SHEET_PX, over the one frame) at the art's own size, and that copy is drawn
+// with the usual transform, smoothing and seam. Before, each frame of each effect was filtered again at its size on screen, and a
+// squashed or turned sprite (a monster shuddering from a hit, a rotated beam) ran the filter live on the screen every frame:
+// many fresh filter passes in the moment a skill or an attack landed, the hitch on phones.
+const FC_COLOR = /^(\s*(hue-rotate|saturate|sepia|brightness|contrast|grayscale|invert|opacity)\(\s*-?[\d.]+(deg|%)?\s*\))+\s*$/, FC_SHEET_PX = 1.1e6;
+FCACHE.col = new Map();
+function fcColorOnly(f) {
+  let v = FCACHE.col.get(f); if (v !== undefined) return v;
+  v = FC_COLOR.test(f); if (FCACHE.col.size > 400) FCACHE.col.clear();
+  FCACHE.col.set(f, v); return v;
+}
+// the filtered copy of im (or of its sw x sh frame at sx, sy) for colour filter f; build: false only looks (fcWarm builds ahead)
+function fcTinted(im, sx, sy, sw, sh, f, build = true) {
+  const W = im.naturalWidth || im.width, H = im.naturalHeight || im.height; if (!(W > 0 && H > 0)) return null;
+  let id = FCACHE.ids.get(im); if (!id) { id = FCACHE.nid++; FCACHE.ids.set(im, id); }
+  const whole = W * H <= FC_SHEET_PX, key = id + '|' + W + 'x' + H + '|' + (whole ? 'sheet' : sx + ',' + sy + ',' + sw + ',' + sh) + '|c|' + f;
+  const M = FCACHE.map; let e = M.get(key);
+  if (e) { M.delete(key); M.set(key, e); return e; }
+  if (!build) return null;
+  const fr = typeof PMEMO !== 'undefined' ? PMEMO.f : Math.floor(performance.now() / 16);
+  if (FCACHE.frame !== fr) { FCACHE.frame = fr; FCACHE.made = 0; }
+  if (FCACHE.made >= FCACHE.perFrame) return null;
+  FCACHE.made++;
+  const c = document.createElement('canvas'); c.width = whole ? W : Math.ceil(sw); c.height = whole ? H : Math.ceil(sh);
+  const g = c.getContext('2d'); g.filter = f;
+  try { if (whole) g.drawImage(im, 0, 0); else g.drawImage(im, sx, sy, sw, sh, 0, 0, sw, sh); } catch (err) { return null; }
+  e = { c, whole, n: c.width * c.height }; M.set(key, e); FCACHE.px += e.n;
+  while (M.size > FCACHE.maxN || (FCACHE.px > FCACHE.maxPx && M.size > 1)) { const k0 = M.keys().next().value; FCACHE.px -= M.get(k0).n; M.delete(k0); }
+  return e;
+}
+// draws through the colour copy; false when it can't (no copy this frame, or a whole-image draw of a sheet too big to copy whole)
+function fcTintDraw(im, sx, sy, sw, sh, dx, dy, dw, dh, seam, f) {
+  if (seam && !(sw > 0 && sh > 0)) return false;
+  const e = fcTinted(im, sx, sy, sw, sh, f); if (!e || (!seam && !e.whole)) return false;
+  ctx.filter = 'none';
+  try { if (!seam) ctx.drawImage(e.c, dx, dy); else if (e.whole) ctx.drawImage(e.c, sx, sy, sw, sh, dx, dy, dw, dh); else ctx.drawImage(e.c, 0, 0, sw, sh, dx, dy, dw, dh); }
+  finally { ctx.filter = f; }
+  return true;
+}
+// builds a sheet's colour copy ahead of need, in idle time (perfmemo.js PWARM): the first cast of a skill then finds it ready
+function fcWarm(im, f) { if (!im || !im.complete || !im.naturalWidth || !fcColorOnly(f)) return; FCACHE.frame = -2; FCACHE.made = 0; fcTinted(im, 0, 0, im.naturalWidth, im.naturalHeight, f); }
 // draws im's (sx, sy, sw, sh) to (dx, dy, dw, dh) through the current ctx.filter; seam: the old call was a 9-argument drawImage
 // (laid a hair larger while the world is drawn, seamlessImage); without it the old call was drawImage(im, dx, dy)
 function drawFiltered(im, sx, sy, sw, sh, dx, dy, dw, dh, seam = true) {
   const f = ctx.filter;
   const old = () => { if (seam) ctx.drawImage(im, sx, sy, sw, sh, dx, dy, dw, dh); else ctx.drawImage(im, dx, dy); };
   if (!f || f === 'none') return old();
+  // (phone lag fix 2026-11-28: a colour-only filter goes through fcTintDraw, one copy at the art's own size for any size or turn)
+  if (fcColorOnly(f) && fcTintDraw(im, sx, sy, sw, sh, dx, dy, dw, dh, seam, f)) return;
   const t = ctx.getTransform();
   if (t.b || t.c || t.a <= 0 || t.a !== t.d || !(sw > 0 && sh > 0)) return old();   // (not while squashed by a hit: that size changes every frame)
   const sk = seam && ctx.drawImage === seamlessImage ? SEAM : 0, DW = (dw + sk) * t.a, DH = (dh + sk) * t.d;

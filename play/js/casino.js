@@ -60,17 +60,29 @@ const casinoMouse = () => Math.max(-1, Math.min(1, (mouse.x - VW / 2) / (VW / 2)
 // behind the wheel, a wall of cards scrolling past: three rows of real cards (every rank), the middle row running the other
 // way, dimmed so the wheel stands out. Each row is drawn once onto the main canvas, copied into a strip and then just slid
 // along (CASINO_WALL); until the card art has loaded the rows are card backs.
-let CASINO_WALL = null, CASINO_WALL_T = 0;
-function casinoWallBake(now) {
+// PHONE LAG FIX (2026-11-28): the three rows were drawn in one frame, 30 cards at once, and most of the wall's cards are variants,
+// whose coloured sheets (morecards.js tintedBank, three palettes each) were all made on the spot: the big hitch a moment after
+// the Summoning Shrine opened. Now one row is drawn per frame, a variant on it is drawn through its filter once (TINT.noBuild:
+// the strip keeps the picture, so its sheets are not needed), and the cards' art is decoded ahead in idle time (perfmemo.js PWARM,
+// casinoWallCards). The same cards as before, in the same places.
+let CASINO_WALL = null, CASINO_WALL_T = 0, CASINO_WALL_P = null, CASINO_WALL_CARDS = null;
+function casinoWallCards() {
+  if (CASINO_WALL_CARDS) return CASINO_WALL_CARDS;
   const W = CASINO.wall, ids = Object.keys(SPECIES).filter(id => D.monsters[id]); if (!ids.length) return null;
-  const r = rng(77), sw = W.per * (W.w + W.gap), rows = [];
-  for (let k = 0; k < W.rows; k++) {
-    const c = document.createElement('canvas'); c.width = sw * RES; c.height = W.h * RES; const g = c.getContext('2d');
-    ctx.save(); ctx.setTransform(RES, 0, 0, RES, 0, 0); ctx.clearRect(0, 0, sw, W.h);
-    for (let i = 0; i < W.per; i++) { const card = makeCard(ids[Math.floor(r() * ids.length)], Math.floor(r() * r() * 10)); try { drawTFCard(card, W.gap / 2 + i * (W.w + W.gap), 0, W.w, W.h, CARD_STILL, {}); } catch (e) { drawCardBack(W.gap / 2 + i * (W.w + W.gap), 0, W.w, W.h, now); } }
-    g.drawImage(cv, 0, 0, sw * RES, W.h * RES, 0, 0, sw * RES, W.h * RES); ctx.restore(); rows.push(c);
-  }
-  return rows;
+  const r = rng(77), rows = [];
+  for (let k = 0; k < W.rows; k++) { const row = []; for (let i = 0; i < W.per; i++) { const sp = ids[Math.floor(r() * ids.length)]; row.push([sp, Math.floor(r() * r() * 10)]); } rows.push(row); }
+  return (CASINO_WALL_CARDS = rows);
+}
+function casinoWallBake(now) {
+  const W = CASINO.wall, cards = casinoWallCards(); if (!cards) return null;
+  const P = CASINO_WALL_P || (CASINO_WALL_P = []), k = P.length, sw = W.per * (W.w + W.gap);
+  const c = document.createElement('canvas'); c.width = sw * RES; c.height = W.h * RES; const g = c.getContext('2d');
+  ctx.save(); ctx.setTransform(RES, 0, 0, RES, 0, 0); ctx.clearRect(0, 0, sw, W.h);
+  if (typeof TINT !== 'undefined') TINT.noBuild = true;
+  try { cards[k].forEach(([sp, tier], i) => { const card = makeCard(sp, tier); try { drawTFCard(card, W.gap / 2 + i * (W.w + W.gap), 0, W.w, W.h, CARD_STILL, {}); } catch (e) { drawCardBack(W.gap / 2 + i * (W.w + W.gap), 0, W.w, W.h, now); } }); }
+  finally { if (typeof TINT !== 'undefined') TINT.noBuild = false; }
+  g.drawImage(cv, 0, 0, sw * RES, W.h * RES, 0, 0, sw * RES, W.h * RES); ctx.restore(); P.push(c);
+  return P.length >= W.rows ? P : null;
 }
 // (called before the screen is clipped, so the rows can be drawn at the top left and copied; the frame then paints over them)
 function casinoWallReady(now) { if (!CASINO_WALL && (CASINO_WALL_T ||= now) && now - CASINO_WALL_T > CASINO.wall.wait) CASINO_WALL = casinoWallBake(now); }

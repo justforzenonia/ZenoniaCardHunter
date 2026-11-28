@@ -966,11 +966,48 @@ function drawSpaceWindow(cx, cy, R, now, alpha = 1) {
     ctx.fillStyle = '#ffffff'; ctx.fillRect(cx + Math.cos(an) * rr, cy + Math.sin(an) * rr * 0.7, 1, 1); }   // distant stars
   ctx.restore();
 }
+// THE GALAXY'S TINT AS COLOURS (2026-11-28, phone lag fix). The black hole's banner tinted the galaxy with ctx.filter, run on each
+// of its ~200 stars, rings and glows every frame for 3-4 s: on a phone each filtered draw is a pass of its own, the big hitch when
+// a black hole appeared. The banner's filters are colour matrices (greyscale, sepia, saturate, hue-rotate, brightness), so each of
+// the galaxy's colours is put through the same maths once (the spec's matrices, clamped after each step as the browser does: it
+// matched the browser's own filter within 1 of 255) and the galaxy is drawn in those colours with no filter. galTint(f) returns
+// that colour map for filter f, or null when f has anything else (then the banner keeps ctx.filter).
+let GAL_TINT = null;
+const galC = s => (GAL_TINT ? GAL_TINT(s) : s);
+const GAL_MAPS = new Map();
+function galMats(f) {
+  const out = [], re = /([a-z-]+)\(\s*(-?[\d.]+)(deg|%)?\s*\)/g;
+  if (f.replace(re, '').trim()) return null;
+  let m;
+  while ((m = re.exec(f))) {
+    const fn = m[1]; let v = parseFloat(m[2]); if (m[3] === '%') v /= 100;
+    if (fn === 'grayscale') { const a = 1 - Math.min(1, v); out.push([0.2126 + 0.7874 * a, 0.7152 - 0.7152 * a, 0.0722 - 0.0722 * a, 0.2126 - 0.2126 * a, 0.7152 + 0.2848 * a, 0.0722 - 0.0722 * a, 0.2126 - 0.2126 * a, 0.7152 - 0.7152 * a, 0.0722 + 0.9278 * a]); }
+    else if (fn === 'sepia') { const a = 1 - Math.min(1, v); out.push([0.393 + 0.607 * a, 0.769 - 0.769 * a, 0.189 - 0.189 * a, 0.349 - 0.349 * a, 0.686 + 0.314 * a, 0.168 - 0.168 * a, 0.272 - 0.272 * a, 0.534 - 0.534 * a, 0.131 + 0.869 * a]); }
+    else if (fn === 'saturate') out.push([0.213 + 0.787 * v, 0.715 - 0.715 * v, 0.072 - 0.072 * v, 0.213 - 0.213 * v, 0.715 + 0.285 * v, 0.072 - 0.072 * v, 0.213 - 0.213 * v, 0.715 - 0.715 * v, 0.072 + 0.928 * v]);
+    else if (fn === 'hue-rotate') { const r = v * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); out.push([0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072]); }
+    else if (fn === 'brightness') out.push([v, 0, 0, 0, v, 0, 0, 0, v]);
+    else return null;
+  }
+  return out;
+}
+function galTint(f) {
+  let F = GAL_MAPS.get(f); if (F !== undefined) return F;
+  const Ms = galMats(f), memo = new Map();
+  F = !Ms ? null : s => {
+    let o = memo.get(s); if (o) return o;
+    const q = cssRgba(s); let r = q[0] / 255, g = q[1] / 255, b = q[2] / 255;
+    for (const m of Ms) { const R = m[0] * r + m[1] * g + m[2] * b, G = m[3] * r + m[4] * g + m[5] * b, B = m[6] * r + m[7] * g + m[8] * b; r = Math.min(1, Math.max(0, R)); g = Math.min(1, Math.max(0, G)); b = Math.min(1, Math.max(0, B)); }
+    o = `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${q[3]})`; memo.set(s, o); return o;
+  };
+  // (the SSS+ banner's hue turns every frame: only the last few maps are kept)
+  if (GAL_MAPS.size > 24) GAL_MAPS.delete(GAL_MAPS.keys().next().value);
+  GAL_MAPS.set(f, F); return F;
+}
 function drawGalaxyLight(cx, cy, R, now, alpha, tilt, rot, bare, backdropStars = true, coreK = 1) {
   ctx.save(); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = 'lighter';
   if (!bare) {
   const neb = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.5);   // the nebula glow
-  neb.addColorStop(0, 'rgba(255,220,180,0.55)'); neb.addColorStop(0.25, 'rgba(170,110,255,0.35)'); neb.addColorStop(0.6, 'rgba(70,90,220,0.18)'); neb.addColorStop(1, 'rgba(30,20,90,0)');
+  neb.addColorStop(0, galC('rgba(255,220,180,0.55)')); neb.addColorStop(0.25, galC('rgba(170,110,255,0.35)')); neb.addColorStop(0.6, galC('rgba(70,90,220,0.18)')); neb.addColorStop(1, galC('rgba(30,20,90,0)'));
   ctx.fillStyle = neb; ctx.beginPath(); ctx.ellipse(cx, cy, R * 1.5, R * 1.5 * 0.7, 0, 0, Math.PI * 2); ctx.fill();
   }   // (bare: the banner wants the galaxy alone, with no glow round it)
   // spiral arms of stars, flattened to the galaxy's tilt
@@ -979,7 +1016,7 @@ function drawGalaxyLight(cx, cy, R, now, alpha, tilt, rot, bare, backdropStars =
     const k = i / 46, r = R * (0.12 + k * 0.95), ang = rot + arm * Math.PI * 2 / 3 + k * 4.2 + Math.sin(i * 12.9 + arm) * 0.12;
     const x = Math.cos(ang) * r + Math.sin(i * 7.7) * 2.5, y = Math.sin(ang) * r + Math.cos(i * 5.3) * 2.5;
     const tw = 0.6 + 0.4 * Math.sin(now / 240 + i * 3 + arm);
-    ctx.globalAlpha = alpha * (1 - k * 0.75) * tw; ctx.fillStyle = i % 5 === 0 ? '#ffffff' : k < 0.35 ? '#ffe0b0' : arm === 1 ? '#a8c0ff' : '#d8b0ff';
+    ctx.globalAlpha = alpha * (1 - k * 0.75) * tw; ctx.fillStyle = i % 5 === 0 ? galC('#ffffff') : k < 0.35 ? galC('#ffe0b0') : arm === 1 ? galC('#a8c0ff') : galC('#d8b0ff');
     const sz = i % 7 === 0 ? 2 : 1.2; ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
   }
   ctx.restore();
@@ -989,28 +1026,28 @@ function drawGalaxyLight(cx, cy, R, now, alpha, tilt, rot, bare, backdropStars =
     ctx.save(); ctx.globalAlpha = alpha * (front ? 0.9 : 0.6); ctx.translate(cx, cy); ctx.rotate(-0.22); ctx.scale(1, 0.26);
     ctx.beginPath(); ctx.rect(-rr * 1.3, front ? 0 : -rr * 1.3, rr * 2.6, rr * 1.3); ctx.clip();
     const g = ctx.createRadialGradient(0, 0, rr - w0, 0, 0, rr + w0);
-    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.3, cols[0]); g.addColorStop(0.55, cols[1]); g.addColorStop(0.8, cols[2]); g.addColorStop(1, 'rgba(0,0,0,0)');
+    g.addColorStop(0, galC('rgba(0,0,0,0)')); g.addColorStop(0.3, cols[0]); g.addColorStop(0.55, cols[1]); g.addColorStop(0.8, cols[2]); g.addColorStop(1, galC('rgba(0,0,0,0)'));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rr + w0, 0, Math.PI * 2); ctx.arc(0, 0, rr - w0, 0, Math.PI * 2, true); ctx.fill();
-    ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4;
+    ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = galC('#ffffff'); ctx.lineWidth = 1.4;
     for (let i = 0; i < 6; i++) { const an = now / (900 + i * 120) + i; ctx.globalAlpha = alpha * 0.5; ctx.beginPath(); ctx.arc(0, 0, rr + (i % 3 - 1) * w0 * 0.4, an, an + 0.4); ctx.stroke(); }   // glints racing round
     ctx.restore();
   };
-  const rings = [[R * 1.05, R * 0.16, ['rgba(255,214,150,0.85)', 'rgba(255,170,110,0.7)', 'rgba(200,120,255,0.6)']],
-    [R * 1.38, R * 0.09, ['rgba(160,190,255,0.7)', 'rgba(220,200,255,0.65)', 'rgba(140,110,255,0.5)']]];
+  const rings = [[R * 1.05, R * 0.16, [galC('rgba(255,214,150,0.85)'), galC('rgba(255,170,110,0.7)'), galC('rgba(200,120,255,0.6)')]],
+    [R * 1.38, R * 0.09, [galC('rgba(160,190,255,0.7)'), galC('rgba(220,200,255,0.65)'), galC('rgba(140,110,255,0.5)')]]];
   // the golden core first, so even the rings' back halves pass in front of its glow; then the black hole
   ctx.save(); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = 'lighter';
-  const core = ctx.createRadialGradient(cx, cy, 1, cx, cy, R * 0.34); core.addColorStop(0, 'rgba(255,255,240,1)'); core.addColorStop(0.4, 'rgba(255,210,140,0.85)'); core.addColorStop(1, 'rgba(255,150,80,0)');
+  const core = ctx.createRadialGradient(cx, cy, 1, cx, cy, R * 0.34); core.addColorStop(0, galC('rgba(255,255,240,1)')); core.addColorStop(0.4, galC('rgba(255,210,140,0.85)')); core.addColorStop(1, galC('rgba(255,150,80,0)'));
   ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, R * 0.34, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   for (const [rr, w0, cols] of rings) ring(rr, w0, cols, false);
-  ctx.save(); ctx.globalAlpha = alpha; ctx.shadowColor = '#ffd8a0'; ctx.shadowBlur = 8 * RES; ctx.fillStyle = '#000000';
+  ctx.save(); ctx.globalAlpha = alpha; ctx.shadowColor = galC('#ffd8a0'); ctx.shadowBlur = 8 * RES; ctx.fillStyle = galC('#000000');
   ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = 'rgba(255,240,210,0.95)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK + 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = galC('rgba(255,240,210,0.95)'); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK + 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   for (const [rr, w0, cols] of rings) ring(rr, w0, cols, true);
   if (backdropStars) {   // stars twinkling round it (the banner's galaxy; in the world the hole stands alone)
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 14; i++) { const an = i * 2.4 + now / 8000, rr = R * (1.5 + (i % 4) * 0.15), x = cx + Math.cos(an) * rr, y = cy + Math.sin(an) * rr * 0.6, tw = Math.max(0, Math.sin(now / 300 + i * 1.7));
-      ctx.globalAlpha = alpha * tw; ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 0.5, y - 2, 1, 4); ctx.fillRect(x - 2, y - 0.5, 4, 1); }
+      ctx.globalAlpha = alpha * tw; ctx.fillStyle = galC('#ffffff'); ctx.fillRect(x - 0.5, y - 2, 1, 4); ctx.fillRect(x - 2, y - 0.5, 4, 1); }
     ctx.restore();
   }
 }
@@ -2425,7 +2462,9 @@ function buildCrest(rank, T) {
   const key = `${rank}|${T}`; let C = CREST.get(key); if (C) return C;
   const P = crestPal(rank), R = crestR(T);
   const W = Math.ceil(R * 18), Hh = Math.ceil(R * 9), ox = Math.round(W / 2), oy = Math.round(Hh * 0.6);   // roomy: cropped to the drawing at the end
-  const c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d');
+  // (phone lag fix 2026-11-28: its pixels are read back below, so both canvases are kept in memory, willReadFrequently, not on the
+  // graphics card, where reading them back stalled the frame; perfmemo.js PWARM also builds the crest ahead when a hole opens)
+  const c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d', { willReadFrequently: true });
   g.translate(ox, oy);
   // --- the frame: gold rim, faceted band, gold ring, orb
   const octPt = (r, i) => { const an = Math.PI / 8 + i * Math.PI / 4; return [Math.cos(an) * r, Math.sin(an) * r]; };
@@ -2478,7 +2517,7 @@ function buildCrest(rank, T) {
   for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4 + 3; d0[i] = d0[i] >= 110 ? 255 : 0; if (d0[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
   g.putImageData(im0, 0, 0);
   const M3 = 3, cw2 = x1 - x0 + 1 + M3 * 2, ch2 = y1 - y0 + 1 + M3 * 2, c2 = document.createElement('canvas'); c2.width = cw2; c2.height = ch2;
-  const g2 = c2.getContext('2d'); g2.drawImage(c, x0 - M3, y0 - M3, cw2, ch2, 0, 0, cw2, ch2);
+  const g2 = c2.getContext('2d', { willReadFrequently: true }); g2.drawImage(c, x0 - M3, y0 - M3, cw2, ch2, 0, 0, cw2, ch2);
   const im = g2.getImageData(0, 0, cw2, ch2), d = im.data;
   const ring = (col, al) => {
     const [r0, g0, b0] = cssRgba(col), src = new Uint8Array(cw2 * ch2);
@@ -2565,8 +2604,12 @@ function drawHoleBanner(game, now) {
   ctx.restore();
   // the galaxy, swelling in behind the title (bigger for a bigger hole)
   // (tinted to the tier: violet, blue, crimson, gold, and every colour at once for the apocalypse)
-  ctx.save(); ctx.filter = B.rank >= 9 ? `hue-rotate(${(now / 8) % 360}deg) saturate(1.6)` : `grayscale(1) sepia(1) saturate(3.5) hue-rotate(${Math.round(hueOf(H.acc2) - 38)}deg) brightness(1.15)`;   // tinted wholly to the wings' colour
-  drawGalaxyLight(cx, cy, (50 + T * 9) + (16 + T * 4) * Math.min(1, t / 700), now * (2 + T * 0.4), a, 0.42, now * (2 + T * 0.4) / 2600, true);   // just the galaxy: no space window or glow round it
+  // (phone lag fix 2026-11-28: the tint is worked into the galaxy's colours, caves.js galTint, instead of a filter on every draw)
+  const gf = B.rank >= 9 ? `hue-rotate(${Math.round(now / 8) % 360}deg) saturate(1.6)` : `grayscale(1) sepia(1) saturate(3.5) hue-rotate(${Math.round(hueOf(H.acc2) - 38)}deg) brightness(1.15)`, GT = typeof galTint === 'function' ? galTint(gf) : null;
+  // (tinted wholly to the wings' colour; just the galaxy: no space window or glow round it)
+  ctx.save(); if (GT) GAL_TINT = GT; else ctx.filter = gf;
+  try { drawGalaxyLight(cx, cy, (50 + T * 9) + (16 + T * 4) * Math.min(1, t / 700), now * (2 + T * 0.4), a, 0.42, now * (2 + T * 0.4) / 2600, true); }
+  finally { GAL_TINT = null; }
   ctx.restore();
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   // a ring of runes turning round it (calamity and up)

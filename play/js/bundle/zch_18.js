@@ -1822,6 +1822,93 @@ function pmCardsSig(pr) {
     return v;
   };
 }
+// ---- PHONE LAG FIXES (2026-11-28, the user's phone playtest; DESIGN.md "Phone lag fixes"). PWARM: work done ahead in idle time,
+// one small job per idle moment (requestIdleCallback), so the frame where it would be needed finds it ready.
+//   pwarmAdd(key, fn): queue fn once per key; fn returns false to be called again later (not loaded yet, or one step of several).
+//   Every second or so pwarmWatch looks at where the hero is and queues what may be needed soon:
+//   - the Wilds: the sheets of the monsters that live round the hero, decoded (a new monster's first draw decoded its sheet then)
+//   - the hero's three skills: their effect frames' colour copies (world.js fcTinted), so a first cast draws no new filter passes
+//   - a town: the Summoning Shrine's cabinet (cabinet.js cabBake, two full-screen bakes), its art, and the card wall's art
+//   - the Summoning Shrine open: the cabinet's other four lights, used during a summon
+//   - a black hole opening: its banner's crest and title (journey.js buildCrest, holeTitlePix), the wings and its plate's art
+const PWARM = { q: [], keys: new Set(), done: new Set(), busy: false, f: 0, g: null };
+function pwarmAdd(key, fn) {
+  if (PWARM.keys.has(key) || PWARM.done.has(key)) return;
+  PWARM.keys.add(key); PWARM.q.push({ key, fn, n: 0 }); pwarmKick();
+}
+function pwarmKick() {
+  if (PWARM.busy || !PWARM.q.length) return;
+  PWARM.busy = true;
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(pwarmRun, { timeout: 2000 });
+  else setTimeout(() => pwarmRun(null), 150);
+}
+function pwarmRun() {
+  PWARM.busy = false;
+  const J = PWARM.q.shift(); if (!J) return;
+  let done = true;
+  try { done = J.fn() !== false; } catch (e) { done = true; }
+  if (done || ++J.n > 60) { PWARM.keys.delete(J.key); if (done) PWARM.done.add(J.key); } else PWARM.q.push(J);
+  // (a short breath between jobs, so a frame always gets in between)
+  if (PWARM.q.length) setTimeout(pwarmKick, 30);
+}
+// an image decoded ahead (its first draw no longer decodes it in the middle of a frame)
+function pwarmImg(src) {
+  if (!src) return;
+  pwarmAdd('img:' + src, () => { const im = img(src); if (!im || !im.complete || !im.naturalWidth) return false; if (im.decode) im.decode().catch(() => {}); return true; });
+}
+// a canvas made in idle time is painted now (a one-pixel read), not later in the frame that first shows it
+function pwarmFlush(c) { try { if (c && c.getContext) c.getContext('2d').getImageData(0, 0, 1, 1); } catch (e) {} }
+// the filter string as the canvas gives it back (the colour copies are keyed by it)
+function pwarmFilter(f) { const g = PWARM.g || (PWARM.g = document.createElement('canvas').getContext('2d')); g.filter = 'none'; g.filter = f; return g.filter; }
+function pwarmSkills(p) {
+  // (on PERFORMANCE = Fast the world draws no filters at all: nothing to make)
+  if ((typeof SET !== 'undefined' && SET.fast) || typeof fcTinted !== 'function' || !p || !p.spells || !D.fx || !D.fx.skill) return;
+  const B = D.fx.skill, im = B.canvas || img(B.imgs ? B.imgs[0] : B.img);
+  for (const sp of p.spells) {
+    if (!sp || sp.fx == null) continue;
+    const f0 = elementFilter(sp.el), f = pwarmFilter((f0 === 'none' ? '' : f0 + ' ') + `hue-rotate(${sp.hue || 0}deg)`);
+    pwarmAdd('skill:' + sp.fx + '|' + f, () => {
+      if (!im || !im.complete || !im.naturalWidth) return false;
+      if (!fcColorOnly(f)) return true;
+      const seen = new Set();
+      for (let d = 0; d < 4; d++) { const seq = B.anims[fxDir(sp.fx, d)]; if (!seq) continue; for (const e of seq) { const r = e && B.frames[e[0]]; if (!r || seen.has(e[0])) continue; seen.add(e[0]); FCACHE.frame = -2; FCACHE.made = 0; const E = fcTinted(im, r[0], r[1], r[2], r[3], f); if (E) pwarmFlush(E.c); } }
+      return true;
+    });
+  }
+}
+function pwarmWilds(w) {
+  const R = typeof regionAt === 'function' && regionAt(w.player.x); if (!R || R.zone < 0) return;
+  for (const zi of [R.zone, R.zone + 1]) {
+    const Z = ZONES[zi]; if (!Z) continue;
+    for (const sp of (Z.mobs || []).concat(Z.mobs2 || [])) { const B = D.monsters[sp]; if (B) for (const s of B.imgs || [B.img]) pwarmImg(s); }
+  }
+}
+function pwarmShrine(open) {
+  if (typeof cabBake !== 'function') return;
+  for (const th of open ? ['dark', 'green', 'red', 'rainbow'] : ['violet', 'gold']) pwarmAdd('cab:' + th, () => { pwarmFlush(cabBake(th)); return true; });
+  if (open) return;
+  for (const s of [CASINO.fx.sheet, CASINO.coin.sheet, CASINO.hall, 'assets/card_back.png', 'assets/ui_crown.png']) pwarmImg(s);
+  const rows = typeof casinoWallCards === 'function' && casinoWallCards();
+  if (rows) for (const row of rows) for (const [sp] of row) { const B = D.monsters[sp]; if (B) for (const s of B.imgs || [B.img]) pwarmImg(s); }
+}
+function pwarmHole(c) {
+  if (typeof buildCrest !== 'function' || !c) return;
+  const rank = caveRank(c), T = holeTier(rank), H = holeTheme(rank, T), name = dreadOf(rank).name;
+  pwarmAdd('crest:' + rank + '|' + T, () => { buildCrest(rank, T); return true; });
+  pwarmAdd('htitle:' + name + '|' + T, () => { holeTitlePix(name, fontPx(name.length > 16 ? 18 + T : 21 + T * 1.5), H, T); return true; });
+  pwarmAdd('wings', () => { if (!WING_IMG.naturalWidth) return false; WING_IMG.decode().catch(() => {}); return true; });
+  const A = HOLE_PLATE_ART[HOLE_DREAD.indexOf(dreadOf(rank))]; if (A) pwarmImg(A.src);
+}
+function pwarmWatch() {
+  const G = window.GAME, w = G && G.world, p = w && w.player;
+  if (!G || G.scene !== 'world' || !p || !G.profile) return;
+  if (G.menu && G.menu.type === 'gacha') { if (!G.menu.results) pwarmShrine(true); return; }
+  if (w.overworld && !w.interior && typeof inTown === 'function' && inTown(p.x)) pwarmShrine(false);
+  else if (w.overworld && !w.interior) pwarmWilds(w);
+  pwarmSkills(p);
+  if (w.caves) for (const c of w.caves) if (c.open) pwarmHole(c);
+}
+{ const ef = endFrameInput; endFrameInput = (...a) => { if (++PWARM.f % 45 === 0) { try { pwarmWatch(); } catch (e) {} } return ef(...a); }; }
 
 ;
 // ==== js/hudbake.js ====

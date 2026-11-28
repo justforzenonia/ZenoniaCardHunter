@@ -1682,13 +1682,16 @@ function storyEnding(game, w) {
 
 // THE TRACKER: the chapter and its step at the top right (over the guild's quests), with a pointer toward the goal:
 // a bobbing marker over it when it is on screen, an arrow at the screen's edge when it is not
-function storyTrackerH(game) { const pr = game.profile; return pr && (storyStep(pr) || (storyState(pr).step === -1 && storyChapter(pr))) ? 26 : 0; }
+// LIST2 item 2: while Grandpa's errand runs (firstday.js) it is the only goal: no story line, no gold pointer
+const storyErrand = pr => !!(pr && pr.firstDay && pr.firstDay.step !== 'done');
+function storyTrackerH(game) { const pr = game.profile; return pr && !storyErrand(pr) && (storyStep(pr) || (storyState(pr).step === -1 && storyChapter(pr))) ? 26 : 0; }
 function giverSpot(C) {
   if (C.giver.town != null) return elderSpot(C.giver.town);
   const n = TOWN_NPCS.find(q => q.role === C.giver.role); return n && { x: n.x + TOWN_OX, y: n.y + TOWN_OY };
 }
 function drawStoryTracker(game, w, now) {
   const pr = game.profile; if (!pr || !w || !w.overworld) return;
+  if (storyErrand(pr)) { w.storyGoal = null; return; }
   const S = storyState(pr), C = storyChapter(pr); if (!C) return;
   const st = storyStep(pr);
   const line = !st ? (C.giver.town != null ? `Talk to the ${C.giver.name}` : `Talk to the ${C.giver.name} in Hearthvale`) : st.prog ? `${stepText(st, C)} ${st.prog(pr, S).join('/')}` : st.need ? `${stepText(st, C)} ${Math.min(S.n, st.need)}/${st.need}` : stepText(st, C);

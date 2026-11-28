@@ -7,6 +7,9 @@
 // The pictures are drawn in the screen's top-left corner at the very start of a frame and the corner is put straight back, so
 // nothing shows.
 const LH = { key: 'zch_ls_hero', sig: null, at: 0, every: 5000, poses: [['cast', 250], ['cast', 500], ['atk1', 360]] };
+// LIST2 item 10 (2026-11-28): one set of pictures per save slot (slot 1 keeps 'zch_ls_hero', slot 2 'zch_ls_hero_s2', core.js
+// saveSlotTag), so playing slot 2 no longer puts its hero on slot 1's loading screen
+LH.key = saveSlotTag(LH.key);
 function lhCapture(pr) {
   const S = cv.width / VW, W = 80, D = Math.round(W * S), keep = ctx.getImageData(0, 0, D, D), out = [];
   try {

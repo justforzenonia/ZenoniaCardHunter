@@ -26,7 +26,7 @@ HS_FRAMES.heart = { big: Object.assign({}, HS_FRAMES.star.big, { src: 'assets/ca
   mini: Object.assign({}, HS_FRAMES.star.mini, { src: 'assets/mini_frame_heart_pixel.png' }) };
 // (its ring glows the same panels as the Star's: the same glyph boxes, assets/ring_glow.js)
 if (window.HOLY_RUNES && HOLY_RUNES.card_frame_star_pixel && !HOLY_RUNES.card_frame_heart_pixel) HOLY_RUNES.card_frame_heart_pixel = HOLY_RUNES.card_frame_star_pixel;
-if (typeof img === 'function') for (const s2 of ['assets/card_frame_heart_pixel.png', 'assets/mini_frame_heart_pixel.png', 'assets/card_frame_heart_pixel_runes.png']) img(s2);
+// LIST2 item 17 (2026-11-28): its frames are no longer asked for at start; they load the first time a level card is drawn (hollowsoul.js)
 // ITS COLOURS FROM ITS OWN FRAME (2026-11-27, the user: "colour needs to correlate to the card"). Once the card's big frame has
 // loaded, its colours are read from the picture itself: the metal round its edge, light, main and darkest, and its strongest
 // tint, and HS_INK.heart becomes those (its name, its ∞ and its whole screen follow). Today the Heart wears the Star frame, so
@@ -54,7 +54,10 @@ function hsFrameInk(F) {
   if (ml < 165) mid = mid.map(v => v + (255 - v) * (165 - ml) / (255 - ml));
   return { top: hex(top.map(v => v + (255 - v) * 0.35)), mid: hex(mid), line: hex(line.map(v => v * 0.7)) };
 }
-setTimeout(function heartInkWait() { const k = hsFrameInk(HS_FRAMES.heart && HS_FRAMES.heart.big); if (k) Object.assign(HS_INK.heart, k); else setTimeout(heartInkWait, 400); }, 0);
+// (LIST2 item 17: it waits for the frame to be asked for by a draw, so this read never makes the big picture load by itself)
+// (and a small Heart card asks for the big frame too, so its inks are read from it just as before)
+{ const base = hsMiniImg; hsMiniImg = (F, w) => { const H = HS_FRAMES.heart; if (H && F === H.mini) img(H.big.src); return base(F, w); }; }
+setTimeout(function heartInkWait() { const F = HS_FRAMES.heart && HS_FRAMES.heart.big, ld = F && typeof IMGS !== 'undefined' && IMGS[F.src]; const k = ld && ld.complete && ld.naturalWidth ? hsFrameInk(F) : null; if (k) Object.assign(HS_INK.heart, k); else setTimeout(heartInkWait, 1000); }, 0);
 HS_FOOT.heart = L => `${heartNodes(L)} nodes lit in its web`;
 // the web: how many nodes are lit at level L, and how many on each line
 const heartNodes = L => Math.min(L, 30) + Math.floor(Math.max(0, Math.min(L, 60) - 30) / 2) + Math.floor(Math.max(0, L - 60) / 5);

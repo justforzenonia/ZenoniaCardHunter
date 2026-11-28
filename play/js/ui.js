@@ -272,7 +272,8 @@ function updateTitle(game, m) {
   if (k.ok && m.cur >= 10 && TCB) { tcSmall(game, m.cur - 10); return; }
   if (k.ok) {
     if (m.cur === 2) { slotsOpen(game, m); return; }
-    if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); game.goHub(); }
+    // LIST2 item 11: CONTINUE takes a hero under a week old straight into the world (main.js goContinue), everyone else to the lobby
+    if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); if (typeof game.goContinue === 'function') game.goContinue(); else game.goHub(); }
     else game.menu = { type: 'class', cur: 0 };
   }
 }

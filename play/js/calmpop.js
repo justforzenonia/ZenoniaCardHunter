@@ -29,10 +29,30 @@ addEventListener('pointerdown', () => { calmInputAt = performance.now(); }, true
     return t0.call(this, str, col);
   };
 })();
+// LIST2 item 4: a GUIDANCE toast (calmPriorityToast: Grandpa's errand, firstday.js) lives its full life and a little longer
+// (CALM_PRIO.slow), is never cut short by a newer one, and the next message waits until it has gone; a First Steps tick
+// waits CALM_PRIO.after more after it. Marked by its words (game.toast takes only words and a colour; several wrappers pass it on).
+const CALM_PRIO = { words: new Map(), slow: 0.45, after: 1500, end: -1e9 };
+function calmPriorityToast(game, str, col) {
+  if (!game || !game.toast) return;
+  CALM_PRIO.words.set(String(str), performance.now());
+  for (const [k, at] of CALM_PRIO.words) if (performance.now() - at > 60000) CALM_PRIO.words.delete(k);
+  game.toast(str, col);
+}
 // 2. one message at a time: the older ones fade out early, and every message is a little shorter
 { const base = drawToasts; drawToasts = dt => {
-  const G = window.GAME;
-  if (G && G.toasts && CALM.few()) { TOAST_LOOK.life = CALM.life; const n = G.toasts.length; G.toasts.forEach((t, i) => { if (i < n - 1 && t.t < CALM.life - 300) t.t = CALM.life - 300; }); }
+  const G = window.GAME, now = performance.now();
+  if (G && G.toasts) {
+    let up = false;
+    for (const t of G.toasts) {
+      if (t.calmPrio == null) { t.calmPrio = CALM_PRIO.words.has(String(t.str)); if (t.calmPrio) CALM_PRIO.words.delete(String(t.str)); }
+      if (t.calmPrio) { up = true; t.t -= (dt || 0) * CALM_PRIO.slow; }
+    }
+    if (up) { CALM_PRIO.end = now; G.toastNext = Math.max(G.toastNext || 0, now + 120); G.newsNext = Math.max(G.newsNext || 0, now + 120); }
+    const W = G.toastWait;
+    if (!up && W && W.length && /^✔ First steps/.test(String(W[0][0])) && now - CALM_PRIO.end < CALM_PRIO.after) { G.toastNext = Math.max(G.toastNext || 0, CALM_PRIO.end + CALM_PRIO.after); G.newsNext = Math.max(G.newsNext || 0, CALM_PRIO.end + CALM_PRIO.after); }
+  }
+  if (G && G.toasts && CALM.few()) { TOAST_LOOK.life = CALM.life; const n = G.toasts.length; G.toasts.forEach((t, i) => { if (i < n - 1 && !t.calmPrio && t.t < CALM.life - 300) t.t = CALM.life - 300; }); }
   else TOAST_LOOK.life = 2600;
   return base(dt);
 }; }
@@ -40,16 +60,25 @@ addEventListener('pointerdown', () => { calmInputAt = performance.now(); }, true
 { const base = floatText; floatText = (world, x, y, str, ...a) => (CALM.few() && /^\+\d[\d,]* G$/.test(String(str)) ? undefined : base(world, x, y, str, ...a)); }
 // 4. big story cards: one per sitting, never while a fight is close (it waits); later ones go to the log
 const calmFight = g => { const w = g.world, p = w && w.player; return !!(p && w.actors && w.actors.some(o => o !== p && !o.dead && o.team !== p.team && o.kind !== 'npc' && Math.hypot(o.x - p.x, o.y - p.y) < 170)); };
-{ let shown = 0, held = null;
+// LIST2 item 3: an onboarding card (card.calmExempt: the FIRST STEPS welcome, firstgoals.js; YOUR JOURNEY, unlocks.js) always
+// shows: it still waits out a close fight, but never goes to the log, and it is never pushed out of the waiting spot
+{ let shown = 0, held = [];
+  const calmLog = (game, C) => { if (typeof logAdd === 'function') logAdd(game, [C.head, C.title, C.line].filter(Boolean).join(' · '), '#ffe9a8'); };
   const base = drawGoalCard; drawGoalCard = (game, now, ...a) => {
     if (!CALM.few()) return base(game, now, ...a);
     const C = game.goalCard;
     if (C && !C.calmSeen) {
-      if (shown >= 1) { if (typeof logAdd === 'function') logAdd(game, [C.head, C.title, C.line].filter(Boolean).join(' · '), '#ffe9a8'); game.goalCard = null; return false; }
-      if (calmFight(game)) { held = C; game.goalCard = null; return false; }
+      const ex = !!C.calmExempt;
+      if (!ex && shown >= 1) { calmLog(game, C); game.goalCard = null; return false; }
+      if (calmFight(game) || held.length) {
+        // (waiting: an onboarding card joins the line; another card takes the place of a waiting one that is not onboarding)
+        if (ex) held.push(C);
+        else { const i = held.findIndex(H => !H.calmExempt); if (i >= 0) { calmLog(game, held[i]); held[i] = C; } else if (!held.length) held.push(C); else calmLog(game, C); }
+        game.goalCard = null; return false;
+      }
       C.calmSeen = true; C.at = now; shown++;
     }
-    if (!game.goalCard && held && !calmFight(game)) { game.goalCard = held; held = null; game.goalCard.calmSeen = true; game.goalCard.at = now; shown++; }
+    if (!game.goalCard && held.length && !calmFight(game)) { const H = held.shift(); if (H.calmExempt || shown < 1) { game.goalCard = H; H.calmSeen = true; H.at = now; shown++; } else calmLog(game, H); }
     return base(game, now, ...a);
   }; }
 // 5. banners: an area's only when you first find it; a zone's on your first arrival there this sitting

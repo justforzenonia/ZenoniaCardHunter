@@ -2263,7 +2263,7 @@ HS_FRAMES.moon = {
     name: [200, 40, 660, 138], bar: [21, 729, 820, 783], cells: [[56, 834, 398, 1008], [450, 834, 792, 1008], [56, 1057, 398, 1231], [449, 1057, 792, 1231]], badge: [520, 640] } };
 // their rings light one panel / one moon at a time while the big card is viewed, like the holy runes (tools/ring_glow.py)
 HS_FRAMES.star.big.runes = 'card_frame_star_pixel'; HS_FRAMES.moon.big.runes = 'card_frame_moon_pixel';
-if (typeof img === 'function') for (const k of ['star', 'moon']) for (const s2 of [HS_FRAMES[k].big.src, HS_FRAMES[k].mini.src, `assets/${HS_FRAMES[k].big.runes}_runes.png`]) img(s2);
+// LIST2 item 17 (2026-11-28): its frames are no longer asked for at start; they load the first time a level card is drawn (hollowsoul.js)
 HS_FOOT.star = L => `+${Math.min(50, (window.GAME && GAME.profile && GAME.profile.asc && GAME.profile.asc.lv) || 0)}% from Ascension`;
 HS_FOOT.moon = L => `heals you ${4 + Math.floor(L / 2)}% on the half moon`;
 // what each level wakes (front diamonds and "Next:"), and the back's list: [level, name, what, share of base or null, hits]

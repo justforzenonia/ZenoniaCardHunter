@@ -5495,10 +5495,22 @@ function drawHollowCardBig(c, x0, y0, w0, h0, now, opt = {}) {
   ctx.restore(); return true;
 }
 // the small card (collection grid, deck board, card strip, picker)
+// LIST2 item 17 (2026-11-28): the small frames have quarter-size copies (tools/make_mini_quarter.py, <name>_q4.png). A card
+// drawn no wider on screen than the copy uses it, so the full ~850 px picture is only decoded for a big small card; a copy that
+// fails to load falls back to the full picture, and a full picture not loaded yet borrows the copy if that one is ready.
+const HS_Q4 = new Set(['assets/mini_frame_pixel.png', 'assets/mini_frame_holy_pixel.png', 'assets/mini_frame_thanks_pixel.png', 'assets/mini_frame_star_pixel.png', 'assets/mini_frame_moon_pixel.png', 'assets/mini_frame_heart_pixel.png']);
+const hsReady = i => !!(i && i.complete && i.naturalWidth);
+function hsMiniImg(F, w) {
+  const qs = HS_Q4.has(F.src) ? F.src.replace(/\.png$/, '_q4.png') : null;
+  if (qs) { const q = img(qs), qw = hsReady(q) ? q.naturalWidth : Math.round(w * RES);
+    if (w * RES <= qw) { if (hsReady(q)) return q; if (!q.tries) { const f = IMGS[F.src]; return hsReady(f) ? f : null; } }
+    else { const f = img(F.src); if (hsReady(f)) return f; if (hsReady(q)) return q; return null; } }
+  const f = img(F.src); return hsReady(f) ? f : null;
+}
 function drawHollowMini(c, x0, y0, w0, h0, now, opt = {}) {
-  const P = hsPal(c), F = hsFrameMini(c), im = img(F.src);
-  if (!im || !im.complete || !im.naturalWidth) return false;
+  const P = hsPal(c), F = hsFrameMini(c);
   let w = w0, h = w0 * F.H / F.W; if (h > h0) { h = h0; w = h0 * F.W / F.H; }
+  const im = hsMiniImg(F, w); if (!im) return false;
   const x = x0 + (w0 - w) / 2, y = y0 + (h0 - h) / 2, k = w / F.W, B = r => [x + r[0] * k, y + r[1] * k, (r[2] - r[0]) * k, (r[3] - r[1]) * k];
   const L = c.hl.lv || 1, sp = cardSpell(c), pow = spellPow(sp), small = w < 64, perArt = k * F.grid;
   ctx.save(); if (opt.dim) ctx.globalAlpha = 0.45;
@@ -5520,8 +5532,8 @@ function drawHollowMini(c, x0, y0, w0, h0, now, opt = {}) {
 }
 { const big = drawCardFrameArt; drawCardFrameArt = (c, ...a) => c && c.hl ? drawHollowCardBig(c, ...a) : big(c, ...a); }
 { const mini = drawMiniFrameArt; drawMiniFrameArt = (c, ...a) => c && c.hl ? drawHollowMini(c, ...a) : mini(c, ...a); }
-// load the frames up front, like the other card frames (a frame not yet loaded draws the plain card for a moment)
-if (typeof img === 'function') for (const s of ['assets/card_frame_pixel.png', 'assets/mini_frame_pixel.png', 'assets/mini_frame_holy_pixel.png', 'assets/card_frame_holy_pixel.png', 'assets/card_frame_holy_pixel_runes.png']) img(s);
+// LIST2 item 17 (2026-11-28): the frames are no longer asked for at start (~80 MB of pixels for every level card's frames); each
+// loads the first time a level card is drawn, and until then that card draws the plain card frame for a moment
 
 // ---- THE BACK OF THE LEVEL CARD (2026-11-26, the user: "back side of the card shows all info on the unlocked skills and
 // their stats"). In the card's big view (the info popup) a tap on the card, or B, turns it over with a short flip
@@ -5634,7 +5646,7 @@ HS_FRAMES.thanks = {
     pow: [558, 997, 675, 1100], mp: [692, 997, 812, 1100], cd: [558, 1120, 812, 1233], ink: '#f4ecff', soft: '#d8d0f0' },
   mini: { src: 'assets/mini_frame_thanks_pixel.png', W: 878, H: 1178, grid: 7.48, pixel: true, orb: [94, 84.5, 55.2], tag: [667, 25, 850, 142], port: [439, 381, 176, 176],
     name: [197, 25, 642, 125], bar: [17, 655, 858, 717], cells: [[33, 747, 430, 942], [447, 747, 853, 942], [33, 958, 430, 1150], [447, 958, 853, 1150]], badge: [700, 560] } };
-if (typeof img === 'function') for (const s2 of ['assets/card_frame_thanks_pixel.png', 'assets/mini_frame_thanks_pixel.png', 'assets/card_frame_thanks_pixel_runes.png']) img(s2);
+// LIST2 item 17 (2026-11-28): its frames are no longer asked for at start; they load the first time a level card is drawn (hollowsoul.js)
 HS_FOOT.thanks = L => `heals you ${Math.round((TY.heal + L * 0.005) * 100)}%`;
 // what each level wakes (front diamonds and "Next:"), and the back's list: [level, name, what, share of base or null, hits]
 HS_LADDERS.thanks = [[1, 'A polite bow'], [3, 'Confetti cannon'], [5, 'Group hug'], [7, 'Standing ovation'], [8, 'Fan mail'], [10, 'See you tomorrow!']];
@@ -7484,6 +7496,9 @@ function netGuestCar(game, w, a, prof, inp, dt) {
 // each confirms it: kills and kill gold go to everyone who is with you; loot (gid given) only to whoever picked it up
 function netShare(game, k, v, gid) {
   const w = game.world; if (game.menu || !w) return;   // (only what is earned out in the world: not quest, login or menu rewards)
+  // LIST2 item 20 (2026-11-28): a kill also says what it is worth to a level card (hw), and whether it was an Alpha (ak) or a
+  // mimic (mi), read off the monster itself (NET_KILLM, set round onMonsterKill below); a guest on an older build ignores them
+  if (k === 'kill' && NET_KILLM.m) { const m = NET_KILLM.m; v = Object.assign({}, v, { hw: typeof hsKillWorth === 'function' ? hsKillWorth(m) : undefined, ak: m.alphaKey ? 1 : undefined, mi: m.mimic ? 1 : undefined }); }
   for (const G of netGuestList(game)) {
     if (gid ? G.gid !== gid : !netGuestActor(w, G.gid)) continue;
     G.rwSeq++; G.rw.push({ n: G.rwSeq, k, v }); if (G.rw.length > 300) G.rw.shift();
@@ -7756,6 +7771,8 @@ function netRewards(game, w, list) {
 // EXP on the guest's own profile (their hero on screen is the host's copy: the new level reaches it through netGuestProfile)
 function netGainExp(game, n) {
   const N = game.net, pr = game.profile; if (pr.lv >= MAX_LV) return;
+  // LIST2 item 20: the guest's own Heart Wisdom, as game.gainExp gives it alone (heart.js)
+  if (n > 0 && typeof heartBonus === 'function' && typeof heartRoll === 'function') { const b = heartBonus(pr, 'wisdom'); if (b) n = heartRoll(n * (1 + b)); }
   pr.exp = (pr.exp || 0) + n; let ups = 0;
   while (pr.lv < MAX_LV && pr.exp >= expNeed(pr.lv)) { pr.exp -= expNeed(pr.lv); pr.lv++; ups++; }
   if (ups) { N.profDirty = true; logAdd(game, `LEVEL UP! You reached Lv ${pr.lv}`, '#ffd23f'); game.levelFx = { t: 0, lv: pr.lv, ups, gains: { hp: LV_GROWTH.hp * ups, mp: LV_GROWTH.mp * ups, atk: Math.round(LV_GROWTH.atk * ups), pts: POINTS_PER_LV * ups } }; }
@@ -7770,7 +7787,43 @@ function netKill(game, w, K) {
   if (K.elite) { if (typeof dailyEvent === 'function') dailyEvent(game, 'bounty'); bumpStat('eliteKills'); }   // (an elite down: the daily bounty, foeelite.js)
   storyKill(game, w, m);
   if (K.guardian != null) journeyKill(game, w, m);
+  try { netKillHooks(game, w, K); } catch (err) { console.warn('co-op kill hooks', err); }
 }
+// LIST2 item 20 (2026-11-28): THE HERO-SIDE KILL REWARDS FOR A GUEST. A solo kill runs onMonsterKill's wrapper chain; a guest's
+// share of a kill in the host's world comes here instead, so the rewards that belong to the hero (their own save, nothing in the
+// host's world) are run for the guest the same way:
+//   hollowsoul.js  the level cards in the guest's deck and spell slots gain the kill's worth (hw from the host, else worked out
+//                  here), with the guest's own Heart Kinship (heart.js wraps hsoulGain)
+//   heart.js       Fortune: the guest's own second chance at the monster's card (a card straight into their collection, since a
+//                  drop here would land in a copy of the host's world); Wisdom: in netGainExp above
+//   foeelite.js    an elite's bonus EXP (its gold already comes as the host's kill gold; daily bounty and stat are in netKill)
+//   morecards.js   the Monster Book's Elite and Giant pages (book.js already wraps netKill for the plain page)
+// Not run for a guest, on purpose: everything that drops on the ground (the first card, the featured page's and the wish's second
+// chance, a boss's Arcana, the elite's card: those land in the host's world, and whoever is nearest picks them up, as now), the
+// host's gold (Golden Touch, Heart Bounty: the guest's gold is the host's figure, sent with it), Flawless (the host tracks each
+// friend and sends their EXP), Soul Burst (its timer lives on the machine running the fight), and the host's own world (pets,
+// zone events, Layer Mastery, the weekly lord, side-quest bosses). Each runs once, on the guest's machine, on the guest's profile.
+function netKillHooks(game, w, K) {
+  const N = game.net, pr = game.profile; if (!pr || !K) return;
+  const m = { sp: K.sp, tier: K.tier || 0, x: K.x, y: K.y, miniBoss: K.mini, guardian: K.guardian, elite: K.elite, alphaKey: K.ak, mimic: K.mi, ally: false };
+  if (typeof hsoulGain === 'function') {
+    const lv = () => (pr.cards || []).reduce((t, c) => t + (c && c.hl ? c.hl.lv || 1 : 0), 0), l0 = lv();
+    hsoulGain(game, w, K.hw > 0 ? K.hw : typeof hsKillWorth === 'function' ? hsKillWorth(m) : 1);
+    if (lv() !== l0) N.profDirty = true;   // (a level card rose: the host's copy of this hero gets its new spell power)
+  }
+  if (!m.mimic && typeof heartBonus === 'function' && SPECIES[m.sp]) {
+    const f = heartBonus(pr, 'fortune');
+    if (f && Math.random() < CARD_DROP(m.tier) * f) { game.pickup({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier)) }); N.profDirty = true; }
+  }
+  if (m.elite && typeof FELITE !== 'undefined') netGainExp(game, killExp(m.tier) * FELITE.exp);
+  if (typeof mbookKill === 'function' && typeof mbookPlace === 'function') {
+    if (m.elite && SPECIES['el_' + m.sp]) mbookKill(game, 'el_' + m.sp, mbookPlace(w, m.x));
+    if (m.alphaKey && SPECIES['gi_' + m.sp]) mbookKill(game, 'gi_' + m.sp, mbookPlace(w, m.x));
+  }
+}
+// (the monster of the kill being counted, for netShare above; kept as a stack so a kill inside a kill can't mix them up)
+const NET_KILLM = { m: null };
+{ const ok = onMonsterKill; onMonsterKill = (game, w, m, ...a) => { const was = NET_KILLM.m; NET_KILLM.m = m || null; try { return ok(game, w, m, ...a); } finally { NET_KILLM.m = was; } }; }
 function netMake(game, s, S) {
   let a = null;
   try {
@@ -8893,6 +8946,33 @@ const DISK = { gap: 4000, last: 0, timer: null, pend: null };
 if (SAVE_SLOT.gi) { try { Storage.prototype.getItem = SAVE_SLOT.gi; } catch (e) {} SAVE_SLOT.gi = null; }
 // D5: every hero read from a save goes through migrateProfile, so a packed save (savepack.js) is expanded there first
 { const mp = migrateProfile; migrateProfile = (pr, ...rest) => mp(typeof saveUnpack === 'function' ? saveUnpack(pr) : pr, ...rest); }
+// LIST2 item 9 (2026-11-28): only backups are kept packed. A hero handed over still packed (a backup, an imported file, a cloud,
+// archive or GET HERO copy) is expanded first wherever it is written in the full form: the main save (saveGame), the disk and app
+// copies, exports, the online backup. A copy is expanded, never the caller's hero; a full hero is passed through untouched.
+{ const sj = saveJson; saveJson = (s, pack) => {
+  if (pack || !s || typeof s !== 'object' || s._zc == null || typeof saveUnpack !== 'function') return sj(s, pack);
+  let f = null; try { f = saveUnpack(JSON.parse(JSON.stringify(s))); } catch (e) { f = null; }
+  return sj(f && f._zc == null ? f : s, pack);
+}; }
+// LIST2 item 9: the text a hero restored from a backup is written back as (the full form; the packed text only when the browser
+// would not take the bigger full one, so the hero is never lost)
+// LIST2 item 11: when a hero was made, from the times only a new hero gets: the first-steps list's start (firstgoals.js, made
+// with the hero), the first day (firstday.js) and the ranking's first day when it was seen, not guessed (rank.js born, bornEst
+// false). The earliest of them counts; an older hero with none of them returns null.
+const HERO_YOUNG_MS = 7 * 864e5;
+function heroMadeAt(pr) {
+  if (!pr || typeof pr !== 'object') return null;
+  const c = [];
+  if (pr.fgoals && pr.fgoals.on && pr.fgoals.at > 0) c.push(+pr.fgoals.at);
+  if (pr.firstDay && pr.firstDay.at > 0) c.push(+pr.firstDay.at);
+  if (pr.born > 0 && pr.bornEst === false) c.push(+pr.born);
+  return c.length ? Math.min(...c) : null;
+}
+function heroYoung(pr) { const t = heroMadeAt(pr); return t != null && Date.now() - t < HERO_YOUNG_MS; }
+function saveRestoreWrite(p, packed) {
+  try { localStorage.setItem(SAVE_KEY, saveJson(p)); return true; } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, packed); return true; } catch (e) { return false; }
+}
 // J4: the PC server keeps one disk copy per device (saves/slot_<port>.json) and takes no slot name, so the disk copy is slot 1's
 // alone. In slot 2 or 3 nothing reaches it: diskSave writes nothing, and any other call to the disk copy (/save, its list and
 // archive: the closing beacon in diary.js, PREVIOUS HEROES, GET HERO's archive step) answers 'not here' without being sent.
@@ -8985,7 +9065,7 @@ function safeLoad() {
     SAVE_BOOT.bad = true;
     try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { localStorage.setItem(SLOT_KEYS.bad, raw); localStorage.removeItem(SAVE_KEY); } } catch (e2) {}
     // the newest backup that reads cleanly takes its place (savefile.js keeps them in 'zch_backups')
-    try { for (const B of JSON.parse(localStorage.getItem(SLOT_KEYS.backups) || '[]')) { try { const p = migrateProfile(JSON.parse(B.data)); if (p && Array.isArray(p.gear)) { localStorage.setItem(SAVE_KEY, B.data); console.warn('Save restored from a backup'); SAVE_BOOT.from = 'backup'; return p; } } catch (e3) {} } } catch (e4) {}
+    try { for (const B of JSON.parse(localStorage.getItem(SLOT_KEYS.backups) || '[]')) { try { const p = migrateProfile(JSON.parse(B.data)); if (p && Array.isArray(p.gear)) { saveRestoreWrite(p, B.data); console.warn('Save restored from a backup'); SAVE_BOOT.from = 'backup'; return p; } } catch (e3) {} } } catch (e4) {}
     return null;
   }
 }
@@ -9006,7 +9086,7 @@ function idbBackupRestore() {
     for (const B of L) {
       let p; try { p = migrateProfile(JSON.parse(B.data)); } catch (e) { p = null; }
       if (!p || !Array.isArray(p.gear)) continue;
-      try { localStorage.setItem(SAVE_KEY, B.data); } catch (e) {}
+      saveRestoreWrite(p, B.data);
       console.warn('Save restored from a backup'); game.saved = p; SAVE_BOOT.from = 'backup'; return;
     }
   }).catch(() => {});
@@ -9070,6 +9150,12 @@ const game = {
     grantCoins(this);
     this.scene = 'hub'; this.menu = hubMenu();
     this.save();
+  },
+  // LIST2 item 11 (2026-11-28): CONTINUE on the title. A hero made less than 7 days ago goes straight into the world, the way
+  // ADVENTURE goes from the hub; every other hero (and one whose start is not known) opens the ZENONIA ARENA lobby as before.
+  goContinue() {
+    if (heroYoung(this.profile) && !this.net) { this.arena = null; this.goAdventure(); return; }
+    this.goHub();
   },
   // Adventure always begins in Hearthvale: the road west out of town leads into the Wilds (no jumping ahead to a zone)
   // an adventure starts inside your home in Hearthvale; out the door, the road west leads into the Wilds

@@ -263,6 +263,9 @@ function netGuestCar(game, w, a, prof, inp, dt) {
 // each confirms it: kills and kill gold go to everyone who is with you; loot (gid given) only to whoever picked it up
 function netShare(game, k, v, gid) {
   const w = game.world; if (game.menu || !w) return;   // (only what is earned out in the world: not quest, login or menu rewards)
+  // LIST2 item 20 (2026-11-28): a kill also says what it is worth to a level card (hw), and whether it was an Alpha (ak) or a
+  // mimic (mi), read off the monster itself (NET_KILLM, set round onMonsterKill below); a guest on an older build ignores them
+  if (k === 'kill' && NET_KILLM.m) { const m = NET_KILLM.m; v = Object.assign({}, v, { hw: typeof hsKillWorth === 'function' ? hsKillWorth(m) : undefined, ak: m.alphaKey ? 1 : undefined, mi: m.mimic ? 1 : undefined }); }
   for (const G of netGuestList(game)) {
     if (gid ? G.gid !== gid : !netGuestActor(w, G.gid)) continue;
     G.rwSeq++; G.rw.push({ n: G.rwSeq, k, v }); if (G.rw.length > 300) G.rw.shift();
@@ -535,6 +538,8 @@ function netRewards(game, w, list) {
 // EXP on the guest's own profile (their hero on screen is the host's copy: the new level reaches it through netGuestProfile)
 function netGainExp(game, n) {
   const N = game.net, pr = game.profile; if (pr.lv >= MAX_LV) return;
+  // LIST2 item 20: the guest's own Heart Wisdom, as game.gainExp gives it alone (heart.js)
+  if (n > 0 && typeof heartBonus === 'function' && typeof heartRoll === 'function') { const b = heartBonus(pr, 'wisdom'); if (b) n = heartRoll(n * (1 + b)); }
   pr.exp = (pr.exp || 0) + n; let ups = 0;
   while (pr.lv < MAX_LV && pr.exp >= expNeed(pr.lv)) { pr.exp -= expNeed(pr.lv); pr.lv++; ups++; }
   if (ups) { N.profDirty = true; logAdd(game, `LEVEL UP! You reached Lv ${pr.lv}`, '#ffd23f'); game.levelFx = { t: 0, lv: pr.lv, ups, gains: { hp: LV_GROWTH.hp * ups, mp: LV_GROWTH.mp * ups, atk: Math.round(LV_GROWTH.atk * ups), pts: POINTS_PER_LV * ups } }; }
@@ -549,7 +554,43 @@ function netKill(game, w, K) {
   if (K.elite) { if (typeof dailyEvent === 'function') dailyEvent(game, 'bounty'); bumpStat('eliteKills'); }   // (an elite down: the daily bounty, foeelite.js)
   storyKill(game, w, m);
   if (K.guardian != null) journeyKill(game, w, m);
+  try { netKillHooks(game, w, K); } catch (err) { console.warn('co-op kill hooks', err); }
 }
+// LIST2 item 20 (2026-11-28): THE HERO-SIDE KILL REWARDS FOR A GUEST. A solo kill runs onMonsterKill's wrapper chain; a guest's
+// share of a kill in the host's world comes here instead, so the rewards that belong to the hero (their own save, nothing in the
+// host's world) are run for the guest the same way:
+//   hollowsoul.js  the level cards in the guest's deck and spell slots gain the kill's worth (hw from the host, else worked out
+//                  here), with the guest's own Heart Kinship (heart.js wraps hsoulGain)
+//   heart.js       Fortune: the guest's own second chance at the monster's card (a card straight into their collection, since a
+//                  drop here would land in a copy of the host's world); Wisdom: in netGainExp above
+//   foeelite.js    an elite's bonus EXP (its gold already comes as the host's kill gold; daily bounty and stat are in netKill)
+//   morecards.js   the Monster Book's Elite and Giant pages (book.js already wraps netKill for the plain page)
+// Not run for a guest, on purpose: everything that drops on the ground (the first card, the featured page's and the wish's second
+// chance, a boss's Arcana, the elite's card: those land in the host's world, and whoever is nearest picks them up, as now), the
+// host's gold (Golden Touch, Heart Bounty: the guest's gold is the host's figure, sent with it), Flawless (the host tracks each
+// friend and sends their EXP), Soul Burst (its timer lives on the machine running the fight), and the host's own world (pets,
+// zone events, Layer Mastery, the weekly lord, side-quest bosses). Each runs once, on the guest's machine, on the guest's profile.
+function netKillHooks(game, w, K) {
+  const N = game.net, pr = game.profile; if (!pr || !K) return;
+  const m = { sp: K.sp, tier: K.tier || 0, x: K.x, y: K.y, miniBoss: K.mini, guardian: K.guardian, elite: K.elite, alphaKey: K.ak, mimic: K.mi, ally: false };
+  if (typeof hsoulGain === 'function') {
+    const lv = () => (pr.cards || []).reduce((t, c) => t + (c && c.hl ? c.hl.lv || 1 : 0), 0), l0 = lv();
+    hsoulGain(game, w, K.hw > 0 ? K.hw : typeof hsKillWorth === 'function' ? hsKillWorth(m) : 1);
+    if (lv() !== l0) N.profDirty = true;   // (a level card rose: the host's copy of this hero gets its new spell power)
+  }
+  if (!m.mimic && typeof heartBonus === 'function' && SPECIES[m.sp]) {
+    const f = heartBonus(pr, 'fortune');
+    if (f && Math.random() < CARD_DROP(m.tier) * f) { game.pickup({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier)) }); N.profDirty = true; }
+  }
+  if (m.elite && typeof FELITE !== 'undefined') netGainExp(game, killExp(m.tier) * FELITE.exp);
+  if (typeof mbookKill === 'function' && typeof mbookPlace === 'function') {
+    if (m.elite && SPECIES['el_' + m.sp]) mbookKill(game, 'el_' + m.sp, mbookPlace(w, m.x));
+    if (m.alphaKey && SPECIES['gi_' + m.sp]) mbookKill(game, 'gi_' + m.sp, mbookPlace(w, m.x));
+  }
+}
+// (the monster of the kill being counted, for netShare above; kept as a stack so a kill inside a kill can't mix them up)
+const NET_KILLM = { m: null };
+{ const ok = onMonsterKill; onMonsterKill = (game, w, m, ...a) => { const was = NET_KILLM.m; NET_KILLM.m = m || null; try { return ok(game, w, m, ...a); } finally { NET_KILLM.m = was; } }; }
 function netMake(game, s, S) {
   let a = null;
   try {

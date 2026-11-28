@@ -22,7 +22,7 @@ HS_FRAMES.thanks = {
     pow: [558, 997, 675, 1100], mp: [692, 997, 812, 1100], cd: [558, 1120, 812, 1233], ink: '#f4ecff', soft: '#d8d0f0' },
   mini: { src: 'assets/mini_frame_thanks_pixel.png', W: 878, H: 1178, grid: 7.48, pixel: true, orb: [94, 84.5, 55.2], tag: [667, 25, 850, 142], port: [439, 381, 176, 176],
     name: [197, 25, 642, 125], bar: [17, 655, 858, 717], cells: [[33, 747, 430, 942], [447, 747, 853, 942], [33, 958, 430, 1150], [447, 958, 853, 1150]], badge: [700, 560] } };
-if (typeof img === 'function') for (const s2 of ['assets/card_frame_thanks_pixel.png', 'assets/mini_frame_thanks_pixel.png', 'assets/card_frame_thanks_pixel_runes.png']) img(s2);
+// LIST2 item 17 (2026-11-28): its frames are no longer asked for at start; they load the first time a level card is drawn (hollowsoul.js)
 HS_FOOT.thanks = L => `heals you ${Math.round((TY.heal + L * 0.005) * 100)}%`;
 // what each level wakes (front diamonds and "Next:"), and the back's list: [level, name, what, share of base or null, hits]
 HS_LADDERS.thanks = [[1, 'A polite bow'], [3, 'Confetti cannon'], [5, 'Group hug'], [7, 'Standing ovation'], [8, 'Fan mail'], [10, 'See you tomorrow!']];

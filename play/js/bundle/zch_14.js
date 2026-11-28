@@ -10,7 +10,7 @@ const UNLOCKS = [
   { id: 'block',    lv: 3,  name: 'BLOCK',            how: 'Hold L to guard: it soaks blows from every side and deflects spells.', keys: [], tips: ['block', 'parry', 'gbreak'] },
   { id: 'workshop', lv: 4,  name: 'WORKSHOP',         how: 'Press Z (or the pill on the left) to craft gear from your materials.', keys: ['KeyZ'], tips: ['workshop'] },
   { id: 'log',      lv: 5,  name: 'LOG & TITLES',     how: 'X opens the game log; Y opens your titles, each with its own passives.', keys: ['KeyX', 'KeyY'], tips: ['gamelog'] },
-  { id: 'summon',   lv: 6,  name: 'SUMMON',           how: 'Spend coins on new cards: SUMMON on the hub (H).', keys: [], tips: ['summon'] },
+  { id: 'summon',   lv: 6,  name: 'SUMMON',           how: 'Spend coins on new cards: the Card Oracle in the Card Hall, Hearthvale.', keys: [], tips: ['summon'] },
   { id: 'season',   lv: 6,  name: 'SEASON & DAILY',   how: 'P opens the season track; daily contracts (top right) and a gift reward each day you play.', keys: ['KeyP'], tips: ['season', 'claim', 'contracts'] },
   { id: 'layer',    lv: 8,  name: 'LAYER',            how: 'Press V to transcend: +40% power for a while, and layer your cards into one big spell.', keys: [], tips: ['layer', 'ki', 'kiready'] },
   { id: 'ranked',   lv: 10, name: 'RANKED ARENA',     how: 'The hub (H) now offers the Ranked Arena: climb ten leagues for coins, cards and gear.', keys: [], tips: [] },   // (online co-op is open from the start: friends can play together from their first minute)
@@ -45,7 +45,9 @@ const unlocked = (pr, id) => { const U = unlocksOf(pr); return !U || !UNLOCK_BY[
 const unlockedHere = id => unlocked(window.GAME && GAME.profile, id);
 function unlock(game, id) {
   const U = unlocksOf(game.profile); if (!U || U[id]) return;
-  U[id] = true; (game.unlockQ = game.unlockQ || []).push(id); game.profile.unlockWait = UNLOCK_GAP;
+  U[id] = true; (game.unlockQ = game.unlockQ || []).push(id); game.profile.unlockWait = unlockGap(game.profile);
+  // LIST2 item 8: the level this one opened at (a new hero's first hour: one unlock card per level-up)
+  game.profile.unlockLvAt = game.profile.lv || 1; game.profile.unlockSame = 0;
   if (typeof logAdd === 'function') logAdd(game, `Unlocked: ${UNLOCK_BY[id].name}`, '#ffe08a');
   game.save();
 }
@@ -53,11 +55,23 @@ function unlock(game, id) {
 // Early levels come fast (a new area's discovery bonus alone is Lv 3 within the first few areas), and several cards in a row
 // were too much at once; the wait is kept on the hero, so a reload doesn't reset it. (BLOCK for a crowd still opens at once.)
 const UNLOCK_GAP = 150000;
+// LIST2 item 8: in a new hero's first hour (firstday.js pr.firstDay, under 60 minutes played) the gap is 5 minutes, and a second
+// unlock at the same level waits for the next level-up (or another 5 minutes, so nothing stalls)
+const UNLOCK_FIRST = { gap: 300000, ms: 3600000 };
+const unlockFirstHour = pr => !!(pr && pr.firstDay && (pr.playMs || 0) < UNLOCK_FIRST.ms);
+const unlockGap = pr => (unlockFirstHour(pr) ? UNLOCK_FIRST.gap : UNLOCK_GAP);
+// the how-to line; on touch the hub is MORE ▸ HUB (LIST2 item 7)
+function unlockHow(U) {
+  const s = (U && U.how) || '';
+  if (typeof TOUCH === 'undefined' || !TOUCH.on) return s;
+  return s.replace(/The hub \(H\)/g, 'The hub (MORE ▸ HUB)').replace(/ \(K on the hub\)/g, '');
+}
 // has this system's time come? (its level, or its deed: the first Guardian down, a second day played, the Heart bought)
 const unlockDue = (pr, u) => u.when ? u.when(pr) : (pr.lv || 1) >= u.lv || (u.id === 'summon' && pr.cleared && Object.keys(pr.cleared).length) || (u.id === 'season' && (pr.day || 0) >= 2);
 function unlockTick(game) {
   const pr = game.profile; if (!pr) return;
   pr.unlockWait = Math.max(0, (pr.unlockWait || 0) - 1000); if (pr.unlockWait > 0) return;
+  if (unlockFirstHour(pr) && pr.unlockLvAt === (pr.lv || 1) && (pr.unlockSame = (pr.unlockSame || 0) + 1000) < UNLOCK_FIRST.gap) return;
   const next = [...UNLOCKS].sort((a, b) => a.lv - b.lv).find(u => !unlocked(pr, u.id) && unlockDue(pr, u));
   if (next) unlock(game, next.id);
 }
@@ -141,12 +155,12 @@ function drawUnlockCard(game, now) {
   const C = game.unlockCard; if (!C) return;
   if (game.levelFx || game.banner || game.holeBanner || game.goalCard) { C.at = now - (C.shown || 0); return; }   // (a level-up or banner came along: the card waits, hidden, and picks up where it was)
   const t = now - C.at, U = UNLOCK_BY[C.id]; C.shown = t; if (t > UNLOCK_FX.show || !U) { game.unlockCard = null; return; }
-  const k = Math.min(1, t / UNLOCK_FX.slide, (UNLOCK_FX.show - t) / UNLOCK_FX.slide), W = 300, H = 44, x = VW / 2 - W / 2, y = 96 - (1 - k) * 20;
+  const how = unlockHow(U), k = Math.min(1, t / UNLOCK_FX.slide, (UNLOCK_FX.show - t) / UNLOCK_FX.slide), W = Math.min(VW - 16, Math.max(300, Math.ceil(textW(how, 7)) + 20)), H = 44, x = VW / 2 - W / 2, y = 96 - (1 - k) * 20;
   ctx.save(); ctx.globalAlpha = Math.max(0, k);
   ctx.fillStyle = 'rgba(16,10,24,0.92)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
   ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
   goldText(`UNLOCKED · ${U.name}`, VW / 2, y + 12, 9, { spacing: 1 });
-  text(U.how, VW / 2, y + 30, '#e8e2cf', 7);
+  text(how, VW / 2, y + 30, '#e8e2cf', 7);
   ctx.restore();
 }
 // ---------------------------------------------------------------- what's ahead
@@ -189,7 +203,7 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'unlocks',
       const on = unlocked(pr, u.id), ry = y + 34 + i * RH;
       text(on ? '✔' : '🔒', x + 16, ry, on ? '#8fffb0' : '#8a8270', 8);
       text(u.name, x + 30, ry - 4, on ? '#ffe08a' : '#a8a0b8', 7.5, 'left');
-      text(on ? u.how : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
+      text(on ? unlockHow(u) : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
     });
     text('Enter, Esc or click: back', VW / 2, y + H - 8, '#b8ae96', 7);
   };
@@ -209,10 +223,14 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'unlocks',
 const GOAL_FX = { show: 7500, slide: 350 };
 function goalCardTick(game) {
   const pr = game.profile, w = game.world; if (!pr || pr.goalShown || !w || !w.overworld || w.interior || game.menu) return;
-  if ((pr.lv || 1) > 5 || typeof storyChapter !== 'function') { pr.goalShown = true; return; }
+  // LIST2 item 2: during Grandpa's errand (firstday.js) the errand is the only goal; the card comes once he sends you on
+  if (pr.firstDay && pr.firstDay.step !== 'done') return;
+  if (pr.firstDay && game.goalCard) return;
+  if (((pr.lv || 1) > 5 && !pr.firstDay) || typeof storyChapter !== 'function') { pr.goalShown = true; return; }
   const C = storyChapter(pr); if (!C) { pr.goalShown = true; return; }
   const st = storyStep(pr), line = !st ? (C.giver.town != null ? `Talk to the ${C.giver.name}` : `Talk to the ${C.giver.name} in Hearthvale`) : stepText(st, C);
-  pr.goalShown = true; game.goalCard = { at: performance.now(), title: C.title, line }; game.save();
+  // (calmExempt: an onboarding card always shows, calmpop.js)
+  pr.goalShown = true; game.goalCard = { at: performance.now(), title: C.title, line, calmExempt: true }; game.save();
 }
 function drawGoalCard(game, now) {
   const C = game.goalCard; if (!C) return false;
@@ -355,12 +373,19 @@ const SET_ROWS = [
   { id: 'get',   name: 'GET HERO',       steps: null, label: () => 'Enter a code', act: () => setGetHero() },
   { id: 'server', name: 'GAME SERVER',   steps: null, label: () => (SET.server ? SET.server.replace(/^https:\/\//, '') : window.ZCH_SERVER ? `${srvHost()}  (press to change)` : (srvNeeded() ? 'Not set  (press to set)' : 'This one  (press to change)')), act: () => setServer() },
 ];
+// (LIST2 item 12: a phone or tablet: a coarse pointer, or touch.js already woke)
+function setCoarse() { try { return matchMedia('(pointer: coarse)').matches || (typeof TOUCH !== 'undefined' && TOUCH.on); } catch (e) { return false; } }
 const SET = (() => {
   const def = { lang: 'en', vol: 1, music: 1, shake: 1, nums: true, tips: true, vibe: true, fast: false, radar: true, hints: true, calm: true, tsize: 1, night: 0, chimes: true, alerts: true, keys: {},
     // J2 / E14 defaults: effects at full, normal text, calm motion and flashes off (as before); bright hints on for touch screens
     fxVol: 1, textSize: 'normal', motion: false, noFlash: false, bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
     fps: (() => { try { return matchMedia('(pointer: coarse)').matches ? 30 : 60; } catch (e) { return 60; } })() };   // (FRAME RATE: phones start at 30, which halves the work and the heat)
-  try { return Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { return def; }
+  // LIST2 item 12 (2026-11-28): a touch screen starts at Large text. A saved 'normal' counts as a choice only once the player has
+  // changed TEXT SIZE themselves (textSizeSet, set below in the settings page); before that it was only the old default, saved along
+  let out = def;
+  try { out = Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { out = def; }
+  if (setCoarse() && !out.textSizeSet && out.textSize !== 'large') out.textSize = 'large';
+  return out;
 })();
 const setSave = () => { try { localStorage.setItem('zch_settings', JSON.stringify(SET)); } catch (e) {} };
 // the game server's address for a path ('market/list', 'save/share'…): SET.server if one is set, else the server this page came from
@@ -507,7 +532,14 @@ if (typeof drawComboCounter === 'function') { const base = drawComboCounter; dra
 }; }
 // E14 + J2 TEXT SIZE: every label goes through pixText (text, goldText, the HUD's letters), so Large is applied there: text up
 // to 12 px grows about 1.2x, never more than 2 px, and bigger titles stay as they are. textW (and so wrap) measures the same way.
-const setTextPx = px => (SET.textSize === 'large' && px <= 12 ? Math.min(px * 1.2, px + 2) : px);
+// LIST2 item 12 (2026-11-28): on a touch screen (touch.js TOUCH.on) Large grows text about 1.3x, never more than 2.5 px, and
+// never under 9 px for ordinary labels (8 px and up: text() never asks for less), so the 7-7.5 px HUD reads on a phone
+const SET_TOUCHTXT = { k: 1.3, add: 2.5, min: 9 };
+const setTextPx = px => {
+  if (SET.textSize !== 'large' || px > 12) return px;
+  if (typeof TOUCH !== 'undefined' && TOUCH.on) { const T = SET_TOUCHTXT, v = Math.min(px * T.k, px + T.add); return px >= 8 ? Math.max(T.min, v) : v; }
+  return Math.min(px * 1.2, px + 2);
+};
 { const base = pixText; pixText = (str, px, ...r) => base(str, setTextPx(px), ...r); }
 { const base = textW; textW = (str, size = 10, bold = true) => {
   const w = base(str, size, bold); if (SET.textSize !== 'large') return w;
@@ -605,7 +637,12 @@ function setTabRows() {
       const i = R.steps.indexOf(SET[R.id]);
       const step = k.l ? -1 : k.r || k.ok ? 1 : 0;
       if (step) {
-        SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length]; setSave(); setApplySound();
+        SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length];
+        // (LIST2 item 12: from now on this TEXT SIZE is the player's own choice, kept on a touch screen too)
+        if (R.id === 'textSize') SET.textSizeSet = true;
+        // (LIST2 item 16: PERFORMANCE chosen here: the phone's one-time Fast offer, phonefit.js, is never needed)
+        if (R.id === 'fast' && !SET.fastAsked) SET.fastAsked = 'settings';
+        setSave(); setApplySound();
         if (R.id === 'lang') langSet(SET.lang);
         // (J2: EFFECTS VOLUME plays a sample too, so you hear the new level)
         if (R.id === 'vol' || R.id === 'music' || R.id === 'fxVol') guardSound && guardSound('steady');

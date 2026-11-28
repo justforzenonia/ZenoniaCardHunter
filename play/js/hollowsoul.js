@@ -478,10 +478,22 @@ function drawHollowCardBig(c, x0, y0, w0, h0, now, opt = {}) {
   ctx.restore(); return true;
 }
 // the small card (collection grid, deck board, card strip, picker)
+// LIST2 item 17 (2026-11-28): the small frames have quarter-size copies (tools/make_mini_quarter.py, <name>_q4.png). A card
+// drawn no wider on screen than the copy uses it, so the full ~850 px picture is only decoded for a big small card; a copy that
+// fails to load falls back to the full picture, and a full picture not loaded yet borrows the copy if that one is ready.
+const HS_Q4 = new Set(['assets/mini_frame_pixel.png', 'assets/mini_frame_holy_pixel.png', 'assets/mini_frame_thanks_pixel.png', 'assets/mini_frame_star_pixel.png', 'assets/mini_frame_moon_pixel.png', 'assets/mini_frame_heart_pixel.png']);
+const hsReady = i => !!(i && i.complete && i.naturalWidth);
+function hsMiniImg(F, w) {
+  const qs = HS_Q4.has(F.src) ? F.src.replace(/\.png$/, '_q4.png') : null;
+  if (qs) { const q = img(qs), qw = hsReady(q) ? q.naturalWidth : Math.round(w * RES);
+    if (w * RES <= qw) { if (hsReady(q)) return q; if (!q.tries) { const f = IMGS[F.src]; return hsReady(f) ? f : null; } }
+    else { const f = img(F.src); if (hsReady(f)) return f; if (hsReady(q)) return q; return null; } }
+  const f = img(F.src); return hsReady(f) ? f : null;
+}
 function drawHollowMini(c, x0, y0, w0, h0, now, opt = {}) {
-  const P = hsPal(c), F = hsFrameMini(c), im = img(F.src);
-  if (!im || !im.complete || !im.naturalWidth) return false;
+  const P = hsPal(c), F = hsFrameMini(c);
   let w = w0, h = w0 * F.H / F.W; if (h > h0) { h = h0; w = h0 * F.W / F.H; }
+  const im = hsMiniImg(F, w); if (!im) return false;
   const x = x0 + (w0 - w) / 2, y = y0 + (h0 - h) / 2, k = w / F.W, B = r => [x + r[0] * k, y + r[1] * k, (r[2] - r[0]) * k, (r[3] - r[1]) * k];
   const L = c.hl.lv || 1, sp = cardSpell(c), pow = spellPow(sp), small = w < 64, perArt = k * F.grid;
   ctx.save(); if (opt.dim) ctx.globalAlpha = 0.45;
@@ -503,8 +515,8 @@ function drawHollowMini(c, x0, y0, w0, h0, now, opt = {}) {
 }
 { const big = drawCardFrameArt; drawCardFrameArt = (c, ...a) => c && c.hl ? drawHollowCardBig(c, ...a) : big(c, ...a); }
 { const mini = drawMiniFrameArt; drawMiniFrameArt = (c, ...a) => c && c.hl ? drawHollowMini(c, ...a) : mini(c, ...a); }
-// load the frames up front, like the other card frames (a frame not yet loaded draws the plain card for a moment)
-if (typeof img === 'function') for (const s of ['assets/card_frame_pixel.png', 'assets/mini_frame_pixel.png', 'assets/mini_frame_holy_pixel.png', 'assets/card_frame_holy_pixel.png', 'assets/card_frame_holy_pixel_runes.png']) img(s);
+// LIST2 item 17 (2026-11-28): the frames are no longer asked for at start (~80 MB of pixels for every level card's frames); each
+// loads the first time a level card is drawn, and until then that card draws the plain card frame for a moment
 
 // ---- THE BACK OF THE LEVEL CARD (2026-11-26, the user: "back side of the card shows all info on the unlocked skills and
 // their stats"). In the card's big view (the info popup) a tap on the card, or B, turns it over with a short flip

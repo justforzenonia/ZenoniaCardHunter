@@ -19,6 +19,9 @@ function firstBridge() {
 }
 function grandpaTick(game, w, dt) {
   const pr = game.profile; if (!pr || pr.grandpa || !w.overworld || w.interior || game.menu) return;
+  // LIST2 item 1: a new hero on Grandpa's errand (firstday.js) meets him by the front door instead; his errand-done talk says
+  // the useful parts of this one and sets pr.grandpa, so this bridge Grandpa never comes for them
+  if (pr.firstDay && pr.firstDay.step !== 'done') return;
   const B = firstBridge(); if (!B) return;
   const p = w.player, bx = (B.x1 + 1) * T, by = B.y * T + 12;
   if (p.x < bx - 40 || p.x > bx + 320 || Math.abs(p.y - by) > 260) return;   // only on the way to the bridge

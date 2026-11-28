@@ -75,7 +75,12 @@ cv.addEventListener('contextmenu', e => { if (TOUCH.on) e.preventDefault(); });
 // TOUCH SLACK (2026-11-27, improvement list E9): small buttons (a side under 30 px: the bag's tabs, rows, chips) were hard to hit with
 // a finger. Every clicked() box of a frame is remembered (CLK); a tap that lands on no box at all goes to the nearest small box within
 // 6 px. A tap on a box always stays that box's, so the slack never steals from a button that was hit. Touch only.
-const CLK = { now: [], last: [], empty: 0, slack: 6, small: 30, tapN: 0, pickN: -1, pick: null };
+// LIST2 item 15 (2026-11-28): CLK.grow holds tests a box is put through (b => a size in game px, or 0). A box one of them names is
+// a target at least that tall and wide for a near-miss tap, by more than the usual 6 px if it needs it (firstday.js's name box,
+// dice and START, its partner picker's buttons, the folded FIRST STEPS pill: phonefit.js fills the list). Still touch only, and
+// still never taken from a box the tap really landed on.
+const CLK = { now: [], last: [], empty: 0, slack: 6, small: 30, tapN: 0, pickN: -1, pick: null, grow: [] };
+const clkNeed = b => { for (const f of CLK.grow) { let n = 0; try { n = f(b) || 0; } catch (e) {} if (n) return n; } return 0; };
 const clkBack = b => b.w >= VW * 0.6 && b.h >= VH * 0.6;
 const clkIn = (b, x, y) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 // a remembered menu box (not a whole-screen backdrop) under (x, y)
@@ -87,9 +92,13 @@ function clkPick() {
   for (const b of CLK.last) {
     const back = clkBack(b);
     if (!back && clkIn(b, mx, my)) return null;
-    if (back || Math.min(b.w, b.h) > CLK.small) continue;
+    if (back) continue;
+    const need = CLK.grow.length ? clkNeed(b) : 0;
+    if (!need && Math.min(b.w, b.h) > CLK.small) continue;
     const dx = Math.max(b.x - mx, 0, mx - (b.x + b.w)), dy = Math.max(b.y - my, 0, my - (b.y + b.h)), d = Math.hypot(dx, dy);
-    if (d <= CLK.slack && (d < bd - 0.01 || (Math.abs(d - bd) <= 0.01 && b.w * b.h < best.w * best.h))) { best = b; bd = d; }
+    // (LIST2 item 15: a grown box reaches out on each side by half of what it lacks, and by the usual slack at least)
+    const near = need ? dx <= Math.max(CLK.slack, (need - b.w) / 2) && dy <= Math.max(CLK.slack, (need - b.h) / 2) : d <= CLK.slack;
+    if (near && (d < bd - 0.01 || (Math.abs(d - bd) <= 0.01 && b.w * b.h < best.w * best.h))) { best = b; bd = d; }
   }
   return (CLK.pick = best);
 }
@@ -290,6 +299,10 @@ addEventListener('pointerup', e => { if (e.pointerType !== 'mouse' && (TPRESS.id
 addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse' && (TPRESS.id == null || e.pointerId === TPRESS.id)) TDRAG.y = null; tPressEnd(e, true); });
 function touchOn() {
   if (TOUCH.on) return; TOUCH.on = true;
+  // LIST2 item 12 (2026-11-28): text is Large on touch unless the player chose a size (settings.js textSizeSet); a touch laptop
+  // without a coarse pointer gets it here. The text memo is emptied, as Large on touch is a little bigger than Large with a mouse.
+  if (typeof SET !== 'undefined' && !SET.textSizeSet && SET.textSize !== 'large') SET.textSize = 'large';
+  if (typeof TEXT_MEMO !== 'undefined') TEXT_MEMO.ts = null;
   // the ITEM BELT (hud.js) sat bottom right, under ATTACK and DASH, where it could not be seen or tapped (2026-11-20): on a touch screen it
   // moves to the clear space on the left below the HP pills, with bigger sockets; a tap on a socket uses that item.
   // At 62,98 it lay on top of the round radar (radar.js, centre 46,148, r 32), the user: "item menu placement on mobile is ontop of
@@ -371,7 +384,7 @@ function touchOn() {
     dash: btn('dash', 'DASH', R(118, 22, 58)),
     block: btn('block', 'BLOCK', R(22, 120, 58)),
     layer: btn('layer', 'LAYER', R(118, 92, 54)),
-    s0: btn('s0', 'Q', R(186, 22, 46)), s1: btn('s1', 'E', R(184, 76, 46)), s2: btn('s2', 'R', R(176, 130, 46)),
+    s0: btn('s0', '', R(186, 22, 46)), s1: btn('s1', '', R(184, 76, 46)), s2: btn('s2', '', R(176, 130, 46)),   // (LIST2 item 14: the card's own picture, below)
     fuse: btn('fuse', 'FUSE', Object.assign(R(240, 48, 46), { fontSize: '10px' }), { tap: true }),   // FUSION (C), 2026-11-08: the phone had no way to press it
     talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
     ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(104, 24, 58), { tap: true, pass: tPassOK }),
@@ -381,6 +394,17 @@ function touchOn() {
     bag: btn('bag', 'BAG', L(96), { sq: true, tap: true }), map: btn('map', 'MAP', L(130), { sq: true, tap: true }),
     meal: btn('meal', 'MEALS', L(164), { sq: true, tap: true }), more: null,
   };
+  // LIST2 item 14 (2026-11-28): the spell buttons read Q / E / R, which mean nothing on a phone. Each now shows the HUD's own slot for
+  // that card (its monster picture, element glow, rank ring, MP cost and cooldown sweep: hud.js skillSlot), copied from the screen
+  // as the spell bar draws (tSpellCopy, below); an empty slot shows a faint +.
+  TOUCH.spellIc = ['s0', 's1', 's2'].map(id => {
+    const b = ui[id], c = document.createElement('canvas'), plus = document.createElement('span');
+    c.width = c.height = 64;
+    Object.assign(c.style, { position: 'absolute', left: '4px', top: '4px', width: '38px', height: '38px', borderRadius: '9px', pointerEvents: 'none', display: 'none' });
+    plus.textContent = '+'; Object.assign(plus.style, { fontSize: '20px', opacity: '0.45', pointerEvents: 'none' });
+    b.appendChild(c); b.appendChild(plus);
+    return { b, c, g: c.getContext('2d'), plus, had: null };
+  });
   ui.potion.addEventListener('pointerdown', () => {
     const G = window.GAME, pr = G && G.profile; if (!G || G.menu || typeof quickPotion !== 'function') return;
     const q = quickPotion(pr); if (q && typeof useBeltEntry === 'function') useBeltEntry(G, q); else if (G.toast) G.toast('No potions — monsters and chests drop them', '#c9c1a8');
@@ -484,7 +508,7 @@ function touchOn() {
     if (tc._corner !== corner) { tc._corner = corner;
       Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)' });
       Object.assign(full.style, corner ? { top: 'calc(max(6px, env(safe-area-inset-top)) + 38px)', left: 'max(4px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)' }); }
-    if (play) { const L = tMap().labels || []; setTxt(ui.s0, L[0] || 'Q'); setTxt(ui.s1, L[1] || 'E'); setTxt(ui.s2, L[2] || 'R'); }
+    // (LIST2 item 14: the key letters are gone from the spell buttons; tSpellCopy draws the card there instead)
     // (HELD STICK REPEATS in menus, 2026-11-27: holding a direction moved the choice once; now after 350 ms it steps every 110 ms)
     { const t = performance.now(); if (G && G.menu && held.size) { if (!tc._repT0) tc._repT0 = t; else if (t - tc._repT0 > 350 && t - (tc._repLast || 0) > 110) { tc._repLast = t; for (const k of held) pressed.add(k); } } else tc._repT0 = 0; }
   };
@@ -497,6 +521,28 @@ function touchOn() {
     }; }
   tick();
 }
+// LIST2 item 14 (2026-11-28): right after the HUD's spell bar draws (hud.js drawSpellBar: three slots of SLOT px, 5 apart, from
+// cx - side), each card slot is copied from the screen onto its phone button, every other frame. Only your own bar (the labels
+// of the keys the phone presses, tMap) is copied, never a second couch player's.
+const TSPELL = { n: 0, gap: 5 };
+function tSpellCopy(a, cx, y, t) {
+  const S = TOUCH.spellIc; if (!S) return;
+  TSPELL.n = (TSPELL.n + 1) % 2; if (TSPELL.n) return;
+  const s = SLOT, gap = TSPELL.gap, x0 = cx - (30 + 3 * s + 2 * gap);
+  for (let i = 0; i < 3; i++) {
+    const I = S[i], has = !!(a.spells && a.spells[i]);
+    if (I.had !== has) { I.had = has; I.c.style.display = has ? '' : 'none'; I.plus.style.display = has ? 'none' : ''; }
+    if (!has || I.b._shown === false) continue;
+    const gx = x0 + i * (s + gap) - 2, gy = y - 2, X = t.a * gx + t.e, Y = t.d * gy + t.f, W = t.a * (s + 4);
+    I.g.clearRect(0, 0, I.c.width, I.c.height);
+    try { I.g.drawImage(cv, X, Y, W, W, 0, 0, I.c.width, I.c.height); } catch (e) {}
+  }
+}
+if (typeof drawSpellBar === 'function') { const base = drawSpellBar; drawSpellBar = function (a, keysLbl, cx, y, now) {
+  const t = TOUCH.on && TOUCH.spellIc ? ctx.getTransform() : null, r = base.apply(this, arguments);
+  if (t && a && keysLbl === tMap().labels) { try { tSpellCopy(a, cx, y, t); } catch (e) {} }
+  return r;
+}; }
 // VIBRATION: only once touch is on, on devices that can, and while the setting is on
 const tBuzz = p => { if (TOUCH.on && navigator.vibrate && (typeof SET === 'undefined' || SET.vibe)) try { navigator.vibrate(p); } catch (e) {} };
 {

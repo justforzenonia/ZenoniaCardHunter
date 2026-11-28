@@ -61,7 +61,8 @@ const HERO_PARTS_CACHE = new Map();
 function heroPartsImage(image, key, parts) {
   if (!image || !key || !parts || !Object.values(parts).some(v => v && v !== 'orig')) return image;
   const ck = (image.src || image._hpId || (image._hpId = 'c' + Math.random())) + '|' + key + '|' + JSON.stringify(parts);
-  if (HERO_PARTS_CACHE.has(ck)) return HERO_PARTS_CACHE.get(ck);
+  // (LIST2 small item, 2026-11-28: the cache keeps the 16 last used, so trying colours in the wardrobe can't pile up whole sheets)
+  if (HERO_PARTS_CACHE.has(ck)) { const v = HERO_PARTS_CACHE.get(ck); HERO_PARTS_CACHE.delete(ck); HERO_PARTS_CACHE.set(ck, v); return v; }
   if (image.complete === false) return image;
   const R = heroPartRemap(key, parts); if (!R.size) return image;
   const c = document.createElement('canvas'); c.width = image.naturalWidth || image.width; c.height = image.naturalHeight || image.height;
@@ -69,8 +70,11 @@ function heroPartsImage(image, key, parts) {
   try { id = g.getImageData(0, 0, c.width, c.height); } catch (e) { return image; }   // (pixels blocked, e.g. opened from file://)
   const px = id.data;
   for (let i = 0; i < px.length; i += 4) { if (!px[i + 3]) continue; const to = R.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]); if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; } }
-  g.putImageData(id, 0, 0); HERO_PARTS_CACHE.set(ck, c); return c;
+  g.putImageData(id, 0, 0); HERO_PARTS_CACHE.set(ck, c);
+  while (HERO_PARTS_CACHE.size > HERO_PARTS_KEEP) HERO_PARTS_CACHE.delete(HERO_PARTS_CACHE.keys().next().value);
+  return c;
 }
+const HERO_PARTS_KEEP = 16;
 
 // the customization screen's labels for the part rows (ui.js customRows: 'p_hair' and so on)
 Object.assign(CUSTOM_LABEL, Object.fromEntries(Object.entries(HERO_PART_NAMES).map(([p, n]) => ['p_' + p, n])));

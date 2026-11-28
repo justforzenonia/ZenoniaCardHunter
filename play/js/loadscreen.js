@@ -168,7 +168,8 @@
       for (const g of glints) { const k = Math.sin(g.t / 0.6 * Math.PI); lg.fillStyle = `rgba(255,255,255,${0.9 * k})`; lg.fillRect(Math.round(g.x) - 1, Math.round(g.y), 3, 1); lg.fillRect(Math.round(g.x), Math.round(g.y) - 1, 1, 3); }
     };
     // THE ENERGY BALL: the hero's pictures (theirs from js/loadhero.js, else the default), made into holograms like the planet
-    const heroSrc = (() => { try { const v = JSON.parse(localStorage.getItem('zch_ls_hero') || 'null'); if (Array.isArray(v) && v.length >= 3) return v; } catch (e) {} return [0, 1, 2].map(i => `assets/loadhero/${i}.png`); })();
+    // (2026-11-28: each save slot keeps its own loading-screen hero; slot 1 keeps the old key, loadhero.js)
+    const heroSrc = (() => { try { const v = JSON.parse(localStorage.getItem((sl => sl >= 2 && sl <= 3 && sl === Math.floor(sl) ? 'zch_ls_hero_s' + sl : 'zch_ls_hero')(+localStorage.getItem('zch_slot'))) || 'null'); if (Array.isArray(v) && v.length >= 3) return v; } catch (e) {} return [0, 1, 2].map(i => `assets/loadhero/${i}.png`); })();
     const heroPics = [];
     heroSrc.forEach((src, i) => { const im = new Image(); im.onload = () => { try { const k = 0.65, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d');
       g.filter = `saturate(${1 - 0.65 * k}) brightness(${1 + 0.12 * k})`; g.drawImage(im, 0, 0); g.filter = 'none'; g.globalCompositeOperation = 'source-atop';

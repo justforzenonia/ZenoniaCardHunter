@@ -29,7 +29,7 @@ HS_FRAMES.heart = { big: Object.assign({}, HS_FRAMES.star.big, { src: 'assets/ca
   mini: Object.assign({}, HS_FRAMES.star.mini, { src: 'assets/mini_frame_heart_pixel.png' }) };
 // (its ring glows the same panels as the Star's: the same glyph boxes, assets/ring_glow.js)
 if (window.HOLY_RUNES && HOLY_RUNES.card_frame_star_pixel && !HOLY_RUNES.card_frame_heart_pixel) HOLY_RUNES.card_frame_heart_pixel = HOLY_RUNES.card_frame_star_pixel;
-if (typeof img === 'function') for (const s2 of ['assets/card_frame_heart_pixel.png', 'assets/mini_frame_heart_pixel.png', 'assets/card_frame_heart_pixel_runes.png']) img(s2);
+// LIST2 item 17 (2026-11-28): its frames are no longer asked for at start; they load the first time a level card is drawn (hollowsoul.js)
 // ITS COLOURS FROM ITS OWN FRAME (2026-11-27, the user: "colour needs to correlate to the card"). Once the card's big frame has
 // loaded, its colours are read from the picture itself: the metal round its edge, light, main and darkest, and its strongest
 // tint, and HS_INK.heart becomes those (its name, its ∞ and its whole screen follow). Today the Heart wears the Star frame, so
@@ -57,7 +57,10 @@ function hsFrameInk(F) {
   if (ml < 165) mid = mid.map(v => v + (255 - v) * (165 - ml) / (255 - ml));
   return { top: hex(top.map(v => v + (255 - v) * 0.35)), mid: hex(mid), line: hex(line.map(v => v * 0.7)) };
 }
-setTimeout(function heartInkWait() { const k = hsFrameInk(HS_FRAMES.heart && HS_FRAMES.heart.big); if (k) Object.assign(HS_INK.heart, k); else setTimeout(heartInkWait, 400); }, 0);
+// (LIST2 item 17: it waits for the frame to be asked for by a draw, so this read never makes the big picture load by itself)
+// (and a small Heart card asks for the big frame too, so its inks are read from it just as before)
+{ const base = hsMiniImg; hsMiniImg = (F, w) => { const H = HS_FRAMES.heart; if (H && F === H.mini) img(H.big.src); return base(F, w); }; }
+setTimeout(function heartInkWait() { const F = HS_FRAMES.heart && HS_FRAMES.heart.big, ld = F && typeof IMGS !== 'undefined' && IMGS[F.src]; const k = ld && ld.complete && ld.naturalWidth ? hsFrameInk(F) : null; if (k) Object.assign(HS_INK.heart, k); else setTimeout(heartInkWait, 1000); }, 0);
 HS_FOOT.heart = L => `${heartNodes(L)} nodes lit in its web`;
 // the web: how many nodes are lit at level L, and how many on each line
 const heartNodes = L => Math.min(L, 30) + Math.floor(Math.max(0, Math.min(L, 60) - 30) / 2) + Math.floor(Math.max(0, L - 60) / 5);
@@ -518,10 +521,30 @@ addEventListener('pointerdown', () => { calmInputAt = performance.now(); }, true
     return t0.call(this, str, col);
   };
 })();
+// LIST2 item 4: a GUIDANCE toast (calmPriorityToast: Grandpa's errand, firstday.js) lives its full life and a little longer
+// (CALM_PRIO.slow), is never cut short by a newer one, and the next message waits until it has gone; a First Steps tick
+// waits CALM_PRIO.after more after it. Marked by its words (game.toast takes only words and a colour; several wrappers pass it on).
+const CALM_PRIO = { words: new Map(), slow: 0.45, after: 1500, end: -1e9 };
+function calmPriorityToast(game, str, col) {
+  if (!game || !game.toast) return;
+  CALM_PRIO.words.set(String(str), performance.now());
+  for (const [k, at] of CALM_PRIO.words) if (performance.now() - at > 60000) CALM_PRIO.words.delete(k);
+  game.toast(str, col);
+}
 // 2. one message at a time: the older ones fade out early, and every message is a little shorter
 { const base = drawToasts; drawToasts = dt => {
-  const G = window.GAME;
-  if (G && G.toasts && CALM.few()) { TOAST_LOOK.life = CALM.life; const n = G.toasts.length; G.toasts.forEach((t, i) => { if (i < n - 1 && t.t < CALM.life - 300) t.t = CALM.life - 300; }); }
+  const G = window.GAME, now = performance.now();
+  if (G && G.toasts) {
+    let up = false;
+    for (const t of G.toasts) {
+      if (t.calmPrio == null) { t.calmPrio = CALM_PRIO.words.has(String(t.str)); if (t.calmPrio) CALM_PRIO.words.delete(String(t.str)); }
+      if (t.calmPrio) { up = true; t.t -= (dt || 0) * CALM_PRIO.slow; }
+    }
+    if (up) { CALM_PRIO.end = now; G.toastNext = Math.max(G.toastNext || 0, now + 120); G.newsNext = Math.max(G.newsNext || 0, now + 120); }
+    const W = G.toastWait;
+    if (!up && W && W.length && /^✔ First steps/.test(String(W[0][0])) && now - CALM_PRIO.end < CALM_PRIO.after) { G.toastNext = Math.max(G.toastNext || 0, CALM_PRIO.end + CALM_PRIO.after); G.newsNext = Math.max(G.newsNext || 0, CALM_PRIO.end + CALM_PRIO.after); }
+  }
+  if (G && G.toasts && CALM.few()) { TOAST_LOOK.life = CALM.life; const n = G.toasts.length; G.toasts.forEach((t, i) => { if (i < n - 1 && !t.calmPrio && t.t < CALM.life - 300) t.t = CALM.life - 300; }); }
   else TOAST_LOOK.life = 2600;
   return base(dt);
 }; }
@@ -529,16 +552,25 @@ addEventListener('pointerdown', () => { calmInputAt = performance.now(); }, true
 { const base = floatText; floatText = (world, x, y, str, ...a) => (CALM.few() && /^\+\d[\d,]* G$/.test(String(str)) ? undefined : base(world, x, y, str, ...a)); }
 // 4. big story cards: one per sitting, never while a fight is close (it waits); later ones go to the log
 const calmFight = g => { const w = g.world, p = w && w.player; return !!(p && w.actors && w.actors.some(o => o !== p && !o.dead && o.team !== p.team && o.kind !== 'npc' && Math.hypot(o.x - p.x, o.y - p.y) < 170)); };
-{ let shown = 0, held = null;
+// LIST2 item 3: an onboarding card (card.calmExempt: the FIRST STEPS welcome, firstgoals.js; YOUR JOURNEY, unlocks.js) always
+// shows: it still waits out a close fight, but never goes to the log, and it is never pushed out of the waiting spot
+{ let shown = 0, held = [];
+  const calmLog = (game, C) => { if (typeof logAdd === 'function') logAdd(game, [C.head, C.title, C.line].filter(Boolean).join(' · '), '#ffe9a8'); };
   const base = drawGoalCard; drawGoalCard = (game, now, ...a) => {
     if (!CALM.few()) return base(game, now, ...a);
     const C = game.goalCard;
     if (C && !C.calmSeen) {
-      if (shown >= 1) { if (typeof logAdd === 'function') logAdd(game, [C.head, C.title, C.line].filter(Boolean).join(' · '), '#ffe9a8'); game.goalCard = null; return false; }
-      if (calmFight(game)) { held = C; game.goalCard = null; return false; }
+      const ex = !!C.calmExempt;
+      if (!ex && shown >= 1) { calmLog(game, C); game.goalCard = null; return false; }
+      if (calmFight(game) || held.length) {
+        // (waiting: an onboarding card joins the line; another card takes the place of a waiting one that is not onboarding)
+        if (ex) held.push(C);
+        else { const i = held.findIndex(H => !H.calmExempt); if (i >= 0) { calmLog(game, held[i]); held[i] = C; } else if (!held.length) held.push(C); else calmLog(game, C); }
+        game.goalCard = null; return false;
+      }
       C.calmSeen = true; C.at = now; shown++;
     }
-    if (!game.goalCard && held && !calmFight(game)) { game.goalCard = held; held = null; game.goalCard.calmSeen = true; game.goalCard.at = now; shown++; }
+    if (!game.goalCard && held.length && !calmFight(game)) { const H = held.shift(); if (H.calmExempt || shown < 1) { game.goalCard = H; H.calmSeen = true; H.at = now; shown++; } else calmLog(game, H); }
     return base(game, now, ...a);
   }; }
 // 5. banners: an area's only when you first find it; a zone's on your first arrival there this sitting
@@ -636,6 +668,9 @@ if (typeof HEART === 'object') HEART.byMail = true;
 // (G8: the third line is the last chapter, Chapter VII · Homecoming, with Chapter VI done too; its id stays 'ch6')
 const RANK = { lines: ['story', 'lv100', 'ch6'], names: { story: 'The Sun Sovereign', lv100: `Level ${MAX_LV}`, ch6: 'Chapter VII' },
   sub: { story: 'the story’s end', lv100: 'the level cap', ch6: 'every chapter, the Homecoming too' }, col: '#ffd27a', key: 'zch_rank', ridKey: 'zch_rank_id' };
+// LIST2 item 10 (2026-11-28): each save slot shares on the online board under its own id (slot 1 keeps 'zch_rank_id', slot 2
+// uses 'zch_rank_id_s2', core.js saveSlotTag), so a slot 2 hero no longer replaces slot 1's line. The device list (zch_rank) stays shared.
+RANK.ridKey = saveSlotTag(RANK.ridKey);
 const rankDayMs = d => d * 864e5 + new Date(d * 864e5).getTimezoneOffset() * 60000;   // (local midnight of day number d, as dayNo counts)
 function rankBorn(pr) {
   if (pr.born) return pr.born;
@@ -1465,6 +1500,9 @@ function btCorner(x, y, sx, sy, now, seed) {
 // The pictures are drawn in the screen's top-left corner at the very start of a frame and the corner is put straight back, so
 // nothing shows.
 const LH = { key: 'zch_ls_hero', sig: null, at: 0, every: 5000, poses: [['cast', 250], ['cast', 500], ['atk1', 360]] };
+// LIST2 item 10 (2026-11-28): one set of pictures per save slot (slot 1 keeps 'zch_ls_hero', slot 2 'zch_ls_hero_s2', core.js
+// saveSlotTag), so playing slot 2 no longer puts its hero on slot 1's loading screen
+LH.key = saveSlotTag(LH.key);
 function lhCapture(pr) {
   const S = cv.width / VW, W = 80, D = Math.round(W * S), keep = ctx.getImageData(0, 0, D, D), out = [];
   try {
@@ -1610,6 +1648,7 @@ const tcAsSaved = game => Object.assign(Object.create(game), { profile: game.sav
 // beltmove.js (it wraps their drawing). On a touch screen only (touch.js TOUCH.on):
 //   loot roll      the co-op loot roll's 'K: NEED · ;: PASS' line is tappable, like the hint lines in menus
 //   quick chat     each row of the quick-chat wheel (MORE > CHAT) and of the emote wheel (MORE > EMOTE) is a button for its number key
+//                  (LIST2 item 15, 2026-11-28: on touch drawn as a panel of 32 px buttons, tkWheel below)
 //   item belt      a tap on the last socket's top corner used the item there, not the hide 'x' beside it (E9)
 // a whole-row tap box for (x, y, w, h) in the current transform, pressing the given key codes (the same list touch.js taps read)
 function tapRow(x, y, w, h, codes) {
@@ -1628,22 +1667,46 @@ if (typeof drawNetRoll === 'function') {
     try { return base.apply(this, a); } finally { TOUCH.hintWorld = false; }
   };
 }
-// the quick-chat wheel: rows at y + 22 + i * 11 (netparty.js drawNetChatWheel, box at 12, VH - 150, 132 wide)
+// LIST2 item 15 (2026-11-28): on a touch screen the quick-chat and emote wheels were lists of 10-11 px rows under the stick, too
+// thin for a finger. There they are drawn instead as a small panel of 32 px buttons, clear of the stick and the right-hand
+// buttons (TKWHEEL: where and how big); each button presses its number key, as before. A mouse or keyboard keeps the old lists.
+const TKWHEEL = { x: 120, bottom: VH - 112, bw: 70, bh: 32, gap: 4, pad: 8, head: 16 };
+function tkWheel(title, col, list) {
+  const K = TKWHEEL, cols = Math.min(4, list.length), rows = Math.ceil(list.length / cols);
+  const W = K.pad * 2 + cols * K.bw + (cols - 1) * K.gap, H = K.head + rows * K.bh + (rows - 1) * K.gap + K.pad, x = K.x, y = K.bottom - H;
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,13,8,0.9)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
+  text(title, x + W / 2, y + 9, col, 7.5);
+  list.forEach((s, i) => {
+    const bx = x + K.pad + (i % cols) * (K.bw + K.gap), by = y + K.head + Math.floor(i / cols) * (K.bh + K.gap);
+    ctx.fillStyle = 'rgba(255,236,200,0.07)'; rrect(ctx, bx, by, K.bw, K.bh, 5); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,216,96,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, bx + 0.4, by + 0.4, K.bw - 0.8, K.bh - 0.8, 5); ctx.stroke();
+    text(String(i + 1), bx + 6, by + 8, '#ffd860', 7, 'left');
+    // (the phrase, cut with an ellipsis if Large text makes it wider than its button)
+    let p = String(s); while (p.length > 3 && textW(p, 7) > K.bw - 8) p = p.slice(0, -2) + '…';
+    text(p, bx + K.bw / 2, by + K.bh / 2 + 4, '#f4ecd8', 7);
+    tapRow(bx - K.gap / 2, by - K.gap / 2, K.bw + K.gap, K.bh + K.gap, ['Digit' + (i + 1)]);
+  });
+  ctx.restore();
+}
+const tkTouch = () => typeof TOUCH !== 'undefined' && TOUCH.on && typeof TAPK !== 'undefined';
+// the quick-chat wheel (netparty.js drawNetChatWheel)
 if (typeof drawNetChatWheel === 'function') {
   const base = drawNetChatWheel;
   drawNetChatWheel = function (game, ...r) {
-    const out = base.call(this, game, ...r), C = game && game.netChat;
-    if (C && C.open && game.net && typeof NCHAT !== 'undefined') { const x = 12, y = VH - 150; NCHAT.forEach((_, i) => { if (i < 9) tapRow(x + 2, y + 22 + i * 11 - 5.5, 128, 11, ['Digit' + (i + 1)]); }); }
-    return out;
+    const C = game && game.netChat;
+    if (!tkTouch() || !(C && C.open && game.net && typeof NCHAT !== 'undefined')) return base.call(this, game, ...r);
+    tkWheel('QUICK CHAT', '#8fd8ff', NCHAT.slice(0, 9));
   };
 }
-// the emote wheel: rows at y + 22 + i * 10 (netquest.js drawNetEmoteWheel, box at 12, VH - 104, 100 wide)
+// the emote wheel (netquest.js drawNetEmoteWheel)
 if (typeof drawNetEmoteWheel === 'function') {
   const base = drawNetEmoteWheel;
   drawNetEmoteWheel = function (game, ...r) {
-    const out = base.call(this, game, ...r), E = game && game.netEmote;
-    if (E && E.open && game.net && typeof NEMOTE !== 'undefined') { const x = 12, y = VH - 104; NEMOTE.list.forEach((_, i) => tapRow(x + 2, y + 22 + i * 10 - 5, 96, 10, ['Digit' + (i + 1)])); }
-    return out;
+    const E = game && game.netEmote;
+    if (!tkTouch() || !(E && E.open && game.net && typeof NEMOTE !== 'undefined')) return base.call(this, game, ...r);
+    tkWheel('EMOTES', '#ffd27a', NEMOTE.list.slice(0, 9));
   };
 }
 // the belt's hide 'x' (beltmove.js: a circle of tap radius 11 on the plate's top-right corner) reached into the last socket, so a tap

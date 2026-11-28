@@ -1630,7 +1630,8 @@ function updateTitle(game, m) {
   if (k.ok && m.cur >= 10 && TCB) { tcSmall(game, m.cur - 10); return; }
   if (k.ok) {
     if (m.cur === 2) { slotsOpen(game, m); return; }
-    if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); game.goHub(); }
+    // LIST2 item 11: CONTINUE takes a hero under a week old straight into the world (main.js goContinue), everyone else to the lobby
+    if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); if (typeof game.goContinue === 'function') game.goContinue(); else game.goHub(); }
     else game.menu = { type: 'class', cur: 0 };
   }
 }
@@ -2148,7 +2149,8 @@ const HERO_PARTS_CACHE = new Map();
 function heroPartsImage(image, key, parts) {
   if (!image || !key || !parts || !Object.values(parts).some(v => v && v !== 'orig')) return image;
   const ck = (image.src || image._hpId || (image._hpId = 'c' + Math.random())) + '|' + key + '|' + JSON.stringify(parts);
-  if (HERO_PARTS_CACHE.has(ck)) return HERO_PARTS_CACHE.get(ck);
+  // (LIST2 small item, 2026-11-28: the cache keeps the 16 last used, so trying colours in the wardrobe can't pile up whole sheets)
+  if (HERO_PARTS_CACHE.has(ck)) { const v = HERO_PARTS_CACHE.get(ck); HERO_PARTS_CACHE.delete(ck); HERO_PARTS_CACHE.set(ck, v); return v; }
   if (image.complete === false) return image;
   const R = heroPartRemap(key, parts); if (!R.size) return image;
   const c = document.createElement('canvas'); c.width = image.naturalWidth || image.width; c.height = image.naturalHeight || image.height;
@@ -2156,8 +2158,11 @@ function heroPartsImage(image, key, parts) {
   try { id = g.getImageData(0, 0, c.width, c.height); } catch (e) { return image; }   // (pixels blocked, e.g. opened from file://)
   const px = id.data;
   for (let i = 0; i < px.length; i += 4) { if (!px[i + 3]) continue; const to = R.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]); if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; } }
-  g.putImageData(id, 0, 0); HERO_PARTS_CACHE.set(ck, c); return c;
+  g.putImageData(id, 0, 0); HERO_PARTS_CACHE.set(ck, c);
+  while (HERO_PARTS_CACHE.size > HERO_PARTS_KEEP) HERO_PARTS_CACHE.delete(HERO_PARTS_CACHE.keys().next().value);
+  return c;
 }
+const HERO_PARTS_KEEP = 16;
 
 // the customization screen's labels for the part rows (ui.js customRows: 'p_hair' and so on)
 Object.assign(CUSTOM_LABEL, Object.fromEntries(Object.entries(HERO_PART_NAMES).map(([p, n]) => ['p_' + p, n])));
@@ -2252,7 +2257,9 @@ function charName(id) { for (const [t] of [...LOOK_TABS, ...CHAR_TABS]) { const 
 const CHAR_BAKED = {};
 function charBake(id, head, parts = null) {   // (parts: colours per body part, heroparts.js: each sprite is painted before it is cut and laid out)
   const pk = parts && Object.values(parts).some(v => v && v !== 'orig') ? JSON.stringify(parts) : '';
-  const key = `${id}|${head || ''}${pk ? '|' + pk : ''}`; if (CHAR_BAKED[key]) return CHAR_BAKED[key];
+  // (LIST2 small item, 2026-11-28: the 16 last used bakes are kept, oldest out first, so new colour tries can't pile up sheets;
+  // a hero's body drawn from a dropped bake keeps its own copy, charBody)
+  const key = `${id}|${head || ''}${pk ? '|' + pk : ''}`; if (CHAR_BAKED[key]) { const v = CHAR_BAKED[key]; delete CHAR_BAKED[key]; CHAR_BAKED[key] = v; return v; }
   const S0 = charSrc(id), H0 = head && charSrc(head); if (!S0 || S0.image.complete === false || (H0 && H0.image.complete === false)) return null;
   const S = pk ? { ...S0, image: heroPartsImage(S0.image, heroPartKey(id), parts) } : S0, H = H0 && pk ? { ...H0, image: heroPartsImage(H0.image, heroPartKey(head), parts) } : H0;
   const dirOf = new Map();
@@ -2289,8 +2296,11 @@ function charBake(id, head, parts = null) {   // (parts: colours per body part, 
     const b = Math.floor(h / CHAR_BIN), B = bins[b] || (bins[b] = { bin: b, n: 0, r: 0, g: 0, b: 0 }); B.n++; B.r += px[i]; B.g += px[i + 1]; B.b += px[i + 2];
   }
   const pal = Object.values(bins).sort((a, b) => b.n - a.n).slice(0, CHAR_COLOURS).map(B => ({ bin: B.bin, col: `rgb(${Math.round(B.r / B.n)},${Math.round(B.g / B.n)},${Math.round(B.b / B.n)})` }));
-  return (CHAR_BAKED[key] = { canvas: c, frames, lies, pal, painted: {} });
+  CHAR_BAKED[key] = { canvas: c, frames, lies, pal, painted: {} };
+  for (const k of Object.keys(CHAR_BAKED)) { if (Object.keys(CHAR_BAKED).length <= CHAR_BAKED_KEEP) break; if (k !== key) delete CHAR_BAKED[k]; }
+  return CHAR_BAKED[key];
 }
+const CHAR_BAKED_KEEP = 16;
 const charBins = m => { const B = m.char && charBake(m.char, m.head); return B ? B.pal : []; };
 function charPaintOf(m) { const out = {}; charBins(m).forEach((b, i) => { const v = m['c' + i]; if (v && v !== 'orig') out[b.bin] = v; }); return out; }
 function charPainted(B, paint) {

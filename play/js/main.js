@@ -20,6 +20,33 @@ const DISK = { gap: 4000, last: 0, timer: null, pend: null };
 if (SAVE_SLOT.gi) { try { Storage.prototype.getItem = SAVE_SLOT.gi; } catch (e) {} SAVE_SLOT.gi = null; }
 // D5: every hero read from a save goes through migrateProfile, so a packed save (savepack.js) is expanded there first
 { const mp = migrateProfile; migrateProfile = (pr, ...rest) => mp(typeof saveUnpack === 'function' ? saveUnpack(pr) : pr, ...rest); }
+// LIST2 item 9 (2026-11-28): only backups are kept packed. A hero handed over still packed (a backup, an imported file, a cloud,
+// archive or GET HERO copy) is expanded first wherever it is written in the full form: the main save (saveGame), the disk and app
+// copies, exports, the online backup. A copy is expanded, never the caller's hero; a full hero is passed through untouched.
+{ const sj = saveJson; saveJson = (s, pack) => {
+  if (pack || !s || typeof s !== 'object' || s._zc == null || typeof saveUnpack !== 'function') return sj(s, pack);
+  let f = null; try { f = saveUnpack(JSON.parse(JSON.stringify(s))); } catch (e) { f = null; }
+  return sj(f && f._zc == null ? f : s, pack);
+}; }
+// LIST2 item 9: the text a hero restored from a backup is written back as (the full form; the packed text only when the browser
+// would not take the bigger full one, so the hero is never lost)
+// LIST2 item 11: when a hero was made, from the times only a new hero gets: the first-steps list's start (firstgoals.js, made
+// with the hero), the first day (firstday.js) and the ranking's first day when it was seen, not guessed (rank.js born, bornEst
+// false). The earliest of them counts; an older hero with none of them returns null.
+const HERO_YOUNG_MS = 7 * 864e5;
+function heroMadeAt(pr) {
+  if (!pr || typeof pr !== 'object') return null;
+  const c = [];
+  if (pr.fgoals && pr.fgoals.on && pr.fgoals.at > 0) c.push(+pr.fgoals.at);
+  if (pr.firstDay && pr.firstDay.at > 0) c.push(+pr.firstDay.at);
+  if (pr.born > 0 && pr.bornEst === false) c.push(+pr.born);
+  return c.length ? Math.min(...c) : null;
+}
+function heroYoung(pr) { const t = heroMadeAt(pr); return t != null && Date.now() - t < HERO_YOUNG_MS; }
+function saveRestoreWrite(p, packed) {
+  try { localStorage.setItem(SAVE_KEY, saveJson(p)); return true; } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, packed); return true; } catch (e) { return false; }
+}
 // J4: the PC server keeps one disk copy per device (saves/slot_<port>.json) and takes no slot name, so the disk copy is slot 1's
 // alone. In slot 2 or 3 nothing reaches it: diskSave writes nothing, and any other call to the disk copy (/save, its list and
 // archive: the closing beacon in diary.js, PREVIOUS HEROES, GET HERO's archive step) answers 'not here' without being sent.
@@ -112,7 +139,7 @@ function safeLoad() {
     SAVE_BOOT.bad = true;
     try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { localStorage.setItem(SLOT_KEYS.bad, raw); localStorage.removeItem(SAVE_KEY); } } catch (e2) {}
     // the newest backup that reads cleanly takes its place (savefile.js keeps them in 'zch_backups')
-    try { for (const B of JSON.parse(localStorage.getItem(SLOT_KEYS.backups) || '[]')) { try { const p = migrateProfile(JSON.parse(B.data)); if (p && Array.isArray(p.gear)) { localStorage.setItem(SAVE_KEY, B.data); console.warn('Save restored from a backup'); SAVE_BOOT.from = 'backup'; return p; } } catch (e3) {} } } catch (e4) {}
+    try { for (const B of JSON.parse(localStorage.getItem(SLOT_KEYS.backups) || '[]')) { try { const p = migrateProfile(JSON.parse(B.data)); if (p && Array.isArray(p.gear)) { saveRestoreWrite(p, B.data); console.warn('Save restored from a backup'); SAVE_BOOT.from = 'backup'; return p; } } catch (e3) {} } } catch (e4) {}
     return null;
   }
 }
@@ -133,7 +160,7 @@ function idbBackupRestore() {
     for (const B of L) {
       let p; try { p = migrateProfile(JSON.parse(B.data)); } catch (e) { p = null; }
       if (!p || !Array.isArray(p.gear)) continue;
-      try { localStorage.setItem(SAVE_KEY, B.data); } catch (e) {}
+      saveRestoreWrite(p, B.data);
       console.warn('Save restored from a backup'); game.saved = p; SAVE_BOOT.from = 'backup'; return;
     }
   }).catch(() => {});
@@ -197,6 +224,12 @@ const game = {
     grantCoins(this);
     this.scene = 'hub'; this.menu = hubMenu();
     this.save();
+  },
+  // LIST2 item 11 (2026-11-28): CONTINUE on the title. A hero made less than 7 days ago goes straight into the world, the way
+  // ADVENTURE goes from the hub; every other hero (and one whose start is not known) opens the ZENONIA ARENA lobby as before.
+  goContinue() {
+    if (heroYoung(this.profile) && !this.net) { this.arena = null; this.goAdventure(); return; }
+    this.goHub();
   },
   // Adventure always begins in Hearthvale: the road west out of town leads into the Wilds (no jumping ahead to a zone)
   // an adventure starts inside your home in Hearthvale; out the door, the road west leads into the Wilds

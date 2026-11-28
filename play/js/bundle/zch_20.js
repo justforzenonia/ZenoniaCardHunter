@@ -764,20 +764,20 @@ function fgoalRec(pr) {
   }
   return S;
 }
-// item 7: a hero made from now on starts with the list
-{
-  const base = newProfile;
-  newProfile = (...a) => { const pr = base(...a); if (pr && !pr.fgoals) pr.fgoals = { on: true, at: Date.now(), done: {}, k0: (pr.stats && pr.stats.kills) || 0, c0: fgoalCards(pr) }; return pr; };
-}
+// item 7: a hero made from now on starts with the list. LIST2 item 6: made at real hero creation (firstday.js fdNewHero, from
+// ui.js customDone), no longer in newProfile, so throwaway profiles (CPU and P2 opponents, the title's stand-in) get none
+function fgoalStart(pr) { if (pr && !pr.fgoals) pr.fgoals = { on: true, at: Date.now(), done: {}, k0: (pr.stats && pr.stats.kills) || 0, c0: fgoalCards(pr) }; return pr; }
 const fgoalLive = pr => { const S = fgoalRec(pr); return !!(S && S.on && !S.fin); };
 const fgoalTouch = () => typeof TOUCH !== 'undefined' && TOUCH.on;
+// LIST2 item 6: firstday.js's goal is only for a hero with its record (pr.firstDay); any other hero's goal is the story's first step
+const fgoalErrand = pr => typeof FGOAL.goalDone === 'function' && !!(pr && pr.firstDay);
 function fgoalLabel(st) {
-  if (st.id === 'goal') return FGOAL.goalText || (typeof FGOAL.goalDone === 'function' ? st.t : 'Follow the gold arrow: your first goal');
+  if (st.id === 'goal') return fgoalErrand(window.GAME && GAME.profile) ? FGOAL.goalText || st.t : 'Follow the gold arrow: your first goal';
   return fgoalTouch() && st.tt ? st.tt : st.t;
 }
 // the first goal: firstday.js's own check when it gives one; otherwise the first chapter step done
 function fgoalGoalMet(pr) {
-  if (typeof FGOAL.goalDone === 'function') { try { return !!FGOAL.goalDone(pr); } catch (e) { return false; } }
+  if (fgoalErrand(pr)) { try { return !!FGOAL.goalDone(pr); } catch (e) { return false; } }
   const S = pr.story || {};
   return (S.ch || 0) > 0 || (S.step || 0) > 0 || S.step === -2;
 }
@@ -812,8 +812,10 @@ function fgoalWelcomeTick(game) {
   const pr = game.profile, S = pr && pr.fgoals; if (!S || !S.welcome || game.goalCard || game.menu || game.levelFx || game.scene !== 'world') return;
   S.welcome = false;
   const name = (pr.look && pr.look.name) || 'hunter';
-  game.goalCard = { at: performance.now(), head: 'WELCOME TO ZENONIA', title: `Your first steps are done, ${name}`, show: 8000,
-    lines: [`+${FGOAL.coins} summon coins: a free x10 summon on the hub (H)`, 'The road west is yours. Take it at your own pace.'] };
+  // (LIST2 item 3: calmExempt, so the one-card-per-sitting rule never swallows it, calmpop.js; item 7: the Card Hall, where a
+  // new hero can really summon)
+  game.goalCard = { at: performance.now(), head: 'WELCOME TO ZENONIA', title: `Your first steps are done, ${name}`, show: 8000, calmExempt: true,
+    lines: [`+${FGOAL.coins} summon coins: a free x10 summon at the Card Hall in Hearthvale`, 'The road west is yours. Take it at your own pace.'] };
   fgoalChime(FGOAL.finNotes);
   const w = game.world, p = w && w.player;
   if (p && w.rings) w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#ffe08a' }, { x: p.x, y: p.y, r: 18, t: -140, col: '#ffffff' });
@@ -928,6 +930,8 @@ function fgoalDraw(game, now) {
 // settled, at }. Only new heroes get it, so every older save simply has none and nothing here touches them.
 const FIRSTDAY = {
   col: '#8fffb0', edge: '#103a20', gold: 100, slimes: 3, nameMax: 12,
+  // the errand pointer's own ring at the screen's edge (chapters.js drawGoalPointer: 0 the story, 1 the return arrow and Homecoming)
+  slot: 2,
   // the starters, best first (only those the partner list really offers are shown, charmake.js charList): four townsfolk and two
   // monsters with their own fighting art. Every partner grows the same way; the lines are who they are.
   starters: [
@@ -953,7 +957,11 @@ const fdState = pr => (pr && pr.firstDay) || null;
 const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
 const fdActive = pr => { const F = fdState(pr); return !!F && (F.step === 'card' || F.step === 'home'); };
 // a brand-new hero (ui.js customDone): the first day starts with their first step into the world
-function fdNewHero(pr) { if (pr) pr.firstDay = { step: 'start', at: Date.now() }; return pr; }
+// (LIST2 item 6: the FIRST STEPS list is made here too, at real hero creation, not in newProfile; funnel.js adds its record)
+function fdNewHero(pr) { if (pr) { pr.firstDay = { step: 'start', at: Date.now() }; if (typeof fgoalStart === 'function') fgoalStart(pr); } return pr; }
+// LIST2 item 4: the errand's guidance lives its full life on screen (calmpop.js), the next message waits
+const fdToast = (game, str, col) => (typeof calmPriorityToast === 'function' ? calmPriorityToast(game, str, col) : game.toast(str, col));
+const fdGuest = game => !!(game && game.net && game.net.role === 'guest');
 // item 1: can this hero start in the world already built? Only when no hero of this slot owns WORLD_SEED (a slot with no hero
 // built its title world from the spare seed, zch_world_seed, worldgen.js readWorldSeed), and never for a co-op guest's page.
 function fdCanStartHere(game) {
@@ -1089,7 +1097,7 @@ function fdSlimeSp() {
 }
 // a few of the weakest monsters just past the west bridge, so the first fight comes within the first half minute
 function fdPlaceSlimes(w) {
-  const sp = fdSlimeSp(), W0 = fdWestSpot(); if (!sp || !w || !w.map) return 0;
+  const sp = fdSlimeSp(), W0 = fdWestSpot(); if (!sp || !w || !w.map || w.actors.some(a => a.fdSlime && !a.dead)) return 0;
   let n = 0;
   for (let k = 0; k < FIRSTDAY.slimes; k++) {
     const m = makeMonster(sp, 0, W0.x, W0.y);
@@ -1113,7 +1121,13 @@ function fdPlaceGrandpa(game, w) {
   Object.assign(a, { npc: GRANDPA.npc, label: 'Grandpa', role: 'grandpa', h: 26, dir: 3, fdGrandpa: true, home: { x: at.x, y: at.y }, ai: { t: 0, still: true } });
   w.actors.push(a);
 }
-{ const base = makeOverworld; makeOverworld = (game, spawn, ...r) => { const w = base(game, spawn, ...r); try { fdPlaceGrandpa(game, w); } catch (e) { console.warn('firstday: grandpa', e); } return w; }; }
+// (LIST2 item 5: and while the card is still to find, the slimes too: a reload or a trip indoors builds a world without them)
+{ const base = makeOverworld; makeOverworld = (game, spawn, ...r) => {
+  const w = base(game, spawn, ...r);
+  try { fdPlaceGrandpa(game, w); } catch (e) { console.warn('firstday: grandpa', e); }
+  try { const F = fdState(game && game.profile); if (F && F.step === 'card' && w && w.overworld && !fdGuest(game)) fdPlaceSlimes(w); } catch (e) { console.warn('firstday: slimes', e); }
+  return w;
+}; }
 // the new hero's first step into the world: outside the front door, Grandpa's send-off, the errand
 function fdStartHere(game, o = {}) {
   const pr = game.profile, F = fdState(pr) || fdNewHero(pr).firstDay;
@@ -1129,27 +1143,33 @@ function fdStartHere(game, o = {}) {
   const m = dialogMenu('Grandpa', `Morning, ${name}. Look at you, all packed and ready. The kettle is still warm if you want it.`, null);
   m.pages = [P ? `${P.name} will walk with you. Out there, nobody should go alone.` : 'Out there, nobody should go alone. Stay close to your friends.',
     'Here is a little job to start you off: bring me back a card from a slime on the road west. Follow the green arrow, and come home safe.'];
-  m.onDone = () => game.toast('★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
+  m.onDone = () => fdToast(game, '★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
   game.openMenu(m);
   game.save();
   if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
 }
 // a fresh hero reaching the world any other way (CONTINUE, then the hub's adventure) still starts outdoors with Grandpa
 { const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); return ga.apply(this, a); }; }
-// the very first kill always drops a card (once per hero)
+// the very first kill always drops a card (once per hero). LIST2 item 5: F.kill is set only once a card from the world has been
+// picked up, so a reload or a trip indoors with the card still on the ground (gone with that world) keeps the promise; while one
+// lies on the ground no other is added, and it stays there (keep) until picked up
 { const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) {
   const n0 = w && w.drops ? w.drops.length : 0, out = base.call(this, game, w, m, ...r), F = fdState(game && game.profile);
-  if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp]) {
-    F.kill = 1;
-    if (!w.drops.slice(n0).some(d => d.kind === 'card')) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true });
-    game.save();
+  if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp] && !fdGuest(game)) {
+    const fresh = w.drops.slice(n0).filter(d => d.kind === 'card');
+    for (const d of fresh) { d.keep = true; d.noRoll = true; }
+    if (!fresh.length && !w.drops.some(d => d.kind === 'card' && !d.taken)) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true, noRoll: true });
   }
   return out;
 }; }
-// a card picked up: take it home to Grandpa
+// a card picked up: take it home to Grandpa. LIST2 item 5: only a card from the ground of the world (not mail, a gift, a quest's
+// reward) that really landed in the bag (a level card becomes a letter instead, lvmail.js; a full bag sends it to Storage)
 { const pk = GAME.pickup; GAME.pickup = function (d, ...r) {
+  const w = this.world, fromWorld = !!(d && d.kind === 'card' && w && Array.isArray(w.drops) && w.drops.includes(d));
   const out = pk.call(this, d, ...r), F = fdState(this.profile);
-  if (F && F.step === 'card' && d && d.kind === 'card') { F.step = 'home'; F.card = d.item && d.item.sp; this.toast('★ Your first card! Take it home to Grandpa, by your front door', FIRSTDAY.col); this.save(); }
+  const landed = fromWorld && !!(d.item && this.profile && Array.isArray(this.profile.cards) && this.profile.cards.includes(d.item));
+  if (F && landed && F.step !== 'done' && !F.kill) { F.kill = 1; this.save(); }
+  if (F && F.step === 'card' && landed) { F.step = 'home'; F.card = d.item && d.item.sp; fdToast(this, '★ Your first card! Take it home to Grandpa, by your front door', FIRSTDAY.col); this.save(); }
   return out;
 }; }
 // talking to Grandpa while the errand runs
@@ -1158,15 +1178,21 @@ function fdStartHere(game, o = {}) {
   if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait just past the bridge on the road west. Take your time, and stay close to your partner.', null); return; }
   const c = (pr.cards || []).find(q => q.sp === F.card), cn = c && typeof cardName === 'function' ? cardName(c) : 'a card';
   const m = dialogMenu('Grandpa', `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
+  // LIST2 item 1: the old bridge talk (story.js) no longer comes for a new hero, so its useful parts are said here, gently: the
+  // rent is a later worry (with the 300 G it gave toward it), and the dog he keeps until the farm can feed it (pet.js). A hero who
+  // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
+  const told = !!pr.grandpa, gold = FIRSTDAY.gold + (told ? 0 : GRANDPA.gold);
   m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
+    ...(told ? [] : ['One thing for later, no need to fret today: in a few days the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
+      'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
     'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
-  m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.gold = (pr.gold || 0) + FIRSTDAY.gold; game.toast(`★ Grandpa’s errand done · he slipped you ${FIRSTDAY.gold} G`, '#ffd27a'); game.save(); };
+  m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
   game.openMenu(m);
 }; }
 // 3. the tracker: the errand is the first line under the story's
 { const base = drawDailyTracker; drawDailyTracker = (game, y, ...r) => {
   const pr = game && game.profile, F = fdState(pr);
-  if (fdActive(pr) && game.scene === 'world') {
+  if (fdActive(pr) && game.scene === 'world' && !fdGuest(game)) {
     text('★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
     text(F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7, 'right');
     y += 24;
@@ -1175,8 +1201,10 @@ function fdStartHere(game, o = {}) {
 }; }
 // and its green pointer: to the nearest of the slimes (or the west bridge), then back to Grandpa
 function fdGoal(game, w) {
-  const pr = game.profile, F = fdState(pr); if (!fdActive(pr) || !w || !w.overworld || w.interior || !w.player) return null;
+  const pr = game.profile, F = fdState(pr); if (!fdActive(pr) || fdGuest(game) || !w || !w.overworld || w.interior || !w.player) return null;
   const p = w.player;
+  // (LIST2 item 5: a card lying on the ground comes first)
+  if (F.step === 'card' && Array.isArray(w.drops)) { let c = null, cd = Infinity; for (const d of w.drops) if (d.kind === 'card' && !d.taken) { const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < cd) { cd = k; c = d; } } if (c) return { x: c.x, y: c.y }; }
   if (F.step === 'home') { const g = w.actors.find(a => a.fdGrandpa && !a.away); return g ? { x: g.x, y: g.y } : { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY }; }
   let best = null, bd = Infinity;
   for (const a of w.actors) if (a.fdSlime && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
@@ -1185,7 +1213,7 @@ function fdGoal(game, w) {
 }
 { const base = drawStoryTracker; drawStoryTracker = (game, w, now, ...r) => {
   const out = base(game, w, now, ...r);
-  try { const g = fdGoal(game, w); if (g && w.cam) drawGoalPointer(w, g, now, FIRSTDAY.col, FIRSTDAY.edge, true, 1); } catch (e) {}
+  try { const g = fdGoal(game, w); if (g && w.cam) drawGoalPointer(w, g, now, FIRSTDAY.col, FIRSTDAY.edge, true, FIRSTDAY.slot); } catch (e) {}
   return out;
 }; }
 // the FIRST STEPS checklist (firstgoals.js, loaded before this file): its step 4 is Grandpa's errand
@@ -1378,6 +1406,194 @@ MAIN_MENU_UPDATE.cbkcard = (g, m2, d) => updateCbkCard(g, m2, d);
 MAIN_MENU_DRAW.cbkcard = (g, m2, t) => drawCbkCard(g, m2, t);
 
 ;
+// ==== js/retention.js ====
+'use strict';
+// COMING BACK (2026-11-28; the user: "we need to work on the game retention rate", then "Plan R1-R6, BUILD IT").
+// Already in the game before this file, and left as they were: R1 the "See you tomorrow" card for new heroes (comeback.js), R2 the
+// 28-day attendance board (daily.js: a missed day costs nothing), R3 crops that grow on the real clock and the welcome-back card
+// listing what is ripe (home.js, sessionrecap.js). This file adds the rest:
+//   R4 A FIRST WEEK: seven small goals, one more each day you play (your days, not the calendar's: a missed day loses nothing).
+//      A small pill on the HUD under the right-hand trackers (hidden while First Steps is showing); a click or tap opens the
+//      list. Each goal pays 250 G and 2 summon coins; all seven add 25 coins and the Echo Frost card back.
+//      Saved: pr.wk1 = { on, days, last, done: { n: time }, base: { n: number }, fin, open }.
+//   R5 COMING UP on the title: a small panel at the top left names what is ahead for this hero (Lantern Night, Winter Hearth,
+//      the week's Black Hole Lord, tomorrow's attendance gift).
+//   R6 MISSED YOU: back after 3 days or more, the rested pool can hold two levels instead of one, and the welcome card says so.
+const WK1 = { gold: 250, coins: 2, finCoins: 25, maxLv: 20, w: 170, row: 9, notes: [523, 659], finNotes: [392, 523, 659, 784, 1047],
+  rect: null, at: 0,
+  goals: [
+    { t: 'Defeat 15 monsters', v: pr => (pr.stats && pr.stats.kills) || 0, need: 15 },
+    { t: 'Summon at the crystal machine', v: pr => pr.pulls || 0, need: 1 },
+    { t: 'Touch a new safe point', v: pr => Object.keys(pr.safePts || {}).length, need: 1 },
+    { t: 'Collect 5 new cards', v: pr => (pr.cards || []).length + ((pr.storage && pr.storage.cards) || []).length, need: 5 },
+    { t: 'Gain a level', v: pr => pr.lv || 1, need: 1 },
+    { t: 'Defeat 40 monsters', v: pr => (pr.stats && pr.stats.kills) || 0, need: 40 },
+    { t: 'Come back on a 7th day', v: pr => (pr.wk1 && pr.wk1.days) || 0, need: 0 },
+  ] };
+const wk1Day = () => (typeof dayNo === 'function' ? dayNo() : Math.floor(Date.now() / 864e5));
+// the hero's record: made on first look; a hero past Lv 20 is not shown it
+function wk1Rec(pr) {
+  if (!pr) return null;
+  if (!pr.wk1 || typeof pr.wk1 !== 'object') pr.wk1 = (pr.lv || 1) <= WK1.maxLv ? { on: true, days: 0, last: null, done: {}, base: {} } : { on: false };
+  return pr.wk1;
+}
+// (the mailbox session, same day: start it only once FIRST STEPS is over: finished, retired at Lv 10, or never given to this hero)
+const wk1Ready = pr => { const F = pr.fgoals; return !F || typeof F !== 'object' || F.on === false || !!F.fin || (pr.lv || 1) >= 10; };
+const wk1Live = pr => { const S = wk1Rec(pr); return !!(S && S.on && !S.fin && wk1Ready(pr)); };
+// the goal now open: the first not done, if today is far enough into your week for it (null: wait for tomorrow)
+function wk1Cur(S) {
+  for (let i = 0; i < WK1.goals.length; i++) if (!S.done[i]) return i < S.days ? i : null;
+  return null;
+}
+function wk1Have(pr, S, i) {
+  const G = WK1.goals[i];
+  if (i === 6) return { have: Math.min(1, S.days >= 7 ? 1 : 0), need: 1 };
+  if (S.base[i] == null) S.base[i] = G.v(pr);
+  return { have: Math.max(0, Math.min(G.need, G.v(pr) - S.base[i])), need: G.need };
+}
+function wk1Chime(notes) {
+  try {
+    if (typeof cueNote !== 'function' || (typeof SET !== 'undefined' && SET.chimes === false) || typeof SFX === 'undefined' || !SFX.audio) return;
+    const A = SFX.audio(); if (!A) return;
+    notes.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.01 + i * 0.16, 0.05));
+  } catch (e) {}
+}
+function wk1Tick(game) {
+  const pr = game.profile, w = game.world;
+  if (!pr || !w || game.scene !== 'world' || (game.net && game.net.role === 'guest') || !wk1Live(pr)) return;
+  const S = pr.wk1, today = wk1Day();
+  if (S.last !== today) { S.last = today; S.days = (S.days || 0) + 1; }
+  const i = wk1Cur(S); if (i == null) return;
+  const H = wk1Have(pr, S, i); if (H.have < H.need) return;
+  S.done[i] = Date.now(); pr.gold = (pr.gold || 0) + WK1.gold; pr.coins = (pr.coins || 0) + WK1.coins;
+  if (WK1.goals.every((_, k) => S.done[k])) {
+    S.fin = Date.now(); pr.coins += WK1.finCoins;
+    const own = pr.backOwn || []; if (!own.includes('frost')) pr.backOwn = [...own, 'frost'];
+    wk1Chime(WK1.finNotes);
+    game.goalCard = { at: performance.now(), head: 'A WEEK IN ZENONIA', title: 'Your first week, all seven days',
+      lines: [`+${WK1.finCoins} summon coins · the Echo Frost card back (Soul Frames)`, 'Thank you for coming back, hero'] };
+  } else {
+    wk1Chime(WK1.notes);
+    game.toast(`✦ First week, day ${i + 1} done: +${WK1.gold} G, +${WK1.coins} summon coins`, '#ffe08a');
+  }
+  game.save();
+}
+// ---------------------------------------------------------------- the pill and the list (under the trackers, like First Steps)
+const wk1Shown = game => !!(game && game.scene === 'world' && !game.menu && game.world && game.profile && !(game.net && game.net.role === 'guest')
+  && wk1Live(game.profile) && !(typeof fgoalShown === 'function' && fgoalShown(game)));
+function wk1Draw(game, now) {
+  const pr = game.profile, S = pr.wk1, n = WK1.goals.filter((_, k) => S.done[k]).length, i = wk1Cur(S);
+  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 50 : 24;
+  if (typeof WCHIP === 'object') {
+    if (isFinite(WCHIP.low)) y = Math.max(y, WCHIP.low + 9);
+    if (WCHIP.rect && performance.now() - WCHIP.at < 60) y = Math.max(y, WCHIP.rect.y + WCHIP.rect.h + 4);
+  }
+  if (typeof hmailPillShown === 'function' && typeof HMAIL === 'object' && hmailPillShown(game)) y = Math.max(y, HMAIL.pill.y + HMAIL.pill.h + 4);
+  if (!S.open) {
+    let label;
+    if (i == null) label = `☀ First week ${n}/7 · next goal tomorrow`;
+    else { const H = wk1Have(pr, S, i); label = `☀ Day ${i + 1}: ${WK1.goals[i].t}${H.need > 1 ? ` ${H.have}/${H.need}` : ''}`; }
+    const w = Math.ceil(textW(label, 7)) + 16, P = { x: VW - 6 - w, y, w, h: 13 };
+    hudPill(P, '#ffe08a', label, '#fff4d8');
+    return P;
+  }
+  const W = WK1.w, x = VW - 6 - W, H = 15 + 7 * WK1.row + 4;
+  ctx.save();
+  const bg = ctx.createLinearGradient(x, 0, x + W, 0); bg.addColorStop(0, 'rgba(46,28,18,0.6)'); bg.addColorStop(1, 'rgba(30,18,12,0.86)');
+  ctx.fillStyle = bg; rrect(ctx, x, y, W, H, 5); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,190,100,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 5); ctx.stroke();
+  text(`☀ FIRST WEEK ${n}/7`, x + 7, y + 7.5, '#ffe08a', 7.5, 'left');
+  text('▾ fold', x + W - 6, y + 7.5, '#d8cbb0', 7, 'right');
+  WK1.goals.forEach((G, k) => {
+    const ry = y + 17 + k * WK1.row, d = S.done[k], open = k === i, locked = !d && k >= S.days;
+    let s = `Day ${k + 1}: ${locked ? (k === S.days ? 'opens on your next day' : 'opens on a later day') : G.t}`;
+    if (open && G.need > 1) { const Hv = wk1Have(pr, S, k); s += ` ${Hv.have}/${Hv.need}`; }
+    while (s.length > 6 && textW(s, 7) > W - 26) s = s.slice(0, -2) + '…';
+    text(d ? '✔' : open ? '○' : '·', x + 10, ry, d ? '#8fffb0' : '#ffe9a8', 7);
+    text(s, x + 18, ry, d ? '#b8e8c4' : open ? '#ffffff' : '#c9bfa8', 7, 'left');
+  });
+  ctx.restore();
+  return { x, y, w: W, h: H };
+}
+{
+  const base = drawQuestTracker;
+  drawQuestTracker = (game, now) => {
+    const r = base(game, now);
+    try { if (wk1Shown(game)) { WK1.rect = wk1Draw(game, now); WK1.at = performance.now(); } else WK1.rect = null; } catch (e) { WK1.rect = null; }
+    return r;
+  };
+}
+{
+  const uw = updateWorldScene;
+  updateWorldScene = dt => {
+    const G = window.GAME;
+    try {
+      if (G && G.profile) wk1Tick(G);
+      const R = WK1.rect;
+      if (R && wk1Shown(G) && performance.now() - WK1.at < 250 && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; G.profile.wk1.open = !G.profile.wk1.open; G.save(); }
+    } catch (e) {}
+    return uw(dt);
+  };
+}
+
+// ---------------------------------------------------------------- R5: coming up, on the title
+const CUP = { x: 8, y: 10, w: 168 };
+function cupLines(pr, t = Date.now()) {
+  const out = [], d = new Date(t), md = (d.getMonth() + 1) * 100 + d.getDate();
+  try {
+    if (md >= 1218 && md <= 1231) out.push(['❄ Winter Hearth is on, until 31 Dec', '#bfe6ff']);
+    else if (md >= 1201 && md < 1218) out.push([`❄ Winter Hearth in ${1218 - md} day${1218 - md === 1 ? '' : 's'} (18 Dec)`, '#bfe6ff']);
+    if (typeof lnxWon === 'function' && lnxWon(pr) && typeof lnxTime === 'function') {
+      if (lnxTime(t)) out.push(['🏮 Lantern Night is on tonight', '#ffd9a0']);
+      else { const n = (6 - d.getDay() + 7) % 7; out.push([n ? `🏮 Lantern Night ${n === 1 ? 'tomorrow' : `in ${n} days`}, 6 pm` : '🏮 Lantern Night tonight, 6 pm', '#ffd9a0']); }
+    }
+    if (pr.weekly && typeof weekNo === 'function' && pr.weekly.week === weekNo(t) && pr.weekly.done) out.push(['◉ Black Hole Lord beaten: back next week', '#c9bfa8']);
+    else if ((pr.lv || 1) >= 5) out.push(["◉ This week's Black Hole Lord awaits", '#d8c8ff']);
+    if (typeof loginGift === 'function' && typeof LOGIN_DAYS === 'number' && pr.login && typeof dayNo === 'function') {
+      const claimed = pr.login.last === dayNo(t), day = (pr.login.streak || 0) % LOGIN_DAYS + 1, Gf = loginGift(pr, day);
+      out.push([`✦ ${claimed ? 'Tomorrow' : 'Today'}: attendance day ${day}${Gf.card ? ', a card' : `, ${Gf.coins} coins`}`, '#fff4d8']);
+    }
+  } catch (e) {}
+  return out.slice(0, 4);
+}
+{
+  const dt = drawTitle;
+  drawTitle = (game, m, now) => {
+    dt(game, m, now);
+    try {
+      const pr = game.saved; if (!pr || m.prev || game.menu !== m) return;
+      const L = cupLines(pr); if (!L.length) return;
+      const H = 14 + L.length * 10, { x, y, w } = CUP;
+      ctx.save();
+      ctx.fillStyle = 'rgba(14,10,24,0.72)'; rrect(ctx, x, y, w, H, 5); ctx.fill();
+      ctx.strokeStyle = 'rgba(160,190,255,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, w - 1, H - 1, 5); ctx.stroke();
+      text('COMING UP', x + 7, y + 7, '#9fd8ff', 7, 'left');
+      L.forEach(([s, c], i) => { let t = s; while (t.length > 6 && textW(t, 7) > w - 12) t = t.slice(0, -2) + '…'; text(t, x + 7, y + 17 + i * 10, c, 7, 'left'); });
+      ctx.restore();
+    } catch (e) {}
+  };
+}
+
+// ---------------------------------------------------------------- R6: missed you (3 days or more away)
+const MISSED = { away: 3 * 864e5, cap: 2 };
+{
+  const base = welcomeTick;
+  welcomeTick = game => {
+    const pr = game && game.profile, fresh = pr && game.welcomeRead !== pr, away = fresh && pr.lastPlayed ? Date.now() - pr.lastPlayed : 0;
+    const r = base(game);
+    try {
+      if (fresh && away >= MISSED.away && (pr.lv || 1) >= 2 && typeof expNeed === 'function') {
+        const need = expNeed(pr.lv || 1), more = Math.round(Math.min(need * MISSED.cap, need * WELCOME.restPerHour * away / 3600000));
+        if (more > (pr.restedExp || 0)) pr.restedExp = more;
+        const C = game.goalCard;
+        if (C && C.welcome && C.lines) { C.lines = C.lines.filter(s => !/^Rested:/.test(s)); C.lines.push(`Missed you! Rested: double EXP for the next ${pr.restedExp} EXP`); }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+
+;
 // ==== js/funnel.js ====
 'use strict';
 // FIRST STEPS (2026-11-28; the user: "if 1000 people play i want atleast 20 to be players", BUILD IT). So the user can see
@@ -1409,15 +1625,14 @@ function zfunNewCard(pr, F) {
   const had = new Set(F.c0 || []), all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])];
   return all.some(c => c && c.uid != null && !had.has(c.uid));
 }
-// a new hero gets its funnel record at creation: the random id, the day it was made and its starting cards
-{
-  const base = newProfile;
-  newProfile = (...a) => {
-    const pr = base(...a);
-    try { pr.funnel = { id: zfunId(), d0: zfunDay(), c0: (pr.cards || []).map(c => c && c.uid).filter(u => u != null), sent: {} }; } catch (e) {}
-    return pr;
-  };
+// a new hero gets its funnel record at creation: the random id, the day it was made and its starting cards. LIST2 item 6: at real
+// hero creation (firstday.js fdNewHero, called by ui.js customDone), no longer in newProfile, so throwaway profiles (CPU and P2
+// opponents, the title's stand-in) get no id
+function zfunStart(pr) {
+  try { if (pr && !pr.funnel) pr.funnel = { id: zfunId(), d0: zfunDay(), c0: (pr.cards || []).map(c => c && c.uid).filter(u => u != null), sent: {} }; } catch (e) {}
+  return pr;
 }
+if (typeof fdNewHero === 'function') { const base = fdNewHero; fdNewHero = pr => { const r = base(pr); zfunStart(pr); return r; }; }
 // SETTINGS > ONLINE: SHARE PLAY STATS (on unless turned off; pressing it toggles and says in one line what it shares)
 if (typeof SET.funnel !== 'boolean') SET.funnel = true;
 SET_ROWS.push({ id: 'funnel', name: 'SHARE PLAY STATS', steps: null, label: () => (SET.funnel ? 'On  (anonymous)' : 'Off'), act: () => {
@@ -1465,6 +1680,316 @@ const TIPHOLD = { after: 1500 };
     if (game && !game.tip && (B || performance.now() < (TIPHOLD.until || 0))) return;
     return base(game, now, dt);
   };
+}
+
+;
+// ==== js/touchwords.js ====
+'use strict';
+// TOUCH WORDS (LIST2 items 13 and 12, 2026-11-28, the user: "build it"). On a phone the tips, the UNLOCKED card, the title's
+// rotating tips and the TRY AGAIN / welcome-back cards said "Hold L", "Press V", "Press Z (or the pill on the left)", "X opens
+// the log", "Shift dashes", "Press 5-8": keys a phone does not have. While touch is on (touch.js TOUCH.on) those phrases are
+// said with the phone's own buttons (touch.js: ATTACK, DASH, BLOCK, LAYER, FUSE, TALK, POTION, BAG, MAP, MEALS, MORE and its
+// PARTNER, PETS, LOG, TITLES, WORKSHOP, SETS, TOWER, SEASON, BOOK and HUB, and ☰ for the pause menu). Keys named inside a menu
+// ("Tab ▸ STATS ▸ Auto spend (V)") stay: those menus' hint lines are tappable keys on a phone.
+// Item 12: Large text on a phone is about 1.3x (settings.js), so the busiest boxes are kept inside: a line too wide for its card
+// shrinks a little (never under ~9 px) and is then cut with an ellipsis; the UNLOCKED card's line wraps onto two; the tip's lines
+// and the FIRST STEPS rows get a little more room; the trackers' lines are cut short past TWORDS.trackW.
+// Nothing here is saved. A mouse and keyboard see everything exactly as before.
+const TWORDS = { memo: new Map(), minK: 0.86, unlockW: 284, goalW: 304, titleW: VW - 24, trackW: 300, tipRow: 10, fgRow: 11, fgW: 176, fg0: null,
+  rules: [
+    [/Press Z \(or the pill on the left\)/g, 'Tap MORE ▸ WORKSHOP'],
+    [/\bDash \(Shift\)/g, 'DASH'],
+    [/\(Shift or K\)/g, '(the DASH button)'],
+    [/\bShift dashes you\b/g, 'DASH gets you'],
+    [/\bShift dashes\b/g, 'DASH gets you'],
+    [/\bShift\b/g, 'DASH'],
+    [/Press 5, 6, 7 or 8 to use a potion from your item belt/g, 'Tap POTION, or a socket of your item belt, to drink a potion'],
+    [/\bkeys 5-8 drink one\b/g, 'POTION or the item belt drinks one'],
+    [/\bPress 5-8\b/g, 'Tap the item belt'],
+    [/\bpress 5-8\b/g, 'tap the item belt'],
+    [/\b(keys )?5-8\b/g, 'the item belt'],
+    [/\bHold L to block\b/g, 'Hold BLOCK to guard'],
+    [/\bHold L\b/g, 'Hold BLOCK'],
+    [/\bhold L\b/g, 'hold BLOCK'],
+    [/\bthe L button\b/g, 'the BLOCK button'],
+    [/\bPress V\b/g, 'Tap LAYER'],
+    [/\bpress V\b/g, 'tap LAYER'],
+    [/\bV releases it\b/g, 'LAYER releases it'],
+    [/\(Q\/E\/R\/C\)/g, '(the spell buttons and FUSE)'],
+    [/\bQ ?\/ ?E ?\/ ?R\b/g, 'the spell buttons'],
+    [/\bwith C in battle\b/g, 'with FUSE in battle'],
+    [/\bPress Enter\b/g, 'Tap TALK'],
+    [/\bpress Enter\b/g, 'tap TALK'],
+    [/\bEnter beside\b/g, 'TALK beside'],
+    [/\bPress M\b/g, 'Tap MAP'],
+    [/\(press B\)/g, '(MEALS)'],
+    [/\bPress B\b/g, 'Tap MEALS'],
+    [/\bpress B\b/g, 'tap MEALS'],
+    [/\(N ▸ FOOD\)/g, '(MORE ▸ PETS ▸ FOOD)'],
+    [/\bPress N\b/g, 'Tap MORE ▸ PETS'],
+    [/\bPress P\b/g, 'Tap MORE ▸ SEASON'],
+    [/\bP opens\b/g, 'MORE ▸ SEASON opens'],
+    [/\bPress X\b/g, 'Tap MORE ▸ LOG'],
+    [/\bX opens\b/g, 'MORE ▸ LOG opens'],
+    [/\bPress Z\b/g, 'Tap MORE ▸ WORKSHOP'],
+    [/\bPress O\b/g, 'Tap MORE ▸ SETS'],
+    [/\bPress U\b/g, 'Tap MORE ▸ TOWER'],
+    [/\bPress Y\b/g, 'Tap MORE ▸ TITLES'],
+    [/\bY opens your titles\b/g, 'MORE ▸ TITLES opens your titles'],
+    [/\(H\)/g, '(MORE ▸ HUB)'],
+    [/Monster Book \(-\)/g, 'Monster Book (MORE ▸ BOOK)'],
+    [/Press 0 to turn the music and sound on or off\./g, '☰ ▸ SETTINGS ▸ SOUND sets the music and sound.'],
+    [/\bEsc ▸/g, '☰ ▸'],
+    [/\bEsc now shows\b/g, '☰ now shows'],
+    [/\bOpen Tab\b/g, 'Open BAG'],
+    [/\bTab ▸ BAG ▸/g, 'BAG ▸'],
+    [/\bTab ▸/g, 'BAG ▸'],
+    [/\(Tab\)/g, '(BAG)'],
+    [/\bHold its key\b/g, 'Hold its button'],
+    [/\bHold the skill key\b/g, 'Hold the spell button'],
+    [/\bPress attack\b/g, 'Tap ATTACK'],
+    [/\bpress attack\b/g, 'tap ATTACK'],
+    [/\bclick or tap\b/g, 'tap'],
+    [/\bClick\b/g, 'Tap'],
+    [/\bclick\b/g, 'tap'],
+  ] };
+const twOn = () => typeof TOUCH !== 'undefined' && TOUCH.on;
+const twLarge = () => twOn() && typeof SET !== 'undefined' && SET.textSize === 'large';
+// a string in touch wording (kept, as the same few lines are drawn every frame)
+function twTouch(str) {
+  if (typeof str !== 'string' || !str) return str;
+  const M = TWORDS.memo; let out = M.get(str); if (out !== undefined) return out;
+  out = str; for (const [re, to] of TWORDS.rules) out = out.replace(re, to);
+  if (M.size > 600) M.clear();
+  M.set(str, out); return out;
+}
+// a string cut with an ellipsis until it is no wider than maxW (k: the scale it will be drawn at)
+function twTrim(str, size, bold, maxW, k = 1) {
+  let s = String(str); while (s.length > 4 && textW(s, size, bold) * k > maxW) s = s.slice(0, -2) + '…';
+  return s;
+}
+// text() through t1, kept within maxW: drawn a little smaller first (TWORDS.minK at most), then cut
+function twFit(t1, self, str, x, y, col, size = 10, align = 'center', bold = true, maxW = VW) {
+  const s0 = String(str), w = textW(s0, size, bold);
+  if (w <= maxW) return t1.call(self, s0, x, y, col, size, align, bold);
+  const k = Math.max(TWORDS.minK, maxW / w), s = twTrim(s0, size, bold, maxW, k);
+  ctx.save(); ctx.translate(x, y); ctx.scale(k, k);
+  try { return t1.call(self, s, 0, 0, col, size, align, bold); } finally { ctx.restore(); }
+}
+// runs draw() with text() swapped for fn(t1, ...its arguments), and always puts it back
+function twWithText(fn, draw) {
+  const t1 = text;
+  text = function (...a) { return fn(t1, this, ...a); };
+  try { return draw(); } finally { text = t1; }
+}
+// ---------------------------------------------------------------- the tip window (tips.js drawTip)
+// its message is reworded for the time it draws (TIPS itself is put back at once); on Large text its lines sit 10 px apart (9:
+// the letters touched) and the tip's title is kept inside the window
+if (typeof drawTip === 'function') {
+  const base = drawTip;
+  drawTip = (game, now, dt) => {
+    if (!twOn() || !game || typeof TIPS === 'undefined') return base(game, now, dt);
+    const id = game.tip ? game.tip.id : (game.tipQ || [])[0], T0 = id && TIPS[id];
+    if (!T0) return base(game, now, dt);
+    TIPS[id] = [T0[0], twTouch(T0[1])];
+    const large = twLarge(), titleW = 178 * 886 / 1082 - 35;
+    let n = 0, y0 = 0;
+    try {
+      return twWithText((t1, self, str, x, y, col, size, align, bold) => {
+        if (large && size === 6.5 && bold === false) { if (!n) y0 = y; y = y0 + n * TWORDS.tipRow; n++; }
+        if (size === 9 && align === 'left') return twFit(t1, self, str, x, y, col, size, align, bold, titleW);
+        return t1.call(self, str, x, y, col, size, align, bold);
+      }, () => base(game, now, dt));
+    } finally { TIPS[id] = T0; }
+  };
+}
+// ---------------------------------------------------------------- the UNLOCKED card (unlocks.js drawUnlockCard)
+// its how-to line in touch wording, on one line or wrapped onto two inside the card (it was one line, which Large text pushed
+// past the card's edges)
+if (typeof drawUnlockCard === 'function') {
+  const base = drawUnlockCard;
+  drawUnlockCard = (game, now, ...r) => {
+    const C = game && game.unlockCard, U = C && typeof UNLOCK_BY !== 'undefined' && UNLOCK_BY[C.id];
+    if (!twOn() || !U || !U.how) return base(game, now, ...r);
+    const how = U.how;
+    return twWithText((t1, self, str, x, y, col, size = 10, align = 'center', bold = true) => {
+      if (str !== how) return t1.call(self, str, x, y, col, size, align, bold);
+      const s = twTouch(how), W = TWORDS.unlockW;
+      if (textW(s, size, bold) <= W) return t1.call(self, s, x, y, col, size, align, bold);
+      let L = wrap(s, W - 8, size);
+      if (L.length > 2) L = wrap(s, (W - 8) / TWORDS.minK, size);
+      if (L.length > 2) L = [L[0], L.slice(1).join(' ')];
+      twFit(t1, self, L[0], x, y - 5.5, col, size, align, bold, W);
+      if (L[1]) twFit(t1, self, L[1], x, y + 5.5, col, size, align, bold, W);
+    }, () => base(game, now, ...r));
+  };
+}
+// ---------------------------------------------------------------- the story cards (unlocks.js drawGoalCard)
+// TRY AGAIN's tips and the welcome-back lines (sessionrecap.js), the FIRST STEPS welcome (firstgoals.js): touch wording, and each
+// line kept inside the 320 px card
+if (typeof drawGoalCard === 'function') {
+  const base = drawGoalCard;
+  drawGoalCard = (game, now, ...r) => {
+    if (!twOn() || !game || !game.goalCard) return base(game, now, ...r);
+    return twWithText((t1, self, str, x, y, col, size, align, bold) => twFit(t1, self, twTouch(str), x, y, col, size, align, bold, TWORDS.goalW), () => base(game, now, ...r));
+  };
+}
+// ---------------------------------------------------------------- the title (sessionrecap.js: its rotating tips and THIS SESSION)
+if (typeof drawTitle === 'function') {
+  const base = drawTitle;
+  drawTitle = (game, m, now, ...r) => {
+    if (!twOn()) return base(game, m, now, ...r);
+    const y0 = typeof RECAP !== 'undefined' ? RECAP.y - 2 : VH, y1 = y0 + 30;
+    return twWithText((t1, self, str, x, y, col, size, align, bold) => {
+      const s = typeof str === 'string' ? str : String(str);
+      if (s.startsWith('Tip: ') || (y >= y0 && y <= y1)) return twFit(t1, self, twTouch(s), x, y, col, size, align, bold, TWORDS.titleW);
+      return t1.call(self, str, x, y, col, size, align, bold);
+    }, () => base(game, m, now, ...r));
+  };
+}
+// ---------------------------------------------------------------- the spell bar's LAYER line (hud.js drawSpellBar)
+// while transcended it said "press V" and "Q / E / R / C or click": on a phone, tap LAYER and tap the cards on the bar
+if (typeof drawSpellBar === 'function') {
+  const base = drawSpellBar;
+  drawSpellBar = function (...a) {
+    if (!twOn()) return base.apply(this, a);
+    return twWithText((t1, self, str, ...r) => {
+      let s = str;
+      if (typeof s === 'string') {
+        if (s.startsWith('Pick cards to layer:')) s = 'Pick cards to layer: tap them on the bar';
+        else if (/^LAYER ×\d+ ready — press /.test(s)) s = s.replace(/— press .*$/, '— tap LAYER');
+      }
+      return t1.call(self, s, ...r);
+    }, () => base.apply(this, a));
+  };
+}
+// ---------------------------------------------------------------- the trackers (chapters.js, quests.js, daily.js)
+// on Large text a very long goal line is cut short (an ellipsis) so it never runs under the phone's ☰ button. The side list's
+// lines are cut while it gathers them (drawQuestTracker sizes its band to what it gathered), the story tracker's as it draws.
+if (typeof drawStoryTracker === 'function' && typeof drawQuestTrackerLines === 'function') {
+  const trim = (t1, self, str, x, y, col, size = 10, align = 'center', bold = true) =>
+    t1.call(self, typeof str === 'string' && align === 'right' ? twTrim(str, size, bold, TWORDS.trackW) : str, x, y, col, size, align, bold);
+  const bs = drawStoryTracker;
+  drawStoryTracker = (game, w, now, ...r) => (twLarge() ? twWithText(trim, () => bs(game, w, now, ...r)) : bs(game, w, now, ...r));
+  const bq = drawQuestTrackerLines;
+  drawQuestTrackerLines = (game, now, ...r) => (twLarge() ? twWithText(trim, () => bq(game, now, ...r)) : bq(game, now, ...r));
+}
+// ---------------------------------------------------------------- FIRST STEPS (firstgoals.js)
+// on Large text on a phone its rows are 11 px apart (9: the 10 px letters overlapped) and the panel a little wider; set back
+// to firstgoals.js's own values otherwise
+if (typeof FGOAL === 'object' && typeof drawQuestTracker === 'function') {
+  TWORDS.fg0 = { row: FGOAL.row, w: FGOAL.w };
+  const base = drawQuestTracker;
+  drawQuestTracker = (game, now, ...r) => {
+    const big = twLarge(), F = TWORDS.fg0;
+    FGOAL.row = big ? Math.max(F.row, TWORDS.fgRow) : F.row; FGOAL.w = big ? Math.max(F.w, TWORDS.fgW) : F.w;
+    return base(game, now, ...r);
+  };
+}
+
+;
+// ==== js/phonefit.js ====
+'use strict';
+// PHONE FIT (LIST2 items 15 and 16, 2026-11-28, the user: "build it"). Touch only (touch.js TOUCH.on).
+// 15 BIGGER TAP TARGETS: the first-day screens' small buttons (firstday.js: the name box and its dice, 22 px; START, 26 px; the
+//    look button and the partner picker's CHOOSE / See all, 22 px) and the folded FIRST STEPS pill (firstgoals.js, 13 px) are
+//    targets at least PFIT.need game px tall and wide for a finger, through touch.js's near-miss slack (CLK.grow). They look the same.
+// 16 FAST ON A SLOW PHONE: a phone starts at SHARP (2x) rendering. On a touch device with little memory or few cores
+//    (navigator.deviceMemory <= 4 or hardwareConcurrency <= 4), or whose frames take over PFIT.slowMs (the median over the first
+//    PFIT.sampleMs of play), a calm card offers once to switch PERFORMANCE to FAST, which applies the next time the game loads.
+//    The answer is kept (settings.js SET.fastAsked) and nothing changes without a yes; choosing PERFORMANCE in SETTINGS counts too.
+const PFIT = { need: 34, slowMs: 40, sampleMs: 20000, waitMs: 20000, firstDayMs: 90000, gaps: [], playMs: 0, last: 0, slow: null, low: null, at: 0 };
+// ---------------------------------------------------------------- 15: the small first-day buttons
+if (typeof CLK === 'object' && Array.isArray(CLK.grow)) {
+  const same = (b, R) => !!R && b.x === R.x && b.y === R.y && b.w === R.w && b.h === R.h;
+  CLK.grow.push(b => {
+    if (typeof FDQ !== 'undefined' && (same(b, FDQ.name) || same(b, FDQ.dice) || same(b, FDQ.start) || same(b, FDQ.look))) return PFIT.need;
+    if (typeof FDP !== 'undefined' && (same(b, FDP.see) || same(b, FDP.pick))) return PFIT.need;
+    if (typeof FGOAL !== 'undefined' && FGOAL.rect && FGOAL.rect.h < PFIT.need && same(b, FGOAL.rect)) return PFIT.need;
+    if (PFIT.btns && PFIT.btns.some(B => same(b, B))) return PFIT.need;
+    return 0;
+  });
+}
+// ---------------------------------------------------------------- 16: a slow phone is offered FAST once
+const pfitLowEnd = () => {
+  if (PFIT.low == null) { const n = navigator, m = n.deviceMemory, c = n.hardwareConcurrency; PFIT.low = (m > 0 && m <= 4) || (c > 0 && c <= 4); }
+  return PFIT.low;
+};
+const pfitWanted = () => typeof TOUCH !== 'undefined' && TOUCH.on && typeof SET !== 'undefined' && !SET.fast && !SET.fastAsked && typeof RES !== 'undefined' && RES !== 1;
+// frame times: the gap between drawn frames while you play in the world (no menu, page in view), the first PFIT.sampleMs of it
+{
+  const base = endFrameInput;
+  endFrameInput = (...a) => {
+    try {
+      const G = window.GAME, t = performance.now(), d = t - (PFIT.last || t); PFIT.last = t;
+      if (pfitWanted() && G && G.scene === 'world' && !G.menu && !document.hidden && d > 0 && d < 250) {
+        PFIT.playMs += d;
+        if (PFIT.slow == null) {
+          PFIT.gaps.push(d);
+          if (PFIT.playMs >= PFIT.sampleMs) { const s = PFIT.gaps.slice().sort((x, y) => x - y); PFIT.slow = s[Math.floor(s.length / 2)] > PFIT.slowMs; PFIT.gaps = []; }
+        }
+        pfitMaybeAsk(G);
+      }
+    } catch (e) {}
+    return base(...a);
+  };
+}
+// a calm moment: alone in the world, nothing else on screen, no monster close, past the first steps of a new hero
+function pfitCalm(G) {
+  const w = G.world, p = w && w.player, pr = G.profile; if (!p || p.dead || !pr || G.net) return false;
+  if (G.goalCard || G.unlockCard || G.levelFx || G.banner || G.holeBanner || G.tip) return false;
+  if (typeof fdActive === 'function' && fdActive(pr) && PFIT.playMs < PFIT.firstDayMs) return false;
+  return !(w.actors || []).some(o => o.kind === 'monster' && !o.dead && !o.ally && Math.hypot(o.x - p.x, o.y - p.y) < 170);
+}
+function pfitMaybeAsk(G) {
+  if (PFIT.playMs < PFIT.waitMs || !(pfitLowEnd() || PFIT.slow)) return;
+  if (performance.now() - PFIT.at < 3000) return;
+  PFIT.at = performance.now();
+  if (!pfitCalm(G)) return;
+  G.openMenu({ type: 'pfast', t: 0, sel: 0 });
+}
+// the card: the game's own popup look (inventory.js drawIronFrame, drawSlatePage, goldTitle, popupButton)
+const pfitBox = () => { const w = 380, h = 136; return { x: Math.round((VW - w) / 2), y: Math.round((VH - h) / 2) - 10, w, h }; };
+function pfitBtns(m) {
+  const B = pfitBox(), touch = typeof TOUCH !== 'undefined' && TOUCH.on, h = touch ? 26 : 20, w = 150, y = B.y + B.h - h - 14;
+  const out = [{ x: VW / 2 - w - 6, y, w, h, label: 'SWITCH TO FAST', primary: m.sel === 0, col: '#8fffd0' }, { x: VW / 2 + 6, y, w, h, label: 'KEEP SHARP', primary: m.sel === 1, col: '#c8d0de' }];
+  PFIT.btns = out; return out;
+}
+function pfitAnswer(game, m, yes) {
+  SET.fastAsked = yes ? 'yes' : 'no';
+  if (yes) SET.fast = true;
+  if (typeof setSave === 'function') setSave();
+  game.menu = null;
+  game.toast(yes ? 'FAST is on: it starts the next time the game loads (☰ ▸ SETTINGS ▸ DISPLAY ▸ PERFORMANCE)' : 'Kept SHARP · you can change it any time: ☰ ▸ SETTINGS ▸ DISPLAY ▸ PERFORMANCE', yes ? '#8fffd0' : '#c9c1a8');
+}
+function updatePfitCard(game, m, dt) {
+  m.t += dt; if (m.t < 350) { mouse.click = false; return; }
+  const k = navInput(), [Y, N] = pfitBtns(m);
+  if (k.l || k.r || hit('Tab')) m.sel = 1 - m.sel;
+  if (mouse.x >= Y.x && mouse.x < Y.x + Y.w && mouse.y >= Y.y && mouse.y < Y.y + Y.h) m.sel = 0;
+  else if (mouse.x >= N.x && mouse.x < N.x + N.w && mouse.y >= N.y && mouse.y < N.y + N.h) m.sel = 1;
+  if (clicked(Y.x, Y.y, Y.w, Y.h)) { mouse.click = false; return pfitAnswer(game, m, true); }
+  if (clicked(N.x, N.y, N.w, N.h)) { mouse.click = false; return pfitAnswer(game, m, false); }
+  if (k.ok) return pfitAnswer(game, m, m.sel === 0);
+  if (k.back) return pfitAnswer(game, m, false);
+}
+function drawPfitCard(game, m, now) {
+  const B = pfitBox(), k = Math.min(1, m.t / 300);
+  ctx.save(); ctx.globalAlpha = k;
+  ctx.fillStyle = 'rgba(6,4,14,0.5)'; ctx.fillRect(0, 0, VW, VH);
+  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle('SMOOTHER PLAY?', VW / 2, B.y + 24, 12, now);
+  // (two short paragraphs, wrapped to the card: Large text on a phone takes two lines each, four at most)
+  const lines = [];
+  for (const [s, c] of [['This phone may run more smoothly in FAST mode. The picture is a little softer.', '#f0e6d2'],
+    ['It starts the next time the game loads. Change it any time: ☰ ▸ SETTINGS ▸ PERFORMANCE', '#b8d8f8']]) for (const L of wrap(s, B.w - 48, 7.5).slice(0, 2)) lines.push([L, c]);
+  lines.forEach(([s, c], i) => { let L = s; while (L.length > 8 && textW(L, 7.5) > B.w - 28) L = L.slice(0, -2) + '…'; text(L, VW / 2, B.y + 42 + i * 12, c, 7.5); });
+  for (const b of pfitBtns(m)) popupButton(b, now);
+  ctx.restore();
+}
+if (typeof MAIN_MENU_UPDATE === 'object' && typeof MAIN_MENU_DRAW === 'object') {
+  MAIN_MENU_UPDATE.pfast = (g, m2, d) => updatePfitCard(g, m2, d);
+  MAIN_MENU_DRAW.pfast = (g, m2, t) => drawPfitCard(g, m2, t);
 }
 
 ;

@@ -35,20 +35,20 @@ function fgoalRec(pr) {
   }
   return S;
 }
-// item 7: a hero made from now on starts with the list
-{
-  const base = newProfile;
-  newProfile = (...a) => { const pr = base(...a); if (pr && !pr.fgoals) pr.fgoals = { on: true, at: Date.now(), done: {}, k0: (pr.stats && pr.stats.kills) || 0, c0: fgoalCards(pr) }; return pr; };
-}
+// item 7: a hero made from now on starts with the list. LIST2 item 6: made at real hero creation (firstday.js fdNewHero, from
+// ui.js customDone), no longer in newProfile, so throwaway profiles (CPU and P2 opponents, the title's stand-in) get none
+function fgoalStart(pr) { if (pr && !pr.fgoals) pr.fgoals = { on: true, at: Date.now(), done: {}, k0: (pr.stats && pr.stats.kills) || 0, c0: fgoalCards(pr) }; return pr; }
 const fgoalLive = pr => { const S = fgoalRec(pr); return !!(S && S.on && !S.fin); };
 const fgoalTouch = () => typeof TOUCH !== 'undefined' && TOUCH.on;
+// LIST2 item 6: firstday.js's goal is only for a hero with its record (pr.firstDay); any other hero's goal is the story's first step
+const fgoalErrand = pr => typeof FGOAL.goalDone === 'function' && !!(pr && pr.firstDay);
 function fgoalLabel(st) {
-  if (st.id === 'goal') return FGOAL.goalText || (typeof FGOAL.goalDone === 'function' ? st.t : 'Follow the gold arrow: your first goal');
+  if (st.id === 'goal') return fgoalErrand(window.GAME && GAME.profile) ? FGOAL.goalText || st.t : 'Follow the gold arrow: your first goal';
   return fgoalTouch() && st.tt ? st.tt : st.t;
 }
 // the first goal: firstday.js's own check when it gives one; otherwise the first chapter step done
 function fgoalGoalMet(pr) {
-  if (typeof FGOAL.goalDone === 'function') { try { return !!FGOAL.goalDone(pr); } catch (e) { return false; } }
+  if (fgoalErrand(pr)) { try { return !!FGOAL.goalDone(pr); } catch (e) { return false; } }
   const S = pr.story || {};
   return (S.ch || 0) > 0 || (S.step || 0) > 0 || S.step === -2;
 }
@@ -83,8 +83,10 @@ function fgoalWelcomeTick(game) {
   const pr = game.profile, S = pr && pr.fgoals; if (!S || !S.welcome || game.goalCard || game.menu || game.levelFx || game.scene !== 'world') return;
   S.welcome = false;
   const name = (pr.look && pr.look.name) || 'hunter';
-  game.goalCard = { at: performance.now(), head: 'WELCOME TO ZENONIA', title: `Your first steps are done, ${name}`, show: 8000,
-    lines: [`+${FGOAL.coins} summon coins: a free x10 summon on the hub (H)`, 'The road west is yours. Take it at your own pace.'] };
+  // (LIST2 item 3: calmExempt, so the one-card-per-sitting rule never swallows it, calmpop.js; item 7: the Card Hall, where a
+  // new hero can really summon)
+  game.goalCard = { at: performance.now(), head: 'WELCOME TO ZENONIA', title: `Your first steps are done, ${name}`, show: 8000, calmExempt: true,
+    lines: [`+${FGOAL.coins} summon coins: a free x10 summon at the Card Hall in Hearthvale`, 'The road west is yours. Take it at your own pace.'] };
   fgoalChime(FGOAL.finNotes);
   const w = game.world, p = w && w.player;
   if (p && w.rings) w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#ffe08a' }, { x: p.x, y: p.y, r: 18, t: -140, col: '#ffffff' });

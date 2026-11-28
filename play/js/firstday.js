@@ -20,6 +20,8 @@
 // settled, at }. Only new heroes get it, so every older save simply has none and nothing here touches them.
 const FIRSTDAY = {
   col: '#8fffb0', edge: '#103a20', gold: 100, slimes: 3, nameMax: 12,
+  // the errand pointer's own ring at the screen's edge (chapters.js drawGoalPointer: 0 the story, 1 the return arrow and Homecoming)
+  slot: 2,
   // the starters, best first (only those the partner list really offers are shown, charmake.js charList): four townsfolk and two
   // monsters with their own fighting art. Every partner grows the same way; the lines are who they are.
   starters: [
@@ -45,7 +47,11 @@ const fdState = pr => (pr && pr.firstDay) || null;
 const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
 const fdActive = pr => { const F = fdState(pr); return !!F && (F.step === 'card' || F.step === 'home'); };
 // a brand-new hero (ui.js customDone): the first day starts with their first step into the world
-function fdNewHero(pr) { if (pr) pr.firstDay = { step: 'start', at: Date.now() }; return pr; }
+// (LIST2 item 6: the FIRST STEPS list is made here too, at real hero creation, not in newProfile; funnel.js adds its record)
+function fdNewHero(pr) { if (pr) { pr.firstDay = { step: 'start', at: Date.now() }; if (typeof fgoalStart === 'function') fgoalStart(pr); } return pr; }
+// LIST2 item 4: the errand's guidance lives its full life on screen (calmpop.js), the next message waits
+const fdToast = (game, str, col) => (typeof calmPriorityToast === 'function' ? calmPriorityToast(game, str, col) : game.toast(str, col));
+const fdGuest = game => !!(game && game.net && game.net.role === 'guest');
 // item 1: can this hero start in the world already built? Only when no hero of this slot owns WORLD_SEED (a slot with no hero
 // built its title world from the spare seed, zch_world_seed, worldgen.js readWorldSeed), and never for a co-op guest's page.
 function fdCanStartHere(game) {
@@ -181,7 +187,7 @@ function fdSlimeSp() {
 }
 // a few of the weakest monsters just past the west bridge, so the first fight comes within the first half minute
 function fdPlaceSlimes(w) {
-  const sp = fdSlimeSp(), W0 = fdWestSpot(); if (!sp || !w || !w.map) return 0;
+  const sp = fdSlimeSp(), W0 = fdWestSpot(); if (!sp || !w || !w.map || w.actors.some(a => a.fdSlime && !a.dead)) return 0;
   let n = 0;
   for (let k = 0; k < FIRSTDAY.slimes; k++) {
     const m = makeMonster(sp, 0, W0.x, W0.y);
@@ -205,7 +211,13 @@ function fdPlaceGrandpa(game, w) {
   Object.assign(a, { npc: GRANDPA.npc, label: 'Grandpa', role: 'grandpa', h: 26, dir: 3, fdGrandpa: true, home: { x: at.x, y: at.y }, ai: { t: 0, still: true } });
   w.actors.push(a);
 }
-{ const base = makeOverworld; makeOverworld = (game, spawn, ...r) => { const w = base(game, spawn, ...r); try { fdPlaceGrandpa(game, w); } catch (e) { console.warn('firstday: grandpa', e); } return w; }; }
+// (LIST2 item 5: and while the card is still to find, the slimes too: a reload or a trip indoors builds a world without them)
+{ const base = makeOverworld; makeOverworld = (game, spawn, ...r) => {
+  const w = base(game, spawn, ...r);
+  try { fdPlaceGrandpa(game, w); } catch (e) { console.warn('firstday: grandpa', e); }
+  try { const F = fdState(game && game.profile); if (F && F.step === 'card' && w && w.overworld && !fdGuest(game)) fdPlaceSlimes(w); } catch (e) { console.warn('firstday: slimes', e); }
+  return w;
+}; }
 // the new hero's first step into the world: outside the front door, Grandpa's send-off, the errand
 function fdStartHere(game, o = {}) {
   const pr = game.profile, F = fdState(pr) || fdNewHero(pr).firstDay;
@@ -221,27 +233,33 @@ function fdStartHere(game, o = {}) {
   const m = dialogMenu('Grandpa', `Morning, ${name}. Look at you, all packed and ready. The kettle is still warm if you want it.`, null);
   m.pages = [P ? `${P.name} will walk with you. Out there, nobody should go alone.` : 'Out there, nobody should go alone. Stay close to your friends.',
     'Here is a little job to start you off: bring me back a card from a slime on the road west. Follow the green arrow, and come home safe.'];
-  m.onDone = () => game.toast('★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
+  m.onDone = () => fdToast(game, '★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
   game.openMenu(m);
   game.save();
   if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
 }
 // a fresh hero reaching the world any other way (CONTINUE, then the hub's adventure) still starts outdoors with Grandpa
 { const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); return ga.apply(this, a); }; }
-// the very first kill always drops a card (once per hero)
+// the very first kill always drops a card (once per hero). LIST2 item 5: F.kill is set only once a card from the world has been
+// picked up, so a reload or a trip indoors with the card still on the ground (gone with that world) keeps the promise; while one
+// lies on the ground no other is added, and it stays there (keep) until picked up
 { const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) {
   const n0 = w && w.drops ? w.drops.length : 0, out = base.call(this, game, w, m, ...r), F = fdState(game && game.profile);
-  if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp]) {
-    F.kill = 1;
-    if (!w.drops.slice(n0).some(d => d.kind === 'card')) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true });
-    game.save();
+  if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp] && !fdGuest(game)) {
+    const fresh = w.drops.slice(n0).filter(d => d.kind === 'card');
+    for (const d of fresh) { d.keep = true; d.noRoll = true; }
+    if (!fresh.length && !w.drops.some(d => d.kind === 'card' && !d.taken)) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true, noRoll: true });
   }
   return out;
 }; }
-// a card picked up: take it home to Grandpa
+// a card picked up: take it home to Grandpa. LIST2 item 5: only a card from the ground of the world (not mail, a gift, a quest's
+// reward) that really landed in the bag (a level card becomes a letter instead, lvmail.js; a full bag sends it to Storage)
 { const pk = GAME.pickup; GAME.pickup = function (d, ...r) {
+  const w = this.world, fromWorld = !!(d && d.kind === 'card' && w && Array.isArray(w.drops) && w.drops.includes(d));
   const out = pk.call(this, d, ...r), F = fdState(this.profile);
-  if (F && F.step === 'card' && d && d.kind === 'card') { F.step = 'home'; F.card = d.item && d.item.sp; this.toast('★ Your first card! Take it home to Grandpa, by your front door', FIRSTDAY.col); this.save(); }
+  const landed = fromWorld && !!(d.item && this.profile && Array.isArray(this.profile.cards) && this.profile.cards.includes(d.item));
+  if (F && landed && F.step !== 'done' && !F.kill) { F.kill = 1; this.save(); }
+  if (F && F.step === 'card' && landed) { F.step = 'home'; F.card = d.item && d.item.sp; fdToast(this, '★ Your first card! Take it home to Grandpa, by your front door', FIRSTDAY.col); this.save(); }
   return out;
 }; }
 // talking to Grandpa while the errand runs
@@ -250,15 +268,21 @@ function fdStartHere(game, o = {}) {
   if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait just past the bridge on the road west. Take your time, and stay close to your partner.', null); return; }
   const c = (pr.cards || []).find(q => q.sp === F.card), cn = c && typeof cardName === 'function' ? cardName(c) : 'a card';
   const m = dialogMenu('Grandpa', `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
+  // LIST2 item 1: the old bridge talk (story.js) no longer comes for a new hero, so its useful parts are said here, gently: the
+  // rent is a later worry (with the 300 G it gave toward it), and the dog he keeps until the farm can feed it (pet.js). A hero who
+  // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
+  const told = !!pr.grandpa, gold = FIRSTDAY.gold + (told ? 0 : GRANDPA.gold);
   m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
+    ...(told ? [] : ['One thing for later, no need to fret today: in a few days the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
+      'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
     'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
-  m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.gold = (pr.gold || 0) + FIRSTDAY.gold; game.toast(`★ Grandpa’s errand done · he slipped you ${FIRSTDAY.gold} G`, '#ffd27a'); game.save(); };
+  m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
   game.openMenu(m);
 }; }
 // 3. the tracker: the errand is the first line under the story's
 { const base = drawDailyTracker; drawDailyTracker = (game, y, ...r) => {
   const pr = game && game.profile, F = fdState(pr);
-  if (fdActive(pr) && game.scene === 'world') {
+  if (fdActive(pr) && game.scene === 'world' && !fdGuest(game)) {
     text('★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
     text(F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7, 'right');
     y += 24;
@@ -267,8 +291,10 @@ function fdStartHere(game, o = {}) {
 }; }
 // and its green pointer: to the nearest of the slimes (or the west bridge), then back to Grandpa
 function fdGoal(game, w) {
-  const pr = game.profile, F = fdState(pr); if (!fdActive(pr) || !w || !w.overworld || w.interior || !w.player) return null;
+  const pr = game.profile, F = fdState(pr); if (!fdActive(pr) || fdGuest(game) || !w || !w.overworld || w.interior || !w.player) return null;
   const p = w.player;
+  // (LIST2 item 5: a card lying on the ground comes first)
+  if (F.step === 'card' && Array.isArray(w.drops)) { let c = null, cd = Infinity; for (const d of w.drops) if (d.kind === 'card' && !d.taken) { const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < cd) { cd = k; c = d; } } if (c) return { x: c.x, y: c.y }; }
   if (F.step === 'home') { const g = w.actors.find(a => a.fdGrandpa && !a.away); return g ? { x: g.x, y: g.y } : { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY }; }
   let best = null, bd = Infinity;
   for (const a of w.actors) if (a.fdSlime && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
@@ -277,7 +303,7 @@ function fdGoal(game, w) {
 }
 { const base = drawStoryTracker; drawStoryTracker = (game, w, now, ...r) => {
   const out = base(game, w, now, ...r);
-  try { const g = fdGoal(game, w); if (g && w.cam) drawGoalPointer(w, g, now, FIRSTDAY.col, FIRSTDAY.edge, true, 1); } catch (e) {}
+  try { const g = fdGoal(game, w); if (g && w.cam) drawGoalPointer(w, g, now, FIRSTDAY.col, FIRSTDAY.edge, true, FIRSTDAY.slot); } catch (e) {}
   return out;
 }; }
 // the FIRST STEPS checklist (firstgoals.js, loaded before this file): its step 4 is Grandpa's errand

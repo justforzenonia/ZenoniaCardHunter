@@ -63,12 +63,19 @@ const SET_ROWS = [
   { id: 'get',   name: 'GET HERO',       steps: null, label: () => 'Enter a code', act: () => setGetHero() },
   { id: 'server', name: 'GAME SERVER',   steps: null, label: () => (SET.server ? SET.server.replace(/^https:\/\//, '') : window.ZCH_SERVER ? `${srvHost()}  (press to change)` : (srvNeeded() ? 'Not set  (press to set)' : 'This one  (press to change)')), act: () => setServer() },
 ];
+// (LIST2 item 12: a phone or tablet: a coarse pointer, or touch.js already woke)
+function setCoarse() { try { return matchMedia('(pointer: coarse)').matches || (typeof TOUCH !== 'undefined' && TOUCH.on); } catch (e) { return false; } }
 const SET = (() => {
   const def = { lang: 'en', vol: 1, music: 1, shake: 1, nums: true, tips: true, vibe: true, fast: false, radar: true, hints: true, calm: true, tsize: 1, night: 0, chimes: true, alerts: true, keys: {},
     // J2 / E14 defaults: effects at full, normal text, calm motion and flashes off (as before); bright hints on for touch screens
     fxVol: 1, textSize: 'normal', motion: false, noFlash: false, bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
     fps: (() => { try { return matchMedia('(pointer: coarse)').matches ? 30 : 60; } catch (e) { return 60; } })() };   // (FRAME RATE: phones start at 30, which halves the work and the heat)
-  try { return Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { return def; }
+  // LIST2 item 12 (2026-11-28): a touch screen starts at Large text. A saved 'normal' counts as a choice only once the player has
+  // changed TEXT SIZE themselves (textSizeSet, set below in the settings page); before that it was only the old default, saved along
+  let out = def;
+  try { out = Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { out = def; }
+  if (setCoarse() && !out.textSizeSet && out.textSize !== 'large') out.textSize = 'large';
+  return out;
 })();
 const setSave = () => { try { localStorage.setItem('zch_settings', JSON.stringify(SET)); } catch (e) {} };
 // the game server's address for a path ('market/list', 'save/share'…): SET.server if one is set, else the server this page came from
@@ -215,7 +222,14 @@ if (typeof drawComboCounter === 'function') { const base = drawComboCounter; dra
 }; }
 // E14 + J2 TEXT SIZE: every label goes through pixText (text, goldText, the HUD's letters), so Large is applied there: text up
 // to 12 px grows about 1.2x, never more than 2 px, and bigger titles stay as they are. textW (and so wrap) measures the same way.
-const setTextPx = px => (SET.textSize === 'large' && px <= 12 ? Math.min(px * 1.2, px + 2) : px);
+// LIST2 item 12 (2026-11-28): on a touch screen (touch.js TOUCH.on) Large grows text about 1.3x, never more than 2.5 px, and
+// never under 9 px for ordinary labels (8 px and up: text() never asks for less), so the 7-7.5 px HUD reads on a phone
+const SET_TOUCHTXT = { k: 1.3, add: 2.5, min: 9 };
+const setTextPx = px => {
+  if (SET.textSize !== 'large' || px > 12) return px;
+  if (typeof TOUCH !== 'undefined' && TOUCH.on) { const T = SET_TOUCHTXT, v = Math.min(px * T.k, px + T.add); return px >= 8 ? Math.max(T.min, v) : v; }
+  return Math.min(px * 1.2, px + 2);
+};
 { const base = pixText; pixText = (str, px, ...r) => base(str, setTextPx(px), ...r); }
 { const base = textW; textW = (str, size = 10, bold = true) => {
   const w = base(str, size, bold); if (SET.textSize !== 'large') return w;
@@ -313,7 +327,12 @@ function setTabRows() {
       const i = R.steps.indexOf(SET[R.id]);
       const step = k.l ? -1 : k.r || k.ok ? 1 : 0;
       if (step) {
-        SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length]; setSave(); setApplySound();
+        SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length];
+        // (LIST2 item 12: from now on this TEXT SIZE is the player's own choice, kept on a touch screen too)
+        if (R.id === 'textSize') SET.textSizeSet = true;
+        // (LIST2 item 16: PERFORMANCE chosen here: the phone's one-time Fast offer, phonefit.js, is never needed)
+        if (R.id === 'fast' && !SET.fastAsked) SET.fastAsked = 'settings';
+        setSave(); setApplySound();
         if (R.id === 'lang') langSet(SET.lang);
         // (J2: EFFECTS VOLUME plays a sample too, so you hear the new level)
         if (R.id === 'vol' || R.id === 'music' || R.id === 'fxVol') guardSound && guardSound('steady');

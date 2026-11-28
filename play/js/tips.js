@@ -129,7 +129,8 @@ function tipsTick(game, dt) {
   }
   if (w.rift && !w.rift.tower && !w.rift.evil) tipEvent(game, 'rift');
   if (w.cave) tipEvent(game, 'cave');
-  if (wild) {
+  // LIST2 item 8: the timed tips (their clock is the time in the Wilds) wait until FIRST STEPS is finished (firstgoals.js)
+  if (wild && !(typeof fgoalLive === 'function' && fgoalLive(pr))) {
     game.tipWildT = (game.tipWildT || 0) + dt;
     if (game.tipWildT > 120000) tipEvent(game, 'map');
     if (game.tipWildT > 240000 && !(p.layerCd > 0)) tipEvent(game, 'layer');

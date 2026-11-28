@@ -28,15 +28,14 @@ function zfunNewCard(pr, F) {
   const had = new Set(F.c0 || []), all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])];
   return all.some(c => c && c.uid != null && !had.has(c.uid));
 }
-// a new hero gets its funnel record at creation: the random id, the day it was made and its starting cards
-{
-  const base = newProfile;
-  newProfile = (...a) => {
-    const pr = base(...a);
-    try { pr.funnel = { id: zfunId(), d0: zfunDay(), c0: (pr.cards || []).map(c => c && c.uid).filter(u => u != null), sent: {} }; } catch (e) {}
-    return pr;
-  };
+// a new hero gets its funnel record at creation: the random id, the day it was made and its starting cards. LIST2 item 6: at real
+// hero creation (firstday.js fdNewHero, called by ui.js customDone), no longer in newProfile, so throwaway profiles (CPU and P2
+// opponents, the title's stand-in) get no id
+function zfunStart(pr) {
+  try { if (pr && !pr.funnel) pr.funnel = { id: zfunId(), d0: zfunDay(), c0: (pr.cards || []).map(c => c && c.uid).filter(u => u != null), sent: {} }; } catch (e) {}
+  return pr;
 }
+if (typeof fdNewHero === 'function') { const base = fdNewHero; fdNewHero = pr => { const r = base(pr); zfunStart(pr); return r; }; }
 // SETTINGS > ONLINE: SHARE PLAY STATS (on unless turned off; pressing it toggles and says in one line what it shares)
 if (typeof SET.funnel !== 'boolean') SET.funnel = true;
 SET_ROWS.push({ id: 'funnel', name: 'SHARE PLAY STATS', steps: null, label: () => (SET.funnel ? 'On  (anonymous)' : 'Off'), act: () => {

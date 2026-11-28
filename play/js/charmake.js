@@ -86,7 +86,9 @@ function charName(id) { for (const [t] of [...LOOK_TABS, ...CHAR_TABS]) { const 
 const CHAR_BAKED = {};
 function charBake(id, head, parts = null) {   // (parts: colours per body part, heroparts.js: each sprite is painted before it is cut and laid out)
   const pk = parts && Object.values(parts).some(v => v && v !== 'orig') ? JSON.stringify(parts) : '';
-  const key = `${id}|${head || ''}${pk ? '|' + pk : ''}`; if (CHAR_BAKED[key]) return CHAR_BAKED[key];
+  // (LIST2 small item, 2026-11-28: the 16 last used bakes are kept, oldest out first, so new colour tries can't pile up sheets;
+  // a hero's body drawn from a dropped bake keeps its own copy, charBody)
+  const key = `${id}|${head || ''}${pk ? '|' + pk : ''}`; if (CHAR_BAKED[key]) { const v = CHAR_BAKED[key]; delete CHAR_BAKED[key]; CHAR_BAKED[key] = v; return v; }
   const S0 = charSrc(id), H0 = head && charSrc(head); if (!S0 || S0.image.complete === false || (H0 && H0.image.complete === false)) return null;
   const S = pk ? { ...S0, image: heroPartsImage(S0.image, heroPartKey(id), parts) } : S0, H = H0 && pk ? { ...H0, image: heroPartsImage(H0.image, heroPartKey(head), parts) } : H0;
   const dirOf = new Map();
@@ -123,8 +125,11 @@ function charBake(id, head, parts = null) {   // (parts: colours per body part, 
     const b = Math.floor(h / CHAR_BIN), B = bins[b] || (bins[b] = { bin: b, n: 0, r: 0, g: 0, b: 0 }); B.n++; B.r += px[i]; B.g += px[i + 1]; B.b += px[i + 2];
   }
   const pal = Object.values(bins).sort((a, b) => b.n - a.n).slice(0, CHAR_COLOURS).map(B => ({ bin: B.bin, col: `rgb(${Math.round(B.r / B.n)},${Math.round(B.g / B.n)},${Math.round(B.b / B.n)})` }));
-  return (CHAR_BAKED[key] = { canvas: c, frames, lies, pal, painted: {} });
+  CHAR_BAKED[key] = { canvas: c, frames, lies, pal, painted: {} };
+  for (const k of Object.keys(CHAR_BAKED)) { if (Object.keys(CHAR_BAKED).length <= CHAR_BAKED_KEEP) break; if (k !== key) delete CHAR_BAKED[k]; }
+  return CHAR_BAKED[key];
 }
+const CHAR_BAKED_KEEP = 16;
 const charBins = m => { const B = m.char && charBake(m.char, m.head); return B ? B.pal : []; };
 function charPaintOf(m) { const out = {}; charBins(m).forEach((b, i) => { const v = m['c' + i]; if (v && v !== 'orig') out[b.bin] = v; }); return out; }
 function charPainted(B, paint) {

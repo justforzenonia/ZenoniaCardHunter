@@ -295,6 +295,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         except Exception: return out({ 'err': 'bad request' }, 400)
         line = str(req.get('line') or (q.get('line') or ['story'])[0])
         if line not in ('story', 'lv100', 'ch6'): return out({ 'err': 'bad line' }, 400)
+        # LIST2 item 19 (2026-11-28): a per-address limit (memory only, like the market's). The answer is a 400 with { err }, the
+        # one failure js/rank.js shows the player in words (any other code reads as "could not reach the game server")
+        ip, now = market_ip(self), time.time()
+        if u.path == '/rank/list' and not market_rate('rank_list', ip, now, 60, RANK_LIST_MIN): return out({ 'err': 'Slow down a little: try again in a minute' }, 400)
+        if u.path == '/rank/post' and (not market_rate('rank_post', ip, now, 60, RANK_POST_MIN) or not market_rate('rank_postday', ip, now, 86400, RANK_POST_DAY)):
+            return out({ 'err': 'Slow down a little: try again later' }, 400)
         port = self.server.server_address[1]; f = os.path.join(ROOT, 'saves', 'rank_%d.json' % port)
         with MARKET_LOCK:
             global RANK_MEM
@@ -313,11 +319,16 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 return [{ k: e.get(k) for k in ('name', 'cls', 'days', 'playMs', 'at', 'est') } for e in rows[:50]]
             if u.path == '/rank/list': return out({ 'line': line, 'top': top(), 'n': len(L) })
             if method != 'POST' or u.path != '/rank/post': return out({ 'err': 'bad request' }, 400)
-            rid = str(req.get('rid') or '')[:40]; days = req.get('days'); pm = req.get('playMs')
-            if len(rid) < 8 or not isinstance(days, int) or not (1 <= days <= 100000) or not isinstance(pm, (int, float)) or not (0 <= pm <= 1e11): return out({ 'err': 'bad entry' }, 400)
+            # LIST2 item 19: the entry is checked (rank_entry: a plain id, sane days and play time that fit in those days, a kind name)
+            E = rank_entry(req)
+            if isinstance(E, str): return out({ 'err': E }, 400)
+            rid, days, pm = E['rid'], E['days'], E['playMs']
             old = L.get(rid)
+            # (a new id from one address: a few a day at most, so one machine can't fill the board with made-up heroes)
+            if not old and not market_rate('rank_new', ip, now, 86400, RANK_NEW_DAY): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
             if not old or (days, pm) < (old['days'], old.get('playMs') or 0):
-                L[rid] = { 'name': market_name(req.get('name')), 'cls': market_name(req.get('cls'), '')[:16], 'days': days, 'playMs': int(pm), 'at': int(time.time()), 'est': bool(req.get('est')) }
+                L[rid] = { 'name': E['name'], 'cls': E['cls'], 'days': days, 'playMs': pm, 'at': int(time.time()), 'est': E['est'] }
+                rank_trim(R)
                 if KV_URL:
                     try: kv(['SET', 'zch_rank', json.dumps(R)])
                     except Exception as e: print('rank not saved to the database:', e, flush=True)
@@ -325,6 +336,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                     with open(tmp, 'w', encoding='utf-8') as o: json.dump(R, o)
                     os.replace(tmp, f)
+            # (an entry that didn't make the kept best is told its place just past the board)
+            if rid not in L: return out({ 'ok': True, 'place': len(L) + 1 })
             mine = L[rid]; place = 1 + sum(1 for e in L.values() if (e['days'], e.get('playMs') or 0) < (mine['days'], mine.get('playMs') or 0))
             return out({ 'ok': True, 'place': place })
 
@@ -575,6 +588,54 @@ def market_item_ok(kind, it):
 def market_name(v, dflt='hero'):   # a hero's name on the board: printable, 24 letters at most
     s = ''.join(ch for ch in str(v or '') if ch.isprintable())[:24].strip()
     return s or dflt
+
+
+# LIST2 item 19 (2026-11-28): THE RANKING BOARD'S CHECKS. Per address (memory only): lists a minute, posts a minute and a day,
+# and new heroes a day. Each finish line keeps its best RANK_KEEP entries, so the board (one Upstash key) stops growing.
+RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 6, 30, 5, 300
+RANK_DAYS_MAX = 3660   # (ten years: older than the game, but never absurd)
+RANK_PLAY_MIN = 15 * 60000   # (no finish line is reached in under a quarter of an hour of play)
+RANK_DAY_MS, RANK_DAY_SLACK = 86400000, 2 * 3600000   # (play time fits in its calendar days; two hours spare for clock changes)
+# (the small bad-word list: the first anywhere in a name, the second only as a whole word, so "Grape" or "Hancock" stay fine)
+RANK_BAD = ('fuck', 'shit', 'nigger', 'nigga', 'faggot', 'whore', 'porn', 'hitler', 'asshole')
+RANK_BAD_WORD = ('cunt', 'bitch', 'slut', 'rape', 'penis', 'vagina', 'nazi', 'retard', 'dick', 'cock', 'pussy', 'sex', 'fag', 'twat')
+RANK_LEET = str.maketrans({ '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '!': 'i' })
+
+
+def rank_name(v, dflt='Hero', most=24):   # a name on the board: letters (any language), digits, spaces and a little punctuation
+    s = ''.join(' ' if ch.isspace() else ch for ch in str(v or '') if ch.isalnum() or ch.isspace() or ch in "-_.'!?&")
+    s = ' '.join(s.split())[:most].strip()
+    return s or dflt
+
+
+def rank_rude(s):   # True for a name with a word from the small list in it (spaces, punctuation and number-letters don't hide it)
+    low = s.lower().translate(RANK_LEET); flat = ''.join(ch for ch in low if ch.isalpha())
+    words = set(''.join(ch if ch.isalpha() else ' ' for ch in low).split())
+    return any(w in flat for w in RANK_BAD) or any(w in words for w in RANK_BAD_WORD)
+
+
+def rank_entry(req):   # a posted result -> its clean fields, or the words saying why it was turned down
+    rid = req.get('rid')
+    if not isinstance(rid, str) or not (8 <= len(rid) <= 40) or not all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in rid): return 'bad entry'
+    days, pm = req.get('days'), req.get('playMs')
+    if not isinstance(days, int) or isinstance(days, bool) or not (1 <= days <= RANK_DAYS_MAX): return 'bad entry'
+    if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (RANK_PLAY_MIN <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
+    est = bool(req.get('est'))
+    # more play than the days can hold: a guessed first day (est) was too late, so its days are raised to fit; a counted one is false
+    if pm > days * RANK_DAY_MS + RANK_DAY_SLACK:
+        if not est: return 'bad entry'
+        days = min(RANK_DAYS_MAX, -(-int(pm - RANK_DAY_SLACK) // RANK_DAY_MS))
+    name, cls = rank_name(req.get('name')), rank_name(req.get('cls'), '', 16)
+    if rank_rude(name): return 'Please share with a kinder hero name'
+    if rank_rude(cls): cls = ''
+    return { 'rid': rid, 'days': days, 'playMs': int(pm), 'est': est, 'name': name, 'cls': cls }
+
+
+def rank_trim(R):   # each finish line keeps its best RANK_KEEP (fewest days, then least play)
+    for line, L in R.items():
+        if isinstance(L, dict) and len(L) > RANK_KEEP:
+            drop = sorted(L.items(), key=lambda kv: (kv[1].get('days') or 0, kv[1].get('playMs') or 0))[RANK_KEEP:]
+            for k, _ in drop: del L[k]   # (in place: the caller still holds this line's dict)
 
 
 def people_add(kind, h):   # one person's hashed id into the never-expiring play or download count (Upstash, or memory on a PC)

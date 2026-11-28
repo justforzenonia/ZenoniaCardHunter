@@ -11,7 +11,7 @@ const inUse = (pr, c) => (pr.spells.includes(c.uid) || pr.fusion === c.uid ? 2 :
 function cardStacks(pr) {
   const map = new Map(), out = [];
   for (const c of sortedCards(pr)) {
-    const key = c.fusion ? c.uid : c.sp + ':' + c.tier;
+    const key = c.fusion || c.hl ? c.uid : c.sp + ':' + c.tier + (c.aw ? ':a' + c.aw : '') + (c.eng ? ':e' + c.eng.id + c.eng.tier : '') + (c.skin || (c.skinOwn && c.skinOwn.length) ? ':s' + (c.skin || '') + (c.skinOwn || []).join('') : '');   // (a level card, hollowsoul.js, always stands alone: the two goddesses share a species)
     let st = map.get(key);
     if (!st) { st = { key, cards: [] }; map.set(key, st); out.push(st); }
     st.cards.push(c);
@@ -100,12 +100,12 @@ function drawMiniFrameArt(c, x0, y0, w0, h0, now, opt) {
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ox, oy, orr, 0, Math.PI * 2); ctx.fill();
     ct(c.fusion ? '✦' : EL_GLYPH[el] || '•', ox, oy + 0.3, '#ffffff', orr * 1.25); }
   if (w < 64) {   // icon size: a bold rank badge over the portrait's top-right corner (the frame's tag is too small to read)
-    const str = RANKS[t], fs = fitSize(str, w * 0.5, Math.min(8, w * 0.2), 3), bw = ctw(str, fs) + 4, bh = fs + 3;
+    const str = rankStr(c, t), fs = fitSize(str, w * 0.5, Math.min(8, w * 0.2), 3), bw = ctw(str, fs) + 4, bh = fs + 3;
     const bx = x + w - bw - 2, by = y + 2;
     ctx.fillStyle = 'rgba(8,6,14,0.88)'; rrect(ctx, bx, by, bw, bh, 2); ctx.fill();
     ctx.strokeStyle = t === 9 ? holo(now) : solid; ctx.lineWidth = 0.9; rrect(ctx, bx + 0.45, by + 0.45, bw - 0.9, bh - 0.9, 2); ctx.stroke();
     ct(str, bx + bw / 2, by + bh / 2 + 0.3, t === 9 ? '#ffffff' : mixCol(solid, '#ffffff', 0.25), fs);
-  } else { const [rx, ry, rw, rh] = B(MF.tag), str = RANKS[t]; ct(str, rx + rw / 2, ry + rh / 2 + 0.2, col, fitSize(str, rw - 2 * k, rh * 0.9, 2)); }
+  } else { const [rx, ry, rw, rh] = B(MF.tag), str = rankStr(c, t); ct(str, rx + rw / 2, ry + rh / 2 + 0.2, col, fitSize(str, rw - 2 * k, rh * 0.9, 2)); }
   // the name band (on the larger tiles), and the four cells
   const cell = (r, str, colr) => { const [cx, cy, cw, ch] = B(r); ct(str, cx + cw / 2, cy + ch / 2 + 0.2, colr, fitSize(str, cw - 3 * k, ch * 0.85, 2)); };
   if (w >= 46) { const [nx, ny, nw, nh] = B(MF.name), str = opt.name !== false ? cardName(c) : ''; if (str) ct(str, nx + nw / 2, ny + nh / 2 + 0.2, '#f4ecdc', fitSize(str, nw - 4 * k, nh * 0.9, 2)); }
@@ -183,10 +183,10 @@ function drawTFCard(c, x, y, w, h, now, opt = {}) {
     text(cardName(c), pcx, sy + 4, '#f4ecdc', 6.2);
   }
   if (big) {   // the rank on a small dark plate tucked inside the frame's top-right corner
-    const rs = RANKS[t].length > 2 ? 5.6 : 6.4, rw = textW(RANKS[t], rs) + 6, rx2 = x + w - bw - 2 - rw, ry2 = y + bw + 2;
+    const rs = rankStr(c, t).length > 2 ? 5.6 : 6.4, rw = textW(rankStr(c, t), rs) + 6, rx2 = x + w - bw - 2 - rw, ry2 = y + bw + 2;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; rrect(ctx, rx2, ry2, rw, 9, 3); ctx.fill();
     ctx.strokeStyle = 'rgba(200,215,240,0.25)'; ctx.lineWidth = 0.6; rrect(ctx, rx2 + 0.3, ry2 + 0.3, rw - 0.6, 8.4, 3); ctx.stroke();
-    text(RANKS[t], rx2 + rw / 2, ry2 + 4.8, sc, rs);
+    text(rankStr(c, t), rx2 + rw / 2, ry2 + 4.8, sc, rs);
   }
   // the stats at the foot: a raised steel strip with a sword and its damage, a mana drop and its MP
   const fyb = y + h - bw - bar;
@@ -316,36 +316,13 @@ function drawSlatePage(P, c0 = '#3d281a', c1 = '#251810') {
 function drawBookChrome(m, now) {
   // backdrop: dark study with floating motes and crystals
   ctx.fillStyle = '#120c08'; ctx.fillRect(0, 0, VW, VH);   // (a warm dark study, 2026-11-07: it was night-purple)
-  // drifting nebula clouds
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (const [hx, hy, r, col, sp] of [[120, 90, 220, '150,80,30', 1], [520, 260, 240, '120,70,30', -1], [330, 200, 200, '160,70,40', 0.6]]) {
-    const x = hx + Math.sin(now / (5000 * sp)) * 40, y = hy + Math.cos(now / 6000) * 25;
-    const ng = ctx.createRadialGradient(x, y, 0, x, y, r);
-    ng.addColorStop(0, `rgba(${col},0.35)`); ng.addColorStop(1, `rgba(${col},0)`);
-    ctx.fillStyle = ng; ctx.fillRect(0, 0, VW, VH);
-  }
-  // god rays from behind the book
-  ctx.translate(VW / 2, 40);
-  for (let i = 0; i < 9; i++) {
-    const a = -Math.PI / 2 + (i - 4) * 0.32 + Math.sin(now / 3000 + i) * 0.04;
-    ctx.globalAlpha = 0.06 + 0.04 * Math.sin(now / 900 + i * 1.3);
-    ctx.fillStyle = i % 2 ? '#ffd27a' : '#ffb070';
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a - 0.06) * 420, -Math.sin(a - 0.06) * -420); ctx.lineTo(Math.cos(a + 0.06) * 420, -Math.sin(a + 0.06) * -420); ctx.fill();
-  }
-  ctx.restore();
+  // the area's scenery behind the book (invscene.js; the user 2026-11-27: "remove that glow effect behind the inventory and make the
+  // background of the book a beautiful scenery depending on the map environment you are in"; the warm glows, the god rays and the
+  // rising embers that were here are gone), then a soft dark edge so the book stands out
+  if (typeof invScenery === 'function') invScenery(window.GAME, now);
   const vg = ctx.createRadialGradient(VW / 2, VH / 2, 160, VW / 2, VH / 2, 420);
   vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.6)');
   ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 46; i++) {   // embers and arcane motes rising
-    const k = ((now / (5000 + (i % 5) * 900)) + i * 0.217) % 1;
-    const x = (i * 97 + Math.sin(now / 1200 + i) * 14) % VW, y = VH + 10 - k * (VH + 30);
-    ctx.globalAlpha = Math.sin(k * Math.PI) * (0.5 + 0.4 * Math.sin(now / 250 + i));
-    ctx.fillStyle = i % 3 ? '#ff9a3c' : i % 2 ? '#ffc070' : '#ffe0a0';
-    const sz = i % 7 === 0 ? 2.2 : 1.3;
-    ctx.fillRect(x, y, sz, sz);
-  }
-  ctx.restore();
   // (three orange "crystals" stood by the book's sides here; the user saw them as a random orange triangle on the phone: removed 2026-11-20)
   goldTitle('INVENTORY', VW / 2, 18, 17, now);
   // tabs: page tabs standing up from behind the book's top edge (drawn before the cover, which hides their feet)
@@ -439,7 +416,7 @@ const DECK_SLOTS = [
 ];
 // gentle fan: outer cards tilt outward
 const DECK_TILT = [-0.12, -0.04, 0.04, 0.12, -0.06, 0.06, 0.12, 0.04, -0.04, -0.12];
-function deckPos(i) { return DECK_SLOTS[i]; }
+// C9 (2026-11-27): deckPos() removed here, it was never called.
 // right page: six sockets in one row
 const EQ_S = 34;
 const EQ_POS = Object.fromEntries(GEAR_SLOTS.map((sl, i) => [sl, [337 + i * 42, 82]]));
@@ -576,11 +553,16 @@ function updateCardsTab(game, m) {
   if (hit('KeyG', 'Space') && item.fusion) { pr.fusion = pr.fusion === item.uid ? null : item.uid; game.save(); }
   if (hit('KeyX', 'Delete')) {
     const st = stacks[m.cur], t = spareOf(pr, st) || item;   // discard a spare copy first
-    if (m.confirm === st.key) {
+    const sell = () => {
+      if (!pr.cards.includes(t)) return;
       pr.cards = pr.cards.filter(c => c !== t); pr.deck = pr.deck.filter(u => u !== t.uid);
       pr.spells = pr.spells.map(u => u === t.uid ? null : u); if (pr.fusion === t.uid) pr.fusion = null;
       pr.gold = (pr.gold || 0) + sellCard(t); m.confirm = null; game.save(); game.toast(`Sold ${cardName(t)} for ${sellCard(t)} G`, '#ffd23f');
-    } else m.confirm = st.key;
+    };
+    // J3: rank A and up asks once, in a clear panel (confirmask.js); below A the press-twice stays
+    if (typeof zAskRare === 'function' && zAskRare(t)) { m.confirm = null; zAsk({ title: 'SELL THIS CARD?', name: `${cardName(t)} (rank ${RANKS[t.tier]})`, nameCol: RANK_COL[t.tier] === 'rainbow' ? '#ffe9a8' : RANK_COL[t.tier], lines: [`It is sold for ${sellCard(t)} G and leaves your cards.`, 'This cannot be undone.'], yes: 'SELL', no: 'KEEP', onYes: sell }); }
+    else if (m.confirm === st.key) sell();
+    else m.confirm = st.key;
   }
 }
 // The bag's filter cycles the six gear slots, then GOODS (Zenonia 2 potions, food, materials…)
@@ -683,7 +665,8 @@ function drawInventory(game, m, now) {
   if (m.tooltip) m.tooltip();
   const hints = {
     deck: 'D: details · Q/E/R: set · X: remove · N / Shift+N: best / focus · H: finish synergy · L: lock · U: undo · O: sort · K: draw pile',   // (N and O: deckplus.js)
-    cards: 'Click a card for details & actions · Q/E/R: spell slot · G: fusion slot · F: element · O: sort · L: lock · X×2: sell',
+    // J5: / finds a card by name (cardsearch.js); J3: rank A+ cards ask in a panel instead of X twice
+    cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell',
     bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker',
     stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV})`,
     ki: 'Enter / click the button: put Ki on the Layer button, or go back to Layer',
@@ -908,7 +891,7 @@ function drawPicker(game, m, now) {
   const st = list[p.idx];
   if (st) {
     const c = st.c, sp = cardSpell(c), pv = cardPassives(c)[0];
-    text(`${cardName(c)}  ·  RANK ${RANKS[c.tier]}`, VW / 2, 248, '#ffffff', 8.5);
+    text(`${cardName(c)}  ·  ${rankLabel(c)}`, VW / 2, 248, '#ffffff', 8.5);
     text(sp ? `${sp.name} (${ELEMENTS[sp.el].name}) · ${sp.stat ? sp.desc : `${sp.power} power`} · ${sp.mp} MP` : `Fusion · ${c.fusion.length} monsters · ${fusionPower(c)} power`, VW / 2, 261, '#f0c27a', 7);
     if (pv) text(`${passiveName(pv)}: ${PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier))}`, VW / 2, 273, '#9fd8ff', 6.6);
   }
@@ -935,19 +918,7 @@ function plate3D(x, y, w, h) {
   ctx.strokeStyle = 'rgba(255,230,170,0.35)'; ctx.beginPath(); ctx.moveTo(x + 4, y + 2); ctx.lineTo(x + w - 4, y + 2); ctx.stroke();
 }
 // a recessed, empty card socket carved into the page
-function emptySlot3D(x, y, w, h, sel) {
-  ctx.save();
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, 'rgba(70,40,15,0.45)'); g.addColorStop(1, 'rgba(120,80,40,0.18)');
-  ctx.fillStyle = g; rrect(ctx, x, y, w, h, 3); ctx.fill();
-  ctx.strokeStyle = 'rgba(40,20,5,0.5)'; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(x + 0.5, y + h - 2); ctx.lineTo(x + 0.5, y + 0.5); ctx.lineTo(x + w - 2, y + 0.5); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,240,200,0.5)';
-  ctx.beginPath(); ctx.moveTo(x + w - 0.5, y + 2); ctx.lineTo(x + w - 0.5, y + h - 0.5); ctx.lineTo(x + 2, y + h - 0.5); ctx.stroke();
-  ink('+', x + w / 2, y + h / 2, 'rgba(90,60,30,0.6)', 12, 'center');
-  if (sel) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; rrect(ctx, x - 2, y - 2, w + 4, h + 4, 4); ctx.stroke(); }
-  ctx.restore();
-}
+// C9 (2026-11-27): emptySlot3D() removed here, it was never called.
 
 // Right page: a dense character sheet — gear, vitals, stats, spells, fusion and every active passive
 function drawEquipPage(game, m, now) {
@@ -1038,7 +1009,7 @@ function sectionHead(str, y) {
 
 function drawCardsPage(game, m, now) {
   const pr = game.profile, stacks = cardStacks(pr), list = stacks.map(st => st.c), G = CARD_GRID;
-  pageHeader(m.fillSlot != null ? `CHOOSE A CARD · SLOT ${m.fillSlot + 1}` : (m.cardEl ? `${ELEMENTS[m.cardEl].name.toUpperCase()} CARDS (${list.length})` : `CARD COLLECTION (${pr.cards.length}/120)`), PAGE_L);
+  pageHeader(m.fillSlot != null ? `CHOOSE A CARD · SLOT ${m.fillSlot + 1}` : (m.cardEl ? `${ELEMENTS[m.cardEl].name.toUpperCase()} CARDS (${list.length})` : `CARD COLLECTION (${pr.cards.length}/200)`), PAGE_L);
   if (m.fillSlot != null) ink('Click a card to equip it into that deck slot · Esc: cancel', PAGE_L.x + PAGE_L.w / 2, 82, '#2a7a2a', 7, 'center', false);
   for (let i = 0; i < G.cols * G.rows; i++) {
     const idx = m.scroll * G.cols + i;
@@ -1319,7 +1290,8 @@ function cardPopupButtons(pr, c, m) {
   B.push({ label: 'Details', act: 'details', col: '#ffe9a8', x: x0, y, w: hw, h: 18, hint: 'D' }, { label: 'Fuse…', act: 'merge', col: '#c8a8ff', x: x0 + hw + 4, y, w: hw, h: 18 });
   y += 22;
   const sure = m.confirm === (m.stack ? m.stack.key : c.uid);
-  add(sure ? 'Click again to discard' : (m.stack && m.stack.n > 1 ? 'Discard one copy' : 'Discard'), 'discard', '#ff8a8a', { danger: true, armed: sure, hint: 'X' });
+  // J3: a rank A+ card asks in a panel instead, so its button never says "again"
+  add(sure && !(typeof zAskRare === 'function' && zAskRare(c)) ? 'Click again to discard' : (m.stack && m.stack.n > 1 ? 'Discard one copy' : 'Discard'), 'discard', '#ff8a8a', { danger: true, armed: sure, hint: 'X' });
   return B;
 }
 function updateCardPopup(game, m) {
@@ -1360,11 +1332,16 @@ function updateCardPopup(game, m) {
     if (equipSpell(game, t.uid, slot)) game.toast(`${cardName(c)} → spell ${'QER'[slot]}`, '#9fd8ff');
   } else if (act === 'discard') {   // a spare copy goes first
     const t = spare || c;
-    if (m.confirm === st.key) {
+    const drop = () => {
+      if (!pr.cards.includes(t)) return;
       pr.cards = pr.cards.filter(x => x !== t); pr.deck = pr.deck.filter(u => u !== t.uid);
       pr.spells = pr.spells.map(u => u === t.uid ? null : u); if (pr.fusion === t.uid) pr.fusion = null;
       m.confirm = null; if (st.n <= 1) { m.open = null; m.cur = Math.max(0, m.cur - 1); } game.save(); game.toast('Card discarded', '#c9c1a8');
-    } else m.confirm = st.key;
+    };
+    // J3: rank A and up asks once, in a clear panel (confirmask.js); below A the press-twice stays
+    if (typeof zAskRare === 'function' && zAskRare(t)) { m.confirm = null; zAsk({ title: 'DISCARD THIS CARD?', name: `${cardName(t)} (rank ${RANKS[t.tier]})`, nameCol: RANK_COL[t.tier] === 'rainbow' ? '#ffe9a8' : RANK_COL[t.tier], lines: [st.n > 1 ? `One copy goes (you keep ${st.n - 1}).` : 'It leaves your cards. You get nothing back.', 'This cannot be undone.'], yes: 'DISCARD', no: 'KEEP', onYes: drop }); }
+    else if (m.confirm === st.key) drop();
+    else m.confirm = st.key;
   }
 }
 // A FAILED MERGE, in the RESULT frame (time from when the energy reaches it):
@@ -1502,7 +1479,7 @@ function drawCardPopup(game, m, c, now) {
   const where = pr.fusion === c.uid ? ['FUSION', '#ffb84a'] : pr.spells.includes(c.uid) ? [`SPELL ${'QER'[pr.spells.indexOf(c.uid)]}`, '#9fd8ff'] : pr.deck.includes(c.uid) || used ? ['IN DECK', '#8fffd0'] : ['COLLECTION', '#b8b0c8'];
   let cx = POP.bx;
   const chip = (label, c2) => { const w = textW(label, 5.6) + 8; ctx.fillStyle = hexA(c2, 0.18); rrect(ctx, cx, py + 24, w, 10, 3); ctx.fill(); ctx.strokeStyle = hexA(c2, 0.8); ctx.lineWidth = 0.7; rrect(ctx, cx + 0.4, py + 24.4, w - 0.8, 9.2, 3); ctx.stroke(); text(label, cx + w / 2, py + 29.2, c2, 5.6); cx += w + 3; };
-  chip(`RANK ${RANKS[c.tier]}`, hc); chip(where[0], where[1]); if (n > 1) chip(`×${n} OWNED`, '#e8d2a0');
+  chip(`${rankLabel(c)}`, hc); chip(where[0], where[1]); if (n > 1) chip(`×${n} OWNED`, '#e8d2a0');
   for (const b of btns) {
     if (b.head) { text(b.head, b.x, b.y + 2.5, '#9aa4b8', 5.6, 'left'); const tw = textW(b.head, 5.6), x1 = b.x + POP.bw; ctx.fillStyle = 'rgba(154,164,184,0.45)'; ctx.fillRect(b.x + tw + 4, b.y + 2.4, POP.bw - tw - 4, 0.8); ctx.beginPath(); ctx.arc(x1, b.y + 2.8, 1.3, 0, Math.PI * 2); ctx.fill(); }   // (a steel rule with a stud, as under the page headings)
     else popupButton(b, now);
@@ -1561,7 +1538,7 @@ function cardDetailLines(c) {
     P('Monsters: ' + c.fusion.map(x => `${cardName(x)} (${RANKS[x.tier]})`).join(', '));
   } else {
     const sp = cardSpell(c), el = ELEMENTS[sp.el], ar = ARCH[sp.arch];
-    P(SPECIES[c.sp].ki ? `A KI card — a technique of pure spirit. It cannot be fused: at the Fusion Altar, feed it other cards to raise its Ki (rank ${RANKS[c.tier]}, Ki ${Math.floor(c.kiXp || 0)}/${KI.need(c.tier)}).` : SPECIES[c.sp].arcana ? `An Arcana spell card — pure ${ELEMENTS[sp.el].name.toLowerCase()} magic, no monster bound to it.` : SPECIES[c.sp].chef ? `One of Chef Daddy's exclusive kitchen skills${SPECIES[c.sp].gourmet ? ': his signature card — every meal is five stars' : ''}.` : SPECIES[c.sp].npc ? `${cardName(c)}, a familiar face from Hearthvale, lends you a hand in battle.` : `${/^[aeiou]/i.test(title) ? 'An' : 'A'} ${title.toLowerCase()} ${cardName(c)} that ${EL_FLAVOR[sp.el] || 'roams the wilds'}.`, '#e8d2a0');
+    P(c.hl && typeof hsoulInfo === 'function' ? hsoulInfo(c) : SPECIES[c.sp].ki ? `A KI card — a technique of pure spirit. It cannot be fused: at the Fusion Altar, feed it other cards to raise its Ki (${rankLabel(c)}, Ki ${Math.floor(c.kiXp || 0)}/${KI.need(c.tier)}).` : SPECIES[c.sp].arcana ? `An Arcana spell card — pure ${ELEMENTS[sp.el].name.toLowerCase()} magic, no monster bound to it.` : SPECIES[c.sp].chef ? `One of Chef Daddy's exclusive kitchen skills${SPECIES[c.sp].gourmet ? ': his signature card — every meal is five stars' : ''}.` : SPECIES[c.sp].npc ? `${cardName(c)}, a familiar face from Hearthvale, lends you a hand in battle.` : `${/^[aeiou]/i.test(title) ? 'An' : 'A'} ${title.toLowerCase()} ${cardName(c)} that ${EL_FLAVOR[sp.el] || 'roams the wilds'}.`, '#e8d2a0');
     H(`SPELL — ${sp.name}`);
     if (sp.formText) P(sp.formText); if (sp.desc || !sp.formText) P(sp.desc ? `${sp.desc}.` : `${ar.name}: ${ar.desc}.`);
     if (sp.sup) P(`${sp.sup.label} card  ·  ${sp.mp} MP  ·  cooldown ${(sp.cd / 1000).toFixed(1)}s  ·  10% stronger each rank`, '#ffd27a');
@@ -1574,7 +1551,7 @@ function cardDetailLines(c) {
   H(`PASSIVE${cardPassives(c).length > 1 ? 'S' : ''} (active while the card is in your deck)`);
   for (const p of cardPassives(c)) P(`◆ ${passiveName(p)}${p.trait ? ` (${PASSIVES[p.id].name})` : ''}: ${PASSIVES[p.id].fmt(passiveValue(p.id, p.tier) * (p.mul || 1))}`, '#9fd8ff');
   H('RANK');
-  P(`${RANKS[c.tier]} · ${title} — higher ranks raise spell power, passive strength and lower cooldowns.`);
+  P(`${rankStr(c)} · ${title} — higher ranks raise spell power, passive strength and lower cooldowns.`);
   return L;
 }
 const EL_INK_LIGHT = { fire: '#ffb08a', ice: '#a8e4ff', lightning: '#fff08a', earth: '#e0c08a', wind: '#a8f0c0', dark: '#d0a8ff', poison: '#c0f08a', holy: '#ffe8a8' };
@@ -1614,7 +1591,8 @@ function drawCardDetails(c, x, y, w, h, now) {
 }
 
 // ---------------------------------------------------------------- MERGE screen (fusion altar)
-function mergeMenu() { return { type: 'fusion', cur: 0, scroll: 0, sel: [], confirm: false, result: null, anim: 0 }; }
+// (protection is remembered between visits and starts on, 2026-11-27: off every visit, a failed merge destroyed cards by default)
+function mergeMenu() { const pr = window.GAME && GAME.profile; return { type: 'fusion', cur: 0, scroll: 0, sel: [], confirm: false, result: null, anim: 0, protect: !pr || pr.fusionProtect !== false }; }
 const MG = { frame: { x: 34, y: 92, w: 330, h: 136 }, slot: (i) => ({ x: 48 + i * 104, y: 104, w: 92, h: 112 }), res: { x: 448, y: 92, w: 112, h: 136 },
   grid: { x: 40, y: 258, cw: 40, ch: 45, cols: 14, rows: 2 } };
 // A merge can FAIL — likelier the higher the rank it would make (10% at F … ~50% at SSS+) — and a failed merge BREAKS
@@ -1628,7 +1606,7 @@ function updateFusion(game, m, dt) {
   if (m.anim > 0) { m.anim -= dt; if (m.anim <= 0) m.anim = 0; return; }
   if (m.fail) { if (performance.now() > m.fail.at + FAIL_SNAP + 900 && (hit(...KEYS_OK, ...KEYS_BACK, 'Space') || mouse.click)) m.fail = null; return; }   // (let the break play out first)
   if (hit('KeyT') || clicked(MG_PROT.x, MG_PROT.y, MG_PROT.w, MG_PROT.h)) {
-    m.protect = !m.protect;
+    m.protect = !m.protect; if (game.profile) game.profile.fusionProtect = m.protect;
     const cards = m.sel.map(u => pr.cards.find(c => c.uid === u)).filter(Boolean);
     if (m.protect && cards.length >= 2) { const cost = PROTECT_COST[fuseCards(cards).tier];
       game.toast((pr.gold || 0) >= cost ? `Protection on: ${cost} G per attempt — if the merge fails, your cards are safe` : `Protection costs ${cost} G — you have ${pr.gold || 0} G`, (pr.gold || 0) >= cost ? '#9fd8ff' : '#ff8a8a'); }
@@ -1647,6 +1625,7 @@ function updateFusion(game, m, dt) {
   const it = list[m.cur];
   if ((k.ok || mouseAct) && it) {
     if (m.sel.includes(it.uid)) m.sel = m.sel.filter(u => u !== it.uid);
+    else if (it.hl) game.toast(`${cardName(it)} is a level card: it grows by its own kills and cannot be fused or fed`, '#c9a8ff');
     else if (m.sel.length < 3) m.sel.push(it.uid);
     else game.toast('Three cards at most', '#ff8a8a');
     m.confirm = false;
@@ -1750,7 +1729,7 @@ function drawFusion(game, m, now) {
       if (m.anim > 0) { ctx.globalAlpha = Math.max(0, 1 - animK * 1.6); }
       drawCardArt(c, S.x + 8, S.y + 6, S.w - 16, S.h - 22, now, { label: false });
       ctx.restore();
-      if (m.anim <= 0) text(`RANK ${RANKS[c.tier]}`, S.x + S.w / 2, S.y + S.h - 8, rankColor(c.tier, now), 8);
+      if (m.anim <= 0) text(`${rankLabel(c)}`, S.x + S.w / 2, S.y + S.h - 8, rankColor(c.tier, now), 8);
     }
   }
   // energy stream: arrows and particles flowing into RESULT
@@ -1834,7 +1813,7 @@ function drawFusion(game, m, now) {
     if (idx === m.cur) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; rrect(ctx, x - 2, y - 2, G.cw - 2, G.ch - 4, 4); ctx.stroke(); }
   }
   const it = list[m.cur];
-  if (it) text(`${cardName(it)} · RANK ${RANKS[it.tier]}${it.fusion ? ' · Fusion' : ' · ' + cardSpell(it).name}`, VW / 2, 362 - 12, '#c9c1a8', 8);
+  if (it) text(`${cardName(it)} · ${rankLabel(it)}${it.fusion ? ' · Fusion' : ' · ' + cardSpell(it).name}`, VW / 2, 362 - 12, '#c9c1a8', 8);
   text('Enter/click: place in MERGE · click a slot to take it back · Space: merge (2–3 cards, triple = +1 rank) · T: protect · Esc: leave', VW / 2, 362 - 2, '#7a8090', 7);
   if (m.result && m.anim <= 0) {
     text('FUSION COMPLETE!', R.x + R.w / 2, R.y + R.h + 14, `hsl(${(now / 4) % 360},90%,70%)`, 11);
@@ -1844,24 +1823,7 @@ function drawFusion(game, m, now) {
 
 // Fine parchment grain (made once, used as a repeating pattern)
 let GRAIN = null;
-function parchmentGrain() {
-  if (GRAIN) return GRAIN;
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const g = c.getContext('2d'), id = g.createImageData(64, 64), r = rng(11);
-  for (let i = 0; i < id.data.length; i += 4) {
-    const v = r();
-    const dark = v < 0.5;
-    id.data[i] = dark ? 110 : 255; id.data[i + 1] = dark ? 70 : 245; id.data[i + 2] = dark ? 30 : 215;
-    id.data[i + 3] = Math.floor((dark ? 0.10 : 0.08) * 255 * r());
-  }
-  g.putImageData(id, 0, 0);
-  for (let i = 0; i < 6; i++) {   // faint fibres
-    g.strokeStyle = 'rgba(120,80,40,0.08)'; g.lineWidth = 0.5;
-    g.beginPath(); g.moveTo(r() * 64, r() * 64); g.lineTo(r() * 64, r() * 64); g.stroke();
-  }
-  GRAIN = ctx.createPattern(c, 'repeat');
-  return GRAIN;
-}
+// C9 (2026-11-27): parchmentGrain() removed here, it was never called.
 // A panel pressed into the page: darker fill, shadowed top-left edge, highlighted bottom-right edge
 function inset3D(x, y, w, h) {
   ctx.save();
@@ -1879,52 +1841,8 @@ function inset3D(x, y, w, h) {
 
 // ---------------------------------------------------------------- set dressing & lighting
 let TOOLING = null;
-function leatherTooling() {   // embossed diamond lattice + grain, tiled
-  if (TOOLING) return TOOLING;
-  const c = document.createElement('canvas'); c.width = c.height = 24;
-  const g = c.getContext('2d'), r = rng(5);
-  for (let i = 0; i < 160; i++) { g.fillStyle = r() < 0.5 ? 'rgba(0,0,0,0.18)' : 'rgba(255,200,150,0.08)'; g.fillRect(r() * 24, r() * 24, 1, 1); }
-  g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(12, 0); g.lineTo(24, 12); g.lineTo(12, 24); g.lineTo(0, 12); g.closePath(); g.stroke();
-  g.strokeStyle = 'rgba(255,190,130,0.16)';
-  g.beginPath(); g.moveTo(12, 1); g.lineTo(23, 12); g.moveTo(1, 12); g.lineTo(12, 1); g.stroke();
-  g.fillStyle = 'rgba(255,200,120,0.18)'; g.fillRect(11, 11, 2, 2);
-  TOOLING = ctx.createPattern(c, 'repeat');
-  return TOOLING;
-}
-function drawDesk(now) {
-  // dark wooden desk the book rests on
-  const top = 228;
-  const dg = ctx.createLinearGradient(0, top, 0, VH);
-  dg.addColorStop(0, '#2a1608'); dg.addColorStop(1, '#120802');
-  ctx.fillStyle = dg; ctx.fillRect(0, top, VW, VH - top);
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1;
-  for (let y = top + 18; y < VH; y += 22) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(VW, y); ctx.stroke(); }
-  ctx.strokeStyle = 'rgba(255,190,120,0.06)';
-  for (let i = 0; i < 26; i++) { const y = top + 4 + (i * 13) % (VH - top); ctx.beginPath(); ctx.moveTo((i * 71) % VW, y); ctx.quadraticCurveTo((i * 71) % VW + 60, y + 3, (i * 71) % VW + 140, y); ctx.stroke(); }
-  ctx.fillStyle = 'rgba(255,200,140,0.12)'; ctx.fillRect(0, top, VW, 1.5);
-  // candle (left) — its flicker drives the book lighting
-  const cx = 14, cy = 300, fl = candleFlicker(now);
-  ctx.fillStyle = '#e8dcc0'; ctx.fillRect(cx - 4, cy - 26, 8, 26);
-  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(cx + 1, cy - 26, 3, 26);
-  ctx.fillStyle = '#a8742a'; ctx.beginPath(); ctx.ellipse(cx, cy, 9, 3, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(cx, cy - 32, 0, cx, cy - 32, 60 * fl);
-  g.addColorStop(0, 'rgba(255,200,110,0.5)'); g.addColorStop(1, 'rgba(255,140,40,0)');
-  ctx.fillStyle = g; ctx.fillRect(cx - 70, cy - 100, 140, 140);
-  ctx.fillStyle = '#ffd890'; ctx.beginPath(); ctx.ellipse(cx + Math.sin(now / 90) * 0.6, cy - 31, 2.4 * fl, 5 * fl, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#fff6e0'; ctx.beginPath(); ctx.ellipse(cx, cy - 30, 1, 2.4, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
-  // inkwell and quill (right)
-  const ix = 626, iy = 330;
-  ctx.fillStyle = '#1a110b'; ctx.beginPath(); ctx.ellipse(ix, iy, 9, 4, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#3a2618'; ctx.fillRect(ix - 7, iy - 12, 14, 12);
-  ctx.fillStyle = 'rgba(160,180,255,0.35)'; ctx.fillRect(ix - 5, iy - 11, 2, 9);
-  ctx.strokeStyle = '#f0e8d8'; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.moveTo(ix + 1, iy - 12); ctx.quadraticCurveTo(ix + 10, iy - 40, ix + 6, iy - 58); ctx.stroke();
-  ctx.fillStyle = 'rgba(240,232,216,0.85)';
-  ctx.beginPath(); ctx.moveTo(ix + 6, iy - 58); ctx.quadraticCurveTo(ix + 18, iy - 44, ix + 4, iy - 22); ctx.quadraticCurveTo(ix + 9, iy - 42, ix + 6, iy - 58); ctx.fill();
-}
+// C9 (2026-11-27): leatherTooling() removed here, it was never called.
+// C9 (2026-11-27): drawDesk() removed here, it was never called.
 const candleFlicker = now => 1 + 0.08 * Math.sin(now / 70) + 0.05 * Math.sin(now / 37 + 1.3);
 function bookLighting(now) {
   return;   // (the steel panels need no candlelight: kept below for the parchment look)

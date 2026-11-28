@@ -92,7 +92,7 @@ function wellLuck(game, w) {
     else giveDrakeEgg(game);
     return true;
   }
-  if (r < Z.pet + Z.card) { used(); const c = makeCard(pick(ZONES[zone].mobs.filter(id => D.monsters[id])), rareGate(randi(0, 5))); game.pickup({ kind: 'card', item: c }); game.toast(`The bucket comes up with a card: ${cardName(c)} (${RANKS[c.tier]})`, '#ffd27a'); return true; }
+  if (r < Z.pet + Z.card) { used(); const c = makeCard(pick(ZONES[zone].mobs.filter(id => D.monsters[id])), rareGate(randi(0, 5))); game.pickup({ kind: 'card', item: c }); game.toast(`The bucket comes up with a card: ${cardName(c)} (${rankStr(c)})`, '#ffd27a'); return true; }
   if (r < Z.pet + Z.card + Z.boss) {
     used(); const g = Z.gold[0] + Z.gold[1] * zone * 3 + randi(0, Z.gold[1]), food = pick(Z.food); pr.gold = (pr.gold || 0) + g; addItem(pr, food, 2); floatText(w, o.x, o.bottom - 44, `+${g} G`, '#ffd23f', 10);
     const R = regionAt(o.x), at = findOpen(w, o.x + 44, o.bottom + 8), m = makeMonster(pick(ZONES[zone].mobs.filter(id => D.monsters[id])), Math.min(9, areaRank(R) + 1), at.x, at.y);

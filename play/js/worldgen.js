@@ -102,6 +102,10 @@ const VILLAGE = {
   home: { bank: 13, fi: 12, bx: 38, by: 31 },
   dojo: { bank: 13, fi: 1, bx: 24, by: 10 },   // the Dojo (dojo.js): a hall you walk into, between the General Store and the Card Hall
   fountain: { bx: 24, by: 18 },
+  // I3 (batch 5, 2026-11-27): the Soul Altar's golden shrine (100:55) south-west of the fountain, near the Raid Herald, and the
+  // Hall of Echoes' golden guardian statue (253:0) south-east of it: both on the plaza's open sand, clear of the benches,
+  // the hedge ring, the spawn point and the Night Watch's spot. [tile x of its centre line (it covers tiles x - 1 and x), tile row of its base]. ztownspots.js reads them.
+  soulAltar: [18, 21], echoHall: [32, 20],
   // top-left tile of each 2x2 farm plot: a 7 × 3 field right beside the house (west of it, a tile clear of the lake), a
   // one-tile path between plots; older saves keep their crops by plot number
   plots: [[15, 25], [18, 25], [21, 25], [24, 25], [27, 25], [30, 25], [33, 25], [15, 28], [18, 28], [21, 28], [24, 28], [27, 28], [30, 28], [33, 28], [15, 31], [18, 31], [21, 31], [24, 31], [27, 31], [30, 31], [33, 31]],
@@ -128,37 +132,7 @@ const GRASS_PIECE = {   // corners TL TR BL BR (1 = dark) -> tile(s)
   '1010': [35], '0101': [36], '0011': [45], '1100': [46],
   '1110': [32, 42], '1101': [43], '0111': [53, 55],
 };
-function grassPatches(M, R, ok) {
-  const W = M.w, H = M.h, V = new Uint8Array((W + 1) * (H + 1)), vi = (x, y) => y * (W + 1) + x;
-  const tileOk = (x, y) => x >= 0 && y >= 0 && x < W && y < H && (M.ground[y * W + x] & 0xff) === 1 && ok(x, y);
-  const vertexOk = (x, y) => tileOk(x - 1, y - 1) && tileOk(x, y - 1) && tileOk(x - 1, y) && tileOk(x, y);
-  const n = Math.round(W * H / 90);
-  for (let k = 0; k < n; k++) {   // blobs: a few overlapping ellipses each
-    const cx = 3 + R() * (W - 6), cy = 3 + R() * (H - 6);
-    for (let b = 0; b < 3; b++) {
-      const ex = cx + (R() - 0.5) * 4, ey = cy + (R() - 0.5) * 3, rx = 1.2 + R() * 2.4, ry = 1 + R() * 1.6;
-      for (let y = 0; y <= H; y++) for (let x = 0; x <= W; x++) if (((x - ex) / rx) ** 2 + ((y - ey) / ry) ** 2 <= 1 && vertexOk(x, y)) V[vi(x, y)] = 1;
-    }
-  }
-  const key = (x, y) => `${V[vi(x, y)]}${V[vi(x + 1, y)]}${V[vi(x, y + 1)]}${V[vi(x + 1, y + 1)]}`;
-  for (let changed = true, guard = 0; changed && guard < 50; guard++) {   // grow away the shapes the tileset can't draw
-    changed = false;
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      if (GRASS_PIECE[key(x, y)]) continue;
-      const vs = [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
-      if (vs.every(([a, b]) => vertexOk(a, b))) for (const [a, b] of vs) V[vi(a, b)] = 1;
-      else for (const [a, b] of vs) V[vi(a, b)] = 0;   // can't grow here (next to a street): pull back instead
-      changed = true;
-    }
-  }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    if (!tileOk(x, y)) continue;
-    const t = GRASS_PIECE[key(x, y)] || [0];
-    M.ground[y * W + x] = (t[Math.floor(R() * t.length)] + 1) | (M.solid[y * W + x] << 8);
-    // the tuft (23) and pebble (29) overlays are painted on light grass: on a darkened tile they were a pale square
-    if (t[0] !== 0 && LIGHT_BACKED.has((M.overlay[y * W + x] & 0xff) - 1)) M.overlay[y * W + x] = 0;
-  }
-}
+// C9 (2026-11-27): grassPatches() removed here, it was never called.
 const LIGHT_BACKED = new Set([23, 29]);
 // The decoded maps block some cells that are drawn as plain grass, with no scenery on them and no object over them
 // (leftovers of the originals): invisible walls. Such cells open up here, before the world is built, and the map's
@@ -488,6 +462,13 @@ function buildVillageMap() {
   villageDressing(M, V, busy, inSand);
   villageTerrace(M, V);
   villageHedges(M, V, inSand);
+  // I3 (batch 5): placed after the dressing so its seeded layout is unchanged; each stands on its own solid base tiles
+  // (2026-11-27, the user picked option C from a mock-up: the gold box 100:55 read as furniture) the Soul Altar is the white
+  // soul-wisp shrine 305:0 between two soul-flame braziers 256:2, shifted a little east so the west brazier clears the bush
+  { const ax = V.soulAltar[0] * WG_T, ay = V.soulAltar[1] * WG_T + 14;
+    placeObj(M, 305, 0, ax + 6, ay); placeObj(M, 256, 2, ax - 16, ay - 2); placeObj(M, 256, 2, ax + 28, ay - 2);
+    setSolid(M, V.soulAltar[0] - 1, V.soulAltar[1], 1); setSolid(M, V.soulAltar[0], V.soulAltar[1], 1); setSolid(M, V.soulAltar[0] + 1, V.soulAltar[1], 1); }
+  placeObj(M, 253, 0, V.echoHall[0] * WG_T, V.echoHall[1] * WG_T + 14); setSolid(M, V.echoHall[0] - 1, V.echoHall[1], 1); setSolid(M, V.echoHall[0], V.echoHall[1], 1);
   M.spawn = [V.spawn[0] * WG_T + 8, V.spawn[1] * WG_T + 8];
   M.entry = [V.west[0] * WG_T + 8, V.west[1] * WG_T + 8];
   floodReach(M, V.spawn[0], V.spawn[1]);
@@ -920,35 +901,8 @@ function buildArenaMap() {
 // ---------------------------------------------------------------- map slices
 // A rectangle cut out of a decoded map becomes a little map of its own (its largest open patch is the walkable
 // part). Used to fill the empty bands above and below the Wilds' maps with more land.
-function largestReach(M) {
-  const seen = new Uint8Array(M.w * M.h); let best = [];
-  for (let i = 0; i < M.w * M.h; i++) {
-    if (M.solid[i] || seen[i]) continue;
-    const comp = [], st = [i]; seen[i] = 1;
-    while (st.length) { const c = st.pop(), x = c % M.w, y = (c - x) / M.w; comp.push(c);
-      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) { if (nx < 0 || ny < 0 || nx >= M.w || ny >= M.h) continue; const j = ny * M.w + nx; if (!M.solid[j] && !seen[j]) { seen[j] = 1; st.push(j); } } }
-    if (comp.length > best.length) best = comp;
-  }
-  M.reach = new Array(M.w * M.h).fill(0); for (const c of best) M.reach[c] = 1;
-  const sp = best.reduce((a, c) => { const d = (c % M.w - M.w / 2) ** 2 + (Math.floor(c / M.w) - M.h / 2) ** 2; return d < a[0] ? [d, c] : a; }, [1e9, best[0] || 0])[1];
-  M.spawn = [(sp % M.w) * WG_T + 8, Math.floor(sp / M.w) * WG_T + 12];
-  return best.length;
-}
-function cropMap(srcKey, w, h, R) {
-  const S = WG_MAPS[srcKey];
-  if (w < 12 || h < 8) return null;
-  for (let tries = 0; tries < 8; tries++) {
-    const sx = Math.floor(R() * (S.w - w + 1)), sy = Math.floor(R() * (S.h - h + 1)), key = `${srcKey}@${sx},${sy},${w}x${h}`;
-    if (WG_MAPS[key]) return key;
-    const M = blankMap(w, h, S.tileset, Math.max(0, (S.filler || 1) - 1));
-    stampMap(M, srcKey, sx, sy, w, h, 0, 0, b => b !== 26 && b !== 3);
-    if (largestReach(M) < w * h * 0.3) continue;   // mostly walls: try another cut
-    M.name = S.name; M.filler = S.filler; M.entry = M.spawn.slice();
-    WG_MAPS[key] = M;
-    return key;
-  }
-  return null;
-}
+// C9 (2026-11-27): largestReach() removed here, it was never called.
+// C9 (2026-11-27): cropMap() removed here, it was never called.
 
 // per row, how far in from a map's left or right edge the first open ground is (Infinity: none in that row). A
 // crossing between two maps cuts through that much of each, so the rows where it is smallest join them best.

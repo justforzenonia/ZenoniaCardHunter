@@ -2,16 +2,12 @@
 // RPG HUD: a unit frame (portrait, slanted HP/MP bars, EXP line, status icons) and a centred action bar
 // (Q/E/R skill slots, the LAYER emblem, the fusion card and dash).
 
-function goldFrameGrad(y, h) {
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
+function goldFrameGrad(y, h, g0 = ctx) {   // (g0: another context to make it for, B5's baked LAYER seal)
+  const g = g0.createLinearGradient(0, y, 0, y + h);
   g.addColorStop(0, '#fff0b0'); g.addColorStop(0.35, '#e0a63a'); g.addColorStop(0.65, '#a8661c'); g.addColorStop(1, '#ffd77a');
   return g;
 }
-function silverGrad(y, h) {
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, '#b8bcc8'); g.addColorStop(0.65, '#5a5e6a'); g.addColorStop(1, '#d8dce8');
-  return g;
-}
+// C9 (2026-11-27): silverGrad() removed here, it was never called.
 // Zenonia 2's round action key as a button base (lit version while active)
 function bevelBox(x, y, w, h, r = 3, fill = '#1a1220') {
   ctx.fillStyle = goldFrameGrad(y, h); rrect(ctx, x, y, w, h, r); ctx.fill();
@@ -19,22 +15,7 @@ function bevelBox(x, y, w, h, r = 3, fill = '#1a1220') {
   ctx.fillStyle = fill; rrect(ctx, x + 1.6, y + 1.6, w - 3.2, h - 3.2, Math.max(1, r - 1)); ctx.fill();
 }
 // Bar with gloss, segment ticks, trailing "damage" bar and value text
-function fancyBar(x, y, w, h, v, trail, cols, label, valueStr) {
-  bevelBox(x, y, w, h, h / 2);
-  const ix = x + 2, iy = y + 2, iw = w - 4, ih = h - 4;
-  ctx.save(); rrect(ctx, ix, iy, iw, ih, ih / 2); ctx.clip();
-  ctx.fillStyle = '#120a12'; ctx.fillRect(ix, iy, iw, ih);
-  if (trail > v) { ctx.fillStyle = 'rgba(255,240,220,0.75)'; ctx.fillRect(ix, iy, iw * Math.min(1, trail), ih); }
-  const g = ctx.createLinearGradient(0, iy, 0, iy + ih);
-  g.addColorStop(0, cols[0]); g.addColorStop(0.5, cols[1]); g.addColorStop(1, cols[2]);
-  ctx.fillStyle = g; ctx.fillRect(ix, iy, iw * Math.max(0, Math.min(1, v)), ih);
-  ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(ix, iy + 0.5, iw * Math.max(0, Math.min(1, v)), ih * 0.32);   // gloss
-  ctx.fillStyle = 'rgba(0,0,0,0.25)';
-  for (let k = 1; k < 10; k++) ctx.fillRect(ix + iw * k / 10, iy + ih * 0.55, 0.6, ih * 0.45);                     // ticks
-  ctx.restore();
-  if (label) text(label, x - 1, y + h / 2, cols[1], Math.min(8, h + 1), 'right');
-  if (valueStr) text(valueStr, x + w / 2, y + h / 2 + 0.3, '#ffffff', Math.max(6, h - 1.5));
-}
+// C9 (2026-11-27): fancyBar() removed here, it was never called.
 
 // Portrait: the hero's own sprite, framed in a gold medallion, with a level badge
 
@@ -109,14 +90,7 @@ function drawHeadIcons(a, y, now) {
     ctx.fillRect(Math.round(a.x - (n * 3 - 1) / 2 + i * 3), y0 + S + 1.5, 2, 1);
   }
 }
-function statusIcon(x, y, glyph, col, secs, now) {
-  ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 3 * RES;
-  ctx.fillStyle = '#120a1a'; rrect(ctx, x, y, 11, 11, 2); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = col; ctx.lineWidth = 0.9; rrect(ctx, x + 0.5, y + 0.5, 10, 10, 2); ctx.stroke();
-  if (typeof glyph === 'number') iconCentered('items', glyph, x + 5.5, y + 5.5, 10);   // an item icon (the meal you ate)
-  else text(glyph, x + 5.5, y + 5.8, col, 7.5);
-  if (secs != null) text(String(Math.ceil(secs)), x + 5.5, y + 15, '#ffffff', 5.5);
-}
+// C9 (2026-11-27): statusIcon() removed here, it was never called.
 
 // Unit frame: no portrait. A gold hex level emblem, then an angled dark plate with gold trim carrying the name,
 // a long slanted HP bar (damage trail), MP bar and EXP line; status icons and coins hang underneath.
@@ -218,15 +192,21 @@ function goldFx(gold, now, G = GOLDFX) {
   if (G.v < gold) G.v = Math.min(gold, G.v + Math.max(1, (gold - G.v) * Math.min(1, dt / 90)));
   return { v: Math.floor(G.v), glow: G.at ? Math.max(0, 1 - (now - G.at) / 600) : 0 };
 }
+// B5: the low-HP vignette's gradient, kept per screen size
+const HUD_VIG = { g: null, w: 0, h: 0 };
 function drawHUD(a, side, now, label) {
   const flip = side === 1, X = (x, w = 0) => flip ? VW - x - w : x, al = flip ? 'right' : 'left';
   a.hpTrail = a.hpTrail == null ? a.hp : Math.max(a.hp, a.hpTrail - a.maxHp * 0.0045);
   const hpLow = a.hp / a.maxHp < 0.3;
   if (hpLow && side === 0) {   // low HP: the screen edges throb red
     const k = 0.5 + 0.5 * Math.sin(now / 160);
-    const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.45, VW / 2, VH / 2, VW * 0.62);
-    vg.addColorStop(0, 'rgba(160,0,0,0)'); vg.addColorStop(1, `rgba(170,0,0,${0.25 + 0.2 * k})`);
-    ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+    // B5: one gradient per screen size, its outer stop at full strength; the throb is globalAlpha (the same colours: the
+    // gradient's alpha runs 0 -> 1 and is scaled by the same amount the old stop carried)
+    if (!HUD_VIG.g || HUD_VIG.w !== VW || HUD_VIG.h !== VH) {
+      const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.45, VW / 2, VH / 2, VW * 0.62);
+      vg.addColorStop(0, 'rgba(160,0,0,0)'); vg.addColorStop(1, 'rgba(170,0,0,1)'); HUD_VIG.g = vg; HUD_VIG.w = VW; HUD_VIG.h = VH;
+    }
+    const ga = ctx.globalAlpha; ctx.globalAlpha = ga * (0.25 + 0.2 * k); ctx.fillStyle = HUD_VIG.g; ctx.fillRect(0, 0, VW, VH); ctx.globalAlpha = ga;
   }
   const world = window.GAME && GAME.profile && GAME.scene === 'world' && side === 0;
   const pr = world ? GAME.profile : null;
@@ -235,7 +215,7 @@ function drawHUD(a, side, now, label) {
   hudNine('assets/hud_panel_warm.png', X(px - 4, pw + 8), py - 5, pw + 8, ph + 8, 0.5);
   if (hpLow) { ctx.fillStyle = `rgba(220,30,30,${0.1 + 0.08 * Math.sin(now / 160)})`; ctx.fillRect(X(px + 2, pw - 4), py, pw - 4, ph - 3); }
   // ---- name line: the hero's name, then the class in gold
-  const nx = X(px + 8), name = `Lv ${a.lv || 1}  ` + (world ? ((pr.look && pr.look.name) || 'Hero') + (pr.look && pr.look.title ? ' ' + pr.look.title : '') : label), cls = world ? className(pr.cls) : '';
+  const nx = X(px + 8), name = `Lv ${a.lv || 1}${world && pr && pr.asc && pr.asc.lv ? ` ✦${pr.asc.lv}` : ''}  ` + (world ? ((pr.look && pr.look.name) || 'Hero') + (pr.look && pr.look.title ? ' ' + pr.look.title : '') : label), cls = world ? className(pr.cls) : '';
   ctx.save(); ctx.beginPath(); ctx.rect(X(px + 6, pw - 12), py + 1, pw - 12, 11); ctx.clip();
   text(name, nx, py + 7, '#fff4e0', 7.5, al);
   if (cls) text(cls.toUpperCase(), nx + (flip ? -1 : 1) * (textW(name, 7.5) + 6), py + 7.3, '#e8be64', 5.5, al);
@@ -323,59 +303,7 @@ function drawComboCounter(a, now) {
   if (word) text(word, 0, 28, col, 8 * (1 + 0.3 * (pop - 1)), 'right');
   ctx.restore();
 }
-function drawHUDClassic(a, side, now, label) {
-  const right = side === 1, W = 196, H = 34;
-  const x0 = right ? VW - 8 - W : 8, y0 = 6;
-  a.hpTrail = a.hpTrail == null ? a.hp : Math.max(a.hp, a.hpTrail - a.maxHp * 0.0045);
-  const hpLow = a.hp / a.maxHp < 0.3;
-  // plate: dark glass, angled outer end, gold rim + inner hairline
-  const px = right ? x0 : x0 + 14, pw = W - 14;
-  const plate = () => {
-    ctx.beginPath();
-    if (!right) { ctx.moveTo(px, y0); ctx.lineTo(px + pw, y0); ctx.lineTo(px + pw - 12, y0 + H); ctx.lineTo(px, y0 + H); }
-    else { ctx.moveTo(px, y0); ctx.lineTo(px + pw, y0); ctx.lineTo(px + pw, y0 + H); ctx.lineTo(px + 12, y0 + H); }
-    ctx.closePath();
-  };
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 5 * RES; ctx.shadowOffsetY = 2 * RES;
-  const pg = ctx.createLinearGradient(0, y0, 0, y0 + H); pg.addColorStop(0, 'rgba(48,32,20,0.94)'); pg.addColorStop(1, 'rgba(12,8,20,0.94)');
-  ctx.fillStyle = pg; plate(); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = goldFrameGrad(y0, H); ctx.lineWidth = 1.1; plate(); ctx.stroke();
-  ctx.save(); plate(); ctx.clip();
-  ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(px, y0, pw, H * 0.45);   // glass sheen on the upper half
-  ctx.restore();
-  // level emblem overlapping the plate's inner end
-  const ex = right ? x0 + W - 2 : x0 + 12, ey = y0 + H / 2;
-  levelEmblem(ex, ey, a.lv, now, hpLow);
-  // text + bars
-  const bx = right ? px + 14 : px + 16, bw = pw - 38;
-  ctx.save(); ctx.beginPath(); ctx.rect(bx - 2, y0 + 1, bw + 4, 10); ctx.clip();
-  text(label, right ? bx + bw : bx, y0 + 6.5, '#fff1d6', 7, right ? 'right' : 'left');
-  ctx.restore();
-  const hpCols = hpLow ? ['#ff9a8a', '#e8302a', '#7a0c0c'] : ['#ff9a7a', '#e2463a', '#8a1a14'];
-  slantBar(bx, y0 + 12, bw, 8, a.hp / a.maxHp, hpGhost(a, 'ghHud', Math.max(0, a.hp / a.maxHp), now), hpCols, `${Math.ceil(a.hp)} / ${a.maxHp}`, right);
-  if (a.shield > 0) { ctx.fillStyle = 'rgba(170,225,255,0.9)'; ctx.fillRect(bx + 6, y0 + 12.2, (bw - 10) * Math.min(1, a.shield / a.maxHp), 1.5); }
-  slantBar(right ? bx + bw * 0.3 : bx, y0 + 22.5, bw * 0.7, 5.5, a.mp / a.maxMp, 0, ['#9ad8ff', '#3a7cf0', '#13307a'], `${Math.floor(a.mp)}`, right);
-  if (!right && window.GAME && GAME.profile && GAME.scene === 'world') {
-    const pr = GAME.profile, need = expNeed(pr.lv || 1), k = Math.min(1, (pr.exp || 0) / need);
-    ctx.fillStyle = 'rgba(0,0,0,0.7)'; ctx.fillRect(px + 4, y0 + H - 3, pw - 18, 2);
-    const eg = ctx.createLinearGradient(px, 0, px + pw, 0); eg.addColorStop(0, '#a8661c'); eg.addColorStop(1, '#ffe08a');
-    const fx = expFx(pr, k, now);
-    ctx.fillStyle = eg; ctx.fillRect(px + 4, y0 + H - 3, (pw - 18) * fx.k, 2);
-    if (fx.glint > 0) { ctx.fillStyle = `rgba(255,255,255,${0.9 * fx.glint})`; ctx.fillRect(px + 4 + (pw - 18) * fx.from, y0 + H - 3.5, (pw - 18) * Math.max(0, fx.k - fx.from), 3); }   // (the newly earned part glints)
-    if (pr.restedExp > 0) { const r = Math.min(1 - k, pr.restedExp / need); ctx.fillStyle = 'rgba(120,190,255,0.75)'; ctx.fillRect(px + 4 + (pw - 18) * k, y0 + H - 3, (pw - 18) * r, 2); }   // rested EXP (sessionrecap.js)
-    text(`EXP ${Math.floor(k * 100)}%`, bx + bw * 0.7 + 4, y0 + 25.4, '#e8c878', 5.5, 'left');
-    // coins + unspent stat points under the frame
-    coinIcon(px + 6, y0 + H + 8, 10);
-    text(`${pr.coins || 0}`, px + 13, y0 + H + 8.3, '#ffd23f', 7, 'left');
-    const sp = statPoints(pr);
-    if (sp > 0) text(`+${sp} stat pts`, px + 34, y0 + H + 8.3, `rgba(255,170,90,${0.7 + 0.3 * Math.sin(now / 250)})`, 6.5, 'left');
-  }
-  // status icons
-  if (a.combo >= 2) {
-    const pulse = 1 + Math.max(0, a.comboT - 1100) / 300;
-    text(a.combo + ' HITS', right ? VW - 12 : 12, 76, '#ffd23f', Math.round(15 * pulse), right ? 'right' : 'left');
-  }
-}
+// C9 (2026-11-27): drawHUDClassic() removed here, it was never called.
 
 // ---------------------------------------------------------------- action bar (bottom, centred on cx)
 // [Q][E][R]  ⟨LAYER⟩  [C fusion][dash]. While transcended, picked cards lift and glow; LAYER shows UNLEASH ×n.
@@ -391,9 +319,9 @@ function skillSlot(x, y, s, card, el, now, o = {}) {
   ctx.restore();
   // element-lit well
   const ec = el ? ELEMENTS[el].col : '#ffd23f';
-  const g = ctx.createRadialGradient(x + s / 2, y + s * 0.6, 1, x + s / 2, y + s / 2, s * 0.75);
-  g.addColorStop(0, card ? hexA(ec, 0.55) : 'rgba(40,30,50,0.5)'); g.addColorStop(1, '#0e0a16');
-  ctx.fillStyle = g; rrect(ctx, x, y, s, s, 3); ctx.fill();
+  hudWell(x, y, s);   // (2026-11-27, the user: the slots' backgrounds "don't fit the aesthetic of the HUD": one warm well for every slot)
+  if (card) { const eg = ctx.createRadialGradient(x + s / 2, y + s * 0.85, 1, x + s / 2, y + s * 0.85, s * 0.55); eg.addColorStop(0, hexA(ec, 0.28)); eg.addColorStop(1, hexA(ec, 0));   // (the element: a faint glow under the card and a thin line along the bottom)
+    ctx.fillStyle = eg; rrect(ctx, x, y, s, s, 3); ctx.fill(); ctx.fillStyle = hexA(ec, 0.85); ctx.fillRect(x + 3, y + s - 2.2, s - 6, 1.2); }
   if (card) {
     ctx.save(); rrect(ctx, x + 1, y + 1, s - 2, s - 2, 3); ctx.clip();
     if (card.fusion) card.fusion.slice(0, 2).forEach((p, i) => monsterPreview(cardIconSpecies(p), x + i * s / 2 - 1, y + 2, s / 2 + 2, s - 4, p.tier, 0));
@@ -459,7 +387,8 @@ function drawSpellBar(a, keysLbl, cx, y, now) {
   if (!a.fusion) text('FUSION', fx + s / 2, sy + s / 2, 'rgba(200,170,120,0.45)', 5.5);
   const dx = fx + s + gap + s / 2, dy = sy + s / 2, cd = (a.dashCd || 0) / 1000;
   actionSlot(dx - s / 2, sy, s, a.state === 'dashing' ? '#3ab0e0' : '#123a58');
-  text('»', dx, dy + 0.5, cd > 0 ? '#5a7a8a' : '#ffffff', 13);
+  { const G = window.GAME, pr = G && G.world && a === G.world.player && G.profile, bt = pr && (pr.gear || []).find(q => q.uid === (pr.eq || {}).boots);   // (2026-11-27, the user: dash shows your equipped boots; none on: the blue boots)
+    ctx.save(); ctx.globalAlpha = cd > 0 ? 0.45 : 1; iconCentered('items', bt && bt.icon != null ? bt.icon : HUD_ICON.dash, dx, dy, s - 6); ctx.restore(); }
   if (a.counterT > 0) { ctx.strokeStyle = heroLayer(a).bloom; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 70); ctx.lineWidth = 1.6; rrect(ctx, dx - s / 2, sy, s, s, 3); ctx.stroke(); ctx.globalAlpha = 1; }   // a perfect dodge: the dash is back, and the counter is open (guard.js)
   if (cd > 0) { ctx.save(); rrect(ctx, dx - s / 2, sy, s, s, 3); ctx.clip(); ctx.fillStyle = 'rgba(0,0,0,0.66)'; ctx.beginPath(); ctx.moveTo(dx, dy); ctx.arc(dx, dy, s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, cd * 1000 / (a.dashCdMax || DASH.cd))); ctx.closePath(); ctx.fill(); ctx.restore(); if (cd > 1) text(String(Math.ceil(cd)), dx, dy + 0.5, '#ffffff', 9); }
   keyGem(keysLbl[4] || 'Dash', dx - Math.max(9, textW(keysLbl[4] || 'Dash', 6) + 4) / 2 + 1, sy + s + 4);
@@ -472,7 +401,20 @@ function drawSpellBar(a, keysLbl, cx, y, now) {
 // BLOCK: a shield gem. Hold its key, or hold the mouse on it, to guard; it lights up while guarding and flashes
 // gold during the perfect-block (parry) window.
 // a square slot for an action (dash, block), the same frame as the spell slots
-function actionSlot(x, y, s, col) { hudNine('assets/hud_slot_warm.png', x - 3, y - 3, s + 6, s + 6, 0.3); ctx.fillStyle = col; rrect(ctx, x, y, s, s, 3); ctx.fill(); }
+const HUD_ICON = { dash: ITEM2_BASE + 630, block: ITEM2_BASE + 696, items: ITEM2_BASE + 1053 };   // (from the game's item art, picked by the user 2026-11-27)
+// THE WARM WELL every HUD slot sits in: dark cocoa, a soft gold inner rim, a glassy sheen at the top (matches the tray and the
+// LAYER crest). An action slot's state (dashing, guarding, broken) lights its rim instead of filling it.
+function hudWell(x, y, s) {
+  const g = ctx.createLinearGradient(0, y, 0, y + s); g.addColorStop(0, '#3e2818'); g.addColorStop(1, '#160d07');
+  ctx.fillStyle = g; rrect(ctx, x, y, s, s, 3); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,184,96,0.45)'; ctx.lineWidth = 0.7; rrect(ctx, x + 1.2, y + 1.2, s - 2.4, s - 2.4, 2.5); ctx.stroke();
+  const gl = ctx.createLinearGradient(0, y, 0, y + s * 0.5); gl.addColorStop(0, 'rgba(255,236,200,0.14)'); gl.addColorStop(1, 'rgba(255,236,200,0)'); ctx.fillStyle = gl; rrect(ctx, x + 1, y + 1, s - 2, s * 0.45, 3); ctx.fill();
+}
+const ACTION_IDLE = ['#123a58', '#1a2a48'];
+function actionSlot(x, y, s, col) {
+  hudNine('assets/hud_slot_warm.png', x - 3, y - 3, s + 6, s + 6, 0.3); hudWell(x, y, s);
+  if (col && !ACTION_IDLE.includes(col)) { ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 6 * RES; ctx.strokeStyle = col; ctx.lineWidth = 1.4; rrect(ctx, x + 0.7, y + 0.7, s - 1.4, s - 1.4, 3); ctx.stroke(); ctx.restore(); }
+}
 function drawBlockButton(a, cx, cy, key, now) {
   const s = SLOT, R = s / 2, on = a.state === 'block', perfect = on && a.blockT < guardPerfect(a), hit = Math.max(0, a.blockFlash || 0) / 160;
   a.blockHeld = !!(mouse.down && Math.abs(mouse.x - cx) < R + 2 && Math.abs(mouse.y - cy) < R + 2);
@@ -484,15 +426,10 @@ function drawBlockButton(a, cx, cy, key, now) {
   }
   actionSlot(cx - R, cy - R, s, a.gBroken ? '#4a1a1a' : on ? '#2a6ab0' : '#1a2a48');
   { const k = a.gstPct != null ? a.gstPct / 100 : 1, HL = heroLayer(a), h = Math.round((s - 2) * k);   // GUARD STAMINA: the slot fills from the bottom in your Layer's colour (guard.js)
-    ctx.save(); ctx.globalAlpha = a.gBroken ? 0.5 : 0.45; ctx.fillStyle = a.gBroken ? '#ff6a4a' : HL.bloom; rrect(ctx, cx - R + 1, cy + R - 1 - h, s - 2, h, 2); ctx.fill(); ctx.restore(); }
+    const bw = Math.round((s - 6) * k); ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(cx - R + 3, cy + R - 3.5, s - 6, 2); ctx.fillStyle = a.gBroken ? '#ff6a4a' : HL.bloom; ctx.fillRect(cx - R + 3, cy + R - 3.5, bw, 2); ctx.restore(); }   // (a thin bar along the bottom now, not a filled slot)
   if (perfect) { ctx.strokeStyle = '#ffe08a'; ctx.lineWidth = 1.8; rrect(ctx, cx - R, cy - R, s, s, 3); ctx.stroke(); }
-  // shield emblem
-  ctx.save(); ctx.translate(cx, cy + 0.5); ctx.scale(1.1, 1.1);
-  ctx.beginPath(); ctx.moveTo(0, -7.5); ctx.lineTo(6, -5); ctx.lineTo(5.2, 1.5); ctx.quadraticCurveTo(3.5, 5.5, 0, 7.5); ctx.quadraticCurveTo(-3.5, 5.5, -5.2, 1.5); ctx.lineTo(-6, -5); ctx.closePath();
-  ctx.fillStyle = on ? '#ffffff' : '#d8e4f0'; ctx.fill();
-  ctx.strokeStyle = '#1a2a40'; ctx.lineWidth = 0.8; ctx.stroke();
-  ctx.fillStyle = on ? '#4a9aff' : '#6a7a90'; ctx.fillRect(-0.8, -5, 1.6, 10); ctx.fillRect(-4, -1.5, 8, 1.6);
-  ctx.restore();
+  // the shield: the game's own silver shield (2026-11-27, the user picked it; there is no shield gear slot)
+  ctx.save(); ctx.globalAlpha = a.gBroken ? 0.6 : 1; iconCentered('items', HUD_ICON.block, cx, cy + 0.5, s - 6); ctx.restore();
   if (a.gBroken) {   // broken: a crack across the shield until it is back to 40%
     ctx.strokeStyle = '#ff8a6a'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(cx - 2, cy - 8); ctx.lineTo(cx + 1, cy - 3); ctx.lineTo(cx - 2, cy + 1); ctx.lineTo(cx + 2, cy + 7); ctx.stroke();
   }
@@ -516,45 +453,54 @@ function drawLayerButton(a, cx, cy, key, now) {
   const R = 16, cd = Math.max(0, a.layerCd || 0) / (a.layerCdMax || LAYER.cd), ready = cd <= 0, active = a.transcend > 0, lit = ready || active;
   const n = active ? (a.layerSel || []).filter(Boolean).length : 0;
   const oct = r => { ctx.beginPath(); for (let i = 0; i < 8; i++) { const t = Math.PI / 8 + i * Math.PI / 4; i ? ctx.lineTo(cx + Math.cos(t) * r, cy + Math.sin(t) * r) : ctx.moveTo(cx + Math.cos(t) * r, cy + Math.sin(t) * r); } ctx.closePath(); };
-  const gold = lit ? goldFrameGrad(cy - R, R * 2) : (() => { const g = ctx.createLinearGradient(0, cy - R, 0, cy + R); g.addColorStop(0, '#b8a888'); g.addColorStop(0.5, '#6a5a40'); g.addColorStop(1, '#a89878'); return g; })();
-  // sunburst rays + halo
-  if (lit) {
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    const hg = ctx.createRadialGradient(cx, cy, 4, cx, cy, R * 2.4);
-    hg.addColorStop(0, active ? 'rgba(255,250,230,0.7)' : 'rgba(255,215,120,0.45)'); hg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = hg; ctx.fillRect(cx - R * 2.5, cy - R * 2.5, R * 5, R * 5);
-    ctx.translate(cx, cy); ctx.rotate(now / (active ? 1400 : 4000));
-    for (let i = 0; i < 12; i++) {
-      ctx.rotate(Math.PI / 6);
-      const len = R * (i % 2 ? 1.75 : 2.15) * (0.92 + 0.08 * Math.sin(now / 300 + i));
-      const rg = ctx.createLinearGradient(0, 0, len, 0);
-      rg.addColorStop(0, active ? 'rgba(255,255,255,0.55)' : 'rgba(255,220,130,0.45)'); rg.addColorStop(1, 'rgba(255,200,80,0)');
-      ctx.fillStyle = rg; ctx.beginPath(); ctx.moveTo(R * 0.6, -2.2); ctx.lineTo(len, 0); ctx.lineTo(R * 0.6, 2.2); ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-  }
+  // (2026-11-27, the user: "the fake-looking glow around the Layer icon looks bad": the big halo and the spinning sunburst rays that
+  // were drawn here are gone; ready shows on the crest itself: bright gold, a slow shimmer, the studs lighting in turn)
   // gold octagon seal with an engraved inner ring and gem studs
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = 4 * RES; ctx.shadowOffsetY = 1.5 * RES;
-  ctx.fillStyle = gold; oct(R); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = '#3a1e04'; ctx.lineWidth = 0.9; oct(R); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,250,220,0.75)'; ctx.lineWidth = 0.6; oct(R - 1.4); ctx.stroke();
-  ctx.strokeStyle = 'rgba(60,30,4,0.6)'; ctx.lineWidth = 0.6; oct(R - 3.4); ctx.stroke();
-  for (let i = 0; i < 8; i++) {   // studs at the corners: alternating ruby and sapphire
-    const t = Math.PI / 8 + i * Math.PI / 4, sx = cx + Math.cos(t) * (R - 2.3), sy = cy + Math.sin(t) * (R - 2.3);
-    const sg = ctx.createRadialGradient(sx - 0.4, sy - 0.4, 0.1, sx, sy, 1.3);
-    sg.addColorStop(0, '#ffffff'); sg.addColorStop(0.4, lit ? (i % 2 ? '#ff3a5a' : '#4aa0ff') : '#8a8090'); sg.addColorStop(1, '#1a0a20');
-    ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sx, sy, 1.3, 0, Math.PI * 2); ctx.fill();
+  // B5: the seal (its shadowed gold, the rings and the eight studs) is baked once per lit / dim state (hbStamp, hudbake.js); the
+  // stud that lights in turn is drawn over it after (the studs never overlap, so the order between them doesn't matter)
+  const octG = (g, r) => { g.beginPath(); for (let i = 0; i < 8; i++) { const t = Math.PI / 8 + i * Math.PI / 4; i ? g.lineTo(cx + Math.cos(t) * r, cy + Math.sin(t) * r) : g.moveTo(cx + Math.cos(t) * r, cy + Math.sin(t) * r); } g.closePath(); };
+  const seal = g => {
+    const gold = lit ? goldFrameGrad(cy - R, R * 2, g) : (() => { const gr = g.createLinearGradient(0, cy - R, 0, cy + R); gr.addColorStop(0, '#b8a888'); gr.addColorStop(0.5, '#6a5a40'); gr.addColorStop(1, '#a89878'); return gr; })();
+    g.save(); g.shadowColor = 'rgba(0,0,0,0.75)'; g.shadowBlur = 4 * RES; g.shadowOffsetY = 1.5 * RES;
+    g.fillStyle = gold; octG(g, R); g.fill(); g.restore();
+    g.strokeStyle = '#3a1e04'; g.lineWidth = 0.9; octG(g, R); g.stroke();
+    g.strokeStyle = 'rgba(255,250,220,0.75)'; g.lineWidth = 0.6; octG(g, R - 1.4); g.stroke();
+    g.strokeStyle = 'rgba(60,30,4,0.6)'; g.lineWidth = 0.6; octG(g, R - 3.4); g.stroke();
+    for (let i = 0; i < 8; i++) {   // studs at the corners: alternating ruby and sapphire
+      const t = Math.PI / 8 + i * Math.PI / 4, sx = cx + Math.cos(t) * (R - 2.3), sy = cy + Math.sin(t) * (R - 2.3);
+      const sg = g.createRadialGradient(sx - 0.4, sy - 0.4, 0.1, sx, sy, 1.3);
+      sg.addColorStop(0, '#ffffff'); sg.addColorStop(0.4, lit ? (i % 2 ? '#ff3a5a' : '#4aa0ff') : '#8a8090'); sg.addColorStop(1, '#1a0a20');
+      g.fillStyle = sg; g.beginPath(); g.arc(sx, sy, 1.3, 0, Math.PI * 2); g.fill();
+    }
+  };
+  if (!(typeof hbStamp === 'function' && hbStamp('lseal|' + (lit ? 1 : 0) + '|' + RES, cx - R, cy - R, R * 2, R * 2, Math.ceil(4 * RES * 1.5 + 1.5 * RES) + 3, seal))) seal(ctx);
+  if (ready && !active) {   // (ready: the studs light one after another)
+    const turn = Math.floor(now / 450) % 8, t = Math.PI / 8 + turn * Math.PI / 4, sx = cx + Math.cos(t) * (R - 2.3), sy = cy + Math.sin(t) * (R - 2.3);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.beginPath(); ctx.arc(sx, sy, 1.5, 0, Math.PI * 2); ctx.fill();
+  }
+  if (ready && !active) {   // ready: a soft shimmer runs across the gold once every few seconds
+    const k = (now % 4200) / 900; if (k < 1) { ctx.save(); oct(R); ctx.clip(); const sx = cx - R + k * R * 2.4, sg2 = ctx.createLinearGradient(sx - 6, cy - R, sx + 6, cy + R);
+      sg2.addColorStop(0, 'rgba(255,250,220,0)'); sg2.addColorStop(0.5, 'rgba(255,250,220,0.45)'); sg2.addColorStop(1, 'rgba(255,250,220,0)'); ctx.fillStyle = sg2; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); ctx.restore(); }
+  }
+  if (active) {   // active: a thin steady glow round the rim in the Layer's colour, nothing spinning
+    const col = (typeof heroLayer === 'function' && heroLayer(a).bloom) || '#9fd8ff'; ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 5 * RES; ctx.strokeStyle = col; ctx.lineWidth = 1.2; oct(R + 0.6); ctx.stroke(); ctx.restore();
   }
   // the crystal: a faceted sapphire (white-hot while ascended)
   const cr = R - 4.6;
-  const crg = ctx.createRadialGradient(cx - 3, cy - 4, 0.5, cx, cy, cr * 1.2);
-  if (active) { crg.addColorStop(0, '#ffffff'); crg.addColorStop(0.5, '#d8f0ff'); crg.addColorStop(1, '#5aa0ff'); }
-  else if (ready) { crg.addColorStop(0, '#e8f6ff'); crg.addColorStop(0.35, '#4a8cff'); crg.addColorStop(1, '#0a1a5a'); }
-  else { crg.addColorStop(0, '#6a6a80'); crg.addColorStop(1, '#14141e'); }
-  ctx.fillStyle = crg; oct(cr); ctx.fill();
+  // B5: the crystal and its facets are baked once per state (hbStamp, hudbake.js); the sweeping glint is drawn fresh over them
+  const crystal = g => {
+    const crg = g.createRadialGradient(cx - 3, cy - 4, 0.5, cx, cy, cr * 1.2);
+    if (active) { crg.addColorStop(0, '#ffffff'); crg.addColorStop(0.5, '#d8f0ff'); crg.addColorStop(1, '#5aa0ff'); }
+    else if (ready) { crg.addColorStop(0, '#e8f6ff'); crg.addColorStop(0.35, '#4a8cff'); crg.addColorStop(1, '#0a1a5a'); }
+    else { crg.addColorStop(0, '#6a6a80'); crg.addColorStop(1, '#14141e'); }
+    g.fillStyle = crg; octG(g, cr); g.fill();
+    g.save(); octG(g, cr); g.clip();
+    g.strokeStyle = lit ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.12)'; g.lineWidth = 0.5;   // facets
+    for (let i = 0; i < 8; i++) { const t = Math.PI / 8 + i * Math.PI / 4; g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(t) * cr, cy + Math.sin(t) * cr); g.stroke(); }
+    g.restore();
+  };
+  if (!(typeof hbStamp === 'function' && hbStamp('lcrys|' + (active ? 2 : ready ? 1 : 0), cx - cr, cy - cr, cr * 2, cr * 2, 3, crystal))) crystal(ctx);
   ctx.save(); oct(cr); ctx.clip();
-  ctx.strokeStyle = lit ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.12)'; ctx.lineWidth = 0.5;   // facets
-  for (let i = 0; i < 8; i++) { const t = Math.PI / 8 + i * Math.PI / 4; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(t) * cr, cy + Math.sin(t) * cr); ctx.stroke(); }
   if (lit) {   // a glint sweeping across the crystal
     const k = ((now / 1800) % 1.6) - 0.3, gx = cx - cr + k * cr * 2;
     const gg = ctx.createLinearGradient(gx - 4, cy - cr, gx + 4, cy + cr);
@@ -788,16 +734,24 @@ const SOUL_COL = { o: '#0a3a24', L: '#5ae0a8', W: '#ffffff', G: '#2a9a6a' };
 function drawSoulWisp(x, y) { ctx.save(); SOUL_PIX.forEach((row, j) => { for (let i = 0; i < row.length; i++) { const c = SOUL_COL[row[i]]; if (!c) continue; ctx.fillStyle = c; ctx.fillRect(x + i, y + j, 1, 1); } }); ctx.restore(); }
 function hudPill(P, col, label, tc = '#f0ecff', ty = P.y + P.h / 2 + 0.4) {
   const hov = mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h, r = Math.min(5, P.h / 2);
-  const g = ctx.createLinearGradient(0, P.y, 0, P.y + P.h); g.addColorStop(0, hov ? 'rgba(84,56,36,0.94)' : 'rgba(62,40,24,0.9)'); g.addColorStop(1, 'rgba(26,15,9,0.92)');   // (warm cocoa, like the message pills)
-  ctx.fillStyle = g; rrect(ctx, P.x, P.y, P.w, P.h, r); ctx.fill();
-  const wg = ctx.createLinearGradient(P.x, 0, P.x + P.w, 0); wg.addColorStop(0, hexA(col, hov ? 0.3 : 0.18)); wg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = wg; rrect(ctx, P.x, P.y, P.w, P.h, r); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(P.x + r, P.y + 1, P.w - r * 2, 0.8);
-  ctx.strokeStyle = hexA(col, hov ? 1 : 0.75); ctx.lineWidth = 0.9; rrect(ctx, P.x + 0.5, P.y + 0.5, P.w - 1, P.h - 1, r); ctx.stroke();
   const m = /^(\w+): (.*)$/.exec(label);
-  if (!m) { text(label, P.x + P.w / 2, ty, tc, 7); return; }
   const b = P.h - 5, bx = P.x + 3, by = P.y + 2.5;
-  // the key: a dark cap ringed in the pill's colour, its letter bright (dark letters on the coloured cap were hard to read)
-  ctx.fillStyle = 'rgba(12,7,18,0.95)'; rrect(ctx, bx, by, b, b, 2.5); ctx.fill(); ctx.strokeStyle = col; ctx.lineWidth = 1; rrect(ctx, bx + 0.5, by + 0.5, b - 1, b - 1, 2.5); ctx.stroke();
+  // B5: the pill and its key cap (no text) are baked once per size, colour and hover (hbStamp, hudbake.js) and stamped after
+  const body = g => {
+    const gr = g.createLinearGradient(0, P.y, 0, P.y + P.h); gr.addColorStop(0, hov ? 'rgba(84,56,36,0.94)' : 'rgba(62,40,24,0.9)'); gr.addColorStop(1, 'rgba(26,15,9,0.92)');   // (warm cocoa, like the message pills)
+    g.fillStyle = gr; rrect(g, P.x, P.y, P.w, P.h, r); g.fill();
+    const wg = g.createLinearGradient(P.x, 0, P.x + P.w, 0); wg.addColorStop(0, hexA(col, hov ? 0.3 : 0.18)); wg.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = wg; rrect(g, P.x, P.y, P.w, P.h, r); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(P.x + r, P.y + 1, P.w - r * 2, 0.8);
+    g.strokeStyle = hexA(col, hov ? 1 : 0.75); g.lineWidth = 0.9; rrect(g, P.x + 0.5, P.y + 0.5, P.w - 1, P.h - 1, r); g.stroke();
+    if (!m) return;
+    // the key: a dark cap ringed in the pill's colour, its letter bright (dark letters on the coloured cap were hard to read)
+    g.fillStyle = 'rgba(12,7,18,0.95)'; rrect(g, bx, by, b, b, 2.5); g.fill(); g.strokeStyle = col; g.lineWidth = 1; rrect(g, bx + 0.5, by + 0.5, b - 1, b - 1, 2.5); g.stroke();
+  };
+  if (typeof hbStamp === 'function' && hbStamp('pill|' + col + '|' + (hov ? 1 : 0) + '|' + (m ? 1 : 0), P.x, P.y, P.w, P.h, 3, body)) {
+    // (the styles the drawing used to leave set, for whatever draws next)
+    if (m) { ctx.fillStyle = 'rgba(12,7,18,0.95)'; ctx.strokeStyle = col; ctx.lineWidth = 1; } else { ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.strokeStyle = hexA(col, hov ? 1 : 0.75); ctx.lineWidth = 0.9; }
+  } else body(ctx);
+  if (!m) { text(label, P.x + P.w / 2, ty, tc, 7); return; }
   text(m[1], bx + b / 2, by + b / 2 + 0.4, '#ffffff', 6.5);
   text(m[2], bx + b + 3 + (P.x + P.w - bx - b - 3) / 2 - 1, ty, tc, 7);
 }
@@ -829,10 +783,15 @@ function keyHints(str, y, col = '#e8e2cf') {
   segs.forEach((s, i) => {
     if (s.k) {
       const w = kw(s.k), ky = y - 5;
-      const g = ctx.createLinearGradient(0, ky, 0, ky + 10); g.addColorStop(0, 'rgba(104,70,44,0.98)'); g.addColorStop(1, 'rgba(54,34,20,0.98)');   // (a warm wooden keycap)
-      ctx.fillStyle = g; rrect(ctx, x, ky, w, 10, 2.5); ctx.fill();
-      ctx.strokeStyle = 'rgba(232,190,100,0.75)'; ctx.lineWidth = 0.6; rrect(ctx, x + 0.3, ky + 0.3, w - 0.6, 9.4, 2.5); ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x + 1.5, ky + 1, w - 3, 0.7);
+      // B5: the keycap is baked once per width (hbStamp, hudbake.js)
+      const cap = g => {
+        const gr = g.createLinearGradient(0, ky, 0, ky + 10); gr.addColorStop(0, 'rgba(104,70,44,0.98)'); gr.addColorStop(1, 'rgba(54,34,20,0.98)');   // (a warm wooden keycap)
+        g.fillStyle = gr; rrect(g, x, ky, w, 10, 2.5); g.fill();
+        g.strokeStyle = 'rgba(232,190,100,0.75)'; g.lineWidth = 0.6; rrect(g, x + 0.3, ky + 0.3, w - 0.6, 9.4, 2.5); g.stroke();
+        g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(x + 1.5, ky + 1, w - 3, 0.7);
+      };
+      if (typeof hbStamp === 'function' && hbStamp('hcap', x, ky, w, 10, 2, cap)) { ctx.strokeStyle = 'rgba(232,190,100,0.75)'; ctx.lineWidth = 0.6; ctx.fillStyle = 'rgba(255,255,255,0.18)'; }
+      else cap(ctx);
       text(s.k, x + w / 2, y + 0.3, '#ffe9a8', KS); if (typeof tapHint === 'function' && !(window.GAME && GAME.menu)) tapHint(s.k, x, ky, w, 10); x += w + 3;
     }
     text(s.a, x, y + 0.3, col, AS, 'left'); x += textW(s.a, AS);
@@ -849,10 +808,16 @@ function keyHints(str, y, col = '#e8e2cf') {
     const W = kw + aw + 8, H = 13, bob = Math.sin(performance.now() / 380) * 0.8, x0 = Math.round(x - W / 2), yy = y + bob;
     const c = typeof col === 'string' && col[0] === '#' ? col : '#ffffff';
     ctx.fillStyle = 'rgba(46,28,18,0.62)'; rrect(ctx, x0, yy - H / 2, W, H, 6.5); ctx.fill();   // (warm cocoa)
-    const kx = x0 + 4, ky = yy - 5, g = ctx.createLinearGradient(0, ky, 0, ky + 10); g.addColorStop(0, 'rgba(110,74,46,0.98)'); g.addColorStop(1, 'rgba(56,36,22,0.98)');
-    ctx.fillStyle = g; rrect(ctx, kx, ky, kw, 10, 2.5); ctx.fill();
-    ctx.strokeStyle = 'rgba(232,190,100,0.85)'; ctx.lineWidth = 0.6; rrect(ctx, kx + 0.3, ky + 0.3, kw - 0.6, 9.4, 2.5); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(kx + 1.5, ky + 1, kw - 3, 0.7);
+    const kx = x0 + 4, ky = yy - 5;
+    // B5: the Enter keycap is baked once per width (hbStamp, hudbake.js)
+    const cap = g => {
+      const gr = g.createLinearGradient(0, ky, 0, ky + 10); gr.addColorStop(0, 'rgba(110,74,46,0.98)'); gr.addColorStop(1, 'rgba(56,36,22,0.98)');
+      g.fillStyle = gr; rrect(g, kx, ky, kw, 10, 2.5); g.fill();
+      g.strokeStyle = 'rgba(232,190,100,0.85)'; g.lineWidth = 0.6; rrect(g, kx + 0.3, ky + 0.3, kw - 0.6, 9.4, 2.5); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.2)'; g.fillRect(kx + 1.5, ky + 1, kw - 3, 0.7);
+    };
+    if (typeof hbStamp === 'function' && hbStamp('ecap', kx, ky, kw, 10, 2, cap)) { ctx.strokeStyle = 'rgba(232,190,100,0.85)'; ctx.lineWidth = 0.6; ctx.fillStyle = 'rgba(255,255,255,0.2)'; }
+    else cap(ctx);
     t0('Enter', kx + kw / 2, yy + 0.3, '#ffe9a8', KS);
     if (rest) t0(rest, kx + kw + 4, yy + 0.3, c, AS, 'left');
     if (/^▲/.test(str)) { ctx.fillStyle = 'rgba(255,233,168,0.9)'; ctx.beginPath(); ctx.moveTo(x, yy - H / 2 - 4); ctx.lineTo(x - 3, yy - H / 2 - 1); ctx.lineTo(x + 3, yy - H / 2 - 1); ctx.closePath(); ctx.fill(); }   // (a door: a little arrow up)
@@ -861,7 +826,8 @@ function keyHints(str, y, col = '#e8e2cf') {
   // (people, trees, night) is down, so nothing can cover them (an NPC used to hide 'fill watering can')
   let PQ = null;
   text = function (str, x, y, col, size = 10, align = 'center', bold) {
-    if (typeof str === 'string' && size <= 7.5 && align === 'center' && /^(▲ ?)?Enter(:|$)/.test(str) && window.GAME && GAME.scene === 'world' && !GAME.menu) {
+    // (B7: the first letter is checked before the pattern: only 'E' or '▲' can start a prompt)
+    if (size <= 7.5 && align === 'center' && typeof str === 'string' && (str.charCodeAt(0) === 69 || str.charCodeAt(0) === 0x25B2) && /^(▲ ?)?Enter(:|$)/.test(str) && window.GAME && GAME.scene === 'world' && !GAME.menu) {
       if (PQ) { PQ.push([str, x, y, col, size, ctx.getTransform(), ctx.globalAlpha]); return; }
       return promptBubble(str, x, y, col, size);
     }

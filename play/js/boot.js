@@ -12,6 +12,34 @@
   const LIVE = { wait: 4000, bad: 'zch_live_bad' };
   const liveNative = () => !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
   const liveTime = t => { const m = /-(\d{14})$/.exec(String(t || '')); return m ? m[1] : '0'; };
+  // E17 (2026-11-27): on mobile data (the phone says cellular, Data Saver, or a 2G/3G-speed link) the newer build is not
+  // downloaded without asking: a calm card over the loading screen offers DOWNLOAD NOW or LATER (LATER plays the installed copy).
+  // Where the phone does not say what connection it is on, it updates as before.
+  const liveMetered = () => { const c = navigator.connection; if (!c) return false; return c.type === 'cellular' || c.saveData === true || /^(slow-2g|2g|3g)$/.test(c.effectiveType || ''); };
+  const liveAsk = () => {
+    let metered = false; try { metered = liveMetered(); } catch (e) {}
+    if (!metered) return Promise.resolve(true);
+    return new Promise(done => {
+      try {
+        const box = document.createElement('div');
+        box.style.cssText = 'position:fixed;left:50%;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);z-index:20;width:min(420px, calc(100vw - 32px));' +
+          'box-sizing:border-box;padding:14px 16px;border-radius:12px;border:1.5px solid #d8a850;background:rgba(18,12,8,0.95);box-shadow:0 4px 18px rgba(0,0,0,0.55);' +
+          'font:600 15px "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;text-align:center;opacity:0;transition:opacity 0.5s ease;';
+        const msg = document.createElement('div'); msg.style.cssText = 'line-height:1.35;margin-bottom:12px;';
+        msg.textContent = 'A new version of the game is ready. You seem to be on mobile data, and it can be up to about 25 MB. Download it now?';
+        const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap;';
+        const btn = (txt, bg, fg) => { const b = document.createElement('button'); b.textContent = txt;
+          b.style.cssText = `font:inherit;font-size:14px;padding:9px 16px;border-radius:9px;border:1px solid #d8a850;background:${bg};color:${fg};cursor:pointer;`; return b; };
+        const now = btn('Download now', '#6a4a1a', '#ffe9a8'), later = btn('Later', 'transparent', '#e6dcc0');
+        const pick = yes => { box.style.opacity = '0'; setTimeout(() => box.remove(), 550); done(yes); };
+        now.addEventListener('click', e => { e.stopPropagation(); pick(true); });
+        later.addEventListener('click', e => { e.stopPropagation(); pick(false); });
+        for (const el of [box, now, later]) el.addEventListener('pointerdown', e => e.stopPropagation());
+        row.append(now, later); box.append(msg, row); document.body.appendChild(box);
+        setTimeout(() => { box.style.opacity = '1'; }, 30);
+      } catch (e) { done(true); }
+    });
+  };
   if (!window.ZCH_LIVE && window.ZCH_SITE && window.ZCH_BUILD && (liveNative() || /[?&]livetest=1/.test(location.search))) {
     window.ZCH_APK_BUILD = window.ZCH_BUILD;
     try {
@@ -21,7 +49,7 @@
       if (m && liveTime(m[1]) > liveTime(window.ZCH_BUILD) && bad !== m[1]) {
         const src = await (await fetch(`${window.ZCH_SITE}play/js/boot.js?v=${m[1]}`, { cache: 'no-store', signal: ac.signal })).text();
         clearTimeout(tm);
-        if (/const FILES = \[/.test(src)) {
+        if (/const FILES = \[/.test(src) && await liveAsk()) {
           window.ZCH_LIVE = m[1]; window.ZCH_BUILD = m[1];
           const b = document.createElement('base'); b.href = `${window.ZCH_SITE}play/`; document.head.prepend(b);
           const s = document.createElement('script'); s.textContent = src + `\n//# sourceURL=${window.ZCH_SITE}play/js/boot.js`; document.body.appendChild(s);
@@ -31,11 +59,15 @@
       clearTimeout(tm);
     } catch (e) {}
   }
-  const FILES = ['assets/data.js', 'assets/z2fields.js', 'assets/items2.js', 'assets/card_frames.js', 'assets/chef_body.js', 'assets/archer_body.js', 'assets/custom_banks.js', 'assets/cave_arch.js', 'assets/extra_npcs.js', 'assets/extra_npcs2.js', 'assets/raid_bosses.js', 'assets/raid_bosses2.js', 'assets/traps.js', 'assets/cave_maps.js', 'assets/objects2.js', 'assets/vehicles.js', 'assets/vehicles8.js', 'assets/home_art.js', 'assets/spell_fx.js', 'assets/spellcraft.js', 'assets/kiblast.js', 'js/i18n.js', 'js/core.js', 'js/objects2.js', 'js/sfx.js', 'js/defs.js', 'js/folk.js',
+  // C4 (2026-11-27): assets/cave_maps.js is not in this list: it is fetched after the title is up (zchLateScript, js/origcaves.js).
+  // C8 (2026-11-27): assets/vehicles.js (the old four-way vehicle sheet's frames, unused) is gone; vehicles8.js is the one in use.
+  const FILES = ['assets/data.js', 'assets/z2fields.js', 'assets/items2.js', 'assets/card_frames.js', 'assets/chef_body.js', 'assets/archer_body.js', 'assets/custom_banks.js', 'assets/cave_arch.js', 'assets/extra_npcs.js', 'assets/extra_npcs2.js', 'assets/raid_bosses.js', 'assets/raid_bosses2.js', 'assets/traps.js', 'assets/objects2.js', 'assets/vehicles8.js', 'assets/home_art.js', 'assets/spell_fx.js', 'assets/spellcraft.js', 'assets/kiblast.js', 'assets/hollow_fx.js', 'assets/level_fx.js', 'assets/holy_runes.js', 'assets/ring_glow.js', 'assets/extra_fx.js', 'js/i18n.js', 'js/core.js', 'js/savepack.js', 'js/objects2.js', 'js/sfx.js', 'js/defs.js', 'js/folk.js',
     'js/style.js', 'js/effects.js', 'js/combat.js', 'js/worldgen.js', 'js/world.js', 'js/townair.js', 'js/plateaus.js', 'js/townterrace.js', 'js/fieldpatches.js', 'js/villagegrass.js', 'js/props.js', 'js/caves.js', 'js/rifts.js', 'js/journey.js', 'js/daynight.js', 'js/events.js', 'js/dining.js', 'js/pet.js', 'js/wanderers.js', 'js/story.js', 'js/rent.js', 'js/titles.js', 'js/safepoints.js', 'js/dojo.js', 'js/towns.js', 'js/mimic.js', 'js/sideareas.js', 'js/ki.js',
-    'js/houses.js', 'js/ui.js', 'js/heroparts.js', 'js/charmake.js', 'js/heropartner.js', 'js/partnerstyle.js', 'js/weaponlook.js', 'js/inventory.js', 'js/loadouts.js', 'js/deckplus.js', 'js/charsheet.js', 'js/invextras.js', 'js/layers.js', 'js/guard.js', 'js/foeguard.js', 'js/foecharge.js', 'js/foeroles.js', 'js/combopay.js', 'js/riposte.js', 'js/elemreact.js', 'js/elemweak.js', 'js/flawless.js', 'js/breather.js', 'js/foewindup.js', 'js/statustimer.js', 'js/laststretch.js', 'js/lootsweep.js', 'js/rally.js', 'js/foeturns.js', 'js/calmfoes.js','js/combattitles.js','js/foeelite.js', 'js/cards.js', 'js/hud.js', 'js/combotimer.js', 'js/cardchain.js', 'js/ecnegun.js', 'js/reacthint.js', 'js/aimmark.js','js/gacha.js', 'js/quests.js', 'js/tips.js', 'js/pvp.js', 'js/training.js', 'js/trainreact.js', 'js/buffbar.js', 'js/dev.js', 'js/storybeats.js', 'js/layerscene.js', 'js/chapters.js', 'js/daily.js', 'js/bosses.js', 'js/shadowself.js', 'js/trials.js', 'js/landmarks.js', 'js/townlife.js', 'js/chi.js', 'js/wellquest.js', 'js/sidequests.js', 'js/kibomb.js', 'js/pachinko.js', 'js/casino.js', 'js/cabinet.js', 'js/questmark.js',
-    'js/home.js', 'js/rainyday.js', 'js/shop.js', 'js/season.js', 'js/tower.js', 'js/collection.js', 'js/sites.js', 'js/animals.js', 'js/nodes.js', 'js/farmyard.js', 'js/farmrow.js', 'js/craft.js', 'js/folkday.js', 'js/curios.js', 'js/farmboard.js', 'js/relichall.js', 'js/bondcards.js', 'js/deckcircuit.js', 'js/evilgate.js', 'js/layerswords.js', 'js/durability.js', 'js/raidcards.js', 'js/raids.js', 'js/tentfolk.js', 'js/homelife.js', 'js/gamelog.js', 'js/skillforms.js', 'js/arcana2.js', 'js/bgm.js', 'js/vehicles.js', 'js/coop.js', 'js/net.js', 'js/nettrade.js', 'js/netduel.js', 'js/netparty.js', 'js/netboss.js', 'js/netquest.js', 'js/netfarm.js', 'js/netdungeon.js', 'js/netpets.js', 'js/netplay.js', 'js/netsocial.js', 'js/netsfx.js', 'js/netsidekick.js', 'js/main.js', 'js/arcana2gift.js', 'js/unlocks.js', 'js/settings.js', 'js/touch.js', 'js/gamepad.js', 'js/savearchive.js', 'js/book.js', 'js/arcanabook.js', 'js/followfix.js', 'js/radar.js', 'js/beltmove.js', 'js/sessionrecap.js', 'js/mirror.js', 'js/lookchat.js', 'js/cues.js', 'js/savemark.js', 'js/pats.js', 'js/photo.js', 'js/bedtime.js', 'js/diary.js', 'js/dojolesson.js', 'js/journal.js', 'js/rockcaves.js', 'js/origcaves.js', 'js/cavetraps.js', 'js/cavemap.js', 'js/cavehazards.js', 'js/desert.js', 'js/vehsound.js', 'js/phonetype.js', 'js/savefile.js', 'js/credits.js', 'js/staticmode.js', 'js/appupdate.js', 'js/cloudsave.js', 'js/feedback.js', 'js/playcount.js', 'js/fpsmeter.js', 'js/deckcursor.js', 'js/bigsummon.js', 'js/travelpoints.js', 'js/goddess.js', 'js/roadfolk.js', 'js/z2links.js', 'js/fusionguide.js', 'js/bondpick.js', 'js/tidyworld.js', 'js/goddesstown.js', 'js/towngates.js', 'js/z2tint.js', 'js/morecards.js', 'js/market.js', 'js/marketcheck.js', 'js/cavepath.js', 'js/foodcards.js', 'js/cavetreasure.js', 'js/rankladder.js', 'js/housevisitors.js'];
-  const v = '1.0.0-20261120205054', status = document.getElementById('load');
+    'js/houses.js', 'js/ui.js', 'js/heroparts.js', 'js/charmake.js', 'js/heropartner.js', 'js/partnerstyle.js', 'js/weaponlook.js', 'js/inventory.js', 'js/invscene.js', 'js/loadouts.js', 'js/deckplus.js', 'js/charsheet.js', 'js/invextras.js', 'js/layers.js', 'js/guard.js', 'js/foeguard.js', 'js/foecharge.js', 'js/foeroles.js', 'js/combopay.js', 'js/riposte.js', 'js/elemreact.js', 'js/elemweak.js', 'js/flawless.js', 'js/breather.js', 'js/foewindup.js', 'js/statustimer.js', 'js/laststretch.js', 'js/lootsweep.js', 'js/rally.js', 'js/foeturns.js', 'js/calmfoes.js','js/combattitles.js','js/foeelite.js', 'js/cards.js', 'js/hud.js', 'js/combotimer.js', 'js/cardchain.js', 'js/ecnegun.js', 'js/reacthint.js', 'js/aimmark.js','js/gacha.js', 'js/quests.js', 'js/tips.js', 'js/pvp.js', 'js/training.js', 'js/trainreact.js', 'js/buffbar.js', 'js/dev.js', 'js/storybeats.js', 'js/layerscene.js', 'js/chapters.js', 'js/daily.js', 'js/bosses.js', 'js/shadowself.js', 'js/trials.js', 'js/landmarks.js', 'js/townlife.js', 'js/chi.js', 'js/wellquest.js', 'js/sidequests.js', 'js/kibomb.js', 'js/pachinko.js', 'js/casino.js', 'js/cabinet.js', 'js/questmark.js',
+    'js/home.js', 'js/rainyday.js', 'js/shop.js', 'js/season.js', 'js/tower.js', 'js/collection.js', 'js/sites.js', 'js/animals.js', 'js/nodes.js', 'js/farmyard.js', 'js/farmrow.js', 'js/craft.js', 'js/folkday.js', 'js/curios.js', 'js/farmboard.js', 'js/relichall.js', 'js/bondcards.js', 'js/deckcircuit.js', 'js/evilgate.js', 'js/layerswords.js', 'js/durability.js', 'js/raidcards.js', 'js/raids.js', 'js/hollowsoul.js', 'js/thankyou.js', 'js/tentfolk.js', 'js/homelife.js', 'js/gamelog.js', 'js/skillforms.js', 'js/arcana2.js', 'js/bgm.js', 'js/vehicles.js', 'js/coop.js', 'js/net.js', 'js/nettrade.js', 'js/netduel.js', 'js/netparty.js', 'js/netboss.js', 'js/netquest.js', 'js/netfarm.js', 'js/netdungeon.js', 'js/netpets.js', 'js/netplay.js', 'js/netsocial.js', 'js/netsfx.js', 'js/netsidekick.js', 'js/main.js', 'js/extrafx.js', 'js/lvslot.js', 'js/arcana2gift.js', 'js/unlocks.js', 'js/settings.js', 'js/touch.js', 'js/gamepad.js', 'js/savearchive.js', 'js/book.js', 'js/arcanabook.js', 'js/followfix.js', 'js/radar.js', 'js/beltmove.js', 'js/sessionrecap.js', 'js/mirror.js', 'js/lookchat.js', 'js/cues.js', 'js/savemark.js', 'js/pats.js', 'js/musicrest.js', 'js/photo.js', 'js/bedtime.js', 'js/diary.js', 'js/dojolesson.js', 'js/journal.js', 'js/ascension.js', 'js/weeklyraid.js', 'js/twilight.js', 'js/altar.js', 'js/starmoon.js', 'js/levelmarks.js', 'js/rockcaves.js', 'js/origcaves.js', 'js/cavetraps.js', 'js/cavemap.js', 'js/cavehazards.js', 'js/desert.js', 'js/vehsound.js', 'js/phonetype.js', 'js/savefile.js', 'js/credits.js', 'js/staticmode.js', 'js/appupdate.js', 'js/cloudsave.js', 'js/feedback.js', 'js/playcount.js', 'js/fpsmeter.js', 'js/deckcursor.js', 'js/bigsummon.js', 'js/travelpoints.js', 'js/goddess.js', 'js/roadfolk.js', 'js/z2links.js', 'js/fusionguide.js', 'js/bondpick.js', 'js/tidyworld.js', 'js/goddesstown.js', 'js/towngates.js', 'js/z2tint.js', 'js/morecards.js', 'js/market.js', 'js/marketcheck.js', 'js/cavepath.js', 'js/foodcards.js', 'js/cavetreasure.js', 'js/rankladder.js', 'js/housevisitors.js', 'js/mail.js', 'js/thankyoukind.js', 'js/soulawaken.js', 'js/soulengrave.js', 'js/echohall.js', 'js/booksouls.js', 'js/levelsell.js', 'js/soulframes.js', 'js/levelcards.js', 'js/levelcast.js', 'js/bossreach.js', 'js/housemail.js', 'js/appbridge.js', 'js/heart.js', 'js/calmpop.js', 'js/lvmail.js', 'js/rank.js', 'js/homecoming.js', 'js/booktech.js', 'js/loadhero.js', 'js/titlecircle.js', 'js/touchkeys.js', 'js/devguard.js', 'js/perfmemo.js', 'js/hudbake.js', 'js/endgaterows.js', 'js/statsmemo.js', 'js/cardsearch.js', 'js/partnermemory.js', 'js/saveslots.js', 'js/daytoday.js', 'js/waitchip.js', 'js/luxhome.js', 'js/wildfish.js', 'js/desertguard.js', 'js/zscreens.js', 'js/ztownspots.js', 'js/journalhub.js', 'js/winterhearth.js', 'js/lanternnight.js', 'js/hatgifts.js', 'js/momentletters.js', 'js/bedstory.js', 'js/confirmask.js'];
+  // (C1, 2026-11-27: on the website and in the app files are cached by build id, so a visit only downloads what a new build
+  // changed; on this PC (no build id) every load still fetches fresh copies, so edits always show)
+  const v = window.ZCH_BUILD || Date.now(), status = document.getElementById('load'), cacheMode = window.ZCH_BUILD ? 'default' : 'no-store';
   try { if (status && sessionStorage.getItem('zch_autostart') === '1') status.textContent = 'Building your new world…'; } catch (e) {}
   // THE LOADING BAR (2026-11-08, release prep): every download reports its bytes, and the message under the logo becomes
   // "Loading… 42%" over a thin gold bar. (core.js replaces the message with 'Building the world…' once the scripts run.)
@@ -44,28 +76,37 @@
     const now = performance.now(); if (!status || (!force && now - PROG.at < 120)) return; PROG.at = now;
     let g = 0, w = 0; for (const k in PROG.want) { w += PROG.want[k]; g += Math.min(PROG.got[k] || 0, PROG.want[k]); }
     const pct = PROG.top = Math.max(PROG.top || 0, w ? Math.min(99, Math.floor(100 * g / w)) : 0), mb = (g / 1048576).toFixed(1);   // (never steps back when a big file's size arrives late)
-    status.innerHTML = `<div style="text-align:center">Loading… ${pct}%<div style="margin:8px auto 0;width:220px;height:6px;border-radius:3px;background:rgba(201,168,90,0.2);overflow:hidden"><div style="height:100%;width:${pct}%;background:#c9a85a"></div></div><div style="margin-top:6px;font-size:11px;opacity:0.7">${mb} MB</div></div>`;
+    status.textContent = `Loading… ${pct}%`;   // (the bar itself is the loading screen's circuit, js/loadscreen.js, which reads this percent)
   };
   // A download is only given up when it STALLS (no new bytes for a while), never for being slow: over a real phone
   // connection the 12 MB art pack takes many seconds, and the old fixed limits (0.5 s, then 2 s, 4 s…) cut it off every
   // time. (A stalled request on this PC's local server never recovers, so a short stall still gets a quick retry.)
+  // (C2: GOT[url] is the try that brought a file whole; 0 means the plain build-id address, which the browser keeps in its cache)
+  const GOT = {};
   async function getBytes(url) {
     for (let attempt = 0; attempt < 8; attempt++) {
       const ac = new AbortController(), stallMs = attempt ? Math.min(12000, 3000 * attempt) : 1500;
       let timer = setTimeout(() => ac.abort(), stallMs); const poke = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), stallMs); };
       try {
-        const r = await fetch(attempt ? `${url}?v=${v}_${attempt}` : `${url}?v=${v}`, { signal: ac.signal });
+        const r = await fetch(`${url}?v=${v}${attempt ? '_' + attempt : ''}`, { signal: ac.signal, cache: attempt ? 'no-store' : cacheMode });
         // (2026-11-20, the user: "stuck in loading" on the website) GitHub Pages sends files gzipped, and its content-length is the
         // ZIPPED size while the body arrives unzipped and bigger, so the whole-file check failed every time: a zipped reply is not size-checked
         const zipped = !!r.headers.get('content-encoding'), want = zipped ? 0 : +(r.headers.get('content-length') || 0); if (want) PROG.want[url] = want; PROG.got[url] = 0; poke();
         let buf;
         if (r.body && r.body.getReader) {
-          const rd = r.body.getReader(), parts = []; let n = 0;
-          for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; PROG.got[url] = n; poke(); progShow(); }
-          const u8 = new Uint8Array(n); let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; } buf = u8.buffer;
+          // C7 (2026-11-27): when the size is known the bytes go straight into one buffer of that size, instead of a list of
+          // pieces plus a joined copy (twice the pack in memory while it arrived); an unknown or wrong size joins pieces as before
+          const rd = r.body.getReader(); let parts = [], n = 0, one = want ? new Uint8Array(want) : null;
+          for (;;) {
+            const { done, value } = await rd.read(); if (done) break;
+            if (one && n + value.length <= want) one.set(value, n); else { if (one) { parts.push(one.subarray(0, n)); one = null; } parts.push(value); }
+            n += value.length; PROG.got[url] = n; poke(); progShow();
+          }
+          if (one && n === want) buf = one.buffer;
+          else { if (one) parts = [one.subarray(0, n)]; const u8 = new Uint8Array(n); let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; } buf = u8.buffer; }
         } else buf = await r.arrayBuffer();
         clearTimeout(timer);
-        if (r.ok && buf.byteLength && (!want || buf.byteLength === want)) { PROG.got[url] = PROG.want[url] = buf.byteLength; progShow(true); return buf; }   // only a whole file counts
+        if (r.ok && buf.byteLength && (!want || buf.byteLength === want)) { PROG.got[url] = PROG.want[url] = buf.byteLength; progShow(true); GOT[url] = attempt; return buf; }   // only a whole file counts
       } catch (e) { clearTimeout(timer); }
       PROG.got[url] = 0;
       if (status) status.textContent = `Loading… (retrying ${url.split('/').pop()})`;
@@ -73,33 +114,112 @@
     throw new Error('could not load ' + url);
   }
   const getText = url => getBytes(url).then(b => new TextDecoder('utf-8').decode(b));
+  // C4 (2026-11-27): files fetched and run after start-up, when first needed (the rock caves' original maps, assets/cave_maps.js
+  // 1.2 MB, are fetched in idle time once the title is up, or when a cave is entered first: js/origcaves.js). Same retries and
+  // build-id caching as the start-up files; each file is fetched and run once (a failed try may be asked for again).
+  const LATE = {};
+  window.zchLateScript = url => LATE[url] || (LATE[url] = getText(url).then(src => {
+    const s = document.createElement('script'); s.textContent = src + `
+//# sourceURL=${url}`; document.body.appendChild(s); return true;
+  }, e => { delete LATE[url]; throw e; }));
   // every image in one file (tools/build_pack.py): one request instead of hundreds. If it won't come, the images load one by one as before.
   // Big downloads crawl on this PC (about 1.5 MB/s), so the pack is kept in the browser's cache, under its version: only new art downloads it again.
   async function packBytes() {
     const ver = (await getText('assets/pack.ver')).trim(), key = `pack-${ver}`; let box = null;
     try { box = await caches.open('zch-pack'); const hit = await box.match(key); if (hit) return await hit.arrayBuffer(); } catch (e) { box = null; }
     const b = await getBytes('assets/pack.bin');
-    if (box) box.keys().then(old => Promise.all(old.map(k => box.delete(k)))).then(() => box.put(key, new Response(b.slice(0)))).catch(() => {});
+    // C7 (2026-11-27): the Response takes its own copy of the bytes, so no extra slice() copy of the 22 MB pack is made here
+    if (box) box.keys().then(old => Promise.all(old.map(k => box.delete(k)))).then(() => box.put(key, new Response(b))).catch(() => {});
     return b;
   }
   const pack = location.search.includes('nopack') ? Promise.resolve(null) : packBytes().then(b => { const n = new DataView(b).getUint32(0, true), index = JSON.parse(new TextDecoder('utf-8').decode(new Uint8Array(b, 4, n))); return { bytes: new Uint8Array(b, 4 + n), index }; }).catch(() => null);
-  const first = getText(FILES[0]); await first.catch(() => {});   // the biggest file goes alone: it stalled when it had to race the others
-  const texts = FILES.map((f, i) => i ? getText(f) : first);   // all the rest start at once…
-  window.ASSET_PACK = await pack;
   // (live, the website's game in the app: if it errors while starting and never reaches the title, or never gets there at all,
   // that build is marked bad and the app restarts on its built-in copy, so a broken website can't leave the app stuck)
   const liveErr = { n: 0 }, liveOnErr = () => { liveErr.n++; };
   if (window.ZCH_LIVE) { addEventListener('error', liveOnErr); addEventListener('unhandledrejection', liveOnErr); }
-  for (let i = 0; i < FILES.length; i++) {   // …and run in order
-    let src;
-    try { src = await texts[i]; } catch (e) {
-      if (window.ZCH_LIVE) { try { localStorage.setItem('zch_live_bad', window.ZCH_LIVE); } catch (er) {} location.reload(); return; }   // (the website's build would not load here: play the built-in copy)
-      if (status) status.textContent = `Could not load ${FILES[i]} — check that the game server is running, then reload.`; return;
+  // Every file of a list, fetched at once and run in order, each as its own script (development, and the fallback for a release)
+  async function runFiles(list) {
+    if (!list.length) { window.ASSET_PACK = await pack; return true; }
+    const first = getText(list[0]); await first.catch(() => {});   // the biggest file goes alone: it stalled when it had to race the others
+    // C5 (2026-11-27): the Zenonia 2 prototype's maps and links (assets/z2fields.js 571 KB, js/z2links.js) are only fetched
+    // when worldgen.js turns the prototype on (const Z2V_ON = true); off, they are skipped (every use of them is guarded)
+    const Z2_OPT = new Set(['assets/z2fields.js', 'js/z2links.js']);
+    let wgP = null; const wgText = () => wgP || (wgP = getText('js/worldgen.js'));
+    const texts = list.map((f, i) => !i ? first : f === 'js/worldgen.js' ? wgText() : Z2_OPT.has(f) ? wgText().then(w => /const Z2V_ON = true/.test(w) ? getText(f) : null, () => getText(f)) : getText(f));   // all the rest start at once…
+    window.ASSET_PACK = await pack;
+    for (let i = 0; i < list.length; i++) {   // …and run in order
+      let src;
+      try { src = await texts[i]; } catch (e) {
+        if (window.ZCH_LIVE) { try { localStorage.setItem('zch_live_bad', window.ZCH_LIVE); } catch (er) {} location.reload(); return false; }   // (the website's build would not load here: play the built-in copy)
+        if (status) status.textContent = `Could not load ${list[i]} — check that the game server is running, then reload.`; return false;
+      }
+      // C5: a skipped optional file (the Zenonia 2 prototype, off)
+      if (src === null) continue;
+      const s = document.createElement('script');
+      s.textContent = src + `\n//# sourceURL=${list[i]}`;
+      document.body.appendChild(s);
     }
-    const s = document.createElement('script');
-    s.textContent = src + `\n//# sourceURL=${FILES[i]}`;
-    document.body.appendChild(s);
+    return true;
   }
+  // C2 (2026-11-27): RELEASE BUILDS ONLY (window.ZCH_BUILD set). tools/build_release.py fills BUNDLES (tools/zch_bundle.py):
+  // the files above joined, in the same order, into a few files under js/bundle/ wherever joining can't change how they run.
+  // Each one is fetched as before (stall retries, the loading bar), then run as a real <script src> at the same address, so the
+  // browser takes it from its cache and can keep its compiled code between visits. A bundle that throws while it runs is
+  // the one thing the build can't check: this build is then marked (zch_nobundle) and reloaded, and it loads file by file
+  // on this device from then on. A bundle that won't download: its files and the rest load file by file. ?nobundle turns it off.
+  // On this PC (no build id) nothing changes: BUNDLES is null here.
+  const BUNDLES = [{"src":"js/bundle/zch_01.js","files":["assets/data.js","assets/items2.js","assets/card_frames.js","assets/chef_body.js","assets/archer_body.js","assets/custom_banks.js","assets/cave_arch.js","assets/extra_npcs.js","assets/extra_npcs2.js","assets/raid_bosses.js","assets/raid_bosses2.js","assets/traps.js","assets/objects2.js","assets/vehicles8.js","assets/home_art.js","assets/spell_fx.js","assets/spellcraft.js","assets/kiblast.js","assets/hollow_fx.js","assets/level_fx.js","assets/holy_runes.js","assets/ring_glow.js","assets/extra_fx.js"]},{"src":"js/bundle/zch_02.js","files":["js/i18n.js","js/core.js","js/savepack.js","js/objects2.js","js/sfx.js"]},{"src":"js/bundle/zch_03.js","files":["js/defs.js","js/folk.js","js/style.js","js/effects.js","js/combat.js"]},{"src":"js/bundle/zch_04.js","files":["js/worldgen.js","js/world.js","js/townair.js"]},{"src":"js/bundle/zch_05.js","files":["js/plateaus.js","js/townterrace.js","js/fieldpatches.js","js/villagegrass.js","js/props.js","js/caves.js","js/rifts.js","js/journey.js","js/daynight.js","js/events.js","js/dining.js","js/pet.js","js/wanderers.js","js/story.js"]},{"src":"js/bundle/zch_06.js","files":["js/rent.js","js/titles.js","js/safepoints.js","js/dojo.js","js/towns.js","js/mimic.js","js/sideareas.js","js/ki.js","js/houses.js","js/ui.js","js/heroparts.js","js/charmake.js"]},{"src":"js/bundle/zch_07.js","files":["js/heropartner.js","js/partnerstyle.js","js/weaponlook.js"]},{"src":"js/bundle/zch_08.js","files":["js/inventory.js","js/invscene.js","js/loadouts.js","js/deckplus.js","js/charsheet.js","js/invextras.js","js/layers.js","js/guard.js","js/foeguard.js","js/foecharge.js","js/foeroles.js","js/combopay.js","js/riposte.js"]},{"src":"js/bundle/zch_09.js","files":["js/elemreact.js","js/elemweak.js","js/flawless.js","js/breather.js","js/foewindup.js","js/statustimer.js","js/laststretch.js","js/lootsweep.js","js/rally.js","js/foeturns.js","js/calmfoes.js","js/combattitles.js","js/foeelite.js","js/cards.js"]},{"src":"js/bundle/zch_10.js","files":["js/hud.js","js/combotimer.js","js/cardchain.js","js/ecnegun.js","js/reacthint.js","js/aimmark.js","js/gacha.js","js/quests.js"]},{"src":"js/tips.js","files":["js/tips.js"]},{"src":"js/bundle/zch_12.js","files":["js/pvp.js","js/training.js","js/trainreact.js","js/buffbar.js","js/dev.js","js/storybeats.js","js/layerscene.js","js/chapters.js","js/daily.js","js/bosses.js","js/shadowself.js","js/trials.js","js/landmarks.js","js/townlife.js","js/chi.js","js/wellquest.js"]},{"src":"js/bundle/zch_13.js","files":["js/sidequests.js","js/kibomb.js","js/pachinko.js","js/casino.js","js/cabinet.js","js/questmark.js","js/home.js","js/rainyday.js","js/shop.js","js/season.js","js/tower.js","js/collection.js","js/sites.js","js/animals.js","js/nodes.js","js/farmyard.js","js/farmrow.js","js/craft.js","js/folkday.js","js/curios.js","js/farmboard.js","js/relichall.js","js/bondcards.js","js/deckcircuit.js","js/evilgate.js","js/layerswords.js","js/durability.js","js/raidcards.js","js/raids.js","js/hollowsoul.js","js/thankyou.js","js/tentfolk.js","js/homelife.js","js/gamelog.js","js/skillforms.js","js/arcana2.js","js/bgm.js","js/vehicles.js","js/coop.js","js/net.js","js/nettrade.js","js/netduel.js","js/netparty.js","js/netboss.js","js/netquest.js","js/netfarm.js","js/netdungeon.js","js/netpets.js","js/netplay.js","js/netsocial.js","js/netsfx.js","js/netsidekick.js","js/main.js","js/extrafx.js","js/lvslot.js","js/arcana2gift.js"]},{"src":"js/bundle/zch_14.js","files":["js/unlocks.js","js/settings.js"]},{"src":"js/bundle/zch_15.js","files":["js/touch.js","js/gamepad.js","js/savearchive.js","js/book.js","js/arcanabook.js","js/followfix.js"]},{"src":"js/bundle/zch_16.js","files":["js/radar.js","js/beltmove.js","js/sessionrecap.js","js/mirror.js","js/lookchat.js","js/cues.js","js/savemark.js","js/pats.js","js/musicrest.js","js/photo.js","js/bedtime.js","js/diary.js","js/dojolesson.js","js/journal.js","js/ascension.js","js/weeklyraid.js","js/twilight.js","js/altar.js","js/starmoon.js","js/levelmarks.js"]},{"src":"js/bundle/zch_17.js","files":["js/rockcaves.js","js/origcaves.js","js/cavetraps.js","js/cavemap.js","js/cavehazards.js","js/desert.js","js/vehsound.js","js/phonetype.js","js/savefile.js","js/credits.js","js/staticmode.js","js/appupdate.js","js/cloudsave.js","js/feedback.js","js/playcount.js","js/fpsmeter.js","js/deckcursor.js","js/bigsummon.js","js/travelpoints.js","js/goddess.js","js/roadfolk.js","js/fusionguide.js","js/bondpick.js","js/tidyworld.js","js/goddesstown.js","js/towngates.js","js/z2tint.js","js/morecards.js","js/market.js","js/marketcheck.js","js/cavepath.js","js/foodcards.js","js/cavetreasure.js","js/rankladder.js","js/housevisitors.js","js/mail.js","js/thankyoukind.js","js/soulawaken.js","js/soulengrave.js","js/echohall.js","js/booksouls.js","js/levelsell.js","js/soulframes.js","js/levelcards.js","js/levelcast.js","js/bossreach.js","js/housemail.js","js/appbridge.js"]},{"src":"js/bundle/zch_18.js","files":["js/heart.js","js/calmpop.js","js/lvmail.js","js/rank.js","js/homecoming.js","js/booktech.js","js/loadhero.js","js/titlecircle.js","js/touchkeys.js","js/devguard.js","js/perfmemo.js","js/hudbake.js","js/endgaterows.js","js/statsmemo.js","js/cardsearch.js","js/partnermemory.js"]},{"src":"js/bundle/zch_19.js","files":["js/saveslots.js","js/daytoday.js","js/waitchip.js","js/luxhome.js","js/wildfish.js","js/desertguard.js","js/zscreens.js","js/ztownspots.js","js/journalhub.js","js/winterhearth.js"]},{"src":"js/bundle/zch_20.js","files":["js/lanternnight.js","js/hatgifts.js","js/momentletters.js","js/bedstory.js","js/confirmask.js"]}];
+  async function runBundles() {
+    const firstB = getBytes(BUNDLES[0].src); await firstB.catch(() => {});
+    const got = BUNDLES.map((b, i) => !i ? firstB : getBytes(b.src));
+    for (const p of got) p.catch(() => {});
+    window.ASSET_PACK = await pack;
+    const rest = i => [].concat(...BUNDLES.slice(i).map(b => b.files));
+    for (let i = 0; i < BUNDLES.length; i++) {
+      const b = BUNDLES[i]; let bytes;
+      try { bytes = await got[i]; } catch (e) { return runFiles(rest(i)); }
+      const r = await runOne(b, bytes);
+      if (r === 'threw') {
+        let marked = false;
+        try { localStorage.setItem('zch_nobundle', String(window.ZCH_BUILD)); marked = localStorage.getItem('zch_nobundle') === String(window.ZCH_BUILD); } catch (e) {}
+        if (marked) { location.reload(); return false; }
+      }
+    }
+    return true;
+  }
+  // one bundle: a single file (a bundle of one) runs as its own text, exactly like the development path
+  function runOne(b, bytes) {
+    return new Promise(done => {
+      const url = b.src, text = () => new TextDecoder('utf-8').decode(bytes);
+      let threw = 0, fin = false, inl = false, tm = 0;
+      // (an error with no file name counts too: the website's bundles in the app come from another site, whose errors are unnamed)
+      const onErr = e => { if (inl || !e || !e.filename || e.filename.indexOf(url) >= 0) threw++; };
+      const end = () => { if (fin) return; fin = true; clearTimeout(tm); removeEventListener('error', onErr); done(threw ? 'threw' : 'ok'); };
+      const inline = () => {
+        if (fin) return;
+        const s = document.createElement('script'); s.textContent = text() + `\n//# sourceURL=${url}`;
+        inl = true; document.body.appendChild(s); inl = false; end();
+      };
+      addEventListener('error', onErr);
+      // (fetched on a retry, which skipped the cache: run the bytes that arrived rather than ask the server again)
+      if (b.files.length < 2) { removeEventListener('error', onErr); inline(); return; }
+      if (GOT[url] !== 0) { inline(); return; }
+      const ran = () => !!(window.ZCH_BRUN && window.ZCH_BRUN[url]);
+      const s = document.createElement('script');
+      s.onload = end;
+      s.onerror = () => { if (ran()) end(); else inline(); };
+      // (if the cached copy stalls, the bytes already here are run instead; a bundle that has started is left to finish)
+      tm = setTimeout(() => { if (!ran()) { s.onload = s.onerror = null; inline(); } }, 20000);
+      s.src = `${url}?v=${v}`;
+      document.body.appendChild(s);
+    });
+  }
+  let useB = !!(BUNDLES && BUNDLES.length && window.ZCH_BUILD) && !/[?&]nobundle/.test(location.search);
+  try { if (useB && localStorage.getItem('zch_nobundle') === String(window.ZCH_BUILD)) useB = false; } catch (e) {}
+  // (2026-11-27: core.js preloadAll waits for this before the world is built, so every script, bundled or not, has run first)
+  let allRunDone; window.zchAllRun = new Promise(r => { allRunDone = r; });
+  const allRan = await (useB ? runBundles() : runFiles(FILES)); allRunDone();
+  if (!allRan) return;
   if (window.ZCH_LIVE) {
     const t0 = Date.now(), giveUp = () => { try { localStorage.setItem('zch_live_bad', window.ZCH_LIVE); } catch (e) {} location.reload(); };
     const watch = setInterval(() => {

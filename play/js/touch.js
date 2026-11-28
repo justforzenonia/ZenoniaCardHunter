@@ -8,14 +8,19 @@
 //   in menus        the joystick moves the choice, OK (Enter) and BACK (Esc); a tap on the screen clicks, as the mouse does
 // Held sideways the game fills the screen; held upright a card asks you to turn the device. On a tablet the controls grow with
 // the screen. VIBRATION (settings.js): a light buzz when your hero is hit, a firmer one for a parry, a perfect dodge or a guard break.
+// (2026-11-27, batch 3: long hints become key chips E8, hidden pills take no taps E11, controls shrink on short phones E12, safe
+// areas E13, one finger per drag and let go in the background E15, press and hold for tooltips J6)
 const TOUCH = { on: false, stick: { r: 58, dead: 0.35 }, dirs: { u: 'KeyW', d: 'KeyS', l: 'KeyA', r: 'KeyD' } };
-const tDown = code => { if (!code) return; if (!keys.has(code)) pressed.add(code); keys.add(code); };
-const tUp = code => { if (code) keys.delete(code); };
+// (TOUCH.held: every key a touch control holds down right now, so all of them can be let go at once: improvement list E15)
+TOUCH.held = new Set();
+const tDown = code => { if (!code) return; if (!keys.has(code)) pressed.add(code); keys.add(code); TOUCH.held.add(code); };
+const tUp = code => { if (code) { keys.delete(code); TOUCH.held.delete(code); } };
 // the keys for an action, in the world or in the arena (main.js SOLO / PV1)
 const tMap = () => (window.GAME && GAME.scene === 'arena' ? PV1 : SOLO);
 const tKey = {
   atk: () => tMap().atk[0], dash: () => tMap().dash[0], block: () => (tMap().block || [])[0], layer: () => tMap().layer[0],
   s0: () => tMap().spell[0][0], s1: () => tMap().spell[1][0], s2: () => tMap().spell[2][0], fuse: () => (tMap().fsel || [])[0],
+  chat: () => 'Comma', emote: () => 'Period',
   talk: () => 'Enter', ok: () => 'Enter', back: () => 'Escape', menu: () => 'Escape', bag: () => 'Tab', map: () => 'KeyM', meal: () => 'KeyB',
   partner: () => 'KeyG', pets: () => 'KeyN', log: () => null, titles: () => 'KeyY', workshop: () => 'KeyZ', sets: () => 'KeyO', tower: () => 'KeyU', season: () => 'KeyP', book: () => 'Minus', hub: () => 'KeyH',
 };
@@ -26,17 +31,105 @@ const tKey = {
 let tLastTouch = -1e9;
 addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') tLastTouch = performance.now(); }, true);
 for (const ev of ['mousedown', 'mouseup', 'click']) addEventListener(ev, e => { if (e.target === cv && performance.now() - tLastTouch < 800) e.stopPropagation(); }, true);   // (only on the game canvas: real buttons and the save-file picker still get their clicks)
+// a finger's page point in game pixels (null off the game)
+function tGamePt(e) {
+  const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return null;
+  const x = (e.clientX - r.left) * VW / r.width, y = (e.clientY - r.top) * VH / r.height;
+  return x >= 0 && x < VW && y >= 0 && y < VH ? { x, y } : null;
+}
+// one tap on the game at (x, y): a key named in a hint, else a click (also used by OK / BACK and the stick when a tap lands on
+// something the menu or a hint can take: improvement list E6, 2026-11-27)
+function tCanvasTap(x, y) {
+  mouse.x = x; mouse.y = y; CLK.tapN++;
+  // (2026-11-27, improvement list E2) a keycap's drawn box first, then a menu button, then the keycap's grown 24 px box
+  if (tapHintAt(x, y, true)) return;
+  if (!clkAt(x, y) && tapHintAt(x, y)) return;
+  mouse.click = true; mouse.down = true;
+}
+// LONG PRESS FOR TOOLTIPS (2026-11-27, improvement list J6): hover-only info (item and skill tooltips) never showed on a phone, as
+// every tap clicked. A finger on the game now moves the pointer there at once (hover works while it is held) and clicks:
+//   when it lifts before TPRESS.hold ms     a tap: the click lands where the finger went down
+//   when it moves more than TPRESS.slop     a drag (the item belt, a scrollbar, drag to scroll): the click lands at once
+//   when it stays down TPRESS.hold ms       a long press: no click at all; the tooltip under it shows while held
+// ONE FINGER (E15): only the finger that pressed the game moves the pointer and lets go of it (TPRESS.id), so lifting a thumb off
+// the stick or a button no longer ends a belt drag.
+const TPRESS = { id: null, x: 0, y: 0, timer: 0, long: false, fired: false, moved: false, hold: 450, slop: 6 };
+const tGameXY = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * VW / Math.max(1, r.width), y: (e.clientY - r.top) * VH / Math.max(1, r.height) }; };
+// the held press becomes its click now, at the spot it began (J6)
+function tPressFire() {
+  const P = TPRESS; if (P.id == null || P.fired || P.long) return;
+  P.fired = true; clearTimeout(P.timer); tCanvasTap(P.x, P.y);
+}
 cv.addEventListener('pointerdown', e => {
   if (e.pointerType === 'mouse') return;
-  const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * VW / r.width; mouse.y = (e.clientY - r.top) * VH / r.height;
-  if (tapHintAt(mouse.x, mouse.y)) return;   // (a tap on a key named in a hint line presses that key instead of clicking)
-  mouse.click = true; mouse.down = true;
+  // (a second finger while the first drags is left out; while the first only waits, its tap counts at once: E15)
+  if (TPRESS.id != null && TPRESS.id !== e.pointerId) { if (TPRESS.fired && TPRESS.moved) return; tPressFire(); }
+  const p = tGameXY(e); clearTimeout(TPRESS.timer);
+  Object.assign(TPRESS, { id: e.pointerId, x: p.x, y: p.y, long: false, fired: false, moved: false });
+  mouse.x = p.x; mouse.y = p.y; mouse.down = true;
+  const id = e.pointerId;
+  TPRESS.timer = setTimeout(() => { if (TPRESS.id === id && !TPRESS.fired) { TPRESS.long = true; mouse.x = TPRESS.x; mouse.y = TPRESS.y; } }, TPRESS.hold);
 });
+// (a long press must not open the phone's own menu or text picker: J6)
+cv.addEventListener('contextmenu', e => { if (TOUCH.on) e.preventDefault(); });
+// TOUCH SLACK (2026-11-27, improvement list E9): small buttons (a side under 30 px: the bag's tabs, rows, chips) were hard to hit with
+// a finger. Every clicked() box of a frame is remembered (CLK); a tap that lands on no box at all goes to the nearest small box within
+// 6 px. A tap on a box always stays that box's, so the slack never steals from a button that was hit. Touch only.
+const CLK = { now: [], last: [], empty: 0, slack: 6, small: 30, tapN: 0, pickN: -1, pick: null };
+const clkBack = b => b.w >= VW * 0.6 && b.h >= VH * 0.6;
+const clkIn = (b, x, y) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+// a remembered menu box (not a whole-screen backdrop) under (x, y)
+function clkAt(x, y) { for (const b of CLK.last) if (!clkBack(b) && clkIn(b, x, y)) return b; return null; }
+function clkPick() {
+  if (CLK.pickN === CLK.tapN) return CLK.pick;
+  CLK.pickN = CLK.tapN; CLK.pick = null;
+  const mx = mouse.x, my = mouse.y; let best = null, bd = 1e9;
+  for (const b of CLK.last) {
+    const back = clkBack(b);
+    if (!back && clkIn(b, mx, my)) return null;
+    if (back || Math.min(b.w, b.h) > CLK.small) continue;
+    const dx = Math.max(b.x - mx, 0, mx - (b.x + b.w)), dy = Math.max(b.y - my, 0, my - (b.y + b.h)), d = Math.hypot(dx, dy);
+    if (d <= CLK.slack && (d < bd - 0.01 || (Math.abs(d - bd) <= 0.01 && b.w * b.h < best.w * best.h))) { best = b; bd = d; }
+  }
+  return (CLK.pick = best);
+}
+{ const ef = endFrameInput; endFrameInput = (...a) => {
+    if (CLK.now.length || ++CLK.empty > 2) { CLK.last = CLK.now; CLK.empty = 0; }
+    CLK.now = []; return ef(...a);
+  };
+}
+{ const c0 = clicked;
+  clicked = function (x, y, w, h) {
+    const r = c0.apply(this, arguments);
+    if (!TOUCH.on) return r;
+    if (CLK.now.length < 800) CLK.now.push({ x, y, w, h });
+    if (r || !mouse.click || performance.now() - tLastTouch > 1000) return r;
+    const P = clkPick(); return !!P && P.x === x && P.y === y && P.w === w && P.h === h;
+  };
+}
+// HIDDEN PILLS TAKE NO TAPS (2026-11-27, improvement list E11): on a touch screen the side pills down the left (Partner, Log,
+// Workshop, Sets, Tower, Season; see hudPill below) are not drawn, yet a tap where they would be, by the stick, still opened them.
+// The ☰ Menu corner (pvp.js MENU_CORNER) lies under ATTACK, and a near miss of ATTACK opened the pause. On touch, out of a menu,
+// those boxes never count as clicked and are not remembered for the near-miss slack (☰ at the top and MORE open them all).
+function tHiddenBox(x, y, w, h) {
+  if (!TOUCH.on || !window.GAME || GAME.menu) return false;
+  const same = B => !!B && B.x === x && B.y === y && B.w === w && B.h === h;
+  if (typeof MENU_CORNER !== 'undefined' && same(MENU_CORNER)) return true;
+  if (GAME.scene !== 'world' || x >= 120) return false;
+  for (const P of [typeof HERO_P !== 'undefined' && HERO_P.pill, typeof GLOG !== 'undefined' && GLOG.pill, typeof CRAFT !== 'undefined' && CRAFT.pill,
+    typeof SETS !== 'undefined' && SETS.pill, typeof TOWER !== 'undefined' && TOWER.pill, typeof SEASON !== 'undefined' && SEASON.pill]) if (same(P)) return true;
+  return false;
+}
+{ const c1 = clicked;
+  clicked = function (x, y, w, h) { if (TOUCH.on && tHiddenBox(x, y, w, h)) return false; return c1.apply(this, arguments); };
+}
 // TAPPABLE KEY HINTS (2026-11-20, the user: "all keys work in mobile version"). Menus name their keys in hint lines ('D: details · O: sort
 // · L: lock', the keycaps at the foot of the world). A phone has no keyboard, so on a touch screen every key named in a hint is a
 // button: it gets a faint gold outline, and a tap on it presses that key. 'Q/E/R' is three buttons side by side; 'Shift+N' holds Shift.
 const TAPK = { now: [], last: [] };
-(function swap() { TAPK.last = TAPK.now; TAPK.now = []; requestAnimationFrame(swap); })();
+// (swapped once per drawn frame, 2026-11-27: swapped every screen refresh, at 30 fps on a 90/120 Hz phone the list was empty
+// between draws and about half of the taps missed)
+{ const ef = endFrameInput; endFrameInput = (...a) => { TAPK.last = TAPK.now; TAPK.now = []; return ef(...a); }; }
 function tKeyCode(k) {
   k = String(k).trim().replace(/×\d+$/, '').trim();
   const named = { Enter: 'Enter', Tab: 'Tab', Esc: 'Escape', Escape: 'Escape', Space: 'Space', Shift: 'ShiftLeft', Backspace: 'Backspace', Del: 'Delete', Delete: 'Delete',
@@ -45,6 +138,9 @@ function tKeyCode(k) {
   if (/^[A-Za-z]$/.test(k)) return ['Key' + k.toUpperCase()];
   if (/^\d$/.test(k)) return ['Digit' + k];
   const m = /^Shift\+(.+)$/.exec(k); if (m) { const c = tKeyCode(m[1]); return c && ['ShiftLeft'].concat(c); }
+  // (2026-11-27, improvement list E7) ';' (the co-op loot roll's PASS) and 'Ctrl+Z' style keys can be tapped too
+  if (k === ';') return ['Semicolon'];
+  const mc = /^Ctrl\+(.+)$/.exec(k); if (mc) { const c = tKeyCode(mc[1]); return c && ['ControlLeft'].concat(c); }
   return null;
 }
 // a key label drawn at (x, y, w, h) in the current transform: split into its keys ('Q/E/R', 'Tab / [ ]') and remember each one's box
@@ -58,12 +154,23 @@ function tapHint(label, x, y, w, h, size) {
     const px = parts.length > 1 ? x + (w - full) / 2 + textW(label.slice(0, i), fs) : x, pw = parts.length > 1 ? textW(p, fs) : w;
     ctx.save(); ctx.strokeStyle = 'rgba(255,216,96,0.6)'; ctx.lineWidth = 0.7; rrect(ctx, px - 1.5, y - 0.5, pw + 3, h + 1, 2.5); ctx.stroke(); ctx.restore();
     const ax = (t.a * (px - 1.5) + t.c * y + t.e) * sx, ay = (t.b * (px - 1.5) + t.d * y + t.f) * sy, bw = t.a * (pw + 3) * sx, bh = t.d * h * sy;
-    TAPK.now.push({ x: ax - 2, y: ay + bh / 2 - Math.max(16, bh + 4) / 2, w: bw + 4, h: Math.max(16, bh + 4), codes });
+    // TAP BOXES AT LEAST 24 PX (2026-11-27, improvement list E2): the box was the keycap plus 4 px, ~10 px wide. Now it is at least
+    // 24 x 24 around the keycap (k: the drawn keycap itself); where boxes overlap ('Q/E/R') the tap goes to the nearest keycap
+    const gw = Math.max(24, bw + 4), gh = Math.max(24, bh + 4), mx = ax + bw / 2, my = ay + bh / 2;
+    TAPK.now.push({ x: mx - gw / 2, y: my - gh / 2, w: gw, h: gh, cx: mx, cy: my, k: { x: ax - 1, y: ay - 1, w: bw + 2, h: bh + 2 }, codes });
   }
 }
-function tapHintAt(x, y) {
+// a key box under (x, y), nearest keycap centre first; onCap: only the drawn keycaps count
+function tapHintFind(x, y, onCap) {
   let best = null, bd = 1e9;
-  for (const b of TAPK.now.length ? TAPK.now : TAPK.last) if (x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h) { const d = Math.abs(x - (b.x + b.w / 2)); if (d < bd) { bd = d; best = b; } }
+  for (const b of TAPK.now.length ? TAPK.now : TAPK.last) {
+    const r = onCap ? b.k || b : b; if (!(x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)) continue;
+    const d = Math.hypot(x - (b.cx != null ? b.cx : b.x + b.w / 2), (y - (b.cy != null ? b.cy : b.y + b.h / 2)) * 0.5); if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+function tapHintAt(x, y, onCap) {
+  const best = tapHintFind(x, y, onCap);
   if (!best) return false;
   for (const c of best.codes) tDown(c);
   setTimeout(() => { for (const c of best.codes) tUp(c); }, 70);
@@ -75,11 +182,63 @@ function tapHintAt(x, y) {
   hudPill = function (P, ...r) { if (TOUCH.on && P && P.x < 120 && window.GAME && GAME.scene === 'world' && !GAME.menu) return; return hp0.call(this, P, ...r); };
 }
 // plain hint lines in menus ('D: details · Q/E/R: set · ...'): each 'KEY: what it does' part names its key(s) before the colon
+// KEY CHIPS FOR LONG HINTS (2026-11-27, improvement list E8): a hint line wider than the screen (the bag's is ~170 characters) lost
+// both ends on a phone. On touch such a line is drawn as one short row of key chips instead ('Enter use', 'U take', 'F filter'...):
+// each chip is the key in gold and the first word of what it does, and each key in it is tappable (the same TAPK boxes). The words
+// shorten until the row fits; text stays at 7 px or more. Parts with no key in them ('click ×2', '↑↓ choose') are left out: a tap does those.
+function tHintChips(str, y, size, t1) {
+  const fs = Math.max(7, size), chips = [];
+  for (const seg of str.split('·')) {
+    const s = seg.trim(), c = s.indexOf(': '); if (c < 1 || c > 16) continue;
+    const keysIn = s.slice(0, c).split(/\s*\/\s*|\s+/).filter(p => p && tKeyCode(p));
+    if (!keysIn.length) continue;
+    const act = s.slice(c + 2).replace(/\(.*?\)/g, '').trim().split(/\s+/)[0] || '';
+    if (!chips.some(C => C.keys.join() === keysIn.join())) chips.push({ keys: keysIn, act });
+  }
+  if (!chips.length) return false;
+  const gap = 3, pad = 4, sp = textW(' ', fs);
+  const keyW = C => C.keys.reduce((a, k, i) => a + textW(k, fs) + (i ? textW('/', fs) : 0), 0);
+  const cut = (a, n) => (n <= 0 ? '' : a.length > n ? a.slice(0, n) : a);
+  const rowW = n => chips.reduce((a, C) => a + keyW(C) + (cut(C.act, n) ? sp + textW(cut(C.act, n), fs, false) : 0) + pad * 2 + gap, -gap);
+  let n = 12; while (n > 0 && rowW(n) > VW - 8) n = n > 5 ? n - 2 : n - 1;
+  // (still too wide with keys alone: a second row above, split in half)
+  const rows = rowW(0) > VW - 8 ? [chips.slice(0, Math.ceil(chips.length / 2)), chips.slice(Math.ceil(chips.length / 2))] : [chips];
+  const h = fs + 4;
+  rows.forEach((row, ri) => {
+    const ry = y - (rows.length - 1 - ri) * (h + 2);
+    const W = row.reduce((a, C) => a + keyW(C) + (cut(C.act, n) ? sp + textW(cut(C.act, n), fs, false) : 0) + pad * 2 + gap, -gap);
+    let cx = Math.max(4, (VW - W) / 2);
+    for (const C of row) {
+      const a = cut(C.act, n), cw = keyW(C) + (a ? sp + textW(a, fs, false) : 0) + pad * 2;
+      ctx.fillStyle = 'rgba(16,10,6,0.86)'; rrect(ctx, cx, ry - h / 2, cw, h, 3); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,216,96,0.35)'; ctx.lineWidth = 0.6; rrect(ctx, cx + 0.3, ry - h / 2 + 0.3, cw - 0.6, h - 0.6, 3); ctx.stroke();
+      let kx = cx + pad;
+      C.keys.forEach((k, i) => {
+        if (i) { t1('/', kx, ry, '#c9c1a8', fs, 'left', true); kx += textW('/', fs); }
+        const kw = textW(k, fs); t1(k, kx, ry, '#ffd860', fs, 'left', true);
+        tapHint(k, kx, ry - fs / 2 - 1, kw, fs + 2, fs); kx += kw;
+      });
+      if (a) t1(a, kx + sp, ry, '#f4ecd8', fs, 'left', false);
+      cx += cw + gap;
+    }
+  });
+  return true;
+}
+// (E13: the safe floor for hint lines on touch, in game y, set by fit() below: about 16 px above the screen's bottom edge, clear of
+// the phone's swipe-up gesture zone; a menu hint line below it is lifted, at most 8 game px)
+TOUCH.hintFloor = VH;
 { const t1 = text;
   text = function (str, x, y, col, size = 10, align = 'center', bold) {
-    const r = t1.apply(this, arguments);
-    if (TOUCH.on && typeof str === 'string' && size <= 9 && str.indexOf(': ') > 0 && window.GAME && (GAME.menu || GAME.scene !== 'world')) {
-      const W = textW(str, size, bold), x0 = align === 'left' ? x : align === 'right' ? x - W : x - W / 2;
+    const hint = TOUCH.on && typeof str === 'string' && size <= 9 && str.indexOf(': ') > 0 && window.GAME && (GAME.menu || GAME.scene !== 'world' || TOUCH.hintWorld);
+    if (!hint) return t1.apply(this, arguments);
+    { const lo = y + size / 2 + 2 - TOUCH.hintFloor; if (lo > 0) y -= Math.min(8, lo); }
+    const W0 = textW(str, size, bold), xa = align === 'left' ? x : align === 'right' ? x - W0 : x - W0 / 2;
+    // (E8: a line that would run off either edge becomes key chips)
+    if ((xa < 2 || xa + W0 > VW - 2) && tHintChips(str, y, size, t1)) return;
+    const r = t1.call(this, str, x, y, col, size, align, bold);
+    // (TOUCH.hintWorld: a world prompt that asks for a key, such as the co-op loot roll, turns it on while it draws: touchkeys.js, E7)
+    {
+      const W = W0, x0 = xa;
       let at = 0;
       for (const seg of str.split('·')) {
         const s = seg.trim(), i = str.indexOf(s, at); at = i + s.length; if (!s || i < 0) continue;
@@ -97,9 +256,38 @@ function tapHintAt(x, y) {
     return r;
   };
 }
-cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') return; const r = cv.getBoundingClientRect(); mouse.x = (e.clientX - r.left) * VW / r.width; mouse.y = (e.clientY - r.top) * VH / r.height; });
-addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') mouse.down = false; });
-addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse') mouse.down = false; });
+// (only the finger that pressed the game moves the pointer: E15. Past the slop a waiting press clicks where it began, and the
+// pointer follows from the next move on, so the click is not shifted: J6)
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse' || e.pointerId !== TPRESS.id) return;
+  const p = tGameXY(e);
+  if (!TPRESS.fired && !TPRESS.long && Math.hypot(p.x - TPRESS.x, p.y - TPRESS.y) > TPRESS.slop) { TPRESS.moved = true; tPressFire(); return; }
+  mouse.x = p.x; mouse.y = p.y;
+});
+// a finger lifts: the press it began ends (a short one clicks first, J6); another finger lifting leaves it alone (E15)
+function tPressEnd(e, cancel) {
+  if (e.pointerType === 'mouse') return;
+  tLastTouch = performance.now();   // (the phone's pretend mouse click follows the lift, which can be long after a long press)
+  if (TPRESS.id == null) { mouse.down = false; return; }   // (OK / BACK and the stick tap through without a tracked press)
+  if (e.pointerId !== TPRESS.id) return;
+  clearTimeout(TPRESS.timer);
+  if (!cancel) tPressFire();
+  TPRESS.id = null; mouse.down = false;
+}
+addEventListener('pointerup', e => tPressEnd(e, false));
+// DRAG TO SCROLL (2026-11-27: lists only scrolled by mouse wheel, so a long list took one stick flick per row on a phone). In a
+// menu, a finger dragged up or down the game turns into wheel steps, one per TDRAG.step game pixels.
+const TDRAG = { step: 16, y: null, acc: 0 };
+cv.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && TPRESS.id === e.pointerId) { TDRAG.y = e.clientY; TDRAG.acc = 0; } });
+cv.addEventListener('pointermove', e => {
+  // (the pressing finger only, E15; a long press slides the tooltip, not the list: J6)
+  if (e.pointerType === 'mouse' || e.pointerId !== TPRESS.id || TPRESS.long || TDRAG.y == null || !(window.GAME && GAME.menu)) return;
+  const r = cv.getBoundingClientRect(), dy = (e.clientY - TDRAG.y) * VH / r.height; TDRAG.y = e.clientY; TDRAG.acc += dy;
+  while (TDRAG.acc <= -TDRAG.step) { TDRAG.acc += TDRAG.step; mouse.wheel = (mouse.wheel || 0) + 1; }
+  while (TDRAG.acc >= TDRAG.step) { TDRAG.acc -= TDRAG.step; mouse.wheel = (mouse.wheel || 0) - 1; }
+});
+addEventListener('pointerup', e => { if (e.pointerType !== 'mouse' && (TPRESS.id == null || e.pointerId === TPRESS.id)) TDRAG.y = null; });
+addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse' && (TPRESS.id == null || e.pointerId === TPRESS.id)) TDRAG.y = null; tPressEnd(e, true); });
 function touchOn() {
   if (TOUCH.on) return; TOUCH.on = true;
   // the ITEM BELT (hud.js) sat bottom right, under ATTACK and DASH, where it could not be seen or tapped (2026-11-20): on a touch screen it
@@ -118,7 +306,7 @@ function touchOn() {
       background: rgba(34,22,14,0.55); border: 2px solid rgba(255,216,96,0.65); box-shadow: 0 2px 8px rgba(0,0,0,0.45); line-height: 1.05; }
     #tc .b.on { background: rgba(255,216,96,0.45); border-color: #fff; }
     #tc .b.sq { border-radius: 10px; }
-    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: 14px; width: 132px; height: 132px; border-radius: 50%; pointer-events: auto;
+    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 132px; height: 132px; border-radius: 50%; pointer-events: auto;
       background: rgba(34,22,14,0.35); border: 2px solid rgba(255,216,96,0.4); }
     #tc .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,216,96,0.55); border: 2px solid #fff4d8; }
     #tc .hide { display: none; }
@@ -127,51 +315,93 @@ function touchOn() {
     @media (orientation: portrait) { #tc-turn { display: flex; } }`;
   document.head.appendChild(css);
   const tc = document.createElement('div'); tc.id = 'tc';
-  const fit = () => { const z = Math.max(1, Math.min(1.6, Math.min(innerWidth, innerHeight) / 390)) * ((typeof SET !== 'undefined' && SET.tsize) || 1);   // (Settings TOUCH BUTTONS: small, normal or large)
+  // (E13: a hidden probe reads the phone's bottom safe inset, env(safe-area-inset-bottom), in page px)
+  const sbProbe = document.createElement('div');
+  sbProbe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom, 0px);visibility:hidden;pointer-events:none';
+  document.body.appendChild(sbProbe);
+  const fit = () => {
+    // SMALL PHONES (2026-11-27, improvement list E12): the zoom never went below 1, so on a phone ~360 px tall the MORE button ran
+    // into the stick. The controls now scale with the screen from 0.6 up (a phone is about 390 px tall held sideways; a tablet gets
+    // bigger buttons), and on a short screen they shrink until the left column (ends 234 px below the game's top) and the stick
+    // (152 px tall from the bottom) fit one above the other. Settings TOUCH BUTTONS (small, normal, large) applies, within that cap.
+    const sb = sbProbe.offsetHeight || 0, top0 = Math.max(0, cv.getBoundingClientRect().top);
+    let z = Math.max(0.6, Math.min(1.6, Math.min(innerWidth, innerHeight) / 390)) * ((typeof SET !== 'undefined' && SET.tsize) || 1);
+    z = Math.max(0.6, Math.min(z, (innerHeight - top0 - sb) / (234 + 152 + 6)));
     tc.style.zoom = String(z); tc.style.setProperty('--ct', (cv.getBoundingClientRect().top / z) + 'px');
+    tc.style.setProperty('--sb', (sb / z) + 'px');
+    // (E13: the hint floor in game y: 16 page px above the screen's bottom edge plus its safe inset, less any band below the game)
+    { const g = cv.getBoundingClientRect(); if (g.height) TOUCH.hintFloor = VH - Math.max(0, 16 + sb - (innerHeight - g.bottom)) * VH / g.height; }
     // ☰ and ⛶ sit in the gap between the hero panel and the clock (game x ~190-250): at the top right they covered the
     // story and quest trackers (2026-11-08). Placed from the canvas itself, so any phone shape lines up.
     const r = cv.getBoundingClientRect(), k = r.width / VW;
     tc.style.setProperty('--tbx', ((r.left + 184 * k) / z) + 'px'); tc.style.setProperty('--tby', ((r.top + 4 * k) / z) + 'px'); };   // (--ct: where the game starts, below any letterbox band, so the left column clears the HUD)   // (a phone is about 390 px tall held sideways; a tablet gets bigger buttons)
-  fit(); addEventListener('resize', fit); TOUCH.refit = fit;   // (pointer capture can fail for an odd pointer: a press must never depend on it)
+  fit(); addEventListener('resize', fit); TOUCH.refit = fit;
+  // (E18, 2026-11-27: a phone turning, its address bar sliding or its keyboard opening changes the visual viewport without always
+  // firing resize: the controls re-fit then too, and once more a moment later, when the new size has settled)
+  { let again = 0; const later = () => { fit(); clearTimeout(again); again = setTimeout(fit, 300); };
+    addEventListener('orientationchange', later); if (window.visualViewport) visualViewport.addEventListener('resize', later); }   // (pointer capture can fail for an odd pointer: a press must never depend on it)
   document.body.appendChild(tc);
   const turn = document.createElement('div'); turn.id = 'tc-turn'; turn.textContent = '↻ Turn your device sideways to play'; document.body.appendChild(turn);
+  TOUCH.ends = [];
   // a button: held keys stay down while the finger is on it
   const btn = (id, label, css, opts = {}) => {
     const b = document.createElement('div'); b.className = 'b' + (opts.sq ? ' sq' : ''); b.innerHTML = label; b.dataset.id = id; Object.assign(b.style, css); tc.appendChild(b);
     let code = null;
+    // (opts.pass, 2026-11-27, improvement list E6: OK and BACK in a menu hand a tap that lands on the menu's own button, or on a key
+    // named in a hint, through to the game, so they never cover what is under them)
+    if (opts.pass) b.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && opts.pass(P)) { e.preventDefault(); e.stopImmediatePropagation(); tCanvasTap(P.x, P.y); } });
     b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} code = (tKey[id] || (() => null))(); tDown(code); b.classList.add('on'); if (opts.tap) { setTimeout(() => tUp(code), 60); } });
     const end = () => { if (code) tUp(code); code = null; b.classList.remove('on'); };
     b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end); b.addEventListener('lostpointercapture', end);
+    TOUCH.ends.push(end);   // (E15: let go when the game goes to the background)
     return b;
   };
-  const R = (v, b, w) => ({ right: `max(${v}px, env(safe-area-inset-right))`, bottom: b + 'px', width: w + 'px', height: w + 'px' });
+  // (OK / BACK let a tap through in a menu when it lands on a menu button that is not a big panel, or on a hint's keycap: E6)
+  function tPassOK(P) {
+    if (!(window.GAME && GAME.menu)) return false;
+    if (tapHintFind(P.x, P.y, true)) return true;
+    const b = clkAt(P.x, P.y); return !!b && b.w * b.h < VW * VH * 0.35;
+  }
+  // (E13: every bottom edge sits above the phone's bottom safe inset, --sb, set by fit(); the lowest controls keep 18-20 px from the
+  // edge, out of the swipe-up gesture zone. The stick was 14 px up, DASH 18)
+  const R = (v, b, w) => ({ right: `max(${v}px, env(safe-area-inset-right))`, bottom: `calc(${b}px + var(--sb, 0px))`, width: w + 'px', height: w + 'px' });
   const L = (top, w = 62) => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: w + 'px', height: '30px' });   // (a column down the left edge, clear of the HUD panels)
   const ui = {
     atk: btn('atk', 'ATTACK', R(22, 24, 84)),
-    dash: btn('dash', 'DASH', R(118, 18, 58)),
+    dash: btn('dash', 'DASH', R(118, 22, 58)),
     block: btn('block', 'BLOCK', R(22, 120, 58)),
     layer: btn('layer', 'LAYER', R(118, 92, 54)),
     s0: btn('s0', 'Q', R(186, 22, 46)), s1: btn('s1', 'E', R(184, 76, 46)), s2: btn('s2', 'R', R(176, 130, 46)),
     fuse: btn('fuse', 'FUSE', Object.assign(R(240, 48, 46), { fontSize: '10px' }), { tap: true }),   // FUSION (C), 2026-11-08: the phone had no way to press it
     talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
-    ok: btn('ok', 'OK', R(22, 40, 70), { tap: true }), back: btn('back', 'BACK', R(104, 24, 58), { tap: true }),
+    ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(104, 24, 58), { tap: true, pass: tPassOK }),
+    // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
+    potion: btn('potion', 'POTION', Object.assign(R(240, 158, 42), { fontSize: '9px' }), { tap: true }),
     menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: '36px', height: '30px' }, { sq: true, tap: true }),
     bag: btn('bag', 'BAG', L(96), { sq: true, tap: true }), map: btn('map', 'MAP', L(130), { sq: true, tap: true }),
     meal: btn('meal', 'MEALS', L(164), { sq: true, tap: true }), more: null,
   };
+  ui.potion.addEventListener('pointerdown', () => {
+    const G = window.GAME, pr = G && G.profile; if (!G || G.menu || typeof quickPotion !== 'function') return;
+    const q = quickPotion(pr); if (q && typeof useBeltEntry === 'function') useBeltEntry(G, q); else if (G.toast) G.toast('No potions — monsters and chests drop them', '#c9c1a8');
+  });
   // MORE: the screens that have a pill or a key of their own
   const more = document.createElement('div'); Object.assign(more.style, { position: 'absolute', left: 'calc(max(8px, env(safe-area-inset-left)) + 70px)', top: 'calc(var(--ct, 0px) + 96px)', display: 'none', gap: '6px', flexWrap: 'wrap', width: '220px', pointerEvents: 'auto' }); tc.appendChild(more);
   ui.more = btn('moreBtn', 'MORE', L(198), { sq: true });
   ui.more.addEventListener('pointerdown', () => { more.style.display = more.style.display === 'none' ? 'flex' : 'none'; });
   const moreBtns = {};   // (a locked system's button hides, as BLOCK and LAYER do: unlocks.js)
-  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['tower', 'TOWER'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB']]) {
-    const b = btn(id, label, { position: 'relative', width: '68px', height: '30px', fontSize: '10px' }, { sq: true, tap: true }); more.appendChild(b);
+  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['tower', 'TOWER'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE']]) {
+    // (36 px tall, was 30: improvement list E9. CHAT and EMOTE, online co-op only, open the quick-chat and emote wheels: E7, 2026-11-27)
+    const b = btn(id, label, { position: 'relative', width: '68px', height: '36px', fontSize: '10px' }, { sq: true, tap: true }); more.appendChild(b);
     b.addEventListener('pointerup', () => { more.style.display = 'none'; });
     if (id === 'log') b.addEventListener('pointerdown', () => { const G = window.GAME; if (G && !G.menu && G.scene === 'world' && G.world && (typeof unlocked !== 'function' || unlocked(G.profile, 'log'))) G.openMenu(logMenu()); });   // (opens the log at once: a quick X press could be missed)
     moreBtns[id] = b;
   }
   const full = document.createElement('div'); full.className = 'b sq'; full.innerHTML = '⛶'; Object.assign(full.style, { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)', width: '40px', height: '34px' }); tc.appendChild(full);
+  // (E18, 2026-11-27: no ⛶ where it can do nothing: in the Android app, already full screen, and where the page has no
+  // Fullscreen API at all, as on an iPhone's Safari)
+  { const d = document.documentElement, native = (() => { try { return !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); } catch (e) { return false; } })();
+    if (native || !d.requestFullscreen || document.fullscreenEnabled === false) full.classList.add('hide'); }
   full.addEventListener('pointerdown', e => { e.preventDefault(); const d = document.documentElement; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else if (d.requestFullscreen) d.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {}); });
   // the joystick: holds W/A/S/D (which also move the choice in menus)
   const stick = document.createElement('div'); stick.className = 'stick'; const knob = document.createElement('div'); knob.className = 'knob'; stick.appendChild(knob); tc.appendChild(stick);
@@ -179,19 +409,43 @@ function touchOn() {
   const setDirs = (dx, dy) => {
     const want = new Set(), S = TOUCH.stick, n = Math.hypot(dx, dy) / S.r;
     TOUCH.vec = n > S.dead ? { x: dx / S.r, y: dy / S.r } : null;   // (the stick's real tilt: vehicles.js steers and sets the throttle by it)
-    if (n > S.dead) { const ax = dx / Math.max(1, Math.hypot(dx, dy)), ay = dy / Math.max(1, Math.hypot(dx, dy)); if (ax > 0.38) want.add(TOUCH.dirs.r); if (ax < -0.38) want.add(TOUCH.dirs.l); if (ay > 0.38) want.add(TOUCH.dirs.d); if (ay < -0.38) want.add(TOUCH.dirs.u); }
+    // (in a menu the stick presses the arrow keys: W/A/S/D are actions in some menus, S sells and A awakens; 2026-11-27)
+    const D = window.GAME && GAME.menu ? { u: 'ArrowUp', d: 'ArrowDown', l: 'ArrowLeft', r: 'ArrowRight' } : TOUCH.dirs;
+    if (n > S.dead) { const ax = dx / Math.max(1, Math.hypot(dx, dy)), ay = dy / Math.max(1, Math.hypot(dx, dy)); if (ax > 0.38) want.add(D.r); if (ax < -0.38) want.add(D.l); if (ay > 0.38) want.add(D.d); if (ay < -0.38) want.add(D.u); }
     for (const k of held) if (!want.has(k)) { tUp(k); held.delete(k); }
     for (const k of want) if (!held.has(k)) { tDown(k); held.add(k); }
     const k = Math.min(1, n), a = Math.atan2(dy, dx); knob.style.transform = `translate(${Math.cos(a) * k * 40}px, ${Math.sin(a) * k * 40}px)`;
   };
   const stickAt = e => { const r = stick.getBoundingClientRect(); setDirs(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)); };
+  // (2026-11-27, improvement list E7: the co-op quick-chat and emote wheels open under the stick; a tap on one of their rows, or on any
+  // key named in a hint there, picks it instead of grabbing the stick)
+  stick.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && sid == null && tapHintFind(P.x, P.y, true)) { e.preventDefault(); e.stopImmediatePropagation(); tapHintAt(P.x, P.y, true); } }, true);
   stick.addEventListener('pointerdown', e => { e.preventDefault(); sid = e.pointerId; try { stick.setPointerCapture(sid); } catch (_) {} stickAt(e); });
   stick.addEventListener('pointermove', e => { if (e.pointerId === sid) stickAt(e); });
   const stickEnd = () => { sid = null; setDirs(0, 0); knob.style.transform = ''; };
   stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
+  // LET GO IN THE BACKGROUND (2026-11-27, improvement list E15): a stick direction held while the phone switched apps stayed held on
+  // return, and the hero walked on alone. When the page is hidden, loses focus or is put away, every touch control lets go.
+  TOUCH.releaseAll = () => {
+    try { stickEnd(); } catch (_) {}
+    for (const f of TOUCH.ends) try { f(); } catch (_) {}
+    for (const c of [...TOUCH.held]) tUp(c);
+    clearTimeout(TPRESS.timer); TPRESS.id = null; TDRAG.y = null; mouse.down = false;
+    if (typeof BELTMOVE !== 'undefined') BELTMOVE.drag = null;
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) TOUCH.releaseAll(); });
+  addEventListener('blur', () => TOUCH.releaseAll()); addEventListener('pagehide', () => TOUCH.releaseAll());
   // which buttons show: the fight set in the world and the arena, OK/BACK in menus; locked systems hide theirs
-  const show = (el, on) => el.classList.toggle('hide', !on);
-  (function tick() {
+  // (E16, 2026-11-27: every write below happens only when its value changed, and tick runs once per drawn game frame, from
+  // endFrameInput, instead of its own requestAnimationFrame loop at the screen's full refresh rate)
+  const show = (el, on) => { on = !!on; if (el._shown !== on) { el._shown = on; el.classList.toggle('hide', !on); } };
+  const setTxt = (el, s) => {
+    if (el._txt === s) return; el._txt = s;
+    // (only the label's own text: a hint badge inside the button, reacthint.js, stays)
+    const f = el.firstChild; if (f && f.nodeType === 3) f.data = s; else el.insertBefore(document.createTextNode(s), f);
+  };
+  const setMore = v => { if (more.style.display !== v) more.style.display = v; };
+  const tick = () => {
     const G = window.GAME, play = G && !G.menu && (G.scene === 'world' || G.scene === 'arena'), pr = G && G.profile;
     const open = id => (typeof unlocked === 'function' && pr ? unlocked(pr, id) : true);
     // a peaceful place (town, a house; not the dojo or a rock cave): the attack keys only talk there, so the phone shows TALK
@@ -210,19 +464,38 @@ function touchOn() {
       if (typeof RADAR !== 'undefined' && !RADAR._touch) { RADAR._touch = true; RADAR.at = () => ({ x: radarX(), y: 148 }); }
       if (typeof BELT !== 'undefined') BELT.x = radarX() + 32 + 6;
     }
-    if (!(play && G.scene === 'world')) more.style.display = 'none';
+    if (!(play && G.scene === 'world')) setMore('none');
     for (const [id, uid] of [['log', 'log'], ['titles', 'log'], ['workshop', 'workshop'], ['sets', 'sets'], ['tower', 'tower'], ['season', 'season']]) if (moreBtns[id]) show(moreBtns[id], open(uid));
+    { const net = !!(G && G.net) && !(typeof coopOn === 'function' && coopOn(G)); show(moreBtns.chat, net); show(moreBtns.emote, net); }
+    // (the POTION button: in a fight in the world while the bag holds a potion, looked up every 20 frames; E7)
+    if (tc._n % 20 === 1) tc._pot = !!(play && G.scene === 'world' && !calm && typeof quickPotion === 'function' && quickPotion(pr));
+    show(ui.potion, !!tc._pot && play && G.scene === 'world' && !calm);
     show(ui.menu, play || !!(G && G.menu)); show(ui.ok, !play); show(ui.back, !play);
+    // OK / BACK IN MENUS (2026-11-27, improvement list E6): smaller and tucked into the bottom-right corner, a little see-through, while
+    // a menu is open (they sat over the bag's grid, ALL STATS and the Season claim); taps on a menu button go through them (tPassOK)
+    { const inMenu = !!(G && G.menu);
+      if (tc._menuLay !== inMenu) { tc._menuLay = inMenu;
+        Object.assign(ui.ok.style, inMenu ? R(6, 18, 46) : R(22, 40, 70)); Object.assign(ui.back.style, inMenu ? R(58, 21, 40) : R(104, 24, 58));   // (18 px up, was 6: E13)
+        ui.ok.style.opacity = ui.back.style.opacity = inMenu ? '0.8' : ''; ui.ok.style.fontSize = ui.back.style.fontSize = inMenu ? '11px' : ''; } }
     // ☰ and ⛶ sat on top of the bag's tabs, the hub's title and the title logo (2026-11-20, the user: "full screen and setting tab
     // sits ontop of the bag menu"). Outside play in the world they move to the screen's top-left corner, off the game, stacked
-    show(stick, !(G && G.menu && G.menu.type === 'dialog'));   // (a talk box only needs OK: the stick covered the speaker's picture, 2026-11-20)
+    show(stick, !(G && G.menu));   // (no stick in menus, 2026-11-27: it covered buttons there and swallowed taps; a tap picks)   // (a talk box only needs OK: the stick covered the speaker's picture, 2026-11-20)
     const corner = !(play && G.scene === 'world');
     if (tc._corner !== corner) { tc._corner = corner;
       Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)' });
       Object.assign(full.style, corner ? { top: 'calc(max(6px, env(safe-area-inset-top)) + 38px)', left: 'max(4px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)' }); }
-    if (play) { const L = tMap().labels || []; ui.s0.textContent = L[0] || 'Q'; ui.s1.textContent = L[1] || 'E'; ui.s2.textContent = L[2] || 'R'; }
-    requestAnimationFrame(tick);
-  })();
+    if (play) { const L = tMap().labels || []; setTxt(ui.s0, L[0] || 'Q'); setTxt(ui.s1, L[1] || 'E'); setTxt(ui.s2, L[2] || 'R'); }
+    // (HELD STICK REPEATS in menus, 2026-11-27: holding a direction moved the choice once; now after 350 ms it steps every 110 ms)
+    { const t = performance.now(); if (G && G.menu && held.size) { if (!tc._repT0) tc._repT0 = t; else if (t - tc._repT0 > 350 && t - (tc._repLast || 0) > 110) { tc._repLast = t; for (const k of held) pressed.add(k); } } else tc._repT0 = 0; }
+  };
+  // (E16: driven from the game's frame; TOUCH.tick lets beltmove.js's ITEMS button ride on the same frame)
+  TOUCH.tick = tick; TOUCH.after = [];
+  { const ef = endFrameInput; endFrameInput = (...a) => {
+      try { tick(); } catch (e) {}
+      for (const f of TOUCH.after) try { f(); } catch (e) {}
+      return ef(...a);
+    }; }
+  tick();
 }
 // VIBRATION: only once touch is on, on devices that can, and while the setting is on
 const tBuzz = p => { if (TOUCH.on && navigator.vibrate && (typeof SET === 'undefined' || SET.vibe)) try { navigator.vibrate(p); } catch (e) {} };

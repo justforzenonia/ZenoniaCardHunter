@@ -56,13 +56,9 @@ function foeChargeRoll(world, m) {
   };
 }
 // a dazed charger takes more (combat.js dealDamage)
-{
-  const dd = dealDamage;
-  dealDamage = (world, att, def, opts) => {
-    if (def.fcDaze > 0 && att && att !== def && opts && opts.base) opts = { ...opts, base: opts.base * FCHARGE.bonus };
-    return dd(world, att, def, opts);
-  };
-}
+// (B13, 2026-11-27: a table entry now; the 'foe' table's one wrapper sits here in the chain, foeroles.js adds its entry)
+dmgBonusStage('foe');
+dmgBonusAdd('foe', (world, att, def, opts) => (def.fcDaze > 0 && att && att !== def && opts && opts.base ? { ...opts, base: opts.base * FCHARGE.bonus } : opts));
 // the lane (world.js, under the monster): a red strip filling in while it winds up
 function drawChargeLane(a, now) {
   const C = a.fcCharge || a.fcLane; if (!C) return;   // (the host's own charge, or the one a co-op host sent)

@@ -224,5 +224,6 @@ function drawCharPick(game, m, now) {
   }
   const rows = Math.ceil(n / P.cols); if (rows > P.rows) { const h = P.rows * P.ch - 4, bh = h * P.rows / rows; ctx.fillStyle = 'rgba(255,255,255,0.12)'; rrect(ctx, VW - 16, P.y, 4, h, 2); ctx.fill(); ctx.fillStyle = '#ffd23f'; rrect(ctx, VW - 16, P.y + h * m.scroll / rows, 4, bh, 2); ctx.fill(); }
   text('Arrows or click: choose · Enter or click again: pick · Tab: next list · wheel: scroll · Esc: back', VW / 2, 322, '#c9c1a8', 8);
-  text(m.field === 'partner' ? 'They fight beside you and grow with you. If they fall, they are gone for good.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffb0a0' : '#8fd0ff', 7.5);
+  // H7: a gentler, warm line about partners (same rule: up to Lv 10 a fall is a short rest; from Lv 10 a fallen partner does not come back)
+  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, a fall is goodbye.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
 }

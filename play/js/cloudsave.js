@@ -7,7 +7,8 @@
 // another code there brings that hero to this device (the hero here is kept as a local backup first) and this device then
 // carries on backing up under that code. Only with a public game server (window.ZCH_STATIC + srvBase): on the home PC the
 // disk copy in saves/ already does this job.
-const CLOUDSAVE = { key: 'zch_cloud_key', last: 'zch_cloud_last', every: 300000, abc: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' };
+// J4: each hero slot has its own backup code (slot 1 keeps zch_cloud_key; slot 2 zch_cloud_key_s2...), so heroes never overwrite each other online
+const CLOUDSAVE = { key: saveSlotTag('zch_cloud_key'), last: saveSlotTag('zch_cloud_last'), every: 300000, abc: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' };
 const cloudOn = () => !!(window.ZCH_STATIC && typeof srvBase === 'function' && srvBase());
 const cloudFmt = c => String(c || '').replace(/(.{4})(?=.)/g, '$1-');   // ABCD-EFGH-JKLM-NPQR
 function cloudKey() {
@@ -23,7 +24,8 @@ let cloudSent = '', cloudAt = 0, cloudBusy = false;
 // send the hero now (keepalive: still goes out while the app is being put away); quiet unless asked to report
 function cloudBackup(pr, report, keepalive) {
   if (!cloudOn() || !sfOk(pr) || cloudBusy) return;
-  const body = JSON.stringify(pr); if (body === cloudSent && !report) return;
+  // (D5: the compact saved form, core.js saveJson)
+  const body = saveJson(pr); if (body === cloudSent && !report) return;
   cloudBusy = true; cloudAt = Date.now();
   fetch(srvUrl('cloud/save?k=' + cloudKey()), { method: 'POST', body, keepalive: !!keepalive && body.length < 60000 })
     .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })

@@ -94,14 +94,12 @@ const BELTMOVE = { drag: null, seen: 0, tabTap: 0 };
     ctx.fillStyle = 'rgba(10,7,18,0.92)'; rrect(ctx, tx, y - 12, tw, 12, 4); ctx.fill();
     text(s, tx + tw / 2, y - 6, '#ffe9c8', 7);
   }
-  function drawDeskBtn(game) {   // a socket with a little flask: bright while the belt is hidden, quiet while it shows
+  function drawDeskBtn(game) {   // a socket with a little chest: bright while the belt is hidden, quiet while it shows
     const B = DESK_BTN, hid = !!SET.beltHide, hov = inRect(B.x, B.y, B.w, B.h), cx = B.x + B.w / 2, cy = B.y + B.h / 2;
     ctx.fillStyle = hid ? 'rgba(46,30,19,0.94)' : 'rgba(20,14,22,0.7)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill();
     ctx.strokeStyle = hov ? '#ffd23f' : hid ? 'rgba(224,166,58,0.95)' : 'rgba(224,166,58,0.45)'; ctx.lineWidth = hov ? 1.2 : 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 5); ctx.stroke();
-    ctx.save(); ctx.globalAlpha = hid || hov ? 1 : 0.6;   // the flask: a round body, a neck and a cork
-    ctx.fillStyle = '#ff6a7a'; ctx.beginPath(); ctx.arc(cx, cy + 2.5, 5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffe9c8'; ctx.fillRect(cx - 1.8, cy - 6, 3.6, 4.5); ctx.fillStyle = '#c08850'; ctx.fillRect(cx - 2.2, cy - 7.5, 4.4, 2);
-    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(cx - 1.8, cy + 1, 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.globalAlpha = hid || hov ? 1 : 0.75;   // a treasure chest from the game's item art (2026-11-27, the user picked it; it was a drawn flask)
+    iconCentered('items', typeof HUD_ICON !== 'undefined' ? HUD_ICON.items : ITEM2_BASE + 1053, cx, cy, B.w - 3);
     ctx.restore();
     if (hov) tipAbove(hid ? 'Show the item slot' : 'Hide the item slot', cx, B.y - 2);
     if (mouse.click && hov) { mouse.click = false; BELTMOVE.setHidden(!hid, game); }
@@ -111,14 +109,23 @@ const BELTMOVE = { drag: null, seen: 0, tabTap: 0 };
     const tc = document.getElementById('tc');
     if (!tc || typeof TOUCH === 'undefined' || !TOUCH.on) { setTimeout(touchBtn, 500); return; }
     const b = document.createElement('div'); b.className = 'b'; b.dataset.id = 'items'; b.innerHTML = 'ITEMS';
-    Object.assign(b.style, { right: 'max(236px, env(safe-area-inset-right))', bottom: '108px', width: '42px', height: '42px', fontSize: '10px' });
+    Object.assign(b.style, { right: 'max(236px, env(safe-area-inset-right))', bottom: 'calc(108px + var(--sb, 0px))', width: '42px', height: '42px', fontSize: '10px' });
+    // (bottom: above the phone's bottom safe inset, as touch.js places its buttons: improvement list E13)
     tc.appendChild(b);
     b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); BELTMOVE.setHidden(!SET.beltHide); });
     const q = tc.querySelector('.b[data-id="s0"]');
-    (function tick() {
-      b.classList.toggle('hide', !q || q.classList.contains('hide'));   // (shows with the Q/E/R buttons)
-      b.style.opacity = SET.beltHide ? '1' : '0.6'; b.style.borderColor = SET.beltHide ? '#ffd860' : '';
-      requestAnimationFrame(tick);
-    })();
+    // (E16, 2026-11-27: updated once per drawn game frame, with touch.js's buttons (TOUCH.after), and written only on a change;
+    // it was its own requestAnimationFrame loop rewriting three styles every screen refresh)
+    let was = null;
+    const tick = () => {
+      const hid = !q || q.classList.contains('hide'), bh = !!SET.beltHide, key = (hid ? 1 : 0) + (bh ? 2 : 0);
+      if (key === was) return; was = key;
+      // (shows with the Q/E/R buttons)
+      b.classList.toggle('hide', hid);
+      b.style.opacity = bh ? '1' : '0.6'; b.style.borderColor = bh ? '#ffd860' : '';
+    };
+    tick();
+    if (Array.isArray(TOUCH.after)) TOUCH.after.push(tick);
+    else (function loop() { tick(); requestAnimationFrame(loop); })();
   })();
 }

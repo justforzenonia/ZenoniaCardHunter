@@ -20,7 +20,25 @@ function z2TintPx(r, g, b) {   // one colour -> its Zenonia 2 colour (packed rgb
   else if ((h < 45 || h > 300) && s > 0.2 && v < 0.75) o = blend(Z2TINT.chanB, Z2TINT.rampB);
   Z2T_CACHE.set(key, o); return o;
 }
-function z2TintData(d) { for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 8) continue; const o = z2TintPx(d[i], d[i + 1], d[i + 2]); d[i] = o >> 16; d[i + 1] = (o >> 8) & 255; d[i + 2] = o & 255; } }
+// B14 (2026-11-27): the pixels are read 4 bytes at a time, and a run of one colour (most of a tile) reuses the last answer
+// instead of the cache lookup. The same colours come out. (Little-endian machines only, which is every phone and PC the game
+// runs on; anything else takes the byte loop below.)
+const Z2T_LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+function z2TintData(d) {
+  if (Z2T_LE && d.byteOffset % 4 === 0) {
+    const u = new Uint32Array(d.buffer, d.byteOffset, d.length >> 2);
+    let pin = -1, pout = 0;
+    for (let i = 0; i < u.length; i++) {
+      const p = u[i]; if ((p >>> 24) < 8) continue;
+      if (p === pin) { u[i] = pout; continue; }
+      const o = z2TintPx(p & 255, (p >>> 8) & 255, (p >>> 16) & 255);
+      pin = p; pout = ((p & 0xff000000) | ((o & 255) << 16) | (o & 0xff00) | (o >>> 16)) >>> 0; u[i] = pout;
+    }
+    return;
+  }
+  z2TintData0(d);
+}
+function z2TintData0(d) { for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 8) continue; const o = z2TintPx(d[i], d[i + 1], d[i + 2]); d[i] = o >> 16; d[i + 1] = (o >> 8) & 255; d[i + 2] = o & 255; } }
 // the stretches of the world in these colours, in px: each zone's regions (not its towns), with the bridges and rivers between them
 let Z2T_SPANS = null;
 function z2Spans() {

@@ -11,6 +11,9 @@
 //                 twice: the first press says how many and for how much.
 const SOUL = { per: [1, 2, 4, 8, 15, 30, 60, 120, 250, 500], maxTier: 5, coin: 40, autoMax: 2 };   // (autoMax: auto-melt takes ranks F, E and D only)
 const PITY = { n: 100, tier: 6 };   // an S (tier 6) or better within every 100 cards
+// G9 (batch 5, 2026-11-27): a second ceiling for SS. pr.pitySS counts the cards since the last SS or better (0 for older saves);
+// the card that reaches PITY_SS.n is rolled again at the same odds until it is SS or better. The usual odds are otherwise unchanged.
+const PITY_SS = { n: 100, tier: 7 };
 const MILE = { s: 300, ss: 600 };   // miles for a card of your choice at S, or at SS
 // the Souls panel, dressed as part of the machine (2026-11-18, the user: "the ribbons doesnt match the casino feel"): a gold-framed plate like
 // CREDITS with a green LED counter, and two lit glass dome buttons (cabinet.js cabDome) for MELT and COIN; the rects are where they click
@@ -29,6 +32,14 @@ function soulSpares(pr) {
 function soulMelt(game, m) {
   const pr = game.profile, list = soulSpares(pr), v = list.reduce((s, c) => s + SOUL.per[c.tier], 0);
   if (!list.length) { game.toast('No spares to melt: every card is your best copy, or in use', '#c8b8e8'); m.meltAsk = 0; return; }
+  // J3: when rank A or higher spares are in the batch, one clear panel names them (confirmask.js); YES arms the old ask and goes on
+  const rare = typeof zAskRare === 'function' ? list.filter(zAskRare) : [];
+  if (rare.length && (!m.meltAsk || performance.now() - m.meltAsk > 4000)) {
+    const names = rare.slice(0, 2).map(c => `${cardName(c)} (${RANKS[c.tier]})`).join(', ') + (rare.length > 2 ? ` and ${rare.length - 2} more` : '');
+    zAsk({ title: 'MELT THESE SPARES?', name: `${list.length} spare card${list.length > 1 ? 's' : ''} into ${v} Souls`, nameCol: '#7ad8b0', lines: [`Rank A and up among them: ${names}.`, 'Your best copy of each card stays. Melted cards do not come back.'], yes: 'MELT', no: 'KEEP', col: '#7ad8b0',
+      onYes: () => { m.meltAsk = performance.now(); soulMelt(game, m); } });
+    return;
+  }
   if (!m.meltAsk || performance.now() - m.meltAsk > 4000) { m.meltAsk = performance.now(); game.toast(`Melt ${list.length} spare card${list.length > 1 ? 's' : ''} into ${v} Souls? Press MELT again`, '#7ad8b0'); return; }
   const gone = new Set(list.map(c => c.uid));
   pr.cards = pr.cards.filter(c => !gone.has(c.uid)); if (pr.storage && pr.storage.cards) pr.storage.cards = pr.storage.cards.filter(c => !gone.has(c.uid));
@@ -53,10 +64,14 @@ summon = function (game, m, n) {
   // THE CEILING (2026-11-18, the user said "lets begin" to: a ceiling, mileage, auto-melt): an S or better comes within every PITY.n
   // cards. pr.pity counts the cards since the last one; the card that reaches PITY.n is rolled again (at the same odds) until it is one.
   pr.pity = pr.pity || 0; m.pityHit = 0;
+  pr.pitySS = pr.pitySS || 0; m.pitySSHit = 0;
   for (let i = 0; i < rolls.length; i++) {
-    pr.pity++;
+    pr.pity++; pr.pitySS++;
+    // G9: the SS ceiling first (an SS also counts as an S for the S ceiling below)
+    if (rolls[i].tier < PITY_SS.tier && pr.pitySS >= PITY_SS.n) { let c = rolls[i]; for (let k = 0; k < 20000 && c.tier < PITY_SS.tier; k++) c = gachaRoll(); if (c.tier >= PITY_SS.tier) { rolls[i] = c; m.pitySSHit++; } }
+    if (rolls[i].tier >= PITY_SS.tier) pr.pitySS = 0;
     if (rolls[i].tier >= PITY.tier) { pr.pity = 0; continue; }
-    if (pr.pity >= PITY.n) { let c = rolls[i]; for (let k = 0; k < 2000 && c.tier < PITY.tier; k++) c = gachaRoll(); rolls[i] = c; pr.pity = 0; m.pityHit++; }
+    if (pr.pity >= PITY.n) { let c = rolls[i]; for (let k = 0; k < 2000 && c.tier < PITY.tier; k++) c = gachaRoll(); rolls[i] = c; pr.pity = 0; m.pityHit++; if (c.tier >= PITY_SS.tier) pr.pitySS = 0; }
   }
   pr.miles = (pr.miles || 0) + n;   // MILEAGE: a mile a card (traded for a card of your choice: MILE)
   // AUTO-MELT (pr.autoMelt, the AUTO switch on the Souls plate): a new card of rank D or lower that you already hold as well or better
@@ -70,6 +85,7 @@ summon = function (game, m, n) {
     else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); toStore++; }
   }
   if (m.meltSouls) { pr.souls = (pr.souls || 0) + m.meltSouls; m.soulFx = performance.now(); }
+  if (m.pitySSHit) game.toast(`The SS ceiling: ${m.pitySSHit > 1 ? m.pitySSHit + ' guaranteed SS cards' : 'a guaranteed SS card'}!`, '#ffe9a8');
   if (m.pityHit) game.toast(`The ceiling: ${m.pityHit > 1 ? m.pityHit + ' guaranteed S cards' : 'a guaranteed S card'}!`, '#ffd860');
   if (m.melted && n <= 10) game.toast(`Auto-melt: ${m.melted} spare${m.melted > 1 ? 's' : ''} → +${m.meltSouls} Souls`, '#7ad8b0');
   // (a big summon also keeps every card it made, strongest first, for the ALL CARDS pages after the reveal)
@@ -82,16 +98,7 @@ summon = function (game, m, n) {
   game.save();
 };
 // a ribbon like the summon tokens' (casino.js summonToken), as a button
-function shrineRibbon(B, label, on, now) {
-  const hov = on && overBox(B), cx = B.x + B.w / 2, ry = B.y + (hov ? -1 : 0), rw = B.w - 12;
-  ctx.save(); if (!on) ctx.globalAlpha = 0.45;
-  if (hov) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const G = ctx.createRadialGradient(cx, ry + B.h / 2, 2, cx, ry + B.h / 2, B.w * 0.6); G.addColorStop(0, hexA(B.col, 0.4)); G.addColorStop(1, hexA(B.col, 0)); ctx.fillStyle = G; ctx.fillRect(B.x - 10, ry - 14, B.w + 20, B.h + 28); ctx.restore(); }
-  const rg = ctx.createLinearGradient(0, ry, 0, ry + B.h); rg.addColorStop(0, B.col); rg.addColorStop(1, shadeOf(B.col)); ctx.fillStyle = rg;
-  ctx.beginPath(); ctx.moveTo(cx - rw / 2 - 6, ry); ctx.lineTo(cx + rw / 2 + 6, ry); ctx.lineTo(cx + rw / 2, ry + B.h / 2); ctx.lineTo(cx + rw / 2 + 6, ry + B.h); ctx.lineTo(cx - rw / 2 - 6, ry + B.h); ctx.lineTo(cx - rw / 2, ry + B.h / 2); ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#fff0b8'; ctx.lineWidth = 0.8; ctx.stroke();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = `8px ${FEVER.font}`; ctx.strokeStyle = '#10040c'; ctx.lineWidth = 2.5; ctx.strokeText(label, cx, ry + B.h / 2 + 0.5); ctx.fillStyle = '#ffffff'; ctx.fillText(label, cx, ry + B.h / 2 + 0.5);
-  ctx.restore();
-}
+// C9 (2026-11-27): shrineRibbon() removed here, it was never called.
 {
   const ug = updateGacha;
   updateGacha = (game, m, dt) => {
@@ -191,7 +198,9 @@ function drawMilePlate(pr, now) {
   ctx.strokeStyle = 'rgba(200,106,255,0.6)'; ctx.lineWidth = 1; rrect(ctx, x, y, w, h, 4); ctx.stroke();
   // (past the top goal: just the miles)
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `12px ${FEVER.font}`; ctx.shadowColor = '#c86aff'; ctx.shadowBlur = 4 * RES; ctx.fillStyle = '#e6c8ff'; ctx.fillText(miles >= MILE.ss ? `${miles}` : `${miles}/${goal}`, x + w / 2, y + h / 2 + 0.5); ctx.restore();
-  text(`S guaranteed within ${Math.max(1, PITY.n - (pr.pity || 0))}`, fx + fw / 2, fy + 41, '#ffd860', 7);
+  text(`S in at most ${Math.max(1, PITY.n - (pr.pity || 0))}`, fx + fw / 2, fy + 36.5, '#ffd860', 7);
+  // G9: the SS ceiling's count, under the S one
+  text(`SS in at most ${Math.max(1, PITY_SS.n - (pr.pitySS || 0))}`, fx + fw / 2, fy + 44.5, '#ffe9a8', 7);
   cabDome(MILE_BTN.cx, MILE_BTN.cy, 12, 8, '#c86aff', ready, ready && overBox(MILE_BTN), now);
   text('TRADE (T)', MILE_BTN.cx - 42, MILE_BTN.cy + 3, ready ? '#ffffff' : '#9a8aa8', 7);
 }

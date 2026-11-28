@@ -34,43 +34,14 @@ function drawCardTile(c, x, y, w, h, now, opt = {}) {
     const parts = c.fusion.slice(0, 3);
     parts.forEach((p, i) => monsterPreview(cardIconSpecies(p), x + 2 + i * (w - 4) / parts.length - 2, y + 9, (w - 4) / parts.length + 4, h - 20, p.tier, now));
   } else monsterPreview(c.sp, x + 3, y + 9, w - 6, h - 20, c.tier, now);
-  text(RANKS[c.tier], x + 3, y + 6, col, 8, 'left');
+  text(rankStr(c), x + 3, y + 6, col, 8, 'left');
   if (opt.badge) text(opt.badge, x + w - 3, y + 6, '#ffd23f', 8, 'right');
   if (opt.label) text(opt.label, x + w / 2, y + h - 6, '#e8e2cf', 7);
   if (opt.dim) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x, y, w, h); }
 }
-function drawGearTile(g, x, y, w, h, now, opt = {}) {
-  const col = rankColor(g.tier, now);
-  ctx.fillStyle = '#302014'; ctx.fillRect(x, y, w, h);
-  ctx.strokeStyle = col; ctx.lineWidth = opt.sel ? 2 : 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  iconCentered('items', g.icon, x + w / 2, y + h / 2 - 1, 24);
-  text(RANKS[g.tier], x + 3, y + 6, col, 8, 'left');
-  if (opt.badge) text(opt.badge, x + w - 3, y + 6, '#ffd23f', 8, 'right');
-}
-function detailLines(lines, x, y, w, now) {
-  let yy = y;
-  for (const [str, col, size, bold] of lines) {
-    for (const ln of wrap(str, w, size || 9)) { text(ln, x, yy, col || '#e8e2cf', size || 9, 'left', bold ?? false); yy += (size || 9) + 3; }
-    yy += 2;
-  }
-  return yy;
-}
-function cardDetail(c, now) {
-  const L = [[(c.fusion ? '✦ ' : '') + cardName(c), rankColor(c.tier, now), 12, true], [`Rank ${RANKS[c.tier]}${c.fusion ? ' Fusion Card' : ' · ' + SPECIES[c.sp].name + ' card'}`, '#c9c1a8', 9]];
-  L.push(['PASSIVE' + (c.fusion ? 'S (75%)' : ''), '#ffd23f', 8, true]);
-  for (const p of cardPassives(c)) L.push([`${passiveName(p)}: ${PASSIVES[p.id].fmt(passiveValue(p.id, p.tier) * (p.mul || 1))}`, '#bfe6ff', 9]);
-  if (c.fusion) {
-    L.push(['FUSION ATTACK', '#ffd23f', 8, true]);
-    L.push([`Summons ${c.fusion.length} monsters and fires every ingredient spell, then a final burst. Power ${fusionPower(c)}.`, '#ffe9a8', 9]);
-    L.push(['Ingredients: ' + c.fusion.map(x => `[${RANKS[x.tier]}] ${cardName(x)}`).join(', '), '#c9c1a8', 8]);
-  } else {
-    const sp = cardSpell(c);
-    L.push(['SPELL', '#ffd23f', 8, true]);
-    L.push([sp.name, ELEMENTS[sp.el].col, 10, true]);
-    L.push([spellDesc(sp), '#e8e2cf', 8]);
-  }
-  return L;
-}
+// C9 (2026-11-27): drawGearTile() removed here, it was never called.
+// C9 (2026-11-27): detailLines() removed here, it was never called.
+// C9 (2026-11-27): cardDetail() removed here, it was never called.
 
 // ---------------------------------------------------------------- HUD
 function drawHUD(a, side, now, label) {
@@ -282,10 +253,25 @@ function updateTitle(game, m) {
   if (typeof netGuestBoot === 'function' && netGuestBoot(game)) return;   // reloaded into a host's world to join (net.js)
   const k = navInput();
   const has = !!game.saved;
-  if (k.u || k.d) m.cur = has ? 1 - m.cur : 0;
-  if (clicked(240, 214, 160, 24)) { m.cur = 0; k.ok = true; }
-  if (has && clicked(240, 246, 160, 24)) { m.cur = 1; k.ok = true; }
+  // J4: the choices in order: NEW GAME, CONTINUE (with a hero), and the HEROES pill (2: the save slots, saveslots.js)
+  // (the great magic circle, titlecircle.js: SETTINGS, GUIDE and RANKING are 10, 11 and 12 in the list, and the buttons sit in new places)
+  const TCB = typeof TC === 'object' ? TC : null;
+  const L = [0].concat(has ? [1] : [], typeof slotsOpen === 'function' ? [2] : [], TCB ? [10, 11, 12] : []);
+  if (k.u || k.d) { const i = Math.max(0, L.indexOf(m.cur)); m.cur = L[(i + (k.d ? 1 : L.length - 1)) % L.length]; }
+  if (TCB && (k.l || k.r) && m.cur >= 10) m.cur = 10 + (m.cur - 10 + (k.r ? 1 : 2)) % 3;
+  else if (TCB && (k.l || k.r) && has && m.cur < 2) m.cur = 1 - m.cur;
+  if (!L.includes(m.cur)) m.cur = 0;
+  if (TCB) {
+    const B0 = tcBtnRect(game, 0); if (clicked(B0.x, B0.y, B0.w, B0.h)) { m.cur = 0; k.ok = true; }
+    if (has && clicked(TCB.btn[1].x, TCB.btn[1].y, TCB.btn[1].w, TCB.btn[1].h)) { m.cur = 1; k.ok = true; }
+    TCB.small.forEach((B, i) => { if (clicked(B.x, B.y, B.w, B.h)) { m.cur = 10 + i; k.ok = true; } });
+  } else {
+    if (clicked(240, 214, 160, 24)) { m.cur = 0; k.ok = true; }
+    if (has && clicked(240, 246, 160, 24)) { m.cur = 1; k.ok = true; }
+  }
+  if (k.ok && m.cur >= 10 && TCB) { tcSmall(game, m.cur - 10); return; }
   if (k.ok) {
+    if (m.cur === 2) { slotsOpen(game, m); return; }
     if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); game.goHub(); }
     else game.menu = { type: 'class', cur: 0 };
   }
@@ -295,6 +281,8 @@ const TITLE_FAN = { x: 352, y: 332, r: 200, w: 64, h: 92, tilt: 0.29, n: 5 };   
 // The title: the town behind a dusky vignette, slow light rays from above, a fan of cards behind a gold logo that
 // catches a sweep of light, motes drifting up, the saved hero on a glowing stone, and ornate buttons.
 function drawTitle(game, m, now) {
+  // (the great magic circle, js/titlecircle.js, 2026-11-27: when it's loaded it draws the whole title screen; below is the old one)
+  if (typeof tcDraw === 'function') return tcDraw(game, m, now);
   // vignette and a deep blue-violet wash, darker at the edges and the foot
   const vg = ctx.createRadialGradient(VW / 2, VH * 0.42, 60, VW / 2, VH * 0.45, VW * 0.7);
   vg.addColorStop(0, 'rgba(30,20,13,0.5)'); vg.addColorStop(1, 'rgba(4,2,12,0.92)');

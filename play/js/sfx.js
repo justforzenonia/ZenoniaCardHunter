@@ -2,14 +2,18 @@
 // Synthesized sound effects (Web Audio, no files): sword swings, meaty hits, crits, blocks/parries, kills, dashes,
 // spell casts and pickups. Audio starts after the first key press or click (browser rule). 0 toggles mute.
 const SFX = (() => {
-  let ac = null, master = null, noiseBuf = null, muted = false, last = {};
+  // J2 EFFECTS VOLUME (2026-11-27): main = the true master (VOLUME, the 0 mute); fx = the sound-effects bus under it, which
+  // every effect connects to (SETTINGS > EFFECTS VOLUME sets its gain). Music (bgm.js) goes to main, so it is not touched by it.
+  let ac = null, main = null, master = null, noiseBuf = null, muted = false, last = {};
   try { muted = localStorage.getItem('zch_mute') === '1'; } catch (e) {}
   function init() {
     if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
     try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
-    master = ac.createGain(); master.gain.value = muted ? 0 : 0.5;
+    main = ac.createGain(); main.gain.value = muted ? 0 : 0.5;
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
-    master.connect(comp); comp.connect(ac.destination);
+    main.connect(comp); comp.connect(ac.destination);
+    // J2: the effects bus (named master inside, so every effect below and every A.master outside goes through it)
+    master = ac.createGain(); master.gain.value = typeof SET !== 'undefined' && SET.fxVol != null ? SET.fxVol : 1; master.connect(main);
     noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   }
@@ -18,7 +22,7 @@ const SFX = (() => {
   function toggle() {
     muted = !muted;
     try { localStorage.setItem('zch_mute', muted ? '1' : '0'); } catch (e) {}
-    if (master) master.gain.value = muted ? 0 : 0.5;
+    if (main) main.gain.value = muted ? 0 : 0.5;
     if (window.GAME) GAME.toast(muted ? 'Sound off (0)' : 'Sound on (0)', '#c9c1a8');
   }
   const ok = (key, gap) => {   // rate limit so a crowd of hits doesn't turn into noise
@@ -53,7 +57,8 @@ const SFX = (() => {
     o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
   }
   return {
-    audio() { return ac && ac.state === 'running' ? { ac, master } : null; },   // for the music (bgm.js)
+    // master: the effects bus (cues, chimes, world sounds); main: the true master, for the music (bgm.js) and VOLUME (settings.js)
+    audio() { return ac && ac.state === 'running' ? { ac, master, main, fx: master } : null; },
     toggle,
     // blade cutting air: band-passed noise sweeping down
     swing(heavy) { if (!ok('swing', 60)) return; noise(heavy ? 0.2 : 0.13, 'bandpass', heavy ? 2600 : 3400, heavy ? 500 : 900, heavy ? 0.5 : 0.35, 1.4); },

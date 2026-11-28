@@ -2,6 +2,8 @@
 // THE HERO PARTNER (pr.partner): after you make your hero you choose one companion from everyone in the game (the picker, charmake.js), after a warning
 // that you will need the help. They fight at your side, level up on the EXP you earn, wear your spare gear (P.eq) and hold Bond Cards (bondcards.js). When they fall they are gone
 // for good: no revive, their gear comes back to you, and the Hero Partner screen (G) keeps their record.
+// J7 (batch 5): a fall after Lv 10 is still goodbye, but you keep a keepsake (a small passive, in the bag and STATS), G keeps a memory card,
+// and a week later a letter brings a new friend to choose here (partnermemory.js).
 // In the game they are a partner like the hound (a.pet, so they follow and fight the same way), marked a.heroPartner. Dojo sparring can't kill them.
 const HERO_P = { key: 'KeyG', col: '#8fd8ff', theme: '#3a8ac8', regen: 0.02, calm: 130, spd: 84, tabs: ['RECORD', 'GEAR', 'BOND'], hud: { x: 6, y: 72, w: 104, h: 24 }, pill: { x: 6, y: VH - 158, w: 74, h: 14 },
   well: 58 };
@@ -64,13 +66,19 @@ function partnerFall(world, a) {
   const pr = window.GAME && GAME.profile, P = partnerOf(pr); setAnim(a, 'die'); a.remove = true; if (!P) return;
   if ((pr.lv || 1) < PARTNER_GRACE.lv) {
     floatText(world, a.x, a.y - 34, `${P.name} is knocked out`, '#ffd0a0', 10); world.rings.push({ x: a.x, y: a.y, r: 24, t: 0, col: '#ffd0a0' });
-    GAME.toast(`${P.name} is knocked out and will be back in ${PARTNER_GRACE.back / 1000} s. From Lv ${PARTNER_GRACE.lv} a fall is for good.`, '#ffd0a0');
+    // (gentle partner lines, 2026-11-27: the same rule, said warmly, as charmake.js says it)
+    GAME.toast(`${P.name} is resting and will be back in ${PARTNER_GRACE.back / 1000} s. Until Lv ${PARTNER_GRACE.lv} a fall is just a rest; after that, a fall is goodbye.`, '#ffd0a0');
     world.timers.push({ t: PARTNER_GRACE.back, fn: () => { if (GAME.world === world && world.player && !world.player.dead && !P.dead) { const b = spawnPartner(world, world.player); if (b) { world.rings.push({ x: b.x, y: b.y, r: 18, t: 0, col: HERO_P.col }); GAME.toast(`${P.name} is back on their feet`, HERO_P.col); } } } });
     return;
   }
   P.dead = true; P.eq = {}; P.fellAt = (typeof areaName === 'function' && regionAt(a.x) && world.overworld) ? areaName(regionAt(a.x)) : world.name || 'the deep'; P.fellOn = dayNo();
-  floatText(world, a.x, a.y - 34, `${P.name} has fallen`, '#ff9a8a', 10); world.rings.push({ x: a.x, y: a.y, r: 34, t: 0, col: '#ff9a8a' }, { x: a.x, y: a.y, r: 18, t: -100, col: '#ffffff' });
-  GAME.toast(`${P.name} has fallen. They will not be coming back. Their gear is yours again.`, '#ff8a7a'); GAME.save();
+  // (gentle partner lines, 2026-11-27: warm gold, not red; still true: they do not come back, and G keeps their story)
+  floatText(world, a.x, a.y - 34, `${P.name} has fallen`, '#ffd9a0', 10); world.rings.push({ x: a.x, y: a.y, r: 34, t: 0, col: '#ffd9a0' }, { x: a.x, y: a.y, r: 18, t: -100, col: '#ffffff' });
+  // J7 (batch 5): who they fell to, a keepsake for the bag and a letter a week later (partnermemory.js)
+  P.foe = a.pmemFoe || null; const K = typeof pmemGrant === 'function' ? pmemGrant(GAME, P) : null;
+  GAME.toast(`${P.name} has fallen, and this is goodbye. Their gear is yours again, and G keeps their story.`, '#ffd9a0');
+  if (K) GAME.toast(`You keep ${K.name} (${pmemStatText(K)}), a memory of them`, '#ffe9c0');
+  GAME.save();
 }
 // they mend when nothing is near
 function partnerTick(w, dt) {
@@ -98,8 +106,10 @@ function drawPartnerHud(game, now) {
   if (clicked(H.x, H.y, H.w, H.h)) game.openMenu(partnerMenu());
 }
 function drawPartnerPill(game, now) {
-  const Q = HERO_P.pill, pr = game.profile, w = game.world, P = partnerOf(pr); if (!pr || !w || game.menu || (P && P.dead)) return;   // (once they fall the button goes too)
-  hudPill(Q, HERO_P.col, 'G: Partner', '#e0f4ff');   // (hud.js)
+  const Q = HERO_P.pill, pr = game.profile, w = game.world, P = partnerOf(pr); if (typeof pmemTick === 'function') pmemTick(game); if (!pr || !w || game.menu) return;
+  // J7 (batch 5): after a fall the button stays as G: Memories, and G opens it (main.js only opens G while they live)
+  if (P && P.dead && hit(HERO_P.key)) { consume(HERO_P.key); game.openMenu(partnerMenu()); return; }
+  hudPill(Q, P && P.dead ? '#ffd9a0' : HERO_P.col, P && P.dead ? 'G: Memories' : 'G: Partner', P && P.dead ? '#fff0d8' : '#e0f4ff');   // (hud.js)
   if (clicked(Q.x, Q.y, Q.w, Q.h)) game.openMenu(partnerMenu());
 }
 // ---------------------------------------------------------------- the warning, before you choose
@@ -121,6 +131,8 @@ function drawPartnerWarn(game, m, now) {
 }
 // ---------------------------------------------------------------- the Hero Partner screen
 function partnerMenu() { return { type: 'heropartner', tab: 0, cur: 0, pick: null }; }
+// J7 (batch 5): MEMORIES joins the tabs once a fallen partner has left a keepsake (partnermemory.js)
+const partnerTabs = pr => typeof pmemKeeps === 'function' && pmemKeeps(pr).length ? [...HERO_P.tabs, 'MEMORIES'] : HERO_P.tabs;
 const PGR = i => { const S = HERO_P.well, gap = 26, x0 = PU_R.x + (PU_R.w - S * 3 - gap * 2) / 2; return { x: x0 + (i % 3) * (S + gap), y: PU_R.y + 44 + Math.floor(i / 3) * (S + 26), w: S, h: S, s: S }; };
 function partnerPickRows(pr, P, pick) {
   const rows = [{ none: true, name: 'Take it off', sub: 'Leave this slot empty', col: '#c9c1a8' }], used = Object.values(pr.eq || {}), theirs = Object.entries(P.eq || {}).filter(([s]) => s !== pick.slot).map(e => e[1]);
@@ -137,8 +149,12 @@ function updateHeroPartner(game, m) {
   }
   const k = navInput(); if (k.back || hit(HERO_P.key)) { game.closeMenu(); return; }
   if (!P) { if (k.ok) game.menu = partnerWarn({ type: 'heropartner', existing: true, tab: 0, cur: 0, pick: null }); return; }
-  const tabTo = t => { m.tab = (t + HERO_P.tabs.length) % HERO_P.tabs.length; m.cur = 0; };
-  if (hit('Tab') || hit('KeyE')) tabTo(m.tab + 1); if (hit('KeyQ')) tabTo(m.tab - 1); HERO_P.tabs.forEach((_, i) => { const B = PU_TAB(i); if (clicked(B.x, PU.y - 19, B.w, 20)) tabTo(i); });
+  const tabs = partnerTabs(pr), tabTo = t => { m.tab = (t + tabs.length) % tabs.length; m.cur = 0; };
+  if (hit('Tab') || hit('KeyE')) tabTo(m.tab + 1); if (hit('KeyQ')) tabTo(m.tab - 1); tabs.forEach((_, i) => { const B = PU_TAB(i); if (clicked(B.x, PU.y - 19, B.w, 20)) tabTo(i); });
+  if (m.tab >= tabs.length) m.tab = 0;
+  if (m.tab === 3) { if (typeof pmemUpdate === 'function') pmemUpdate(game, m, k); return; }
+  // J7: a week after a fall a letter comes; then Enter (or the button) on their record meets the new friend, as the first pick did
+  if (P.dead && !m.tab && typeof pmemFriendReady === 'function' && pmemFriendReady(pr) && (k.ok || btnHit(PMEM.meet))) { game.menu = charPick({ type: 'heropartner', existing: true, tab: 0, cur: 0, pick: null }, 'partner'); return; }
   if (P.dead || !m.tab) return;
   if (m.tab === 2) { updateBondTab(game, m, k); return; }
   const n = GEAR_SLOTS.length, open = () => { m.pick = { kind: 'gear', slot: GEAR_SLOTS[m.cur], cur: 0, scroll: 0 }; };
@@ -165,15 +181,15 @@ function drawHeroPartner(game, m, now) {
   if (m.pick && m.pick.kind !== 'gear') { drawBondPick(game, m, now); return; }
   if (m.pick) { panelMenu(m.pick, { title: `${SLOT_LABEL[m.pick.slot]} FOR ${P.name.toUpperCase()}`, rows: partnerPickRows(pr, P, m.pick), empty: 'Nothing spare', keys: '↑↓ choose · Enter give · Esc back' }, now); return; }
   goldTitle('HERO PARTNER', VW / 2, 12, 15, now);
-  if (P) HERO_P.tabs.forEach((t, i) => {
-    const B = PU_TAB(i), on = m.tab === i, ty = PU.y - (on ? 19 : 15), c = ['#ffd27a', '#ff9a8a', '#8fffb0'][i];
+  if (P) partnerTabs(pr).forEach((t, i) => {
+    const B = PU_TAB(i), on = m.tab === i, ty = PU.y - (on ? 19 : 15), c = ['#ffd27a', '#ff9a8a', '#8fffb0', '#ffd9a0'][i];
     ctx.save(); ctx.shadowColor = on ? hexA(c, 0.7) : 'rgba(0,0,0,0.55)'; ctx.shadowBlur = (on ? 6 : 3) * RES; const tg = ctx.createLinearGradient(0, ty, 0, ty + 22); tg.addColorStop(0, on ? '#4a5670' : '#422c1c'); tg.addColorStop(1, on ? '#3a2618' : '#24180f'); ctx.fillStyle = tg; rrect(ctx, B.x, ty, B.w, 24, 4); ctx.fill(); ctx.restore();
     ctx.fillStyle = on ? c : mixCol(c, '#000000', 0.45); ctx.fillRect(B.x + 3, ty + 2, B.w - 6, on ? 2.4 : 1.6); ctx.strokeStyle = on ? '#ffd860' : '#5a6478'; ctx.lineWidth = on ? 1.2 : 0.9; rrect(ctx, B.x + 0.5, ty + 0.5, B.w - 1, 23, 4); ctx.stroke(); text(t, B.x + B.w / 2, ty + 10, on ? '#ffffff' : '#9aa4b8', 8);
   });
   drawIronFrame(PU, sh.plate[0], sh.plate[1]);
   if (!P) {
     const C = { x: VW / 2 - 150, y: PU_L.y, w: 300, h: PU_L.h }; drawSlatePage(C, sh.page[0], sh.page[1]);
-    goldTitle('NO PARTNER YET', VW / 2, C.y + 90, 13, now); petInk('You need all the help you can get.', VW / 2, C.y + 118, '#f0e6d2', 8.5, 'center'); petInk('You only get one. If they fall, they are gone for good.', VW / 2, C.y + 134, '#ffb0a0', 8, 'center');
+    goldTitle('NO PARTNER YET', VW / 2, C.y + 90, 13, now); petInk('You need all the help you can get.', VW / 2, C.y + 118, '#f0e6d2', 8.5, 'center'); petInk('You walk with one partner, so choose with care.', VW / 2, C.y + 132, '#ffd98a', 8, 'center'); petInk('Until Lv 10 a fall is just a rest; after that, a fall is goodbye.', VW / 2, C.y + 145, '#ffe9c0', 7.5, 'center');
     popupButton({ x: VW / 2 - 70, y: C.y + 160, w: 140, h: 22, label: 'CHOOSE [Enter]', primary: true, col: HERO_P.col }, now); petInk('G / Esc: close', VW / 2, C.y + C.h - 16, '#9aa4b8', 7.5, 'center', false); return;
   }
   drawSlatePage(PU_L, sh.page[0], sh.page[1]); drawSlatePage(PU_R, sh.page[0], sh.page[1]);
@@ -196,7 +212,7 @@ function drawHeroPartner(game, m, now) {
   ctx.fillStyle = 'rgba(22,15,9,0.92)'; rrect(ctx, A.x + 5, A.y + 5, 42, 16, 4); ctx.fill(); ctx.strokeStyle = goldFrameGrad(A.y + 5, 16); ctx.lineWidth = 1; rrect(ctx, A.x + 5.5, A.y + 5.5, 41, 15, 4); ctx.stroke(); text(`Lv ${P.lv}`, A.x + 26, A.y + 13.4, '#ffe9a8', 8.5);
   const Nm = { x: PU_L.x + 14, y: PU_L.y + 164, w: PU_L.w - 28, h: 20 }, ng = ctx.createLinearGradient(0, Nm.y, 0, Nm.y + Nm.h); ng.addColorStop(0, '#3a2a14'); ng.addColorStop(1, '#17100a'); ctx.fillStyle = ng; rrect(ctx, Nm.x, Nm.y, Nm.w, Nm.h, 4); ctx.fill(); ctx.strokeStyle = goldFrameGrad(Nm.y, Nm.h); ctx.lineWidth = 1; rrect(ctx, Nm.x + 0.5, Nm.y + 0.5, Nm.w - 1, Nm.h - 1, 4); ctx.stroke();
   goldTitle(P.name.toUpperCase(), cx, Nm.y + 10, 10.5, now);
-  petInk(dead ? 'Fallen. They will not be coming back.' : hurt < 0.3 ? 'Badly hurt. Get them out of there!' : hurt < 0.7 ? 'Wounded, but still with you' : 'At your side', cx, PU_L.y + 195, dead ? '#ff8a7a' : hurt < 0.3 ? '#ff8a8a' : hurt < 0.7 ? '#ffb060' : '#8fffb0', 8, 'center');
+  petInk(dead ? 'Fallen, and at rest now. Remembered here.' : hurt < 0.3 ? 'Badly hurt. Get them out of there!' : hurt < 0.7 ? 'Wounded, but still with you' : 'At your side', cx, PU_L.y + 195, dead ? '#ffd9a0' : hurt < 0.3 ? '#ff8a8a' : hurt < 0.7 ? '#ffb060' : '#8fffb0', 8, 'center');
   const bx = PU_L.x + 12, bw = PU_L.w - 24; puBar(bx, PU_L.y + 205, bw, hurt, '#ff5a6a', '♥', dead ? 'fallen' : `${Math.ceil(hp)} / ${S.hp} HP`); puBar(bx, PU_L.y + 220, bw, dead ? 0 : P.xp / need, '#4aa8f0', '★', dead ? `reached Lv ${P.lv}` : `EXP ${Math.floor(P.xp)} / ${need}`);
   [['⚔', Math.round(S.atk), '#ff9a8a'], ['⛨', Math.round(S.def), '#b8c8ff'], ['✦', `${Math.round(S.crit)}%`, '#ffd27a']].forEach(([ic, v, col], i) => { const x = bx + i * 62, y = PU_L.y + 236; ctx.fillStyle = 'rgba(22,15,9,0.8)'; rrect(ctx, x, y, 58, 15, 3); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, 57, 14, 3); ctx.stroke(); text(ic, x + 10, y + 7.5, col, 8); petInk(v, x + 34, y + 7.5, '#f0e6d2', 8, 'center'); });
   petInk('Tab: next page · G / Esc: close', cx, PU_L.y + PU_L.h - 12, '#9aa4b8', 7.5, 'center', false);
@@ -205,11 +221,14 @@ function drawHeroPartner(game, m, now) {
   if (m.tab === 0) {
     partnerHeading(dead ? 'THEIR RECORD' : 'RECORD', PU_R.y + 18, now);
     const tw = (PU_R.w - 34) / 2, th = 52, Rc = i => ({ x: PU_R.x + 12 + (i % 2) * (tw + 10), y: PU_R.y + 34 + Math.floor(i / 2) * (th + 9), w: tw, h: th });
-    [['⚔', 'Attack', String(Math.round(S.atk)), '#ff9a8a'], ['⛨', 'Defence', String(Math.round(S.def)), '#b8c8ff'], ['☠', 'Kills', String(P.kills), '#ffd27a'], ['☀', 'Days together', String(days), '#ffe08a'], dead ? ['✝', 'Fell at', P.fellAt || 'unknown', '#ff8a7a'] : ['★', 'Next level in', `${Math.ceil(need - P.xp)} EXP`, HERO_P.col], ['➤', 'Fighting style', charOwn(charSrc(P.id), 'atk1') ? 'Own attacks' : 'Lunges in', '#8fffb0']].forEach(([ic, l, v, c], i) => partnerTile(Rc(i), ic, l, v, c));
-    const N = { x: PU_R.x + 12, y: infoY, w: PU_R.w - 24, h: 54 }, Ng = ctx.createLinearGradient(0, N.y, 0, N.y + N.h); Ng.addColorStop(0, dead ? 'rgba(90,20,20,0.75)' : 'rgba(110,70,14,0.65)'); Ng.addColorStop(1, 'rgba(20,10,10,0.7)'); ctx.fillStyle = Ng; rrect(ctx, N.x, N.y, N.w, N.h, 5); ctx.fill(); ctx.strokeStyle = dead ? '#c85a4a' : goldFrameGrad(N.y, N.h); ctx.lineWidth = 1.2; rrect(ctx, N.x + 0.5, N.y + 0.5, N.w - 1, N.h - 1, 5); ctx.stroke();
-    petInk(dead ? 'Only a new hero brings a new partner.' : 'There is no revive.', cx2, N.y + 20, dead ? '#ffb0a0' : '#ffe9a8', 10, 'center'); petInk(dead ? 'They stood with you to the end.' : 'You need all the help you can get. Keep them alive.', cx2, N.y + 37, '#d8d8e0', 8, 'center', false);
+    [['⚔', 'Attack', String(Math.round(S.atk)), '#ff9a8a'], ['⛨', 'Defence', String(Math.round(S.def)), '#b8c8ff'], ['☠', 'Kills', String(P.kills), '#ffd27a'], ['☀', 'Days together', String(days), '#ffe08a'], dead ? ['✝', 'Fell at', P.fellAt || 'unknown', '#ffd9a0'] : ['★', 'Next level in', `${Math.ceil(need - P.xp)} EXP`, HERO_P.col], ['➤', 'Fighting style', charOwn(charSrc(P.id), 'atk1') ? 'Own attacks' : 'Lunges in', '#8fffb0']].forEach(([ic, l, v, c], i) => partnerTile(Rc(i), ic, l, v, c));
+    const N = { x: PU_R.x + 12, y: infoY, w: PU_R.w - 24, h: 54 }, Ng = ctx.createLinearGradient(0, N.y, 0, N.y + N.h); Ng.addColorStop(0, dead ? 'rgba(96,66,30,0.72)' : 'rgba(110,70,14,0.65)'); Ng.addColorStop(1, 'rgba(20,10,10,0.7)'); ctx.fillStyle = Ng; rrect(ctx, N.x, N.y, N.w, N.h, 5); ctx.fill(); ctx.strokeStyle = goldFrameGrad(N.y, N.h); ctx.lineWidth = 1.2; rrect(ctx, N.x + 0.5, N.y + 0.5, N.w - 1, N.h - 1, 5); ctx.stroke();
+    if (dead && typeof pmemRecordNote === 'function') pmemRecordNote(game, N, cx2, now);   // J7: the letter, or the new friend waiting (partnermemory.js)
+    else { petInk(dead ? 'They stood with you to the end.' : 'There is no revive.', cx2, N.y + 20, dead ? '#ffe9c0' : '#ffe9a8', 10, 'center'); petInk(dead ? 'Their story is kept here.' : 'You need all the help you can get. Keep them alive.', cx2, N.y + 37, '#d8d8e0', 8, 'center', false); }
   } else if (dead && m.tab === 2) {
-    partnerHeading('BOND CARDS', PU_R.y + 18, now); petInk('These cards fell with them.', cx2, PU_R.y + 120, '#ffb0a0', 10, 'center'); petInk('A new hero brings a new partner and a new set.', cx2, PU_R.y + 140, '#c8d0e0', 8, 'center', false);
+    partnerHeading('BOND CARDS', PU_R.y + 18, now); petInk('These cards rest with them.', cx2, PU_R.y + 120, '#ffe9c0', 10, 'center'); petInk('A new friend brings a new set of their own.', cx2, PU_R.y + 140, '#c8d0e0', 8, 'center', false);   // (J7: warm words; a letter brings a new friend)
+  } else if (m.tab === 3) {
+    if (typeof pmemDraw === 'function') pmemDraw(game, m, now);   // J7: the memory cards (partnermemory.js)
   } else if (m.tab === 2) {
     drawBondTab(game, m, now, a, infoY, cx2);
   } else if (dead) {

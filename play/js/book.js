@@ -36,6 +36,8 @@ function mbookKill(game, sp, where) {
 function mbookKeyCheck(game) { if (!game.menu && game.scene === 'world' && hit(MBOOK.key)) { consume(MBOOK.key); game.openMenu(monsterBookMenu()); } }
 { const u = updateWorldScene; updateWorldScene = dt => { mbookKeyCheck(GAME); return u(dt); }; }
 { const g = netGuestFrame; netGuestFrame = (game, dt) => { mbookKeyCheck(game); return g(game, dt); }; }
+// I4 (batch 5): inside the Journal, Q / E (LB / RB) turn the Journal's tabs, so the book's own filters move with [ / ] (LT / RT)
+const mbookQE = m => (m && m.jnl ? '[ / ]' : 'Q / E');
 function monsterBookMenu() { return { type: 'mbook', cur: 0, scroll: 0, t: 0, f: 0 }; }
 const MBOOK_RECT = () => { const C = MBOOK.cell, gw = MBOOK.cols * C.w; return { x: 26, y: 64, gw, gh: MBOOK.rows * C.h, rows: MBOOK.rows }; };
 // FILTERS along the top (Q / E, or a click): everything, one zone's monsters, those off the road, or only the pages still empty
@@ -62,7 +64,7 @@ function mbookZoneCheck(game, sp) {
   pr.bookZones[z] = Date.now();
   const P = MBOOK_ZONE_PRIZE(z), pool = all.filter(id => !D.monsters || D.monsters[id]), c = makeCard(pick(pool.length ? pool : all), P.tier);
   pr.coins = (pr.coins || 0) + P.coins; pr.gold = (pr.gold || 0) + P.gold; game.pickup({ kind: 'card', item: c });
-  game.toast(`MONSTER BOOK: ${ZONES[z].name} complete! All ${all.length} pages · +${P.coins} coins, +${P.gold} G, a rank ${RANKS[c.tier]} card`, '#ffd860');
+  game.toast(`MONSTER BOOK: ${ZONES[z].name} complete! All ${all.length} pages · +${P.coins} coins, +${P.gold} G, a ${rankLabel(c)} card`, '#ffd860');
   if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite();
 }
 const mbookTabName = (i, pr) => { const F = MBOOK_FILTERS[i], z = i - 1; return z >= 0 && z < ZONES.length && pr && pr.bookZones && pr.bookZones[z] ? `${F.name} ✓` : F.name; };
@@ -128,12 +130,12 @@ function drawMonsterBook(game, m, now) {
     const done = mbookTabName(i, pr) !== MBOOK_FILTERS[i].name;
     text(mbookTabName(i, pr), b.x + b.w / 2, b.y + b.h / 2 + 0.5, on ? '#ffffff' : done ? '#ffd860' : '#9a90b0', 6);
   });
-  { const T = mbookTabs(), end = T[T.length - 1].x + T[T.length - 1].w; if (end < VW - 82) text('Q / E: filter', VW - 30, 52.5, '#6a6080', 5.5, 'right'); }   // (only while the tabs leave room: arcanabook.js adds one)
-  if (F.weekly) { drawMbookWeekly(pr, now); text('Q / E: other tabs · 9 or Esc close', VW / 2, VH - 22, '#9a917c', 6.5); return; }
+  { const T = mbookTabs(), end = T[T.length - 1].x + T[T.length - 1].w; if (end < VW - 82) text(`${mbookQE(m)}: filter`, VW - 30, 52.5, '#6a6080', 5.5, 'right'); }   // (only while the tabs leave room: arcanabook.js adds one)
+  if (F.weekly) { drawMbookWeekly(pr, now); text(`${mbookQE(m)}: other tabs · - or Esc close`, VW / 2, VH - 22, '#9a917c', 6.5); return; }
   if (F.record) {
     drawMbookRecord(pr, now);
     if (m.snap) { m.snap = false; mbookSaveRecord(pr); }   // (S: after the page is drawn, before the footer)
-    text('S: save a picture · Q / E: other tabs · 9 or Esc close', VW / 2, VH - 22, '#9a917c', 6.5); return;
+    text(`S: save a picture · ${mbookQE(m)}: other tabs · - or Esc close`, VW / 2, VH - 22, '#9a917c', 6.5); return;
   }
   if (!L.length) { text(F.name === 'MISSING' ? 'Every page is filled. Well hunted!' : 'Nothing here yet', VW / 2, VH / 2, '#9a917c', 9); text('←↑↓→ choose · 9 or Esc close', VW / 2, VH - 22, '#9a917c', 6.5); return; }
   const s0 = mbookScroll(m), rowsAll = Math.ceil(L.length / MBOOK.cols);
@@ -188,7 +190,7 @@ function drawMonsterBook(game, m, now) {
     const c = m.card, w = 190, h = Math.round(w * 330 / 240), x = VW / 2 - w / 2, y = 34;
     ctx.fillStyle = 'rgba(6,4,14,0.82)'; ctx.fillRect(0, 0, VW, VH);
     drawCardFront(c, x, y, w, h, now);
-    text(`${RANKS[c.tier]} · ${typeof cardName === 'function' ? cardName(c) : SPECIES[c.sp].name}`, VW / 2, y + h + 12, '#ffe8b0', 8);
+    text(`${rankStr(c)} · ${typeof cardName === 'function' ? cardName(c) : SPECIES[c.sp].name}`, VW / 2, y + h + 12, '#ffe8b0', 8);
     text('any key or click to put it away', VW / 2, y + h + 24, '#9a917c', 6);
   }
 }
@@ -321,16 +323,16 @@ const mbookStars = (pr, sp) => { const k = (pr && pr.book && pr.book[sp]) || 0; 
     return r;
   };
 }
-{
-  const dd = dealDamage;
-  dealDamage = (world, att, def, opts) => {
-    const G = window.GAME;
-    if (att && def && def.sp && opts && opts.base && G && G.world === world && att === world.player && !def.ally) {
-      const s = mbookStars(G.profile, def.sp); if (s) opts = { ...opts, base: opts.base * MBOOK_MASTERY[s - 1].mul };
-    }
-    return dd(world, att, def, opts);
-  };
-}
+// (B13, 2026-11-27: a table entry now; the 'mastery' table's one wrapper sits here in the chain, dojolesson.js and
+// levelcast.js add their entries to it)
+dmgBonusStage('mastery');
+dmgBonusAdd('mastery', (world, att, def, opts) => {
+  const G = window.GAME;
+  if (att && def && def.sp && opts && opts.base && G && G.world === world && att === world.player && !def.ally) {
+    const s = mbookStars(G.profile, def.sp); if (s) opts = { ...opts, base: opts.base * MBOOK_MASTERY[s - 1].mul };
+  }
+  return opts;
+});
 // RECORD (the last tab): your hunter's record at a glance
 function drawMbookRecord(pr, now) {
   const B = pr.book || {}, all = mbookList(), best = mbookBest(pr), x = 40, y = 70, W = VW - 80;

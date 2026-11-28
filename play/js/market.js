@@ -38,7 +38,7 @@ function mktTake(pr, kind, it) {   // the item leaves your save
 }
 function mktGive(pr, kind, it) {   // an item joins your save, with a fresh id (in storage when the bag is full)
   const k = JSON.parse(JSON.stringify(it)); k.uid = uid(); pr.storage = pr.storage || { cards: [], gear: [] };
-  if (kind === 'card') { if ((pr.cards || []).length >= 120) pr.storage.cards.push(k); else pr.cards.push(k); }
+  if (kind === 'card') { if ((pr.cards || []).length >= 200) pr.storage.cards.push(k); else pr.cards.push(k); }
   else { if ((pr.gear || []).length >= 80) pr.storage.gear.push(k); else pr.gear.push(k); }
   return k;
 }
@@ -120,8 +120,16 @@ function mktList(game, m, r) {
 }
 function mktQuickSell(game, m, r) {
   const pr = game.profile, v = mktWorth(r.kind, r.it);
+  const sell = () => { mktTake(pr, r.kind, r.it); pr.gold = (pr.gold || 0) + v; game.save(); game.toast(`Sold ${mktItemName(r.kind, r.it)} for ${fmtG(v)}`, '#ffd23f'); };
+  // J3: a card of rank A and up asks once, in a clear panel (confirmask.js); everything else keeps the press-twice
+  if (r.kind === 'card' && typeof zAskRare === 'function' && zAskRare(r.it)) {
+    m.askKey = null;
+    zAsk({ title: 'QUICK SELL THIS CARD?', name: `${mktItemName(r.kind, r.it)} (rank ${RANKS[r.it.tier]})`, lines: [`The game pays ${fmtG(v)} for it.`, 'A quick sale cannot be undone.'], yes: 'SELL', no: 'KEEP',
+      onYes: () => { if ((pr.cards || []).includes(r.it)) sell(); } });
+    return;
+  }
   if (!mktConfirm(game, m, 'quick' + r.it.uid, `Sell ${mktItemName(r.kind, r.it)} to the game for ${fmtG(v)}? Press again`, '#ffe9a8')) return;
-  mktTake(pr, r.kind, r.it); pr.gold = (pr.gold || 0) + v; game.save(); game.toast(`Sold ${mktItemName(r.kind, r.it)} for ${fmtG(v)}`, '#ffd23f');
+  sell();
 }
 function mktCancel(game, m, r) {
   const pr = game.profile;

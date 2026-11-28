@@ -1,10 +1,12 @@
 'use strict';
-// Card gacha at the town's Summoning Shrine. Summon coins: 10 to start, +10 every real hour (even while away),
-// and a 5% drop from every monster. 1 coin = 1 summon; ×10 summons cost 10 coins.
+// Card gacha at the town's Summoning Shrine. Summon coins: 10 to start, +1 every real hour (even while away, but at most a day's
+// 24 are stored), and a 3% drop from every monster. 1 coin = 1 summon; ×10 summons cost 10 coins.
+// (2026-11-26, the user: "accumulation of summon coins seems too fast". Was +10 an hour with no cap and a 5% drop: about 270 a
+// day. Now about 50.)
 
 // (2026-11-13: Korean-gacha odds, the user's pick. Was 30, 22, 17, 12, 8, 5.5, 3, 1.5, 0.7, 0.3: an S or better came 1 in 18.)
 const GACHA_RATES = [38, 25, 16, 10, 6, 3, 1.3, 0.5, 0.15, 0.05];   // F … SSS+ (percent): S or better about 1 in 50, SSS+ 1 in 2000
-const COIN_HOUR = 3600000, COIN_DROP = 0.05;
+const COIN_HOUR = 3600000, COIN_DROP = 0.03, COIN_PER_HOUR = 1, COIN_HOURS_MAX = 24;
 // every x10 summon holds at least one card of rank B or better: about 1 in 8 would otherwise be all F to C, a flat first summon.
 // The last card is rolled again, at the same odds, until it reaches B (so the higher ranks keep their usual share).
 const GACHA_FLOOR = { n: 10, tier: 4 };
@@ -20,10 +22,11 @@ function grantCoins(game) {
   const pr = game.profile;
   if (!pr) return;
   if (pr.coins == null) { pr.coins = 10; pr.coinT = Date.now(); game.save(); return; }
-  const hours = Math.floor((Date.now() - (pr.coinT || Date.now())) / COIN_HOUR);
-  if (hours > 0) {
-    pr.coins += 10 * hours; pr.coinT += hours * COIN_HOUR;
-    game.toast(`+${10 * hours} summon coins!`, '#ffd23f'); game.save();
+  const passed = Math.floor((Date.now() - (pr.coinT || Date.now())) / COIN_HOUR);
+  if (passed > 0) {
+    const hours = Math.min(COIN_HOURS_MAX, passed), n = COIN_PER_HOUR * hours;
+    pr.coins += n; pr.coinT += passed * COIN_HOUR;   // (hours past the cap are let go, so the clock does not run ahead)
+    game.toast(`+${n} summon coin${n > 1 ? 's' : ''}!`, '#ffd23f'); game.save();
   }
 }
 const nextCoinsIn = pr => Math.max(0, COIN_HOUR - (Date.now() - (pr.coinT || Date.now())));

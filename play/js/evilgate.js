@@ -107,7 +107,7 @@ function drawEvilPick(game, m, now) {
     const R = evilRect(i), sel = m.cur === i, k = Math.min(1, m.t / (300 + i * 100)), s = 1 - (1 - k) * (1 - k), sp = cardSpell(c), rise = (1 - s) * 40, lift = sel ? 4 : 0; ctx.save(); ctx.globalAlpha = s;
     if (sel) { ctx.save(); ctx.shadowColor = TF_RING[cardElement(c)] || '#ffd860'; ctx.shadowBlur = 16 * RES; ctx.fillStyle = '#141822'; rrect(ctx, R.x, R.y + rise - lift, R.w, R.h, 8); ctx.fill(); ctx.restore(); }
     drawTFCard(c, R.x, R.y + rise - lift, R.w, R.h, now, { name: true, sel }); if (!sel) { ctx.fillStyle = 'rgba(6,2,14,0.3)'; rrect(ctx, R.x, R.y + rise, R.w, R.h, 8); ctx.fill(); }
-    const cx = R.x + R.w / 2, ty = R.y + R.h + 12; text(`${cardName(c)} · ${RANKS[c.tier]}`, cx, ty, rankColor(c.tier), 8.5); wrap(sp.desc || '', R.w + 26, 7.5).slice(0, 3).forEach((s2, j) => petInk(s2, cx, ty + 13 + j * 10, '#f0e6d2', 7.5, 'center', false)); ctx.restore();
+    const cx = R.x + R.w / 2, ty = R.y + R.h + 12; text(`${cardName(c)} · ${rankStr(c)}`, cx, ty, rankColor(c.tier), 8.5); wrap(sp.desc || '', R.w + 26, 7.5).slice(0, 3).forEach((s2, j) => petInk(s2, cx, ty + 13 + j * 10, '#f0e6d2', 7.5, 'center', false)); ctx.restore();
   });
   petInk('←/→: choose · Enter or tap: take it', VW / 2, VH - 8, '#c9c1a8', 8, 'center', false);
 }

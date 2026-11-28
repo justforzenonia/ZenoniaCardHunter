@@ -146,7 +146,7 @@ function loginClaim(game, m) {
   pr.coins = (pr.coins || 0) + G.coins; pr.gold = (pr.gold || 0) + G.gold;
   const c = G.card ? makeCard(pick(ZONES[z].mobs.filter(id => D.monsters[id])), G.tier) : null;
   if (c) game.pickup({ kind: 'card', item: c });
-  m.got = `+${G.coins} coins · +${G.gold} G${c ? ` · ${RANKS[c.tier]} ${cardName(c)}` : ''}`; m.stamp = 0;
+  m.got = `+${G.coins} coins · +${G.gold} G${c ? ` · ${rankStr(c)} ${cardName(c)}` : ''}`; m.stamp = 0;
   for (let i = 0; i < 26; i++) { const an = Math.random() * Math.PI * 2, sp = rand(30, 130); m.sparks.push({ x: T.x + T.w / 2, y: T.y + T.h / 2, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, t: 0, life: rand(300, 650), col: i % 3 ? '#ffd25a' : '#ffffff' }); }
   if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite();
   game.save();
@@ -216,8 +216,11 @@ function drawDailyTracker(game, y) {
   if (trialsOpen(pr)) { const S = trialState(pr), n = trialCount(S); text(`☀ Trial ${S.tier}: ${n < 4 ? `${n}/4 Guardians` : 'the Sovereign awaits'}`, VW - 8, y, '#ffd23f', 7.5, 'right'); y += 11; }
   if (typeof unlocked === 'function' && !unlocked(pr, 'season')) return y;   // (the daily contracts wait for the SEASON & DAILY unlock: a new hero's first goal stands alone; they still count meanwhile)
   const D2 = pr.daily, left = D2.list.filter(c => !c.done), done = D2.list.length - left.length;
-  if (!left.length) { text(`☀ Daily contracts ${done}/${D2.list.length} ✔`, VW - 8, y, '#ffe08a', 7, 'right'); return y + 12; }
-  text(`☀ Daily contracts ${done}/${D2.list.length}`, VW - 8, y, '#ffe08a', 7.5, 'right');
+  // G11 (batch 5): the header names today's three (daytoday.js) and is a button: a click or tap opens that page
+  const t3 = typeof tdyHudWord === 'function' ? tdyHudWord(game) : '';
+  DAILY.hud = { y, at: performance.now(), w: textW(`☀ Daily contracts ${done}/${D2.list.length}${t3} ✔`, 7.5) };
+  if (!left.length) { text(`☀ Daily contracts ${done}/${D2.list.length} ✔${t3}`, VW - 8, y, '#ffe08a', 7, 'right'); return y + 12; }
+  text(`☀ Daily contracts ${done}/${D2.list.length}${t3}`, VW - 8, y, '#ffe08a', 7.5, 'right');
   text(`${left[0].text} ${left[0].have}/${left[0].need}`, VW - 8, y + 10, '#fff4d8', 6.6, 'right');
   return y + 22;
 }

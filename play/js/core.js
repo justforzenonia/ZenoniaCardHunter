@@ -33,7 +33,7 @@ resetView();
 // ---------- images ----------
 // Each page load asks for fresh copies (the stamp changes every load), so replaced art always shows after a reload
 // instead of an old copy the browser kept from before.
-const IMGS = {}, IMG_STAMP = D.version + '_' + Date.now();
+const IMGS = {}, IMG_STAMP = D.version + '_' + (window.ZCH_BUILD || Date.now());   // (by build id on the website and app, so the browser can keep them)
 function img(src) {
   if (!src) return null;
   let i = IMGS[src];
@@ -43,6 +43,9 @@ function img(src) {
     const P = window.ASSET_PACK && ASSET_PACK.index[src];   // from the pack if it's in there (tools/build_pack.py)
     if (!P && window.ZCH_LIVE) i.crossOrigin = 'anonymous';   // (the app running the website's game, boot.js: an image from the website, asked for so the canvas can still read its pixels)
     i.src = P ? URL.createObjectURL(new Blob([ASSET_PACK.bytes.subarray(P[0], P[0] + P[1])], { type: src.endsWith('.jpg') ? 'image/jpeg' : 'image/png' })) : src + '?v=' + IMG_STAMP;
+    // C7 (2026-11-27): a picture from the pack lets go of its blob address once it has loaded (or failed, and retries from the
+    // server), so the blob's copy of its bytes can be freed; the loaded image itself stays usable for drawing and pixel reads
+    if (P) { const url = i.src, drop = () => { i.removeEventListener('load', drop); i.removeEventListener('error', drop); URL.revokeObjectURL(url); }; i.addEventListener('load', drop); i.addEventListener('error', drop); }
   }
   return i;
 }
@@ -59,10 +62,22 @@ function preloadAll() {
   if (typeof CARD_FRAMES !== 'undefined') srcs.push(...CARD_FRAMES.map(F => F.src));
   if (typeof MINI_FRAMES !== 'undefined') srcs.push(...MINI_FRAMES);   // the mini card frames (inventory.js)   // the trading-card frames (cards.js)
   if (typeof HOLE_PLATE_ART !== 'undefined') srcs.push(...HOLE_PLATE_ART.map(A => A.src), 'assets/fish_sheet.png', 'assets/ui_border_006.png', 'assets/ui_divider.png', 'assets/ki_orb.png', 'assets/ki_bomb.png', 'assets/ki_dragon.png', 'assets/ki_aura.png', 'assets/ki_rise.png', 'assets/quest_mark.png', 'assets/quest_star.png', 'assets/butcher.png',  'assets/spring_lily.png', 'assets/animals/chicken_walk.png', 'assets/animals/chicken_eat.png', 'assets/animals/cow_walk.png', 'assets/animals/cow_eat.png', 'assets/animals/llama_walk.png', 'assets/animals/llama_eat.png', 'assets/animals/pig_walk.png', 'assets/animals/pig_eat.png', 'assets/animals/sheep_walk.png', 'assets/animals/sheep_eat.png', 'assets/casino_fx.png', 'assets/casino_coin.png', 'assets/casino_hall.jpg', 'assets/hud_panel_warm.png', 'assets/hud_slot_warm.png', 'assets/hud_bar_a_warm.png', 'assets/hud_bar_b_warm.png');   // the black holes' painted plates and craters (caves.js), so they never pop in
+  // LATER, NOT AT START (C3, 2026-11-27: every image was decoded before the title, ~393 MB of pixels, slow and heavy on phones):
+  // the biggest sheets, used only in raids or by big casts, are left out here and warmed one at a time in the background once
+  // the game runs (a sheet asked for sooner simply loads then)
+  const LATER = /assets\/(raid\w*|hollow_fx|level_fx|extra_fx|spellcraft|fx_skill)[^/]*\.png$/;
+  const later = [...new Set(srcs.filter(s => LATER.test(s)))]; for (let k = srcs.length - 1; k >= 0; k--) if (LATER.test(srcs[k])) srcs.splice(k, 1);
+  // (the effect sheets first: casts happen in everyday play, raids less often)
+  const FXS = ['assets/level_fx.png', 'assets/hollow_fx.png', 'assets/extra_fx.png', 'assets/spellcraft.png', 'assets/fx_skill.png'];
+  for (const f of FXS.slice().reverse()) { const k = later.indexOf(f); if (k >= 0) later.splice(k, 1); later.unshift(f); }
+  const warm = () => { const s = later.shift(); if (!s) return; const i = img(s), go = () => setTimeout(warm, 1200); if (i.complete && i.naturalWidth) go(); else { i.addEventListener('load', go, { once: true }); i.addEventListener('error', go, { once: true }); } };
+  setTimeout(warm, 8000);
   const status = document.getElementById('load'), head = status ? status.textContent.split(' (')[0] : ''; let done = 0;
   const tick = () => { done++; if (status) status.textContent = `${head} (${done} / ${srcs.length})`; };
   const all = Promise.all(srcs.map(s => new Promise(r => { const i = img(s), ok = () => { tick(); r(); }; if (i.complete && i.naturalWidth) return ok(); i.addEventListener('load', ok); i.addEventListener('error', () => { if (i.tries >= 6) ok(); }); })));   // (waits through the retries)
-  return Promise.race([all, new Promise(r => setTimeout(r, PRELOAD_MAX))]).then(() => { if (status) status.textContent = 'Building the world…'; });   // (a stuck image finishes loading in play instead of holding up the game)
+  // (2026-11-27: the world is built only once every script has run. Release bundles run one after another, and main.js's start
+  // could otherwise begin before the later ones, e.g. desert.js's townsfolk: "list is not iterable". boot.js sets zchAllRun.)
+  return Promise.race([all, new Promise(r => setTimeout(r, PRELOAD_MAX))]).then(() => window.zchAllRun).then(() => { if (status) status.textContent = 'Building the world…'; });   // (a stuck image finishes loading in play instead of holding up the game)
 }
 
 // ---------- input ----------
@@ -142,11 +157,18 @@ function cssRgba(col) {   // any CSS colour -> [r, g, b, a]
   const v = s.slice(s.indexOf('(') + 1, -1).split(',').map(Number); return [v[0], v[1], v[2], v[3] ?? 1];
 }
 // shades: [top, middle, bottom] colours down the letters; outline: dark edge colour or null
+// B6: a full memo drops only its oldest entries (a Map keeps insertion order), never everything at once
+function memoTrim(M, max, drop) {
+  if (M.size <= max) return;
+  let n = drop; for (const k of M.keys()) { M.delete(k); if (--n <= 0) break; }
+}
 function pixText(str, px, weight, shades, outline) {
   if (typeof tr === 'function') str = tr(str);   // (LANGUAGE, i18n.js: English passes straight through)
+  // B6: sizes are rounded to half a pixel, so a size that wobbles a little reuses the same label
+  px = Math.round(px * 2) / 2;
   const key = `${str}|${px}|${weight}|${shades.k || shades.join('/')}|${outline}`;
   let P = PIX.get(key); if (P) return P;
-  if (PIX.size > 900) PIX.clear();
+  memoTrim(PIX, 900, 120);
   const S = TEXT_RES, fp = px * S, c = document.createElement('canvas'), g = c.getContext('2d'), font = `${weight} ${fp}px ${FONT}`;
   g.font = font; const tw = g.measureText(str).width, pad = 4, w = Math.ceil(tw) + pad * 2, h = Math.ceil(fp * 1.45) + pad * 2;
   c.width = w; c.height = h; g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round';
@@ -163,20 +185,44 @@ function drawPix(P, x, y, align) {
 // the colour lifted a little toward white at the top of the letters and deepened at the bottom
 const SHADE_MEMO = new Map(), TEXTW_MEMO = new Map();   // (text runs ~150 times a frame: each colour's shades and each label's width are kept)
 function shadeOf(col) {
-  const hit = SHADE_MEMO.get(col); if (hit) return hit; if (SHADE_MEMO.size > 400) SHADE_MEMO.clear();
+  const hit = SHADE_MEMO.get(col); if (hit) return hit; memoTrim(SHADE_MEMO, 400, 60);
   const out = shadeOf0(col); out.k = out.join('/'); SHADE_MEMO.set(col, out); return out;   // (.k: the joined form pixText keys on)
 }
 function shadeOf0(col) {
   const c = cssRgba(col), mix = (k, t) => `rgba(${c.slice(0, 3).map(v => Math.round(v + (t - v) * k)).join(',')},${c[3]})`;
   return [mix(0.35, 255), col, mix(0.22, 0)];
 }
+// B7 (2026-11-27): text runs ~150 times a frame through its wrappers (settings.js: TEXT SIZE on pixText, BRIGHT HINTS on shadeOf;
+// i18n's tr), each building strings and keys again. TEXT_MEMO keeps the finished label per colour, size, weight and string, so a
+// repeat draw is three Map lookups. It is emptied whenever something those wrappers read changes (text size, bright hints,
+// language and its dictionary, the font, or pixText / shadeOf being wrapped again), and when it grows past TEXT_MEMO.max.
+const TEXT_MEMO = { m: new Map(), n: 0, max: 2500, ts: null, br: null, lang: null, dict: null, font: null, pt: null, sh: null, px: 0 };
+function textMemoOk() {
+  const M = TEXT_MEMO, S = typeof SET !== 'undefined' ? SET : null, I = typeof I18N !== 'undefined' ? I18N : null;
+  const ts = S && S.textSize, br = S && S.bright, lang = I && I.lang, dict = I && I.dict;
+  // (PIX shrinking means labels were dropped or redrawn, as langRedraw does: start again too)
+  if (M.ts !== ts || M.br !== br || M.lang !== lang || M.dict !== dict || M.font !== FONT || M.pt !== pixText || M.sh !== shadeOf || PIX.size < M.px) {
+    M.m.clear(); M.n = 0; M.ts = ts; M.br = br; M.lang = lang; M.dict = dict; M.font = FONT; M.pt = pixText; M.sh = shadeOf;
+  }
+}
 function text(str, x, y, col = '#fff', size = 10, align = 'center', bold = true) {
-  drawPix(pixText(String(str), fontPx(size), bold ? 700 : 400, shadeOf(col), 'rgba(16,10,6,0.95)'), x, y, align);
+  textMemoOk();
+  const M = TEXT_MEMO, s = typeof str === 'string' ? str : String(str), sz = bold ? size : -size;
+  let a = M.m.get(col); if (!a) { a = new Map(); M.m.set(col, a); }
+  let b = a.get(sz); if (!b) { b = new Map(); a.set(sz, b); }
+  let P = b.get(s);
+  if (!P) {
+    P = pixText(s, fontPx(size), bold ? 700 : 400, shadeOf(col), 'rgba(16,10,6,0.95)');
+    if (++M.n > M.max) { M.m.clear(); M.n = 0; }
+    else b.set(s, P);
+  }
+  M.px = PIX.size;
+  drawPix(P, x, y, align);
 }
 function textW(str, size = 10, bold = true) {
   if (typeof tr === 'function') str = tr(str);
   const px = fontPx(size), key = (bold ? 'b' : 'r') + px + FONT.length + '|' + str, hit = TEXTW_MEMO.get(key); if (hit !== undefined) return hit;
-  if (TEXTW_MEMO.size > 3000) TEXTW_MEMO.clear();
+  memoTrim(TEXTW_MEMO, 3000, 300);
   ctx.font = `${bold ? 700 : 400} ${px}px ${FONT}`; const v = ctx.measureText(str).width; TEXTW_MEMO.set(key, v); return v;
 }
 // (LANGUAGE) for code that cuts lines by hand: trSplit translates the string, then splits it into words (Japanese: into
@@ -266,6 +312,86 @@ let UID = Date.now() % 100000 * 1000;
 const uid = () => 'u' + (UID++).toString(36);
 
 // ---------- save ----------
-const SAVE_KEY = 'zenonia_card_hunters_v1';
-function saveGame(s) { try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) { /* storage unavailable */ } }
-function loadGame() { try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { return null; } }
+// J4 (2026-11-27): SAVE SLOTS. Up to SAVE_SLOT.n heroes on one device, picked on the title (saveslots.js). Slot 1 is the save
+// every player already has, under the very same key; slots 2 and 3 add _s2 / _s3 to it (saveSlotTag: the backups, the app's
+// copy and the online backup code follow the same rule). The slot in use is kept in localStorage 'zch_slot' and read once here:
+// switching slots reloads the page, so a page only ever writes the one slot it started with.
+const SAVE_SLOT = { n: 3, key: 'zch_slot', base: 'zenonia_card_hunters_v1', now: 1, gi: null };
+SAVE_SLOT.now = (() => { try { const v = +localStorage.getItem(SAVE_SLOT.key); return v >= 1 && v <= SAVE_SLOT.n && v === Math.floor(v) ? v : 1; } catch (e) { return 1; } })();
+const saveSlotTag = (name, n = SAVE_SLOT.now) => (n === 1 ? name : `${name}_s${n}`);
+const saveSlotKey = n => saveSlotTag(SAVE_SLOT.base, n);
+const SAVE_KEY = saveSlotKey(SAVE_SLOT.now);
+// J4: worldgen.js reads the world seed from the slot 1 key by name as it loads; in slot 2 or 3 that one read is pointed at this
+// slot's save instead. Only reads of that one key, and only until main.js loads (it puts getItem back).
+if (SAVE_SLOT.now !== 1) {
+  try {
+    const gi = SAVE_SLOT.gi = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (k) { return gi.call(this, k === SAVE_SLOT.base && this === window.localStorage ? SAVE_KEY : k); };
+  } catch (e) { SAVE_SLOT.gi = null; }
+}
+// SAVE QUEUE (D1, 2026-11-27): game.save runs on every pickup (~1,000 places), and each one wrote the whole hero. Now
+// game.save hands the hero to saveQueue, which writes at most about once a second (the last state always lands, a moment
+// later). It writes at once when the page is hidden or closing, on the way back to the title, before an export, and
+// whenever anything calls saveGame itself (the queued hero goes first, so the order of writes never changes). The
+// writes go through the global saveGame by name, so a test that stubs window.saveGame stops them too.
+const SAVEQ = { gap: 1000, last: 0, timer: null, pend: null, busy: false, json: null, obj: null, warned: false };
+// D2: the activity log (pr.glog, up to 80 lines in play) is saved with only its newest 30 lines
+const SAVE_LOG_KEEP = 30;
+// D5: every saved copy of a hero is made here. The compact form (savepack.js savePack: a new object, the hero is untouched)
+// is used only where pack is true: the backups. The main save, the disk copy, exports and the online backup stay in the full
+// form, because an older copy of the game (the app's built-in copy when the website's can't load, an older build importing
+// a file) can only read that. (The coordinator, 2026-11-27.)
+function saveJson(s, pack) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return JSON.stringify(s);
+  let o = pack && typeof savePack === 'function' ? savePack(s) : s;
+  const g = s.glog;
+  if (Array.isArray(g) && g.length > SAVE_LOG_KEEP) { if (o === s) o = Object.assign({}, s); o.glog = g.slice(0, SAVE_LOG_KEEP); }
+  return JSON.stringify(o);
+}
+// D5: a saved hero read back from text, expanded to the form the game plays with (old full saves are read as they are)
+function saveParse(str) { const p = JSON.parse(str); return typeof saveUnpack === 'function' ? saveUnpack(p) : p; }
+// returns false when the browser would not store it (A6: storage full); savefile.js then makes room and tries again
+function saveGame(s) {
+  if (SAVEQ.pend && !SAVEQ.busy) {
+    // D1: a queued hero is written first (or, when it is this same hero, this write covers it)
+    if (SAVEQ.pend === s) saveDrop(); else saveFlush();
+  }
+  let str;
+  try { str = saveJson(s); } catch (e) { console.warn('Save could not be prepared', e); return false; }
+  SAVEQ.json = str; SAVEQ.obj = s;
+  try { localStorage.setItem(SAVE_KEY, str); SAVEQ.last = Date.now(); return true; } catch (e) { console.warn('Save could not be stored (browser storage full or blocked)', e); return false; }
+}
+function loadGame() { try { return saveParse(localStorage.getItem(SAVE_KEY)); } catch (e) { return null; } }
+// clears the queue without writing (only used when the very same hero is being written right now)
+function saveDrop() { if (SAVEQ.timer) clearTimeout(SAVEQ.timer); SAVEQ.timer = null; SAVEQ.pend = null; }
+// writes the queued hero now, if there is one
+function saveFlush() {
+  const p = SAVEQ.pend; saveDrop(); if (!p) return;
+  SAVEQ.busy = true; SAVEQ.last = Date.now();
+  try { saveGame(p); } catch (e) { console.warn('Queued save failed', e); } finally { SAVEQ.busy = false; }
+}
+function saveQueue(p) {
+  if (!p) return;
+  // a different hero waiting goes out first, so nothing is skipped
+  if (SAVEQ.pend && SAVEQ.pend !== p) saveFlush();
+  SAVEQ.pend = p;
+  const hidden = typeof document !== 'undefined' && document.hidden, wait = SAVEQ.gap - (Date.now() - SAVEQ.last);
+  // (a hidden page may never run a timer again: write now)
+  if (hidden || wait <= 0) { saveFlush(); return; }
+  if (!SAVEQ.timer) SAVEQ.timer = setTimeout(() => { SAVEQ.timer = null; saveFlush(); }, wait);
+}
+// A6: when the browser is out of room the hero is not lost from play, but the player should know, once per session
+function saveFullWarn() {
+  if (SAVEQ.warned) return; SAVEQ.warned = true;
+  console.warn('Browser storage is full: the save could not be written');
+  try { if (window.GAME && GAME.toast) GAME.toast('Your browser is out of room for saves — export your save from Settings', '#ffd27a'); } catch (e) {}
+}
+addEventListener('pagehide', () => { try { saveFlush(); } catch (e) {} });
+addEventListener('beforeunload', () => { try { saveFlush(); } catch (e) {} });
+document.addEventListener('freeze', () => { try { saveFlush(); } catch (e) {} });
+document.addEventListener('visibilitychange', () => { if (document.hidden) try { saveFlush(); } catch (e) {} });
+// D6: ask the browser to keep this site's storage (the save) instead of clearing it when space runs low; quiet if refused
+try {
+  const NS = navigator.storage;
+  if (NS && NS.persist) Promise.resolve(NS.persisted ? NS.persisted() : false).then(on => on || NS.persist()).catch(() => {});
+} catch (e) {}

@@ -1,8 +1,11 @@
 'use strict';
 // A BIGGER DECK AS YOU GROW: the deck holds 10 cards, and one more at levels 15, 30, 45, 60 and 75 (15 at most). Every place that
 // used to stop at 10 asks deckMax(pr) instead (inventory, summons, pickups, home storage, loadouts).
-const DECK_GROW = { base: 10, at: [15, 30, 45, 60, 75] };
-const deckMax = pr => DECK_GROW.base + DECK_GROW.at.filter(l => ((pr && pr.lv) || 1) >= l).length;
+// A9 (2026-11-27): DECK_GROW.bonus is the one named place for extra deck room (levelcards.js: +1 while the level card is in the
+// deck); base stays a plain number (it was a getter with a hidden +1). bonus(pr) returns a whole number, 0 when there is none.
+const DECK_GROW = { base: 10, at: [15, 30, 45, 60, 75], bonus: null };
+const deckBonus = pr => { if (typeof DECK_GROW.bonus !== 'function') return 0; try { return DECK_GROW.bonus(pr) || 0; } catch (e) { return 0; } };
+const deckMax = pr => DECK_GROW.base + deckBonus(pr) + DECK_GROW.at.filter(l => ((pr && pr.lv) || 1) >= l).length;
 // DECK SYNERGIES: the whole deck (up to its size, inventory.js / defs.js pr.deck) now counts, not only Q / E / R.
 //   ELEMENT FOCUS  4+ cards of one element: that element's spells hit 10% harder (6+: 20%)
 //   NEW MOVES      3+ cards with a new move (arcana2.js): their cooldowns 10% shorter (5+: 15%)

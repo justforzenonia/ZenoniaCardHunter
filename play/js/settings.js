@@ -24,12 +24,28 @@
 //   GAME SERVER   (2026-11-19, the user chose "Phone app + friends") the computer whose game server keeps the MARKET board and
 //                 passes heroes between devices: blank = the one this game came from. The phone app (and a friend far away, over
 //                 Tailscale) types the PC's address here, e.g. 10.0.0.142 or 100.x.y.z; the port defaults to 8766. srvUrl() builds the links.
+// E14 + J2 COMFORT (2026-11-27, the user said BUILD IT):
+//   EFFECTS VOLUME  the sound effects alone (sfx.js's effects bus); the music keeps its own MUSIC row
+//   TEXT SIZE     Normal or Large: Large draws small and middle game text (up to 12 px) about 1.2x, never more than 2 px bigger
+//   BRIGHT HINTS  the dim grey hint lines (#9a917c and its cousins) drawn in a lighter grey; on by default on touch screens
+//   REDUCED MOTION  no screen shake (your SCREEN SHAKE choice is kept for when it is off), damage numbers and the combo
+//                 counter appear without the punch-in pop and hop
+//   NO FLASHES    no colour washes over the screen, no white flash on a hit monster or its health bar
+// I8 (2026-11-27): the rows are grouped into SOUND, DISPLAY, CONTROLS, COMFORT, SAVE and ONLINE tabs (SET_GROUPS below)
 const SET_ROWS = [
   { id: 'lang',  name: 'LANGUAGE',       steps: LANGS.map(L => L[0]), label: v => langLabel(v) },   // (i18n.js: English is the default; Auto follows the device)
   { id: 'cozy',  name: 'COZY MODE',      steps: null, label: () => (SET.cozyPrev ? 'On  (press to undo)' : 'Off  (press for calm)'), act: () => setCozy() },
   { id: 'vol',   name: 'VOLUME',         steps: [0, 0.25, 0.5, 0.75, 1], label: v => `${Math.round(v * 100)}%` },
   { id: 'music', name: 'MUSIC',          steps: [0, 0.25, 0.5, 0.75, 1], label: v => `${Math.round(v * 100)}%` },
-  { id: 'shake', name: 'SCREEN SHAKE',   steps: [0, 0.5, 1], label: v => (v === 0 ? 'Off' : v === 1 ? 'Full' : 'Half') },
+  // J2: the sound effects' own volume
+  { id: 'fxVol', name: 'EFFECTS VOLUME', steps: [0, 0.25, 0.5, 0.75, 1], label: v => `${Math.round(v * 100)}%` },
+  // J2: with REDUCED MOTION on, the shake is off whatever this says (the choice is kept)
+  { id: 'shake', name: 'SCREEN SHAKE',   steps: [0, 0.5, 1], label: v => (SET.motion ? 'Off  (reduced motion)' : v === 0 ? 'Off' : v === 1 ? 'Full' : 'Half') },
+  // E14 + J2 COMFORT rows
+  { id: 'textSize', name: 'TEXT SIZE',   steps: ['normal', 'large'], label: v => (v === 'large' ? 'Large' : 'Normal') },
+  { id: 'bright', name: 'BRIGHT HINTS',  steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'motion', name: 'REDUCED MOTION', steps: [false, true], label: v => (v ? 'On  (no shake or pops)' : 'Off') },
+  { id: 'noFlash', name: 'NO FLASHES',   steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'nums',  name: 'DAMAGE NUMBERS', steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'tips',  name: 'TIPS',           steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'night', name: 'NIGHT LIGHT',    steps: [0, 1, 2], label: v => ['Off', 'Low', 'High'][v] },
@@ -49,6 +65,8 @@ const SET_ROWS = [
 ];
 const SET = (() => {
   const def = { lang: 'en', vol: 1, music: 1, shake: 1, nums: true, tips: true, vibe: true, fast: false, radar: true, hints: true, calm: true, tsize: 1, night: 0, chimes: true, alerts: true, keys: {},
+    // J2 / E14 defaults: effects at full, normal text, calm motion and flashes off (as before); bright hints on for touch screens
+    fxVol: 1, textSize: 'normal', motion: false, noFlash: false, bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
     fps: (() => { try { return matchMedia('(pointer: coarse)').matches ? 30 : 60; } catch (e) { return 60; } })() };   // (FRAME RATE: phones start at 30, which halves the work and the heat)
   try { return Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { return def; }
 })();
@@ -91,13 +109,17 @@ const SET_KEYS = [
 ];
 const SET_KEY_DEF = Object.fromEntries(SET_KEYS.map(K => [K.id, [...K.get()]])), SET_LBL_DEF = [...SOLO.labels];
 const SET_RESERVED = new Set(['Escape', 'Minus', 'Digit9', 'Tab', 'Enter', 'KeyI', 'KeyM', 'KeyB', 'KeyY', 'KeyP', 'KeyX', 'KeyZ', 'KeyO', 'KeyU', 'KeyN', 'KeyH', 'KeyG', 'KeyT', 'Digit0', 'Digit5', 'Digit6', 'Digit7', 'Digit8',
-  'Backquote', 'Comma', 'Period', 'Semicolon', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+  'Backquote', 'Comma', 'Period', 'Semicolon', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  // A5 (2026-11-27): the level slot (4, lvslot.js), fusion (C), the co-op join key (=, coop.js), the photo key (F2) and the
+  // second couch player's fusion, block and layer keys (backslash and the brackets, coop.js) were missing: a spell bound there fired two things
+  'Digit4', 'Numpad4', 'KeyC', 'Equal', 'F2', 'Backslash', 'BracketLeft', 'BracketRight']);
 const keyName = c => c.replace(/^Key/, '').replace(/^Digit/, '').replace(/(Left|Right)$/, '').replace(/^Arrow/, '') || c;
 function setApplyKeys() {
   for (const K of SET_KEYS) { const a = K.get(); a.length = 0; a.push(...SET_KEY_DEF[K.id]); }
   SOLO.labels.length = 0; SOLO.labels.push(...SET_LBL_DEF);
   for (const K of SET_KEYS) {
-    const code = SET.keys[K.id]; if (!code) continue;
+    // (A5: a key saved before it was reserved is set aside, and the action keeps its usual key)
+    const code = SET.keys[K.id]; if (!code || SET_RESERVED.has(code)) continue;
     for (const O of SET_KEYS) { const a = O.get(); for (let i = a.length - 1; i >= 0; i--) if (a[i] === code) a.splice(i, 1); }   // (taken from any other action)
     const a = K.get(); a.unshift(code); if (K.lbl != null) SOLO.labels[K.lbl] = keyName(code);
   }
@@ -114,7 +136,7 @@ addEventListener('keydown', e => {
   e.preventDefault(); e.stopImmediatePropagation();
   const id = setWaitKey, code = e.code; setWaitKey = null;
   if (code === 'Escape') return;
-  if (SET_RESERVED.has(code)) { if (window.GAME) GAME.toast(`${keyName(code)} is already used to move or open a screen`, '#ff8a8a'); return; }
+  if (SET_RESERVED.has(code)) { if (window.GAME) GAME.toast(`${keyName(code)} already has its own job (moving, a screen, the level slot or fusion): try another key`, '#ffb07a'); return; }
   for (const k in SET.keys) if (SET.keys[k] === code) delete SET.keys[k];   // (one key, one action)
   SET.keys[id] = code; setSave(); setApplyKeys();
 }, true);
@@ -154,7 +176,10 @@ try { const n = sessionStorage.getItem('zch_moved'); if (n) { sessionStorage.rem
 const SET_BASE = { master: 0.5, music: BGM.vol };
 function setApplySound() {
   const A = SFX.audio(); BGM.vol = SET_BASE.music * SET.music * (window.MUSIC_DUCK || 1);   // (MUSIC_DUCK: softer music by the rest campfire, pats.js)
-  if (A && A.master.gain.value > 0) A.master.gain.value = SET_BASE.master * Math.max(0.001, SET.vol);
+  // (J2: A.main is the true master since the effects got their own bus, A.fx, set by EFFECTS VOLUME)
+  const M = A && (A.main || A.master);
+  if (M && M.gain.value > 0) M.gain.value = SET_BASE.master * Math.max(0.001, SET.vol);
+  if (A && A.fx && A.main) A.fx.gain.value = Math.max(0, Math.min(1, SET.fxVol ?? 1));
   if (A && BGM.now) BGM.now.g.gain.setTargetAtTime(Math.max(0.0001, BGM.vol), A.ac.currentTime, window.MUSIC_DUCK_TC || 0.1);
 }
 setInterval(setApplySound, 1000);   // (the audio only starts after the first key press, and 0 sets the master back to its old level)
@@ -163,10 +188,55 @@ const SHAKE_CAP = 3;
 {
   const dw = drawWorld;
   drawWorld = (world, cam, bg, now) => {
-    const s = world.shake; if (s) world.shake = Math.min(SHAKE_CAP, s * SET.shake);   // (cozy: even the biggest moment only nudges the screen)
-    try { return dw(world, cam, bg, now); } finally { if (s) world.shake = s; }
+    // (J2 REDUCED MOTION: no shake at all, SET.shake itself untouched)
+    const s = world.shake; if (s) world.shake = Math.min(SHAKE_CAP, s * (SET.motion ? 0 : SET.shake));   // (cozy: even the biggest moment only nudges the screen)
+    // J2 NO FLASHES: the screen wash (world.flash) and a hit actor's white flash (flashT) are held back while the world draws
+    const fl = SET.noFlash ? world.flash : null, flashed = [];
+    if (fl) world.flash = null;
+    if (SET.noFlash && world.actors) for (const a of world.actors) if (a.flashT > 0) { flashed.push(a, a.flashT); a.flashT = 0; }
+    // J2 REDUCED MOTION: damage numbers skip their pop-in and hop (drawn as if already settled) and do not drift aside
+    const calm = [];
+    if (SET.motion && world.floats) for (const f of world.floats) if (f.num) { calm.push(f, f.t, f.vx); if (f.t < 260) f.t = 260; f.vx = 0; }
+    try { return dw(world, cam, bg, now); } finally {
+      if (s) world.shake = s;
+      if (fl && !world.flash) world.flash = fl;
+      for (let i = 0; i < flashed.length; i += 2) flashed[i].flashT = flashed[i + 1];
+      for (let i = 0; i < calm.length; i += 3) { calm[i].t = calm[i + 1]; calm[i].vx = calm[i + 2]; }
+    }
   };
 }
+// J2 NO FLASHES: a monster's health bar does not flash white when hit (world.js: 0 makes its flash amount NaN or below 0, so it never draws)
+function setApplyFlash() { if (typeof PIXBAR !== 'undefined') PIXBAR.flash = SET.noFlash ? 0 : 150; }
+setApplyFlash();
+// J2 REDUCED MOTION: the combo counter counts up without its punch-in pop (the combo timer line still refills on each hit)
+if (typeof drawComboCounter === 'function') { const base = drawComboCounter; drawComboCounter = (a, now, ...r) => {
+  if (SET.motion && a && (a.combo || 0) > (a.lastCombo || 0)) { a.lastCombo = a.combo; a.comboPopT = now - 1000; a.comboTMax = a.comboT; }
+  return base(a, now, ...r);
+}; }
+// E14 + J2 TEXT SIZE: every label goes through pixText (text, goldText, the HUD's letters), so Large is applied there: text up
+// to 12 px grows about 1.2x, never more than 2 px, and bigger titles stay as they are. textW (and so wrap) measures the same way.
+const setTextPx = px => (SET.textSize === 'large' && px <= 12 ? Math.min(px * 1.2, px + 2) : px);
+{ const base = pixText; pixText = (str, px, ...r) => base(str, setTextPx(px), ...r); }
+{ const base = textW; textW = (str, size = 10, bold = true) => {
+  const w = base(str, size, bold); if (SET.textSize !== 'large') return w;
+  const px = fontPx(size); return w * setTextPx(px) / px;
+}; }
+// E14 + J2 BRIGHT HINTS: a dim grey (low colour, middling brightness, like #9a917c) is lifted toward white before the
+// letters are shaded; very dark greys (locked or unavailable things) are lifted less, so they still look set apart
+const SET_BRIGHT = new Map();
+function setBrightCol(col) {
+  if (typeof col !== 'string' || col.length !== 7 || col[0] !== '#') return col;
+  let out = SET_BRIGHT.get(col); if (out) return out;
+  const c = [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)), mx = Math.max(...c), mn = Math.min(...c), L = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  out = col;
+  if (!c.some(isNaN) && mx - mn < 48 && L >= 85 && L < 190) {
+    const target = L < 125 ? L + 50 : Math.min(218, Math.max(L + 35, 200)), k = (target - L) / (255 - L);
+    out = '#' + c.map(v => Math.round(v + (255 - v) * k).toString(16).padStart(2, '0')).join('');
+  }
+  if (SET_BRIGHT.size > 500) SET_BRIGHT.clear();
+  SET_BRIGHT.set(col, out); return out;
+}
+{ const base = shadeOf; shadeOf = col => base(SET.bright && typeof col === 'string' ? setBrightCol(col.toLowerCase()) : col); }
 // damage numbers: plain numbers (and +heals) are left out; words still pop
 {
   const ft = floatText;
@@ -178,19 +248,44 @@ const SHAKE_CAP = 3;
   tipEvent = (game, id) => (SET.tips ? te(game, id) : undefined);
 }
 // the pause menu (pvp.js) gets SETTINGS, under UNLOCKS
-PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'settings', title: 'SETTINGS', sub: 'Language, volume, music, screen shake, tips', col: '#9fd8ff' });
+PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'settings', title: 'SETTINGS', sub: 'Sound, display, controls, comfort, save, online', col: '#9fd8ff' });
+// I8 SETTINGS TABS (2026-11-27): the ~30 rows sit in six tabs. Each tab lists its rows by id, in this order; a row another file
+// adds later that no tab names joins DISPLAY, so nothing is ever lost. Q / E (LB / RB on a pad) or a click or tap on a tab
+// changes tab; up and down move inside the tab; the rows themselves work exactly as before.
+const SET_GROUPS = [
+  { name: 'SOUND',    ids: ['vol', 'music', 'musicStyle', 'fxVol', 'chimes'] },
+  { name: 'DISPLAY',  ids: ['lang', 'night', 'nums', 'popups', 'tips', 'radar', 'hints', 'fast', 'fps'] },
+  { name: 'CONTROLS', ids: ['keys', 'tsize', 'vibe'] },
+  { name: 'COMFORT',  ids: ['cozy', 'textSize', 'bright', 'motion', 'noFlash', 'shake', 'alerts', 'calm'] },
+  { name: 'SAVE',     ids: ['export', 'import', 'backup', 'cloud'] },
+  { name: 'ONLINE',   ids: ['server', 'send', 'get', 'feedback', 'credits'] },
+];
+const SET_UI = { tab: 0, n: -1, rows: null };   // (tab: the last tab looked at, kept while the game runs)
+// the rows of each tab (worked out again only when SET_ROWS changes length)
+function setTabRows() {
+  if (SET_UI.rows && SET_UI.n === SET_ROWS.length) return SET_UI.rows;
+  const byId = new Map(SET_ROWS.map(R => [R.id, R])), named = new Set();
+  const rows = SET_GROUPS.map(G => G.ids.filter(id => byId.has(id)).map(id => (named.add(id), byId.get(id))));
+  for (const R of SET_ROWS) if (!named.has(R.id)) rows[1].push(R);
+  SET_UI.rows = rows; SET_UI.n = SET_ROWS.length; return rows;
+}
 {
   // (2026-11-20) the list SCROLLS: rows were squeezed to fit the screen (10 px each at 27 rows, about to overlap), now every row
   // keeps SET_LIST.rh and the list shows as many as fit, moving to keep the chosen one in view (a row of space above and below)
-  const SET_LIST = { rh: 16, W: 340 };
+  // (I8: the panel is as tall as the longest tab, so it does not jump in size between tabs; the tabs sit under the title)
+  const SET_LIST = { rh: 16, W: 380, top: 52, tabY: 31, tabH: 14 };
   const setLayout = m => {
-    const n = SET_ROWS.length, vis = Math.min(n, Math.floor((VH - 24 - 54 - 16) / SET_LIST.rh)), row = m.row || 0;
+    const tabs = setTabRows(), rows = tabs[m.tab || 0] || [], longest = Math.max(1, ...tabs.map(r => r.length));
+    const n = rows.length, cap = Math.floor((VH - 24 - SET_LIST.top - 22) / SET_LIST.rh), vis = Math.min(Math.max(n, 1), cap), row = m.row || 0;
     let top = Math.max(0, Math.min(m.top || 0, n - vis));
-    if (row < top + 1) top = Math.max(0, row - 1); if (row > top + vis - 2) top = Math.min(n - vis, row - vis + 2);
+    if (row < top + 1) top = Math.max(0, row - 1); if (row > top + vis - 2) top = Math.max(0, Math.min(n - vis, row - vis + 2));
     m.top = top;
-    const W = SET_LIST.W, H = 54 + vis * SET_LIST.rh, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
-    return { RH: SET_LIST.rh, vis, top, W, H, x, y, rowY: i => y + 34 + (i - top) * SET_LIST.rh };
+    const W = SET_LIST.W, H = SET_LIST.top + Math.min(longest, cap) * SET_LIST.rh + 22, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
+    const tw = (W - 20) / SET_GROUPS.length;
+    return { RH: SET_LIST.rh, rows, n, vis, top, W, H, x, y, tw, tabY: y + SET_LIST.tabY, tabH: SET_LIST.tabH,
+      tabX: i => x + 10 + i * tw, rowY: i => y + SET_LIST.top + 8 + (i - top) * SET_LIST.rh };
   };
+  const setTab = (m, d) => { const n = SET_GROUPS.length; m.tab = ((m.tab || 0) + d + n) % n; SET_UI.tab = m.tab; m.row = 0; m.top = 0; };
   const up = updatePause;
   updatePause = (game, m, dt) => {
     if (m.view === 'keys') {
@@ -202,43 +297,66 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'settings'
       return;
     }
     if (m.view === 'settings') {
-      m.t += dt; const k = navInput(), n = SET_ROWS.length; m.row = m.row || 0;
+      m.t += dt; const k = navInput(); m.tab = m.tab || 0; m.row = m.row || 0;
+      // I8: Q / E (a pad's LB / RB) or PageUp / PageDown: the tab before or after
+      if (hit('KeyQ', 'PageUp')) setTab(m, -1); else if (hit('KeyE', 'PageDown')) setTab(m, 1);
+      { const L0 = setLayout(m);   // (I8: a click or tap on a tab opens it)
+        for (let i = 0; i < SET_GROUPS.length; i++) if (i !== m.tab && clicked(L0.tabX(i), L0.tabY - L0.tabH / 2, L0.tw, L0.tabH)) { setTab(m, i - m.tab); m.t = Math.max(m.t, 121); } }
+      const rows = setTabRows()[m.tab] || [], n = rows.length;
+      if (!n) { if (k.back && m.t > 120) { m.view = null; m.t = 0; } return; }
+      if (m.row >= n) m.row = n - 1;
       if (k.u) m.row = (m.row + n - 1) % n; if (k.d) m.row = (m.row + 1) % n;
       { const L = setLayout(m);   // (a click or tap: picks a row, and on the chosen row acts like Enter)
-        for (let i = L.top; i < L.top + L.vis; i++) if (clicked(L.x + 10, L.rowY(i) - L.RH / 2, L.W - 20, L.RH)) { if (i === m.row) k.ok = true; else { m.row = i; m.t = Math.max(m.t, 121); } } }
-      const R = SET_ROWS[m.row];
+        for (let i = L.top; i < Math.min(n, L.top + L.vis); i++) if (clicked(L.x + 10, L.rowY(i) - L.RH / 2, L.W - 20, L.RH)) { if (i === m.row) k.ok = true; else { m.row = i; m.t = Math.max(m.t, 121); } } }
+      const R = rows[m.row];
       if (!R.steps) { if ((k.ok || k.r) && m.t > 120) { if (R.act) { m.t = 0; R.act(); } else { m.view = 'keys'; m.t = 0; m.krow = 0; } } else if (k.back && m.t > 120) { m.view = null; m.t = 0; } return; }
       const i = R.steps.indexOf(SET[R.id]);
       const step = k.l ? -1 : k.r || k.ok ? 1 : 0;
-      if (step) { SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length]; setSave(); setApplySound(); if (R.id === 'lang') langSet(SET.lang); if (R.id === 'vol' || R.id === 'music') guardSound && guardSound('steady'); if (R.id === 'tsize' && typeof TOUCH !== 'undefined' && TOUCH.refit) TOUCH.refit(); if (R.id === 'night') setApplyNight(); if (R.id === 'fast') GAME.toast(SET.fast === (RES === 1) ? 'Back as it is now' : `${SET.fast ? 'FAST' : 'SHARP'} applies the next time the game loads (save, then reload the page)`, '#9fd8ff'); }
+      if (step) {
+        SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length]; setSave(); setApplySound();
+        if (R.id === 'lang') langSet(SET.lang);
+        // (J2: EFFECTS VOLUME plays a sample too, so you hear the new level)
+        if (R.id === 'vol' || R.id === 'music' || R.id === 'fxVol') guardSound && guardSound('steady');
+        if (R.id === 'tsize' && typeof TOUCH !== 'undefined' && TOUCH.refit) TOUCH.refit();
+        if (R.id === 'night') setApplyNight();
+        if (R.id === 'noFlash') setApplyFlash();
+        if (R.id === 'fast') GAME.toast(SET.fast === (RES === 1) ? 'Back as it is now' : `${SET.fast ? 'FAST' : 'SHARP'} applies the next time the game loads (save, then reload the page)`, '#9fd8ff');
+      }
       if (k.back && m.t > 120) { m.view = null; m.t = 0; }
       return;
     }
     const i = PAUSE_OPTS.findIndex(o => o.id === 'settings'), B = PAUSE_BTN(i), k = navInput();
     const open = m.cur === i && (k.ok || clicked(B.x, B.y, B.w, B.h));
     up(game, m, dt);
-    if (open && game.menu === m) { m.view = 'settings'; m.t = 0; m.row = 0; }
+    if (open && game.menu === m) { m.view = 'settings'; m.t = 0; m.tab = SET_UI.tab; m.row = 0; m.top = 0; }
   };
   const dp = drawPause;
   drawPause = (game, m, now) => {
     dp(game, m, now);
     if (m.view === 'keys') return drawSetKeys(m);
     if (m.view !== 'settings') return;
-    const L = setLayout(m), { RH, W, H, x, y } = L;
+    const L = setLayout(m), { RH, W, H, x, y, rows } = L;
     ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
     ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();   // (solid: the menu under it does not show through)
     ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
     goldText('SETTINGS', VW / 2, y + 14, 11, { spacing: 2 });
-    if (L.top > 0) text(`▲ ${L.top} more`, x + W / 2, y + 25, '#9fd8ff', 7);
-    if (L.top + L.vis < SET_ROWS.length) text(`▼ ${SET_ROWS.length - L.top - L.vis} more`, x + W / 2, y + H - 18, '#9fd8ff', 7);
-    SET_ROWS.forEach((R, i) => {
+    // I8: the tab strip
+    SET_GROUPS.forEach((G, i) => {
+      const tx = L.tabX(i), on = i === (m.tab || 0);
+      ctx.fillStyle = on ? 'rgba(159,216,255,0.2)' : 'rgba(255,255,255,0.05)'; rrect(ctx, tx + 1, L.tabY - L.tabH / 2, L.tw - 2, L.tabH, 4); ctx.fill();
+      if (on) { ctx.fillStyle = '#9fd8ff'; ctx.fillRect(tx + 4, L.tabY + L.tabH / 2 - 1.5, L.tw - 8, 1.5); }
+      text(G.name, tx + L.tw / 2, L.tabY, on ? '#ffffff' : '#c8c0d8', 7.5);
+    });
+    if (L.top > 0) text(`▲ ${L.top} more`, x + W / 2, y + SET_LIST.top - 4, '#9fd8ff', 7);
+    if (L.top + L.vis < L.n) text(`▼ ${L.n - L.top - L.vis} more`, x + W / 2, y + H - 18, '#9fd8ff', 7);
+    rows.forEach((R, i) => {
       if (i < L.top || i >= L.top + L.vis) return;
       const ry = L.rowY(i), sel = i === (m.row || 0);
       if (sel) { ctx.fillStyle = 'rgba(159,216,255,0.12)'; rrect(ctx, x + 10, ry - RH / 2 + 1, W - 20, RH - 2, 4); ctx.fill(); }
       text(R.name, x + 22, ry, sel ? '#9fd8ff' : '#e8e2cf', 8, 'left');
       text(R.steps ? `◀  ${R.label(SET[R.id])}  ▶` : `${R.label()}  ▶`, x + W - 22, ry, sel ? '#ffffff' : '#b8b0c8', 8, 'right');
     });
-    text('↑↓ choose · ←→ change · click or tap a row · Esc back', VW / 2, y + H - 7, '#b8b0a0', 7);
+    text('Q/E: tab · ↑↓ choose · ←→ change · click or tap · Esc back', VW / 2, y + H - 7, '#b8b0a0', 7);
   };
 }
 // the CONTROLS page
@@ -254,7 +372,7 @@ function drawSetKeys(m) {
     text(K.name, x + 22, ry, sel ? '#9fd8ff' : '#e8e2cf', 8, 'left');
     if (K.get) text(wait ? 'Press a key…' : K.get().map(keyName).join(' / '), x + W - 22, ry, wait ? '#ffe08a' : sel ? '#ffffff' : '#b8b0c8', 8, 'right');
   });
-  text(setWaitKey ? 'Press the new key · Esc cancels' : '↑↓ choose · Enter change · Esc back', VW / 2, y + H - 10, '#9a917c', 6.5);
+  text(setWaitKey ? 'Press the new key · Esc cancels' : '↑↓ choose · Enter change · Esc back', VW / 2, y + H - 10, '#b8b0a0', 7);   // (E14: brighter and 7 px, it was a dim 6.5)
 }
 // AUTO-PAUSE: switching apps, locking a phone or changing browser tab mid-fight. When the page is hidden the game saves (a
 // phone may close a background page without warning) and, playing alone in the world, opens the pause menu so you come back

@@ -161,7 +161,7 @@ function drawCasinoShrine(game, m, now) {
   drawCabinetFrame(L, now); drawCabinetTray(L, now); drawLogoPlate('SUMMONING SHRINE', now);
   casinoCardStacks(now);
   summonTokens(coins, now, false);
-  const left = nextCoinsIn(pr), mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60; ledPlate(404, 310, 90, 22, coins, now, `+10 in ${mm}:${String(ss).padStart(2, '0')}`);
+  const left = nextCoinsIn(pr), mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60; ledPlate(404, 310, 90, 22, coins, now, `+${COIN_PER_HOUR} in ${mm}:${String(ss).padStart(2, '0')}`);
   text('1 ×10 · 2 ×100 · Esc leave', 449, 357, '#c8b8e8', 7);
 }
 // THE SUMMON TOKENS, in place of buttons: on the console stand a single face-down card on a gold stand (summon one) and a fan

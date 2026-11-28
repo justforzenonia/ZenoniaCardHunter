@@ -13,15 +13,29 @@ const UNLOCKS = [
   { id: 'ranked',   lv: 10, name: 'RANKED ARENA',     how: 'The hub (H) now offers the Ranked Arena: climb ten leagues for coins, cards and gear.', keys: [], tips: [] },   // (online co-op is open from the start: friends can play together from their first minute)
   { id: 'tower',    lv: 15, name: 'ABYSS TOWER',      how: 'Press U to climb the Abyss Tower, floor by floor.', keys: ['KeyU'], tips: ['tower'] },
   { id: 'sets',     lv: 15, name: 'CARD SETS',        how: 'Press O to see card sets: collect a set for a lasting bonus.', keys: ['KeyO'], tips: ['sets'] },
+  // H2 (2026-11-27): the end-game rows of the hub and the pause menu wait for their time too (endgaterows.js hides them).
+  // late: an older record gets these by what the hero has already reached (unlocksOf), never all at once.
+  // when: opens by a deed, not a level (need: the words the UNLOCKS list shows meanwhile)
+  // (online co-op is not gated: it stays open from a hero's first minute)
+  { id: 'training', lv: 3,  name: 'TRAINING',         how: 'The hub (H) now has TRAINING: a dummy that never falls, to try your combos on.', keys: [], tips: [], late: true },
+  { id: 'market',   lv: 12, name: 'MARKET',           how: 'The hub (H) now has the MARKET: trade cards and gear with other players.', keys: [], tips: [], late: true },
+  { id: 'rank',     lv: 15, name: 'RANKING',          how: 'Esc now shows RANKING (K on the hub): the online board of days to the end game.', keys: [], tips: [], late: true },
+  { id: 'ascension', lv: MAX_LV, name: 'ASCENSION',   how: 'Esc now shows ASCENSION: every bar of EXP past the cap is a point for a lasting bonus.', keys: [], tips: [], late: true },
+  { id: 'heart',    lv: Infinity, name: 'HEART',      how: "Esc now shows HEART: the Goddess's Heart and its gentle passive web.", keys: [], tips: [], late: true,
+    need: "Opens when the Goddess's Heart is yours", when: pr => !!(pr[HEART_KEY] || (typeof hsOwned === 'function' && hsOwned(pr, 'heart'))) },
 ];
+// (heart.js loads later: its HEART.key, written out here)
+const HEART_KEY = 'heartBought';
 const UNLOCK_BY = Object.fromEntries(UNLOCKS.map(u => [u.id, u]));
 const UNLOCK_TIP = Object.fromEntries(UNLOCKS.flatMap(u => u.tips.map(t => [t, u.id])));
 const UNLOCK_FX = { show: 4200, slide: 300 };
 // the hero's unlock record (made on first look; an older hero above Lv 3 gets everything at once)
 function unlocksOf(pr) {
   if (!pr) return null;
-  if (!pr.unlocks) pr.unlocks = (pr.lv || 1) > 3 ? Object.fromEntries(UNLOCKS.map(u => [u.id, true])) : {};
+  if (!pr.unlocks) pr.unlocks = (pr.lv || 1) > 3 ? Object.fromEntries(UNLOCKS.filter(u => !u.late).map(u => [u.id, true])) : {};
   if (pr.unlocks.online && !pr.unlocks.ranked) pr.unlocks.ranked = true;   // (an older record: RANKED & ONLINE was one unlock)
+  // H2: once per hero, the end-game rows it already qualifies for open quietly, so nobody loses a menu they had
+  if ((pr.unlockMig || 0) < 2) { pr.unlockMig = 2; for (const u of UNLOCKS) if (u.late && !pr.unlocks[u.id] && unlockDue(pr, u)) pr.unlocks[u.id] = true; }
   return pr.unlocks;
 }
 const unlocked = (pr, id) => { const U = unlocksOf(pr); return !U || !UNLOCK_BY[id] || !!U[id]; };
@@ -36,11 +50,12 @@ function unlock(game, id) {
 // Early levels come fast (a new area's discovery bonus alone is Lv 3 within the first few areas), and several cards in a row
 // were too much at once; the wait is kept on the hero, so a reload doesn't reset it. (BLOCK for a crowd still opens at once.)
 const UNLOCK_GAP = 150000;
+// has this system's time come? (its level, or its deed: the first Guardian down, a second day played, the Heart bought)
+const unlockDue = (pr, u) => u.when ? u.when(pr) : (pr.lv || 1) >= u.lv || (u.id === 'summon' && pr.cleared && Object.keys(pr.cleared).length) || (u.id === 'season' && (pr.day || 0) >= 2);
 function unlockTick(game) {
   const pr = game.profile; if (!pr) return;
   pr.unlockWait = Math.max(0, (pr.unlockWait || 0) - 1000); if (pr.unlockWait > 0) return;
-  const due = u => (pr.lv || 1) >= u.lv || (u.id === 'summon' && pr.cleared && Object.keys(pr.cleared).length) || (u.id === 'season' && (pr.day || 0) >= 2);   // (the first Guardian down; a second day played)
-  const next = [...UNLOCKS].sort((a, b) => a.lv - b.lv).find(u => !unlocked(pr, u.id) && due(u));
+  const next = [...UNLOCKS].sort((a, b) => a.lv - b.lv).find(u => !unlocked(pr, u.id) && unlockDue(pr, u));
   if (next) unlock(game, next.id);
 }
 // BLOCK also opens the first time a crowd gets at you: three blows inside four seconds
@@ -133,7 +148,7 @@ function drawUnlockCard(game, now) {
 }
 // ---------------------------------------------------------------- what's ahead
 // the next system still to open (the lowest level first), or null when everything is open
-function nextUnlock(pr) { return UNLOCKS.filter(u => !unlocked(pr, u.id)).sort((a, b) => a.lv - b.lv)[0] || null; }
+function nextUnlock(pr) { return UNLOCKS.filter(u => !unlocked(pr, u.id) && !u.when).sort((a, b) => a.lv - b.lv)[0] || null; }   // (H2: a deed-unlock like HEART is never "next at Lv")
 // the level-up screen (journey.js) names it under the gains: something to look forward to
 {
   const dl = drawLevelUp;
@@ -161,16 +176,17 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'unlocks',
   drawPause = (game, m, now) => {
     dp(game, m, now);
     if (m.view !== 'unlocks') return;
-    const pr = game.profile, W = 380, H = 40 + UNLOCKS.length * 24, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
+    // (H2: fifteen systems now, so the rows close up to fit the screen: 24 px each down to 20)
+    const pr = game.profile, RH = Math.min(24, Math.floor((VH - 60) / UNLOCKS.length)), W = 380, H = 40 + UNLOCKS.length * RH, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
     ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
     ctx.fillStyle = 'rgba(16,10,24,0.96)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
     ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
     goldText('UNLOCKS', VW / 2, y + 14, 11, { spacing: 2 });
     [...UNLOCKS].sort((a, b) => a.lv - b.lv).forEach((u, i) => {
-      const on = unlocked(pr, u.id), ry = y + 34 + i * 24;
+      const on = unlocked(pr, u.id), ry = y + 34 + i * RH;
       text(on ? '✔' : '🔒', x + 16, ry, on ? '#8fffb0' : '#8a8270', 8);
       text(u.name, x + 30, ry - 4, on ? '#ffe08a' : '#a8a0b8', 7.5, 'left');
-      text(on ? u.how : `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
+      text(on ? u.how : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
     });
     text('Enter, Esc or click: back', VW / 2, y + H - 8, '#b8ae96', 7);
   };
@@ -234,7 +250,7 @@ function drawGoalCard(game, now) {
     const G = window.GAME, pr = G && G.profile;
     if (pr && !pr.graceOver && (pr.lv || 1) >= DEATH_GRACE.lv && !G.levelFx) {
       pr.graceOver = true; if ((pr.lv || 1) > DEATH_GRACE.lv + 1) return uw(dt);   // (a hero long past it already knows)
-      const msg = `Lv ${DEATH_GRACE.lv}: from now on a fall in the Wilds shatters the gear you carry, and a fallen partner is gone for good. Keep spares in your home storage.`;
+      const msg = `Lv ${DEATH_GRACE.lv}: from now on a fallen partner is gone for good. (A fall only wears your gear down; a Smith mends it.)`;
       G.toast(msg, '#ff9a7a'); if (typeof logAdd === 'function') logAdd(G, msg, '#ff9a7a'); G.save();
     }
     return uw(dt);

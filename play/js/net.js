@@ -1,6 +1,7 @@
 'use strict';
-// ONLINE CO-OP: up to four players (the host and three friends) on computers on the same home network, through the game's own
-// local server (tools/serve.py relays the messages; start it with --lan so the other computers can reach it). The HOST's game
+// ONLINE CO-OP: up to four players (the host and three friends). On the public game server (the website and the phone app,
+// settings.js srvBase) friends meet from anywhere; on this PC's own server (tools/serve.py relays the messages; start it with
+// --lan so the other computers can reach it) friends join from the same home network (H6, 2026-11-27: the words say so). The HOST's game
 // runs the world; each GUEST sees it and sends only their keys.
 //   HOST   Hub > ONLINE CO-OP > Host: a 4-letter room code. Each friend who joins walks in as Player 2, 3 or 4, driven by the
 //          keys they send. Every 60 ms the host sends one SNAPSHOT of everyone near any of the heroes.
@@ -88,7 +89,8 @@ function updateNetMenu(game, m, dt) {
 function drawNetMenu(game, m, now) {
   ctx.fillStyle = 'rgba(6,4,14,0.82)'; ctx.fillRect(0, 0, VW, VH);
   goldTitle('ONLINE CO-OP', VW / 2, 60, 18, now);
-  text('Up to four players, one home network', VW / 2, 86, '#c9b89a', 8);
+  // H6: the public server reaches friends anywhere; this PC's own server, the home network
+  text(/^https:/.test(srvBase()) ? 'Up to four players, with friends anywhere' : 'Up to four players on your home network · a GAME SERVER in Settings reaches friends anywhere', VW / 2, 86, '#c9b89a', 8);
   const last = netRejoinable(game.profile), rows = [['HOST A GAME', 'Get a room code for up to three friends'], [`JOIN: ${(m.code + '____').slice(0, 4)}${m.cur === 1 && m.code.length < 4 && Math.floor(m.t / 400) % 2 ? '|' : ''}`, 'Type the host code, then click here or press Enter']];
   if (last) rows.push([`REJOIN ${last.room}`, `${last.host ? last.host + "'s room · " : ''}${netAgo(last.at)}`]);
   rows.forEach(([a, b], i) => {
@@ -121,7 +123,7 @@ function netLogRows(game, m) {
   } else if (N && N.role === 'guest') rows.push({ name: `Joined room:  ${N.room}`, col: '#8fd8ff', sub: 'You are playing in your friend\'s world · Esc leaves' });
   else rows.push({ name: 'No room open', col: '#c9b89a', sub: 'Hub > ONLINE CO-OP > HOST A GAME gives you a code' });
   if (/^https:/.test(srvBase())) rows.push({ name: `Game server:  ${srvHost()}`, col: '#e8e2cf', sub: 'Friends anywhere: the website or the phone app, then Hub > ONLINE CO-OP > JOIN' });
-  else for (const a of m.addr) rows.push({ name: `Friends open:  http://${a}`, col: '#e8e2cf', sub: 'In their browser, on the same home network, then Hub > ONLINE CO-OP > JOIN' });
+  else for (const a of m.addr) rows.push({ name: `Friends open:  http://${a}`, col: '#e8e2cf', sub: 'On your home network, in their browser · friends far away: Settings > GAME SERVER' });   // (H6)
   return rows;
 }
 const netName = pr => (pr && pr.look && pr.look.name) || 'Your friend';

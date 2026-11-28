@@ -28,6 +28,8 @@ function curioMenu() { return { type: 'curio', cur: 0, scroll: 0 }; }
 function updateCurio(game, m) {
   const pr = game.profile, rows = curioRows(pr), nav = panelNav(m, rows.length, 0), r = rows[m.cur]; if (nav.back) { game.closeMenu(); return; }
   if (!nav.ok || !r) return; const C = r.C;
+  // I4 (batch 5): opened from the Journal's CURIOS tab it is the record only; curios are handed in to the collector in person
+  if (m.jnlView && !curioDone(pr, C)) { game.toast(curioHeld(pr, C) ? 'Hand it in to the Curio Collector in town' : 'Find one out in the world first', '#c9c1a8'); return; }
   if (curioDone(pr, C)) { game.toast('That one is already in the collection', '#c9c1a8'); return; }
   const id = C.ids.find(i => (pr.goods || {})[i] > 0); if (id == null) { game.toast('Find one out in the world first', '#c9c1a8'); return; }
   matGive(pr, id, -1); (pr.curios = pr.curios || {})[C.name] = 1; const gold = curioPay(C); pr.gold = (pr.gold || 0) + gold; game.toast(`Collected ${C.name}: +${gold} G`, '#ffd27a');
@@ -38,5 +40,5 @@ function updateCurio(game, m) {
 }
 function drawCurio(game, m, now) {
   const pr = game.profile, n = curioCount(pr), all = curioList().length, step = CURIO.steps.find(s => s[0] > n);
-  panelMenu(m, { title: `CURIOS  ${n} / ${all}`, rows: curioRows(pr), gold: pr.gold || 0, info: step ? `Next: ${step[0]} curios for ${step[1]} coins` : n < all ? 'Fill the book for a rare card' : 'The book is full. Thank you, hunter', keys: '↑↓ choose · Enter hand in · Esc close' }, now);
+  panelMenu(m, { title: `CURIOS  ${n} / ${all}`, rows: curioRows(pr), gold: pr.gold || 0, info: step ? `Next: ${step[0]} curios for ${step[1]} coins` : n < all ? 'Fill the book for a rare card' : 'The book is full. Thank you, hunter', keys: m.jnlView ? '↑↓ choose · hand curios in to the Curio Collector in town · Esc close' : '↑↓ choose · Enter hand in · Esc close' }, now);
 }

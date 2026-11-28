@@ -54,7 +54,11 @@ function drawDayNight(w, cam, now) {
     g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
   };
   const p = w.player; hole(p.x, p.y - 14, 70 * Z / 1.5, 0.85);
-  const lamps = (w.objects || []).filter(o => o.bank === '006' && o.fi !== 1);
+  // (2026-11-27, improvement list B10) the lamp posts are found once per world, not by scanning every object every frame;
+  // looked for again when the object list is replaced or changes length, and every 2 s in case one was swapped in place
+  const OB = w.objects || [];
+  if (w._lampSrc !== OB || w._lampN !== OB.length || !(now - w._lampT < 2000)) { w._lampSrc = OB; w._lampN = OB.length; w._lampT = now; w._lampAll = OB.filter(o => o.bank === '006'); }
+  const lamps = w._lampAll.filter(o => o.fi !== 1);
   for (const o of lamps) hole(o.x, o.bottom - 40, 55 * Z / 1.5, 0.9);
   if (typeof campSpots === 'function') for (const S of campSpots()) hole(S.fire.x, S.fire.y - 6, 60 * Z / 1.5, 0.9);   // every town's campfire
   ctx.drawImage(DARK, 0, 0, VW, VH);

@@ -1,0 +1,829 @@
+'use strict';
+(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_20.js'] = 1;
+// ==== js/lanternnight.js ====
+'use strict';
+// K8 LANTERN NIGHT (batch 6, 2026-11-27, the user: "BUILD IT"): a calm weekly festival in Hearthvale once the story is won
+// (pr.story.done, the Sun Sovereign fallen; the same flag that starts Chapter VII, homecoming.js).
+// WHEN: every Saturday evening by the real clock, from 6 pm until 4 am (the small hours count as Saturday night). The game's own
+// day is only 12 minutes long (daynight.js), so a festival tied to its dusk would come round every few minutes; the real
+// Saturday evening makes it one evening a week, and the game is played in the evening, before bed.
+// WHAT (no fighting, nothing to do unless you want to):
+//   - paper lanterns float up gently from the plaza (the Homecoming festival's sky lanterns, homecoming.js hwSky), brighter
+//     after dark, a few at a time
+//   - up to five of the townsfolk out today leave what they were doing (or come out of their houses at night) and gather on the
+//     plaza round the fountain, facing it; afterwards they go back to their day
+//   - the market stall by the fountain (winterhearth.js) opens with a festival vendor: the season week's meal and a few
+//     sweets, its lanterns in the week's colour (season.js SEASON_WEEKS)
+//   - now and then, near the fountain, a soft music-box phrase (cues.js cueNote; off with the chimes setting)
+//   - one gentle line when it begins (once per Saturday: pr.lanternNight keeps that Saturday's day number; old saves have none)
+// Test: window.__lnForce = true / false.
+const LNX = { vendor: '121', from: 18, until: 4, gather: 5, chimeMs: [8000, 14000], chimeNear: 260, vol: 0.03,
+  notes: [523, 587, 659, 784, 880],
+  // where the gathered folk stand (village tiles, all on the plaza's open sand, off the road and clear of everyone's spot)
+  spots: [[19.4, 15.3], [28.8, 15.3], [20.4, 20.4], [25.9, 20.3], [29.3, 20.9]],
+  sweets: [['toastberry', 40], ['compote', 90], ['warmmilk', 70]],
+  sky: [], skyAt: 0, last: 0,
+};
+const lnxWon = pr => !!(pr && pr.story && pr.story.done);
+// is it Saturday evening (or the small hours after it)?
+function lnxTime(t = Date.now()) {
+  const d = new Date(t), day = d.getDay(), h = d.getHours();
+  return (day === 6 && h >= LNX.from) || (day === 0 && h < LNX.until);
+}
+// the day number of this Saturday (the small hours belong to the evening before)
+const lnxKey = (t = Date.now()) => dayNo(t - LNX.until * 3600000);
+function lnxOn() {
+  if (typeof window.__lnForce === 'boolean') return window.__lnForce;
+  const pr = window.GAME && GAME.profile; if (!lnxWon(pr)) return false;
+  const t = Date.now(); if (lnxOn.at && t - lnxOn.at < 1000) return lnxOn.v;
+  lnxOn.at = t; lnxOn.v = lnxTime(t); return lnxOn.v;
+}
+// this season week's theme (read without starting a season on a profile that has none)
+function lnxWeek() {
+  const pr = window.GAME && GAME.profile, S = pr && pr.season;
+  return SEASON_WEEKS[S ? Math.max(0, Math.min(3, seasonWeekNo(S))) : 0];
+}
+// the festival vendor's list: the week's meal, then the sweets ([id, price, sub])
+function lnxRows(pr) {
+  const W = lnxWeek(), out = [];
+  if (W && ITEMS[W.meal]) out.push([W.meal, 600, `${W.name} · ${ITEMS[W.meal].desc}`]);
+  for (const [id, price] of LNX.sweets) out.push([id, price]);
+  return out;
+}
+// THE GATHERING: a few of Hearthvale's folk walk to the fountain, and back again afterwards
+const lnxSpot = i => ({ x: LNX.spots[i][0] * T + TOWN_OX, y: LNX.spots[i][1] * T + TOWN_OY });
+function lnxGather(w, on) {
+  const folk = w.actors.filter(a => a._lnx);
+  if (!on) {
+    for (const a of folk) { const K = a._lnx; a.home = K.home; Object.assign(a.ai, { still: K.still, roam: K.roam, walk: false, t: 0 }); delete a._lnx; }
+    return;
+  }
+  if (folk.length < LNX.gather && !w._lnxPicked) {
+    w._lnxPicked = true;
+    const pool = w.actors.filter(a => a.kind === 'npc' && a.role === 'folk' && a.ai && !a.ai.nightOnly && !a._lnx && a.home && a.home.x >= TOWN_OX - 4)
+      .sort((a, b) => Math.hypot(a.home.x - ALTAR_W.x, a.home.y - ALTAR_W.y) - Math.hypot(b.home.x - ALTAR_W.x, b.home.y - ALTAR_W.y)).slice(0, LNX.gather);
+    pool.forEach((a, i) => { a._lnx = { i, home: a.home, still: a.ai.still, roam: a.ai.roam, t0: performance.now() }; a.away = false; a.home = lnxSpot(i); });
+  }
+  for (const a of w.actors) {
+    const K = a._lnx; if (!K) continue;
+    const S = lnxSpot(K.i), d = Math.hypot(S.x - a.x, S.y - a.y);
+    a.away = false;
+    if (d <= 4) { a.ai.still = true; a.ai.walk = false; a.dir = dirTo(ALTAR_W.x - a.x, ALTAR_W.y - a.y); continue; }
+    // walking there; if something keeps them from it for long, they are simply there (only off screen)
+    if (performance.now() - K.t0 > 25000 && !lnxSeen(w, a)) { a.x = S.x; a.y = S.y; continue; }
+    Object.assign(a.ai, { still: false, roam: false, walk: true, tx: S.x, ty: S.y, t: 4000 });
+  }
+}
+function lnxSeen(w, a) { const c = w.cam, Z = w.zoom || ZOOM; return !!c && a.x > c.x - 20 && a.x < c.x + VW / Z + 20 && a.y > c.y - 40 && a.y < c.y + VH / Z + 40; }
+// the gathered folk stay out after dark while it lasts (folkday.js sends the rest indoors)
+{
+  const base = folkNight;
+  folkNight = (w, n, ...r) => { if (n._lnx) { n.away = false; return false; } return base(w, n, ...r); };
+}
+// the festival's own tick: the line that announces it, the gathering, the music box
+{
+  const base = dailyTick;
+  dailyTick = (game, w, ...r) => {
+    const out = base(game, w, ...r);
+    try { lnxTick(game, w); } catch (e) { if (!lnxTick.warned) { lnxTick.warned = true; console.warn('lantern night', e); } }
+    return out;
+  };
+}
+function lnxTick(game, w) {
+  const pr = game.profile; if (!pr || !w || !w.overworld) return;
+  const on = lnxOn();
+  if (!on) { if (w.actors.some(a => a._lnx)) lnxGather(w, false); w._lnxPicked = false; return; }
+  const key = lnxKey();
+  if (pr.lanternNight !== key && !game.menu) { pr.lanternNight = key; game.toast('☾ Lantern Night in Hearthvale: lanterns over the fountain this evening', '#ffd8a0'); }
+  lnxGather(w, true);
+  // a soft music-box phrase now and then, near the fountain
+  const now = performance.now(), p = w.player;
+  if (now < LNX.chimeNext) return;
+  LNX.chimeNext = now + LNX.chimeMs[0] + Math.random() * (LNX.chimeMs[1] - LNX.chimeMs[0]);
+  if (!whxInTown(w) || !p || Math.hypot(p.x - ALTAR_W.x, p.y - ALTAR_W.y) > LNX.chimeNear) return;
+  if ((typeof SET !== 'undefined' && SET.chimes === false) || typeof cueNote !== 'function' || typeof SFX === 'undefined' || !SFX.audio) return;
+  const A = SFX.audio(); if (!A) return;
+  const k = Math.floor(Math.random() * 3), ph = [LNX.notes[k], LNX.notes[k + 2], LNX.notes[k + 1]];
+  ph.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.02 + i * 0.42, LNX.vol));
+}
+// THE SKY LANTERNS: drawn over the night's tint (after drawDayNight, with the weather), rising from the plaza
+{
+  const base = drawWeather;
+  drawWeather = (w, now, ...r) => {
+    const out = base(w, now, ...r);
+    try { lnxSky(w, now); } catch (e) { if (!lnxSky.warned) { lnxSky.warned = true; console.warn('lantern night sky', e); } }
+    return out;
+  };
+}
+function lnxSky(w, now) {
+  const dt = Math.max(0, Math.min(100, now - (LNX.last || now))); LNX.last = now;
+  if (!lnxOn() || !whxInTown(w) || !w.cam || typeof hwSky !== 'function') { LNX.sky.length = 0; return; }
+  const cam = w.cam, Z = w.zoom || ZOOM;
+  // a new one every second or two, from the plaza round the fountain; at most a dozen in the air
+  if (now > LNX.skyAt && LNX.sky.length < 12) {
+    LNX.skyAt = now + 1300 + Math.random() * 1300;
+    LNX.sky.push({ wx: ALTAR_W.x + (Math.random() - 0.5) * 180, wy: ALTAR_W.y + 10 + Math.random() * 40, v: 0.006 + Math.random() * 0.005, t: 0, c: Math.floor(Math.random() * 3) });
+  }
+  for (const L of LNX.sky) { L.t += dt; L.wy -= dt * L.v; }
+  // (gone once well above the screen's top)
+  for (let i = LNX.sky.length - 1; i >= 0; i--) if ((LNX.sky[i].wy - cam.y) * Z < -20) LNX.sky.splice(i, 1);
+  const night = typeof nightK === 'function' ? nightK(GAME.profile) : 0;
+  const m = { sky: LNX.sky.map(L => ({ x: (L.wx - cam.x) * Z, y: (L.wy - cam.y) * Z, t: L.t, c: L.c })) };
+  ctx.save(); hwSky(m, 0.55 + 0.45 * night); ctx.restore();
+}
+
+;
+// ==== js/hatgifts.js ====
+'use strict';
+// K5 HATS AND WALLPAPERS (batch 6, 2026-11-27, the user said BUILD IT): a light cosmetics layer that only ever arrives as a gift.
+//   HATS        six small pixel hats drawn on the hero's head (in the world, the arena and every hero preview). The head is found
+//               per animation frame from the body's own pixels (the top row and the width just under it), so a hat follows the
+//               hero through walks, swings and casts, on any body from the character maker. Chosen at the Stylist (and the
+//               MIRROR, the same screen): the HAT button in the preview's top right corner, or H (C on a gamepad's X).
+//   WALLPAPERS  the house's own back wall, recoloured (the Soul Frames / luxhome.js way: a CSS filter, baked once into the room's
+//               picture when you walk in), for every house style. Chosen at the house's wardrobe, on the new Wallpaper row.
+//   HOW THEY COME  by letter (mail.js sendMail): on the holidays mail.js already knows (Hollow-Night, Winter Hearth, New Year),
+//               one per holiday per year (key cos-<holiday>-<year>), and at each season's end (season.js, key cos-season-<no>).
+//               Each occasion hands out its own list in order and never one you own or one still waiting in a letter; the
+//               letter carries a loaf of bread too, and the hat or wallpaper is yours when you CLAIM it.
+// Saved (all optional, old saves simply have none): pr.hats = [hat id] owned, pr.look.hat worn, pr.wallpapers = [id] owned,
+// pr.home.wallpaper worn. A worn id you do not own is ignored, never drawn.
+const HATG = {
+  col: '#ffd0e8', sink: 4, heads: new WeakMap(), canv: {},
+  btn: { x: 250, y: 60, w: 36, h: 14 }, box: { x: 304, y: 46, w: 322, h: 288 }, rowH: 30,
+  // px: rows of the picture (k is the dark edge); sink: how many of its rows sit below the top of the head
+  hats: {
+    pumpkin: { name: 'Pumpkin Cap', from: 'Hollow-Night', sink: 4,
+      pal: { k: '#2a160c', O: '#f08a2a', o: '#b8561a', g: '#5aa040', h: '#ffc070' },
+      px: ['.....kk.....', '....kgk.....', '..kkkkkkkk..', '.khOoOOoOOk.', 'kOOOoOOoOOOk', 'kOOOoOOoOOOk', '.kkkkkkkkkk.'] },
+    witch: { name: 'Lantern Witch Hat', from: 'Hollow-Night', sink: 4,
+      pal: { k: '#1a1028', P: '#5a3a8a', Y: '#ffd23f' },
+      px: ['........kk...', '.......kPk...', '......kPPk...', '.....kPPPk...', '....kPPPPk...', '....kYYYYk...', '..kkPPPPPPkk.', '.kPPPPPPPPPPk', '..kkkkkkkkkk.'] },
+    hearthcap: { name: 'Winter Hearth Cap', from: 'Winter Hearth', sink: 4,
+      pal: { k: '#2a1010', R: '#d23a3a', r: '#ff7a6a', W: '#f4f4f0', w: '#c8d0d8' },
+      px: ['.....kkk.....', '....kWWWk....', '....kkkkk....', '...kRRRRRk...', '..kRRRRRRRk..', '..kRrRRRRRk..', '.kWWWWWWWWWk.', '.kWwWWwWWwWk.', '..kkkkkkkkk..'] },
+    party: { name: 'New Year Party Hat', from: 'New Year', sink: 2,
+      pal: { k: '#141a30', Y: '#ffe070', B: '#4a7ae0', G: '#ffd23f' },
+      px: ['....Y....', '...kYk...', '...kBk...', '..kBGBk..', '..kGBGk..', '.kBGBGBk.', '.kGBGBGk.', 'kBGBGBGBk', '.kkkkkkk.'] },
+    flowers: { name: 'Flower Crown', from: 'a season\'s end', sink: 4,
+      pal: { k: '#1e2a14', P: '#ff9ac8', y: '#ffe070', Y: '#fff0a0', p: '#ff7ab0', G: '#5ab050' },
+      px: ['.kkk..kkk..kkk.', 'kPyPkkYpYkkPyPk', '.kkkGGkkkGGkkk.', 'kGGGGGGGGGGGGGk', '.kkkkkkkkkkkkk.'] },
+    straw: { name: 'Straw Sun Hat', from: 'a season\'s end', sink: 4,
+      pal: { k: '#3a2810', S: '#e8c870', s: '#c8a050', R: '#d04a3a' },
+      px: ['....kkkkk....', '...kSSSSSk...', '...kSsSSSk...', '...kRRRRRk...', 'kkkSSSSSSSkkk', 'kSSSsSSSsSSSk', '.kkkkkkkkkkk.'] },
+  },
+  // the back wall's colour: f is the filter laid over the style's own wall tiles; col is its swatch
+  walls: {
+    wp_dusk: { name: 'Hollow-Night Plum', from: 'Hollow-Night', col: '#7a4a9a', f: 'sepia(0.6) hue-rotate(240deg) saturate(1.1) brightness(0.85)' },
+    wp_hearth: { name: 'Winter Hearth Red', from: 'Winter Hearth', col: '#c04838', f: 'sepia(0.7) hue-rotate(-30deg) saturate(1.6) brightness(0.95)' },
+    wp_stars: { name: 'New Year Midnight', from: 'New Year', col: '#34508a', f: 'sepia(0.6) hue-rotate(190deg) saturate(1.3) brightness(0.72)' },
+    wp_meadow: { name: 'Meadow Green', from: 'a season\'s end', col: '#6aa850', f: 'sepia(0.6) hue-rotate(60deg) saturate(1.2) brightness(1.05)' },
+    wp_sky: { name: 'Summer Sky', from: 'a season\'s end', col: '#7ab8e0', f: 'sepia(0.5) hue-rotate(160deg) saturate(1.1) brightness(1.2)' },
+    wp_amber: { name: 'Harvest Amber', from: 'a season\'s end', col: '#d89a40', f: 'sepia(0.8) saturate(1.6) brightness(1.05)' },
+  },
+  // each occasion's gifts, in the order they come (hat:<id> or wall:<id>)
+  occ: {
+    halloween: ['hat:pumpkin', 'wall:wp_dusk', 'hat:witch'],
+    christmas: ['hat:hearthcap', 'wall:wp_hearth'],
+    newyear: ['hat:party', 'wall:wp_stars'],
+    season: ['hat:flowers', 'wall:wp_meadow', 'hat:straw', 'wall:wp_sky', 'wall:wp_amber'],
+  },
+  occName: { halloween: 'Hollow-Night', christmas: 'Winter Hearth', newyear: 'The New Year', season: 'The season' },
+};
+const HATG_IDS = Object.keys(HATG.hats);
+// ---- owning: old saves have no lists (and a broken one counts as empty)
+const hatgHats = pr => (pr && Array.isArray(pr.hats) ? pr.hats : []);
+const hatgWalls = pr => (pr && Array.isArray(pr.wallpapers) ? pr.wallpapers : []);
+const hatgSplit = tok => { const i = String(tok).indexOf(':'); return [String(tok).slice(0, i), String(tok).slice(i + 1)]; };
+const hatgDef = tok => { const [k, id] = hatgSplit(tok); return k === 'hat' ? HATG.hats[id] : k === 'wall' ? HATG.walls[id] : null; };
+const hatgHas = (pr, tok) => { const [k, id] = hatgSplit(tok); return (k === 'hat' ? hatgHats(pr) : hatgWalls(pr)).includes(id); };
+const hatgLabel = tok => { const D2 = hatgDef(tok), [k] = hatgSplit(tok); return D2 ? (k === 'hat' ? `the ${D2.name}` : `${D2.name} wallpaper`) : ''; };
+// the hat you wear, if it is one you own
+const hatgWorn = pr => { const h = pr && pr.look && pr.look.hat; return h && HATG.hats[h] && hatgHats(pr).includes(h) ? h : null; };
+const hatgWallWorn = pr => { const w = pr && pr.home && pr.home.wallpaper; return w && HATG.walls[w] && hatgWalls(pr).includes(w) ? w : null; };
+function hatgGrant(pr, tok) {
+  const [k, id] = hatgSplit(tok); if (!hatgDef(tok) || hatgHas(pr, tok)) return false;
+  if (k === 'hat') { if (!Array.isArray(pr.hats)) pr.hats = []; pr.hats.push(id); } else { if (!Array.isArray(pr.wallpapers)) pr.wallpapers = []; pr.wallpapers.push(id); }
+  return true;
+}
+// a letter still holding it, not yet claimed
+const hatgPending = (pr, tok) => (pr.mail || []).some(M => M && !M.claimed && M.gifts && M.gifts.cos === tok);
+
+// ---------------------------------------------------------------- the letters
+function hatgSend(game, occ, key) {
+  const pr = game.profile; if (!pr || typeof sendMail !== 'function' || !HATG.occ[occ] || (pr.mailKeys || {})[key]) return null;
+  const tok = HATG.occ[occ].find(t => !hatgHas(pr, t) && !hatgPending(pr, t)); if (!tok) return null;
+  const D2 = hatgDef(tok), hat = hatgSplit(tok)[0] === 'hat', who = HATG.occName[occ];
+  const text = hat
+    ? `${who} came round again, and the town wanted you to have something to wear for it: the ${D2.name}. Put it on at the Stylist or the Mirror (the HAT button). There is a warm loaf in here too.`
+    : `${who} came round again, and the town rolled up a little something for your home: ${D2.name} wallpaper. Hang it at the wardrobe in your house. There is a warm loaf in here too.`;
+  return sendMail(game, { key, from: occ === 'season' ? 'The Hunters\' Guild' : 'Everyone in Hearthvale', title: hat ? `A gift to wear: ${D2.name}` : `A gift for home: ${D2.name}`, text,
+    gifts: { items: { bread: 1 }, cos: tok } });
+}
+// the holidays: with the mailbox's own daily check (only on the day it really runs)
+{
+  const base = mailCalendar;
+  mailCalendar = (game, t = Date.now()) => {
+    const pr = game.profile, fresh = pr && pr.mailDay !== dayNo(t);
+    const r = base(game, t);
+    if (fresh) { try { const H = mailHoliday(t); if (H && HATG.occ[H.id]) hatgSend(game, H.id, `cos-${H.id}-${new Date(t).getFullYear()}`); } catch (e) { console.warn('hat gift letter', e); } }
+    return r;
+  };
+}
+// a season's end
+{
+  const base = seasonTick;
+  seasonTick = game => {
+    const pr = game.profile, no = pr && pr.season ? pr.season.no : null;
+    const r = base(game);
+    if (no != null && pr.season && pr.season.no > no) { try { hatgSend(game, 'season', `cos-season-${no}`); } catch (e) { console.warn('season gift letter', e); } }
+    return r;
+  };
+}
+// claiming the letter gives the hat or wallpaper
+{
+  const base = mailClaim;
+  mailClaim = (game, M, ...a) => {
+    const tok = M && !M.claimed && M.gifts && M.gifts.cos;
+    const r = base(game, M, ...a), pr = game.profile;
+    if (r && tok && pr && hatgGrant(pr, tok)) {
+      game.toast(hatgSplit(tok)[0] === 'hat' ? `New hat: ${hatgDef(tok).name} · wear it at the Stylist` : `New wallpaper: ${hatgDef(tok).name} · hang it at your wardrobe`, HATG.col);
+      game.save();
+    }
+    return r;
+  };
+}
+{ const base = mailGiftLine; mailGiftLine = M => { const s = base(M), tok = M && M.gifts && M.gifts.cos; return tok && hatgDef(tok) ? [s, hatgLabel(tok)].filter(Boolean).join(' · ') : s; }; }
+
+// ---------------------------------------------------------------- drawing a hat
+// the picture, baked once into a little canvas
+function hatgCanvas(id) {
+  if (HATG.canv[id]) return HATG.canv[id];
+  const H = HATG.hats[id]; if (!H) return null;
+  const w = Math.max(...H.px.map(r => r.length)), h = H.px.length, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  H.px.forEach((row, y) => { for (let x = 0; x < row.length; x++) { const col = H.pal[row[x]]; if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); } } });
+  return (HATG.canv[id] = c);
+}
+// where the head is in a body frame: its top row and the middle of the head a few rows below it (from the frame's own pixels,
+// worked out once per frame); null until the picture has loaded. Falls back to the frame's top middle if pixels can't be read.
+function hatgHead(bank, fi) {
+  const image = bank && (bank.canvas || img(bank.imgs ? bank.imgs[0] : bank.img)), r = bank && bank.frames && bank.frames[fi];
+  if (!image || !r || image.complete === false || !(image.naturalWidth || image.width)) return null;
+  let M = HATG.heads.get(image); if (!M) { M = new Map(); HATG.heads.set(image, M); }
+  if (M.has(fi)) return M.get(fi);
+  let out = { top: 0, cx: r[2] / 2 };
+  try {
+    const w = Math.max(1, r[2]), h = Math.max(1, r[3]), c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.drawImage(image, r[0], r[1], w, h, 0, 0, w, h);
+    const px = g.getImageData(0, 0, w, h).data, on = (x, y) => px[(y * w + x) * 4 + 3] > 80;
+    let top = -1; for (let y = 0; y < h && top < 0; y++) for (let x = 0; x < w; x++) if (on(x, y)) { top = y; break; }
+    if (top >= 0) {
+      // (the widest row of the first few under the top: the hair's full width, not one spike)
+      let best = null; for (let y = top; y < Math.min(h, top + 6); y++) { let a = -1, b = -1; for (let x = 0; x < w; x++) if (on(x, y)) { if (a < 0) a = x; b = x; } if (a >= 0 && (!best || b - a > best[1] - best[0])) best = [a, b]; }
+      out = { top, cx: best ? (best[0] + best[1] + 1) / 2 : w / 2 };
+    }
+  } catch (e) { /* (pixels blocked, e.g. opened from file://: the frame's top middle) */ }
+  M.set(fi, out); return out;
+}
+// the hat on the body frame `e` drawn with its feet at (x, y) in the current transform; dir 3 (facing left) mirrors it
+function hatgDraw(body, e, x, y, id, dir) {
+  const c = hatgCanvas(id), H = HATG.hats[id]; if (!c || !e || !body) return;
+  const r = body.frames[e[0]], P = r && hatgHead(body, e[0]); if (!P) return;
+  const hx = x + e[2] + r[4] + P.cx, hy = y + e[3] + r[5] + P.top + (H.sink != null ? H.sink : HATG.sink);
+  ctx.save(); ctx.imageSmoothingEnabled = false;
+  if (dir === 3) { ctx.translate(Math.round(hx), 0); ctx.scale(-1, 1); ctx.drawImage(c, Math.round(-c.width / 2), Math.round(hy - c.height)); }
+  else ctx.drawImage(c, Math.round(hx - c.width / 2), Math.round(hy - c.height));
+  ctx.restore();
+}
+// the hero in the world (and the arena): the actor carries the hat it wears
+{
+  const base = makePlayerActor;
+  makePlayerActor = (profile, ...a) => { const A = base(profile, ...a); if (A) A.hat = hatgWorn(profile); return A; };
+}
+{
+  const base = drawActor;
+  drawActor = (a, now, opts) => {
+    const r = base(a, now, opts);
+    if (a && a.hat && a.kind === 'player' && !a.dead && !a.away && !a.driving && !a.riding && !a.drawSelf && a.banks && a.banks.body) {
+      try {
+        const e = seqFrame(animSeq(a, a.anim), a.t, a.loop, animSpeed(a));
+        ctx.save(); ctx.globalAlpha = a.alpha ?? 1; hatgDraw(a.banks.body, e, a.x, a.y - a.z, a.hat, a.dir); ctx.restore();
+      } catch (e2) { /* a hat never stops the hero drawing */ }
+    }
+    return r;
+  };
+}
+// every hero preview (the Stylist, the hub, hero cards): the look's hat
+{
+  const base = drawPlayerPreview;
+  drawPlayerPreview = (cls, look, wlook, anim, dir, x, y, scale, now, center = false) => {
+    const r = base(cls, look, wlook, anim, dir, x, y, scale, now, center);
+    if (look && look.hat && HATG.hats[look.hat]) {
+      try {
+        const B = playerBanks(cls, look, wlook), seq = (B.anims[anim] || B.anims.idle)[dir], e = seqFrame(seq, now, true);
+        if (e) {
+          let X = x; if (center) { const q = B.body.frames[e[0]]; if (q) X -= (e[2] + q[4] + q[2] / 2) * scale; }
+          ctx.save(); ctx.translate(X, y); ctx.scale(scale, scale); hatgDraw(B.body, e, 0, 0, look.hat, dir); ctx.restore();
+        }
+      } catch (e2) { /* (a hat never stops the preview) */ }
+    }
+    return r;
+  };
+}
+
+// ---------------------------------------------------------------- the Stylist: the HAT button and the hat picker
+// the look carries the hat (only when one is worn, so looks without one stay exactly as they were)
+{ const base = lookOf; lookOf = m => { const L = base(m); if (m && m.hat && HATG.hats[m.hat]) L.hat = m.hat; return L; }; }
+{
+  const base = customMenu;
+  customMenu = (cls, profile) => { const out = base(cls, profile); out.hat = profile ? hatgWorn(profile) : null; out.startKey = customLookKey(lookOf(out)); return out; };
+}
+{ const base = wardrobeWear; wardrobeWear = (m, L, ...a) => { const r = base(m, L, ...a); m.hat = L && L.hat && hatgHats(GAME.profile).includes(L.hat) ? L.hat : null; return r; }; }
+const hatgList = () => [null, ...HATG_IDS];
+function hatgOpen(game, m) { const L = hatgList(); m.hatPick = { cur: Math.max(0, L.indexOf(m.hat || null)), was: m.hat || null }; }
+function hatgPickInput(game, m) {
+  const P = m.hatPick, L = hatgList(), pr = game.profile, k = navInput(), B = HATG.box;
+  const own = id => !id || hatgHats(pr).includes(id);
+  const close = () => { m.hatPick = null; consume(...KEYS_OK, ...KEYS_BACK); mouse.click = false; };
+  if (k.u) P.cur = (P.cur + L.length - 1) % L.length;
+  if (k.d) P.cur = (P.cur + 1) % L.length;
+  if (k.u || k.d) { const id = L[P.cur]; m.hat = own(id) ? id : P.was; }   // (an owned hat shows on the hero at once)
+  let pick = k.ok ? P.cur : -1;
+  L.forEach((id, i) => { if (clicked(B.x + 10, B.y + 30 + i * HATG.rowH, B.w - 20, HATG.rowH - 4)) pick = i; });
+  if (k.back || (mouse.click && !clicked(B.x, B.y, B.w, B.h))) { m.hat = P.was; close(); return; }
+  if (pick < 0) return;
+  P.cur = pick; const id = L[pick];
+  if (!own(id)) { game.toast(`The ${HATG.hats[id].name} comes in a letter at ${HATG.hats[id].from}`, '#c9c1a8'); mouse.click = false; return; }
+  m.hat = id; close();
+  game.toast(id ? `Wearing the ${HATG.hats[id].name} · SAVE LOOK to keep it` : 'No hat · SAVE LOOK to keep it', '#ffe9a8');
+}
+{
+  const base = updateCustom;
+  updateCustom = (game, m, dt) => {
+    if (m.edit && m.hatPick) { m.dirT += dt; hatgPickInput(game, m); return; }
+    if (m.edit && game.profile) {
+      const B = HATG.btn, row = customRows(m)[m.row];
+      if (clicked(B.x, B.y, B.w, B.h) || (row !== 'name' && hit('KeyH', 'KeyC'))) { consume('KeyH', 'KeyC'); mouse.click = false; hatgOpen(game, m); return; }
+    }
+    return base(game, m, dt);
+  };
+  const dc = drawCustom;
+  drawCustom = (game, m, now) => {
+    const r = dc(game, m, now);
+    if (m.edit && game.profile) {
+      const B = HATG.btn; panel(B.x, B.y, B.w, B.h, HATG.col, 'rgba(48,32,20,0.92)'); text('Hat (H)', B.x + B.w / 2, B.y + B.h / 2 + 0.5, HATG.col, 7);
+      if (m.hatPick) hatgDrawPicker(game, m, now);
+    }
+    return r;
+  };
+}
+function hatgDrawPicker(game, m, now) {
+  const B = HATG.box, P = m.hatPick, L = hatgList(), pr = game.profile;
+  panel(B.x, B.y, B.w, B.h, '#c9a85a', 'rgba(20,13,8,0.97)');
+  text('HATS', B.x + B.w / 2, B.y + 15, '#ffd23f', 12);
+  L.forEach((id, i) => {
+    const y = B.y + 30 + i * HATG.rowH, on = P.cur === i, own = !id || hatgHats(pr).includes(id), H = id && HATG.hats[id];
+    panel(B.x + 10, y, B.w - 20, HATG.rowH - 4, on ? '#ffd23f' : '#5a5040', on ? 'rgba(70,55,20,0.95)' : 'rgba(30,20,13,0.92)');
+    const c = id && hatgCanvas(id);
+    if (c) { ctx.save(); ctx.imageSmoothingEnabled = false; if (!own) ctx.globalAlpha = 0.35; ctx.drawImage(c, Math.round(B.x + 34 - c.width), Math.round(y + 13 - c.height), c.width * 2, c.height * 2); ctx.restore(); }
+    else text('—', B.x + 34, y + 13, '#c9c1a8', 10);
+    text(id ? (own ? H.name : '? ? ?') : 'No hat', B.x + 60, y + 9, own ? '#ffffff' : '#a8a090', 9, 'left');
+    text(id ? (own ? (m.hat === id ? 'wearing it' : 'yours') : `comes in a letter at ${H.from}`) : 'your own hair', B.x + 60, y + 19, own ? '#c9c1a8' : '#a8a090', 7, 'left');
+    if (id && own && m.hat === id) text('✔', B.x + B.w - 24, y + 13, '#8fffb0', 9);
+  });
+  text('↑↓ choose · Enter wear · Esc back · hats come in holiday and season letters', B.x + B.w / 2, B.y + B.h - 10, '#c9c1a8', 7);
+}
+
+// ---------------------------------------------------------------- wallpapers: the house's back wall, recoloured
+const hatgWallTile = (map, S, x, y) => { const v = map.ground[y * map.w + x]; return ((v & 0xff) - 1) === S.wall; };
+// the room's picture with its back wall (the style's own wall tiles in rows 1-2; the windows stay) through the wallpaper's filter
+function hatgPaper(bg, map, S, wp) {
+  if (!bg || bg.chunks || !map || !map.ground || !S || !bg.width) return bg;
+  const c = document.createElement('canvas'); c.width = bg.width; c.height = bg.height;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(bg, 0, 0);
+  g.filter = HATG.walls[wp].f;
+  for (let y = 1; y <= 2 && y < map.h; y++) for (let x = 0; x < map.w; x++) if (hatgWallTile(map, S, x, y)) g.drawImage(bg, x * T, y * T, T, T, x * T, y * T, T, T);
+  g.filter = 'none';
+  return c;
+}
+{
+  const base = enterHome;
+  enterHome = (game, ...a) => {
+    const r = base(game, ...a), w = game.world, pr = game.profile;
+    try {
+      const wp = hatgWallWorn(pr);
+      if (wp && w && w.home && !w.hall) { const H = homeOf(pr), key = HOME_LAYOUTS[H.layout || 0]; w.bg = hatgPaper(w.bg, MAPS[key] || WG_MAPS[key], HOME_STYLES[H.layout || 0], wp); }
+    } catch (e) { console.warn('wallpaper', e); }
+    return r;
+  };
+}
+const hatgWallList = pr => [null, ...Object.keys(HATG.walls).filter(id => hatgWalls(pr).includes(id))];
+{
+  const wr = wardrobeRows;
+  wardrobeRows = pr => {
+    const rows = wr(pr), wp = hatgWallWorn(pr), n = hatgWalls(pr).filter(id => HATG.walls[id]).length;
+    const row = { k: 'wallp', draw: (x, y) => { ctx.fillStyle = wp ? HATG.walls[wp].col : '#7a6450'; rrect(ctx, x - 7, y - 7, 14, 14, 3); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - 6.5, y - 6.5, 13, 13, 3); ctx.stroke(); },
+      name: `Wallpaper: ${wp ? HATG.walls[wp].name : 'the style\'s own'}${n ? ` (${n} owned)` : ''}`,
+      sub: n ? '← → change the back wall · more come in holiday and season letters' : 'none yet · wallpapers come in holiday and season letters' };
+    const i = rows.findIndex(r => r.k === 'rest'); rows.splice(i < 0 ? rows.length : i, 0, row);
+    return rows;
+  };
+  const base = updateWardrobe;
+  updateWardrobe = (game, m, ...a) => {
+    const pr = game.profile, rows = wardrobeRows(pr), r = rows[m.cur];
+    if (r && r.k === 'wallp') {
+      const lr = hit('ArrowLeft', 'KeyA') ? -1 : hit('ArrowRight', 'KeyD') ? 1 : 0, ok = hit(...KEYS_OK);
+      if (lr || ok) {
+        const L = hatgWallList(pr);
+        if (L.length < 2) game.toast('No wallpapers yet · they come in holiday and season letters', '#c9c1a8');
+        else {
+          const H = homeOf(pr), i = Math.max(0, L.indexOf(hatgWallWorn(pr))); H.wallpaper = L[(i + (lr || 1) + L.length) % L.length];
+          game.save();
+          const w = game.world;   // (back in through the door, the way the wardrobe's other rows restyle the room)
+          if (w && w.home && !w.hall && game.outside) { const out = game.outside; game.world = out; game.outside = null; out.player = w.player; out.actors.push(...w.actors.filter(x => x === w.player || (x.ally && x.owner === w.player))); enterHome(game); game.menu = m; }
+        }
+        consume('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', ...KEYS_OK);
+      }
+    }
+    return base(game, m, ...a);
+  };
+}
+
+;
+// ==== js/momentletters.js ====
+'use strict';
+// K6 LETTERS AFTER BIG MOMENTS (batch 6, 2026-11-27, the user said BUILD IT): someone writes a short warm letter after
+//   a zone Guardian falls for the first time (journey.js journeyKill)          key ml-guard-<zone>
+//   a story chapter ends, each chapter (chapters.js storyTick, S.ch moves on)  key ml-ch-<chapter>
+//   a level card reaches LV 10 for the first time (hollowsoul.js hsoulLevelUp) key ml-lv10-<card kind>
+// Your partner writes after a Guardian and a LV 10 card (if you have one with you, alive; signed with their name), else someone
+// from town (mail.js MAIL_FOLK, each in their own voice); a chapter's end is always the town's letter. Each letter is sent once
+// (mail.js sendMail key) and carries a small gift at most: a loaf of bread or a coin or two. Nothing here is saved beyond the
+// mailbox's own keys.
+const MOML = {
+  // each townsperson's voice: news is a short phrase ("the Guardian of the Fields has fallen"); g is their small gift
+  folk: {
+    'Farmer Tilda': { g: { items: { bread: 1 } }, t: n => `Word reached the farm that ${n}. I baked a loaf the moment I heard. It is still warm, so eat it now.` },
+    'Little Pip': { g: { coins: 1 }, t: n => `Everyone is saying ${n}! I told them I knew you first. Here is my lucky coin. You can give it back when you are famous.` },
+    'Washer Bree': { g: { items: { bread: 1 } }, t: n => `I heard ${n}. Bring me whatever you tore doing it and I will mend it. I am proud of you, you know.` },
+    'Old Corvin': { g: { coins: 1 }, t: n => `The fish were jumping this morning, and then the news came: ${n}. Sit by the water a while. You have earned the quiet.` },
+    'Lamplighter Ves': { g: { coins: 1 }, t: n => `I lit an extra lamp on your road tonight, because ${n}. Walk home slow, and walk home safe.` },
+    'Sable the Bard': { g: { coins: 2 }, t: n => `${momlCap(n)}, and I have a new verse already. It rhymes "brave" with "came home safe". I will sing it for you soon.` },
+    'Herbalist Oona': { g: { items: { bread: 1 } }, t: n => `The spirit trees hummed louder today. I think they knew ${n}. Rest well tonight, hunter.` },
+    'Grandfather Rook': { g: { coins: 1 }, t: n => `I hear ${n}. A fine move. Come to the Lantern Table some evening and tell me how you played it.` },
+    'Foundrywoman Hale': { g: { coins: 2 }, t: n => `The engines rang like bells when the news came in: ${n}. The whole foundry cheered. A coin or two for your pocket.` },
+    'Auntie Ragna': { g: { items: { bread: 1 } }, t: n => `${momlCap(n)}, and I suppose you have not eaten. Here, bread. Eat all of it. Then sleep.` },
+    'Tam Two-Mittens': { g: { coins: 1 }, t: n => `I still have not found my mitten, but I did hear ${n}! That is better news than mittens. Much better.` },
+    'Young Bram': { g: { coins: 1 }, t: n => `${momlCap(n)}! The Master let me ring the anvil for you. Three times. Very loud.` },
+  },
+  // the partner's letters, by moment (P: the partner's name, H: the hero's)
+  partner: {
+    guard: (P, H, what) => `${H}, I saw it fall. ${what} is gone, and we are both still standing. I keep thinking about it. Thank you for letting me walk beside you. There is bread in here, because you forget to eat. Yours, ${P}`,
+    lv10: (P, H, what) => `${H}, your ${what} glowed so bright tonight I had to look away. LV 10! I knew it would. I am a little jealous, and very proud. Yours, ${P}`,
+  },
+  gift: { guard: { items: { bread: 1 } }, lv10: { coins: 1 } },
+};
+const momlCap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const momlHash = s => { let h = 7; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+// a writer from town (the same one for the same moment: it is picked from the letter's key)
+// (avoid: a writer not to use again, so a chapter's letter never comes from the one who just wrote about its Guardian)
+function momlFolk(key, avoid) {
+  const names = (typeof MAIL_FOLK !== 'undefined' ? MAIL_FOLK.map(F => F.from) : []).filter(n => MOML.folk[n]);
+  const L = names.length ? names : Object.keys(MOML.folk), i = momlHash(key) % L.length;
+  return L[i] === avoid && L.length > 1 ? L[(i + 1) % L.length] : L[i];
+}
+function momlSend(game, kind, key, news, what) {
+  const pr = game.profile; if (!pr || typeof sendMail !== 'function' || (pr.mailKeys || {})[key]) return null;
+  const P = typeof partnerOf === 'function' ? partnerOf(pr) : null, hero = (pr.look && pr.look.name) || 'Hero';
+  if (P && !P.dead && P.name && MOML.partner[kind]) {
+    return sendMail(game, { key, from: P.name, title: `A letter from ${P.name}`, text: MOML.partner[kind](P.name, hero, what), gifts: JSON.parse(JSON.stringify(MOML.gift[kind] || {})) });
+  }
+  const who = momlFolk(key), F = MOML.folk[who];
+  return sendMail(game, { key, from: who, title: `A letter from ${who}`, text: F.t(news), gifts: JSON.parse(JSON.stringify(F.g)) });
+}
+// 1. a zone Guardian's first fall
+{
+  const base = journeyKill;
+  journeyKill = (game, w, m, ...a) => {
+    const pr = game && game.profile, zi = m && !m.trial ? m.guardian : null, first = zi != null && pr && pr.cleared && !pr.cleared[zi];
+    const r = base(game, w, m, ...a);
+    if (first && pr.cleared[zi]) {
+      try { const Z = ZONES[zi] ? ZONES[zi].name : 'that land'; momlSend(game, 'guard', `ml-guard-${zi}`, `the Guardian of ${Z} has fallen`, `The Guardian of ${Z}`); } catch (e) { console.warn('moment letter', e); }
+    }
+    return r;
+  };
+}
+// 2. a story chapter's end
+{
+  const base = storyTick;
+  storyTick = (game, w, ...a) => {
+    const pr = game && game.profile, S = pr && pr.story, ch = S ? S.ch : null;
+    const r = base(game, w, ...a);
+    const S2 = pr && pr.story;
+    if (ch != null && S2 && S2.ch > ch) {
+      try {
+        const C = CHAPTERS[ch], title = C && C.title ? C.title.replace(' · ', ': ') : `Chapter ${ch + 1}`;
+        const pr2 = game.profile, key = `ml-ch-${ch}`, who = momlFolk(key, C && C.zone != null ? momlFolk(`ml-guard-${C.zone}`) : null), F = MOML.folk[who];
+        if (pr2 && !(pr2.mailKeys || {})[key] && typeof sendMail === 'function')
+          sendMail(game, { key, from: who, title: `A letter from ${who}`, text: F.t(`you finished ${title}`), gifts: JSON.parse(JSON.stringify(F.g)) });
+      } catch (e) { console.warn('chapter letter', e); }
+    }
+    return r;
+  };
+}
+// 3. a level card reaching LV 10
+{
+  const base = hsoulLevelUp;
+  hsoulLevelUp = (game, w, c, ...a) => {
+    const r = base(game, w, c, ...a);
+    if (c && c.hl && c.hl.lv === 10) {
+      try { const theme = typeof hsTheme === 'function' ? hsTheme(c) : 'dark', name = typeof cardName === 'function' ? cardName(c) : 'level card';
+        momlSend(game, 'lv10', `ml-lv10-${theme}`, `your ${name} card has reached LV 10`, `${name} card`); } catch (e) { console.warn('level card letter', e); }
+    }
+    return r;
+  };
+}
+
+;
+// ==== js/bedstory.js ====
+'use strict';
+// K7 (batch 6, 2026-11-27) BEDTIME STORY: the first time each real day your hero lies down in their own bed (either choice of
+// bedtime.js, NAP or SLEEP FOR THE NIGHT), the room goes dark and Grandpa tells a short tale of that day in a little storybook:
+// where you went, the monsters you sent home, the Guardians, levels, cards found, fish caught, gold and photos. The words appear
+// letter by letter with a soft music-box note for each line (cues.js cueNote), then the sleep goes on as before.
+// Enter or a tap shows the whole page at once, then closes it; Esc closes it any time. Later sleeps that day just sleep.
+// What the day held: pr.bedTale (new, optional; an old save without it simply starts one) keeps the day's start counts, the
+// places seen today (a light check every few seconds) and the last day a tale was told. Sessions earlier today that ended
+// before pr.bedTale was started come from the diary (diary.js pr.diary, read only). Co-op rooms keep the plain sleep.
+const BTALE = { cps: 30, typeAt: 900, fadeIn: 600, fadeOut: 650, wait: 30000, places: 6, vol: 0.045,
+  B: { x: 96, y: 34, w: 448, h: 292 }, size: 8.5, col: '#ffe9c8', notes: [392, 440, 523, 587, 659, 784] };
+const btaleDayNo = (t = Date.now()) => { const d = new Date(t); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 864e5); };
+const btaleHash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+function btaleCounts(pr) {
+  const st = pr.stats || {}, F = (pr.town && pr.town.fish) || {};
+  let fish = 0; for (const k in F) fish += (F[k] && F[k].n) || 0;
+  return { kills: st.kills || 0, cards: (pr.cards || []).length + ((pr.storage && pr.storage.cards) || []).length, gold: pr.gold || 0,
+    lv: pr.lv || 1, guardians: Object.keys(pr.cleared || {}).length, photos: st.photos || 0, fish };
+}
+// what the diary says of sessions today that ended before `before` (the recap's own words, sessionrecap.js recapBuild)
+function btaleDiary(pr, before) {
+  const o = { kills: 0, cards: 0, gold: 0, lv: 0, guardians: 0, photos: 0, fish: 0 }, today = btaleDayNo();
+  for (const e of Array.isArray(pr.diary) ? pr.diary : []) {
+    if (!e || !e.at || e.at >= before || btaleDayNo(e.at) !== today) continue;
+    for (const p of e.parts || []) {
+      let r;
+      if ((r = /^(\d+) monsters/.exec(p))) o.kills += +r[1];
+      else if ((r = /^\+(\d+) level/.exec(p))) o.lv += +r[1];
+      else if ((r = /^(\d+) new card/.exec(p))) o.cards += +r[1];
+      else if ((r = /^\+(\d+) G$/.exec(p))) o.gold += +r[1];
+      else if (/^a Guardian/.test(p)) o.guardians += 1;
+      else if ((r = /^(\d+) Guardians/.exec(p))) o.guardians += +r[1];
+      else if ((r = /^(\d+) photo/.exec(p))) o.photos += +r[1];
+    }
+  }
+  return o;
+}
+// today's page of pr.bedTale, started fresh on a new day (the day a tale was last told is kept)
+function btaleToday(pr) {
+  const day = btaleDayNo(); let T = pr.bedTale;
+  if (!T || typeof T !== 'object' || T.day !== day || !T.s0) {
+    const now = Date.now();
+    T = pr.bedTale = { day, at: now, s0: btaleCounts(pr), pre: btaleDiary(pr, now), places: [], told: (T && typeof T === 'object' && T.told) || 0 };
+  }
+  if (!Array.isArray(T.places)) T.places = [];
+  return T;
+}
+// a place's short name: "Twilight Grove · Mossy Path (2/5)" is told as "Twilight Grove"
+function btalePlace(w) {
+  if (!w || !w.name || w.home || w.hall || w.interior || w.doorRoom) return '';
+  return String(w.name).replace(/\s*\([^)]*\)\s*$/, '').split(' · ')[0].trim();
+}
+setInterval(() => {
+  try {
+    const G = window.GAME, pr = G && G.profile, w = G && G.world;
+    if (!pr || G.scene !== 'world' || !w || (G.net && G.net.role === 'guest')) return;
+    const T = btaleToday(pr), p = btalePlace(w);
+    if (p && !T.places.includes(p)) { T.places.push(p); if (T.places.length > BTALE.places) T.places.shift(); }
+  } catch (e) {}
+}, 4000);
+// ---- the tale
+const btaleThe = p => (/^(the|a|an) /i.test(p) || (!/\s/.test(p) && !/^(Dojo)$/i.test(p)) ? p : 'the ' + p);
+function btaleLines(game) {
+  const pr = game.profile, T = btaleToday(pr), a = T.s0, b = btaleCounts(pr), q = T.pre || {};
+  const d = k => Math.max(0, (b[k] - a[k]) + (q[k] || 0));
+  const name = (pr.look && pr.look.name) || 'our hero';
+  let cls = 'hunter'; try { cls = className(pr.cls) || cls; } catch (e) {}
+  const R = rng(btaleHash(`${T.day}|${name}|${cls}`)), pick = L => L[Math.floor(R() * L.length)];
+  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const P = T.places.map(btaleThe), out = [];
+  const ev = [];
+  const g = d('guardians'), lv = d('lv'), k = d('kills'), f = d('fish'), c = d('cards'), gold = d('gold'), ph = d('photos');
+  if (g) ev.push(g === 1 ? pick(['A great Guardian rose up, tall as a tower, and the hero beat it all the same.', 'Then came a Guardian, old and grumbling, and it was beaten fair and square.', 'Deep in the wild a Guardian stood guard. Not any more.'])
+    : pick([`${g} great Guardians rose up that day, and one by one they bowed.`, `Not one, but ${g} Guardians were beaten. Grandpa still can't believe it.`]));
+  if (lv) ev.push(pick([`By evening the hero felt stronger: Level ${b.lv} now!`, `Something in the hero grew a little bigger, all the way to Level ${b.lv}.`, `The road taught them well, and they reached Level ${b.lv}.`]));
+  if (k) ev.push(k < 6 ? (k === 1 ? 'A single grumpy monster got in the way, and was sent off home.' : pick([`A few grumpy monsters got in the way, and were sent off home.`, `${k} monsters tried to be fierce. It did not go well for them.`]))
+    : pick([`${k} monsters stood in the way. Not one of them stood for long.`, `The hero's blade sang ${k} times, and the monsters ran off to bed.`, `${k} monsters learned that day to keep out of the hero's path.`]));
+  if (f) ev.push(pick([`By the water, ${f} fish took the bait and came home in the basket.`, `They sat a while with a fishing line, and ${f} fish said hello.`, `The river was kind: ${f} fish, shining like coins.`]));
+  if (c) ev.push(pick([`Along the way they found ${s(c, 'new card')}, tucked away like little treasures.`, `${c === 1 ? 'A new card' : `${c} new cards`} found their way into the hero's deck.`, `In the grass and the dark corners, ${s(c, 'card')} waited to be found.`]));
+  if (gold) ev.push(pick([`Their purse grew heavier by ${gold} gold, jingling all the way.`, `${gold} gold coins clinked in the hero's pocket.`]));
+  if (ph) ev.push(pick([`They stopped ${ph === 1 ? 'once' : `${ph} times`} to keep a picture of the view.`, `And they kept ${s(ph, 'picture')}, so the day would not be forgotten.`]));
+  if (!ev.length && !P.length) {
+    out.push(pick([`Once, there was a ${cls} named ${name}.`, `Once upon a time lived ${name}, a ${cls} with a good heart.`]));
+    out.push(pick(['Today the hero stayed close to home, and the kettle sang.', 'Today nothing much happened at all. The clouds went by, slowly.', 'Today was a quiet one. The hero rested, and the world waited.']));
+    out.push(pick(['Some days are for resting, and those are good days too.', 'Even the bravest heroes need a day like this.']));
+    out.push(pick(['Sleep well, little hunter. Tomorrow is another story.', 'Close your eyes now. Grandpa will keep the fire going.']));
+    return out;
+  }
+  out.push(pick([`Once, a brave ${cls} named ${name} set out from home.`, `Once upon a time, ${name} the ${cls} laced up their boots.`, `There was once a ${cls} called ${name}, and this is their day.`]));
+  if (P.length === 1) out.push(pick([`They walked into ${P[0]}, one careful step at a time.`, `The path carried them to ${P[0]}, and they went bravely on.`, `Their road led into ${P[0]}, and the wind came along too.`]));
+  else if (P.length) {
+    const last = P[P.length - 1], mid = P.slice(Math.max(0, P.length - 3), -1);
+    out.push(pick([`From ${mid.join(', ')} they wandered all the way to ${last}.`, `They walked through ${mid.join(' and ')}, and on to ${last}.`]));
+  }
+  if (!ev.length) out.push(pick(['Nothing much happened there, and that was just fine.', 'They looked about, and listened, and that was enough.']));
+  out.push(...ev.slice(0, 4));
+  out.push(pick([`And now ${name} is home, warm in bed, and the fire is low.`, 'And so the hero came home, and the stars came out to watch.', 'Then the hero came home, tired and happy, as heroes should.']));
+  out.push(pick(['Sleep well, little hunter. Tomorrow is another story.', 'Close your eyes now. Grandpa will keep the fire going.', 'Goodnight. The monsters are sleeping too.']));
+  return out.slice(0, 8);
+}
+// ---- its page: rows (wrapped lines) with the line each belongs to
+function btaleStart(game, m) {
+  const pr = game.profile, T = btaleToday(pr); T.told = T.day;
+  const lines = btaleLines(game), B = BTALE.B, maxW = B.w - 64, rows = [];
+  lines.forEach((L, li) => { let W; try { W = wrapLines(L, maxW, BTALE.size, true); } catch (e) { W = [L]; } (W.length ? W : [L]).forEach(r => rows.push({ s: r, li })); });
+  let n = 0; for (const r of rows) { r.c0 = n; n += r.s.length + 6; }
+  m.tale = { t: 0, rows, total: n, shown: 0, line: -1, out: 0, full: 0 };
+}
+function btaleNote(notes) {
+  try {
+    if (typeof cueNote !== 'function' || (typeof SET !== 'undefined' && SET.chimes === false) || !SFX.audio) return;
+    const A = SFX.audio(); if (!A) return;
+    notes.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.01 + i * 0.17, BTALE.vol));
+  } catch (e) {}
+}
+function btaleUpdate(game, m, dt) {
+  const S = m.tale; S.t += dt;
+  if (S.out) { S.out += dt; if (S.out >= BTALE.fadeOut) { S.over = true; m.t = 500; } return; }
+  const ty = S.t - BTALE.typeAt;
+  if (ty > 0 && S.shown < S.total) S.shown = Math.min(S.total, S.shown + dt * BTALE.cps / 1000);
+  const cur = S.rows.filter(r => r.c0 <= S.shown).pop();
+  if (ty > 0 && cur && cur.li !== S.line) { S.line = cur.li; btaleNote(cur.li === 0 ? [392, 523, 659] : [BTALE.notes[(cur.li * 2) % BTALE.notes.length]]); }
+  if (S.shown >= S.total && !S.full) S.full = S.t;
+  if (S.t < 350) return;
+  const k = navInput(), tap = !!mouse.click;
+  if (k.back) { S.out = 1; return; }
+  if (k.ok || tap) { if (S.shown < S.total) { S.shown = S.total; S.full = S.t; } else S.out = 1; return; }
+  if (S.full && S.t - S.full > BTALE.wait) S.out = 1;
+}
+function btaleGrandpa() {
+  if (BTALE.gp !== undefined) return BTALE.gp;
+  try { const id = typeof GRANDPA !== 'undefined' ? GRANDPA.npc : '107'; if (!D.npcs[id]) return (BTALE.gp = null); const a = baseActor('npc', 2, 0, 0); Object.assign(a, { npc: id, h: 26 }); BTALE.gp = a; } catch (e) { BTALE.gp = null; }
+  return BTALE.gp;
+}
+function btaleDraw(game, m, now) {
+  const S = m.tale, B = BTALE.B;
+  ctx.fillStyle = `rgba(4,4,14,${Math.min(1, S.t / BTALE.fadeIn)})`; ctx.fillRect(0, 0, VW, VH);
+  let a = Math.max(0, Math.min(1, (S.t - 250) / 550)); if (S.out) a *= Math.max(0, 1 - S.out / BTALE.fadeOut); if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;
+  // a few faint stars round the book
+  for (let i = 0; i < 14; i++) { const x = (btaleHash('sx' + i) % VW), y = (btaleHash('sy' + i) % VH); if (x > B.x - 6 && x < B.x + B.w + 6 && y > B.y - 6 && y < B.y + B.h + 6) continue; ctx.globalAlpha = a * (0.35 + 0.3 * Math.sin(now / 900 + i * 1.7)); ctx.fillStyle = '#e8dcff'; ctx.fillRect(x, y, 1.5, 1.5); }
+  ctx.globalAlpha = a;
+  panel(B.x, B.y, B.w, B.h, '#c9a85a', 'rgba(30,20,13,0.97)');
+  ctx.strokeStyle = 'rgba(224,184,96,0.45)'; ctx.lineWidth = 1; rrect(ctx, B.x + 4.5, B.y + 4.5, B.w - 9, B.h - 9, 4); ctx.stroke();
+  drawSlatePage({ x: B.x + 10, y: B.y + 40, w: B.w - 20, h: B.h - 64 });
+  const gp = btaleGrandpa(); if (gp && typeof drawDialogPortrait === 'function') { try { drawDialogPortrait(gp, B.x + 12, B.y + 6, 30, now); } catch (e) {} }
+  goldTitle('GRANDPA’S BEDTIME STORY', B.x + B.w / 2, B.y + 21, 11, now);
+  const top = B.y + 58, room = B.h - 94, rh = Math.min(22, room / Math.max(1, S.rows.length - 1)), x0 = B.x + 32;
+  S.rows.forEach((r, i) => {
+    const n = Math.floor(S.shown - r.c0); if (n <= 0) return;
+    const y = top + i * rh;
+    if (n >= r.s.length) { text(r.s, x0, y, BTALE.col, BTALE.size, 'left'); return; }
+    const w = textW(r.s.slice(0, n), BTALE.size);
+    ctx.save(); ctx.beginPath(); ctx.rect(x0 - 2, y - 12, w + 2, 24); ctx.clip(); text(r.s, x0, y, BTALE.col, BTALE.size, 'left'); ctx.restore();
+  });
+  const hint = S.shown < S.total ? 'Enter / tap: show it all · Esc: sleep now' : 'Enter / tap: goodnight';
+  text(hint, B.x + B.w / 2, B.y + B.h - 12, '#d8ccb0', 7);
+  ctx.restore();
+}
+// ---- into the bed (outermost wrap, after homelife.js and bedtime.js)
+{
+  const us = updateSleep;
+  updateSleep = (game, m, dt) => {
+    if (m.tale && !m.tale.over) { btaleUpdate(game, m, dt); return; }
+    const out = us(game, m, dt);
+    if (!m.taleSeen && !m.ask && game.menu === m) {
+      m.taleSeen = true;
+      try {
+        const pr = game.profile;
+        if (pr && !game.net && game.world && game.world.home && !m.done && m.t < 200 && btaleToday(pr).told !== btaleDayNo()) { btaleStart(game, m); m.t = 0; }
+      } catch (e) { console.warn('bedstory', e); m.tale = null; }
+    }
+    return out;
+  };
+  const ds = drawSleep;
+  drawSleep = (game, m, now) => { if (m.tale && !m.tale.over) { try { btaleDraw(game, m, now); } catch (e) { m.tale.over = true; m.t = 500; } return; } return ds(game, m, now); };
+}
+
+;
+// ==== js/confirmask.js ====
+'use strict';
+// J3: ONE CLEAR CONFIRM STEP FOR RARE CARDS (2026-11-27, the user: BUILD IT). Selling, melting and awakening a card used
+// "press twice in 4 s" only. For a card of rank A and up (RARE.from, defs.js) that step is now a small panel in the game's
+// own popup style: the card's name, what will happen, and YES / NO. Enter or Y: yes · Esc, Backspace or N: no · left / right
+// or Tab: move between them · a click or tap on a button · a click outside: no. A gamepad works through its menu keys
+// (A = Enter, B = Escape, the d-pad = arrows). Below rank A the old press-twice stays.
+// Used by inventory.js (sell / discard), soulawaken.js (awaken), levelsell.js (level-card sale), bigsummon.js (melt) and
+// market.js (quick sell); J3 the rest (2026-11-27): soulengrave.js (engraving), soulframes.js (Soul Frames) and the fusion altar
+// (its wrapper at the end of this file). While the panel is up, the menu under it gets no input (the wrappers at the end of this file).
+const ZASK = { cur: null, w: 340, h: 124, guard: 150 };
+const zAskRare = c => !!(c && typeof RARE !== 'undefined' && (c.tier || 0) >= RARE.from);
+// o: { title, name, lines: [up to three short lines], yes, no, col, onYes, onNo }
+function zAsk(o) {
+  const g = window.GAME; if (!g) return;
+  ZASK.cur = Object.assign({ title: 'ARE YOU SURE?', name: '', lines: [], yes: 'YES', no: 'NO', col: '#ffd27a' }, o, { sel: 0, at: performance.now(), menu: g.menu, idle: 0 });
+}
+function zAskBox() { const w = ZASK.w, h = ZASK.h; return { x: Math.round((VW - w) / 2), y: Math.round((VH - h) / 2), w, h }; }
+function zAskBtn(i) {
+  const A = ZASK.cur, B = zAskBox(), on = A && A.sel === i;
+  return { x: VW / 2 - 104 + i * 110, y: B.y + B.h - 30, w: 98, h: 18, label: i ? `${A ? A.no : 'NO'} [Esc]` : `${A ? A.yes : 'YES'} [Enter]`, primary: on, col: i ? '#c8d0de' : (A && A.col) || '#ffd27a' };
+}
+// true while the panel is up (the caller then skips its own menu's update)
+function zAskUpdate(game) {
+  const A = ZASK.cur; if (!A) return false;
+  if (game.menu !== A.menu) { ZASK.cur = null; return false; }   // (the screen changed under it: nothing happens)
+  A.idle = 0;
+  const eat = () => { pressed.clear(); typed.length = 0; mouse.click = false; };
+  if (performance.now() - A.at < ZASK.guard) { eat(); return true; }   // (the press or tap that opened it never answers it)
+  const Y = zAskBtn(0), N = zAskBtn(1), B = zAskBox();
+  let pick = null;
+  if (clicked(Y.x, Y.y, Y.w, Y.h)) pick = 0;
+  else if (clicked(N.x, N.y, N.w, N.h)) pick = 1;
+  else if (hit('Escape', 'Backspace', 'KeyN')) pick = 1;
+  else if (hit('KeyY')) pick = 0;
+  else if (hit('Enter', 'NumpadEnter', 'Space')) pick = A.sel;
+  else if (hit('ArrowLeft', 'ArrowRight', 'Tab', 'KeyA', 'KeyD')) A.sel = 1 - A.sel;
+  else if (mouse.click && !clicked(B.x, B.y, B.w, B.h)) pick = 1;
+  // (the pointer over a button picks it, so Enter after a hover does what the eye sees)
+  if (mouse.x >= Y.x && mouse.x < Y.x + Y.w && mouse.y >= Y.y && mouse.y < Y.y + Y.h) A.sel = 0;
+  else if (mouse.x >= N.x && mouse.x < N.x + N.w && mouse.y >= N.y && mouse.y < N.y + N.h) A.sel = 1;
+  eat();
+  if (pick != null) {
+    ZASK.cur = null;
+    const fn = pick === 0 ? A.onYes : A.onNo;
+    try { if (fn) fn(); } catch (e) { console.warn('confirmask', e); }
+  }
+  return true;
+}
+function drawZAsk(now) {
+  const A = ZASK.cur; if (!A) return;
+  const g = window.GAME;
+  // (a screen whose update is not wrapped here would never answer it: after a few silent frames it quietly closes, doing nothing)
+  if (!g || g.menu !== A.menu || ++A.idle > 4) { ZASK.cur = null; return; }
+  const B = zAskBox();
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,6,14,0.7)'; ctx.fillRect(0, 0, VW, VH);
+  drawIronFrame(B, '#3a2a1e', '#1a120c'); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 }, '#2e2218', '#18110b');
+  goldTitle(A.title, VW / 2, B.y + 24, 12, now);
+  let y = B.y + 42;
+  // (each line shrinks to fit, never under 7 px, and is cut with an ellipsis if it is still too long)
+  const fit = (str, big) => { const mw = B.w - 30; let L = String(str), sz = typeof fitSize === 'function' ? fitSize(L, mw, big, 7) : big; while (L.length > 4 && textW(L, sz) > mw) L = L.slice(0, -2) + '…'; return [L, sz]; };
+  if (A.name) { const [L, sz] = fit(A.name, 9); petInk(L, VW / 2, y, A.nameCol || '#ffe9a8', sz, 'center'); y += 14; }
+  for (const S of (A.lines || []).slice(0, 3)) { const [L, sz] = fit(S, 8); petInk(L, VW / 2, y, '#f0e6d2', sz, 'center'); y += 11; }
+  popupButton(zAskBtn(0), now); popupButton(zAskBtn(1), now);
+  ctx.restore();
+}
+// the panel draws over every menu, under the toasts
+{ const base = drawToasts; drawToasts = (dt, ...a) => { try { drawZAsk(performance.now()); } catch (e) { ZASK.cur = null; } return base(dt, ...a); }; }
+// the screens that can open it: while it is up their own update is skipped (this file loads last, so these wrap outermost)
+{ const base = updateInventory; updateInventory = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
+{ const base = updateGacha; updateGacha = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
+{ const base = updateMarket; updateMarket = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
+{ const base = updateStorage; updateStorage = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
+// J3, the rest (2026-11-27): engraving (soulengrave.js) and Soul Frames (soulframes.js) open it from the card popup, inside the
+// inventory (wrapped above; the popup is wrapped too in case another screen ever opens it); the fusion altar has its own screen
+if (typeof updateCardPopup === 'function') { const base = updateCardPopup; updateCardPopup = (game, m, ...a) => (zAskUpdate(game) ? undefined : base(game, m, ...a)); }
+// J3: FUSION. A merge with a card of rank A and up among those going in asks once here: the first press arms the altar as
+// before (m.confirm), then this panel says what is made, the odds and what a failure costs. YES merges at once (the altar's own
+// merge step runs, given one G press); NO disarms it. A Ki enhance, and merges of lower cards, keep the altar's press twice.
+if (typeof updateFusion === 'function') { const base = updateFusion; updateFusion = (game, m, ...a) => {
+  if (zAskUpdate(game)) return undefined;
+  const was = m.confirm, r = base(game, m, ...a);
+  if (was || m.confirm !== true || game.menu !== m) return r;
+  const pr = game.profile, cards = (m.sel || []).map(u => pr.cards.find(c => c.uid === u)).filter(Boolean);
+  if (cards.length < 2 || (typeof kiPlan === 'function' && kiPlan(cards)) || !cards.some(zAskRare)) return r;
+  const fz = fuseCards(cards), fail = Math.round(mergeFail(fz.tier) * 100), cost = PROTECT_COST[fz.tier];
+  const go = () => {
+    // (the altar's own merge step, exactly as a second press would run it)
+    m.confirm = true; pressed.add('KeyG');
+    try { base(game, m, 0); } finally { pressed.delete('KeyG'); }
+  };
+  zAsk({ title: 'MERGE THESE CARDS?', name: cards.map(c => `${cardName(c)} (${RANKS[c.tier]})`).join(' + '), nameCol: '#ffe9a8',
+    lines: [`They become ${fz.name}, rank ${RANKS[fz.tier]}. The cards that go in are used up.`,
+      m.protect ? `${fail}% chance it fails: your protection (${cost} G) keeps the cards safe.` : `${fail}% chance it fails, and then the cards break. T: protection.`],
+    yes: 'MERGE', no: 'NOT NOW', col: '#9fd8ff', onYes: go, onNo: () => { m.confirm = false; } });
+  return r;
+}; }
+
+;
+//# sourceMappingURL=zch_20.js.map

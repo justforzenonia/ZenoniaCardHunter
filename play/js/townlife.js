@@ -98,7 +98,7 @@ function crierRows(game, m) {
   ];
   const Fv = pr.favours && pr.favours.day === dayNo() ? pr.favours : null; if (Fv) for (const who in Fv.who) if (Fv.who[who] === 1) rows.push({ name: `Favour: ${(Fv.ask || {})[who] || 'something small'}`, sub: `For ${who}`, right: '' });
   if (Q) rows.push({ name: `Side quest: ${Q.name}`, sub: sqDone(pr, Q.id) ? 'Finished' : st ? st.hint : `${Q.giver} is looking for help (level ${Q.lv})`, right: sqDone(pr, Q.id) ? '✔' : '', dim: sqDone(pr, Q.id), col: '#8fd8ff' });
-  rows.push({ name: 'Fish Book', sub: 'Mossbrook and Frostmere', right: `${fishN}/${FISH.flat().length}` }, { name: 'Lantern Table', sub: 'Duskhollow card duels', right: `${Object.keys(S.duels).length}/${DUELISTS.length}` });
+  rows.push({ name: 'Fish Book', sub: 'Every water you have fished', right: `${fishN}/${FISH.flat().length}` }, { name: 'Lantern Table', sub: 'Duskhollow card duels', right: `${Object.keys(S.duels).length}/${DUELISTS.length}` });
   return rows;
 }
 function updateCrier(game, m) { const rows = crierRows(game, m), nav = panelNav(m, rows.length, 0); if (nav.back || nav.ok) game.closeMenu(); }
@@ -274,11 +274,15 @@ function drawFish(game, m, now) {
   text(`Fish Book ${Object.keys(tlState(game.profile).fish).length} / ${FISH.flat().length}   ·   B: open`, VW / 2, y0 + H - 14, '#e8c890', 7);
 }
 // the Fish Book: every kind, unknown ones hidden
-function fishBook(back) { return { type: 'tlbook', cur: 0, scroll: 0, tab: 0, back }; }
+// the Fish Book's pages, one per water in FISH's order (K3, batch 5: later waters push their own page here, as wildfish.js does)
+const FISH_BOOK_TABS = [{ name: 'Pond', town: 0 }, { name: 'Ice', town: 3 }, { name: 'Oasis', town: 4 }];
+// (opened from the water you are fishing, it opens on that water's page)
+function fishBook(back) { return { type: 'tlbook', cur: 0, scroll: 0, tab: back && back.set != null && FISH[back.set] ? back.set : 0, back }; }
 function updateFishBook(game, m) { const rows = FISH[m.tab].length, nav = panelNav(m, rows, FISH.length); if (nav.back || hit('KeyB')) { game.closeMenu(); if (m.back) game.openMenu(m.back); } }
 function drawFishBook(game, m, now) {
   const S = tlState(game.profile).fish;
-  panelMenu(m, { title: 'FISH BOOK', frame: TOWN_FRAME[[0, 3, 4][m.tab]], tabs: ['Pond', 'Ice', 'Oasis'], keys: '← → pond / ice / oasis · Esc: back · fish art by Ajiyuu', rows: FISH[m.tab].map(f => { const r = S[f.id]; return r ? { name: f.name, sub: `${FISH_RAR.name[f.rar]} · best ${r.best} cm · caught ${r.n}`, right: `${f.gold} G`, col: FISH_RAR.col[f.rar], draw: (x, y) => drawFishIcon(f, x, y, 16) } : { name: '? ? ?', sub: `${FISH_RAR.name[f.rar]} · not caught yet`, dim: true, draw: (x, y) => drawFishIcon(f, x, y, 16, { hidden: true }) }; }) }, now);
+  const tab = FISH_BOOK_TABS[m.tab] || FISH_BOOK_TABS[0];
+  panelMenu(m, { title: 'FISH BOOK', frame: tab.frame || TOWN_FRAME[tab.town], tabs: FISH_BOOK_TABS.map(t => t.name), keys: '← → turn the page · Esc: back · fish art by Ajiyuu', rows: FISH[m.tab].map(f => { const r = S[f.id]; return r ? { name: f.name, sub: `${FISH_RAR.name[f.rar]} · best ${r.best} cm · caught ${r.n}`, right: `${f.gold} G`, col: FISH_RAR.col[f.rar], draw: (x, y) => drawFishIcon(f, x, y, 16) } : { name: '? ? ?', sub: `${FISH_RAR.name[f.rar]} · not caught yet`, dim: true, draw: (x, y) => drawFishIcon(f, x, y, 16, { hidden: true }) }; }) }, now);
 }
 
 // ---------------------------------------------------------------- the Master Smith's reforge

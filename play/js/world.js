@@ -412,6 +412,65 @@ function drawObj(o, now) {  if (o.draw) return o.draw(o, now);   // home furnitu
 }
 
 // ---------------------------------------------------------------- actor rendering
+// FILTERED SPRITES, CACHED (2026-11-27, improvement list B1). A canvas filter (a boss's glow, a status tint, the transcended
+// rim, the dash trail, the wolf...) is costly when run on every sprite every frame. Now a sprite frame is run through its filter
+// once, into a small canvas at the screen's real pixel size (so the glow's blur is the same as before), and that copy is just
+// stamped after. Keyed by (image, frame rect, size on screen, smoothing, filter); the 300 most recent are kept (and at most about
+// 16 M pixels). Callers set ctx.filter exactly as before and call drawFiltered / drawBankFrameF, which read it: on Fast
+// (perfmemo.js) the filter is never set, so nothing is filtered, as before. A turned or mirrored draw, or a frame that would make
+// more than FCACHE.perFrame new copies, is drawn the old way.
+const FCACHE = { map: new Map(), ids: new WeakMap(), nid: 1, px: 0, maxN: 300, maxPx: 16e6, made: 0, frame: -1, perFrame: 24, pads: new Map() };
+function fcPad(f) {
+  let v = FCACHE.pads.get(f); if (v !== undefined) return v;
+  let sum = 0; if (/drop-shadow|blur/.test(f)) for (const m of f.matchAll(/(-?[\d.]+)px/g)) sum += Math.abs(parseFloat(m[1])) || 0;
+  v = sum ? Math.ceil(sum * 2 + 2) : 0;
+  if (FCACHE.pads.size > 400) FCACHE.pads.clear();
+  FCACHE.pads.set(f, v); return v;
+}
+// draws im's (sx, sy, sw, sh) to (dx, dy, dw, dh) through the current ctx.filter; seam: the old call was a 9-argument drawImage
+// (laid a hair larger while the world is drawn, seamlessImage); without it the old call was drawImage(im, dx, dy)
+function drawFiltered(im, sx, sy, sw, sh, dx, dy, dw, dh, seam = true) {
+  const f = ctx.filter;
+  const old = () => { if (seam) ctx.drawImage(im, sx, sy, sw, sh, dx, dy, dw, dh); else ctx.drawImage(im, dx, dy); };
+  if (!f || f === 'none') return old();
+  const t = ctx.getTransform();
+  if (t.b || t.c || t.a <= 0 || t.a !== t.d || !(sw > 0 && sh > 0)) return old();   // (not while squashed by a hit: that size changes every frame)
+  const sk = seam && ctx.drawImage === seamlessImage ? SEAM : 0, DW = (dw + sk) * t.a, DH = (dh + sk) * t.d;
+  if (!(DW > 0 && DH > 0) || DW * DH > 1e6) return old();
+  let id = FCACHE.ids.get(im); if (!id) { id = FCACHE.nid++; FCACHE.ids.set(im, id); }
+  const sm = ctx.imageSmoothingEnabled;
+  const key = id + '|' + (im.width | 0) + 'x' + (im.height | 0) + '|' + sx + ',' + sy + ',' + sw + ',' + sh + '|' + Math.round(DW * 8) + ',' + Math.round(DH * 8) + (sm ? '|s|' : '|p|') + f;
+  const M = FCACHE.map;
+  let e = M.get(key);
+  if (e) { M.delete(key); M.set(key, e); }
+  else {
+    const fr = typeof PMEMO !== 'undefined' ? PMEMO.f : Math.floor(performance.now() / 16);
+    if (FCACHE.frame !== fr) { FCACHE.frame = fr; FCACHE.made = 0; }
+    if (FCACHE.made >= FCACHE.perFrame) return old();
+    FCACHE.made++;
+    const pad = fcPad(f), c = document.createElement('canvas');
+    c.width = Math.ceil(DW) + pad * 2; c.height = Math.ceil(DH) + pad * 2;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = sm; g.filter = f;
+    try { g.drawImage(im, sx, sy, sw, sh, pad, pad, DW, DH); } catch (err) { return old(); }
+    e = { c, pad, n: c.width * c.height }; M.set(key, e); FCACHE.px += e.n;
+    while (M.size > FCACHE.maxN || (FCACHE.px > FCACHE.maxPx && M.size > 1)) { const k0 = M.keys().next().value; FCACHE.px -= M.get(k0).n; M.delete(k0); }
+  }
+  // stamp the copy 1:1 on the screen's pixels, where the sprite's corner falls
+  const X = Math.round(t.a * dx + t.e) - e.pad, Y = Math.round(t.d * dy + t.f) - e.pad, sm0 = ctx.imageSmoothingEnabled;
+  ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(e.c, X, Y);
+  ctx.setTransform(t); ctx.imageSmoothingEnabled = sm0; ctx.filter = f;
+}
+// drawBankFrame (core.js), through drawFiltered when a filter is set
+function drawBankFrameF(bank, entry, x, y, opt = {}) {
+  if (!entry) return;
+  const f = ctx.filter; if (!f || f === 'none') return drawBankFrame(bank, entry, x, y, opt);
+  const image = bank.canvas || img(bank.imgs ? bank.imgs[Math.min(opt.pal || 0, bank.imgs.length - 1)] : bank.img);
+  const rec = bank.frames[entry[0]];
+  if (!rec || !image || image.complete === false) return;
+  const s = opt.scale || 1, X = x + entry[2] * s, Y = y + entry[3] * s;
+  drawFiltered(image, rec[0], rec[1], rec[2], rec[3], Math.round(X + rec[4] * s), Math.round(Y + rec[5] * s), rec[2] * s, rec[3] * s);
+}
 const STATUS_FILTER = { freeze: 'saturate(0.4) brightness(1.35) hue-rotate(170deg)', burn: 'sepia(0.8) saturate(3) hue-rotate(-25deg)',
   poison: 'hue-rotate(70deg) saturate(1.6)', shock: 'brightness(1.8) saturate(0.5)' };
 function actorFilter(a) {
@@ -430,7 +489,8 @@ function drawShadow(a) {
 // burns white-hot, a ring closes in on it, an "!" bobs over its head, and in the last 0.2 s — the moment to
 // block — it flashes PARRY!
 function bossGlow(a, now) {
-  const w = a.windup ? 1 - a.windup.t / BOSS_WINDUP : 0, p = 0.5 + 0.5 * Math.sin(now / 220);
+  // (B1: the pulse and the wind-up are taken in small steps, 1/8 and 1/16, so the glowing frames can be cached: drawFiltered)
+  const w = a.windup ? Math.round((1 - a.windup.t / BOSS_WINDUP) * 16) / 16 : 0, p = Math.round((0.5 + 0.5 * Math.sin(now / 220)) * 8) / 8;
   const col = w > 0 ? `rgb(255,${Math.round(255 - 80 * (1 - w))},${Math.round(255 - 40 * (1 - w))})` : '#c070ff';
   return `drop-shadow(0 0 ${(3 + 2 * p + w * 6) * RES}px ${col}) drop-shadow(0 0 ${(1 + w * 2) * RES}px ${w > 0 ? '#ffffff' : '#ff80ff'})`;
 }
@@ -481,7 +541,7 @@ function drawActor(a, now, opts = {}) {
     a.trail.forEach((g, i) => {
       if (i % 2) return;
       ctx.globalAlpha = 0.35 * (1 - g.t / 160);
-      for (const b of [B.body, B.weapon].filter(Boolean)) drawBankFrame(b, e, g.x, g.y - a.z);
+      for (const b of [B.body, B.weapon].filter(Boolean)) drawBankFrameF(b, e, g.x, g.y - a.z);
     });
     ctx.restore();
   }
@@ -511,11 +571,11 @@ function drawActor(a, now, opts = {}) {
     if (B.focus && a.dir === 0) drawFocus(a, B, y, e);
     for (const b of order) {
       // ascended: a crisp white rim and a thin glow in the layer's colour; the weapon brightens instead of bleaching
-      if (tr && b === B.body && f === 'none') { ctx.save(); ctx.filter = `drop-shadow(0 0 0.6px #ffffff) drop-shadow(0 0 2px rgba(${L.glow},0.9))`; drawBankFrame(b, e, a.x, y); ctx.restore(); }
-      else if (tr && b !== B.body && f === 'none') { ctx.save(); ctx.filter = `saturate(0.45) brightness(1.4) drop-shadow(0 0 2px ${L.mote})`; drawBankFrame(b, e, a.x, y); ctx.restore(); }
-      else if (a.chiT > 0 && b === B.body && f === 'none') { ctx.save(); ctx.filter = kiFormFilter(pn, a.kiSurge); drawBankFrame(b, e, a.x, y); ctx.restore(); }
-      else if (b === B.weapon && B.glow && f === 'none') { ctx.save(); ctx.filter = B.glow; drawBankFrame(b, e, a.x, y); ctx.restore(); }
-      else drawBankFrame(b, e, a.x, y);
+      if (tr && b === B.body && f === 'none') { ctx.save(); ctx.filter = `drop-shadow(0 0 0.6px #ffffff) drop-shadow(0 0 2px rgba(${L.glow},0.9))`; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
+      else if (tr && b !== B.body && f === 'none') { ctx.save(); ctx.filter = `saturate(0.45) brightness(1.4) drop-shadow(0 0 2px ${L.mote})`; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
+      else if (a.chiT > 0 && b === B.body && f === 'none') { ctx.save(); ctx.filter = kiFormFilter(pn, a.kiSurge); drawBankFrameF(b, e, a.x, y); ctx.restore(); }
+      else if (b === B.weapon && B.glow && f === 'none') { ctx.save(); ctx.filter = B.glow; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
+      else drawBankFrameF(b, e, a.x, y);
     }
     if (sigFront) drawLayerSigil(a, y, pn);
     if (tr) transcendAura(a, y, false);
@@ -531,8 +591,8 @@ function drawActor(a, now, opts = {}) {
   else if (a.kind === 'monster') {
     if (a.boss && !a.dead) ctx.filter = bossGlow(a, now);   // a boss glows (brighter while it winds up a spell)
     else if ((a.wolf || a.evoGlow) && !a.form) ctx.filter = `${a.wolf ? WOLF_FILTER : ''} ${a.evoGlow || ''}`;   // the Loyal Wolf and an evolved partner's glow (pet.js)
-    drawBankFrame(a.bank || D.monsters[a.sp] || charBank(a.sp), e, a.x, y, { pal: a.pal, scale: a.scale });
-  } else drawBankFrame(D.npcs[a.npc], e, a.x, y);
+    drawBankFrameF(a.bank || D.monsters[a.sp] || charBank(a.sp), e, a.x, y, { pal: a.pal, scale: a.scale });
+  } else drawBankFrameF(D.npcs[a.npc], e, a.x, y);
   ctx.restore();
   if (a.boss && !a.dead) drawBossAura(a, y, now);   // its aura, and the wind-up telegraph
   // (no ring for a shield: a barrier card keeps one up nearly all the time; the HUD's HP bar shows it as a pale line)
@@ -768,7 +828,7 @@ function drawSummon(s, now) {
   ctx.save();
   ctx.globalAlpha = Math.min(1, s.t / 150, (s.dur - s.t) / 250);
   ctx.filter = s.glow ? 'drop-shadow(0 0 3px #ffd23f) brightness(1.15)' : 'drop-shadow(0 0 2px #fff)';
-  drawBankFrame(bank, e, s.x, s.y, { pal: s.pal });
+  drawBankFrameF(bank, e, s.x, s.y, { pal: s.pal });
   ctx.restore();
 }
 function drawProj(p) {
@@ -817,7 +877,7 @@ function drawProj(p) {
   ctx.fillStyle = ELEMENTS[p.el].col; ctx.globalAlpha = 0.35;
   ctx.beginPath(); ctx.arc(p.x, p.y - p.z, 9, 0, Math.PI * 2); ctx.fill();
   ctx.globalAlpha = 1; ctx.filter = 'drop-shadow(0 0 2px ' + ELEMENTS[p.el].col + ')';
-  drawBankFrame(bank, e, p.x, p.y - p.z + 10, { scale: 0.7 });
+  drawBankFrameF(bank, e, p.x, p.y - p.z + 10, { scale: 0.7 });
   ctx.restore();
 }
 // the Spirit Cannon: the orb swelling at the caster's hands with sparks pouring into it, then the beam — its root at
@@ -863,7 +923,7 @@ function drawSpellFxFrame(key, k, cx, cy, scale, center) {
     if (M.solid) ctx.globalCompositeOperation = 'source-over';   // (a card's accent stays strong on bright ground)
     if (M.tint) ctx.filter = M.tint;
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(im, Math.min(k, M.n - 1) * M.w, M.y, M.w, M.h, cx - ox * s, cy - oy * s, M.w * s, M.h * s);
+    drawFiltered(im, Math.min(k, M.n - 1) * M.w, M.y, M.w, M.h, cx - ox * s, cy - oy * s, M.w * s, M.h * s);
     ctx.imageSmoothingEnabled = sm; ctx.filter = fl; ctx.globalCompositeOperation = op; return;
   }
   const im = img(D.spellFx); if (!im || !im.complete) return;
@@ -880,7 +940,7 @@ function drawFx(f) {
   const e = seqFrame(f.seq, f.t, false);
   ctx.save();
   if (f.filter && f.filter !== 'none') ctx.filter = f.filter;
-  drawBankFrame(f.bank, e, f.x, f.y, { scale: f.scale });
+  drawBankFrameF(f.bank, e, f.x, f.y, { scale: f.scale });
   ctx.restore();
 }
 function drawSpark(s) {
@@ -889,7 +949,7 @@ function drawSpark(s) {
   ctx.save();
   if (s.el) ctx.filter = elementFilter(s.el);
   ctx.globalAlpha = 0.85;
-  drawBankFrame(D.fx.battle, e, s.x, s.y, { scale: 0.7 });
+  drawBankFrameF(D.fx.battle, e, s.x, s.y, { scale: 0.7 });
   ctx.restore();
 }
 
@@ -939,6 +999,14 @@ function drawCloudShadows(world, cam, vw, vh, now) {
 // zone's Guardian falls, the curse lifts: a dawn sweeps across it from east to west over a few seconds, and it is
 // bright from then on. (Verdant Fields and the towns are never under it.)
 const GLOOM = { col: ['', 'rgba(70,60,110,A)', 'rgba(90,60,60,A)', 'rgba(90,96,120,A)'], str: [0, 0.32, 0, 0.44], dawn: 4000 };
+// B9: a zone's [west, east] edge in world pixels, from the regions of that zone (null: no such zone), kept per zone
+const GLOOM_SPAN = {};
+function gloomSpan(z) {
+  if (GLOOM_SPAN[z] !== undefined && GLOOM_SPAN[z].n === REGIONS.length) return GLOOM_SPAN[z].v;
+  const regs = REGIONS.filter(r => r.zone === z);
+  const v = regs.length ? [Math.min(...regs.map(r => r.ox)) * T, Math.max(...regs.map(r => r.ox + r.w)) * T] : null;
+  GLOOM_SPAN[z] = { n: REGIONS.length, v }; return v;
+}
 function drawGloom(w, cam, now) {
   const pr = window.GAME && GAME.profile; if (!pr) return;
   const Z = w.zoom || ZOOM, cleared = pr.cleared || {};
@@ -948,17 +1016,23 @@ function drawGloom(w, cam, now) {
     if (cleared[z] && w.dawnT[z] == null) { if (w.wasDark && w.wasDark[z]) w.dawnT[z] = now; else continue; }   // a fresh dawn only if you saw it dark
     (w.wasDark = w.wasDark || {})[z] = !cleared[z];
     const lift = w.dawnT[z] != null ? Math.min(1, (now - w.dawnT[z]) / GLOOM.dawn) : 0; if (lift >= 1) continue;
-    const regs = REGIONS.filter(r => r.zone === z); if (!regs.length) continue;
-    const x0 = Math.min(...regs.map(r => r.ox)) * T, x1 = Math.max(...regs.map(r => r.ox + r.w)) * T;
+    // B9 (2026-11-27): each zone's span is worked out once (REGIONS is fixed for the world seed), not every frame
+    const span = gloomSpan(z); if (!span) continue;
+    const x0 = span[0], x1 = span[1];
     const sx0 = (x0 - cam.x) * Z, sx1 = (x1 - cam.x) * Z; if (sx1 < 0 || sx0 > VW) continue;
     const edge = sx1 - (sx1 - sx0) * lift;   // the dawn sweeps from the east end (nearest the town behind) westward
     const col = GLOOM.col[z], s0 = GLOOM.str[z], solid = col.replace('A', s0), clear = col.replace('A', 0);
+    // B9: a zone of strength 0 skips its (invisible) tint
+    if (s0 > 0) {
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = solid; ctx.fillRect(Math.max(0, sx0), 0, Math.max(0, Math.min(VW, edge) - Math.max(0, sx0)), VH);   // the zone under the curse
     const fade = (fx, dir) => { const g = ctx.createLinearGradient(fx, 0, fx + dir * 60, 0); g.addColorStop(0, solid); g.addColorStop(1, clear); ctx.fillStyle = g; ctx.fillRect(Math.min(fx, fx + dir * 60), 0, 60, VH); };
     fade(sx0, -1); fade(edge, 1);   // soft edges into the lands either side
-    ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = `rgba(128,128,128,${s0 * 0.9})`;
-    ctx.save(); ctx.beginPath(); ctx.rect(Math.max(0, sx0), 0, Math.max(0, Math.min(VW, edge) - Math.max(0, sx0)), VH); ctx.clip(); ctx.fillRect(0, 0, VW, VH); ctx.restore();
+    }
+    // B9: the grey (saturation blend) only over the cursed part itself, with no clip, and not at all for a zone of strength 0
+    // (zone 2, GLOOM.str 0: its tint and grey were drawn at zero strength, full-screen blends that showed nothing)
+    const gw = Math.max(0, Math.min(VW, edge) - Math.max(0, sx0));
+    if (s0 > 0 && gw > 0) { ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = `rgba(128,128,128,${s0 * 0.9})`; ctx.fillRect(Math.max(0, sx0), 0, gw, VH); }
     if (lift > 0) {   // the dawn's edge: a band of warm light
       ctx.globalCompositeOperation = 'lighter';
       const dg = ctx.createLinearGradient(edge - 50, 0, edge + 30, 0); dg.addColorStop(0, 'rgba(255,220,150,0)'); dg.addColorStop(0.7, `rgba(255,220,150,${0.35 * (1 - lift)})`); dg.addColorStop(1, 'rgba(255,220,150,0)');
@@ -996,11 +1070,12 @@ function skyPuffs() {   // little clouds in the game's pixel style: white on top
   }
   return SKY_PUFFS;
 }
+const SKY_HASH = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const skyInView = (cam, vw) => REGIONS.some(r => r.tileset === ISLES.ts && (r.ox - 3) * T < cam.x + vw && (r.ox + r.w + 3) * T > cam.x);
 function drawSkyBelow(cam, now) {
   const g = ctx.createLinearGradient(0, 0, 0, VH); g.addColorStop(0, SKY_BELOW.top); g.addColorStop(1, SKY_BELOW.bottom);
   ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
-  const P = skyPuffs(), hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const P = skyPuffs(), hash = SKY_HASH;   // (B15: made once, below skyInView, not every frame)
   ctx.save(); ctx.imageSmoothingEnabled = false;
   SKY_BELOW.layers.forEach((L, n) => {
     const [cw, ch] = L.cell, ox = -cam.x * ZOOM * L.par + now / 1000 * L.wind, oy = -cam.y * ZOOM * L.par;
@@ -1018,7 +1093,7 @@ function chunkShadow(ch) {   // a chunk of the world in one dark tint: laid offs
   return ch.sh;
 }
 function drawWorld(world, cam, bg, now) {
-  world.cam = cam; ctx.drawImage = seamlessImage;
+  world.cam = cam;
   const Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
   const skyView = world.overworld && bg && bg.chunks && skyInView(cam, vw);
   if (skyView) drawSkyBelow(cam, now);
@@ -1027,6 +1102,10 @@ function drawWorld(world, cam, bg, now) {
   ctx.scale(Z, Z);
   ctx.translate(Math.round(-cam.x + sx), Math.round(-cam.y + sy));
   if (skyView) for (const ch of bg.chunks) if (ch.c && ch.x < cam.x + vw + 4 && ch.x + ch.w > cam.x - 40) ctx.drawImage(chunkShadow(ch), ch.x + SKY_BELOW.shadow[0], SKY_BELOW.shadow[1]);
+  // B8 (2026-11-27): the seam fix (seamlessImage) is put on only from the ground chunks through the objects and people (the
+  // pieces laid side by side: ground strips, bridges, signs, shores) and taken off after world.decor; the sky, effects, particles,
+  // the overlays and the damage numbers are drawn with the plain drawImage
+  ctx.drawImage = seamlessImage;
   if (bg && bg.chunks) { for (const ch of bg.chunks) if (ch.x < cam.x + vw + 4 && ch.x + ch.w > cam.x - 4) { const im = bg.lazy ? chunkCanvas(bg, ch) : ch.c; ctx.drawImage(im, ch.x, 0, ch.w + 0.5, im.height); } if (bg.lazy) tendChunks(bg, cam, vw); }   // (a hair wider than it is, under the next chunk: at this zoom their edges fall between screen pixels and left a line)
   else ctx.drawImage(bg, world.bgX, world.bgY);
   if (world.decorBehind) world.decorBehind(world, now);
@@ -1066,15 +1145,17 @@ function drawWorld(world, cam, bg, now) {
   }
   if (world.animals) drawAnimals(world, cam, vw, vh, items);   // herds and the farm's animals (animals.js)
   if (world.nodes && window.GAME) drawNodes(world, GAME, cam, vw, vh, items, now);   // herb patches and ore veins (nodes.js)
-  for (const s of world.summons) items.push({ y: s.y, draw: () => drawSummon(s, now) });
-  for (const p of world.projs) items.push({ y: p.y, draw: () => drawProj(p) });
-  if (world.overworld && world.evilGate && typeof drawEvilGate === 'function') items.push({ y: world.evilGate.y + 2, draw: () => drawEvilGate(world, now) });   // the dark teleporter's archway stands among everyone (evilgate.js)
+  // (B15, 2026-11-27: summons, projectiles and the evil gate take pooled entries too, k 3 / 4 / 5, instead of a new { y, draw } and closure each a frame)
+  for (const s of world.summons) items.push(drawPoolTake(s.y, 3, s));
+  for (const p of world.projs) items.push(drawPoolTake(p.y, 4, p));
+  if (world.overworld && world.evilGate && typeof drawEvilGate === 'function') items.push(drawPoolTake(world.evilGate.y + 2, 5, null));   // the dark teleporter's archway stands among everyone (evilgate.js)
   if (typeof drawChargeLane === 'function') for (const a of world.actors) if ((a.fcCharge || a.fcLane) && !a.dead) drawChargeLane(a, now);   // chargers' lanes lie on the ground under everyone (foecharge.js)
   const tf = ctx.getTransform();   // (once, not per item: getTransform makes a new matrix object each time, ~300 a frame of garbage)
   items.sort(DRAW_BY_Y);
-  for (let ii = 0; ii < items.length; ii++) { const i = items[ii]; try { if (i.k === 1 && !i.draw) drawObjItem(i.r, world, now); else if (i.k === 2 && !i.draw) drawActor(i.r, now, tagOpt); else i.draw(); } catch (e) { ctx.setTransform(tf); ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0; if (!drawWorld.warned) { drawWorld.warned = true; console.warn('a thing failed to draw', e); } } } items.length = 0; drawHeroGhost(world, cam, vw, vh);   // (one broken thing can't blank the whole frame and the HUD)
+  for (let ii = 0; ii < items.length; ii++) { const i = items[ii]; try { if (i.k === 1 && !i.draw) drawObjItem(i.r, world, now); else if (i.k === 2 && !i.draw) drawActor(i.r, now, tagOpt); else if (i.k === 3 && !i.draw) drawSummon(i.r, now); else if (i.k === 4 && !i.draw) drawProj(i.r); else if (i.k === 5 && !i.draw) drawEvilGate(world, now); else i.draw(); } catch (e) { ctx.setTransform(tf); ctx.globalAlpha = 1; ctx.filter = 'none'; ctx.globalCompositeOperation = 'source-over'; ctx.shadowBlur = 0; if (!drawWorld.warned) { drawWorld.warned = true; console.warn('a thing failed to draw', e); } } } items.length = 0; drawHeroGhost(world, cam, vw, vh);   // (one broken thing can't blank the whole frame and the HUD)
   if (typeof drawHoleCompass === 'function' && world.overworld && !world.interior) drawHoleCompass(world, now);   // the dog sniffs out black holes (over everyone, so it reads)
   if (world.decor) world.decor(world, now);
+  delete ctx.drawImage;   // (B8: the seam fix ends here)
   for (const bt of world.bolts) drawBolt(bt);
   // fusion cast: dim the world, then ground circle -> caster -> orbital rings on top (layer system)
   for (const c of world.circles) {
@@ -1129,7 +1210,7 @@ function drawWorld(world, cam, bg, now) {
     ctx.fillRect(0, 0, VW, VH); ctx.globalAlpha = 1;
   }
   if (world.weeds && world.weeds.t > 0) drawWeeds(world.weeds, now);
-  delete ctx.drawImage;
+  if (ctx.hasOwnProperty('drawImage')) delete ctx.drawImage;   // (B8: in case something above put it back)
 }
 // In the Weeds: the edges of the screen go cold and still, a slow pulse rolls in, and a clock ring ticks
 function drawWeeds(W, now) {
@@ -1147,7 +1228,19 @@ function drawWeeds(W, now) {
 
 // LOOT HOPS OUT: the first time a drop is seen it springs up in a little arc and lands with a tiny bounce (0.42 s), its
 // ground shadow staying put; drops the hero is already pulling in skip it.
+// (D4) a drop in its last 10 s is drawn through a gentle fade: every alpha it sets is scaled for that one draw
+const DROP_GA = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'globalAlpha');
 function drawDropHop(d, now) {
+  const fk = d.age ? dropFadeK(d) : 1;
+  if (fk < 1 && DROP_GA && DROP_GA.set) {
+    if (fk <= 0) return;
+    ctx.save(); Object.defineProperty(ctx, 'globalAlpha', { configurable: true, get() { return DROP_GA.get.call(ctx) / fk; }, set(v) { DROP_GA.set.call(ctx, v * fk); } });
+    try { ctx.globalAlpha = DROP_GA.get.call(ctx); drawDropHop0(d, now); } finally { delete ctx.globalAlpha; ctx.restore(); }
+    return;
+  }
+  drawDropHop0(d, now);
+}
+function drawDropHop0(d, now) {
   if (window.GAME && GAME.net && GAME.net.role === 'guest') return drawDrop(d, now);   // (an online guest's drops are rebuilt from every snapshot: no hop there)
   if (d.born == null) d.born = d.pulled ? 0 : now;
   const k = d.born ? (now - d.born) / 420 : 1;
@@ -1757,10 +1850,34 @@ function chunkCanvas(bg, ch) {
   return ch.c;
 }
 // paint one chunk ahead in the walking direction, and forget chunks nobody has looked at for a while
+// B14 (2026-11-27): the chunks just out of view (one chunk either side) are painted in idle time (requestIdleCallback, one chunk
+// per call, nearest first), so walking frames don't stall on painting and tinting them (on a busy phone the call still comes
+// within 400 ms, between frames). Without requestIdleCallback the next one is painted in a frame, as before; a chunk that comes
+// into view unpainted is still painted at once by drawWorld.
+const BG_IDLE = { bg: null, cam: { x: 0 }, vw: 0, id: 0 };
+function bgIdleNext(bg, cam, vw) {
+  let best = null, bd = Infinity; const mid = cam.x + vw / 2;
+  for (const ch of bg.chunks) if (!ch.c && ch.x < cam.x + vw + BG_CHUNK && ch.x + ch.w > cam.x - BG_CHUNK) { const d = Math.abs(ch.x + ch.w / 2 - mid); if (d < bd) { bd = d; best = ch; } }
+  return best;
+}
+function bgIdlePaint(dl) {
+  const Q = BG_IDLE; Q.id = 0;
+  const bg = Q.bg; if (!bg || !waterRef()) return;
+  // (one chunk per idle call: a chunk takes a few ms, more than idle time often has left; a timed-out call paints one too)
+  if (dl && !dl.didTimeout && dl.timeRemaining() < 4) { bgIdleAsk(); return; }
+  const ch = bgIdleNext(bg, Q.cam, Q.vw); if (!ch) return;
+  // (through PMEMO.asWorld: painted as inside drawWorld, where PERFORMANCE = Fast leaves out filters)
+  try { if (typeof PMEMO !== 'undefined' && PMEMO.asWorld) PMEMO.asWorld(() => chunkCanvas(bg, ch)); else chunkCanvas(bg, ch); } catch (e) {}
+  if (bgIdleNext(bg, Q.cam, Q.vw)) bgIdleAsk();
+}
+function bgIdleAsk() { if (!BG_IDLE.id) BG_IDLE.id = requestIdleCallback(bgIdlePaint, { timeout: 400 }); }
 function tendChunks(bg, cam, vw) {
   const now = performance.now();
-  const ahead = bg.chunks.find(ch => !ch.c && ch.x < cam.x + vw + BG_CHUNK && ch.x + ch.w > cam.x - BG_CHUNK);
-  if (ahead) chunkCanvas(bg, ahead);
+  const ahead = bgIdleNext(bg, cam, vw);
+  if (ahead) {
+    if (typeof requestIdleCallback === 'function') { const Q = BG_IDLE; Q.bg = bg; Q.cam.x = cam.x; Q.vw = vw; bgIdleAsk(); }
+    else chunkCanvas(bg, ahead);
+  }
   for (const ch of bg.chunks) if (ch.c && now - ch.used > 8000 && (ch.x > cam.x + vw + BG_KEEP || ch.x + ch.w < cam.x - BG_KEEP)) ch.c = ch.sh = null;
 }
 // LAVA: the Ember lands' rivers and the gaps round their maps are the game's own lava (tiles_8, the plain tile of its lava pools).
@@ -2105,7 +2222,7 @@ function drawRivers(w, now) {
       const sh = ctx.createLinearGradient(0, top + BH + extra - 4, 0, top + BH + extra + 8);   // soft shadow on the water
       sh.addColorStop(0, 'rgba(0,20,50,0.5)'); sh.addColorStop(1, 'rgba(0,20,50,0)');
       ctx.fillStyle = sh; ctx.fillRect(L + 8, top + BH + extra - 4, bw - 16, 12);
-      const span = stoneSpanArt(bw, extra), lava = LAVA_TS.has(REGIONS[i].tileset); if (lava) ctx.filter = LAVA_STONE; if (span) ctx.drawImage(span, L, top); ctx.filter = 'none';
+      const span = stoneSpanArt(bw, extra), lava = LAVA_TS.has(REGIONS[i].tileset); if (lava) ctx.filter = LAVA_STONE; if (span) drawFiltered(span, 0, 0, span.width, span.height, L, top, span.width, span.height, false); ctx.filter = 'none';
       // little stone posts flanking the road at each end
       for (const px of [L - 10, L + bw + 2]) for (const py of [bd.y * T - 6, (bd.y + bridgeRows(bd)) * T - 2]) {
         ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(px + 1, py + 7, 8, 2);
@@ -2131,7 +2248,7 @@ function drawHeroGhost(w, cam, vw, vh) {
   const p = w.player; if (!p || p.dead || !p.banks || p.driving || w.interior || !heroCovered(w, p)) return;   // (at the wheel: no hero to show through)
   const e = seqFrame(animSeq(p, p.anim), p.t, p.loop, animSpeed(p)), B = p.transcend > 0 && p.banksWhite ? p.banksWhite : p.banks;
   ctx.save(); ctx.globalAlpha = HERO_GHOST.alpha; if (p.chiT > 0) ctx.filter = kiFormFilter(performance.now(), p.kiSurge);
-  for (const b of [B.body, B.weapon].filter(Boolean)) drawBankFrame(b, e, p.x, p.y - (p.z || 0));
+  for (const b of [B.body, B.weapon].filter(Boolean)) drawBankFrameF(b, e, p.x, p.y - (p.z || 0));
   ctx.restore();
 }
 // spawn: town-local position {x, y, dir}
@@ -2446,6 +2563,22 @@ function revivePlayer(w, p, hpFrac) {
   setAnim(p, 'idle', true);
   if (!w.actors.includes(p)) w.actors.push(p);
 }
+// (2026-11-27, improvement list D4) GROUND DROPS FADE: ordinary loot (cards, gear, goods, food and seeds, potions; never coins) left
+// lying for 5 minutes of play fades gently away over its last 10 s, so the ground doesn't fill up for good. Never: relics, rare
+// finds (A rank and up), elite or giant drops, keys, quest things, forage, or anything flagged special / keep, and nothing
+// already flying to you. Time only runs while that place is being played.
+const DROP_LIFE = { ms: 300000, fade: 10000, kinds: new Set(['card', 'gear', 'goods', 'item', 'potion']) };
+// (coins never fade: lost money feels harsh in a calm game)
+function dropFades(d) {
+  if (d._fades !== undefined) return d._fades;
+  const it = d.item || {}, nm = String(it.name || it.id || '');
+  const keep = !DROP_LIFE.kinds.has(d.kind) || d.special || d.keep || d.quest || d.key || d.elite || d.giant || d.forage || d.noExpire
+    || it.special || it.quest || it.key || it.keep || /key|quest|relic/i.test(nm)
+    || ((d.kind === 'card' || d.kind === 'gear') && (it.tier | 0) >= RARE.from);
+  return (d._fades = !keep);
+}
+// how faded a drop is (1 = fully there)
+function dropFadeK(d) { return d.age > DROP_LIFE.ms - DROP_LIFE.fade ? Math.max(0, (DROP_LIFE.ms - d.age) / DROP_LIFE.fade) : 1; }
 // Item magnet: drops within MAGNET.r of the hero fly to them (faster the closer they get), through walls and over
 // edges, so loot that lands somewhere you can't walk is still yours; within MAGNET.take it is picked up.
 const MAGNET = { r: 96, take: 16, speed: 140, accel: 900 };
@@ -2453,6 +2586,7 @@ function collectDrops(game, w, dt) {
   const p0 = w.player; if (!p0) return;
   const gs = game.net && game.net.role === 'host' ? w.actors.filter(a => a.netGid && !a.dead) : [];   // (online co-op: a friend's loot goes to them, net.js)
   for (const d of w.drops) {
+    if (!d.pulled && dropFades(d)) { d.age = (d.age || 0) + dt; if (d.age >= DROP_LIFE.ms) { d.taken = true; continue; } }   // (left lying too long: gone, D4 below)
     let p = p0; for (const g of gs) if (Math.hypot(g.x - d.x, g.y - d.y) < Math.hypot(p.x - d.x, p.y - d.y)) p = g;
     if (p.dead) continue;
     const dx = p.x - d.x, dy = p.y - d.y, dist = Math.hypot(dx, dy);
@@ -2526,27 +2660,7 @@ function drawPortal(P, now) {
   text(P.label || 'Town', P.x, P.y - 46, '#bfe6ff', 8);
 }
 // Minimap of the whole overworld: regions, bridges, portals, monsters, you
-function drawMinimap(w, now) {
-  const s = 0.72, mw = WILDS.w * s, mh = WILDS.h * s, x0 = VW - mw - 8, y0 = 62;
-  ctx.fillStyle = 'rgba(8,10,16,0.75)'; ctx.fillRect(x0 - 3, y0 - 3, mw + 6, mh + 6);
-  REGIONS.forEach((r, i) => {
-    ctx.fillStyle = r.zone < 0 ? (r.town ? '#e0c890' : '#c8b070') : ['#3f7a3a', '#2e4a6a', '#6ab8f0', '#7aa0c8'][r.zone];
-    ctx.globalAlpha = i === w.region ? 0.95 : 0.55;
-    ctx.fillRect(x0 + r.ox * s, y0 + r.oy * s, r.w * s, r.h * s);
-  });
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = '#c8955a';
-  for (const b of WILDS.bridges) if (b) ctx.fillRect(x0 + b.x0 * s, y0 + b.y * s, (b.x1 - b.x0 + 1) * s, bridgeRows(b) * s);
-  ctx.fillStyle = '#ff6a5a';
-  for (const a of w.actors) if (a.kind === 'monster' && !a.dead && !a.ally) ctx.fillRect(x0 + a.x / T * s - 0.6, y0 + a.y / T * s - 0.6, 1.2, 1.2);
-  ctx.fillStyle = '#9fe8ff';
-  for (const P of w.portals) ctx.fillRect(x0 + P.x / T * s - 1, y0 + P.y / T * s - 1, 2, 2);
-  if (w.evilGate) { ctx.fillStyle = '#c88aff'; ctx.fillRect(x0 + w.evilGate.x / T * s - 1.5, y0 + w.evilGate.y / T * s - 1.5, 3, 3); }
-  const p = w.player;
-  ctx.fillStyle = Math.floor(now / 300) % 2 ? '#fff' : '#ffd23f';
-  ctx.fillRect(x0 + p.x / T * s - 1.5, y0 + p.y / T * s - 1.5, 3, 3);
-  REGIONS.forEach((r, i) => text(r.zone < 0 ? 'Town' : ZONES[r.zone].name.split(' ')[0], x0 + (r.ox + r.w / 2) * s, y0 + mh + 8, i === w.region ? '#ffd23f' : '#9a917c', 6));
-}
+// C9 (2026-11-27): drawMinimap() removed here, it was never called.
 
 function townInteract(game, w) {
   const p = w.player;

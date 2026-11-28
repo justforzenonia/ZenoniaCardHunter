@@ -1,23 +1,41 @@
 'use strict';
-// RAIDS: the end game. Twelve bosses no player ever met in Zenonia 1 or 2 (the list and their cards: raidcards.js)
+// RAIDS: the end game. Twelve bosses (and a secret thirteenth, the Hollow Sage, once the Demon Lord's card is yours) no player ever met in Zenonia 1 or 2 (the list and their cards: raidcards.js)
 // wait behind the Raid Herald by the Hearthvale fountain. A raid is one boss in a sealed arena, scaled to you and far beyond
-// anything in the Wilds: fifty times your health, a blow that takes a tenth of yours, every Guardian's hazards at once (the
-// Sovereign's kit, faster), shadow claws crawling out every 25 s, and after four minutes it ENRAGES (triple damage).
+// anything in the Wilds: health set from YOUR attack so a fight takes about two and a half minutes (more for the later
+// bosses), a fixed defence so better gear and cards really do end it sooner, a blow that takes 5-8% of your health, every
+// Guardian's hazards at once (the Sovereign's kit, faster), shadow claws crawling out every 25 s, and after four minutes it
+// ENRAGES (triple damage). (Before 2026-11-26 it had 35-100x your health and a defence that copied your attack: too hard.)
 // Beat it and it pays like nothing else: its own card (SSS, often SSS+, always SSS+ the first time), two SSS pieces of gear,
 // a fortune in gold and summon coins. The full haul once a day per boss; after that a clear pays a tenth.
 // Each raid card carries the boss's own signature skill, cast with its own spectacle (raidSkill, from castSpell).
 // (RAIDS, RAID_SPELLS and the raid cards' SPECIES now live in raidcards.js, loaded before this file)
-const RAID = { enrage: 240000, adds: 25000, nAdds: 3, haste: 1.3, gold: 20000, coins: 8, sssPlus: 0.25, again: 0.1 };
+const RAID = { enrage: 240000, adds: 25000, nAdds: 3, haste: 1.3, gold: 20000, coins: 8, sssPlus: 0.25, again: 0.1,
+  fight: 140, dps: 1.4, def: 9 * 1.5 * 1.25, hit: 0.62, addHp: 1, minHp: 6 };
+// the boss's health: about RAID.fight seconds of your hits through its fixed defence (RAID.dps of your attack a second,
+// counting skills and the game's other soaks: measured 2026-11-26, a plain hit lands for about 0.36x your attack, so
+// RAID.dps 1.4 is about 450 plain hits for the Mimic: some 2.5 min of plain swings, less with skills), more for the later bosses (the square root of R.hp / 35: 1x for the Mimic, 1.7x for the Demon Lord)
+function raidBossHp(p, R) {
+  const through = (p.atk || 10) * 100 / (100 + RAID.def * 4), grow = Math.sqrt(R.hp / 35);
+  return Math.round(Math.max(p.maxHp * RAID.minHp, through * RAID.dps * RAID.fight * grow));
+}
 const raidOf = id => RAIDS.find(R => R.id === id);
 const raidState = pr => pr.raids || (pr.raids = {});
 
 // ---- the Raid Herald's board
 function raidMenu() { return { type: 'raid', cur: 0, scroll: 0 }; }
+// a secret raid (R.secret: the species whose card opens it) stays off the board until that card is in your collection
+// (cards or Storage); once seen it stays open for good (pr.raidSecret), even if the card is later discarded
+function raidSecretOpen(game, R) {
+  const pr = game.profile, got = pr.raidSecret = pr.raidSecret || {};
+  if (got[R.id]) return true;
+  if (typeof setOwned !== 'function' || !setOwned(pr).has(R.secret)) return false;
+  got[R.id] = true; game.toast(`A thirteenth name appears on the Herald's board: ${R.name}`, R.col); game.save(); return true;
+}
 function raidRows(game) {
   const pr = game.profile, S = raidState(pr), today = dayNo();
-  return RAIDS.map(R => {
+  return RAIDS.filter(R => !R.secret || raidSecretOpen(game, R)).map(R => {
     const s = S[R.id] || {}, open = (pr.lv || 1) >= R.lv, paid = s.day === today;
-    return { card: { sp: R.sp, tier: 9 }, name: R.name, sub: !open ? `Opens at level ${R.lv}` : `Lv ${R.lv}+ · ${s.clears || 0} clears${s.best ? ` · best ${(s.best / 1000).toFixed(0)} s` : ''}${paid ? ' · today\'s haul taken' : ' · full haul today'}`,
+    return { card: { sp: R.sp, tier: 9 }, name: R.name, sub: (R.secret ? 'SECRET · ' : '') + (!open ? `Opens at level ${R.lv}` : `Lv ${R.lv}+ · ${s.clears || 0} clears${s.best ? ` · best ${(s.best / 1000).toFixed(0)} s` : ''}${paid ? ' · today\'s haul taken' : ' · full haul today'}`),
       right: open ? 'ENTER' : '🔒', rightCol: open ? R.col : '#7a7080', col: R.col, R };
   });
 }
@@ -28,8 +46,17 @@ function updateRaidMenu(game, m) {
   game.closeMenu(); enterRaid(game, r.R);
 }
 function drawRaidMenu(game, m, now) {
-  panelMenu(m, { title: 'THE RAID HERALD', rows: raidRows(game), info: 'Sealed arenas · bosses beyond the Wilds · its card, SSS gear and a fortune for the victor', keys: '↑↓ choose · Enter: enter the raid · Esc: close' }, now);
+  const n = raidsBeaten(game.profile), all = RAIDS.filter(R => !R.secret).length;
+  panelMenu(m, { title: 'THE RAID HERALD', rows: raidRows(game), info: `Raid bosses beaten: ${n} / ${all}${n >= all ? ' · RAID MASTER' : ''} · its card, SSS gear and a fortune for the victor`, keys: '↑↓ choose · Enter: enter the raid · Esc: close' }, now);
 }
+// RAID TITLES (2026-11-26): what comes after the raids. Earned like every title (titles.js checks prog), worn for passives.
+//   Raid Hunter (EPIC) beat 3 different raid bosses · Raid Master (LEGENDARY) beat all twelve · Hollow Bane (MYTHIC) beat the secret Hollow Sage
+const raidsBeaten = pr => RAIDS.filter(R => !R.secret && ((raidState(pr)[R.id] || {}).clears || 0) > 0).length;
+for (const [id, name, tier, how, prog, pas] of [
+  ['raidhunter', 'Raid Hunter', 3, 'Beat 3 different raid bosses', pr => [raidsBeaten(pr), 3], ['brutal', 'hide', 'crit', 'unstop']],
+  ['raidmaster', 'Raid Master', 4, 'Beat all twelve raid bosses', pr => [raidsBeaten(pr), RAIDS.filter(R => !R.secret).length], ['brutal', 'crit', 'hide', 'vamp', 'last']],
+  ['hollowbane', 'Hollow Bane', 5, 'Beat the secret thirteenth raid boss', pr => [((raidState(pr).sage || {}).clears || 0) > 0 ? 1 : 0, 1], ['brutal', 'crit', 'mana', 'hide', 'evade', 'last']],
+]) { const t = { id, name, tier, how, prog }; TITLE_LIST.push(t); TITLE_BY[id] = t; TITLE_PASSIVES[id] = pas; }
 
 // ---- into the arena
 function enterRaid(game, R) {
@@ -41,7 +68,7 @@ function enterRaid(game, R) {
   for (const a of party) { a.x = sx * T + 8 + (a === p ? 0 : rand(-14, 14)); a.y = sy * T + 8 + (a === p ? 0 : 10); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); w.actors.push(a); }
   const m = makeMonster(R.sp, 9, (sx + ex) / 2 * T + 8, (ey - 4) * T + 8);
   Object.assign(m, { boss: true, raid: R.id, heavy: true, aggro: true, label: R.name, h: R.h, scale: R.scale, home: { x: m.x, y: m.y },
-    maxHp: Math.round(p.maxHp * R.hp), atk: p.maxHp * R.atk, def: (p.atk || 10) * 0.6, spd: 46, spell: cardSpell({ sp: R.sp, tier: 9 }) });
+    maxHp: raidBossHp(p, R), atk: p.maxHp * R.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: R.sp, tier: 9 }) });
   m.hp = m.maxHp; m.ai.cast = 6000;
   giveKit(m, 'sovereign'); m.label = R.name; m.kitHaste = RAID.haste;
   w.actors.push(m); w.player = p; w.portals = []; w.from = { x: p.x, y: p.y + 18 }; w.raidBoss = m;
@@ -60,7 +87,7 @@ function raidTick(game, w, dt) {
     Rf.addT = RAID.adds; const p = w.player, sp = R.add && D.monsters[R.add] ? R.add : R.sp === 'r032' ? pick(ZONES[3].mobs.filter(id => D.monsters[id])) : 'r032';
     for (let i = 0; i < RAID.nAdds; i++) {
       const an = Math.random() * Math.PI * 2, s = findOpen(w, m.x + Math.cos(an) * 70, m.y + Math.sin(an) * 40), a = makeMonster(sp, 8, s.x, s.y);
-      Object.assign(a, { aggro: true, raidAdd: true, home: { x: s.x, y: s.y }, maxHp: Math.round(p.maxHp * 2.5), atk: p.maxHp * 0.04, scale: sp === 'r032' ? 1 : sp === 'rz051' ? 0.6 : a.scale });
+      Object.assign(a, { aggro: true, raidAdd: true, home: { x: s.x, y: s.y }, maxHp: Math.round(p.maxHp * RAID.addHp), atk: p.maxHp * 0.04, scale: sp === 'r032' ? 1 : sp === 'rz051' ? 0.6 : a.scale });
       a.hp = a.maxHp; w.actors.push(a); w.rings.push({ x: s.x, y: s.y, r: 18, t: -i * 80, col: R.col });
     }
     game.toast(sp === 'rz051' ? 'Frost claws claw up out of the ice' : 'Shadow claws crawl out of the dark', sp === 'rz051' ? '#9fe8ff' : '#c89aff');
@@ -90,6 +117,7 @@ function drawRaidOverlay(w, now) {
 }
 
 // ---- the cards' signature skills (castSpell, any caster: you, or the boss itself)
+// (2026-11-26: each skill also plays effects from the free packs, xf_*: tools/build_extra_fx.py; the user chose them for the raid cards)
 function raidSkill(world, a, sp, base, opts, tp) {
   const R = RAIDS.find(q => 'raid_' + q.id === sp.sx); if (!R) return false;
   const col = R.col, big = (str) => { world.spellName = { str, col, t: 1800, team: a.team, big: true }; };
@@ -102,11 +130,11 @@ function raidSkill(world, a, sp, base, opts, tp) {
       big('SKYRENDER DESCENT'); const ang = Math.atan2(tp.y - a.y, tp.x - a.x);
       for (let k = 0; k < 3; k++) {
         const x = tp.x + Math.cos(ang) * (k - 1) * 40, y = tp.y + Math.sin(ang) * (k - 1) * 26, dl = 250 + k * 260;
-        world.fx.push(fxAt(FX.METEOR, x, y, 1.2, { delay: dl, filter: elementFilter('fire') })); fx('ex_meteor_strike', x, y, 0.9, { delay: dl });
+        world.fx.push(fxAt(FX.METEOR, x, y, 1.2, { delay: dl, filter: elementFilter('fire') })); fx('ex_meteor_strike', x, y, 0.9, { delay: dl }); fx('xf_gv_firebomb', x, y, 0.9, { delay: dl + 90 });
         strike(world, a, x, y, 40, dl + 120, opts({ base: base * 0.55, launch: 260, pop: 200 }));
       }
       show(0, -40, 1100, 100); world.timers.push({ t: 1150, fn: () => { world.flash = { t: 0, dur: 500, col: '#ff8a3a' }; world.shake = 9; } });
-      world.fx.push(fxAt(FX.EXPLODE + 2, tp.x, tp.y, 2.2, { delay: 1100 })); strike(world, a, tp.x, tp.y, 90, 1200, opts({ base: base * 1.2, launch: 320, pop: 260, push: 90 }));
+      world.fx.push(fxAt(FX.EXPLODE + 2, tp.x, tp.y, 2.2, { delay: 1100 })); fx('xf_phoenix', tp.x, tp.y - 8, 1, { delay: 1060 }); strike(world, a, tp.x, tp.y, 90, 1200, opts({ base: base * 1.2, launch: 320, pop: 260, push: 90 }));
       return true;
     }
     case 'claw': {   // claws under six foes at once, a drain, and everything dragged together
@@ -115,7 +143,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       if (!foes.length) foes.push({ x: tp.x, y: tp.y });
       foes.forEach((o, k) => {
         const dl = 120 + k * 90; world.summons.push({ sp: R.sp, x: o.x, y: o.y + 4, dir: 2, t: -dl, dur: 800, pal: 0, team: a.team, glow: true });
-        world.fx.push(fxAt(FX.VORTEX, o.x, o.y, 1.1, { delay: dl, filter: elementFilter('dark') }));
+        world.fx.push(fxAt(FX.VORTEX, o.x, o.y, 1.1, { delay: dl, filter: elementFilter('dark') })); fx('xf_gv_darkbolt', o.x, o.y, 0.9, { delay: dl + 60 });
         strike(world, a, o.x, o.y, 30, dl + 200, opts({ base: base * 0.7, pop: 160, status: true }));
         if (o.kind) world.timers.push({ t: dl + 260, fn: () => { if (!o.dead) { o.x += (tp.x - o.x) * 0.6; o.y += (tp.y - o.y) * 0.6; } } });
       });
@@ -126,7 +154,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       big('WYRMQUAKE'); const d = DV[a.dir], ang = Math.atan2(tp.y - a.y, tp.x - a.x), ux = Math.cos(ang), uy = Math.sin(ang);
       for (let k = 0; k < 8; k++) {
         const x = a.x + ux * (24 + k * 22), y = a.y + uy * (24 + k * 15), dl = 140 + k * 70;
-        world.fx.push(fxAt(FX.SPIKE, x, y, 1.3, { delay: dl, filter: elementFilter('earth') })); world.fx.push(fxAt(FX.ROCKS, x, y, 0.9, { delay: dl + 40 }));
+        world.fx.push(fxAt(FX.SPIKE, x, y, 1.3, { delay: dl, filter: elementFilter('earth') })); world.fx.push(fxAt(FX.ROCKS, x, y, 0.9, { delay: dl + 40 })); if (k % 2 === 0) fx('xf_hit_big', x, y - 6, 0.9, { delay: dl + 50 });
         strike(world, a, x, y, 26, dl + 60, opts({ base: base * 0.45, launch: 340, pop: 220 }));
       }
       world.summons.push({ sp: R.sp, x: a.x + ux * 110, y: a.y + uy * 80, dir: dirTo(ux, uy), t: -300, dur: 1000, pal: 0, team: a.team, glow: true });
@@ -139,7 +167,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       const foes = enemiesOf(world, a).filter(o => !o.dead && dist(o, a) < 240);
       for (let k = 0; k < 8; k++) {
         const o = foes.length ? foes[k % foes.length] : null, x = (o ? o.x : tp.x) + rand(-16, 16), y = (o ? o.y : tp.y) + rand(-10, 10), dl = 300 + k * 110;
-        fx('ex_holy_impact_large', x, y, 0.7, { delay: dl }); world.bolts.push({ x1: x, y1: y - 120, x2: x, y2: y, t: -dl, dur: 220, seed: Math.random() * 1000, w: 2.4, col: '#fff4c8' });
+        fx('ex_holy_impact_large', x, y, 0.7, { delay: dl }); fx('xf_magic_holy', x, y - 6, 0.8, { delay: dl + 60 }); world.bolts.push({ x1: x, y1: y - 120, x2: x, y2: y, t: -dl, dur: 220, seed: Math.random() * 1000, w: 2.4, col: '#fff4c8' });
         strike(world, a, x, y, 26, dl + 100, opts({ base: base * 0.4, pop: 180, status: true }));
       }
       return true;
@@ -148,7 +176,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       big('OBLIVION MAW'); world.summons.push({ sp: R.sp, x: tp.x, y: tp.y - 50, dir: 2, t: -50, dur: 1700, pal: 0, team: a.team, glow: true });
       for (let k = 0; k < 5; k++) {
         const an = k / 5 * Math.PI * 2, x = tp.x + Math.cos(an) * 48, y = tp.y + Math.sin(an) * 30, dl = 350 + k * 120;
-        fx('ex_level_up_pillar', x, y, 0.9, { delay: dl }); strike(world, a, x, y, 26, dl + 150, opts({ base: base * 0.45, pop: 200 }));
+        fx('ex_level_up_pillar', x, y, 0.9, { delay: dl }); fx('xf_magic_arcane', x, y - 8, 0.9, { delay: dl + 80 }); strike(world, a, x, y, 26, dl + 150, opts({ base: base * 0.45, pop: 200 }));
       }
       world.timers.push({ t: 1300, fn: () => { world.flash = { t: 0, dur: 600, col: '#ff6ad0' }; world.shake = 12; world.rings.push({ x: tp.x, y: tp.y, r: 110, t: 0, col: '#ff6ad0' }, { x: tp.x, y: tp.y, r: 70, t: -80, col: '#ffffff' }); } });
       world.fx.push(fxAt(FX.VORTEX, tp.x, tp.y, 2.6, { delay: 1250, filter: elementFilter('dark') }));
@@ -161,9 +189,9 @@ function raidSkill(world, a, sp, base, opts, tp) {
       for (let k = 0; k < 3; k++) {
         const x = tp.x + rand(-10, 10), y = tp.y + rand(-6, 6), dl = 150 + k * 280;
         world.summons.push({ sp: R.sp, x, y: y - 10, dir: 2, t: -dl, dur: 300, pal: 0, team: a.team, glow: true, scale: 2.2 });
-        world.fx.push(fxAt(FX.ROCKS, x, y, 0.8, { delay: dl + 200 })); strike(world, a, x, y, 28, dl + 220, opts({ base: base * 0.4, pop: 160 }));
+        world.fx.push(fxAt(FX.ROCKS, x, y, 0.8, { delay: dl + 200 })); fx('xf_hit_big', x, y - 6, 0.9, { delay: dl + 200 }); strike(world, a, x, y, 28, dl + 220, opts({ base: base * 0.4, pop: 160 }));
       }
-      world.fx.push(fxAt(FX.HOLY, tp.x, tp.y, 1.6, { delay: 1000, filter: elementFilter('earth') })); world.rings.push({ x: tp.x, y: tp.y, r: 60, t: -1000, col: col });
+      world.fx.push(fxAt(FX.HOLY, tp.x, tp.y, 1.6, { delay: 1000, filter: elementFilter('earth') })); fx('xf_boom_gold', tp.x, tp.y - 8, 1.3, { delay: 1000 }); fx('xf_coin', tp.x, tp.y - 16, 1, { delay: 1050 }); world.rings.push({ x: tp.x, y: tp.y, r: 60, t: -1000, col: col });
       strike(world, a, tp.x, tp.y, 60, 1050, opts({ base: base * 0.9, launch: 260, pop: 220 }));
       return true;
     }
@@ -172,7 +200,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       const foes = enemiesOf(world, a).filter(o => !o.dead && dist(o, a) < 230);
       for (let k = 0; k < 10; k++) {
         const o = foes.length ? foes[k % foes.length] : null, x = (o ? o.x : tp.x) + rand(-20, 20), y = (o ? o.y : tp.y) + rand(-12, 12), dl = 250 + k * 90;
-        world.fx.push(fxAt(FX.METEOR, x, y, 0.6, { delay: dl, filter: elementFilter('fire') })); strike(world, a, x, y, 22, dl + 100, opts({ base: base * 0.32, pop: 140, status: true }));
+        world.fx.push(fxAt(FX.METEOR, x, y, 0.6, { delay: dl, filter: elementFilter('fire') })); fx('xf_gv_firebomb', x, y, 0.7, { delay: dl + 80 }); strike(world, a, x, y, 22, dl + 100, opts({ base: base * 0.32, pop: 140, status: true }));
       }
       return true;
     }
@@ -185,7 +213,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
         foes.forEach((o, k) => {
           const dl = 200 + pass * 650 + k * 80;
           world.bolts.push({ x1: from.x, y1: from.y, x2: o.x, y2: o.y - 8, t: -dl, dur: 200, seed: Math.random() * 1000, w: 2, col: '#bfe8ff' });
-          world.fx.push(fxAt(FX.LIGHTNING, o.x, o.y, 0.8, { delay: dl })); strike(world, a, o.x, o.y, 22, dl + 40, opts({ base: base * 0.3, pop: 150, status: pass === 1 }));
+          world.fx.push(fxAt(FX.LIGHTNING, o.x, o.y, 0.8, { delay: dl })); fx('xf_gv_lightning', o.x, o.y, 0.8, { delay: dl }); strike(world, a, o.x, o.y, 22, dl + 40, opts({ base: base * 0.3, pop: 150, status: pass === 1 }));
           from = { x: o.x, y: o.y - 8 };
         });
       }
@@ -197,7 +225,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       if (!foes.length) foes.push({ x: tp.x, y: tp.y });
       foes.forEach((o, k) => {
         const dl = 200 + k * 220; world.summons.push({ sp: R.sp, x: o.x, y: o.y - 6, dir: 2, t: -dl, dur: 380, pal: 0, team: a.team, glow: true });
-        world.fx.push(fxAt(FX.VORTEX, o.x, o.y, 0.9, { delay: dl + 100, filter: elementFilter('dark') })); strike(world, a, o.x, o.y, 28, dl + 150, opts({ base: base * 0.45, pop: 180 }));
+        world.fx.push(fxAt(FX.VORTEX, o.x, o.y, 0.9, { delay: dl + 100, filter: elementFilter('dark') })); fx('xf_gv_darkbolt', o.x, o.y, 1, { delay: dl + 60 }); strike(world, a, o.x, o.y, 28, dl + 150, opts({ base: base * 0.45, pop: 180 }));
       });
       world.rings.push({ x: a.x, y: a.y, r: 100, t: -1100, col }); strike(world, a, a.x, a.y, 100, 1200, opts({ base: base * 0.6, push: 90, status: true }));
       return true;
@@ -207,7 +235,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       for (let k = 0; k < 3; k++) {
         const x = tp.x + (k - 1) * 22, dl = 350 + k * 180;
         world.bolts.push({ x1: tp.x + (k - 1) * 10, y1: tp.y - 70, x2: x, y2: tp.y, t: -dl, dur: 260, seed: Math.random() * 1000, w: 3, col: '#ffd860' });
-        fx('ex_holy_impact_large', x, tp.y, 0.7, { delay: dl }); strike(world, a, x, tp.y, 26, dl + 80, opts({ base: base * 0.4, pop: 180 }));
+        fx('ex_holy_impact_large', x, tp.y, 0.7, { delay: dl }); fx('xf_magic_holy', x, tp.y - 6, 0.8, { delay: dl + 40 }); strike(world, a, x, tp.y, 26, dl + 80, opts({ base: base * 0.4, pop: 180 }));
       }
       fx('ex_level_up_pillar', tp.x, tp.y, 1.2, { delay: 1100 }); world.timers.push({ t: 1150, fn: () => { world.shake = 9; world.flash = { t: 0, dur: 400, col: '#ffd860' }; } });
       strike(world, a, tp.x, tp.y, 70, 1200, opts({ base: base * 1.1, launch: 300, pop: 240 }));
@@ -217,17 +245,32 @@ function raidSkill(world, a, sp, base, opts, tp) {
       big('ABSOLUTE ZERO'); world.summons.push({ sp: R.sp, x: tp.x, y: tp.y - 40, dir: 2, t: -50, dur: 1400, pal: 0, team: a.team, glow: true, scale: 0.42 });
       for (let k = 0; k < 8; k++) {
         const an = k / 8 * Math.PI * 2, x = tp.x + Math.cos(an) * 56, y = tp.y + Math.sin(an) * 36, dl = 250 + k * 60;
-        world.fx.push(fxAt(FX.ICE, x, y, 1.1, { delay: dl })); strike(world, a, x, y, 26, dl + 60, opts({ base: base * 0.35, pop: 140, status: true }));
+        world.fx.push(fxAt(FX.ICE, x, y, 1.1, { delay: dl })); fx('xf_gv_spark', x, y - 6, 0.8, { delay: dl + 40 }); strike(world, a, x, y, 26, dl + 60, opts({ base: base * 0.35, pop: 140, status: true }));
       }
       world.timers.push({ t: 1100, fn: () => { world.shake = 10; world.flash = { t: 0, dur: 500, col: '#cff4ff' }; world.rings.push({ x: tp.x, y: tp.y, r: 80, t: 0, col }); } });
-      world.fx.push(fxAt(FX.ICE, tp.x, tp.y, 2.2, { delay: 1100 })); strike(world, a, tp.x, tp.y, 80, 1200, opts({ base: base * 1.2, launch: 260, pop: 240, push: 80 }));
+      world.fx.push(fxAt(FX.ICE, tp.x, tp.y, 2.2, { delay: 1100 })); fx('xf_ice_shatter', tp.x, tp.y - 8, 1, { delay: 1100 }); fx('xf_frost_nova', tp.x, tp.y, 1, { delay: 1150 }); strike(world, a, tp.x, tp.y, 80, 1200, opts({ base: base * 1.2, launch: 260, pop: 240, push: 80 }));
+      return true;
+    }
+    case 'sage': {   // three shadow Sages round the foe, a bolt of night from each in turn, then one quiet ring of dark
+      if (sp.hlv && typeof hollowSoulCast === 'function') return hollowSoulCast(world, a, sp, base, opts, tp);   // the Soul of Velmoth, a level card (hollowsoul.js)
+      big('HOLLOW ECLIPSE');
+      for (let k = 0; k < 3; k++) {
+        const an = k / 3 * Math.PI * 2 - Math.PI / 2, dx = Math.cos(an) * 46, dy = Math.sin(an) * 28, dl = 150 + k * 220;
+        show(dx, dy, 1100 - k * 120, k * 120, 0.9);
+        world.fx.push(fxAt(FX.EXPLODE, tp.x, tp.y, 0.8, { delay: dl + 200, filter: elementFilter('dark') }));
+        strike(world, a, tp.x, tp.y, 30, dl + 260, opts({ base: base * 0.45, pop: 160 }));
+      }
+      world.timers.push({ t: 1050, fn: () => { world.shake = Math.max(world.shake || 0, 5); world.rings.push({ x: tp.x, y: tp.y, r: 80, t: 0, col }, { x: tp.x, y: tp.y, r: 50, t: -80, col: '#ffffff' }); } });
+      world.fx.push(fxAt(FX.VORTEX, tp.x, tp.y, 1.6, { delay: 1050, filter: elementFilter('dark') }));
+      strike(world, a, tp.x, tp.y, 80, 1150, opts({ base: base * 1.1, pop: 220, status: true }));
+      world.timers.push({ t: 1200, fn: () => { if (!a.dead && a.mp != null && a.maxMp) a.mp = Math.min(a.maxMp, a.mp + Math.round(a.maxMp * 0.15)); } });
       return true;
     }
     case 'lord': {   // the Demon Lord rises behind: six dark pillars, then a crushing ring that pulls them in
       big('ABYSSAL DOMINION'); world.summons.push({ sp: R.sp, x: a.x, y: a.y - 40, dir: 2, t: -50, dur: 1700, pal: 0, team: a.team, glow: true, scale: 0.55 });
       for (let k = 0; k < 6; k++) {
         const an = k / 6 * Math.PI * 2, x = tp.x + Math.cos(an) * 52, y = tp.y + Math.sin(an) * 32, dl = 300 + k * 110;
-        world.fx.push(fxAt(FX.EXPLODE, x, y, 1.0, { delay: dl, filter: elementFilter('dark') })); strike(world, a, x, y, 26, dl + 100, opts({ base: base * 0.4, pop: 200 }));
+        world.fx.push(fxAt(FX.EXPLODE, x, y, 1.0, { delay: dl, filter: elementFilter('dark') })); fx('xf_gv_darkbolt', x, y, 1, { delay: dl + 40 }); strike(world, a, x, y, 26, dl + 100, opts({ base: base * 0.4, pop: 200 }));
       }
       const pull = enemiesOf(world, a).filter(o => !o.dead && dist(o, tp) < 120);
       world.timers.push({ t: 1150, fn: () => { world.shake = 12; world.flash = { t: 0, dur: 600, col: '#ff4a6a' }; world.rings.push({ x: tp.x, y: tp.y, r: 110, t: 0, col }, { x: tp.x, y: tp.y, r: 70, t: -80, col: '#ffffff' });

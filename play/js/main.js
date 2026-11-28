@@ -2,7 +2,7 @@
 // Game controller: scenes, input mapping, HUD, toasts, saving, main loop.
 
 const SOLO = { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  atk: ['KeyJ', 'KeyF'], spell: [['KeyQ', 'Digit1'], ['KeyE', 'Digit2'], ['KeyR', 'Digit3']], fusion: [], fsel: ['KeyC', 'Digit4'], dash: ['ShiftLeft', 'ShiftRight', 'KeyK'], block: ['KeyL'], layer: ['KeyV', 'Space'], labels: ['Q', 'E', 'R', 'C', 'Shift', 'V', 'L'] };
+  atk: ['KeyJ', 'KeyF'], spell: [['KeyQ', 'Digit1'], ['KeyE', 'Digit2'], ['KeyR', 'Digit3']], fusion: [], fsel: ['KeyC'], dash: ['ShiftLeft', 'ShiftRight', 'KeyK'], block: ['KeyL'], layer: ['KeyV', 'Space'], labels: ['Q', 'E', 'R', 'C', 'Shift', 'V', 'L'] };
 const PV1 = { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], atk: ['KeyF'], spell: [['KeyQ'], ['KeyE'], ['KeyR']], fusion: [], fsel: ['KeyC'], dash: ['ShiftLeft'], block: ['KeyH'], layer: ['KeyG', 'KeyT'], labels: ['Q', 'E', 'R', 'C', 'LShift', 'G', 'H'] };
 const PV2 = { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], atk: ['KeyK'], spell: [['KeyI'], ['KeyO'], ['KeyP']], fusion: [], fsel: ['Slash'], dash: ['ShiftRight', 'Semicolon'], block: ['Period'], layer: ['KeyL', 'Quote'], labels: ['I', 'O', 'P', '/', 'RShift', 'L', '.'] };
 function readPad(map) {
@@ -16,38 +16,149 @@ function readPad(map) {
 // is also sent to the local server, at most every 4 s (and once more as the page closes). Only game.save does this: a co-op guest
 // replaces game.save (net.js) and the test tools stub it, so neither ever writes the real game's copy.
 const DISK = { gap: 4000, last: 0, timer: null, pend: null };
-function diskSave(pr) {
-  DISK.pend = pr; if (DISK.timer) return;
-  DISK.timer = setTimeout(() => { DISK.timer = null; const p = DISK.pend; DISK.pend = null; if (!p) return; DISK.last = Date.now(); fetch('save', { method: 'POST', body: JSON.stringify(p) }).then(r => { if (!r.ok) throw 0; DISK.okAt = Date.now(); DISK.fails = 0; }).catch(() => { DISK.fails = (DISK.fails || 0) + 1; DISK.failAt = Date.now(); }); }, Math.max(0, DISK.gap - (Date.now() - DISK.last)));
+// J4: worldgen.js has read its seed by now: localStorage.getItem is put back as it was (core.js SAVE_SLOT)
+if (SAVE_SLOT.gi) { try { Storage.prototype.getItem = SAVE_SLOT.gi; } catch (e) {} SAVE_SLOT.gi = null; }
+// D5: every hero read from a save goes through migrateProfile, so a packed save (savepack.js) is expanded there first
+{ const mp = migrateProfile; migrateProfile = (pr, ...rest) => mp(typeof saveUnpack === 'function' ? saveUnpack(pr) : pr, ...rest); }
+// J4: the PC server keeps one disk copy per device (saves/slot_<port>.json) and takes no slot name, so the disk copy is slot 1's
+// alone. In slot 2 or 3 nothing reaches it: diskSave writes nothing, and any other call to the disk copy (/save, its list and
+// archive: the closing beacon in diary.js, PREVIOUS HEROES, GET HERO's archive step) answers 'not here' without being sent.
+// Hero codes (/save/share), the market and the rest are untouched.
+const SLOT_DISK = { on: SAVE_SLOT.now === 1, re: /^(\.\/)?save(\/list|\/archive)?([?#]|$)/ };
+if (!SLOT_DISK.on) {
+  try {
+    const f0 = window.fetch.bind(window);
+    window.fetch = (u, o) => (typeof u === 'string' && SLOT_DISK.re.test(u) ? Promise.resolve(new Response('', { status: 404 })) : f0(u, o));
+  } catch (e) {}
+  try {
+    if (navigator.sendBeacon) { const b0 = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = (u, d) => (typeof u === 'string' && SLOT_DISK.re.test(u) ? true : b0(u, d)); }
+  } catch (e) {}
 }
-addEventListener('pagehide', () => { if (DISK.pend && navigator.sendBeacon) { navigator.sendBeacon('save', JSON.stringify(DISK.pend)); DISK.pend = null; } });
+// A6: how many cards Storage at home takes from pickups (a full collection's overflow); generous, far above normal play
+const HOME_STORE_CAP = 500;
+function diskSave(pr) {
+  // (J4: slot 1's alone)
+  if (!SLOT_DISK.on) return;
+  DISK.pend = pr; if (DISK.timer) return;
+  DISK.timer = setTimeout(() => { DISK.timer = null; const p = DISK.pend; DISK.pend = null; if (!p) return; DISK.last = Date.now(); fetch('save', { method: 'POST', body: saveJson(p) }).then(r => { if (!r.ok) throw 0; DISK.okAt = Date.now(); DISK.fails = 0; }).catch(() => { DISK.fails = (DISK.fails || 0) + 1; DISK.failAt = Date.now(); }); }, Math.max(0, DISK.gap - (Date.now() - DISK.last)));
+}
+// (batch 2: not when GET HERO has just put another hero in place, settings.js: the waiting copy is the old hero)
+addEventListener('pagehide', () => { if (DISK.pend && typeof heroMovedAway === 'function' && heroMovedAway()) DISK.pend = null; if (DISK.pend && navigator.sendBeacon) { navigator.sendBeacon('save', saveJson(DISK.pend)); DISK.pend = null; } });
 // at start-up, when the browser has no save but the disk copy does, it comes back (never for a guest joining a friend's room)
 // A save that can't be read (damaged, or written by a test) must never stop the game from opening: it is set aside, untouched,
 // under zenonia_card_hunters_v1_bad, and the game goes on as if there were none, so the disk copy (diskRestore) can put the
 // last good save back.
+// (D3/F5, 2026-11-27: SAVE_BOOT.bad is set when the save could not be read, so the start-up chain can also try the IndexedDB
+// backups; SAVE_BOOT.from names where a restored save came from, for the toast)
+const SAVE_BOOT = { bad: false, from: null };
+// D3 (2026-11-27): THE BACKUP STORE. The three rolling backups (savefile.js) moved out of localStorage, where they shared the ~5 MB
+// with the main save, into IndexedDB (database zch_store, object store kv, key 'zch_backups', the same [{ at, lv, name, data }]
+// list). Defined here, before savefile.js loads, so the start-up restore below can read it too. Every call resolves (never
+// rejects): null / undefined / false when IndexedDB is missing or fails, and savefile.js then keeps using localStorage.
+const BKDB = { name: 'zch_store', store: 'kv', open: null };
+function bkOpen() {
+  if (BKDB.open) return BKDB.open;
+  BKDB.open = new Promise(res => {
+    let done = false; const fin = v => { if (!done) { done = true; res(v); } };
+    try {
+      if (!window.indexedDB) { fin(null); return; }
+      const rq = indexedDB.open(BKDB.name, 1);
+      rq.onupgradeneeded = () => { try { if (!rq.result.objectStoreNames.contains(BKDB.store)) rq.result.createObjectStore(BKDB.store); } catch (e) {} };
+      rq.onsuccess = () => { const db = rq.result; try { db.onversionchange = () => { try { db.close(); } catch (e) {} BKDB.open = null; }; } catch (e) {} fin(db); };
+      rq.onerror = () => fin(null); rq.onblocked = () => fin(null);
+      // (a browser that never answers, as some private modes do: treated as no IndexedDB)
+      setTimeout(() => fin(null), 4000);
+    } catch (e) { fin(null); }
+  });
+  return BKDB.open;
+}
+function bkGet(key) {
+  return bkOpen().then(db => new Promise(res => {
+    if (!db) { res(undefined); return; }
+    try { const rq = db.transaction(BKDB.store, 'readonly').objectStore(BKDB.store).get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(undefined); } catch (e) { res(undefined); }
+  }));
+}
+// read, change and write one key in a single transaction (two tabs can't lose each other's backup); resolves with the value
+// written once the transaction has finished, or null when it failed
+function bkUpdate(key, fn) {
+  return bkOpen().then(db => new Promise(res => {
+    if (!db) { res(null); return; }
+    try {
+      const tx = db.transaction(BKDB.store, 'readwrite'), st = tx.objectStore(BKDB.store); let val = null;
+      const rq = st.get(key);
+      rq.onsuccess = () => { try { val = fn(rq.result); st.put(val, key); } catch (e) { val = null; try { tx.abort(); } catch (e2) {} } };
+      tx.oncomplete = () => res(val); tx.onerror = () => res(null); tx.onabort = () => res(null);
+    } catch (e) { res(null); }
+  }));
+}
+// F5 (2026-11-27): the Android app's Filesystem plugin, reached straight through the native bridge (appbridge.js loads too late
+// for the start-up restore). null outside the app or when the APK lacks the plugin.
+function appFs() {
+  try {
+    const C = window.Capacitor; if (!C || typeof C.isNativePlatform !== 'function' || !C.isNativePlatform() || typeof C.nativePromise !== 'function') return null;
+    const H = C.PluginHeaders; if (!Array.isArray(H) || !H.some(h => h && h.name === 'Filesystem')) return null;
+    return (m, o) => C.nativePromise('Filesystem', m, o || {});
+  } catch (e) { return null; }
+}
+// F5: the app's own copy of the save (appbridge.js writes it; Directory DATA, inside the app's private storage)
+// (J4: per slot; slot 1 keeps these names, slot 2 is zenonia_save_s2.json and zenonia_save_prev_s2.json)
+const APP_SAVE = { file: saveSlotTag('zenonia_save') + '.json', prev: saveSlotTag('zenonia_save_prev') + '.json' };
+// J4: this slot's backup list (savefile.js; slot 1 keeps 'zch_backups') and where an unreadable save is set aside
+const SLOT_KEYS = { backups: saveSlotTag('zch_backups'), bad: SAVE_KEY + '_bad' };
 function safeLoad() {
-  try { let raw = null; try { raw = localStorage.getItem('zenonia_card_hunters_v1'); } catch (e0) {} const g = loadGame(); if (raw && !g) throw new Error('unreadable'); const p = migrateProfile(g); if (p && !Array.isArray(p.gear)) throw new Error('no gear'); return p; }   // (a garbled save reads as nothing: treat it as damaged so a backup can step in)
+  try { let raw = null; try { raw = localStorage.getItem(SAVE_KEY); } catch (e0) {} const g = loadGame(); if (raw && !g) throw new Error('unreadable'); const p = migrateProfile(g); if (p && !Array.isArray(p.gear)) throw new Error('no gear'); return p; }   // (a garbled save reads as nothing: treat it as damaged so a backup can step in)
   catch (e) {
     console.warn('Save could not be read; set aside', e);
-    try { const raw = localStorage.getItem('zenonia_card_hunters_v1'); if (raw) { localStorage.setItem('zenonia_card_hunters_v1_bad', raw); localStorage.removeItem('zenonia_card_hunters_v1'); } } catch (e2) {}
+    SAVE_BOOT.bad = true;
+    try { const raw = localStorage.getItem(SAVE_KEY); if (raw) { localStorage.setItem(SLOT_KEYS.bad, raw); localStorage.removeItem(SAVE_KEY); } } catch (e2) {}
     // the newest backup that reads cleanly takes its place (savefile.js keeps them in 'zch_backups')
-    try { for (const B of JSON.parse(localStorage.getItem('zch_backups') || '[]')) { try { const p = migrateProfile(JSON.parse(B.data)); if (p && Array.isArray(p.gear)) { localStorage.setItem('zenonia_card_hunters_v1', B.data); console.warn('Save restored from a backup'); return p; } } catch (e3) {} } } catch (e4) {}
+    try { for (const B of JSON.parse(localStorage.getItem(SLOT_KEYS.backups) || '[]')) { try { const p = migrateProfile(JSON.parse(B.data)); if (p && Array.isArray(p.gear)) { localStorage.setItem(SAVE_KEY, B.data); console.warn('Save restored from a backup'); SAVE_BOOT.from = 'backup'; return p; } } catch (e3) {} } } catch (e4) {}
     return null;
   }
 }
 function diskRestore() {
-  if (game.saved || /[?&]join=/.test(location.search)) return Promise.resolve();
+  if (game.saved || !SLOT_DISK.on || /[?&]join=/.test(location.search)) return Promise.resolve();
   return fetch('save').then(r => (r.ok ? r.json() : null)).then(p => {
     if (!p || !p.lv || !Array.isArray(p.gear)) return;
     let m; try { m = migrateProfile(p); } catch (e) { return; }   // (a damaged disk copy is left alone too)
     saveGame(p); game.saved = m; game.diskRestored = true;
   }).catch(() => {});
 }
+// D3: a save that could not be read, with no backup left in localStorage (they moved to IndexedDB): the newest IndexedDB backup
+// that reads cleanly takes its place, exactly as safeLoad does with the localStorage ones (before the disk copy is asked)
+function idbBackupRestore() {
+  if (game.saved || !SAVE_BOOT.bad) return Promise.resolve();
+  return bkGet(SLOT_KEYS.backups).then(L => {
+    if (game.saved || !Array.isArray(L)) return;
+    for (const B of L) {
+      let p; try { p = migrateProfile(JSON.parse(B.data)); } catch (e) { p = null; }
+      if (!p || !Array.isArray(p.gear)) continue;
+      try { localStorage.setItem(SAVE_KEY, B.data); } catch (e) {}
+      console.warn('Save restored from a backup'); game.saved = p; SAVE_BOOT.from = 'backup'; return;
+    }
+  }).catch(() => {});
+}
+// F5: in the Android app, when the browser storage has no save (and neither backup nor disk copy brought one back), the app's own
+// copy does, the same way the disk copy does (saveGame, then CONTINUE). Never for a guest joining a friend's room.
+function appFileRestore() {
+  const fs = appFs();
+  if (!fs || game.saved || /[?&]join=/.test(location.search)) return Promise.resolve();
+  const read = path => fs('readFile', { path, directory: 'DATA', encoding: 'utf8' }).then(r => {
+    let p; try { p = JSON.parse(r && r.data); } catch (e) { return null; }
+    if (!p || !p.lv || !Array.isArray(p.gear)) return null;
+    try { return { p, m: migrateProfile(JSON.parse(r.data)) }; } catch (e) { return null; }
+  }).catch(() => null);
+  return read(APP_SAVE.file).then(x => x || read(APP_SAVE.prev)).then(x => {
+    if (!x || game.saved || !x.m) return;
+    saveGame(x.p); game.saved = x.m; game.diskRestored = true; SAVE_BOOT.from = 'app';
+  }).catch(() => {});
+}
 const NO_INPUT = { mx: 0, my: 0, atk: false, spell: [false, false, false], fusion: false };
 
 const game = {
   profile: null, saved: safeLoad(), reveals: [], scene: 'title', world: null, menu: { type: 'title', cur: 0 }, toasts: [],
-  save() { if (this.profile) { if (this.profile.shopBought && this.profile.shopBought.length > 40) this.profile.shopBought = this.profile.shopBought.slice(-24); saveGame(this.profile); this.saved = this.profile; diskSave(this.profile); } },
+  // D1: the browser copy goes through saveQueue (core.js: at most about once a second, at once when the page hides or closes)
+  save() { if (this.profile) { if (this.profile.shopBought && this.profile.shopBought.length > 40) this.profile.shopBought = this.profile.shopBought.slice(-24); saveQueue(this.profile); this.saved = this.profile; diskSave(this.profile); } },
   toast(str, col = '#fff') { this.toasts.push({ str, col, t: 0 }); if (this.toasts.length > 5) this.toasts.shift(); if (col !== '#ff8a8a' || /black hole/i.test(str)) logAdd(this, str, col); },   // (the log keeps what happened, not 'you can't do that')
   openMenu(m) { this.menu = m; },
   closeMenu() { this.menu = null; this.refreshPlayer(); },
@@ -94,6 +205,8 @@ const game = {
     this.toast(typeof homePointOf === 'function' && homePointOf(this.profile) != null ? `Home sweet home in ${homePlace(this.profile)}` : 'Home sweet home — step outside and take the road west into the Wilds', '#ffe9a8');
   },
   backToTitle() {
+    // D1: leaving to the title writes the queued save now
+    try { saveFlush(); } catch (e) {}
     this.profile = this.saved || newProfile(0);
     this.world = makeOverworld(this, { x: ALTAR.x, y: ALTAR.y + 40 }); this.world.player.alpha = 0;
     this.scene = 'title'; this.profile = null; this.arena = null; this.menu = { type: 'title', cur: this.saved ? 1 : 0 };   // (CONTINUE picked when there is a save)
@@ -140,8 +253,11 @@ const game = {
     const pr = this.profile;
     if (typeof SFX !== 'undefined') SFX.pickup();
     if (d.kind === 'card') {
-      if (pr.cards.length >= 120 && !d.force) {   // a full collection never loses a card: it waits in Storage at home (d.force: one-of-a-kind rewards)
-        pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(d.item); this.toast(`Collection full: ${cardName(d.item)} sent to Storage at home`, '#ffd27a'); return;
+      if (pr.cards.length >= 200 && !d.force) {   // a full collection never loses a card: it waits in Storage at home (d.force: one-of-a-kind rewards)
+        pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards = pr.storage.cards || [];
+        // A6: Storage holds up to HOME_STORE_CAP cards (cards already there are never removed); past that a found card is sold for its gold
+        if (pr.storage.cards.length >= HOME_STORE_CAP) { const g = typeof sellCard === 'function' ? sellCard(d.item) : 0; pr.gold = (pr.gold || 0) + g; this.toast(`Storage at home is full (${HOME_STORE_CAP} cards): ${cardName(d.item)} was sold for ${g} G`, '#ffd27a'); return; }
+        pr.storage.cards.push(d.item); this.toast(`Collection full: ${cardName(d.item)} sent to Storage at home`, '#ffd27a'); return;
       }
       pr.cards.push(d.item); logAdd(this, `New card: ${cardName(d.item)} (rank ${RANKS[d.item.tier]})`, rankColor(d.item.tier));
       questEvent(this, 'card');
@@ -457,15 +573,78 @@ function keepFightState(old, fresh) {
 }
 
 // ---------------------------------------------------------------- loop
+// B15 (2026-11-27): the menus' update and draw tables, made once instead of as two new objects (and a dozen closures) every
+// frame. Each entry looks its function up by name when it runs, as the old per-frame tables did, so a function wrapped
+// or replaced by a later script is still the one called; the arguments are the same three.
+const MAIN_MENU_UPDATE = {
+  title: (g, m2, d) => updateTitle(g, m2, d), class: (g, m2, d) => updateClass(g, m2, d), inv: (g, m2, d) => updateInventory(g, m2, d),
+  fusion: (g, m2, d) => updateFusion(g, m2, d), arena: (g, m2, d) => updateArena(g, m2, d), dialog: (g, m2, d) => updateDialog(g, m2, d),
+  login: (g, m2, d) => updateLoginBoard(g, m2, d), season: (g, m2, d) => updateSeason(g, m2, d), tower: (g, m2, d) => updateTowerMenu(g, m2, d),
+  sets: (g, m2, d) => updateSets(g, m2, d), custom: (g, m2, d) => updateCustom(g, m2, d), charpick: (g, m2, d) => updateCharPick(g, m2, d),
+  craft: (g, m2, d) => updateCraft(g, m2, d), glog: (g, m2, d) => updateLog(g, m2, d), credits: (g, m2, d) => updateCredits(g, m2, d),
+  curio: (g, m2, d) => updateCurio(g, m2, d), ritual: (g, m2, d) => updateRitual(g, m2, d), sleep: (g, m2, d) => updateSleep(g, m2, d),
+  homeward: (g, m2, d) => updateHomeward(g, m2, d), decor: (g, m2, d) => updateDecor(g, m2, d), decorplace: (g, m2, d) => updateDecorPlace(g, m2, d),
+  trophies: (g, m2, d) => updateTrophies(g, m2, d), heropartner: (g, m2, d) => updateHeroPartner(g, m2, d),
+  pstyle: (g, m2, d) => updatePartnerStyle(g, m2, d), evilpick: (g, m2, d) => updateEvilPick(g, m2, d),
+  partnerwarn: (g, m2, d) => updatePartnerWarn(g, m2, d), gacha: (g, m2, d) => updateGacha(g, m2, d), quest: (g, m2, d) => updateQuestMenu(g, m2, d),
+  journey: (g, m2, d) => updateJourneyMenu(g, m2, d), trials: (g, m2, d) => updateTrialsMenu(g, m2, d), tlfish: (g, m2, d) => updateFish(g, m2, d),
+  tlforge: (g, m2, d) => updateForge(g, m2, d), tlduel: (g, m2, d) => updateDuel(g, m2, d), tlboard: (g, m2, d) => updateBoard(g, m2, d),
+  tlcrier: (g, m2, d) => updateCrier(g, m2, d), tlbook: (g, m2, d) => updateFishBook(g, m2, d), hub: (g, m2, d) => updateHub(g, m2, d),
+  vs: (g, m2, d) => updateVs(g, m2, d), pvpres: (g, m2, d) => updatePvpRes(g, m2, d), zones: (g, m2, d) => updateZones(g, m2, d),
+  pause: (g, m2, d) => updatePause(g, m2, d), shop: (g, m2, d) => updateShop(g, m2, d), storage: (g, m2, d) => updateStorage(g, m2, d),
+  pedestal: (g, m2, d) => updatePedestal(g, m2, d), kitchen: (g, m2, d) => updateKitchen(g, m2, d), plant: (g, m2, d) => updatePlant(g, m2, d),
+  farm: (g, m2, d) => updateFarmMenu(g, m2, d), pantry: (g, m2, d) => updatePantry(g, m2, d), wardrobe: (g, m2, d) => updateWardrobe(g, m2, d),
+  dining: (g, m2, d) => updateDining(g, m2, d), pet: (g, m2, d) => updatePetMenu(g, m2, d), campfire: (g, m2, d) => updateCampfire(g, m2, d),
+  titles: (g, m2, d) => updateTitlesMenu(g, m2, d), travel: (g, m2, d) => updateTravel(g, m2, d), goddess: (g, mm, dt) => updateGoddess(g, mm, dt),
+  buyhome: (g, m2, d) => updateBuyHome(g, m2, d), homepoint: (g, m2, d) => updateHomePoint(g, m2, d), journal: (g, m2, d) => updateJournal(g, m2, d),
+  netmenu: (g, m2, d) => updateNetMenu(g, m2, d), ntrade: (g, m2, d) => updateNetTrade(g, m2, d), ntask: (g, m2, d) => updateNetAsk(g, m2, d),
+  nduelask: (g, m2, d) => updateNetDuelAsk(g, m2, d), nrunask: (g, m2, d) => updateNetRunAsk(g, m2, d),
+  layerscene: (g, m2, d) => updateLayerScene(g, m2, d), raid: (g, m2, d) => updateRaidMenu(g, m2, d), dev: (g, m2, d) => updateDev(g, m2, d),
+  mbook: (g, m2, d) => updateMonsterBook(g, m2, d), dojoboard: (g, m2, d) => updateDojoBoard(g, m2, d),
+  dojoroad: (g, m2, d) => updateDojoRoad(g, m2, d), market: (g, m2, d) => updateMarket(g, m2, d), mail: (g, m2, d) => updateMail(g, m2, d),
+  echo: (g, m2) => updateEchoHall(g, m2), lvcards: (g, m2) => updateLevelCards(g, m2), asc: (g, m2) => updateAscMenu(g, m2),
+  wrshop: (g, m2) => updateWrShop(g, m2), soulaltar: (g, m2) => updateSoulAltar(g, m2), rank: (g, m2) => updateRank(g, m2),
+  heart: (g, m2) => updateHeart(g, m2)
+};
+const MAIN_MENU_DRAW = {
+  title: (g, m2, t) => drawTitle(g, m2, t), class: (g, m2, t) => drawClass(g, m2, t), inv: (g, m2, t) => drawInventory(g, m2, t),
+  fusion: (g, m2, t) => drawFusion(g, m2, t), arena: (g, m2, t) => drawArenaMenu(g, m2, t), dialog: (g, m2, t) => drawDialog(g, m2, t),
+  login: (g, m2, t) => drawLoginBoard(g, m2, t), season: (g, m2, t) => drawSeason(g, m2, t), tower: (g, m2, t) => drawTowerMenu(g, m2, t),
+  sets: (g, m2, t) => drawSets(g, m2, t), custom: (g, m2, t) => drawCustom(g, m2, t), charpick: (g, m2, t) => drawCharPick(g, m2, t),
+  craft: (g, m2, t) => drawCraft(g, m2, t), glog: (g, m2, t) => drawLog(g, m2, t), credits: (g, m2, t) => drawCredits(g, m2, t),
+  curio: (g, m2, t) => drawCurio(g, m2, t), ritual: (g, m2, t) => drawRitual(g, m2, t), sleep: (g, m2, t) => drawSleep(g, m2, t),
+  homeward: (g, m2, t) => drawHomeward(g, m2, t), decor: (g, m2, t) => drawDecor(g, m2, t), decorplace: (g, m2, t) => drawDecorPlace(g, m2, t),
+  trophies: (g, m2, t) => drawTrophies(g, m2, t), heropartner: (g, m2, t) => drawHeroPartner(g, m2, t),
+  pstyle: (g, m2, t) => drawPartnerStyle(g, m2, t), evilpick: (g, m2, t) => drawEvilPick(g, m2, t),
+  partnerwarn: (g, m2, t) => drawPartnerWarn(g, m2, t), gacha: (g, m2, t) => drawGacha(g, m2, t), quest: (g, m2, t) => drawQuestMenu(g, m2, t),
+  journey: (g, m2, t) => drawJourneyMenu(g, m2, t), trials: (g, m2, t) => drawTrialsMenu(g, m2, t), tlfish: (g, m2, t) => drawFish(g, m2, t),
+  tlforge: (g, m2, t) => drawForge(g, m2, t), tlduel: (g, m2, t) => drawDuel(g, m2, t), tlboard: (g, m2, t) => drawBoard(g, m2, t),
+  tlcrier: (g, m2, t) => drawCrier(g, m2, t), tlbook: (g, m2, t) => drawFishBook(g, m2, t), hub: (g, m2, t) => drawHub(g, m2, t),
+  vs: (g, m2, t) => drawVs(g, m2, t), pvpres: (g, m2, t) => drawPvpRes(g, m2, t), zones: (g, m2, t) => drawZones(g, m2, t),
+  pause: (g, m2, t) => drawPause(g, m2, t), shop: (g, m2, t) => drawShop(g, m2, t), storage: (g, m2, t) => drawStorage(g, m2, t),
+  pedestal: (g, m2, t) => drawPedestal(g, m2, t), kitchen: (g, m2, t) => drawKitchen(g, m2, t), plant: (g, m2, t) => drawPlant(g, m2, t),
+  farm: (g, m2, t) => drawFarmMenu(g, m2, t), pantry: (g, m2, t) => drawPantry(g, m2, t), wardrobe: (g, m2, t) => drawWardrobe(g, m2, t),
+  dining: (g, m2, t) => drawDining(g, m2, t), pet: (g, m2, t) => drawPetMenu(g, m2, t), campfire: (g, m2, t) => drawCampfireMenu(g, m2, t),
+  titles: (g, m2, t) => drawTitlesMenu(g, m2, t), travel: (g, m2, t) => drawTravel(g, m2, t), goddess: (g, mm, now) => drawGoddess(g, mm, now),
+  buyhome: (g, m2, t) => drawBuyHome(g, m2, t), homepoint: (g, m2, t) => drawHomePoint(g, m2, t), journal: (g, m2, t) => drawJournal(g, m2, t),
+  netmenu: (g, m2, t) => drawNetMenu(g, m2, t), ntrade: (g, m2, t) => drawNetTrade(g, m2, t), ntask: (g, m2, t) => drawNetAsk(g, m2, t),
+  nduelask: (g, m2, t) => drawNetDuelAsk(g, m2, t), nrunask: (g, m2, t) => drawNetRunAsk(g, m2, t),
+  layerscene: (g, m2, t) => drawLayerScene(g, m2, t), raid: (g, m2, t) => drawRaidMenu(g, m2, t), dev: (g, m2, t) => drawDev(g, m2, t),
+  mbook: (g, m2, t) => drawMonsterBook(g, m2, t), dojoboard: (g, m2, t) => drawDojoBoard(g, m2, t), dojoroad: (g, m2, t) => drawDojoRoad(g, m2, t),
+  market: (g, m2, t) => drawMarket(g, m2, t), mail: (g, m2, t) => drawMail(g, m2, t), echo: (g, m2, t) => drawEchoHall(g, m2, t),
+  lvcards: (g, m2, t) => drawLevelCards(g, m2, t), asc: (g, m2, n) => drawAscMenu(g, m2, n), wrshop: (g, m2, n) => drawWrShop(g, m2, n),
+  soulaltar: (g, m2, n) => drawSoulAltar(g, m2, n), rank: (g, m2, n) => drawRank(g, m2, n), heart: (g, m2, n) => drawHeart(g, m2, n)
+};
 let last = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);   // asked for first, so an error in one frame can't stop the game for good
-  if (typeof SET !== 'undefined' && SET.fps === 30 && now - last < 29) return;   // FRAME RATE 30 (settings.js; phones start there): every other screen frame is skipped, so a phone runs cooler
+  // (FRAME RATE caps at the chosen rate, 2026-11-27: 60 ran at 90-120 on fast phone screens, hot and hungry for battery)
+  if (now - last < (typeof SET !== 'undefined' && SET.fps === 30 ? 29 : 15)) return;   // FRAME RATE 30 (settings.js; phones start there): every other screen frame is skipped, so a phone runs cooler
   const dt = Math.max(0, Math.min(50, now - last)); last = now;
   if (!game.menu && game.scene === 'hub') game.menu = hubMenu();   // closing Deck / Summon / Versus returns to the hub
   const m = game.menu;
   if (m) {
-    ({ title: updateTitle, class: updateClass, inv: updateInventory, fusion: updateFusion, arena: updateArena, dialog: updateDialog, login: updateLoginBoard, season: updateSeason, tower: updateTowerMenu, sets: updateSets, custom: updateCustom, charpick: updateCharPick, craft: updateCraft, glog: updateLog, credits: (g, m2, d) => updateCredits(g, m2, d), curio: updateCurio, ritual: updateRitual, sleep: updateSleep, decor: updateDecor, decorplace: updateDecorPlace, trophies: updateTrophies, heropartner: updateHeroPartner, pstyle: updatePartnerStyle, evilpick: updateEvilPick, partnerwarn: updatePartnerWarn, gacha: updateGacha, quest: updateQuestMenu, journey: updateJourneyMenu, trials: updateTrialsMenu, tlfish: updateFish, tlforge: updateForge, tlduel: updateDuel, tlboard: updateBoard, tlcrier: updateCrier, tlbook: updateFishBook, hub: updateHub, vs: updateVs, pvpres: updatePvpRes, zones: updateZones, pause: updatePause, shop: updateShop, storage: updateStorage, pedestal: updatePedestal, kitchen: updateKitchen, plant: updatePlant, farm: updateFarmMenu, pantry: updatePantry, wardrobe: updateWardrobe, dining: updateDining, pet: updatePetMenu, campfire: updateCampfire, titles: updateTitlesMenu, travel: updateTravel, goddess: (g, mm, dt) => updateGoddess(g, mm, dt), buyhome: updateBuyHome, homepoint: updateHomePoint, journal: updateJournal, netmenu: updateNetMenu, ntrade: updateNetTrade, ntask: updateNetAsk, nduelask: updateNetDuelAsk, nrunask: updateNetRunAsk, layerscene: updateLayerScene, raid: updateRaidMenu, dev: updateDev, mbook: (g, m2, d) => updateMonsterBook(g, m2, d), dojoboard: (g, m2, d) => updateDojoBoard(g, m2, d), dojoroad: (g, m2, d) => updateDojoRoad(g, m2, d), market: (g, m2, d) => updateMarket(g, m2, d) })[m.type](game, m, dt);
+    MAIN_MENU_UPDATE[m.type](game, m, dt);
     if (game.world && game.scene === 'title') { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
   } else if (game.scene === 'world') { if (game.net && game.net.role === 'guest') netGuestFrame(game, dt); else updateWorldScene(dt); }   // (an online guest only draws the host's world: net.js)
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)
@@ -473,14 +652,14 @@ function frame(now) {
   frameReset();   // (core.js: no leftover filter or blend from the last frame)
   drawScene(now);
   const mm = game.menu;
-  if (mm) ({ title: drawTitle, class: drawClass, inv: drawInventory, fusion: drawFusion, arena: drawArenaMenu, dialog: drawDialog, login: drawLoginBoard, season: drawSeason, tower: drawTowerMenu, sets: drawSets, custom: drawCustom, charpick: drawCharPick, craft: drawCraft, glog: drawLog, credits: (g, m2, t) => drawCredits(g, m2, t), curio: drawCurio, ritual: drawRitual, sleep: drawSleep, decor: drawDecor, decorplace: drawDecorPlace, trophies: drawTrophies, heropartner: drawHeroPartner, pstyle: drawPartnerStyle, evilpick: drawEvilPick, partnerwarn: drawPartnerWarn, gacha: drawGacha, quest: drawQuestMenu, journey: drawJourneyMenu, trials: drawTrialsMenu, tlfish: drawFish, tlforge: drawForge, tlduel: drawDuel, tlboard: drawBoard, tlcrier: drawCrier, tlbook: drawFishBook, hub: drawHub, vs: drawVs, pvpres: drawPvpRes, zones: drawZones, pause: drawPause, shop: drawShop, storage: drawStorage, pedestal: drawPedestal, kitchen: drawKitchen, plant: drawPlant, farm: drawFarmMenu, pantry: drawPantry, wardrobe: drawWardrobe, dining: drawDining, pet: drawPetMenu, campfire: drawCampfireMenu, titles: drawTitlesMenu, travel: drawTravel, goddess: (g, mm, now) => drawGoddess(g, mm, now), buyhome: drawBuyHome, homepoint: drawHomePoint, journal: drawJournal, netmenu: drawNetMenu, ntrade: drawNetTrade, ntask: drawNetAsk, nduelask: drawNetDuelAsk, nrunask: drawNetRunAsk, layerscene: drawLayerScene, raid: drawRaidMenu, dev: drawDev, mbook: (g, m2, t) => drawMonsterBook(g, m2, t), dojoboard: (g, m2, t) => drawDojoBoard(g, m2, t), dojoroad: (g, m2, t) => drawDojoRoad(g, m2, t), market: (g, m2, t) => drawMarket(g, m2, t) })[mm.type](game, mm, now);
+  if (mm) MAIN_MENU_DRAW[mm.type](game, mm, now);
   playTick(game, dt);   // the playtime clock (journey.js)
   drawReveals(dt, now);
   drawToasts(dt);
   endFrameInput();
 }
 
-preloadAll().then(diskRestore).then(() => new Promise(r => setTimeout(r, 30))).then(() => {   // (a moment for the 'Building' line to show)
+preloadAll().then(idbBackupRestore).then(diskRestore).then(appFileRestore).then(() => new Promise(r => setTimeout(r, 30))).then(() => {   // (a moment for the 'Building' line to show)
   // title backdrop: the town with villagers wandering
   game.profile = game.saved || newProfile(0);
   game.world = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 });
@@ -491,10 +670,47 @@ preloadAll().then(diskRestore).then(() => new Promise(r => setTimeout(r, 30))).t
   if (auto && game.saved) { game.profile = game.saved; game.closeMenu(); game.goHub(); }   // just made a new hero: their new world is ready
   { let sec = false; try { sec = sessionStorage.getItem('zch_secret') === '1'; sessionStorage.removeItem('zch_secret'); } catch (e) {}
     if (sec && game.profile) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f'); }   // (the secret Assassin name, ui.js customDone)
-  if (game.diskRestored) { game.toast(`Save restored from disk: ${(game.saved.look && game.saved.look.name) || 'your hero'}, Lv ${game.saved.lv}`, '#8fffb0'); if (game.menu && game.menu.type === 'title') game.menu.cur = 1; }   // (CONTINUE picked)
+  // J4: just switched hero slots (saveslots.js): an empty slot opens straight on choosing a new hero, a filled one says whose it is
+  { let sw = null; try { sw = sessionStorage.getItem('zch_slotgo'); sessionStorage.removeItem('zch_slotgo'); } catch (e) {}
+    if (sw && !auto) {
+      if (!game.saved) { if (sw === 'new') game.menu = { type: 'class', cur: 0 }; game.toast(`Hero slot ${SAVE_SLOT.now} · a new hero begins here`, '#ffe9a8'); }
+      else { if (game.menu && game.menu.type === 'title') game.menu.cur = 1; game.toast(`Hero slot ${SAVE_SLOT.now} · ${(game.saved.look && game.saved.look.name) || 'Hero'}, Lv ${game.saved.lv || 1}`, '#ffe9a8'); }
+    } }
+  if (game.diskRestored || SAVE_BOOT.from === 'backup') { game.toast(`Save restored from ${SAVE_BOOT.from === 'app' ? "the app's own copy" : SAVE_BOOT.from === 'backup' ? 'a backup' : 'disk'}: ${(game.saved.look && game.saved.look.name) || 'your hero'}, Lv ${game.saved.lv}`, '#8fffb0'); if (game.menu && game.menu.type === 'title') game.menu.cur = 1; }   // (CONTINUE picked)
   { const s = document.getElementById('load'); if (s) s.remove(); }
   requestAnimationFrame(frame);
 });
 
 window.GAME = game;
 
+
+// E18 (2026-11-27): SHARP PIXELS. core.js fitCanvas stretches the canvas to fill the window by any fraction, which blurs the
+// pixel art. Where the window allows, the canvas is shown at a whole-number multiple of its own pixels instead (one canvas pixel
+// = 1, 2, 3... screen pixels, measured in device pixels so a phone's or a zoomed screen's pixel ratio counts), letterboxed in
+// the dark page, when that loses less than PIXFIT.lose of the size; otherwise the full fit stays. It runs after core.js's own
+// listeners (registered later), also on visualViewport resize and orientationchange, and then lets touch.js re-place its buttons.
+const PIXFIT = { lose: 0.15, on: true };
+function pixFit() {
+  const vv = window.visualViewport, W = Math.min(innerWidth, vv && vv.width ? vv.width : innerWidth), H = Math.min(innerHeight, vv && vv.height ? vv.height : innerHeight);
+  const s = Math.min(W / VW, H / VH); if (!(s > 0)) return;
+  let w = Math.floor(VW * s), h = Math.floor(VH * s);
+  if (PIXFIT.on) {
+    const dpr = window.devicePixelRatio || 1, n = Math.floor(w * dpr / cv.width);
+    const iw = cv.width * n / dpr, ih = cv.height * n / dpr;
+    if (n >= 1 && iw >= w * (1 - PIXFIT.lose) && iw <= W + 0.5 && ih <= H + 0.5) { w = iw; h = ih; }
+  }
+  const sw = w + 'px', sh = h + 'px';
+  if (cv.style.width !== sw) cv.style.width = sw;
+  if (cv.style.height !== sh) cv.style.height = sh;
+}
+fitCanvas = pixFit;
+{
+  let again = 0;
+  const refit = () => { pixFit(); if (typeof TOUCH !== 'undefined' && TOUCH.refit) TOUCH.refit(); };
+  // (a phone reports its new size a moment after it turns: fit again shortly after)
+  const later = () => { refit(); clearTimeout(again); again = setTimeout(refit, 250); };
+  addEventListener('resize', later); addEventListener('orientationchange', later);
+  if (window.visualViewport) visualViewport.addEventListener('resize', later);
+  try { new ResizeObserver(() => pixFit()).observe(document.documentElement); } catch (e) {}
+  pixFit();
+}

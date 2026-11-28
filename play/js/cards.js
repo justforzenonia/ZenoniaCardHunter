@@ -36,11 +36,7 @@ function gleam(x, y, s, col, a = 1) {
 // Nothing on the face moves; rarity reads from colour, badge, pips and (A and up) a steady glow.
 const PRISM = ['#ff6a6a', '#ffb84a', '#fff06a', '#6aff8a', '#5ac8ff', '#8a6aff', '#ff6ad8'];
 const rankSolid = t => RANK_COL[t] === 'rainbow' ? '#e8e0ff' : RANK_COL[t];
-function prismGrad(x, y, w, h) {
-  const g = ctx.createLinearGradient(x, y, x + w, y + h);
-  PRISM.forEach((c, i) => g.addColorStop(i / (PRISM.length - 1), c));
-  return g;
-}
+// C9 (2026-11-27): prismGrad() removed here, it was never called.
 function shade(hex, k) {   // k > 0 lightens toward white, k < 0 darkens
   const n = parseInt(hex.slice(1), 16), f = v => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k));
   return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`;
@@ -55,15 +51,38 @@ function cardFit(x, y, w, h) {   // the card keeps its proportions inside the gi
   return { x: x + (w - cw) / 2, y: y + (h - ch) / 2, w: cw, h: ch };
 }
 // text shrunk to fit a width (never below `min`)
-// card display fonts: Impact for numbers and rank letters (trading-card stat look), Bahnschrift for names and labels
-const CARD_NUM = 'Impact, "Haettenschweiler", "Arial Narrow Bold", sans-serif';
-const CARD_TITLE = 'Bahnschrift, "Segoe UI", sans-serif';
+// card display fonts: the game's own bundled Fredoka first (assets/fonts, loaded by core.js), so a phone draws the same letters as
+// the PC; Impact and Bahnschrift are Windows-only, and Android fell back to a plain font (2026-11-27, improvement list E4)
+const CARD_NUM = '"Fredoka", Impact, "Arial Narrow Bold", sans-serif';
+const CARD_TITLE = '"Fredoka", Bahnschrift, "Segoe UI", sans-serif';
+// READABLE CARD TEXT (2026-11-27, improvement list E4): card words shrank to fit down to ~3 px. Now text the card asks for at 5.5 px
+// or more (a card at popup size) is drawn at 7 px at least, and a fit never shrinks it below 7; a word too long even then ends in '…'.
+// Tiny thumbnails (asked below 5.5 px) keep their old sizes.
+const CARD_MIN_PX = 7, CARD_LIFT_FROM = 5.5;
+const cardLift = s => (s >= CARD_LIFT_FROM ? Math.max(CARD_MIN_PX, s) : s);
+// cut a string with '…' until measure(str) fits maxW
+function cardEllip(str, maxW, measure) {
+  str = String(str); if (measure(str) <= maxW) return str;
+  let s = str; while (s.length > 1 && measure(s + '…') > maxW) s = s.slice(0, -1).trimEnd();
+  return s + '…';
+}
+// fit for the ct() helper: the size to draw (lifted, never below 7 when lifted) and the string, cut with '…' if it still overflows
+function cardFitCt(str, maxW, size, bold = true) {
+  const L = cardLift(size), f = fitSize(str, maxW, L, Math.min(L, CARD_MIN_PX));
+  return { s: f, str: ctw(str, f, bold) > maxW ? cardEllip(str, maxW, q => ctw(q, f, bold)) : str };
+}
 function fitText(str, cx, cy, maxW, size, col, min = 3.6, weight = 800, align = 'center', stroke = true, family = FONT) {
   // card text may go smaller than the UI font's 8 px floor (the canvas is drawn at 2x, so 4 px stays crisp)
   const px = v => v * 1.1;
-  let s = size;
+  // (2026-11-27, improvement list E4) lifted to 7 px on normal-size cards; the fit stops at 7, then words get '…' (numbers may still shrink)
+  let s = cardLift(size); const floor = Math.max(min, Math.min(s, CARD_MIN_PX));
+  str = String(str);
   ctx.font = `${weight} ${px(s)}px ${family}`;
-  while (s > min && ctx.measureText(str).width > maxW) { s -= 0.25; ctx.font = `${weight} ${px(s)}px ${family}`; }
+  while (s > floor && ctx.measureText(str).width > maxW) { s -= 0.25; ctx.font = `${weight} ${px(s)}px ${family}`; }
+  if (ctx.measureText(str).width > maxW) {
+    if (family === CARD_NUM || /^[\d\s.,+%×⚔💧\-]*$/.test(str)) { while (s > min && ctx.measureText(str).width > maxW) { s -= 0.25; ctx.font = `${weight} ${px(s)}px ${family}`; } }
+    else str = cardEllip(str, maxW, q => ctx.measureText(q).width);
+  }
   ctx.textAlign = align; ctx.textBaseline = 'middle';
   if (stroke) { ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(0.8, px(s) / 4.5); ctx.strokeStyle = 'rgba(6,4,12,0.9)'; ctx.strokeText(str, cx, cy); }
   ctx.fillStyle = col; ctx.fillText(str, cx, cy);
@@ -100,7 +119,10 @@ function cardNameText(str, cx, cy, maxW, size, t, now) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = `${size * (size < 6 ? 0.02 : 0.06) * RES}px`;
   let fs = size;
   const set = () => { ctx.font = `700 ${fs * 1.1}px ${CARD_TITLE}`; };
-  set(); while (fs > 3.4 && ctx.measureText(str).width > maxW) { fs -= 0.2; set(); }
+  // (2026-11-27, improvement list E4) the name stops shrinking at 7 px (or its asked size, if smaller); a longer name ends in '…'
+  const floor = Math.min(fs, CARD_MIN_PX);
+  set(); while (fs > floor && ctx.measureText(str).width > maxW) { fs -= 0.2; set(); }
+  str = cardEllip(str, maxW, q => ctx.measureText(q).width);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
   ctx.fillStyle = 'rgba(0,0,0,0.9)'; ctx.fillText(str, cx + fs * 0.06, cy + fs * 0.12);   // soft drop
   ctx.lineWidth = Math.max(1, fs * 0.26); ctx.strokeStyle = '#04030a'; ctx.strokeText(str, cx, cy);
@@ -178,17 +200,19 @@ function drawCardFrameArt(c, x0, y0, w0, h0, now, opt) {
     ct(c.fusion ? '✦' : EL_GLYPH[el] || '•', ox, oy + 0.4, '#ffffff', Math.max(4, 15 * k)); }
   // the rank strip: the rank in its colour, set right
   // (opt.noRank: no rank, for the cards flying from the fusion circle, layerswords.js)
-  if (!opt.noRank && !opt.bare) { const [rx, ry, rw, rh] = B(CF.rank), str = `RANK ${RANKS[t]}`; ct(str, rx + rw - 12 * k, ry + rh / 2, col, fitSize(str, rw * 0.55, Math.min(rh * 0.95, 8 * k)), 'right'); }   // inside the strip, clear of the frame
+  if (!opt.noRank && !opt.bare) { const [rx, ry, rw, rh] = B(CF.rank), str = (c && c.hl ? rankLabel(c) : `RANK ${RANKS[t]}`); const F7 = cardFitCt(str, rw * 0.55, Math.min(rh * 0.95, 8 * k)); ct(F7.str, rx + rw - 12 * k, ry + rh / 2, col, F7.s, 'right'); }   // inside the strip, clear of the frame (7 px at popup size: improvement list E4)
   // the type line: [ element ] and the spell's name
   if (!opt.bare) { const [tx, ty, tw, th] = B(CF.type), base = Math.max(3.4, 7.6 * k);
     let line = c.fusion ? `[ FUSION · ${c.fusion.length} cards ]` : `[ ${ELEMENTS[sp.el].name} / ${sp.sup ? sp.sup.label : ARCH[sp.arch].name} ]  ${sp.name}`;
-    if (sp && ctw(line, 3.6) > tw - 8 * k) line = `[ ${ELEMENTS[sp.el].name} ] ${sp.name}`;   // too long even small: drop the spell's kind
-    ct(line, tx + 4 * k, ty + th / 2 + 0.3, F.ink === '#2a2014' ? '#f0e8d8' : F.ink, fitSize(line, tw - 8 * k, base), 'left'); }
+    // (the "too long" test at the smallest size the line may now take: 7 px on a popup-size card, improvement list E4)
+    if (sp && ctw(line, Math.min(cardLift(base), CARD_MIN_PX)) > tw - 8 * k) line = `[ ${ELEMENTS[sp.el].name} ] ${sp.name}`;   // too long even small: drop the spell's kind
+    // (2026-11-27, improvement list E4) at least 7 px on a popup-size card; a line too long then ends in '…'
+    const F7 = cardFitCt(line, tw - 8 * k, base); ct(F7.str, tx + 4 * k, ty + th / 2 + 0.3, F.ink === '#2a2014' ? '#f0e8d8' : F.ink, F7.s, 'left'); }
   // the effect box: the spell, then each passive, wrapped to fit (only on the larger cards)
   if (detail && !opt.bare) {
     // a card with many passives shows them short (the effect alone, in the bright ink) in bigger type; Details has the rest
     const pvs = cardPassives(c), many = pvs.length >= 3, short = sp && (sp.sup ? `${sp.name}: ${sp.desc}.` : SPECIES[c.sp].spell.short);
-    const [fx, fy, fw] = B(CF.fx), [, , f2w] = B(CF.fx2), sz = Math.max(many ? 5.6 : 4, 9 * k), lh = sz * 1.25, tan = F.ink === '#2a2014'; let ly = fy + 4 * k + sz / 2;
+    const [fx, fy, fw] = B(CF.fx), [, , f2w] = B(CF.fx2), sz = cardLift(Math.max(many ? 5.6 : 4, 9 * k)), lh = sz * 1.25, tan = F.ink === '#2a2014'; let ly = fy + 4 * k + sz / 2;
     const bottom = y + CF.fx2[3] * k - sz / 2, put = (str, colr, indent = 0) => {
       for (const L of wrapLines(str, (ly > y + CF.fx[3] * k ? f2w : fw) - 10 * k - indent, sz, tan)) { if (ly > bottom) return; if (tan) cardInk(L, fx + 4 * k + indent, ly, colr, sz); else ct(L, fx + 4 * k + indent, ly, colr, sz, 'left', false); ly += lh; }   // (the tan box's ink is bold: measured bold, or lines ran off the box)
     };
@@ -197,7 +221,8 @@ function drawCardFrameArt(c, x0, y0, w0, h0, now, opt) {
     for (const pv of pvs) { const fxt = PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1)); put(many ? `◆ ${fxt}` : `◆ ${passiveName(pv)} — ${fxt}`, many ? F.ink : F.soft, 0); }
   }
   // the stat plate: power, MP, and the cooldown
-  if (!opt.bare) { const st = (r, str, colr) => { const [sx, sy, sw, sh] = B(r); ct(str, sx + sw / 2, sy + sh / 2 + 0.3, colr, Math.max(3.6, 8 * k)); };
+  // (2026-11-27, improvement list E4) the stats reach 7 px on a popup-size card, fitted to their boxes
+  if (!opt.bare) { const st = (r, str, colr) => { const [sx, sy, sw, sh] = B(r), F7 = cardFitCt(String(str), sw - 1, Math.max(3.6, 8 * k)); ct(F7.str, sx + sw / 2, sy + sh / 2 + 0.3, colr, F7.s); };
     st(CF.pow, sp && sp.stat ? pow : `⚔${pow}`, '#ffe2b0'); st(CF.mp, c.fusion ? 'FUSE' : `💧${sp.mp}`, '#c8ecff'); if (sp) st(CF.cd, `CD ${(sp.cd / 1000).toFixed(1)}s`, '#e0e0e8'); }
   if (opt.badge) { const gx = x + w - 10 * k, gy = y + 10 * k; ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.arc(gx, gy, Math.max(4, 8 * k), 0, Math.PI * 2); ctx.fill(); ct(opt.badge, gx, gy + 0.3, '#2a1404', Math.max(4, 8 * k)); }
   ctx.restore();
@@ -266,7 +291,7 @@ function drawCardFront(c, x0, y0, w0, h0, now, opt = {}) {
   ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#0e1a3a'; ctx.beginPath(); ctx.arc(ex, ey, er * 0.74, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = prism ? holo(now) : '#ffd860'; ctx.lineWidth = Math.max(0.6, 1 * u); ctx.beginPath(); ctx.arc(ex, ey, er * 0.74, 0, Math.PI * 2); ctx.stroke();
-  fitText(RANKS[t], ex, ey + 0.6, er * 1.3, Math.max(4.4, er * 1.05), prism ? holo(now) : '#ffd860', 3, 400, 'center', true, CARD_NUM);
+  fitText(rankStr(c, t), ex, ey + 0.6, er * 1.3, Math.max(4.4, er * 1.05), prism ? holo(now) : '#ffd860', 3, 400, 'center', true, CARD_NUM);
   if (sp && !tiny) {
     const mx = x + 9 * u, my = ey + er + 10 * u, mr = Math.max(3.4, 7 * u);
     ctx.fillStyle = 'rgba(14,26,58,0.88)'; ctx.beginPath(); ctx.moveTo(x, my - mr - 1.5 * u); ctx.lineTo(mx + mr * 0.4, my - mr - 1.5 * u); ctx.arc(mx, my, mr + 1.5 * u, -Math.PI / 2, Math.PI / 2); ctx.lineTo(x, my + mr + 1.5 * u); ctx.closePath(); ctx.fill();
@@ -410,34 +435,4 @@ function drawCardFlip(c, cx, cy, w, h, k, now, detail = true) {
 }
 
 // ---------------------------------------------------------------- info box (passive + spell)
-function cardInfoBox(c, x, y, w, h, now, tier) {
-  const fs = Math.max(5, w * 0.066), lh = fs * 1.22, pad = Math.max(2, w * 0.05);
-  const rc = tier == null || tier === 9 ? '#8a6ad8' : RANK_COL[tier];
-  const g = ctx.createLinearGradient(0, y, 0, y + h);
-  g.addColorStop(0, shade(rc, -0.62)); g.addColorStop(1, shade(rc, -0.78));
-  ctx.globalAlpha = 0.94; ctx.fillStyle = g; rrect(ctx, x, y, w, h, 4); ctx.fill(); ctx.globalAlpha = 1;
-  ctx.strokeStyle = shade(rc, 0.1); ctx.lineWidth = 0.9; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 4); ctx.stroke();
-  ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 0.6; rrect(ctx, x + 1.5, y + 1.5, w - 3, h - 3, 3); ctx.stroke();
-  const lines = [[cardName(c).toUpperCase(), shade(rc, 0.55), true]];
-  const pv = cardPassives(c);
-  for (const p of pv.slice(0, c.fusion ? pv.length : 1)) lines.push(['◆ ' + passiveName(p), '#8fd0ff', true], [PASSIVES[p.id].fmt(passiveValue(p.id, p.tier) * (p.mul || 1)), '#d8e8ff', false]);
-  if (c.fusion) lines.push(['✦ FUSION ATTACK', '#ffd23f', true], [`${c.fusion.length} monsters · power ${fusionPower(c)}`, '#ffe9a8', false]);
-  else {
-    const sp = cardSpell(c);
-    lines.push(['✦ ' + sp.name, ELEMENTS[sp.el].col, true], [sp.sup ? `${sp.sup.label} · ${sp.desc} · ${sp.mp} MP` : `${ARCH[sp.arch].name} · ${ELEMENTS[sp.el].name} · ${sp.power} pow · ${sp.mp} MP`, '#e8dcc8', false]);
-  }
-  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  let yy = y + pad + fs * 0.6;
-  for (const [str, col, bold] of lines) {
-    ctx.font = `${bold ? 800 : 600} ${fs}px ${FONT}`;
-    // wrap to the box width
-    let line = '';
-    for (const word of trSplit(str)) {
-      const tst = line ? line + trSp() + word : word;
-      if (ctx.measureText(tst).width > w - pad * 2 && line) { ctx.fillStyle = col; ctx.fillText(line, x + pad, yy); yy += lh; line = word; } else line = tst;
-    }
-    ctx.fillStyle = col; ctx.fillText(line, x + pad, yy); yy += lh * (bold ? 1 : 1.25);
-  }
-  ctx.restore();
-}
+// C9 (2026-11-27): cardInfoBox() removed here, it was never called.

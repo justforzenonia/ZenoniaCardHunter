@@ -7,13 +7,44 @@ const JOURNAL = [
   { id: 'album', title: 'ALBUM', sub: 'Your photos (F2 takes one)', col: '#ffd0e8' },
   { id: 'guide', title: 'GUIDE', sub: 'Every system explained, in a new tab', col: '#b8e0a0' },
 ];
-{
-  const at = PAUSE_OPTS.findIndex(o => o.id === 'unlocks');
-  for (const id of ['unlocks', 'album', 'guide']) { const i = PAUSE_OPTS.findIndex(o => o.id === id); if (i >= 0) PAUSE_OPTS.splice(i, 1); }
-  PAUSE_OPTS.splice(at >= 0 ? at : PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'journal', title: 'JOURNAL', sub: 'Unlocks, your photo album and the guide', col: '#ffe9a8' });
+// A9 (2026-11-27): pause rows are placed and found BY ID, with guards, not by findIndex's -1 (splice(-1) put a row before the
+// last one, PAUSE_BTN(-1) is a box above the list). pauseRowIdx(id): its place, or -1 when absent or hidden (endgaterows.js).
+// pauseRowAdd(row, where): where is one place or a list tried in order ({ after: id }, { before: id }, { at: index });
+// when none is found it goes before the last row, as before. A row whose id is already there is not added twice.
+const pauseRowIdx = id => PAUSE_OPTS.findIndex(o => o && o.id === id);
+function pauseRowAdd(row, where) {
+  if (!row || pauseRowIdx(row.id) >= 0) return pauseRowIdx(row && row.id);
+  let i = -1;
+  for (const W of [].concat(where || [])) {
+    if (!W) continue;
+    if (W.after != null) { const a = pauseRowIdx(W.after); if (a >= 0) { i = a + 1; break; } }
+    else if (W.before != null) { const b = pauseRowIdx(W.before); if (b >= 0) { i = b; break; } }
+    else if (typeof W.at === 'number' && W.at >= 0) { i = W.at; break; }
+  }
+  if (i < 0) i = Math.max(0, PAUSE_OPTS.length - 1);
+  i = Math.min(i, PAUSE_OPTS.length);
+  PAUSE_OPTS.splice(i, 0, row); return i;
 }
-const journalBtn = i => ({ x: VW / 2 - 130, y: 112 + i * 40, w: 260, h: 34 });
+{
+  const at = pauseRowIdx('unlocks');
+  for (const id of ['unlocks', 'album', 'guide']) { const i = pauseRowIdx(id); if (i >= 0) PAUSE_OPTS.splice(i, 1); }
+  pauseRowAdd({ id: 'journal', title: 'JOURNAL', sub: 'Log, diary, story, monsters, fish, titles, sets and more', col: '#ffe9a8' }, [{ at }, { before: 'hub' }]);
+}
+// I4 (batch 5, 2026-11-27): this list is now the Journal's first tab, OVERVIEW (journalhub.js draws the tab bar over it).
+// Rows are 30 px apart and scroll past JNL_ROWS, so more rows fit (jnlAddRow below).
+const JNL_ROWS = 9, JNL_TOP = 54;
+const journalBtn = i => ({ x: VW / 2 - 140, y: JNL_TOP + i * 30, w: 280, h: 26 });
+// jnlAddRow(row): another file adds an OVERVIEW row (an explainer, a record page). row = { id, title, sub, col, open(game, m) }:
+// open runs when the row is picked (it may set m.view to its own page, or open a menu). The row goes before GUIDE, which stays
+// last; an id already there is not added twice. Returns the row's place.
+function jnlAddRow(row) {
+  if (!row || !row.id || JOURNAL.some(o => o.id === row.id)) return JOURNAL.findIndex(o => row && o.id === row.id);
+  const r = { col: '#e8e2cf', sub: '', ...row, title: row.title || String(row.id).toUpperCase() }, g = JOURNAL.findIndex(o => o.id === 'guide');
+  const i = g >= 0 ? g : JOURNAL.length; JOURNAL.splice(i, 0, r); return i;
+}
 function journalOpen(game, m, id) {
+  const row = JOURNAL.find(o => o.id === id);
+  if (row && typeof row.open === 'function') { m.t = 0; row.open(game, m); return; }
   m.fromJournal = true; m.t = 0;
   if (id === 'unlocks') m.view = 'unlocks';
   else if (id === 'album') {
@@ -25,17 +56,19 @@ function journalOpen(game, m, id) {
   const up = updatePause;
   updatePause = (game, m, dt) => {
     if (m.view === 'journal') {
-      m.t += dt; const k = navInput(), n = JOURNAL.length; m.jcur = m.jcur || 0;
+      m.t += dt; const k = navInput(), n = JOURNAL.length; m.jcur = Math.min(m.jcur || 0, n - 1);
       if (k.u) m.jcur = (m.jcur + n - 1) % n; if (k.d) m.jcur = (m.jcur + 1) % n;
-      JOURNAL.forEach((o, i) => { const B = journalBtn(i); if (clicked(B.x, B.y, B.w, B.h)) { if (m.jcur === i) k.ok = true; m.jcur = i; } });
+      m.jtop = clamp(m.jtop || 0, Math.max(0, m.jcur - JNL_ROWS + 1), m.jcur);
+      for (let v = 0; v < Math.min(n, JNL_ROWS); v++) { const i = m.jtop + v, B = journalBtn(v); if (i < n && clicked(B.x, B.y, B.w, B.h)) { if (m.jcur === i) k.ok = true; m.jcur = i; } }
       if (k.back && m.t > 120) { m.view = null; m.t = 0; return; }
       if (k.ok && m.t > 120) journalOpen(game, m, JOURNAL[m.jcur].id);
       return;
     }
     const was = m.view, r = (() => {
-      if (!m.view) {   // JOURNAL picked in the pause menu
-        const i = PAUSE_OPTS.findIndex(o => o.id === 'journal'), B = PAUSE_BTN(i), k = navInput();
-        if (m.cur === i && (k.ok || clicked(B.x, B.y, B.w, B.h))) { m.view = 'journal'; m.t = 0; return true; }
+      // (JOURNAL picked in the pause menu)
+      if (!m.view) {
+        const i = pauseRowIdx('journal');
+        if (i >= 0) { const B = PAUSE_BTN(i), k = navInput(); if (m.cur === i && (k.ok || clicked(B.x, B.y, B.w, B.h))) { m.view = 'journal'; m.t = 0; return true; } }
       }
       return up(game, m, dt);
     })();
@@ -46,20 +79,22 @@ function journalOpen(game, m, id) {
   drawPause = (game, m, now) => {
     dp(game, m, now);
     if (m.view !== 'journal') return;
-    const W = 300, H = 46 + JOURNAL.length * 40 + 14, x = VW / 2 - W / 2, y = 78;
+    const n = JOURNAL.length, vis = Math.min(n, JNL_ROWS), top = m.jtop || 0, W = 320, x = VW / 2 - W / 2, y = 24, H = JNL_TOP - y + vis * 30 + 18;
     ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
     ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
     ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('JOURNAL', VW / 2, y + 16, 12, { spacing: 3 });
-    JOURNAL.forEach((o, i) => {
-      const B = journalBtn(i), sel = i === (m.jcur || 0);
+    goldText('JOURNAL', VW / 2, y + 15, 12, { spacing: 3 });
+    for (let v = 0; v < vis; v++) {
+      const i = top + v, o = JOURNAL[i]; if (!o) break;
+      const B = journalBtn(v), sel = i === (m.jcur || 0);
       ctx.save(); if (sel) { ctx.shadowColor = o.col; ctx.shadowBlur = 8 * RES; }
       panel(B.x, B.y, B.w, B.h, sel ? o.col : 'rgba(201,168,90,0.55)', sel ? 'rgba(62,41,26,0.95)' : 'rgba(30,20,13,0.9)'); ctx.restore();
       if (sel) { ctx.fillStyle = o.col; ctx.fillRect(B.x + 1, B.y + 1, 3, B.h - 2); }
-      text(o.title, B.x + 14, B.y + 12, sel ? o.col : '#e8e2cf', 9, 'left');
-      text(o.sub, B.x + 14, B.y + 25, '#d0c8dc', 7, 'left');
-    });
-    text('↑↓ choose · Enter: open · Esc: back', VW / 2, y + H - 9, '#b8ae96', 7);
+      text(o.title, B.x + 14, B.y + 9, sel ? o.col : '#e8e2cf', 9, 'left');
+      text(o.sub, B.x + 14, B.y + 19, '#d0c8dc', 7, 'left');
+    }
+    if (n > vis) text(`${top + 1}–${top + vis} of ${n}`, x + W - 12, y + 15, '#b8ae96', 7, 'right');
+    text('↑↓ choose · Enter: open · Q / E: Journal tabs · Esc: back', VW / 2, y + H - 8, '#b8ae96', 7);
   };
 }
 // NEW IN ZENONIA: a returning hero (more than 10 minutes played) gets one card, once, about what arrived since: photos and the

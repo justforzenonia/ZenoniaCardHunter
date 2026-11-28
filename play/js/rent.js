@@ -3,7 +3,7 @@
 // 2500 G. While it is owed, the landlord waits at the first bridge out of Hearthvale, the next time you
 // head out. Pay him there and you are square for another month. Can't (or won't) pay? He sets his MERCENARIES on
 // you: while you are in the Wilds they keep finding you, a few at a time, scaled to your level and casting cards —
-// until you go back to the bridge and pay. If they kill you they take ALL your gold and leave — and come back
+// until you go back to the bridge and pay. If they kill you they take a tenth of your gold (G4, was all of it) and leave — and come back
 // RENT.back days later, again and again, until the rent is paid. Their sprite is a card too (species 'merc').
 // After you turn him away he leaves the bridge and comes back every in-game hour (RENT.lordEvery) until you pay;
 // once paid, the next rent is RENT.days days off as usual.
@@ -12,7 +12,7 @@
 // Saved on the profile as pr.rent = { due (day number), owed, hunted, back (the day they return, while away),
 //   lordNext (in-game time, ms, when the landlord is back at the bridge), paid (times paid), owned }.
 
-const RENT = { buyout: 3, gold: 2500, days: 3, back: 3, lordEvery: () => DAY.len / 24, landlord: { npc: '113', name: 'The Landlord' }, every: 40000, first: 8000, max: 3, pack: 2 };
+const RENT = { rob: 0.1, buyout: 3, gold: 2500, days: 3, back: 3, lordEvery: () => DAY.len / 24, landlord: { npc: '113', name: 'The Landlord' }, every: 40000, first: 8000, max: 3, pack: 2 };
 const LANDLORD_PAY = [
   'Ah, my favourite tenant. The rent is due — 2500 G, if you please.',
   'Pleasure doing business. See you in three days… and not a day late.',
@@ -35,14 +35,14 @@ function rentTick(game, w, dt) {
     R.owed = true;
     game.toast(`RENT IS DUE: ${RENT.gold} G. The landlord waits at the bridge out of town`, '#ffb84a'); game.save();
   }
-  // killed by the mercenaries: they rob you of every coin and go, and come back RENT.back days later
+  // killed by the mercenaries: they take RENT.rob (10%) of your gold, rounded down, and go; back RENT.back days later (G4)
   const p = w.player;
   if (p.hunterHitT > 0) p.hunterHitT -= dt;
   if (R.hunted && p.dead && p.hunterHitT > 0 && !R.robbedNow) {
     R.robbedNow = true;
-    const took = pr.gold || 0; pr.gold = 0; R.hunted = false; R.back = day + RENT.back;
+    const took = Math.floor((pr.gold || 0) * RENT.rob); pr.gold = (pr.gold || 0) - took; R.hunted = false; R.back = day + RENT.back;
     for (const a of w.actors) if (a.hunter && !a.dead) a.remove = true;
-    game.toast(`The mercenaries beat you and took all your gold (−${took} G). They will be back in ${RENT.back} days unless the rent is paid`, '#ff6a6a'); game.save();
+    game.toast(`The mercenaries beat you and took a tenth of your gold (−${took} G). They will be back in ${RENT.back} days unless the rent is paid`, '#ff6a6a'); game.save();
   }
   if (!p.dead) R.robbedNow = false;
   if (R.owed && R.back != null && day >= R.back) {

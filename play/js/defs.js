@@ -2,6 +2,9 @@
 // Game rules: ranks, passives, species, spells, cards, gear, fusion.
 
 const RANKS = ['F', 'E', 'D', 'C', 'B', 'A', 'S', 'SS', 'SSS', 'SSS+'];
+// a card's rank as shown: a LEVEL card (c.hl, the Soul of Velmoth: hollowsoul.js) has no rank, only its level
+const rankStr = (c, t) => c && c.hl ? `LV ${c.hl.lv || 1}` : RANKS[t != null ? t : c.tier];
+const rankLabel = c => c && c.hl ? `LEVEL ${c.hl.lv || 1}` : `RANK ${RANKS[c.tier]}`;
 const RANK_COL = ['#9aa0a6', '#e8e8e8', '#6fd86b', '#41d1c4', '#4ea8ff', '#b77cff', '#ff9a3c', '#ff4e5e', '#ffd23f', 'rainbow'];
 const HP_MULT = [1, 1.5, 2.1, 2.8, 3.6, 4.5, 5.6, 7.0, 8.6, 10.5];
 const DMG_MULT = [1, 1.2, 1.45, 1.7, 2.0, 2.35, 2.75, 3.2, 3.7, 4.3];
@@ -713,7 +716,7 @@ function gearLines(g) {
 }
 
 // ---------- levels ----------
-const MAX_LV = 99;
+const MAX_LV = 100;   // (2026-11-26: was 99; the user: "make the level limit 100")
 const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5));
 const killExp = tier => Math.round(6 * Math.pow(tier + 1, 1.4));
 const LV_GROWTH = { hp: 8, mp: 5, atk: 0.8 };   // per level above 1

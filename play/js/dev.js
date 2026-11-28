@@ -4,13 +4,24 @@
 // and toggles and gifts: god mode, double speed, no hunger, heal, gold, coins, levels, the clock, clearing monsters,
 // cards, unlocking every waystone, the next season day, auto hatch, an auto-filling Season bar. The toggles live on the profile (pr.dev) so they carry over a save; the hooks are
 // devTick (each world frame), speedOf (combat.js) and dealDamage (combat.js).
-const isDev = pr => !!(pr && CLASSES[pr.cls] && CLASSES[pr.cls].name === 'OmegaKingX');
+// THIS PC ONLY (2026-11-27, the user chose it): the name alone used to open the panel anywhere, the website and the phone app
+// included. Now it opens only when the game is served from this computer or the home network (localhost, 127.x, 10.x,
+// 192.168.x, 172.16-31.x), never in the Android app or on the website.
+const DEV_HOST = (() => {
+  try {
+    if (window.Capacitor && (typeof Capacitor.isNativePlatform !== 'function' || Capacitor.isNativePlatform())) return false;
+    const h = location.hostname; return h === 'localhost' || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
+  } catch (e) { return false; }
+})();
+const isDev = pr => !!(DEV_HOST && pr && CLASSES[pr.cls] && CLASSES[pr.cls].name === 'OmegaKingX');
+// a hero that has ever had the dev panel (its flags live on pr.dev) is kept off the online ranking and market
+const devHero = pr => !!(pr && (pr.dev || (CLASSES[pr.cls] && CLASSES[pr.cls].name === 'OmegaKingX')));
 // NEXT REAL DAY: the game's real-time clock runs ahead of the computer's by pr.dev.clockMs, read from the profile so it holds
 // from the first frame. Everything on the real calendar follows: attendance, the season, crops, daily contracts, coins.
 const realClock = Date.now.bind(Date);
-Date.now = () => realClock() + ((window.GAME && GAME.profile && GAME.profile.dev && GAME.profile.dev.clockMs) || 0);
+Date.now = () => realClock() + ((DEV_HOST && window.GAME && GAME.profile && GAME.profile.dev && GAME.profile.dev.clockMs) || 0);
 const DEV_BTN = { x: VW - 62 - 52, y: VH - 20, w: 48, h: 15 };
-const DEV = { panel: { x: 30, y: 26, w: 580, h: 310 }, list: { x: 42, y: 62, w: 300, h: 256, row: 14 }, gold: 10000, coins: 50, killR: 320, tierFill: 4, holdWait: 260, holdStep: 45 };
+const DEV = { acts: { x: 360, y: 62, w: 232, h: 240 }, panel: { x: 30, y: 26, w: 580, h: 310 }, list: { x: 42, y: 62, w: 300, h: 256, row: 14 }, gold: 10000, coins: 50, killR: 320, tierFill: 4, holdWait: 260, holdStep: 45 };
 const devFlags = pr => (pr.dev = pr.dev || { god: false, speed: false, food: false });
 const devOn = (F, k) => k === 'nocd' ? F.nocd !== false : !!F[k];   // (no cooldowns starts switched on)
 
@@ -96,9 +107,15 @@ const DEV_ACTS = [
   { id: 'plv10', label: 'PARTNER LV +10', d: 'your partner goes up ten levels, with their Bond Cards' },
   { id: 'gate', label: 'TELEPORTER', d: 'a dark teleporter beside you, with an evil NPC behind it' },
   { id: 'evilwin', label: 'EVIL NPC WIN', d: 'in the Dark Court: beat the evil NPC and their familiar at once' },
+  { id: 'lvcards', label: 'ALL LEVEL CARDS', d: 'every level card (the goddesses, Thank You, Star Ascendant, Moonwatch Warden) into your cards; one goes in the level slot (key 5)' },
   { id: 'close', label: 'CLOSE', d: '` or Esc' },
 ];
-const devActRect = i => ({ x: 360 + (i % 2) * 120, y: 62 + Math.floor(i / 2) * 20, w: 112, h: 19 });
+// the POWERS buttons scroll in their own window (2026-11-26, the user: "give the dev menu a scroller, it's going outside the
+// frame"): DEV.acts is the window, the menu keeps its scroll in m.aScroll (rows), the wheel over it scrolls, a bar beside it drags
+const devActRect = (i, m) => ({ x: 360 + (i % 2) * 120, y: DEV.acts.y + (Math.floor(i / 2) - ((m && m.aScroll) || 0)) * 20, w: 112, h: 19 });
+const devActRows = () => Math.ceil(DEV_ACTS.length / 2), devActView = () => Math.floor(DEV.acts.h / 20);
+const devActVis = (R) => R.y >= DEV.acts.y - 1 && R.y + R.h <= DEV.acts.y + DEV.acts.h + 1;
+function devActBar(m) { const A = DEV.acts, n = devActRows(), v = devActView(), h = Math.max(16, A.h * v / n); return { x: A.x + A.w + 2, y: A.y + (A.h - h) * ((m.aScroll || 0) / Math.max(1, n - v)), w: 3, h }; }
 function devAct(game, id) {
   const pr = game.profile, w = game.world, p = w && w.player, F = devFlags(pr);
   const A = DEV_ACTS.find(a => a.id === id);
@@ -123,7 +140,20 @@ function devAct(game, id) {
   }
   if (id === 'time') pr.clock = ((pr.clock || 0) + DAY.len / 8) % DAY.len;
   if (id === 'kill' && w && p) { let n = 0; for (const m of w.actors) if (m.kind === 'monster' && !m.ally && !m.dead && Math.hypot(m.x - p.x, m.y - p.y) < DEV.killR) { m.invuln = 0; dealDamage(w, p, m, { base: 1e7, spell: true }); n++; } game.toast(`DEV · cleared ${n} monster${n === 1 ? '' : 's'}`, '#ffd23f'); game.save(); return; }
-  if ((id === 'card' || id === 'sss') && pr.cards.length < 200) { const c = makeCard(pick(SPECIES_IDS), id === 'sss' ? 9 : Math.floor(Math.random() * 10)); pr.cards.push(c); game.toast(`DEV · ${cardName(c)} (${RANKS[c.tier]})`, '#ffd23f'); game.save(); return; }
+  if ((id === 'card' || id === 'sss') && pr.cards.length < 200) { const c = makeCard(pick(SPECIES_IDS), id === 'sss' ? 9 : Math.floor(Math.random() * 10)); pr.cards.push(c); game.toast(`DEV · ${cardName(c)} (${rankStr(c)})`, '#ffd23f'); game.save(); return; }
+  if (id === 'lvcards') {   // every kind of level card (hollowsoul.js HS_NAMES), one each, put in the deck (a full deck: its last ordinary cards give way)
+    if (typeof makeHollowCard !== 'function') return;
+    const kinds = Object.keys(HS_NAMES), all = [...pr.cards, ...((pr.storage || {}).cards || [])], got = [];
+    for (const k of kinds) {
+      let c = all.find(x => x && x.hl && hsTheme(x) === k);
+      if (!c) { c = makeHollowCard(k); pr.cards.push(c); got.push(HS_NAMES[k]); }
+      else if (!pr.cards.includes(c)) { pr.storage.cards = pr.storage.cards.filter(x => x !== c); pr.cards.push(c); }
+      // (2026-11-26: the deck holds one level card, in the level slot, lvslot.js: the Fallen Goddess goes there if none is)
+    }
+    if (typeof lvEquip === 'function' && !lvCard(pr)) { const f = pr.cards.find(x => x.hl && hsTheme(x) === 'dark'); if (f) lvEquip(game, f.uid); }
+    if (game.refreshPlayer) game.refreshPlayer();
+    game.toast(`DEV · level cards in your cards (one in the level slot, 5)${got.length ? ` · new: ${got.join(', ')}` : ''}`, '#ffd23f'); game.save(); return;
+  }
   if (id === 'hole') {   // a black hole of this zone beside you; each press opens it a grade higher, wrapping round
     if (!w || !w.overworld || w.interior) { game.toast('DEV · black holes open only in the Wilds', '#ff8a8a'); return; }
     if (!w.caves) initCaves(w);
@@ -147,7 +177,11 @@ function updateDev(game, m, dt = 16) {
   const dir = isDown('ArrowDown', 'KeyS') ? 1 : isDown('ArrowUp', 'KeyW') ? -1 : 0; let step = hit('ArrowDown', 'KeyS') ? 1 : hit('ArrowUp', 'KeyW') ? -1 : 0;
   if (step || !dir) { m.holdT = 0; } else { m.holdT = (m.holdT || 0) + dt; if (m.holdT >= DEV.holdWait + DEV.holdStep) { m.holdT -= DEV.holdStep; step = dir; } }
   if (step) { m.cur = Math.max(0, Math.min(n - 1, m.cur + step)); if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + rows) m.scroll = m.cur - rows + 1; }
-  if (mouse.wheel) { if (mouse.x < L.x + L.w + 10) m.scroll += Math.sign(mouse.wheel) * 3; mouse.wheel = 0; }
+  if (mouse.wheel) { if (mouse.x < L.x + L.w + 10) m.scroll += Math.sign(mouse.wheel) * 3; else if (mouse.x >= DEV.acts.x - 4) m.aScroll = (m.aScroll || 0) + Math.sign(mouse.wheel); mouse.wheel = 0; }
+  { const AB = devActBar(m), An = devActRows(), Av = devActView();   // (the POWERS scrollbar)
+    if (!mouse.down) m.aDrag = false; else if (An > Av && clicked(AB.x - 2, DEV.acts.y, AB.w + 6, DEV.acts.h)) m.aDrag = true;
+    if (m.aDrag) m.aScroll = Math.round((mouse.y - DEV.acts.y - AB.h / 2) / (DEV.acts.h - AB.h) * (An - Av));
+    m.aScroll = Math.max(0, Math.min(m.aScroll || 0, An - Av)); }
   if (!mouse.down) m.barDrag = false; else if (n > rows && clicked(B.x - 1, L.y, B.w + 6, L.h)) m.barDrag = true;   // hold the scrollbar and drag
   if (m.barDrag) m.scroll = Math.round((mouse.y - L.y - B.h / 2) / (L.h - B.h) * (n - rows));
   m.scroll = Math.max(0, Math.min(m.scroll, n - rows));
@@ -156,7 +190,7 @@ function updateDev(game, m, dt = 16) {
     const k = m.scroll + i; if (k >= n) break;
     if (clicked(L.x, L.y + i * L.row, L.w, L.row)) { m.cur = k; devTeleport(game, m.places[k]); game.closeMenu(); return; }
   }
-  DEV_ACTS.forEach((A, i) => { const R = devActRect(i); if (clicked(R.x, R.y, R.w, R.h)) devAct(game, A.id); });
+  DEV_ACTS.forEach((A, i) => { const R = devActRect(i, m); if (devActVis(R) && clicked(R.x, R.y, R.w, R.h)) devAct(game, A.id); });
 }
 function drawDev(game, m, now) {
   const pr = game.profile, F = devFlags(pr), P = DEV.panel, L = DEV.list, rows = Math.floor(L.h / L.row);
@@ -183,8 +217,9 @@ function drawDev(game, m, now) {
   // powers
   text('POWERS', 360, L.y - 10, '#ffe9a8', 8, 'left');
   let tip = null;
+  ctx.save(); ctx.beginPath(); ctx.rect(DEV.acts.x - 6, DEV.acts.y - 3, DEV.acts.w + 4, DEV.acts.h + 6); ctx.clip();   // (the POWERS window)
   DEV_ACTS.forEach((A, i) => {
-    const R = devActRect(i), hov = hovered(R.x, R.y, R.w, R.h), on = A.toggle && devOn(F, A.toggle);
+    const R = devActRect(i, m); if (!devActVis(R)) return; const hov = hovered(R.x, R.y, R.w, R.h), on = A.toggle && devOn(F, A.toggle);
     ctx.save(); ctx.shadowColor = on ? '#8fffd0' : hov ? '#ffd860' : 'rgba(0,0,0,0.6)'; ctx.shadowBlur = (on || hov ? 6 : 3) * RES; ctx.shadowOffsetY = hov ? 0 : 1.5 * RES;
     const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h);
     if (on) { g.addColorStop(0, '#4ad8a0'); g.addColorStop(1, '#14664a'); } else { g.addColorStop(0, hov ? '#5a6a8a' : '#4a5670'); g.addColorStop(0.5, '#442d1d'); g.addColorStop(1, '#22160e'); }
@@ -195,6 +230,8 @@ function drawDev(game, m, now) {
     if (A.toggle) text(on ? 'ON' : 'OFF', R.x + R.w / 2, R.y + 15.5, on ? '#e8fff4' : '#8a94a8', 6);
     if (hov) tip = A.d;
   });
+  ctx.restore();
+  if (devActRows() > devActView()) { const B = devActBar(m); ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(B.x, DEV.acts.y, 3, DEV.acts.h); ctx.fillStyle = m.aDrag ? '#ffd860' : '#8a94a8'; ctx.fillRect(B.x, B.y, B.w, B.h); }
   text(tip || `Lv ${pr.lv} · ${pr.gold || 0} G · ${pr.coins || 0} coins · ${pr.cards.length} cards`, 480, P.y + P.h - 12, tip ? '#ffe9a8' : '#8a94a8', 6.6);
   text('` or Esc: close', P.x + 14, P.y + P.h - 12, '#8a94a8', 6.6, 'left');
 }
@@ -207,3 +244,4 @@ function drawDevButton(game, now) {
   const on = [F.god && 'GOD', F.speed && '×2', F.food && 'FED', F.ki && 'KI', F.hatch && 'DOG', F.tier && 'TIER'].filter(Boolean);
   if (on.length) text(on.join(' · '), B.x + B.w / 2, B.y - 6, '#8fffd0', 6);
 }
+

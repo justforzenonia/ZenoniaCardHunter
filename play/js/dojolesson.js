@@ -28,9 +28,9 @@ const dojoCardZone = I => Math.max(0, I - 1);
 const dojoCannon = pr => [...(pr.cards || []), ...((pr.storage || {}).cards || [])].filter(c => c.sp === DOJO.card).sort((a, b) => b.tier - a.tier)[0];
 const DOJO_TRADES = [
   { id: 'card', cost: 4, name: I => `A card from ${DOJOS[I].label}'s deck`, sub: I => `a ${ZONES[dojoCardZone(I)].name} monster, rank ${RANKS[Math.min(9, ZONES[dojoCardZone(I)].ranks[1] + 1)]}`,
-    ok: () => true, give: (game, I) => { const z = ZONES[dojoCardZone(I)], c = makeCard(pick(z.mobs.filter(id => D.monsters[id])), Math.min(9, z.ranks[1] + 1)); game.pickup({ kind: 'card', item: c, force: true }); return `${cardName(c)} (${RANKS[c.tier]}) joins your cards`; } },
-  { id: 'cannon', cost: 8, name: () => 'Sharpen the Spirit Cannon', sub: pr => { const c = dojoCannon(pr); return !c ? 'you need the Spirit Cannon card first' : c.tier >= RANKS.length - 1 ? 'yours is as sharp as it gets' : `your best one: rank ${RANKS[c.tier]} → ${RANKS[c.tier + 1]}`; },
-    ok: pr => { const c = dojoCannon(pr); return !!c && c.tier < RANKS.length - 1; }, give: game => { const c = dojoCannon(game.profile); c.tier++; return `Spirit Cannon sharpened to rank ${RANKS[c.tier]}`; } },
+    ok: () => true, give: (game, I) => { const z = ZONES[dojoCardZone(I)], c = makeCard(pick(z.mobs.filter(id => D.monsters[id])), Math.min(9, z.ranks[1] + 1)); game.pickup({ kind: 'card', item: c, force: true }); return `${cardName(c)} (${rankStr(c)}) joins your cards`; } },
+  { id: 'cannon', cost: 8, name: () => 'Sharpen the Spirit Cannon', sub: pr => { const c = dojoCannon(pr); return !c ? 'you need the Spirit Cannon card first' : c.tier >= RANKS.length - 1 ? 'yours is as sharp as it gets' : `your best one: ${rankLabel(c)} → ${RANKS[c.tier + 1]}`; },
+    ok: pr => { const c = dojoCannon(pr); return !!c && c.tier < RANKS.length - 1; }, give: game => { const c = dojoCannon(game.profile); c.tier++; return `Spirit Cannon sharpened to ${rankLabel(c)}`; } },
   { id: 'snacks', cost: 2, name: () => 'Snacks for the road', sub: () => '3 Meat Skewers, roasted in the dojo kitchen', ok: () => true, give: game => { addItem(game.profile, 'skewer', 3); return '3 Meat Skewers added to your bag'; } },
   { id: 'coins', cost: 3, name: () => '15 coins', sub: () => 'for the card gacha', ok: () => true, give: game => { game.profile.coins = (game.profile.coins || 0) + 15; return '+15 coins'; } },
 ];
@@ -129,16 +129,16 @@ function drawBeltChip(B, x, y, s = 1) {   // a little tied belt: a band with a k
   ctx.restore();
 }
 {
-  const dd = dealDamage;
-  dealDamage = (world, att, def, opts) => {
+  // (B13, 2026-11-27: an entry in the 'mastery' damage bonus table, combat.js dmgBonusAdd; it runs before the Monster Book's, as before)
+  dmgBonusAdd('mastery', (world, att, def, opts) => {
     const G = window.GAME, p = world && world.player;
     if (G && G.world === world && p && opts && opts.base) {
       const n = dojoBeltN(G.profile);
       if (n && att === p && def && !def.ally) opts = { ...opts, base: opts.base * (1 + n * 0.02) };
       else if (n >= 5 && def === p && att && att !== p) opts = { ...opts, base: opts.base * 0.95 };
     }
-    return dd(world, att, def, opts);
-  };
+    return opts;
+  });
   const e = endDojoFight;   // a new belt: say so
   endDojoFight = (game, w, won) => {
     const n0 = dojoBeltN(game.profile), r = e(game, w, won), n1 = dojoBeltN(game.profile);

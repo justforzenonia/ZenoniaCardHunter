@@ -2,8 +2,7 @@
 // GEAR DURABILITY: every piece of gear wears down in fights. The weapon loses a little with every blow you land, and a random
 // piece you wear loses a little with every blow you take (more for a heavy one). At 0 it is BROKEN: it stays on you but gives
 // nothing until it is mended. Any Smith in town mends it for gold (the REPAIR tab), more for higher ranks.
-// DEATH out in the Wilds costs all your gear: everything you wear and everything in your bag breaks and is gone. What sits in
-// storage at home is safe.
+// A fall out in the Wilds wears the gear you are wearing down (gearLossOnDeath, below); nothing is destroyed.
 // g.dur = what is left (missing on older gear = full); its most is gearDurMax(g).
 const DUR = { base: 120, perTier: 30, hit: 0.35, hurt: 0.6, heavy: 0.12, warn: 0.2, cost: 1.4 };
 const gearDurMax = g => DUR.base + (g.tier || 0) * DUR.perTier;
@@ -44,14 +43,15 @@ function repairPick(game, r) {
 // fallen in the Wilds: all you wear and carry breaks and is gone. A NEW HERO'S GRACE (as for their partner, heropartner.js):
 // below Lv 10 a fall only wears each piece down by a quarter of its durability, so learning to fight can't strip you bare.
 const DEATH_GRACE = { lv: 10, wear: 0.25 };
+// A GENTLE FALL (2026-11-27, the user chose "durability only"): at every level a fall now only wears the gear you are wearing
+// down by DEATH_WEAR of its durability (it can reach 0, BROKEN, and a Smith mends it); nothing is destroyed, and the bag is
+// untouched. (It used to shatter everything worn and the whole bag from Lv 10.)
+const DEATH_WEAR = 0.35;
 function gearLossOnDeath(game) {
   const pr = game.profile; if (!pr || !pr.gear.length) return;
-  if ((pr.lv || 1) < DEATH_GRACE.lv) {
-    for (const g of pr.gear) g.dur = Math.max(1, Math.round(gearDur(g) - gearDurMax(g) * DEATH_GRACE.wear));
-    game.toast(`Your gear held, a little worn. Until Lv ${DEATH_GRACE.lv} a fall can't shatter it.`, '#ffd0a0');
-    game.refreshPlayer(); game.save(); return;
-  }
-  const n = pr.gear.length; pr.gear = []; for (const s of GEAR_SLOTS) delete pr.eq[s];
-  game.toast(`Your gear shattered — ${n} piece${n === 1 ? '' : 's'} lost. Storage at home is safe.`, '#ff6a5a');
+  const worn = new Set(Object.values(pr.eq || {}));
+  let broke = 0;
+  for (const g of pr.gear) { if (!worn.has(g.uid)) continue; g.dur = Math.max(0, Math.round(gearDur(g) - gearDurMax(g) * DEATH_WEAR)); if (g.dur <= 0) broke++; }
+  game.toast(broke ? `Your gear is worn from the fall: ${broke} piece${broke === 1 ? '' : 's'} broke. A Smith can mend them.` : 'Your gear is a little worn from the fall. A Smith can mend it.', '#ffd0a0');
   game.refreshPlayer(); game.save();
 }

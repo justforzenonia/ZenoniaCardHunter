@@ -18,16 +18,20 @@ const DIARY = { keep: 60, rows: 9, rowH: 21, W: 580 };
 }
 // closing the app or the tab mid-session is the usual way a night ends: that session is written too, and the hero (diary
 // included) goes to the disk copy by beacon, after main.js's own (so this, the newer copy, lands last)
+// settings.js GET HERO marks the move in sessionStorage just before it reloads the page
+function heroMovedAway() { try { return !!sessionStorage.getItem('zch_moved'); } catch (e) { return false; } }
 addEventListener('pagehide', () => {
   try {
     const G = window.GAME, R0 = G && G.recap0, pr = R0 && R0.pr;
     if (!pr || pr !== G.profile || G.scene !== 'world' || (G.net && G.net.role === 'guest')) return;
+    // (batch 2, D1 safety: a hero just imported or brought from another device is in place; the old one must not be written back)
+    if (G.heroMoving || heroMovedAway()) return;
     const R = recapBuild(R0); G.recap0 = { pr, s: recapSnap(pr) };   // (counted once, even if the page comes back from the browser's cache)
     if (!R) return;
     const D = pr.diary = pr.diary || []; D.unshift({ at: Date.now(), time: R.time, parts: R.parts.slice(), lv: pr.lv || 1, closed: true });
     if (D.length > DIARY.keep) D.length = DIARY.keep;
     pr.lastPlayed = Date.now(); saveGame(pr);
-    if (navigator.sendBeacon) navigator.sendBeacon('save', JSON.stringify(pr));
+    if (navigator.sendBeacon) navigator.sendBeacon('save', saveJson(pr));
   } catch (e) {}
 });
 // a photo (photo.js) taken during a session shows on its row: the photos between the previous entry and this one, by the time in
@@ -48,25 +52,27 @@ function diaryPhotos(m, D, i) {
     if (C && C !== card && /^WELCOME BACK/.test(C.head || '') && E && E.parts && E.parts.length) C.lines.unshift(`Last time: ${E.parts.slice(0, 3).join(' · ')}`);
   };
 }
+// I4 (batch 5, 2026-11-27): reading the diary (keys, photos, the page itself) is shared by the title's D and the Journal's
+// DIARY tab (journalhub.js), so both show the very same page. diaryNav returns 'close' when it should shut.
+function diaryStart(m) {
+  m.dtop = 0; m.dphotos = null;
+  fetch('photo/list').then(r => (r.ok ? r.json() : [])).then(l => { m.dphotos = (Array.isArray(l) ? l : []).map(n => ({ n, t: photoTime(n) })).filter(q => q.t); }).catch(() => {});
+}
+function diaryNav(m, n) {
+  const k = navInput(), max = Math.max(0, n - DIARY.rows); m.dtop = clamp(m.dtop || 0, 0, max);
+  if (k.back) return 'close';
+  if (k.u) m.dtop = Math.max(0, m.dtop - 1); if (k.d) m.dtop = Math.min(max, m.dtop + 1);
+  if (k.l) m.dtop = Math.max(0, m.dtop - DIARY.rows); if (k.r) m.dtop = Math.min(max, m.dtop + DIARY.rows);
+  return k.ok || !n ? 'close' : null;
+}
 const diaryBtn = () => ({ x: 112 - 50, y: 303, w: 100, h: 12 });   // (under the hero on the left: the middle column is busy)
 {
   const ut = updateTitle;
   updateTitle = (game, m) => {
     const D = (game.saved && game.saved.diary) || [];
-    if (m.diary) {
-      const k = navInput(), n = D.length, max = Math.max(0, n - DIARY.rows);
-      if (k.back || !n) { m.diary = false; return; }
-      if (k.u) m.dtop = Math.max(0, m.dtop - 1); if (k.d) m.dtop = Math.min(max, m.dtop + 1);
-      if (k.l) m.dtop = Math.max(0, m.dtop - DIARY.rows); if (k.r) m.dtop = Math.min(max, m.dtop + DIARY.rows);
-      if (k.ok) m.diary = false;
-      return;
-    }
+    if (m.diary) { if (diaryNav(m, D.length) === 'close') m.diary = false; return; }
     const B = diaryBtn();
-    if (!m.prev && D.length && (hit('KeyD') || clicked(B.x, B.y, B.w, B.h))) {
-      m.diary = true; m.dtop = 0; m.dphotos = null;
-      fetch('photo/list').then(r => (r.ok ? r.json() : [])).then(l => { m.dphotos = (Array.isArray(l) ? l : []).map(n => ({ n, t: photoTime(n) })).filter(q => q.t); }).catch(() => {});
-      return;
-    }
+    if (!m.prev && D.length && (hit('KeyD') || clicked(B.x, B.y, B.w, B.h))) { m.diary = true; diaryStart(m); return; }
     return ut(game, m);
   };
   const dt = drawTitle;
@@ -74,15 +80,22 @@ const diaryBtn = () => ({ x: 112 - 50, y: 303, w: 100, h: 12 });   // (under the
     dt(game, m, now);
     const D = (game.saved && game.saved.diary) || []; if (!D.length || m.prev) return;
     if (!m.diary) { const B = diaryBtn(); text(`D: diary (${D.length})`, B.x + B.w / 2, B.y + 7, 'rgba(208,222,255,0.92)', 7.5); return; }
-    const n = Math.min(D.length, DIARY.rows), W = DIARY.W, H = 50 + n * DIARY.rowH, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
+    diaryDraw(game, m, D, game.saved, now);
+  };
+}
+// the diary page itself (pr: whose diary; opt.y: its top, opt.head: a line under the heading, opt.keys: its key line)
+function diaryDraw(game, m, D, pr, now, opt = {}) {
+    const n = Math.min(D.length, DIARY.rows), head = opt.head ? 14 : 0, W = DIARY.W, H = 50 + head + Math.max(1, n) * DIARY.rowH, x = VW / 2 - W / 2, y = opt.y != null ? opt.y : VH / 2 - H / 2;
     ctx.fillStyle = 'rgba(6,4,14,0.65)'; ctx.fillRect(0, 0, VW, VH);
     ctx.fillStyle = 'rgba(16,10,24,0.97)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
     ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText(`${((game.saved.look && game.saved.look.name) || 'HERO').toUpperCase()}'S DIARY`, VW / 2, y + 14, 10, { spacing: 2 });
+    goldText(`${((pr.look && pr.look.name) || 'HERO').toUpperCase()}'S DIARY`, VW / 2, y + 14, 10, { spacing: 2 });
+    if (head) text(opt.head, VW / 2, y + 28, '#ffd0e8', 7.5);
+    if (!D.length) text('No pages yet: a page is written each time a night of play ends', VW / 2, y + 44 + head, '#d0c8dc', 7.5);
     D.slice(m.dtop, m.dtop + n).forEach((e, i) => {
-      const ry = y + 34 + i * DIARY.rowH, d = new Date(e.at), ph = diaryPhotos(m, D, m.dtop + i);
+      const ry = y + 34 + head + i * DIARY.rowH, d = new Date(e.at), ph = diaryPhotos(m, D, m.dtop + i);
       if (ph.length && typeof albumImg === 'function') {   // (the session's first photo, small, at the row's end)
-        const FV = game.saved.photoFav || {}, pick = ph.find(q => FV[q.n]) || ph[ph.length - 1];   // (a ♥ favourite first, else the session's first photo)
+        const FV = pr.photoFav || {}, pick = ph.find(q => FV[q.n]) || ph[ph.length - 1];   // (a ♥ favourite first, else the session's first photo)
         const im = albumImg(pick.n), tw = 30, th = 17, tx = x + W - 16 - tw, ty = ry - 8;
         ctx.fillStyle = '#281a11'; ctx.fillRect(tx, ty, tw, th); if (im) ctx.drawImage(im, tx, ty, tw, th);
         ctx.strokeStyle = 'rgba(255,208,232,0.7)'; ctx.lineWidth = 0.8; ctx.strokeRect(tx - 0.5, ty - 0.5, tw + 1, th + 1);
@@ -95,8 +108,8 @@ const diaryBtn = () => ({ x: 112 - 50, y: 303, w: 100, h: 12 });   // (under the
       else text(e.parts.join('  ·  '), x + 160, ry + 2, '#e8e2cf', 7.5, 'left');
     });
     const more = D.length > n ? `   ·   ${m.dtop + 1}–${m.dtop + n} of ${D.length}` : '';
-    text(`↑↓ read back · Esc: close${more}`, VW / 2, y + H - 9, '#b8ae96', 7);
-  };
+    text(opt.keys || `↑↓ read back · Esc: close${more}`, VW / 2, y + H - 9, '#b8ae96', 7);
+    if (opt.keys && more) text(more.replace(/^[\s·]+/, ''), x + W - 12, y + 14, '#b8ae96', 7, 'right');
 }
 // KEEPSAKE on the title: one of your photos as a little tilted polaroid on the right, balancing your hero on the left. A ♥
 // favourite (photo.js) when you have any (a different one each visit to the title), otherwise the newest photo.

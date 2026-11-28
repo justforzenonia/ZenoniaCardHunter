@@ -130,76 +130,17 @@ const HOLE_WORLD = { scar0: 22, scarPer: 7, debris0: 18, debrisPer: 5, lens: 1.5
 // zone's own ground and a three-step violet for the fissures — assets/hole_scar_z<zone>_<stage>.png): five stages of
 // the same crater, small to devastated. The scar's size picks its stage, cross-fading into the next as it spreads.
 const HOLE_SCAR_ART = [0, 1, 2, 3].map(z => [1, 2, 3, 4, 5].map(i => `assets/hole_scar_z${z}_${i}.png`));
-function drawHoleScarArt(x, y, R, zi = 0) {
-  const ims = (HOLE_SCAR_ART[zi] || HOLE_SCAR_ART[0]).map(img); if (ims.some(i => !i || !i.complete || !i.naturalWidth)) return false;
-  const f = Math.max(0, Math.min(4, (R - HOLE_WORLD.scar0) / (9 * HOLE_WORLD.scarPer) * 4)), i0 = Math.floor(f), fr = f - i0;
-  const targetW = R * 2.7;   // the whole scar, dead ring included
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  const put = (im, al) => { const sc = targetW / im.naturalWidth, w = im.naturalWidth * sc, h = im.naturalHeight * sc; ctx.globalAlpha = al; ctx.drawImage(im, Math.round(x - w / 2), Math.round(y - h / 2), Math.round(w), Math.round(h)); };
-  put(ims[i0], 1);
-  if (fr > 0.02 && i0 < 4) put(ims[i0 + 1], fr);   // spreading into the next stage
-  ctx.restore();
-  return true;
-}
+// C9 (2026-11-27): drawHoleScarArt() removed here, it was never called.
 // the ground breaking open as the scar spreads: clods and chips of earth thrown out from its new edge, a cloud of
 // dust, and a jolt underfoot when the hero is near
-function holeCrackBurst(c, R) {
-  const w = window.GAME && GAME.world; if (!w || !w.particles) return;
-  for (let i = 0; i < 26; i++) {
-    const a = Math.random() * Math.PI * 2, sp = 50 + Math.random() * 110, ex = c.x + Math.cos(a) * R, ey = c.y + 4 + Math.sin(a) * R * 0.45;
-    w.particles.push({ x: ex, y: ey, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.45 - 70 - Math.random() * 60, t: 0, life: 420 + Math.random() * 300, col: i % 3 ? '#5a3c26' : '#8a6a48', size: 1.5 + Math.random() * 2, drag: 0.9 });
-    if (i % 2) w.particles.push({ x: ex, y: ey, vx: Math.cos(a) * 20, vy: -10, t: 0, life: 600, col: 'rgba(120,100,80,0.6)', size: 4, puff: true, drag: 0.9 });
-  }
-  if (w.player && Math.hypot(w.player.x - c.x, w.player.y - c.y) < 420) w.shake = Math.max(w.shake || 0, 4);
-}
-function drawHoleScar(c, rank, now) {
-  const want = HOLE_WORLD.scar0 + rank * HOLE_WORLD.scarPer;
-  if (c.scarR == null) c.scarR = c.scarTo = want;
-  if (want > c.scarTo + 0.5) { c.scarFrom = c.scarR; c.scarTo = want; c.crackT = now; holeCrackBurst(c, want); }   // it has climbed: the ground breaks open
-  if (c.crackT != null) { const q = Math.min(1, (now - c.crackT) / 260); c.scarR = c.scarFrom + (c.scarTo - c.scarFrom) * (1 - Math.pow(1 - q, 3)); if (q >= 1) c.crackT = null; }   // a quick jolt outward, then still
-  const R = c.scarR, x = c.x, y = c.y + 4, seed = Math.round(c.x * 0.37 + c.y * 1.91), t = now / 1000;
-  if (drawHoleScarArt(x, y, R, c.zi)) return;   // the painted craters in this zone's ground (preloaded at startup)
-  return;   // not loaded yet: no flash of the old drawn crater (kept below)
-  const ragged = (k, n, j) => { ctx.beginPath(); for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2, r = R * k * (0.82 + 0.3 * auraHash(seed + i * 7.1 + j)); ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r * 0.45); } ctx.closePath(); };
-  ctx.save();
-  ragged(1.35, 26, 1); ctx.fillStyle = 'rgba(120,118,104,0.38)'; ctx.fill();   // the dead grass ring
-  ragged(1.0, 22, 2); ctx.fillStyle = 'rgba(54,40,34,0.75)'; ctx.fill();        // the cracked earth of the crater
-  ragged(0.62, 18, 3); ctx.fillStyle = 'rgba(24,14,18,0.85)'; ctx.fill();       // its scorched heart
-  // the fissures, glowing faintly from below
-  const glow = 0.35 + 0.25 * Math.sin(t * 1.7 + seed);
-  for (let i = 0; i < 7 + rank; i++) {
-    const a0 = auraHash(seed + i * 3.7) * Math.PI * 2, len = R * (0.7 + 0.6 * auraHash(seed + i * 5.3));
-    let px = x, py = y; ctx.beginPath(); ctx.moveTo(px, py);
-    for (let j = 1; j <= 4; j++) { const a = a0 + (auraHash(seed + i * 11 + j) - 0.5) * 0.7, r = len * j / 4; px = x + Math.cos(a) * r; py = y + Math.sin(a) * r * 0.45; ctx.lineTo(px, py); }
-    ctx.strokeStyle = 'rgba(10,4,8,0.9)'; ctx.lineWidth = 1.4; ctx.stroke();
-    ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = `rgba(170,90,255,${glow * (rank >= 6 ? 0.9 : 0.55)})`; ctx.lineWidth = 0.6; ctx.stroke(); ctx.globalCompositeOperation = 'source-over';
-  }
-  ctx.restore();
-}
+// C9 (2026-11-27): holeCrackBurst() removed here, it was never called.
+// C9 (2026-11-27): drawHoleScar() removed here, it was never called.
 // THE DEBRIS: the land torn up and drawn in. Tufts of grass, pebbles, leaves and clods of earth lift from all
 // round the hole, spiral in on its pull (faster as they near), rise toward the floating core, and stretch into
 // streaks as they cross its edge before vanishing — each piece reborn somewhere new each time round. More of it
 // the higher the rank.
 const DEBRIS_KIND = [['#5a8a3a', '#3e6a28', 2, 1], ['#8a8a86', '#5a5a58', 1, 1], ['#7ab040', '#c8b040', 2, 1], ['#6a4a2a', '#4a3018', 2, 2]];   // grass, pebble, leaf, clod
-function drawHoleDebris(c, rank, now) {
-  const t = now / 1000, n = HOLE_WORLD.debris0 + rank * HOLE_WORLD.debrisPer, pull = CAVE.pull * (1 + rank * 0.04), lift = holeLift(c);
-  ctx.save();
-  for (let i = 0; i < n; i++) {
-    const per = 3.2 + auraHash(i * 1.7) * 2.6, tt = t / per + auraHash(i * 4.1), cyc = Math.floor(tt), q = tt - cyc, sd = i * 9.3 + cyc * 3.1;
-    const r0 = pull * (0.35 + 0.65 * auraHash(sd)), a0 = auraHash(sd + 1) * Math.PI * 2, e = Math.pow(q, 1.6);   // slow at first, faster as it falls in
-    const r = r0 * (1 - e), a = a0 + e * (2.4 + rank * 0.15);
-    const x = c.x + Math.cos(a) * r, y = c.y + Math.sin(a) * r * 0.42 - lift * Math.pow(e, 1.4), K = DEBRIS_KIND[i % 4];
-    ctx.globalAlpha = Math.min(1, q * 6) * (e > 0.9 ? (1 - e) * 10 : 1);
-    if (e > 0.7) {   // crossing the edge: stretched into a streak along its fall
-      const tx = -Math.sin(a), ty = Math.cos(a) * 0.42, L = 2 + (e - 0.7) * 22;
-      ctx.strokeStyle = K[0]; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - tx * L, y - ty * L); ctx.stroke();
-    } else {
-      const flip = Math.sin(t * 6 + i) > 0;   // tumbling
-      ctx.fillStyle = flip ? K[0] : K[1]; ctx.fillRect(Math.round(x), Math.round(y), flip ? K[2] : K[3], flip ? K[3] : K[2]);
-    }
-  }
-  ctx.restore();
-}
+// C9 (2026-11-27): drawHoleDebris() removed here, it was never called.
 // THE LENS: light bending round the core. What lies behind it — already drawn — is copied from round the core and
 // laid back over a ring about it, magnified and turning very slowly, so the world seems to warp and swirl at its
 // edge; then a thin, flickering photon ring of white light right at the edge of the dark.
@@ -350,72 +291,8 @@ function spacedPix(str, x, y, size, cols, edge, gap, align = 'left') {
 // It wakes with the rank (a faint shimmer on DEEP RIFT, full on VOID MAW, a storm round WORLD-EATER, with red
 // lightning forking through it) and swells as time runs out. The front=true call draws the rim light over the plate.
 const auraHash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-function auraEnvelope(x0, y0, w, h, grow, crown, t, ph) {
-  // a flame silhouette round the box (x0, y0, w, h): sides flaring out as they rise, a crown of peaks over the top
-  const K = Math.max(5, Math.round(w / 16)), pts = [];
-  const flick = (i, sp) => 0.65 + 0.35 * Math.sin(t * sp + i * 1.9 + ph) * Math.sin(t * sp * 0.53 + i * 0.7 + ph * 2);
-  pts.push([x0 - grow * 0.6, y0 + h + grow * 0.35]);                                         // bottom left
-  pts.push([x0 - grow * (1.1 + 0.15 * flick(0, 7)), y0 + h * 0.4]);                           // left side, flaring
-  pts.push([x0 - grow * (0.9 + 0.3 * flick(1, 6)), y0 - grow * 0.6]);
-  for (let i = 0; i <= K * 2; i++) {                                                          // the crown: peak, valley, peak…
-    const u = i / (K * 2), x = x0 - grow * 0.4 + u * (w + grow * 0.8), mid = Math.sin(u * Math.PI);
-    const peak = i % 2 === 0, hgt = peak ? crown * (0.45 + 0.55 * mid) * flick(i, 9 + (i % 3)) : crown * 0.18 * mid;
-    pts.push([x + (peak ? Math.sin(t * 5 + i) * 1.5 : 0), y0 - grow * 0.5 - hgt]);
-  }
-  pts.push([x0 + w + grow * (0.9 + 0.3 * flick(2, 6)), y0 - grow * 0.6]);
-  pts.push([x0 + w + grow * (1.1 + 0.15 * flick(3, 7)), y0 + h * 0.4]);
-  pts.push([x0 + w + grow * 0.6, y0 + h + grow * 0.35]);                                       // bottom right
-  ctx.beginPath(); ctx.moveTo((pts[0][0] + pts[pts.length - 1][0]) / 2, (pts[0][1] + pts[pts.length - 1][1]) / 2);
-  for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; ctx.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); }
-  ctx.closePath();
-}
-function drawHoleAura(x0, y0, w, h, lvl, now, urg, front = false, cut = 0) {
-  if (lvl < 1) return;
-  const t = now / 1000, flick = 0.82 + 0.18 * Math.sin(t * 23) * Math.sin(t * 13.7 + 1.3);   // the whole aura flickers
-  const pw = [0, 0.3, 0.8, 1][lvl] * (0.8 + 0.4 * urg) * flick, cx = x0 + w / 2, cy = y0 + h / 2;
-  ctx.save();
-  if (front) {   // the rim light: the plate's own edge burning white-hot, then red
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.shadowColor = '#ff2030'; ctx.shadowBlur = 6 * RES * pw;
-    platePath(x0 + 0.5, y0 + 0.5, w - 1, h - 1, cut > 0 ? cut - 0.5 : cut); ctx.strokeStyle = `rgba(255,90,30,${0.75 * pw})`; ctx.lineWidth = 1.6; ctx.stroke();
-    ctx.shadowBlur = 0;
-    platePath(x0 + 0.5, y0 + 0.5, w - 1, h - 1, cut > 0 ? cut - 0.5 : cut); ctx.strokeStyle = `rgba(255,225,215,${0.55 * pw})`; ctx.lineWidth = 0.6; ctx.stroke();
-    ctx.restore(); return;
-  }
-  // the darkness it gathers round itself, so the light reads (as the dark stage behind a powering-up hero)
-  const dk = ctx.createRadialGradient(cx, cy - 6, h * 0.4, cx, cy - 6, w * 0.85);
-  dk.addColorStop(0, `rgba(8,0,6,${0.55 * pw})`); dk.addColorStop(0.6, `rgba(8,0,6,${0.3 * pw})`); dk.addColorStop(1, 'rgba(8,0,6,0)');
-  ctx.fillStyle = dk; ctx.beginPath(); ctx.ellipse(cx, cy - 6, w * 0.85, h * 2.2, 0, 0, Math.PI * 2); ctx.fill();
-  // the envelope, three nested layers, each brighter and closer, each on its own flicker
-  ctx.globalCompositeOperation = 'lighter';
-  const layer = (grow, crown, ph, c0, c1, blur) => {
-    auraEnvelope(x0, y0, w, h, grow, crown, t, ph);
-    const g = ctx.createLinearGradient(0, y0 - crown - grow, 0, y0 + h + grow); g.addColorStop(0, c0.replace('A', 0)); g.addColorStop(0.35, c0.replace('A', (0.55 * pw).toFixed(3))); g.addColorStop(1, c1.replace('A', (0.75 * pw).toFixed(3)));
-    ctx.shadowColor = c1.replace('A', 1); ctx.shadowBlur = blur * RES * pw; ctx.fillStyle = g; ctx.fill();
-  };
-  layer(18, 40 + 14 * urg, 0.0, 'rgba(70,0,40,A)', 'rgba(120,0,10,A)', 10);   // the wide veil, deep crimson going violet at its tips
-  layer(10, 27 + 9 * urg, 1.7, 'rgba(170,6,6,A)', 'rgba(190,10,0,A)', 6);      // the red body
-  layer(4, 14 + 5 * urg, 3.1, 'rgba(255,120,50,A)', 'rgba(255,60,20,A)', 4);   // the hot orange sheath round the plate
-  ctx.shadowBlur = 0;
-  // sparks lifting off it: crisp pixels, rising and drifting
-  ctx.globalAlpha = 1;
-  for (let i = 0; i < 6 + lvl * 6; i++) {
-    const q = ((t * (0.5 + (i % 4) * 0.12)) + i * 0.137) % 1, sx = Math.round(x0 + ((i * 47.3) % w) + Math.sin(t * 1.7 + i) * 5 * q), sy = Math.round(y0 - 4 - q * (26 + 16 * urg));
-    ctx.globalAlpha = Math.sin(q * Math.PI) * pw; ctx.fillStyle = i % 3 ? '#ff5a3a' : '#ffd0b0'; ctx.fillRect(sx, sy, 1, 1 + (i % 2));
-  }
-  ctx.globalAlpha = 1;
-  // red lightning forking up through the world-eater's aura now and then
-  if (lvl >= 3) {
-    const r = rng(Math.floor(t * 6) * 977 + 13);
-    if (r() < 0.45) {
-      ctx.strokeStyle = 'rgba(255,190,180,0.95)'; ctx.lineWidth = 0.8; ctx.shadowColor = '#ff2020'; ctx.shadowBlur = 5 * RES;
-      let px = x0 + r() * w, py = y0 - 2; ctx.beginPath(); ctx.moveTo(px, py);
-      for (let j = 0; j < 6; j++) { px += (r() - 0.5) * 9; py -= 3 + r() * 5; ctx.lineTo(px, py); }
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
+// C9 (2026-11-27): auraEnvelope() removed here, it was never called.
+// C9 (2026-11-27): drawHoleAura() removed here, it was never called.
 // WHAT THE HOLE SAYS when it feeds, in its own voice rather than a plain floating word:
 //   DEVOURED — slams in oversized and shaking, split into a blood-red ghost that snaps back into the letters, pale
 //   bone lettering set wide over a smear of darkness and a crimson rift that tears open beneath it; under it the

@@ -87,13 +87,8 @@ function foeShamanCast(world, m) {
   world.bolts.push({ x1: m.x, y1: m.y - 14, x2: o.x, y2: o.y - 14, t: 0, dur: 260, seed: Math.random() * 1000, w: 1.5, col: T.heal ? '#8fffb0' : '#9fd8ff' });
 }
 // a warleader's pack hits harder (combat.js dealDamage)
-{
-  const dd = dealDamage;
-  dealDamage = (world, att, def, opts) => {
-    if (att && att.ldBuff > performance.now() && att.kind === 'monster' && opts && opts.base) opts = { ...opts, base: opts.base * FROLE.leader.mul };
-    return dd(world, att, def, opts);
-  };
-}
+// (B13, 2026-11-27: an entry in the 'foe' damage bonus table, combat.js dmgBonusAdd; it runs before the charger's, as before)
+dmgBonusAdd('foe', (world, att, def, opts) => (att && att.ldBuff > performance.now() && att.kind === 'monster' && opts && opts.base ? { ...opts, base: opts.base * FROLE.leader.mul } : opts));
 // on screen (world.js, under each monster): the archer's aim line, the shaman's filling circle, the warleader's banner ring
 function drawFoeRole(a, y, now) {
   const r = a.foeRole; if (!r || a.dead) return;

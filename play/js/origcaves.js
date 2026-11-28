@@ -69,3 +69,32 @@ function ocaveBuild(src, name) {
     return brc(seed, opt);
   };
 }
+// C4 (2026-11-27): the original maps (assets/cave_maps.js, 1.2 MB) are no longer read at start-up. They are fetched in idle
+// time a moment after the title is up (js/boot.js zchLateScript), so they are almost always in before a cave is reached.
+// Entering a cave before they have arrived waits for them (a short "Lighting the lanterns" note), then goes in as before;
+// if they cannot be fetched at all, the cave is entered anyway with the generated floors (as when the maps were missing).
+const OCAVE_LATE = { url: 'assets/cave_maps.js', key: 'oc004', wait: null, note: 600 };
+const ocaveReady = () => !!D.world.maps[OCAVE_LATE.key] || typeof window.zchLateScript !== 'function';
+function ocaveFetch() {
+  if (ocaveReady()) return Promise.resolve(true);
+  return window.zchLateScript(OCAVE_LATE.url).catch(e => { console.warn('origcaves: cave maps', e); return false; });
+}
+{
+  // the idle-time fetch: once the loading screen (#load) is gone, at the browser's next quiet moment
+  const look = setInterval(() => {
+    if (document.getElementById('load')) return;
+    clearInterval(look);
+    const go = () => { ocaveFetch(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 4000 }); else setTimeout(go, 1500);
+  }, 1000);
+  const re = rcEnter;
+  rcEnter = (game, C, f, at) => {
+    if (ocaveReady()) return re(game, C, f, at);
+    if (OCAVE_LATE.wait) return OCAVE_LATE.wait;
+    const w0 = game.world, note = setTimeout(() => { if (game.world === w0 && game.toast) game.toast('Lighting the lanterns…', '#c9c1a8'); }, OCAVE_LATE.note);
+    return (OCAVE_LATE.wait = ocaveFetch().then(() => {
+      clearTimeout(note); OCAVE_LATE.wait = null;
+      if (game.world === w0) re(game, C, f, at);
+    }));
+  };
+}

@@ -429,7 +429,7 @@ function drawPetPage(game, m, now) {
       if (m.tab === 1) {
         const c = i === 0 ? null : petCards(pr)[i - 1], on = c ? P.card === c.uid : !card;
         if (c) { drawCardArt(c, R.x + 6, R.y + 1, 15, R.h - 2, now, { small: true }); const sp = cardSpell(c);
-          petInk(cardName(c), R.x + 28, R.y + 8, '#f4ecd8', 7.5); petInk(`${sp.name} · RANK ${RANKS[c.tier]} · ${sp.power} pow · ${ELEMENTS[sp.el].name}`, R.x + 28, R.y + 17, '#9aa4b8', 7, 'left', false); }
+          petInk(cardName(c), R.x + 28, R.y + 8, '#f4ecd8', 7.5); petInk(`${sp.name} · ${rankLabel(c)} · ${sp.power} pow · ${ELEMENTS[sp.el].name}`, R.x + 28, R.y + 17, '#9aa4b8', 7, 'left', false); }
         else { text('🦴', R.x + 13, R.y + R.h / 2, '#e8c8a0', 9); petInk('No card — it just bites', R.x + 28, R.y + R.h / 2, '#c8d0e0', 7.5); }
         if (on) popupButton({ ...B, label: 'EQUIPPED', primary: true, col: '#ffd860' }, now);
       } else {

@@ -17,6 +17,10 @@ const RAIDS = [
   { id: 'maw',     sp: 'r033',  name: 'Oblivion, the Horned Maw', lv: 90, el: 'dark',  tint: '#200818', col: '#ff6ad0', h: 130, scale: 0.9,  hp: 80, atk: 0.12 },
   { id: 'glacier', sp: 'rz050', name: 'Kaltheim, the Glacial Wyrm', lv: 95, el: 'ice', tint: '#302014', col: '#9fe8ff', h: 143, scale: 0.42, hp: 90, atk: 0.125, add: 'rz051' },
   { id: 'lord',    sp: 'rz057', name: 'Azgaroth, the Demon Lord', lv: 99, el: 'dark',  tint: '#200810', col: '#ff4a6a', h: 109, scale: 0.55, hp: 100, atk: 0.13 },
+  // THE SECRET 13TH (2026-11-26): Zenonia 2's hooded sage (char/056, a shadow form and clones; tools/build_raid_bosses2.py),
+  // the one who called the Demon Lord up. Hidden on the Raid Herald's board until Azgaroth's card is in your collection
+  // (secret: the species to own; raids.js raidSecretOpen). Lv 99 like the Demon Lord, tougher still.
+  { id: 'sage',    sp: 'rz056', name: 'Velmoth, the Hollow Sage', lv: 99, el: 'dark', tint: '#1a0c24', col: '#c9a8ff', h: 40,  scale: 2.2,  hp: 115, atk: 0.135, secret: 'rz057' },
 ];
 // the cards: SSS-only bosses with signature skills (sx), long cooldowns and heavy MP, and a passive to match
 const RAID_SPELLS = {
@@ -32,6 +36,7 @@ const RAID_SPELLS = {
   rz052: { n: 'Thousand-Eye Glare', a: 'pillar', el: 'holy', sig: 'frenzy', d: 'The Golden Mask opens its three eyes over your foe: three beams sweep down and a pillar of gold crashes after', short: 'Thousand-Eye Glare: three golden beams on your foe, then a pillar of gold.' },
   rz050: { n: 'Absolute Zero',     a: 'quake', el: 'ice',  sig: 'hide',   d: 'Kaltheim breathes winter: a ring of ice spikes round your foe freezes everything in it, then shatters', short: 'Absolute Zero: a ring of ice round your foe that freezes, then shatters.' },
   rz057: { n: 'Abyssal Dominion',  a: 'nova', el: 'dark',  sig: 'thorns', d: 'The Demon Lord rises behind you: six pillars of dark fire round your foe, then a crushing ring that pulls them in', short: 'Abyssal Dominion: six dark pillars round your foe, then a crushing ring.' },
+  rz056: { n: 'Hollow Eclipse',    a: 'nova', el: 'dark',  sig: 'mana',   d: 'The Hollow Sage steps out of your shadow and splits in three round your foe: each casts a bolt of night, then the three fold into one quiet ring of dark', short: 'Hollow Eclipse: three shadow Sages round your foe, three bolts of night, then a ring of dark.' },
 };
 for (const R of RAIDS) {
   const S = RAID_SPELLS[R.sp];

@@ -111,7 +111,7 @@ const cardLocked = (pr, c) => !!c && (pr.deckLock || []).includes(c.uid);
 function cardInfoTip(pr, st, x, y) {
   const c = st.c, sp = c.fusion ? null : cardSpell(c), pv = cardPassives(c)[0], si = pr.spells.indexOf(c.uid);
   const where = c.fusion ? (pr.fusion === c.uid ? 'Your fusion card' : 'Fusion card') : si >= 0 ? `On spell ${'QER'[si]}` : st.cards.some(x => pr.deck.includes(x.uid)) ? 'In your deck' : 'Not in your deck';
-  const L = [[`${cardName(c)}${st.n > 1 ? `  ×${st.n}` : ''}`, '#ffffff', 8.5], [`Rank ${RANKS[c.tier]} · ${ELEMENTS[cardElement(c)].name}`, rankColor(c.tier, performance.now()), 7]];
+  const L = [[`${cardName(c)}${st.n > 1 ? `  ×${st.n}` : ''}`, '#ffffff', 8.5], [`${rankLabel(c)} · ${ELEMENTS[cardElement(c)].name}`, rankColor(c.tier, performance.now()), 7]];
   if (sp) L.push([`${sp.name}: ${sp.stat || `${sp.power} pow`} · ${sp.mp} MP · ${(sp.cd / 1000).toFixed(1)}s`, '#9fd8ff', 7.5]);
   else if (c.fusion) L.push([`Fusion · ${c.fusion.length} monsters · power ${fusionPower(c)}`, '#ffb84a', 7.5]);
   if (pv) L.push([`${passiveName(pv)}: ${PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier))}`, '#c8f0c0', 7.5]);

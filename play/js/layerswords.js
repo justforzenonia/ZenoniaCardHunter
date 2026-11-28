@@ -276,14 +276,7 @@ function drawLayerPower(a, now) {
 // their size. The fusion card's energy is its fuel: the same total the fusion attack had (its power, raised by attack). Every
 // strike burns BIGSWORD.spend of the fuel and deals that much, in the layer's element; empty, it splits back into three.
 const BIGSWORD = { fuse: 420, scale: 1.6, range: 190, fly: 640, rest: [520, 760], spend: 0.12, trail: 7 };
-function fuseSwords(world, a) {
-  if (a.fsword || !(a.transcend > 0)) return;
-  const card = a.fusion, fuel = fusionPower(card) * (1 + (a.atk || 10) / 40), now = performance.now(), L = layerPal(a);
-  a.fusionUsed = true;
-  a.fsword = { fuel, max: fuel, t0: now, mode: 'rest', wait: BIGSWORD.fuse + 200, trail: [], name: card.name };
-  world.rings.push({ x: a.x, y: a.y - 40, r: 22, t: -BIGSWORD.fuse, col: L.mote }, { x: a.x, y: a.y, r: 34, t: -BIGSWORD.fuse - 80, col: L.bloom });
-  world.spellName = { str: 'FUSION — ' + card.name.toUpperCase() + ' BLADE', col: L.inner, t: 1600, team: a.team, big: true };
-}
+// C9 (2026-11-27): fuseSwords() removed here, it was never called.
 const bigRest = (a, now) => ({ x: a.x, y: a.y - 44 + Math.sin(now / 420) * 2, rot: 0 });
 function bigSwordTick(world, a, dt, now) {
   const B = a.fsword, L = layerPal(a);

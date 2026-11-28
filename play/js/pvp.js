@@ -91,7 +91,7 @@ function heroPedestal(cls, look, wlook, cx, cy, scale, now, col, dir = 2, anim =
 // ---------------------------------------------------------------- the HUB
 const HUB_OPTS = [
   { id: 'ranked', title: 'RANKED ARENA', sub: 'Climb ten leagues · win coins, cards and gear', icon: '⚔', col: '#ffd23f' },
-  { id: 'online', title: 'ONLINE CO-OP', sub: 'Up to four players on your home network', icon: '⇄', col: '#8fd8ff' },
+  { id: 'online', title: 'ONLINE CO-OP', sub: 'Up to four players · friends anywhere, or on your home network', icon: '⇄', col: '#8fd8ff' },
   { id: 'training', title: 'TRAINING', sub: 'A dummy that never falls · test your combos and damage', icon: '◎', col: '#7fc0ff' },
   { id: 'adventure', title: 'ADVENTURE', sub: 'Start at home in Hearthvale · farm, cook, then set out to hunt', icon: '✦', col: '#8fffb0' },
   { id: 'deck', title: 'DECK & GEAR', sub: 'Cards, spells, equipment, stats and Layer element', icon: '❖', col: '#e0b0ff' },
@@ -440,7 +440,7 @@ function finishRanked(game, won) {
     if (Math.random() < 0.45) {
       const mobs = SPECIES_IDS.filter(id => D.monsters[id]);
       const c = makeCard(pick(mobs), Math.min(9, R.league + (Math.random() < 0.2 ? 1 : 0)));
-      game.pickup({ kind: 'card', item: c }); rewards.push(`🂠 ${RANKS[c.tier]} ${SPECIES[c.sp].name} card`);
+      game.pickup({ kind: 'card', item: c }); rewards.push(`🂠 ${rankStr(c)} ${SPECIES[c.sp].name} card`);
     }
     if (Math.random() < 0.3) {
       const g = makeGear(pick(GEAR_SLOTS), Math.min(9, R.league), pr.cls);
@@ -552,7 +552,8 @@ const PAUSE_OPTS = [
   { id: 'hub', title: 'RETURN TO MAIN MENU', sub: 'Back to the Arena hub (progress is saved)', col: '#ffd23f' },
   { id: 'quit', title: 'SAVE & EXIT', sub: 'Back to the title screen', col: '#c9c1a8' },
 ];
-const PAUSE_BTN = i => { const g = Math.min(40, 252 / PAUSE_OPTS.length); const y0 = 92 - Math.max(0, PAUSE_OPTS.length - 7) * 6; return { x: VW / 2 - 120, y: y0 + i * g, w: 240, h: Math.min(34, g - 5) }; };   // (closer together, and starting higher, as other files add options, so the list always fits above the footer)
+// (H8, 2026-11-27: the rows also reach down to just above the footer, so ten rows are 21 px tall and their 7 px lines fit)
+const PAUSE_BTN = i => { const y0 = 92 - Math.max(0, PAUSE_OPTS.length - 7) * 6, g = Math.min(40, (VH - 24 - y0) / PAUSE_OPTS.length); return { x: VW / 2 - 120, y: y0 + i * g, w: 240, h: Math.min(34, g - 5) }; };   // (closer together, and starting higher, as other files add options, so the list always fits above the footer)
 const MENU_CORNER = { x: VW - 72, y: VH - 20, w: 66, h: 15 };
 function pauseMenu() { return { type: 'pause', cur: 0, t: 0, confirm: null }; }
 function updatePause(game, m, dt) {
@@ -596,11 +597,11 @@ function drawPause(game, m, now) {
       const k = ((now / 1800) % 1.4) - 0.2, sx = B.x + k * B.w, sg = ctx.createLinearGradient(sx - 30, 0, sx + 30, 0);
       sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, 'rgba(255,240,200,0.13)'); sg.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = sg; ctx.fillRect(B.x, y, B.w, B.h); ctx.restore();
     }
-    const warn = m.confirm === o.id, ic = PAUSE_ICONS[o.id] || '✦', ty = y + B.h * 0.37, sy = y + B.h * 0.7;   // (title and line placed by the row's height, clear of the rims)
+    const warn = m.confirm === o.id, ic = PAUSE_ICONS[o.id] || '✦', ty = y + B.h * 0.36, sy = y + B.h * 0.72, ts = B.h < 26 ? 8 : 8.5;   // (title and line placed by the row's height, clear of the rims)
     text(ic, B.x + 16, y + B.h / 2, sel ? o.col : hexA(o.col, 0.7), 11);
-    if (sel && !warn) goldText(o.title, B.x + 30 + goldTextW(o.title, 8.5) / 2, ty, 8.5, { spacing: 1, glow: hexA(o.col, 0.6) });
-    else text(warn ? 'PRESS AGAIN TO LEAVE' : o.title, B.x + 30, ty, warn ? '#ff8a8a' : '#e8e2cf', 8.5, 'left');
-    text(warn ? (w && w.cave ? 'The black hole and its boss will be lost' : 'The rift will be lost') : (typeof hubWrap === 'function' ? hubWrap(o.sub, 6.3, B.w - 42, 1)[0] : o.sub), B.x + 30, sy, sel ? '#fff4e0' : '#a8a08c', 6.3, 'left');
+    if (sel && !warn) goldText(o.title, B.x + 30 + goldTextW(o.title, ts) / 2, ty, ts, { spacing: 1, glow: hexA(o.col, 0.6) });
+    else text(warn ? 'PRESS AGAIN TO LEAVE' : o.title, B.x + 30, ty, warn ? '#ff8a8a' : '#e8e2cf', ts, 'left');
+    text(warn ? (w && w.cave ? 'The black hole and its boss will be lost' : 'The rift will be lost') : (typeof hubWrap === 'function' ? hubWrap(o.sub, 7, B.w - 42, 1)[0] : o.sub), B.x + 30, sy, sel ? '#fff4e0' : '#d8cfb8', 7, 'left');   // (H8: 7 px and bright, was 6.3 px and dim)
   });
   text('↑↓ choose · Enter select · Esc resume', VW / 2, VH - 14, '#9a917c', 7);
 }

@@ -86,9 +86,9 @@ function seasonTick(game) {
   const pr = game.profile, S = seasonState(pr), wk = seasonWeekNo(S); seasonWk = SEASON_WEEKS[wk];
   if (S.week !== wk) { S.week = wk; game.toast(`${seasonWk.name}! ${ELEMENTS[seasonWk.el].name} hits ${Math.round((SEASON_BONUS.el - 1) * 100)}% harder · the Grocer has ${ITEMS[seasonWk.seed].name}`, seasonWk.col); }
   if (dayNo() - S.start < SEASON.days) return;
-  const n = seasonClaim(game), fest = seasonFestival(game, S);
+  const n = typeof seasonMail === 'function' ? seasonMail(game) : seasonClaim(game), fest = seasonFestival(game, S);
   pr.season = { no: S.no + 1, start: dayNo(), pts: 0, got: 0, day: dayNo(), kills: 0, farm: 0 };
-  game.toast(`Season ${S.no} is over${n ? ` · ${n} rewards collected` : ''}${fest} · Season ${S.no + 1} begins!`, '#ffd23f'); game.save();
+  game.toast(`Season ${S.no} is over${n ? ` · ${n} rewards sent to your mailbox` : ''}${fest} · Season ${S.no + 1} begins!`, '#ffd23f'); game.save();
 }
 function seasonGain(game, n, cap) {
   const pr = game.profile; if (!pr) return;

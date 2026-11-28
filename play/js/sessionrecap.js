@@ -84,7 +84,8 @@ function welcomeTick(game) {
   // RESTED EXP: time away builds a pool; while it lasts, monster kills give double EXP (the extra comes out of the pool)
   const need = typeof expNeed === 'function' ? expNeed(pr.lv || 1) : 100;
   pr.restedExp = Math.round(Math.min(need * WELCOME.restCap, (pr.restedExp || 0) + need * WELCOME.restPerHour * away / 3600000));
-  game.goalCard = { at: performance.now(), head: `WELCOME BACK, ${((pr.look && pr.look.name) || 'HERO').toUpperCase()}`, title: `Away ${when}${typeof lastVisitMs === 'function' && lastVisitMs(pr) ? ` · last visit ${fmtShort(lastVisitMs(pr))} of play` : ''}${waits ? ' · ' + waits : ''}`,
+  // (I9, 2026-11-27: welcome marks this as the one welcome-back; mail.js adds a line when the town's gift letter comes too)
+  game.goalCard = { welcome: true, at: performance.now(), head: `WELCOME BACK, ${((pr.look && pr.look.name) || 'HERO').toUpperCase()}`, title: `Away ${when}${typeof lastVisitMs === 'function' && lastVisitMs(pr) ? ` · last visit ${fmtShort(lastVisitMs(pr))} of play` : ''}${waits ? ' · ' + waits : ''}`,
     lines: [next ? `Next: ${next}` : 'The road west waits', `Rested: double EXP from monsters for the next ${pr.restedExp} EXP`] };
 }
 {

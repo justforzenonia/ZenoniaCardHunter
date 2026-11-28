@@ -1,0 +1,429 @@
+'use strict';
+// THE RANKING BOARD (2026-11-27, the user: "add a ranking board: how many days it took to reach the end game"; chose both kinds,
+// "if they want to upload the win days with their name they can", and all three finish lines). Pause menu > RANKING.
+//   FINISH LINES  story (the Sun Sovereign falls: pr.story.done), lv100 (level MAX_LV), ch6 (Chapter VII, the last chapter:
+//                 G8, 2026-11-27, every chapter done, Chapter VI and the Homecoming epilogue both; the id stays 'ch6' so saved
+//                 results, this device's list and the server's board, which knows the lines story / lv100 / ch6, still read). Each is written once in pr.finish[line] = { at, days, playMs, est } when first reached:
+//                 days = calendar days from the hero's first day (pr.born) to that day, counting both; playMs = play time then.
+//   FIRST DAY     pr.born, set when a hero is new; an older hero gets its earliest known play day (pr.playDays, the Holy
+//                 Goddess's month start) and is marked est ("about"). A line already reached before this was added is also
+//                 marked est: the day is the day it was first seen, so the count is an upper bound.
+//   THIS DEVICE   every finish of every hero played here, kept apart from the save (localStorage zch_rank) so it survives a new
+//                 game; fastest first.
+//   ONLINE        through the game server (tools/serve.py /rank/): only results you choose to SHARE, with your hero's name; one
+//                 per device and line, the best kept. Nothing is sent unless you press SHARE.
+// (G8: the third line is the last chapter, Chapter VII · Homecoming, with Chapter VI done too; its id stays 'ch6')
+const RANK = { lines: ['story', 'lv100', 'ch6'], names: { story: 'The Sun Sovereign', lv100: `Level ${MAX_LV}`, ch6: 'Chapter VII' },
+  sub: { story: 'the story’s end', lv100: 'the level cap', ch6: 'every chapter, the Homecoming too' }, col: '#ffd27a', key: 'zch_rank', ridKey: 'zch_rank_id' };
+const rankDayMs = d => d * 864e5 + new Date(d * 864e5).getTimezoneOffset() * 60000;   // (local midnight of day number d, as dayNo counts)
+function rankBorn(pr) {
+  if (pr.born) return pr.born;
+  const P = pr.playDays || {}, days = Object.keys(P).filter(k => /^\d+$/.test(k)).map(Number), cands = [];
+  if (days.length) cands.push(rankDayMs(Math.min(...days)));
+  if (P._pruned) cands.push(rankDayMs(+P._pruned - 7));
+  if (pr.hsStart) cands.push(pr.hsStart);
+  const fresh = (pr.playMs || 0) < 10 * 60000 && (pr.lv || 1) <= 2;
+  pr.born = fresh || !cands.length ? Date.now() : Math.min(...cands); pr.bornEst = !fresh;
+  return pr.born;
+}
+const rankDays = (pr, at) => Math.max(1, dayNo(at) - dayNo(rankBorn(pr)) + 1);
+const rankHeroId = pr => pr.heroId || (pr.heroId = 'h' + Math.round(rankBorn(pr)).toString(36) + (pr.cls || ''));   // (from the hero's first day, so it stays the same even before the save is written)
+function rankReached(pr, line) {
+  if (line === 'story') return !!(pr.story && pr.story.done);
+  if (line === 'lv100') return (pr.lv || 1) >= MAX_LV;
+  // G8: the last story chapter (the last in CHAPTERS, Chapter VI) is complete and so is Chapter VII · Homecoming (homecoming.js)
+  if (line === 'ch6') {
+    if (typeof CHAPTERS === 'undefined' || !CHAPTERS.length || !pr.story) return false;
+    const i = CHAPTERS.length - 1, last = pr.story.ch > i || pr.story.step === -2;
+    return last && !!(pr.homecoming && pr.homecoming.step === 'done');
+  }
+  return false;
+}
+const rankLocal = () => { try { return JSON.parse(localStorage.getItem(RANK.key) || '[]'); } catch (e) { return []; } };
+function rankKeep(pr, line, F) {
+  const L = rankLocal().filter(e => !(e.hero === rankHeroId(pr) && e.line === line));
+  L.push({ hero: rankHeroId(pr), name: (pr.look && pr.look.name) || 'Hero', cls: (CLASSES[pr.cls] || {}).name || '', line, days: F.days, playMs: F.playMs, at: F.at, est: !!F.est });
+  try { localStorage.setItem(RANK.key, JSON.stringify(L.slice(-200))); } catch (e) {}
+}
+// each second: write a finish line the first time it is reached
+function rankTick(game) {
+  const pr = game.profile; if (!pr || game.scene !== 'world') return;
+  rankBorn(pr); const F = pr.finish = pr.finish || {}, first = !pr.finishSeen; pr.finishSeen = true; let changed = false;
+  for (const line of RANK.lines) {
+    if (F[line] || !rankReached(pr, line)) continue;
+    const at = Date.now(); F[line] = { at, days: rankDays(pr, at), playMs: Math.round(pr.playMs || 0), est: !!pr.bornEst || first };
+    rankKeep(pr, line, F[line]); changed = true;
+    if (!first) game.toast(`${RANK.names[line]} reached in ${F[line].days} day${F[line].days === 1 ? '' : 's'}! See it on the RANKING board (pause menu)`, RANK.col);
+  }
+  if (changed) game.save();
+}
+setInterval(() => { try { if (window.GAME) rankTick(GAME); } catch (e) {} }, 1000);
+// the online board
+const rankRid = () => { try { let r = localStorage.getItem(RANK.ridKey); if (!r) { r = 'r' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem(RANK.ridKey, r); } return r; } catch (e) { return 'r' + Math.random().toString(36).slice(2); } };
+async function rankCall(path, body) {
+  const r = await fetch(typeof srvUrl === 'function' ? srvUrl(path) : path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  if (!r.ok && r.status !== 400) throw new Error('http ' + r.status); return r.json();
+}
+// THE SCREEN (2026-11-27, the user: "the menu for ranking looks flat"; "it's online and use the magic circuit effect"; "add a globe
+// being projected"; BUILD IT to the mock-up). Online first: a globe of light projected from a crystal on a stone-and-gold
+// dais at the left (it turns slowly; a pin for each hunter who shared, the top three in gold, silver and bronze), circuit
+// lines (deckcircuit.js dcVein) from its edge to the top three, raised plates with medals for the list on the right, the
+// three finish lines as pills at the top, and YOUR HERO in a sunken panel at the bottom with the SHARE button. If the game
+// server can't be reached, the list shows the heroes played on this device instead. Text follows the readable-text rule:
+// 7.5 px or more, near-white, on dark backings over the background.
+const RG = { holo: 0.65, sphere: 0.766, tone: null, gx: 150, gy: 132, R: 60, pt: 248, lx: 300, lw: 318, ly: 48, lb: 288, land: null, crystal: 0,
+  pills: [{ x: 300, y: 22, w: 96, h: 16 }, { x: 402, y: 22, w: 84, h: 16 }, { x: 492, y: 22, w: 84, h: 16 }],
+  share: { x: 506, y: 306, w: 100, h: 20 }, labels: ['Sun Sovereign', `Level ${MAX_LV}`, 'Chapter VII'],
+  med: [['#ffe08a', '#9a6a10', '#ffd27a'], ['#f0f2fa', '#6a6e80', '#d8dcf0'], ['#f0b888', '#7a4220', '#e0a878']] };
+const rankMenu = () => ({ type: 'rank', line: 0, scroll: 0, online: {}, tried: {}, offline: {}, busy: false, msg: '' });
+const rankFmtTime = ms => { const h = Math.floor((ms || 0) / 3600000), m = Math.floor((ms || 0) / 60000) % 60; return h ? `${h}h ${m}m` : `${m}m`; };
+const rankOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+// the rows to show: the online board, or this device's heroes when the server can't be reached
+function rankData(game, m) {
+  const line = RANK.lines[m.line], O = m.online[line];
+  if (O && O.top) return { rows: O.top, n: O.n || O.top.length, online: true };
+  if (m.offline[line]) { const rows = rankLocal().filter(e => e.line === line).sort((a, b) => a.days - b.days || a.playMs - b.playMs); return { rows, n: rows.length, online: false }; }
+  return null;
+}
+function rankIsMe(pr, line, e, D) {
+  const F = (pr.finish || {})[line]; if (!F) return false;
+  if (!D.online) return e.hero === rankHeroId(pr);
+  return !!(pr.rankShared && pr.rankShared[line]) && e.name === ((pr.look && pr.look.name) || 'Hero') && e.days === F.days;
+}
+function rankLoad(m, line) {
+  if (m.busy) return; m.busy = true; m.tried[line] = true; m.msg = '';
+  rankCall(`rank/list?line=${line}`).then(r => { if (r.err) { m.offline[line] = true; m.msg = r.err; } else m.online[line] = r; })
+    .catch(() => { m.offline[line] = true; }).finally(() => { m.busy = false; });
+}
+function rankShare(game, m) {
+  const pr = game.profile, line = RANK.lines[m.line], F = (pr.finish || {})[line];
+  if (!F) { m.msg = `Reach ${RANK.names[line]} first`; return; }
+  if (m.busy) return; m.busy = true; m.msg = 'Sharing…';
+  rankCall('rank/post', { rid: rankRid(), name: (pr.look && pr.look.name) || 'Hero', cls: (CLASSES[pr.cls] || {}).name || '', line, days: F.days, playMs: F.playMs, est: !!F.est })
+    .then(r => { if (r.err) { m.msg = r.err; return; } pr.rankShared = pr.rankShared || {}; pr.rankShared[line] = true; pr.rankPlace = pr.rankPlace || {}; pr.rankPlace[line] = r.place; game.save();
+      m.msg = `Shared: you are ${rankOrd(r.place)} on the online board`; delete m.online[line]; m.offline[line] = false; m.busy = false; rankLoad(m, line); })
+    .catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
+}
+// the rows' places on screen: the top three taller, then as many as fit, from the scroll
+function rankLayout(D, scroll) {
+  const out = []; let y = RG.ly;
+  for (let i = scroll; D && i < D.rows.length; i++) { const h = i < 3 ? 30 : 23; if (y + h > RG.lb) break; out.push({ i, y, h }); y += h + 5; }
+  return out;
+}
+function updateRank(game, m) {
+  const k = navInput(); if (k.back) { game.closeMenu(); return; }
+  const to = i => { if (i !== m.line) { m.line = i; m.scroll = 0; m.msg = ''; } };
+  if (k.l) to((m.line + 2) % 3); if (k.r) to((m.line + 1) % 3);
+  if (hit('KeyQ')) to((m.line + 2) % 3); if (hit('KeyE') || hit('Tab')) to((m.line + 1) % 3);
+  RG.pills.forEach((P, i) => { if (clicked(P.x, P.y, P.w, P.h)) to(i); });
+  const line = RANK.lines[m.line]; if (!m.tried[line] && !m.busy) rankLoad(m, line);
+  const D = rankData(game, m), n = D ? D.rows.length : 0, fit = rankLayout(D, m.scroll).length;
+  if (k.u) m.scroll = Math.max(0, m.scroll - 1); if (k.d && m.scroll + fit < n) m.scroll++;
+  const B = RG.share; if (clicked(B.x, B.y, B.w, B.h) || k.ok) rankShare(game, m);
+}
+// ---- drawing
+function rgBack(now) {
+  const g = ctx.createRadialGradient(VW * 0.25, VH * 0.42, 10, VW * 0.5, VH * 0.5, VW * 0.8);
+  g.addColorStop(0, '#221c40'); g.addColorStop(0.55, '#0f0c20'); g.addColorStop(1, '#05040a'); ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+  ctx.strokeStyle = 'rgba(150,130,230,0.055)'; ctx.lineWidth = 0.6; const R = 12, hw = R * Math.sqrt(3);
+  for (let row = 0, y = 0; y < VH + R; row++, y += R * 1.5) for (let x = (row % 2 ? hw / 2 : 0); x < VW + hw; x += hw) {
+    ctx.beginPath(); for (let a = 0; a < 6; a++) { const an = Math.PI / 6 + a * Math.PI / 3; ctx[a ? 'lineTo' : 'moveTo'](x + Math.cos(an) * R, y + Math.sin(an) * R); } ctx.closePath(); ctx.stroke();
+  }
+  const r = seededRng(909);
+  for (let n = 0; n < 7; n++) {
+    let x = 20 + r() * (VW - 40), y = 20 + r() * (VH - 40); const pts = [[x, y]];
+    for (let k = 0; k < 4; k++) { if (k % 2 === 0) x = Math.max(18, Math.min(VW - 18, x + (r() - 0.5) * 160)); else y = Math.max(18, Math.min(VH - 18, y + (r() - 0.5) * 120)); pts.push([Math.round(x) + 0.5, Math.round(y) + 0.5]); }
+    ctx.strokeStyle = 'rgba(140,120,230,0.13)'; ctx.lineWidth = 2; ctx.beginPath(); pts.forEach(([a, b], k) => k ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.stroke();
+    ctx.strokeStyle = 'rgba(170,150,255,0.28)'; ctx.lineWidth = 0.6; ctx.stroke();
+    ctx.fillStyle = 'rgba(170,150,255,0.45)'; for (const [a, b] of [pts[0], pts[pts.length - 1]]) ctx.fillRect(a - 1.5, b - 1.5, 3, 3);
+    if (n % 2 === 0) { const [a, b] = heartAlong(pts, ((now / 6000) + n * 0.31) % 1); ctx.fillStyle = 'rgba(230,220,255,0.8)'; ctx.beginPath(); ctx.arc(a, b, 1.1, 0, 7); ctx.fill(); }
+  }
+  const x = 10, y = 10, w = VW - 20, h = VH - 20;
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = 3; rrect(ctx, x, y, w, h, 8); ctx.stroke();
+  const fg = ctx.createLinearGradient(0, y, 0, y + h); fg.addColorStop(0, '#f0d28a'); fg.addColorStop(0.5, '#a07a30'); fg.addColorStop(1, '#e0bc70');
+  ctx.strokeStyle = fg; ctx.lineWidth = 1.4; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 8); ctx.stroke();
+  ctx.strokeStyle = 'rgba(240,210,138,0.35)'; ctx.lineWidth = 0.6; rrect(ctx, x + 4, y + 4, w - 8, h - 8, 6); ctx.stroke();
+  ctx.fillStyle = '#e8c878';
+  for (const [cx, cy, sx, sy] of [[x + 6, y + 6, 1, 1], [x + w - 6, y + 6, -1, 1], [x + 6, y + h - 6, 1, -1], [x + w - 6, y + h - 6, -1, -1]]) { ctx.fillRect(cx, cy, 14 * sx, 1.5 * sy); ctx.fillRect(cx, cy, 1.5 * sx, 14 * sy); }
+}
+function rgGlobe(cx, cy, R, now, nPins) {
+  const rot = now / 11000, tilt = 0.38;
+  const P = (lat, lon) => { const l = lon + rot, x = Math.cos(lat) * Math.sin(l), y = Math.sin(lat), z = Math.cos(lat) * Math.cos(l); return [cx + x * R, cy - (y * Math.cos(tilt) - z * Math.sin(tilt)) * R, y * Math.sin(tilt) + z * Math.cos(tilt)]; };
+  const sg = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.1, cx, cy, R);
+  sg.addColorStop(0, 'rgba(150,215,255,0.42)'); sg.addColorStop(0.65, 'rgba(50,110,200,0.22)'); sg.addColorStop(1, 'rgba(30,60,150,0.4)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+  const seg = (a, b) => { ctx.strokeStyle = `rgba(150,220,255,${(a[2] + b[2]) / 2 > 0 ? 0.42 : 0.08})`; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); };
+  ctx.lineWidth = 0.6;
+  for (let m = 0; m < 12; m++) { let pv = null; for (let k = 0; k <= 24; k++) { const p = P(-Math.PI / 2 + k * Math.PI / 24, m * Math.PI / 6); if (pv) seg(pv, p); pv = p; } }
+  for (const lat of [-1.05, -0.52, 0, 0.52, 1.05]) { let pv = null; for (let k = 0; k <= 48; k++) { const p = P(lat, k * Math.PI / 24); if (pv) seg(pv, p); pv = p; } }
+  if (!RG.land) { const r = seededRng(77), L = []; for (const [la, lo, s] of [[0.55, 0.3, 1], [0.25, 1.5, 0.8], [-0.45, 2.3, 1.1], [0.75, 3.5, 0.9], [-0.2, 4.5, 1.2], [0.35, 5.4, 0.7]]) for (let i = 0; i < 90 * s; i++) { const a = r() * 6.28, d = Math.sqrt(r()) * 0.45 * s; L.push([la + Math.sin(a) * d * 0.75, lo + Math.cos(a) * d]); } RG.land = L; }
+  for (const [la, lo] of RG.land) { const p = P(la, lo); if (p[2] < 0) continue; ctx.fillStyle = `rgba(190,238,255,${0.2 + 0.5 * p[2]})`; ctx.fillRect(p[0] - 0.9, p[1] - 0.9, 1.8, 1.8); }
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip(); ctx.fillStyle = 'rgba(8,16,40,0.2)';
+  const sc = (now / 60) % 3; for (let y = cy - R + sc; y < cy + R; y += 3) ctx.fillRect(cx - R, y, 2 * R, 0.7); ctx.restore();
+  const hg = ctx.createRadialGradient(cx - R * 0.42, cy - R * 0.46, 0, cx - R * 0.42, cy - R * 0.46, R * 0.55);
+  hg.addColorStop(0, 'rgba(255,255,255,0.3)'); hg.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(170,228,255,0.85)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.stroke();
+  ctx.strokeStyle = 'rgba(170,228,255,0.25)'; ctx.beginPath(); ctx.arc(cx, cy, R + 5, -0.9, 0.9); ctx.stroke();
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-now / 14000); ctx.strokeStyle = 'rgba(170,228,255,0.35)'; ctx.lineWidth = 0.8;
+  for (let i = 0; i < 36; i++) { const a = i * Math.PI / 18; ctx.beginPath(); ctx.moveTo(Math.cos(a) * (R + 9), Math.sin(a) * (R + 9)); ctx.lineTo(Math.cos(a) * (R + (i % 3 ? 11 : 14)), Math.sin(a) * (R + (i % 3 ? 11 : 14))); ctx.stroke(); }
+  ctx.restore();
+  const r = seededRng(31);   // (a pin for each hunter who shared, up to 24; where they sit is decoration only)
+  for (let i = 0; i < Math.min(24, nPins); i++) { const la = (r() - 0.5) * 2.2, lo = r() * 6.28, p = P(la, lo); if (p[2] < 0.05) continue; const c = i < 3 ? RG.med[i][2] : '#bfe8ff';
+    ctx.globalAlpha = 0.4 + 0.6 * p[2]; ctx.strokeStyle = c; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(p[0], p[1] - 7); ctx.stroke();
+    ctx.fillStyle = c; ctx.beginPath(); ctx.arc(p[0], p[1] - 8, i < 3 ? 2.4 : 1.6, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+}
+// the painted base toned to the scene: a little darker and less saturated, a cool blue light from the globe on its top half
+function rgToned(im) {
+  if (RG.tone) return RG.tone;
+  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d');
+  g.filter = 'brightness(0.82) saturate(0.8)'; g.drawImage(im, 0, 0); g.filter = 'none';
+  g.globalCompositeOperation = 'source-atop';
+  const lg = g.createLinearGradient(0, 0, 0, c.height); lg.addColorStop(0, 'rgba(120,190,255,0.32)'); lg.addColorStop(0.45, 'rgba(90,120,220,0.12)'); lg.addColorStop(1, 'rgba(20,10,40,0.35)');
+  g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
+  return (RG.tone = c);
+}
+// the user's own painting of the globe: since the same day a tiny round planet ("make the globe like a real globe with mini trees";
+// a little world with a cottage, trees, a pond and a car; the game's Z seal set on the cottage's roof, "2" of four). Earlier:
+// (same day: "the globe part looks less like the in-game graphics"; painted from a prompt,
+// like the base and the hub icon). A painting can't turn, so it stays still and is kept alive calmly: one faint scanline band
+// drifting down through it, and a pin for each hunter who shared (up to 24, the top three gold, silver, bronze) blinking
+// softly in turn. Until the picture loads, the drawn turning globe (rgGlobe).
+// the planet painting turned into a hologram (made once per strength): its colours pulled toward pale blue, a cool light from
+// above and a deeper blue below, and fine dark scanlines; shared with the loading screen's look
+function rgHolo(im, k) {
+  const key = 'h' + k; if (RG[key]) return RG[key];
+  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d');
+  g.filter = `saturate(${1 - 0.65 * k}) brightness(${1 + 0.12 * k})`; g.drawImage(im, 0, 0); g.filter = 'none';
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = `rgba(120,200,255,${0.42 * k})`; g.fillRect(0, 0, c.width, c.height);
+  const lg = g.createLinearGradient(0, 0, 0, c.height); lg.addColorStop(0, `rgba(220,245,255,${0.18 * k})`); lg.addColorStop(1, `rgba(40,90,200,${0.25 * k})`); g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = `rgba(10,20,50,${0.28 * k})`; for (let y = 0; y < c.height; y += 4) g.fillRect(0, y, c.width, 1.5);
+  return (RG[key] = c);
+}
+function rgGlobeArt(cx, cy, R, now, nPins) {
+  const im = img('assets/rank_globe.png'); if (!(im && im.complete && im.naturalWidth)) return rgGlobe(cx, cy, R, now, nPins);
+  const w = 2 * R / RG.sphere, h = w * im.naturalHeight / im.naturalWidth;   // (the picture is wider than its sphere: the trees stand out round it)
+  // (part of the projection, same day: "doesn't blend with the whole projection"; BUILD IT to "Medium": colours pulled toward the
+  // beam's pale blue, a little see-through, fine scanlines, a faint rim of light and a soft glow where the beam meets it)
+  const k = RG.holo, flick = 1 - 0.04 * k * (Math.sin(now / 90) * Math.sin(now / 37) > 0.6 ? 1 : 0);
+  ctx.save(); ctx.globalAlpha = (1 - 0.22 * k) * flick; ctx.imageSmoothingEnabled = true; ctx.drawImage(rgHolo(im, k), cx - w / 2, cy - h / 2, w, h); ctx.restore();
+  ctx.save(); ctx.strokeStyle = `rgba(170,228,255,${0.55 * k})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R + 0.5, 0, 7); ctx.stroke();
+  const gl = ctx.createRadialGradient(cx, cy + R, 2, cx, cy + R, R * 0.8); gl.addColorStop(0, `rgba(150,220,255,${0.3 * k})`); gl.addColorStop(1, 'rgba(150,220,255,0)');
+  ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.clip();
+  const by = cy - R + ((now / 5200) % 1) * 2 * R, sg = ctx.createLinearGradient(0, by - 10, 0, by + 10);
+  sg.addColorStop(0, 'rgba(190,235,255,0)'); sg.addColorStop(0.5, `rgba(190,235,255,${0.1 + 0.12 * k})`); sg.addColorStop(1, 'rgba(190,235,255,0)');
+  ctx.fillStyle = sg; ctx.fillRect(cx - R, by - 10, 2 * R, 20);
+  ctx.restore();
+  const r = seededRng(31), on = Math.floor(now / 900);
+  for (let i = 0; i < Math.min(24, nPins); i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * R * 0.78, x = Math.round(cx + Math.cos(a) * d), y = Math.round(cy + Math.sin(a) * d * 0.9), c = i < 3 ? RG.med[i][2] : '#bfe8ff';
+    const lit = on % Math.max(1, Math.min(24, nPins)) === i;
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x - 1, y - 6, 3, 7);
+    ctx.fillStyle = c; ctx.fillRect(x, y - 6, 1, 6); ctx.fillRect(x - 1.5, y - 9, 3.5, 3.5);
+    if (lit) { ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 0.5, y - 8.5, 1.5, 1.5); }
+  }
+}
+// the lines from the globe to the top three, in the pixel style (same day, the user: "the lines connecting to the names don't
+// blend in well"; BUILD IT to the mock-up): 1 px lines in the globe's pale blue with a dark drop shadow, square pads at the
+// bends, a small gold socket on the globe's rim, the last stretch and its pad in the medal colour, a 2 px spark stepping along
+function rgPixVein(pts, col, now, i) {
+  const P = pts.map(([x, y]) => [Math.round(x), Math.round(y)]), n = P.length;
+  // the line: 1 px, the globe's pale blue; the last stretch in the medal colour
+  for (let j = 0; j + 1 < n; j++) {
+    const [ax, ay] = P[j], [bx, by] = P[j + 1], last = j === n - 2;
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    if (ay === by) ctx.fillRect(Math.min(ax, bx), ay + 1, Math.abs(bx - ax) + 1, 1); else ctx.fillRect(ax + 1, Math.min(ay, by), 1, Math.abs(by - ay) + 1);
+    ctx.fillStyle = last ? col : 'rgba(150,215,250,0.75)';
+    if (ay === by) ctx.fillRect(Math.min(ax, bx), ay, Math.abs(bx - ax) + 1, 1); else ctx.fillRect(ax, Math.min(ay, by), 1, Math.abs(by - ay) + 1);
+  }
+  // square pads at the bends, the medal colour at the plate end
+  for (let j = 1; j < n; j++) { const [x, y] = P[j], end = j === n - 1; ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x - 1, y - 1, 4, 4); ctx.fillStyle = end ? col : '#9fd8f8'; ctx.fillRect(x - 1, y - 1, 3, 3); if (!end) { ctx.fillStyle = '#e8f8ff'; ctx.fillRect(x, y, 1, 1); } }
+  // the socket on the globe's rim: a small gold-ringed square
+  { const [x, y] = P[0]; ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x - 3, y - 2, 7, 6); ctx.fillStyle = '#c9963a'; ctx.fillRect(x - 3, y - 3, 6, 6); ctx.fillStyle = '#1a1630'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = '#bfe8ff'; ctx.fillRect(x - 1, y - 1, 2, 2); }
+  // a 2 px spark stepping along, one pixel at a time
+  const seg = P.slice(1).map((q, j) => Math.abs(q[0] - P[j][0]) + Math.abs(q[1] - P[j][1])), tot = seg.reduce((a, b) => a + b, 0);
+  let d = Math.floor(((now / 2400 + i * 0.29) % 1) * tot), j = 0; while (j < seg.length - 1 && d > seg[j]) d -= seg[j++];
+  const [ax, ay] = P[j], [bx, by] = P[j + 1], sx = ax + Math.sign(bx - ax) * Math.min(d, Math.abs(bx - ax)), sy = ay + Math.sign(by - ay) * Math.min(d, Math.abs(by - ay));
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(sx - 0.5, sy - 0.5, 2, 2);
+}
+function rgBeam(cx, top, bot, R) {
+  // (the beam is wider at the top, the user: "a bit more wide"; and it no longer ends in a flat edge above the crystal, "the
+  // projection cone cuts off at the bottom": it tapers down into the crystal's tip, brightest there, with a soft glow on the tip)
+  const tip = bot + 14, g = ctx.createLinearGradient(0, tip, 0, top); g.addColorStop(0, 'rgba(150,220,255,0.5)'); g.addColorStop(0.2, 'rgba(130,210,255,0.32)'); g.addColorStop(1, 'rgba(120,205,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(cx - 3, tip); ctx.lineTo(cx - R - 12, top); ctx.lineTo(cx + R + 12, top); ctx.lineTo(cx + 3, tip); ctx.closePath(); ctx.fill();
+  const gl = ctx.createRadialGradient(cx, bot + 6, 0, cx, bot + 6, 16); gl.addColorStop(0, 'rgba(200,240,255,0.45)'); gl.addColorStop(1, 'rgba(200,240,255,0)');
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(cx, bot + 6, 16, 0, 7); ctx.fill(); ctx.restore();
+}
+// a short upright cylinder, shaded like metal or stone: top at y, height h
+function rgCyl(cx, y, rx, ry, h, dark, mid, lite, trim) {
+  const g = ctx.createLinearGradient(cx - rx, 0, cx + rx, 0); g.addColorStop(0, dark); g.addColorStop(0.28, lite); g.addColorStop(0.55, mid); g.addColorStop(1, dark);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(cx - rx, y); ctx.lineTo(cx - rx, y + h); ctx.ellipse(cx, y + h, rx, ry, 0, Math.PI, 0, true); ctx.lineTo(cx + rx, y); ctx.closePath(); ctx.fill();
+  const t = ctx.createLinearGradient(0, y - ry, 0, y + ry); t.addColorStop(0, lite); t.addColorStop(1, dark);
+  ctx.fillStyle = t; ctx.beginPath(); ctx.ellipse(cx, y, rx, ry, 0, 0, 7); ctx.fill();
+  if (trim) { ctx.strokeStyle = trim; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(cx, y, rx, ry, 0, 0, 7); ctx.stroke(); ctx.beginPath(); ctx.ellipse(cx, y + h, rx, ry, 0, 0, Math.PI); ctx.stroke(); }
+}
+// the projector: a stone step, an engraved drum with runes, a turning rune ring, three gold claws holding a floating crystal
+function rgPedestal(cx, ty, now) {
+  const gold = ctx.createLinearGradient(cx - 60, 0, cx + 60, 0); gold.addColorStop(0, '#6a4a12'); gold.addColorStop(0.3, '#ffe7a0'); gold.addColorStop(0.6, '#c9963a'); gold.addColorStop(1, '#5a3a0a');
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.ellipse(cx, ty + 44, 70, 11, 0, 0, 7); ctx.fill();
+  rgCyl(cx, ty + 30, 60, 11, 9, '#15131c', '#3a3644', '#5e5a6a', gold);
+  rgCyl(cx, ty + 12, 40, 8, 18, '#0f0d16', '#2c2838', '#4a4560', gold);
+  ctx.save(); ctx.beginPath(); ctx.rect(cx - 40, ty + 12, 80, 26); ctx.clip();
+  for (let i = -3; i <= 3; i++) { const x = cx + Math.sin(i * 0.42) * 40, k = Math.cos(i * 0.42);
+    ctx.strokeStyle = `rgba(240,210,138,${0.25 * k})`; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(x, ty + 15 + 2 * k); ctx.lineTo(x, ty + 30 + 6 * k); ctx.stroke();
+    if (i < 3) { const x2 = cx + Math.sin((i + 0.5) * 0.42) * 40, k2 = Math.cos((i + 0.5) * 0.42); ctx.fillStyle = `rgba(140,215,255,${0.35 + 0.35 * k2 * (0.6 + 0.4 * Math.sin(now / 900 + i))})`; ctx.fillRect(x2 - 1.2, ty + 21 + 5 * k2, 2.4, 2.4); } }
+  ctx.restore();
+  ctx.fillStyle = '#07060c'; ctx.beginPath(); ctx.ellipse(cx, ty + 12, 30, 6, 0, 0, 7); ctx.fill();
+  ctx.save(); ctx.translate(cx, ty + 12); ctx.scale(1, 6 / 30); ctx.rotate(now / 8000); ctx.strokeStyle = 'rgba(140,215,255,0.6)'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(0, 0, 24, 0, 7); ctx.stroke();
+  ctx.fillStyle = 'rgba(180,235,255,0.8)'; for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; ctx.fillRect(Math.cos(a) * 18 - 2, Math.sin(a) * 18 - 2, 4, 4); } ctx.restore();
+  const cy = ty - 12 + Math.sin(now / 1400) * 1.2;
+  for (const s of [-1, 0, 1]) {
+    const bx = cx + s * 25, by = ty + 12 + (s ? 3 : 6), tx = cx + s * 12, tyy = cy + 2;
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 3.4; ctx.beginPath(); ctx.moveTo(bx, by); ctx.quadraticCurveTo(cx + s * 27, cy + 12, tx, tyy); ctx.stroke();
+    ctx.strokeStyle = gold; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,245,210,0.7)'; ctx.lineWidth = 0.6; ctx.stroke();
+  }
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(1.45, 1.45);
+  const P = [[0, -11], [7, -3], [5, 7], [0, 10], [-5, 7], [-7, -3]];
+  const cg = ctx.createLinearGradient(-7, -11, 7, 10); cg.addColorStop(0, '#e8f8ff'); cg.addColorStop(0.45, '#6cc4f0'); cg.addColorStop(1, '#1a4a8a');
+  ctx.fillStyle = cg; ctx.beginPath(); P.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(10,30,70,0.8)'; ctx.lineWidth = 0.7; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = 0.5; ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(0, 10); ctx.moveTo(-7, -3); ctx.lineTo(7, -3); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.beginPath(); ctx.moveTo(-1, -9); ctx.lineTo(-5.5, -3.5); ctx.lineTo(-2, -3.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  RG.crystal = cy - 15;
+}
+function rgPlate(x, y, w, h, rim, a, b) {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x + 2, y + 3, w, h, 5); ctx.fill();
+  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, a); g.addColorStop(1, b); ctx.fillStyle = g; rrect(ctx, x, y, w, h, 5); ctx.fill();
+  ctx.strokeStyle = rim; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 5); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)'; ctx.beginPath(); ctx.moveTo(x + 5, y + 1.6); ctx.lineTo(x + w - 5, y + 1.6); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.moveTo(x + 5, y + h - 1.2); ctx.lineTo(x + w - 5, y + h - 1.2); ctx.stroke();
+}
+function rgMedal(x, y, r, M, n) {
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.arc(x + 1, y + 1.5, r, 0, 7); ctx.fill();
+  const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, 0, x, y, r); g.addColorStop(0, M[0]); g.addColorStop(1, M[1]);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.strokeStyle = M[1]; ctx.lineWidth = 1; ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.arc(x, y, r - 2.2, 0, 7); ctx.stroke();
+  ctx.fillStyle = M[1]; ctx.beginPath(); ctx.arc(x, y, r - 3.2, 0, 7); ctx.fill(); text(String(n), x, y + 0.6, '#ffffff', 8.5);
+}
+function rgSocket(x, y, n) {
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(150,130,230,0.6)'; ctx.lineWidth = 0.8; ctx.stroke(); text(String(n), x, y + 0.5, '#ffffff', n > 99 ? 7.5 : 8);
+}
+function rgPill(P, label, on) {
+  const { x, y, w, h } = P;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x + 1, y + 2, w, h, h / 2); ctx.fill();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  if (on) { g.addColorStop(0, '#a07020'); g.addColorStop(1, '#5a3a0a'); } else { g.addColorStop(0, '#3a3258'); g.addColorStop(1, '#1a1530'); }
+  ctx.fillStyle = g; rrect(ctx, x, y, w, h, h / 2); ctx.fill();
+  ctx.strokeStyle = on ? '#ffd27a' : 'rgba(170,150,255,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, h / 2); ctx.stroke();
+  text(label, x + w / 2, y + h / 2 + 0.5, on ? '#ffffff' : '#f0ecff', fitSize(label, w - 10, 8, 7.5));
+}
+const rgBacking = (cx, y, w, h = 15) => { ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, cx - w / 2, y, w, h, 5); ctx.fill(); };
+function drawRank(game, m, now) {
+  const pr = game.profile, line = RANK.lines[m.line], D = rankData(game, m), F = (pr.finish || {})[line], { gx, gy, R, pt, lx, lw } = RG;
+  rgBack(now);
+  text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx + 1, 32, 'rgba(0,0,0,0.7)', 15); text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx, 31, '#ffd27a', 15);
+  const sub = D && !D.online ? 'The game server can’t be reached: heroes played here' : `Days from a hero’s first day to ${RANK.sub[line]}`;
+  text(sub, gx, 46, '#f0ecff', fitSize(sub, 250, 7.5, 7.5));
+  // (the painted base, blended in, same day: "doesn't blend well"; BUILD IT to the mock-up: toned to the scene and lit blue from
+  // the globe (rgToned), a shadow and a pool of the beam's light on the floor under it, a soft light spilling over its top)
+  { const im = img('assets/rank_pedestal.png');
+    if (im && im.complete && im.naturalWidth) { const w = 100, h = w * im.naturalHeight / im.naturalWidth, top = pt + 52 - h;
+      const sh = ctx.createRadialGradient(gx, pt + 50, 4, gx, pt + 50, 70); sh.addColorStop(0, 'rgba(0,0,0,0.65)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save(); ctx.translate(gx, pt + 50); ctx.scale(1, 0.22); ctx.translate(-gx, -(pt + 50)); ctx.fillStyle = sh; ctx.beginPath(); ctx.arc(gx, pt + 50, 70, 0, 7); ctx.fill(); ctx.restore();
+      const pool = ctx.createRadialGradient(gx, pt + 50, 2, gx, pt + 50, 64); pool.addColorStop(0, 'rgba(120,205,255,0.16)'); pool.addColorStop(1, 'rgba(120,205,255,0)');
+      ctx.save(); ctx.translate(gx, pt + 50); ctx.scale(1, 0.25); ctx.translate(-gx, -(pt + 50)); ctx.fillStyle = pool; ctx.beginPath(); ctx.arc(gx, pt + 50, 64, 0, 7); ctx.fill(); ctx.restore();
+      ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(rgToned(im), gx - w / 2, top, w, h); ctx.restore(); RG.crystal = top + 2;
+      const sp = ctx.createRadialGradient(gx, top + 16, 1, gx, top + 16, 34); sp.addColorStop(0, 'rgba(150,220,255,0.22)'); sp.addColorStop(1, 'rgba(150,220,255,0)');
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(gx, top + 16); ctx.scale(1, 0.32); ctx.translate(-gx, -(top + 16)); ctx.fillStyle = sp; ctx.beginPath(); ctx.arc(gx, top + 16, 34, 0, 7); ctx.fill(); ctx.restore(); }
+    else rgPedestal(gx, pt, now); }
+  rgBeam(gx, gy - R * 0.25, RG.crystal || pt, R); rgGlobeArt(gx, gy, R, now, D ? D.n : 0);
+  const cnt = !D ? 'Asking the game server…' : D.online ? `${D.n} hunter${D.n === 1 ? ' has' : 's have'} shared` : `${D.n} hero${D.n === 1 ? '' : 'es'} on this device`;
+  rgBacking(gx, pt + 58, Math.max(124, textW(cnt, 8) + 20)); text(cnt, gx, pt + 66, '#ffffff', 8);
+  RG.pills.forEach((P, i) => rgPill(P, RG.labels[i], i === m.line));
+  // the list
+  const L = rankLayout(D, m.scroll);
+  if (!D || !D.rows.length) {
+    const s = !D ? 'Asking the game server…' : D.online ? 'No one has shared a result yet: be the first' : `No hero here has reached ${RANK.names[line]} yet`;
+    rgBacking(lx + lw / 2, 150, textW(s, 8) + 24, 18); text(s, lx + lw / 2, 159, '#ffffff', 8);
+  }
+  for (const { i, y, h } of L) {
+    const e = D.rows[i], top = i < 3, me = rankIsMe(pr, line, e, D), M = RG.med[i];
+    if (top) { const sy = gy - 22 + i * 22, sx = gx + Math.sqrt(Math.max(0, R * R - (sy - gy) ** 2)) + 2;
+      rgPixVein([[sx, sy], [262 + i * 8, sy], [262 + i * 8, y + h / 2], [lx, y + h / 2]], M[2], now, i); }
+    rgPlate(lx, y, lw, h, me ? '#ffd27a' : top ? hexA(M[2], 0.8) : 'rgba(150,130,230,0.45)', top ? '#2e2648' : '#221c38', top ? '#15112a' : '#120f22');
+    if (top) rgMedal(lx + 16, y + h / 2, 10, M, i + 1); else rgSocket(lx + 16, y + h / 2, i + 1);
+    const nm = `${e.name || 'Hero'}${me ? '  (you)' : ''}`, days = `${e.est ? '≤ ' : ''}${e.days} day${e.days === 1 ? '' : 's'}`;
+    text(nm, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), '#ffffff', fitSize(nm, top ? 200 : 76, top ? 9 : 8.5, 7.5), 'left');
+    if (top) text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)} played`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
+    else text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)}`, lx + 116, y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
+    text(days, lx + lw - 12, y + h / 2 + 0.5, top ? M[2] : '#ffd27a', top ? 11 : 9, 'right');
+  }
+  if (D && (m.scroll > 0 || (L.length && L[L.length - 1].i < D.rows.length - 1))) text(`${m.scroll > 0 ? '▲ ' : ''}${L.length ? L[0].i + 1 : 0}–${L.length ? L[L.length - 1].i + 1 : 0} of ${D.rows.length}${L.length && L[L.length - 1].i < D.rows.length - 1 ? ' ▼' : ''}`, lx + lw, RG.lb + 3, '#f0ecff', 7.5, 'right');
+  // your hero
+  const py = 296; lvcInset(lx, py, lw, 40, 6);
+  ctx.strokeStyle = 'rgba(232,190,100,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, lx + 0.5, py + 0.5, lw - 1, 39, 6); ctx.stroke();
+  text('YOUR HERO', lx + 12, py + 11, '#f0ecff', 7.5, 'left');
+  if (F) {
+    const big = `${F.est ? '≤ ' : ''}${F.days} day${F.days === 1 ? '' : 's'}`, place = pr.rankPlace && pr.rankPlace[line];
+    text(big, lx + 12, py + 27, '#ffd27a', 14, 'left');
+    const s2 = m.msg || (pr.rankShared && pr.rankShared[line] ? `${place ? rankOrd(place) + ' when shared · ' : 'Shared · '}${rankFmtTime(F.playMs)} played` : `Not shared yet · ${rankFmtTime(F.playMs)} played`);
+    text(s2, lx + 18 + textW(big, 14), py + 28, '#ffffff', fitSize(s2, lw - 140 - textW(big, 14), 8, 7.5), 'left');
+  } else text(m.msg || `Reach ${RANK.names[line]} to join the board`, lx + 12, py + 27, '#ffffff', 8, 'left');
+  const B = RG.share, can = !!F && !m.busy;
+  rgPlate(B.x, B.y, B.w, B.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
+  text(pr.rankShared && pr.rankShared[line] ? 'SHARE AGAIN' : 'SHARE MY RESULT', B.x + B.w / 2, B.y + B.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', 8);
+  rgBacking(VW / 2, VH - 14, 260, 13); text('←→ finish line · ↑↓ scroll · Enter: share · Esc: close', VW / 2, VH - 7.5, '#ffffff', 7.5);
+}
+// the pause menu: RANKING, under JOURNAL
+// (A9, 2026-11-27: placed and found by id through journal.js pauseRowAdd / pauseRowIdx; a hidden row is never pressed)
+{ pauseRowAdd({ id: 'rank', title: 'RANKING', sub: 'The online board: days to reach the end game', col: RANK.col }, { after: 'journal' });
+  const up = updatePause;
+  updatePause = (game, m, dt) => {
+    if (!m.view) { const i = pauseRowIdx('rank');
+      if (i >= 0) { const B = PAUSE_BTN(i), k = navInput();
+        if ((m.cur === i && k.ok) || clicked(B.x, B.y, B.w, B.h)) { game.closeMenu(); game.openMenu(rankMenu()); return; } } }
+    return up(game, m, dt);
+  }; }
+// ON THE HUB (2026-11-27, the user: "ranking is also in the HUB menu"; BUILD IT to a globe button beside the mail seal):
+// a small still globe of light, RANKING (K) under it; K, a click or a tap opens the ranking, Esc comes back to the hub.
+const RANK_HUB = { x: VW - 76, y: 22, r: 12, hit: { x: VW - 104, y: 4, w: 56, h: 44 } };
+// (the icon, same day: the user said the first one, a flat blue ball, "looks ugly"; they picked A of three mock-ups: the ranking
+// screen in small, a globe of light projected from a crystal on a tiny gold-rimmed dais. They then painted it from a prompt:
+// assets/rank_icon.png, its black background keyed out (source in tools/art/rankicon). rkHubIcon is the drawn stand-in.)
+const rkGold = (x0, y0, x1, y1) => { const g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, '#fff0b8'); g.addColorStop(0.4, '#e0b860'); g.addColorStop(0.75, '#8a6020'); g.addColorStop(1, '#5a3a10'); return g; };
+function rkHubIcon(x, y, now) {
+  const R = 9, gy = y - 4, rot = now / 6000;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.beginPath(); ctx.ellipse(x, y + 15, 13, 3, 0, 0, 7); ctx.fill();
+  const g = ctx.createLinearGradient(x - 12, 0, x + 12, 0); g.addColorStop(0, '#1c1628'); g.addColorStop(0.3, '#6e5e88'); g.addColorStop(1, '#120e1c');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - 12, y + 9); ctx.lineTo(x - 12, y + 13); ctx.ellipse(x, y + 13, 12, 3, 0, Math.PI, 0, true); ctx.lineTo(x + 12, y + 9); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = rkGold(x - 12, 0, x + 12, 0); ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(x, y + 9, 12, 3, 0, 0, 7); ctx.stroke();
+  ctx.fillStyle = '#9ee4ff'; ctx.beginPath(); ctx.moveTo(x, y + 4); ctx.lineTo(x + 2.4, y + 7.5); ctx.lineTo(x, y + 10); ctx.lineTo(x - 2.4, y + 7.5); ctx.closePath(); ctx.fill();
+  const bg = ctx.createLinearGradient(0, y + 5, 0, gy); bg.addColorStop(0, 'rgba(120,205,255,0.35)'); bg.addColorStop(1, 'rgba(120,205,255,0)');
+  ctx.fillStyle = bg; ctx.beginPath(); ctx.moveTo(x - 1.5, y + 5); ctx.lineTo(x - R, gy); ctx.lineTo(x + R, gy); ctx.lineTo(x + 1.5, y + 5); ctx.closePath(); ctx.fill();
+  const sg = ctx.createRadialGradient(x - 3, gy - 3, 1, x, gy, R); sg.addColorStop(0, 'rgba(190,235,255,0.75)'); sg.addColorStop(1, 'rgba(40,90,180,0.55)');
+  ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(x, gy, R, 0, 7); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(x, gy, R, 0, 7); ctx.clip(); ctx.strokeStyle = 'rgba(220,245,255,0.7)'; ctx.lineWidth = 0.5;
+  for (let m = 0; m < 4; m++) { const k = Math.cos(rot + m * Math.PI / 4); ctx.beginPath(); ctx.ellipse(x, gy, Math.abs(k) * R, R, 0, 0, 7); ctx.stroke(); }
+  for (const k of [-0.5, 0, 0.5]) { ctx.beginPath(); ctx.ellipse(x, gy + k * R, Math.sqrt(1 - k * k) * R, 1.2, 0, 0, 7); ctx.stroke(); }
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(190,235,255,0.95)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(x, gy, R, 0, 7); ctx.stroke();
+  ctx.fillStyle = '#ffd27a'; ctx.beginPath(); ctx.arc(x + 3, gy - 4, 1.4, 0, 7); ctx.fill();
+}
+function drawHubRank(now) {
+  const { x, y, r, hit: H } = RANK_HUB, hov = mouse.x >= H.x && mouse.x < H.x + H.w && mouse.y >= H.y && mouse.y < H.y + H.h;
+  const im = img('assets/rank_icon.png'), S = hov ? 33 : 31;   // (the user's own painting, from their Gemini prompt; until it loads, the drawn one)
+  if (im && im.complete && im.naturalWidth) { ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(im, x - S / 2, y - 1 - S / 2, S, S); ctx.restore(); }
+  else { ctx.save(); ctx.translate(x, y - 3); if (hov) ctx.scale(1.08, 1.08); rkHubIcon(0, 0, now); ctx.restore(); }
+  ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, x - 27, y + r + 3, 54, 11, 4); ctx.fill();
+  text('RANKING (K)', x, y + r + 8.8, '#ffffff', 7.5);
+}
+{ const dh = drawHub; drawHub = (game, m, now) => { dh(game, m, now); if (game.profile) drawHubRank(now); };
+  const uh = updateHub; updateHub = (game, m, dt) => {
+    const H = RANK_HUB.hit;
+    if (game.profile && (hit('KeyK') || clicked(H.x, H.y, H.w, H.h))) { game.openMenu(rankMenu()); return; }
+    uh(game, m, dt);
+  }; }

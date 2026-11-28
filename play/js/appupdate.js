@@ -17,7 +17,9 @@ function appBuildNewer(a, b) {
 function appUpdateCard(info) {
   if (document.getElementById('appUpdate')) return;
   const box = document.createElement('div'); box.id = 'appUpdate'; box.style.cssText = APPUP.css;
-  const msg = document.createElement('span'); msg.textContent = `New version ready${info.mb ? ` · ${info.mb} MB` : ''}`; msg.style.whiteSpace = 'nowrap';
+  // E17 (2026-11-27): on mobile data the card says so, so the size is weighed before DOWNLOAD (the APK only downloads on a tap)
+  let metered = false; try { const c = navigator.connection; metered = !!c && (c.type === 'cellular' || c.saveData === true || /^(slow-2g|2g|3g)$/.test(c.effectiveType || '')); } catch (e) {}
+  const msg = document.createElement('span'); msg.textContent = `New version ready${info.mb ? ` · ${info.mb} MB` : ''}${metered ? ' · on mobile data' : ''}`; msg.style.whiteSpace = 'nowrap';
   const btn = (txt, bg, fg) => { const b = document.createElement('button'); b.textContent = txt;
     b.style.cssText = `font:inherit;font-size:13px;padding:7px 12px;border-radius:9px;border:1px solid #d8a850;background:${bg};color:${fg};cursor:pointer;white-space:nowrap;`; return b; };
   const get = btn('DOWNLOAD', '#6a4a1a', '#ffe9a8'), later = btn('Later', 'transparent', '#c9c1a8');

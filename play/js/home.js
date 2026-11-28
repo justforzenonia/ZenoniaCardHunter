@@ -232,8 +232,10 @@ function useHomeItem(game, id) {
 // lasts (STARVE): out of town you lose 10 HP every 3 s, and you deal 25% less damage; every 15 s more of starving
 // adds 5 HP to each loss (up to 40) and 5% to the damage cut (up to 75%). Town is safe from the HP loss (the clock
 // pauses there too), and starving wears you down until it kills you. Eating anything ends it.
-const HUNGER = { drainMs: 2500, full: 80, hungry: 30, idleAfter: 3000, idleRate: 1 / 3, newLv: 6, newRate: 0.5 };   // idle: a third of the pace; a hero below Lv 6 (still learning the ropes) at half
-const STARVE = { tickMs: 3000, hp: 10, hpUp: 5, hpMax: 40, cut: 0.25, cutUp: 0.05, cutMax: 0.75, stepMs: 15000 };
+// GENTLE HUNGER (2026-11-27, the user chose "slow and gentle"): full to empty in about 30 minutes of hunting (it took about 4),
+// and starving only takes 10% off your damage: no HP loss, no getting worse (it cost 10-40 HP every 3 s and up to 75% damage)
+const HUNGER = { drainMs: 18000, full: 80, hungry: 30, idleAfter: 3000, idleRate: 1 / 3, newLv: 6, newRate: 0.5 };   // idle: a third of the pace; a hero below Lv 6 (still learning the ropes) at half
+const STARVE = { tickMs: 3000, hp: 0, hpUp: 0, hpMax: 0, cut: 0.1, cutUp: 0, cutMax: 0.1, stepMs: 15000 };
 function hungerState(h) { return h <= 0 ? 'starving' : h < HUNGER.hungry ? 'hungry' : h >= HUNGER.full ? 'full' : 'ok'; }
 const HUNGER_MUL = { hungry: 0.85, ok: 1, full: 1.05 };
 const starveStage = pr => Math.floor((pr.starveMs || 0) / STARVE.stepMs);
@@ -263,7 +265,7 @@ function hungerTick(game, w, dt) {
     while (pr.hungerAcc >= HUNGER.drainMs) {
       pr.hungerAcc -= HUNGER.drainMs; pr.hunger = Math.max(0, pr.hunger - 1);
       if (pr.hunger === HUNGER.hungry - 1) game.toast('Your stomach growls… eat something (press B for MEAL TIME)', '#ffb07a');
-      if (pr.hunger === 0) game.toast('STARVING — you lose health and strength until you eat!', '#ff6a5a');
+      if (pr.hunger === 0) game.toast('Starving: your blows are a little weaker until you eat', '#ffb07a');
     }
   }
   const st = hungerState(pr.hunger);
@@ -273,8 +275,8 @@ function hungerTick(game, w, dt) {
   if (!out || p.dead) return;
   const before = starveStage(pr);
   pr.starveMs = (pr.starveMs || 0) + dt; pr.starveAcc = (pr.starveAcc || 0) + dt;
-  if (starveStage(pr) > before) game.toast(`Starving worse — ${Math.round(starveCut(pr) * 100)}% weaker, −${starveHp(pr)} HP every 3 s`, '#ff6a5a');
-  while (pr.starveAcc >= STARVE.tickMs && !p.dead) {
+  if (starveHp(pr) > 0 && starveStage(pr) > before) game.toast(`Starving worse — ${Math.round(starveCut(pr) * 100)}% weaker, −${starveHp(pr)} HP every 3 s`, '#ff6a5a');
+  while (starveHp(pr) > 0 && pr.starveAcc >= STARVE.tickMs && !p.dead) {
     pr.starveAcc -= STARVE.tickMs;
     const n = starveHp(pr);
     p.hp = Math.max(0, p.hp - n);
@@ -947,15 +949,24 @@ const btnHit = b => clicked(b.x, b.y, b.w, b.h);
 // ---------------------------------------------------------------- storage chest
 function storageMenu() { return { type: 'storage', tab: 0, cur: 0, scroll: 0, confirm: null }; }
 const STORE_TABS = ['CARDS', 'GEAR'];
-function storageRows(pr, tab) {
+// J5: q filters by name (cardsearch.js findMatch: any part of the name, any case)
+function storageRows(pr, tab, q) {
   const S = pr.storage || { cards: [], gear: [] };
-  if (tab === 0) return S.cards.slice().sort((a, b) => b.tier - a.tier).map(c => ({ ref: c, card: c, name: `${cardName(c)}`, sub: `rank ${RANKS[c.tier]} card${c.fusion ? ' · fusion' : ''}`, right: `${sellCard(c)} G`, col: rankColor(c.tier) }));
+  if (q && typeof findMatch === 'function') return storageRows(pr, tab).filter(r => findMatch(r.name, q));
+  if (tab === 0) return S.cards.slice().sort((a, b) => b.tier - a.tier).map(c => ({ ref: c, card: c, name: `${cardName(c)}`, sub: `${rankLabel(c)} card${c.fusion ? ' · fusion' : ''}`, right: `${sellCard(c)} G`, col: rankColor(c.tier) }));
   return S.gear.slice().sort((a, b) => b.tier - a.tier || gearScore(b) - gearScore(a)).map(g => ({ ref: g, icon: g.icon, name: g.name, sub: `${SLOT_LABEL[g.slot]} · ${gearLines(g).slice(0, 2).join(' · ')}${isUpgrade(pr, g) ? ' · ▲ upgrade' : ''}`, right: `${sellGear(g)} G`, col: rankColor(g.tier) }));
 }
 const SB = { take: { x: PM.x + 18, y: PM.y + PM.h - 50, w: 110, h: 18, label: 'TAKE / EQUIP (Enter)' }, sell: { x: PM.x + 136, y: PM.y + PM.h - 50, w: 90, h: 18, label: 'SELL (X)' }, all: { x: PM.x + PM.w - 128, y: PM.y + PM.h - 50, w: 110, h: 18, label: 'SELL ALL', col: '#ff9a7a' } };
 function updateStorage(game, m) {
   const pr = game.profile; pr.storage = pr.storage || { cards: [], gear: [] };
-  const rows = storageRows(pr, m.tab), nav = panelNav(m, rows.length, 2), r = rows[m.cur];
+  // J5: the FIND bar (cardsearch.js): a click or / starts it; while typing, the letters go to it, not to the keys below
+  if (typeof findTyping === 'function') {
+    if (findBarClick(m, m.findRect)) return;
+    if (!m.findOn && (hit('Slash', 'NumpadDivide') || typed.includes('/'))) { findStart(m); return; }
+    if (!m.findOn && m.findQ && hit('Escape')) { findClear(m); pressed.clear(); return; }
+    findTyping(m);
+  }
+  const rows = storageRows(pr, m.tab, m.findQ), nav = panelNav(m, rows.length, 2), r = rows[m.cur];
   if (nav.back) { game.closeMenu(); return; }
   const list = m.tab === 0 ? pr.storage.cards : pr.storage.gear;
   const remove = it => { const i = list.indexOf(it); if (i >= 0) list.splice(i, 1); };
@@ -974,24 +985,41 @@ function updateStorage(game, m) {
   if ((hit('KeyX', 'Delete') || btnHit(SB.sell)) && r && locked(r.ref)) { game.toast(`${r.name} is locked: take it out and press L in your inventory to unlock it`, '#ffd27a'); return; }
   if ((hit('KeyX', 'Delete') || btnHit(SB.sell)) && r) {
     const v = m.tab === 0 ? sellCard(r.ref) : sellGear(r.ref);
-    remove(r.ref); pr.gold = (pr.gold || 0) + v; game.toast(`Sold ${r.name} for ${v} G`, '#ffd23f'); game.save();
+    const sell = () => { if (!list.includes(r.ref)) return; remove(r.ref); pr.gold = (pr.gold || 0) + v; game.toast(`Sold ${r.name} for ${v} G`, '#ffd23f'); game.save(); };
+    // J3: a stored card of rank A and up asks once, in a clear panel (confirmask.js); everything else sells at once, as before
+    if (m.tab === 0 && typeof zAskRare === 'function' && zAskRare(r.ref)) zAsk({ title: 'SELL THIS CARD?', name: `${r.name} (rank ${RANKS[r.ref.tier]})`, lines: [`It is sold for ${v} G and leaves your Storage.`, 'This cannot be undone.'], yes: 'SELL', no: 'KEEP', onYes: sell });
+    else sell();
   }
   if (btnHit(SB.all)) {
     if (!rows.length) return;
-    if (m.confirm !== 'all') { m.confirm = 'all'; return; }
     const sold = rows.filter(x => !locked(x.ref)), v = sold.reduce((s, x) => s + (m.tab === 0 ? sellCard(x.ref) : sellGear(x.ref)), 0);
-    if (m.tab === 0) pr.storage.cards = pr.storage.cards.filter(locked); else pr.storage.gear = pr.storage.gear.filter(locked);
-    pr.gold = (pr.gold || 0) + v; m.confirm = null; m.cur = 0;
-    game.toast(`Sold ${sold.length} ${STORE_TABS[m.tab].toLowerCase()} for ${v} G${sold.length < rows.length ? ` (${rows.length - sold.length} locked kept)` : ''}`, '#ffd23f'); game.save();
+    // (J5: with a search on, SELL ALL sells only the rows shown, so exactly those leave)
+    const go = () => {
+      const out = new Set(sold.map(x => x.ref));
+      if (m.tab === 0) pr.storage.cards = pr.storage.cards.filter(c => !out.has(c)); else pr.storage.gear = pr.storage.gear.filter(g => !out.has(g));
+      pr.gold = (pr.gold || 0) + v; m.confirm = null; m.cur = 0;
+      game.toast(`Sold ${sold.length} ${STORE_TABS[m.tab].toLowerCase()} for ${v} G${sold.length < rows.length ? ` (${rows.length - sold.length} locked kept)` : ''}`, '#ffd23f'); game.save();
+    };
+    // J3: when cards of rank A and up are among them, one clear panel names them (confirmask.js) instead of the second click
+    const rare = m.tab === 0 && typeof zAskRare === 'function' ? sold.filter(x => zAskRare(x.ref)) : [];
+    if (rare.length) {
+      const names = rare.slice(0, 2).map(x => `${x.name} (${RANKS[x.ref.tier]})`).join(', ') + (rare.length > 2 ? ` and ${rare.length - 2} more` : '');
+      m.confirm = null; zAsk({ title: 'SELL ALL OF THESE?', name: `${sold.length} card${sold.length > 1 ? 's' : ''} for ${v} G`, lines: [`Rank A and up among them: ${names}.`, 'This cannot be undone.'], yes: 'SELL ALL', no: 'KEEP', onYes: go });
+      return;
+    }
+    if (m.confirm !== 'all') { m.confirm = 'all'; return; }
+    go();
   }
 }
 function drawStorage(game, m, now) {
-  const pr = game.profile, rows = storageRows(pr, m.tab), lk = (m.tab === 0 ? pr.deckLock : pr.gearLock) || [], total = rows.filter(x => !lk.includes(x.ref.uid)).reduce((s, x) => s + (m.tab === 0 ? sellCard(x.ref) : sellGear(x.ref)), 0);
+  const pr = game.profile, rows = storageRows(pr, m.tab, m.findQ), lk = (m.tab === 0 ? pr.deckLock : pr.gearLock) || [], total = rows.filter(x => !lk.includes(x.ref.uid)).reduce((s, x) => s + (m.tab === 0 ? sellCard(x.ref) : sellGear(x.ref)), 0);
   const all = { ...SB.all, label: m.confirm === 'all' ? `CLICK AGAIN: +${total} G` : 'SELL ALL' };
   panelMenu(m, { title: 'STORAGE', gold: pr.gold || 0, tabs: STORE_TABS.map((t, i) => `${t} (${(i ? (pr.storage || {}).gear : (pr.storage || {}).cards || []).length || 0})`), rows,
-    empty: m.tab === 0 ? 'Cards past your 200 limit wait here.' : 'Nothing stored here.',
+    empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? 'Cards past your 200 limit wait here.' : 'Nothing stored here.',
     buttons: [{ ...SB.take, label: m.tab === 0 ? 'ADD TO DECK (Enter)' : 'EQUIP (Enter)' }, SB.sell, all],
-    keys: '←→ tab · ↑↓ choose · Enter take · X sell one · Esc close' }, now);
+    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · Enter take · X sell one · / find · Esc close' }, now);
+  // J5: the FIND chip, right of the tabs (a bar once a search is on)
+  if (typeof findBar === 'function') m.findRect = findBar(m, PM.x + 170, PM.y + 30, PM.w - 186, 15, now, { count: m.findQ || m.findOn ? rows.length : null, chipW: 34 });
 }
 
 // ---------------------------------------------------------------- relic pedestals

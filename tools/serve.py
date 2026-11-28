@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -188,7 +188,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     #   POST /market/collect { mid }                            -> { gold, sold: [...], back: [...] }  (then cleared)
     # Listings older than MARKET_DAYS go back to their seller (collected with the gold).
     def _market(self, method):
-        import json, time, random, string, urllib.parse
+        import json, time, random, string, urllib.parse, re
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         n = int(self.headers.get('Content-Length') or 0)
         if n > 64 << 10: self.close_connection = True; return self.send_error(413)
@@ -199,6 +199,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         try: req = json.loads(body, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))) if body else {}   # (no NaN / Infinity)
         except Exception: return out({ 'err': 'bad request' }, 400)
         mid = str(req.get('mid') or (q.get('mid') or [''])[0])[:40]
+        # A7 (2026-11-27): a market id is the game's own kind (letters and digits); anything else is not a player
+        if mid and not re.fullmatch(r'[A-Za-z0-9_-]{4,40}', mid): return out({ 'err': 'bad request' }, 400)
+        ip = market_ip(self)
         with MARKET_LOCK:
             global MARKET_MEM
             if KV_URL:   # (the hosted server: the board lives in the Upstash database, read once and kept in memory)
@@ -211,6 +214,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 try: M = json.loads(open(f, 'rb').read())
                 except Exception: M = { 'listings': [], 'earned': {}, 'sold': {}, 'back': {} }
             now = int(time.time()); changed = False
+            # A7: any market call, at most MARKET_CALLS a minute from one address (the board is read on opening and on R)
+            if not market_rate('call', ip, now, 60, MARKET_CALLS): return out({ 'err': 'Slow down a little: try again in a minute' }, 429)
             for L in [L for L in M['listings'] if now - L['at'] > MARKET_DAYS * 86400]:   # too old: back to its seller
                 M['listings'].remove(L); M['back'].setdefault(L['seller'], []).append({ 'kind': L['kind'], 'item': L['item'] }); changed = True
             def save():
@@ -230,34 +235,104 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 kind, item, price = req.get('kind'), req.get('item'), req.get('price')
                 if kind not in ('card', 'gear') or not isinstance(item, dict) or not isinstance(price, int) or not (1 <= price <= 10000000): res = ({ 'err': 'bad listing' }, 400)
                 elif not market_item_ok(kind, item): res = ({ 'err': 'That is not a real item' }, 400)
+                # A7: a price the item could sensibly fetch (MARKET_PRICE_K times what a shop asks for one like it)
+                elif price > market_price_cap(kind, item): res = { 'err': 'That price is too high for this item: at most %s G' % format(market_price_cap(kind, item), ',') }
                 elif len(M['listings']) >= MARKET_ALL: res = { 'err': 'The market is full right now: try again later' }
-                elif not market_post_ok(self.client_address[0], now): res = { 'err': 'Slow down a little: a few listings a minute' }
+                elif not market_post_ok(ip, now) or not market_rate('post', mid, now, 60, 6): res = { 'err': 'Slow down a little: a few listings a minute' }
+                elif not market_rate('postday', mid, now, 86400, MARKET_POSTS_DAY): res = { 'err': 'That is a lot of listings for one day: try again tomorrow' }
                 elif sum(1 for L in M['listings'] if L['seller'] == mid) >= MARKET_MAX: res = { 'err': 'You can have %d listings at once' % MARKET_MAX }
+                # A7: the very same item (its id and contents) can't be listed twice: a copied save's item, or one already up
+                elif market_seen(M, mid, item, now): res = { 'err': 'That item is already on the market' }
                 else:
                     lid = ''.join(random.choice(string.ascii_lowercase + string.digits) for _ in range(10))
                     M['listings'].append({ 'id': lid, 'seller': mid, 'sname': market_name(req.get('sname')), 'kind': kind, 'item': item, 'price': price, 'at': now })
+                    market_seen(M, mid, item, now, add=True)
                     changed = True; res = { 'ok': True, 'id': lid }
             elif u.path in ('/market/buy', '/market/cancel'):
-                L = next((L for L in M['listings'] if L['id'] == req.get('id')), None)
+                L = next((L for L in M['listings'] if isinstance(req.get('id'), str) and L['id'] == req.get('id')), None)
+                buy = u.path == '/market/buy'
+                g = req.get('gold')
                 if not L: res = { 'err': 'gone' }
-                elif u.path == '/market/buy' and L['seller'] == mid: res = { 'err': 'That one is yours' }
-                elif u.path == '/market/cancel' and L['seller'] != mid: res = { 'err': 'Not yours' }
+                elif buy and L['seller'] == mid: res = { 'err': 'That one is yours' }
+                elif not buy and L['seller'] != mid: res = { 'err': 'Not yours' }
+                # A7: buying, a few a minute; a game that says how much gold it has (optional, js/market.js doesn't yet) must have enough
+                elif buy and (not market_rate('buy', mid, now, 60, 10) or not market_rate('buyip', ip, now, 60, 20)): res = { 'err': 'Slow down a little: a few buys a minute' }
+                elif not buy and not market_rate('cancel', mid, now, 60, 20): res = { 'err': 'Slow down a little: try again in a minute' }
+                elif buy and isinstance(g, int) and not isinstance(g, bool) and g < L['price']: res = { 'err': 'Not enough gold' }
+                # A7: gold through the market in a day, what one hero spends and one seller earns, so an edited game can't pour
+                # made-up gold into a friend's save without limit
+                elif buy and market_day_gold(M, 'spent', mid, now) + L['price'] > MARKET_DAY_GOLD: res = { 'err': 'That is all the buying one hero can do in a day: try again tomorrow' }
+                elif buy and market_day_gold(M, 'gained', L['seller'], now) + L['price'] > MARKET_DAY_GOLD: res = { 'err': 'This seller has sold all they can today: try again tomorrow' }
+                elif buy and market_ip_gold(ip, now) + L['price'] > MARKET_DAY_GOLD * 2: res = { 'err': 'That is all the buying from here for a day: try again tomorrow' }
                 else:
                     M['listings'].remove(L); changed = True
-                    if u.path == '/market/buy':
+                    if buy:
+                        market_day_gold(M, 'spent', mid, now, L['price']); market_day_gold(M, 'gained', L['seller'], now, L['price']); market_ip_gold(ip, now, L['price'])
                         M['earned'][L['seller']] = M['earned'].get(L['seller'], 0) + L['price']
                         M['sold'].setdefault(L['seller'], []).append({ 'name': (L['item'].get('name') or L['item'].get('sp') or 'item'), 'kind': L['kind'], 'price': L['price'], 'buyer': market_name(req.get('bname'), 'someone'), 'at': now })
                     res = { 'ok': True, 'item': L['item'], 'kind': L['kind'], 'price': L['price'] }
             elif u.path == '/market/collect':
+                if not market_rate('collect', mid, now, 60, 20): return out({ 'err': 'Slow down a little: try again in a minute' }, 429)
                 res = { 'gold': M['earned'].pop(mid, 0), 'sold': M['sold'].pop(mid, []), 'back': M['back'].pop(mid, []) }; changed = True
             else: res = ({ 'err': 'unknown' }, 404)
             if changed: save()
         return out(*res) if isinstance(res, tuple) else out(res)
 
+    # THE RANKING BOARD (js/rank.js, 2026-11-27): how many days a hero took to reach the end game, on three finish lines (story: the
+    # Sun Sovereign; lv100: level 100; ch6: Chapter VI). A player chooses to share a result, with their hero's name. Kept in
+    # saves/rank_<port>.json (the hosted server: the Upstash key zch_rank). One entry per device id (rid) per line, the best kept.
+    #   GET  /rank/list?line=story            -> { line, top: [{ name, cls, days, playMs, at, est }], n }
+    #   POST /rank/post { rid, name, cls, line, days, playMs, est } -> { ok, place }
+    def _rank(self, method):
+        import json, time, urllib.parse
+        u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 8 << 10: self.close_connection = True; return self.send_error(413)
+        body = self.rfile.read(n) if n else b''
+        def out(obj, code=200):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        try: req = json.loads(body, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))) if body else {}
+        except Exception: return out({ 'err': 'bad request' }, 400)
+        line = str(req.get('line') or (q.get('line') or ['story'])[0])
+        if line not in ('story', 'lv100', 'ch6'): return out({ 'err': 'bad line' }, 400)
+        port = self.server.server_address[1]; f = os.path.join(ROOT, 'saves', 'rank_%d.json' % port)
+        with MARKET_LOCK:
+            global RANK_MEM
+            if KV_URL:
+                if RANK_MEM is None:
+                    try: v = kv(['GET', 'zch_rank'])
+                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
+                    RANK_MEM = json.loads(v) if v else {}
+                R = RANK_MEM
+            else:
+                try: R = json.loads(open(f, 'rb').read())
+                except Exception: R = {}
+            L = R.setdefault(line, {})
+            def top():
+                rows = sorted(L.values(), key=lambda e: (e['days'], e.get('playMs') or 0))
+                return [{ k: e.get(k) for k in ('name', 'cls', 'days', 'playMs', 'at', 'est') } for e in rows[:50]]
+            if u.path == '/rank/list': return out({ 'line': line, 'top': top(), 'n': len(L) })
+            if method != 'POST' or u.path != '/rank/post': return out({ 'err': 'bad request' }, 400)
+            rid = str(req.get('rid') or '')[:40]; days = req.get('days'); pm = req.get('playMs')
+            if len(rid) < 8 or not isinstance(days, int) or not (1 <= days <= 100000) or not isinstance(pm, (int, float)) or not (0 <= pm <= 1e11): return out({ 'err': 'bad entry' }, 400)
+            old = L.get(rid)
+            if not old or (days, pm) < (old['days'], old.get('playMs') or 0):
+                L[rid] = { 'name': market_name(req.get('name')), 'cls': market_name(req.get('cls'), '')[:16], 'days': days, 'playMs': int(pm), 'at': int(time.time()), 'est': bool(req.get('est')) }
+                if KV_URL:
+                    try: kv(['SET', 'zch_rank', json.dumps(R)])
+                    except Exception as e: print('rank not saved to the database:', e, flush=True)
+                else:
+                    os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+                    with open(tmp, 'w', encoding='utf-8') as o: json.dump(R, o)
+                    os.replace(tmp, f)
+            mine = L[rid]; place = 1 + sum(1 for e in L.values() if (e['days'], e.get('playMs') or 0) < (mine['days'], mine.get('playMs') or 0))
+            return out({ 'ok': True, 'place': place })
+
     def do_GET(self):
         if self._private(): return self.send_error(404)
         if self.path == '/health': b = b'ok'; self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b); return
         if self.path.startswith('/market/'): return self._market('GET')
+        if self.path.startswith('/rank/'): return self._rank('GET')
         if self.path.startswith('/net/'): return self._net('GET')
         if self.path.split('?')[0] in ('/save', '/save/list', '/save/archive', '/save/share'): return self._save('GET')
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('GET')
@@ -278,6 +353,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self._private(): return self.send_error(404)
         if self._too_big(): return
         if self.path.startswith('/market/'): return self._market('POST')
+        if self.path.startswith('/rank/'): return self._rank('POST')
         if self.path.startswith('/net/'): return self._net('POST')
         if self.path.split('?')[0] in ('/save', '/save/share'): return self._save('POST')
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('POST')
@@ -409,6 +485,12 @@ STATS_MEM = {}   # (player count on a PC: day key -> set of hashed ids; the host
 CLOUD_LAST, CLOUD_MAX = {}, 400 << 10   # (online backups: when each code last saved; the biggest hero accepted, 400 KB)
 MARKET_LOCK, MARKET_DAYS, MARKET_MAX = threading.Lock(), 7, 20   # (the market board: one change at a time; listings last a week; 20 each)
 MARKET_ALL, MARKET_POSTS = 600, {}   # (2026-11-20: at most 600 listings on the board; each address's recent post times)
+# A7 (2026-11-27): per player and per address limits (kept in memory: a restart forgets them), the price cap (x times a shop's
+# price for the item, never under MARKET_PRICE_MIN), the gold one hero may spend or earn on the market in a day, and how
+# long a listed item is remembered so the very same one can't be listed again
+MARKET_RATE, MARKET_CALLS, MARKET_POSTS_DAY, MARKET_IP_GOLD = {}, 120, 40, {}
+MARKET_PRICE_K, MARKET_PRICE_MIN, MARKET_DAY_GOLD = 100, 20000, 5000000
+MARKET_SEEN_DAYS, MARKET_SEEN_MAX = 14, 6000
 
 
 # A SAFER MARKET (2026-11-20; js/marketcheck.js has the game's own, finer check). The server only knows the item's SHAPE, which is
@@ -482,6 +564,67 @@ def click_ok(ip, now):   # 20 clicks in 10 minutes from one address at most, so 
     return True
 
 
+def market_ip(h):   # A7: the caller's address (the hosted server sits behind a proxy that names it)
+    fw = h.headers.get('X-Forwarded-For') if KV_URL else None
+    return (fw or h.client_address[0]).split(',')[0].strip()[:64]
+
+
+def market_rate(what, who, now, span, most):   # A7: at most `most` calls of one kind in `span` seconds from one player or address
+    k = (what, who); L = [t for t in MARKET_RATE.get(k, []) if now - t < span]
+    if len(L) >= most: MARKET_RATE[k] = L; return False
+    L.append(now); MARKET_RATE[k] = L
+    if len(MARKET_RATE) > 20000: MARKET_RATE.clear()
+    return True
+
+
+def market_price_cap(kind, it):
+    # A7: what a shop asks for one like it (js/market.js: cards 150 x (rank+1)^2, twice for a fusion; js/shop.js gearPrice: gear
+    # 30 x (rank+1)^2 plus about twice its stats), times MARKET_PRICE_K; never under MARKET_PRICE_MIN, never over the game's own top
+    t = it.get('tier') if isinstance(it.get('tier'), int) else 0
+    if kind == 'card': base = 150 * (t + 1) ** 2 * (2 if it.get('fusion') else 1)
+    else:
+        st = it.get('stats') if isinstance(it.get('stats'), dict) else {}
+        base = 30 * (t + 1) ** 2 + 4 * sum(v for v in st.values() if isinstance(v, (int, float)) and not isinstance(v, bool))
+    return int(min(9999999, max(MARKET_PRICE_MIN, base * MARKET_PRICE_K)))
+
+
+def market_seen(M, mid, it, now, add=False):
+    # A7: the server keeps no one's bag, so it can't know who owns what. It can tell the SAME item (the seller, its id and its
+    # contents) coming twice, which is what a copied or edited save would send. An item that comes back to its owner (taken
+    # back, a week old, or bought) gets a fresh id in their game (mktGive), so it can be listed again.
+    import hashlib, json
+    try: key = hashlib.sha256((mid + '|' + json.dumps(it, sort_keys=True)).encode()).hexdigest()[:20]
+    except Exception: return True
+    S = M.setdefault('seen', {})
+    if add:
+        S[key] = now
+        if len(S) > MARKET_SEEN_MAX:
+            for k in sorted(S, key=S.get)[:len(S) - MARKET_SEEN_MAX]: del S[k]
+        return True
+    for k in [k for k, t in S.items() if now - t > MARKET_SEEN_DAYS * 86400]: del S[k]
+    return key in S
+
+
+def market_day_gold(M, what, mid, now, add=0):   # A7: gold one hero spent / earned on the market in the last 24 hours
+    D = M.setdefault(what, {})
+    L = [x for x in D.get(mid, []) if now - x[0] < 86400]
+    if add: L.append([now, add])
+    if L: D[mid] = L
+    else: D.pop(mid, None)
+    if add and len(D) > 5000:
+        for k in [k for k, v in D.items() if not v or now - v[-1][0] >= 86400]: del D[k]
+    return sum(x[1] for x in L)
+
+
+def market_ip_gold(ip, now, add=0):   # A7: the same from one address (in memory only: addresses are not stored)
+    L = [x for x in MARKET_IP_GOLD.get(ip, []) if now - x[0] < 86400]
+    if add: L.append((now, add))
+    if L: MARKET_IP_GOLD[ip] = L
+    else: MARKET_IP_GOLD.pop(ip, None)
+    if len(MARKET_IP_GOLD) > 5000: MARKET_IP_GOLD.clear()
+    return sum(x[1] for x in L)
+
+
 def market_post_ok(ip, now):   # a few listings a minute from one address (6), so nobody can flood the board
     L = [t for t in MARKET_POSTS.get(ip, []) if now - t < 60]
     if len(L) >= 6: MARKET_POSTS[ip] = L; return False
@@ -513,6 +656,7 @@ def save_archive(f, a, body, force=False):
 # dashboard, never in this code). Without them the board is the saves/ file, as before.
 KV_URL, KV_TOKEN = os.environ.get('UPSTASH_REDIS_REST_URL', '').rstrip('/'), os.environ.get('UPSTASH_REDIS_REST_TOKEN', '')
 MARKET_MEM = None
+RANK_MEM = None   # (the ranking board in the hosted server's memory, like the market's)
 
 
 def kv(cmd):   # one Redis command over Upstash's REST API, e.g. ['GET', key] -> its value

@@ -158,7 +158,7 @@ function floatText(world, x, y, str, col = '#fff', size = 10) {
 // opts: {base, melee, launch, pop, push, el, status, spell, kind}
 // ELEMENT TRIPLE: when the three equipped spells share one element, everything the hero deals in that element hits 15% harder
 const TRIPLE_BONUS = 0.15, SPELL_SET = { triple: 0.15, pair: 0.10, mixed: 0.05 };
-function spellTriple(a) { const S = a && a.kind === 'player' && a.spells; if (!S || S.length < 3 || S.some(s => !s)) return null; const el = S[0].el; return S.every(s => s.el === el) ? el : null; }
+// C9 (2026-11-27): spellTriple() removed here, it was never called.
 // THE SPELL SET, from the elements of the three spells in Q/E/R: three of one element +15% to it (a TRIPLE), two of one +10% to
 // that dominant element (a PAIR), three different +5% to each of the three (MIXED). spellSet(els) -> { kind, els: { el: bonus } }
 function spellSet(els) {
@@ -313,6 +313,7 @@ function dealDamage(world, att, def, opts) {
   const hx = def.x - (def.x - att.x) * 0.15, hy = def.y - 14 - def.z;
   world.slashes.push({ x: hx, y: hy, dx: def.x - att.x || 1, dy: def.y - att.y, t: 0, col: hitCol, big, rot: rand(0, Math.PI) });
   impactBurst(world, hx, hy, hitCol, big ? 12 : 7, def.x - att.x || 1, def.y - att.y);
+  if (!opts.spell && typeof xfHit === 'function') xfHit(world, att, hx, hy, crit);   // (a hit spark from the free packs: extrafx.js)
   // sustain
   if (AP.vamp) heal(world, att, dmg * AP.vamp / 100, true);
   if (opts.status && opts.el === 'dark') heal(world, att, dmg * 0.25, true);
@@ -500,7 +501,7 @@ function updateActor(world, a, dt, input) {
     if (P.regen) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * P.regen / 100 * dt / 1000);
     if (a.smokeT > 0 || a.wellFed > 0) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * (a.smokeT > 0 ? 0.05 : 0.0075) * dt / 1000);   // (Well Fed was 1.5%/s)
     if (a.meal && a.meal.regen) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * a.meal.regen * dt / 1000);
-    if (a.maxMp && !a.starving) a.mp = Math.min(a.maxMp, a.mp + (MP_REGEN + MANA_FONT_MP * (P.mana || 0) / 100) * (a.transcend > 0 ? layerBoost(a) : 1) * ((a.meal && a.meal.mpr) || 1) * dt / 1000);
+    if (a.maxMp) a.mp = Math.min(a.maxMp, a.mp + (MP_REGEN + MANA_FONT_MP * (P.mana || 0) / 100) * (a.transcend > 0 ? layerBoost(a) : 1) * ((a.meal && a.meal.mpr) || 1) * dt / 1000);
     if (a.kind === 'player') guardTick(world, a, dt);   // guard stamina (guard.js)
     if (P.barrier) { a.barrierT -= dt; if (a.barrierT <= 0) { a.barrierT = 8000; a.shield = Math.max(a.shield, Math.round(a.maxHp * P.barrier / 100)); } }
     if (a.cds) { const cr = rankedOn(world) ? RANKED_RULES.cdRate : 1; for (let i = 0; i < 3; i++) a.cds[i] = Math.max(0, a.cds[i] - dt * cr); }   // (ranked: twice as long)
@@ -624,6 +625,19 @@ function moveBy(world, a, dx, dy) {
   a.x = clamp(a.x, world.bounds.x0 + 8, world.bounds.x1 - 8);
   a.y = clamp(a.y, world.bounds.y0 + 16, world.bounds.y1 - 4);
 }
+
+// B13 (2026-11-27): DAMAGE BONUS TABLES. A pure damage bonus (one that only scales the blow's opts.base from who hits whom,
+// with no other effect) is a table entry instead of its own dealDamage wrapper. dmgBonusStage(id) puts ONE wrapper into the
+// dealDamage chain where it is called, and that wrapper runs the table's entries in a loop. dmgBonusAdd(id, fn) adds an entry
+// that runs before the ones added earlier, as a wrapper loaded later would. An entry takes (world, att, def, opts) and gives
+// back the opts to use: the same object, or a copy with the bonus in it. Wrappers with side effects stay wrappers.
+const DMGBONUS = {};
+function dmgBonusStage(id) {
+  const L = DMGBONUS[id] = DMGBONUS[id] || [], dd = dealDamage;
+  dealDamage = (world, att, def, opts) => { for (let i = 0; i < L.length; i++) opts = L[i](world, att, def, opts); return dd(world, att, def, opts); };
+  return L;
+}
+function dmgBonusAdd(id, fn) { (DMGBONUS[id] = DMGBONUS[id] || []).unshift(fn); }
 
 function speedOf(a) {
   const P = a.passives || {};
@@ -1052,6 +1066,13 @@ function strike(world, owner, x, y, r, delay, opts) {
   world.strikes.push({ owner, team: owner.team, x, y, r, delay, opts, hit: new Set() });
 }
 function ring(world, x, y, r, el) { world.rings.push({ x, y, r, t: 0, col: ELEMENTS[el].col }); }
+// (2026-11-27, improvement list B11) drop finished effects from a list in place, keeping the same array, instead of building
+// a new array every frame (less garbage, fewer collection hitches)
+function compactIn(arr, keep) {
+  let j = 0;
+  for (let i = 0; i < arr.length; i++) { const v = arr[i]; if (keep(v)) arr[j++] = v; }
+  arr.length = j; return arr;
+}
 function elementFilter(el) {
   return { fire: 'hue-rotate(-30deg) saturate(1.6)', ice: 'hue-rotate(0deg)', lightning: 'hue-rotate(-160deg) saturate(2) brightness(1.3)',
     earth: 'sepia(0.8) saturate(1.4)', wind: 'hue-rotate(-70deg) saturate(1.3)', dark: 'hue-rotate(60deg) saturate(1.4) brightness(0.85)',
@@ -1088,7 +1109,7 @@ function updateEntities(world, dt) {
       if (inside) { s.hit.add(o.id); dealDamage(world, s.owner, o, s.opts); }
     }
   }
-  world.strikes = world.strikes.filter(s => !s.done);
+  compactIn(world.strikes, s => !s.done);
   for (const p of world.projs) {
     p.t += dt; p.life -= dt;
     if (p.homing) { const q = enemiesOf(world, p.owner).filter(o => !o.dead).sort((m, n) => Math.hypot(m.x - p.x, m.y - p.y) - Math.hypot(n.x - p.x, n.y - p.y))[0]; if (q) { const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy) || 1, sp0 = Math.hypot(p.vx, p.vy), mix = Math.min(1, 5 * dt / 1000); p.vx += (dx / d * sp0 - p.vx) * mix; p.vy += (dy / d * sp0 - p.vy) * mix; } }
@@ -1108,35 +1129,35 @@ function updateEntities(world, dt) {
     }
     if (!p.arrow && Math.random() < 0.5) world.particles.push({ x: p.x, y: p.y - p.z, vx: rand(-15, 15), vy: rand(-15, 15), t: 0, life: 300, col: ELEMENTS[p.el].col });
   }
-  world.projs = world.projs.filter(p => p.life > 0);
+  compactIn(world.projs, p => p.life > 0);
   for (const r of world.respawns) {
     r.t -= dt;
     if (r.t <= 0 && r.owner && !r.owner.dead && world.actors.includes(r.owner)) { if (r.pet) spawnDog(world, r.owner); else spawnFamiliar(world, r.owner, r.sp, r.tier, r.slot ?? 0); }
   }
-  world.respawns = world.respawns.filter(r => r.t > 0);
+  compactIn(world.respawns, r => r.t > 0);
   for (const f of world.fx) f.t += dt;
   // a held charge's effect lives only as long as the charge, and follows the hero even if the actor was rebuilt mid-charge
   const held = world.player && world.player.cannonCharge;
   for (const f of world.fx) if (f.held) { if (held && held.fx === f) f.owner = world.player; else f.dur = 0; }
-  world.fx = world.fx.filter(f => f.t < f.dur);
+  compactIn(world.fx, f => f.t < f.dur);
   for (const s of world.summons) s.t += dt;
-  world.summons = world.summons.filter(s => s.t < s.dur);
+  compactIn(world.summons, s => s.t < s.dur);
   for (const r of world.rings) r.t += dt;
-  world.rings = world.rings.filter(r => r.t < 450);
+  compactIn(world.rings, r => r.t < 450);
   for (const s of world.sparks) s.t += dt;
-  world.sparks = world.sparks.filter(s => s.t < 260);
+  compactIn(world.sparks, s => s.t < 260);
   for (const tm of world.timers) { tm.t -= dt; if (tm.t <= 0 && !tm.done) { tm.done = true; tm.fn(); } }
-  world.timers = world.timers.filter(tm => !tm.done);
+  compactIn(world.timers, tm => !tm.done);
   for (const b of world.bolts) b.t += dt;
-  world.bolts = world.bolts.filter(b => b.t < b.dur);
+  compactIn(world.bolts, b => b.t < b.dur);
   for (const s of world.slashes) s.t += dt;
-  world.slashes = world.slashes.filter(s => s.t < IMPACT_MS);
+  compactIn(world.slashes, s => s.t < IMPACT_MS);
   for (const c of world.circles) { c.t += dt; if (c.owner && !c.owner.dead) { c.x = c.owner.x; c.y = c.owner.y; } }
-  world.circles = world.circles.filter(c => c.t < c.dur);
+  compactIn(world.circles, c => c.t < c.dur);
   for (const f of world.floats) f.t += dt;
-  world.floats = world.floats.filter(f => f.t < 800);
+  compactIn(world.floats, f => f.t < 800);
   for (const p of world.particles) { p.t += dt; p.x += p.vx * dt / 1000; p.y += p.vy * dt / 1000; if (p.drag) { const f = Math.pow(p.drag, dt / 16); p.vx *= f; p.vy *= f; } }
-  world.particles = world.particles.filter(p => p.t < p.life);
+  compactIn(world.particles, p => p.t < p.life);
   if (world.spellName) { world.spellName.t -= dt; if (world.spellName.t <= 0) world.spellName = null; }
   if (world.flash) { world.flash.t += dt; if (world.flash.t > world.flash.dur) world.flash = null; }
   world.shake = Math.max(0, world.shake - dt * 0.02);
@@ -1325,7 +1346,10 @@ function layerSelect(world, a, input) {
       if (!sp) { floatText(world, a.x, a.y - 44, 'No spell in slot ' + (i + 1), '#aaa', 8); continue; }
       if (a.cds[i] > 0) { floatText(world, a.x, a.y - 44, `${sp.name} ${(a.cds[i] / 1000).toFixed(1)}s`, '#aaa', 8); continue; }
     } else if (!a.fusion || a.fusionUsed) { floatText(world, a.x, a.y - 44, a.fusion ? 'Fusion card spent this Layer' : 'No fusion card', '#aaa', 8); continue; }
-    else { if (typeof raiseGuardianHalo === 'function') raiseGuardianHalo(world, a); continue; }   // C: the Guardian Halo, fuelled by the fusion card (layerswords.js)
+    // C: the Guardian Halo, fuelled by the fusion card (layerswords.js). (2026-11-27, improvement list A10) but with a Q / E / R card
+    // already picked for a layered skill, C picks the fusion card into it instead (or drops it again), and the layered skill ends
+    // in the FUSION BLADE; either way the fusion card is spent once a Layer
+    else if (!a.layerSel[3] && !(a.layerSel[0] || a.layerSel[1] || a.layerSel[2])) { if (typeof raiseGuardianHalo === 'function') raiseGuardianHalo(world, a); continue; }
     a.layerSel[i] = !a.layerSel[i]; changed = true;
   }
   if (changed) world.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: '#ffffff' });   // the HUD shows what is picked

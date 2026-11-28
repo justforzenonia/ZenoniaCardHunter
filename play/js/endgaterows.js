@@ -1,7 +1,7 @@
 'use strict';
 // H2 (2026-11-27, BUILD IT): END-GAME ROWS WAIT FOR THEIR TIME. A new hero's hub and pause menu showed ASCENSION, HEART,
 // RANKING, MARKET, ONLINE and TRAINING from Lv 1. Now each row is out of the menu until its unlock (unlocks.js UNLOCKS:
-// ONLINE Lv 2, TRAINING Lv 3, MARKET Lv 12, RANKING Lv 15, ASCENSION at the level cap, HEART once the Goddess's Heart is
+// ONLINE Lv 2, TRAINING Lv 3, MARKET Lv 10 (Lv 12 until 2026-11-28), RANKING Lv 15, ASCENSION at the level cap, HEART once the Goddess's Heart is
 // yours), and an UNLOCKED card says when it opens. A hero who already qualified keeps every row (unlocksOf opens them quietly).
 // How: the full lists are kept here; every frame, before anything reads them, PAUSE_OPTS, HUB_OPTS and HUB_GRID are trimmed in
 // place to the open rows, and the chosen row is kept by its id. Loaded last (after every file that adds a row).

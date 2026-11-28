@@ -98,6 +98,17 @@ const HUB_OPTS = [
   { id: 'summon', title: 'SUMMON', sub: 'Spend coins on new cards', icon: '✧', col: '#ffb0d8' },
   { id: 'quit', title: 'SAVE & EXIT', sub: 'Back to the title screen', icon: '◀', col: '#c9c1a8' },
 ];
+// a hub tile title's width (gold lettering is drawn with 1 px between letters) and the largest size, down to 7, that fits avail
+function hubTitleW(s, size, gold) { return gold ? goldTextW(s, size) + Math.max(0, String(s).length - 1) : textW(s, size); }
+function hubTitleFit(s, size, avail, gold) { let fs = size; while (fs > 7 && hubTitleW(s, fs, gold) > avail) fs -= 0.5; return fs; }
+// a tile title from its left edge x: shrunk to fit, and if it is still too wide at 7 (Large text, a long translation) squeezed
+// sideways into the room, so it never leaves its frame. gold: the selected look (col is then its glow); else plain in col.
+function hubTitle(s, x, y, size, avail, gold, col) {
+  const fs = hubTitleFit(s, size, avail, gold), w = hubTitleW(s, fs, gold), k = w > avail ? avail / w : 1;
+  ctx.save(); ctx.translate(x, y); if (k < 1) ctx.scale(k, 1);
+  if (gold) goldText(s, w / 2, 0, fs, { spacing: 1, glow: col }); else text(s, 0, 0, col, fs, 'left');
+  ctx.restore();
+}
 function hubMenu() { return { type: 'hub', cur: HUB_OPTS.findIndex(o => o.id === 'adventure'), t: 0 }; }   // a stray Enter heads into the world, never into a fight
 function hubChoose(game, id) {
   const pr = game.profile;
@@ -297,13 +308,14 @@ function hubTile(o, T, on, locked, now, pr) {
     if (on) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,8,18,0.7)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(o.col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, o.col, 8); }
   } else if (T.row === 1) {   // a mode tile: icon, title, and its line broken at the dots
     text(o.icon, x + 18, y + 18, ic, 15);
-    if (on && !locked) goldText(o.title, x + 34 + goldTextW(o.title, 9.5) / 2, y + 18, 9.5, { spacing: 1, glow: hexA(o.col, 0.6) });
-    else text(o.title, x + 34, y + 18, dim || '#e8e2cf', 9, 'left');
+    // (2026-11-28, "not in frame": a title too wide for its tile, gold or plain, any text size or language, shrinks until it fits)
+    if (on && !locked) hubTitle(o.title, x + 34, y + 18, 9.5, T.w - 34 - 8, true, hexA(o.col, 0.6));
+    else hubTitle(o.title, x + 34, y + 18, 9, T.w - 34 - 8, false, dim || '#e8e2cf');
     hubWrap(sub, 6.5, T.w - 84, 4).forEach((s, i) => text(s, x + 12, y + 38 + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
   } else {   // a utility tile: slimmer, icon and title with the line under
     text(o.icon, x + 16, y + T.h / 2, ic, 13);
-    if (on && !locked) goldText(o.title, x + 30 + goldTextW(o.title, 8.5) / 2, y + 17, 8.5, { spacing: 1, glow: hexA(o.col, 0.6) });
-    else text(o.title, x + 30, y + 17, dim || (o.id === 'quit' ? '#b8b0a0' : '#e8e2cf'), 8, 'left');
+    if (on && !locked) hubTitle(o.title, x + 30, y + 17, 8.5, T.w - 30 - 7, true, hexA(o.col, 0.6));
+    else hubTitle(o.title, x + 30, y + 17, 8, T.w - 30 - 7, false, dim || (o.id === 'quit' ? '#b8b0a0' : '#e8e2cf'));
     hubWrap(o.id === 'summon' ? `${pr.coins || 0} coins` : sub, 6.3, T.w - (o.id === 'quit' || o.id === 'market' ? 40 : o.id === 'deck' ? 62 : 76), 2).forEach((s1, i) => text(s1, x + 30, y + 30 + i * 9, dim || (on ? '#f0ecff' : '#9a917c'), 6.3, 'left', false));
   }
   if (locked) {   // a locked mode teases rather than clutters: a small lock tag in the corner

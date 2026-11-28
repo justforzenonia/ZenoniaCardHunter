@@ -4019,7 +4019,7 @@ function drawMarket(game, m, now) {
 // the hub tile
 {
   const at = HUB_OPTS.findIndex(o => o.id === 'quit');
-  HUB_OPTS.splice(at < 0 ? HUB_OPTS.length : at, 0, { id: 'market', title: 'MARKET', sub: 'Trade cards and gear with players', icon: '⇋', col: '#ffd27a' });
+  HUB_OPTS.splice(at < 0 ? HUB_OPTS.length : at, 0, { id: 'market', title: 'ONLINE MARKET', sub: 'Trade cards and gear with players', icon: '⇋', col: '#ffd27a' });
   const row = HUB_GRID.find(r => r.includes('quit')); if (row && !row.includes('market')) row.splice(row.indexOf('quit'), 0, 'market');
   const hc = hubChoose;
   hubChoose = (game, id) => id === 'market' ? game.openMenu(marketMenu(game)) : hc(game, id);

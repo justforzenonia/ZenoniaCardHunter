@@ -325,6 +325,9 @@ function touchOn() {
     #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 132px; height: 132px; border-radius: 50%; pointer-events: auto;
       background: rgba(34,22,14,0.35); border: 2px solid rgba(255,216,96,0.4); }
     #tc .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,216,96,0.55); border: 2px solid #fff4d8; }
+    /* (2026-11-28, the user: "you removed the ability to scroll on phone with directional pad", then A: in menus the stick comes back
+       at two thirds of its size, half see-through, low in the corner; js below: a quick tap on it goes to the menu) */
+    #tc .stick.mini { transform: scale(0.66); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
     #tc .hide { display: none; }
     #tc-turn { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center; background: #0c0f16; color: #ffd860;
       font: 700 18px "Fredoka", "Trebuchet MS", system-ui, sans-serif; text-align: center; padding: 24px; }
@@ -447,10 +450,19 @@ function touchOn() {
   // (2026-11-27, improvement list E7: the co-op quick-chat and emote wheels open under the stick; a tap on one of their rows, or on any
   // key named in a hint there, picks it instead of grabbing the stick)
   stick.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && sid == null && tapHintFind(P.x, P.y, true)) { e.preventDefault(); e.stopImmediatePropagation(); tapHintAt(P.x, P.y, true); } }, true);
-  stick.addEventListener('pointerdown', e => { e.preventDefault(); sid = e.pointerId; try { stick.setPointerCapture(sid); } catch (_) {} stickAt(e); });
-  stick.addEventListener('pointermove', e => { if (e.pointerId === sid) stickAt(e); });
+  // (2026-11-28) the small menu stick: it only steers once held a moment or pushed; a quick tap on it is a tap on the menu below
+  const MSTICK = { holdMs: 140, move: 10, t0: 0, x0: 0, y0: 0, live: true };
+  stick.addEventListener('pointerdown', e => { e.preventDefault(); sid = e.pointerId; try { stick.setPointerCapture(sid); } catch (_) {}
+    const mini = stick.classList.contains('mini'); MSTICK.t0 = performance.now(); MSTICK.x0 = e.clientX; MSTICK.y0 = e.clientY; MSTICK.live = !mini; if (!mini) stickAt(e); });
+  stick.addEventListener('pointermove', e => { if (e.pointerId !== sid) return;
+    if (!MSTICK.live && (performance.now() - MSTICK.t0 > MSTICK.holdMs || Math.hypot(e.clientX - MSTICK.x0, e.clientY - MSTICK.y0) > MSTICK.move)) MSTICK.live = true;
+    if (MSTICK.live) stickAt(e); });
   const stickEnd = () => { sid = null; setDirs(0, 0); knob.style.transform = ''; };
-  stick.addEventListener('pointerup', stickEnd); stick.addEventListener('pointercancel', stickEnd);
+  stick.addEventListener('pointerup', e => {
+    const tap = !MSTICK.live && stick.classList.contains('mini'); stickEnd();
+    if (tap) { const P = tGamePt(e); if (P) tCanvasTap(P.x, P.y); }
+  });
+  stick.addEventListener('pointercancel', stickEnd);
   // LET GO IN THE BACKGROUND (2026-11-27, improvement list E15): a stick direction held while the phone switched apps stayed held on
   // return, and the hero walked on alone. When the page is hidden, loses focus or is put away, every touch control lets go.
   TOUCH.releaseAll = () => {
@@ -506,7 +518,9 @@ function touchOn() {
         ui.ok.style.opacity = ui.back.style.opacity = inMenu ? '0.8' : ''; ui.ok.style.fontSize = ui.back.style.fontSize = inMenu ? '11px' : ''; } }
     // ☰ and ⛶ sat on top of the bag's tabs, the hub's title and the title logo (2026-11-20, the user: "full screen and setting tab
     // sits ontop of the bag menu"). Outside play in the world they move to the screen's top-left corner, off the game, stacked
-    show(stick, !(G && G.menu));   // (no stick in menus, 2026-11-27: it covered buttons there and swallowed taps; a tap picks)   // (a talk box only needs OK: the stick covered the speaker's picture, 2026-11-20)
+    // (2026-11-28: back in menus as a small faded stick, so lists scroll again; still none over a talk box, where it hid the speaker)
+    { const mini = !!(G && G.menu); show(stick, !(G && G.menu && G.menu.type === 'dialog')); if (stick._mini !== mini) { stick._mini = mini; stick.classList.toggle('mini', mini); } }
+    // (was: no stick in menus, 2026-11-27: it covered buttons there and swallowed taps; a tap picks)   // (a talk box only needs OK: the stick covered the speaker's picture, 2026-11-20)
     const corner = !(play && G.scene === 'world');
     if (tc._corner !== corner) { tc._corner = corner;
       Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)' });

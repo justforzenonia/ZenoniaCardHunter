@@ -21,7 +21,8 @@ const UNLOCKS = [
   // when: opens by a deed, not a level (need: the words the UNLOCKS list shows meanwhile)
   // (online co-op is not gated: it stays open from a hero's first minute)
   { id: 'training', lv: 3,  name: 'TRAINING',         how: 'The hub (H) now has TRAINING: a dummy that never falls, to try your combos on.', keys: [], tips: [], late: true },
-  { id: 'market',   lv: 12, name: 'MARKET',           how: 'The hub (H) now has the MARKET: trade cards and gear with other players.', keys: [], tips: [], late: true },
+  // (2026-11-28, the user: "online market should be unlocked after lvl 10": was Lv 12; only the level, no boss needed)
+  { id: 'market',   lv: 10, name: 'ONLINE MARKET',    how: 'The hub (H) now has the ONLINE MARKET: trade cards and gear with other players.', keys: [], tips: [], late: true },
   { id: 'rank',     lv: 15, name: 'RANKING',          how: 'Esc now shows RANKING (K on the hub): the online board of days to the end game.', keys: [], tips: [], late: true },
   { id: 'ascension', lv: MAX_LV, name: 'ASCENSION',   how: 'Esc now shows ASCENSION: every bar of EXP past the cap is a point for a lasting bonus.', keys: [], tips: [], late: true },
   { id: 'heart',    lv: Infinity, name: 'HEART',      how: "Esc now shows HEART: the Goddess's Heart and its gentle passive web.", keys: [], tips: [], late: true,

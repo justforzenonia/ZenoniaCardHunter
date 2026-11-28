@@ -4298,11 +4298,13 @@ function drawHoleCompass(w, now) {
 
 // ---- the dog's own HUD button, left of the skill bar: a round gold socket with the hound in it, its HP as the outer
 // ring and its hunger as the inner one, its level, the N key; greyed with REVIVE when it has fallen. Click: PARTNER.
-const DOG_BTN = { x: 142, y: VH - 39, r: 14 };
+const DOG_BTN = { x: 142, y: VH - 39, yUp: VH - 66, r: 14 };
 function drawDogButton(game, now) { petsOf(game.profile).forEach((k, i) => drawPetButton(game, now, k, i)); }
 function drawPetButton(game, now, kind, slot) {
   const pr = game.profile, P = petOf(pr, kind), w = game.world; if (!P || !w || game.menu) return;
-  const { y, r } = DOG_BTN, x = DOG_BTN.x - slot * 40, d = petActor(w, kind), hp = P.dead ? 0 : d ? d.hp / d.maxHp : 1;
+  // (2026-11-27, the user: "pet and level card slot over lap": the level slot, lvslot.js, sits where this button was; with a level
+  // card set, the button moves up above it, its N key clear of the slot's top edge)
+  const r = DOG_BTN.r, y = typeof lvCard === 'function' && lvCard(pr) ? DOG_BTN.yUp : DOG_BTN.y, x = DOG_BTN.x - slot * 40, d = petActor(w, kind), hp = P.dead ? 0 : d ? d.hp / d.maxHp : 1;
   const hov = Math.hypot(mouse.x - x, mouse.y - y) < r + 3;
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 4 * RES; ctx.shadowOffsetY = 1.5 * RES;

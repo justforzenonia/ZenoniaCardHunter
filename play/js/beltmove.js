@@ -112,7 +112,12 @@ const BELTMOVE = { drag: null, seen: 0, tabTap: 0 };
     Object.assign(b.style, { right: 'max(236px, env(safe-area-inset-right))', bottom: 'calc(108px + var(--sb, 0px))', width: '42px', height: '42px', fontSize: '10px' });
     // (bottom: above the phone's bottom safe inset, as touch.js places its buttons: improvement list E13)
     tc.appendChild(b);
-    b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); BELTMOVE.setHidden(!SET.beltHide); });
+    // (2026-11-27, the user: "items and potions do the same thing", then chose "Open the item bag": it showed or hid the item
+    // belt, which next to POTION read as a second potion button. It now opens the bag on its GOODS page; the belt keeps its ×.)
+    b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation();
+      const G = window.GAME; if (!G || G.menu || G.scene !== 'world' || typeof inventoryMenu !== 'function') return;
+      if (SET.beltHide) BELTMOVE.setHidden(false, G);   // (it was the phone's only way to bring a hidden belt back: a tap still does that)
+      G.openMenu(Object.assign(inventoryMenu(G), { tab: 'bag', slotFilter: 'goods', cur: 0, scroll: 0 })); });
     const q = tc.querySelector('.b[data-id="s0"]');
     // (E16, 2026-11-27: updated once per drawn game frame, with touch.js's buttons (TOUCH.after), and written only on a change;
     // it was its own requestAnimationFrame loop rewriting three styles every screen refresh)
@@ -122,7 +127,7 @@ const BELTMOVE = { drag: null, seen: 0, tabTap: 0 };
       if (key === was) return; was = key;
       // (shows with the Q/E/R buttons)
       b.classList.toggle('hide', hid);
-      b.style.opacity = bh ? '1' : '0.6'; b.style.borderColor = bh ? '#ffd860' : '';
+      b.style.opacity = '1'; b.style.borderColor = '';   // (it opens the bag now, so it no longer shows the belt's state)
     };
     tick();
     if (Array.isArray(TOUCH.after)) TOUCH.after.push(tick);

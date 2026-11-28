@@ -228,7 +228,8 @@ const game = {
   // LIST2 item 11 (2026-11-28): CONTINUE on the title. A hero made less than 7 days ago goes straight into the world, the way
   // ADVENTURE goes from the hub; every other hero (and one whose start is not known) opens the ZENONIA ARENA lobby as before.
   goContinue() {
-    if (heroYoung(this.profile) && !this.net) { this.arena = null; this.goAdventure(); return; }
+    // (2026-11-28, the user: "main menu then hub": CONTINUE opens the hub for every hero; LIST2 item 11 sent a hero under a week
+    // old straight into the world)
     this.goHub();
   },
   // Adventure always begins in Hearthvale: the road west out of town leads into the Wilds (no jumping ahead to a zone)

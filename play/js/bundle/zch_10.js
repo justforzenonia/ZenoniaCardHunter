@@ -165,10 +165,14 @@ function hudChip(x, y, w, border, fill = 'rgba(56,36,22,0.92)') {   // (warm coc
 function drawAreaRibbon(name, now) {
   if (!name) return;
   const w = Math.min(260, textW(name, 7.5) + 34), x = VW / 2 - w / 2, y = 4;
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3 * RES; ctx.shadowOffsetY = 1 * RES;
-  const g = ctx.createLinearGradient(x, 0, x + w, 0);
-  g.addColorStop(0, 'rgba(26,17,11,0)'); g.addColorStop(0.15, 'rgba(26,17,11,0.88)'); g.addColorStop(0.85, 'rgba(26,17,11,0.88)'); g.addColorStop(1, 'rgba(26,17,11,0)');
-  ctx.fillStyle = g; ctx.fillRect(x, y, w, 14); ctx.restore();
+  // PHONE COSTS (2026-11-28): the shadowed plate is baked once per width (hbStamp, hudbake.js)
+  const plate = c => {
+    c.save(); c.shadowColor = 'rgba(0,0,0,0.5)'; c.shadowBlur = 3 * RES; c.shadowOffsetY = 1 * RES;
+    const g = c.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, 'rgba(26,17,11,0)'); g.addColorStop(0.15, 'rgba(26,17,11,0.88)'); g.addColorStop(0.85, 'rgba(26,17,11,0.88)'); g.addColorStop(1, 'rgba(26,17,11,0)');
+    c.fillStyle = g; c.fillRect(x, y, w, 14); c.restore();
+  };
+  if (!(typeof hbStamp === 'function' && hbStamp('aribbon|' + RES, x, y, w, 14, Math.ceil(3 * RES * 1.5 + RES) + 2, plate))) plate(ctx);
   const lg = ctx.createLinearGradient(x, 0, x + w, 0);
   lg.addColorStop(0, 'rgba(232,190,100,0)'); lg.addColorStop(0.5, 'rgba(232,190,100,0.9)'); lg.addColorStop(1, 'rgba(232,190,100,0)');
   ctx.fillStyle = lg; ctx.fillRect(x, y, w, 0.8); ctx.fillRect(x, y + 13.2, w, 0.8);
@@ -447,11 +451,29 @@ function drawBlockButton(a, cx, cy, key, now) {
 // ascended the crystal turns white-hot with the time left as a ring; with cards picked the ribbon reads UNLEASH.
 function goldText(str, x, y, size, opt = {}) {   // gold pixel lettering (see pixText)
   const c = opt.cols || ['#fffbe0', '#ffd860', '#c07a18', '#ffe8a0'];
+  const P = pixText(String(str), fontPx(size), 700, [c[0], c[1], c[2]], opt.edge || '#2a1004');
+  // PHONE COSTS (2026-11-28): a glowing label (a blurred shadow every frame) is baked once with its glow (hbStamp, hudbake.js),
+  // at the place and size drawPix would use
+  if (opt.glow && typeof hbStamp === 'function') {
+    const dx = x - P.w / 2, x0 = Math.round((dx - P.pad) * 2) / 2, y0 = Math.round((y - P.h / 2) * 2) / 2, w = P.c.width / TEXT_RES, h = P.c.height / TEXT_RES;
+    const sm = ctx.imageSmoothingEnabled, q = ctx.imageSmoothingQuality, glow = opt.glow;
+    if (!P.gid) P.gid = ++GOLDTEXT_ID;
+    const draw = g => { g.imageSmoothingEnabled = sm; g.imageSmoothingQuality = q; g.shadowColor = glow; g.shadowBlur = 5 * RES; g.drawImage(P.c, x0, y0, w, h); };
+    if (hbStamp('gtext|' + P.gid + '|' + glow + '|' + sm + q + '|' + RES, x0, y0, w, h, Math.ceil(5 * RES * 1.5) + 2, draw)) return;
+  }
   ctx.save(); if (opt.glow) { ctx.shadowColor = opt.glow; ctx.shadowBlur = 5 * RES; }
-  drawPix(pixText(String(str), fontPx(size), 700, [c[0], c[1], c[2]], opt.edge || '#2a1004'), x, y, 'center');
+  drawPix(P, x, y, 'center');
   ctx.restore();
 }
+let GOLDTEXT_ID = 0;
 function goldTextW(str, size) { return textW(str, size, true); }
+// the LAYER crest's six circuit traces (start on the hub, run diagonally, then straight), worked out once
+const HUD_TRACES = [[-1, -1, 0], [1, -1, 1], [1, 1, 0], [-1, 1, 1], [0, -1, 0], [0, 1, 1]].map(([sx, sy, turn]) => {
+  const a0 = [sx * 2.4, sy * 2.4], d = sx ? 2.8 : 0;
+  const mid = sx ? [a0[0] + sx * d, a0[1] + sy * d] : [0, sy * 4.6];
+  const end = sx ? (turn ? [mid[0], sy * 8] : [sx * 8, mid[1]]) : [sy > 0 ? 3.5 : -3.5, sy * 7.6];
+  return [sx ? a0 : [0, sy * 2.6], mid, end];
+});
 function drawLayerButton(a, cx, cy, key, now) {
   const R = 16, cd = Math.max(0, a.layerCd || 0) / (a.layerCdMax || LAYER.cd), ready = cd <= 0, active = a.transcend > 0, lit = ready || active;
   const n = active ? (a.layerSel || []).filter(Boolean).length : 0;
@@ -486,7 +508,10 @@ function drawLayerButton(a, cx, cy, key, now) {
       sg2.addColorStop(0, 'rgba(255,250,220,0)'); sg2.addColorStop(0.5, 'rgba(255,250,220,0.45)'); sg2.addColorStop(1, 'rgba(255,250,220,0)'); ctx.fillStyle = sg2; ctx.fillRect(cx - R, cy - R, R * 2, R * 2); ctx.restore(); }
   }
   if (active) {   // active: a thin steady glow round the rim in the Layer's colour, nothing spinning
-    const col = (typeof heroLayer === 'function' && heroLayer(a).bloom) || '#9fd8ff'; ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 5 * RES; ctx.strokeStyle = col; ctx.lineWidth = 1.2; oct(R + 0.6); ctx.stroke(); ctx.restore();
+    const col = (typeof heroLayer === 'function' && heroLayer(a).bloom) || '#9fd8ff';
+    const rim = g => { g.save(); g.shadowColor = col; g.shadowBlur = 5 * RES; g.strokeStyle = col; g.lineWidth = 1.2; octG(g, R + 0.6); g.stroke(); g.restore(); };
+    // (baked once per colour: hbStamp, hudbake.js)
+    if (!(typeof hbStamp === 'function' && hbStamp('lrim|' + col + '|' + RES, cx - R - 1.2, cy - R - 1.2, R * 2 + 2.4, R * 2 + 2.4, Math.ceil(5 * RES * 1.5) + 3, rim))) rim(ctx);
   }
   // the crystal: a faceted sapphire (white-hot while ascended)
   const cr = R - 4.6;
@@ -513,25 +538,29 @@ function drawLayerButton(a, cx, cy, key, now) {
   ctx.restore();
   // magic circuit crest (as on the deck page): a hub ring, traces leaving it with a 45° bend, node studs at
   // the ends and mana pulses running outward
-  ctx.save(); oct(cr - 0.5); ctx.clip(); ctx.translate(cx, cy);
   // the circuit glows in the layer's element: the one active, or (while ready) the one your cards would give
   const Lp = LAYER_ELS[active ? a.layerEl || 'lightning' : layerElementOf(a)];
   const core = lit ? (active ? Lp.body : Lp.inner) : '#9a9aaa', glow = lit ? Lp.bloom : null;
-  const traces = [[-1, -1, 0], [1, -1, 1], [1, 1, 0], [-1, 1, 1], [0, -1, 0], [0, 1, 1]].map(([sx, sy, turn], i) => {
-    const a0 = [sx * 2.4, sy * 2.4], d = sx ? 2.8 : 0;   // start on the hub, run diagonally, then straight
-    const mid = sx ? [a0[0] + sx * d, a0[1] + sy * d] : [0, sy * 4.6];
-    const end = sx ? (turn ? [mid[0], sy * 8] : [sx * 8, mid[1]]) : [sy > 0 ? 3.5 : -3.5, sy * 7.6];
-    return [sx ? a0 : [0, sy * 2.6], mid, end];
-  });
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  if (glow) { ctx.shadowColor = glow; ctx.shadowBlur = 3 * RES; }
-  ctx.strokeStyle = core; ctx.lineWidth = 0.9;
-  for (const P of traces) { ctx.beginPath(); P.forEach(([u, v], k) => k ? ctx.lineTo(u, v) : ctx.moveTo(u, v)); ctx.stroke(); }
-  ctx.beginPath(); ctx.arc(0, 0, 2.4, 0, Math.PI * 2); ctx.stroke();                 // hub ring
-  ctx.fillStyle = core; ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
-  for (const P of traces) { const [u, v] = P[2]; ctx.beginPath(); ctx.arc(u, v, 1.1, 0, Math.PI * 2); ctx.fill(); }   // node studs
+  const traces = HUD_TRACES;
+  // PHONE COSTS (2026-11-28): the crest's traces, hub and studs (14 blurred-shadow draws every frame) are baked once per colour
+  // (hbStamp, hudbake.js), clip and glow included, at the same sub-pixel place; only the running pulses are drawn fresh
+  const crest = g => {
+    g.save(); octG(g, cr - 0.5); g.clip(); g.translate(cx, cy);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    if (glow) { g.shadowColor = glow; g.shadowBlur = 3 * RES; }
+    g.strokeStyle = core; g.lineWidth = 0.9;
+    for (const P of traces) { g.beginPath(); P.forEach(([u, v], k) => k ? g.lineTo(u, v) : g.moveTo(u, v)); g.stroke(); }
+    // hub ring
+    g.beginPath(); g.arc(0, 0, 2.4, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = core; g.beginPath(); g.arc(0, 0, 1, 0, Math.PI * 2); g.fill();
+    // node studs
+    for (const P of traces) { const [u, v] = P[2]; g.beginPath(); g.arc(u, v, 1.1, 0, Math.PI * 2); g.fill(); }
+    g.restore();
+  };
+  if (!(typeof hbStamp === 'function' && hbStamp('lcrest|' + core + '|' + glow + '|' + RES, cx - cr, cy - cr, cr * 2, cr * 2, 2, crest))) crest(ctx);
+  ctx.save(); oct(cr - 0.5); ctx.clip(); ctx.translate(cx, cy);
   if (lit) {
-    ctx.shadowBlur = 0; ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = 'lighter';
     traces.forEach((P, i) => {
       const k = (now / (active ? 450 : 900) + i / traces.length) % 1, [px, py] = polyAt(P, k);
       const g = ctx.createRadialGradient(px, py, 0, px, py, 2.2);

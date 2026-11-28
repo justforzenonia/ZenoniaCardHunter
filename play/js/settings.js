@@ -69,12 +69,16 @@ const SET = (() => {
   const def = { lang: 'en', vol: 1, music: 1, shake: 1, nums: true, tips: true, vibe: true, fast: false, radar: true, hints: true, calm: true, tsize: 1, night: 0, chimes: true, alerts: true, keys: {},
     // J2 / E14 defaults: effects at full, normal text, calm motion and flashes off (as before); bright hints on for touch screens
     fxVol: 1, textSize: 'normal', motion: false, noFlash: false, bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
-    fps: (() => { try { return matchMedia('(pointer: coarse)').matches ? 30 : 60; } catch (e) { return 60; } })() };   // (FRAME RATE: phones start at 30, which halves the work and the heat)
+    // (FRAME RATE: phones started at 30 until 2026-11-28, which halves the work and the heat; on a fast 120 Hz phone 30 felt like
+    // lag in every step, so every device starts at 60 now, the user said BUILD IT; 30 stays in the row for battery)
+    fps: 60 };
   // LIST2 item 12 (2026-11-28): a touch screen starts at Large text. A saved 'normal' counts as a choice only once the player has
   // changed TEXT SIZE themselves (textSizeSet, set below in the settings page); before that it was only the old default, saved along
   let out = def;
   try { out = Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { out = def; }
   if (setCoarse() && !out.textSizeSet && out.textSize !== 'large') out.textSize = 'large';
+  // (2026-11-28, once: a 30 saved along from the old phone default becomes 60; a FRAME RATE the player chose, fpsSet, is kept)
+  if (!out.fpsMig) { if (out.fps === 30 && !out.fpsSet) out.fps = 60; out.fpsMig = 1; }
   return out;
 })();
 const setSave = () => { try { localStorage.setItem('zch_settings', JSON.stringify(SET)); } catch (e) {} };
@@ -330,6 +334,8 @@ function setTabRows() {
         SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length];
         // (LIST2 item 12: from now on this TEXT SIZE is the player's own choice, kept on a touch screen too)
         if (R.id === 'textSize') SET.textSizeSet = true;
+        // (and this FRAME RATE: the 2026-11-28 move to 60 never changes it)
+        if (R.id === 'fps') SET.fpsSet = true;
         // (LIST2 item 16: PERFORMANCE chosen here: the phone's one-time Fast offer, phonefit.js, is never needed)
         if (R.id === 'fast' && !SET.fastAsked) SET.fastAsked = 'settings';
         setSave(); setApplySound();

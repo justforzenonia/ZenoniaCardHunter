@@ -75,6 +75,13 @@ function zmoodBake(key, D) {
     const [side, col, al] = C.sun, S = Math.round(Math.min(W, H) * 0.95), s = zmCanvas(S, S), sg = s.getContext('2d'), sx = side < 0 ? 0 : S;
     sg.fillStyle = zmRadial(sg, sx, 0, S, [[0, zmRgb(col, al)], [0.4, zmRgb(col, al * 0.4)], [1, zmRgb(col, 0)]]); sg.fillRect(0, 0, S, S);
     B.sun = s; B.sunX = side < 0 ? 0 : W - S;
+    // PHONE COSTS (2026-11-28): the glow is a quarter disc in its square; it is drawn as 8 bands of rows, each only as wide as the
+    // disc reaches at its top row (+1 px), so the empty far corner (about a sixth of the square) is not drawn at all
+    B.sunBands = [];
+    for (let i = 0, n = 8; i < n; i++) {
+      const y0 = Math.round(S * i / n), y1 = Math.round(S * (i + 1) / n), ext = Math.min(S, Math.ceil(Math.sqrt(Math.max(0, S * S - y0 * y0))) + 1);
+      B.sunBands.push([side < 0 ? 0 : S - ext, y0, ext, y1 - y0]);
+    }
   }
   // the frosty edge: a frame of four soft bands (drawn as four strips, the clear middle skipped)
   if (C.frame) {
@@ -98,6 +105,10 @@ function zmoodBake(key, D) {
       }
     }
     ag.putImageData(im, 0, 0); B.aurora = a;
+    // (PHONE COSTS: only the rows with any colour in them are drawn)
+    let r0 = AH, r1 = 0;
+    for (let y = 0; y < AH; y++) for (let x = 0; x < AW; x++) if (d[(y * AW + x) * 4 + 3]) { if (y < r0) r0 = y; r1 = y + 1; break; }
+    B.auY0 = Math.min(r0, r1); B.auH = Math.max(0, r1 - B.auY0);
   }
   if (key === 'sky') {
     // a thin cloud wisp: a soft flat ellipse
@@ -125,7 +136,9 @@ function zmoodDraw(key, k, w, cam, now, fast, Z) {
   ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = k * C.a * (1 - 0.45 * nk); ctx.drawImage(B.mul, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   // the sun's glow (it fades out through dusk)
-  if (B.sun) { ctx.globalAlpha = k * day; ctx.drawImage(B.sun, B.sunX, 0); }
+  // (1:1 copies of parts of the bakes: no smoothing, so a band's edge takes nothing from its neighbour)
+  ctx.imageSmoothingEnabled = false;
+  if (B.sun && day > 0) { ctx.globalAlpha = k * day; for (const [x, y, w, h] of B.sunBands) ctx.drawImage(B.sun, x, y, w, h, B.sunX + x, y, w, h); }
   if (B.frame) {
     const f = B.frame, W = f.width, H = f.height, bx = B.bx, by = B.by;
     ctx.globalAlpha = k; ctx.drawImage(f, 0, 0, W, by, 0, 0, W, by); ctx.drawImage(f, 0, H - by, W, by, 0, H - by, W, by);
@@ -134,7 +147,8 @@ function zmoodDraw(key, k, w, cam, now, fast, Z) {
   if (B.aurora) {
     const AW = B.aurora.width, off = Math.round(zmMod((now / 90 + camX * 0.15) * D, AW));
     ctx.globalAlpha = k * (0.85 + 0.15 * Math.sin(now / 6000)) * (0.85 + 0.15 * nk);
-    ctx.drawImage(B.aurora, -off, 0); if (AW - off < ctx.canvas.width) ctx.drawImage(B.aurora, AW - off, 0);
+    const y0 = B.auY0, h = B.auH;
+    if (h > 0) { ctx.drawImage(B.aurora, 0, y0, AW, h, -off, y0, AW, h); if (AW - off < ctx.canvas.width) ctx.drawImage(B.aurora, 0, y0, AW, h, AW - off, y0, AW, h); }
   }
   ctx.restore();
   if (B.pool && w.player) {

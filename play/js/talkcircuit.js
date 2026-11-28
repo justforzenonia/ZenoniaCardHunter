@@ -1,4 +1,6 @@
 'use strict';
+// (2026-11-28: its draw and box functions are tkcDraw / tkcBox: as tcDraw / tcBox they replaced titlecircle.js's own, and the
+// title screen drew an empty talk box)
 // THE MAGIC-CIRCUIT TALK BOX (2026-11-28; the user picked option 4 of _mockups/talk_font_options_2.jpg and said BUILD IT).
 // The talk box (ui.js drawDialog) is drawn as navy glass with a faint hex grid, a gold rim and a cyan inner line, cyan circuit
 // traces and small diamond nodes at its corners, like the Inventory and the title. The name sits on a slanted tab in Orbitron
@@ -140,7 +142,7 @@ function tcName(name) {
   P = { c, w, pad, h }; M.set(key, P); return P;
 }
 // the box itself (glass, hex grid, rims, traces, nodes), drawn once into a canvas
-function tcBox(w, h) {
+function tkcBox(w, h) {
   const key = w + 'x' + h; if (TCIRC.box && TCIRC.boxKey === key) return TCIRC.box;
   const S = TCIRC.S, M = 10, c = document.createElement('canvas'); c.width = (w + M * 2) * S; c.height = (h + M * 2) * S;
   const g = c.getContext('2d'); g.scale(S, S); g.translate(M, M);
@@ -233,9 +235,9 @@ function tcChevron(x, y) {
 }
 // the whole box, laid out exactly as ui.js drawDialog: box 48,250 544x96, name tab at 62, portrait 72 px at 62,264, the words
 // from 70 (+ the portrait) and y 280 in rows, wrapped to 500 (- the portrait), the arrow at 572,332
-function tcDraw(game, m, now) {
+function tkcDraw(game, m, now) {
   const px = typeof setTextPx === 'function' ? setTextPx(TCIRC.px) : TCIRC.px;
-  const B = tcBox(544, 96); ctx.drawImage(B.c, 48 - B.M, 250 - B.M, 544 + B.M * 2, 96 + B.M * 2);
+  const B = tkcBox(544, 96); ctx.drawImage(B.c, 48 - B.M, 250 - B.M, 544 + B.M * 2, 96 + B.M * 2);
   const nm = typeof tr === 'function' ? tr(String(m.name == null ? '' : m.name)) : String(m.name == null ? '' : m.name);
   const N = tcName(nm), tw = Math.max(90, N.w + 30);
   tcTab(62, 237, tw, 14);
@@ -257,7 +259,7 @@ if (typeof drawDialog === 'function') {
   const base = drawDialog;
   drawDialog = function (game, m, now, ...rest) {
     if (!TCIRC.ok || TCIRC.failed || TCIRC.broken || !m || TCIRC.off) return base.call(this, game, m, now, ...rest);
-    try { return tcDraw(game, m, now); } catch (e) {
+    try { return tkcDraw(game, m, now); } catch (e) {
       TCIRC.broken = true; try { console.warn('talkcircuit: drawn the old way from now on', e); } catch (er) {}
       return base.call(this, game, m, now, ...rest);
     }

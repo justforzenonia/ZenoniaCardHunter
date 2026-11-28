@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -341,12 +341,54 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             mine = L[rid]; place = 1 + sum(1 for e in L.values() if (e['days'], e.get('playMs') or 0) < (mine['days'], mine.get('playMs') or 0))
             return out({ 'ok': True, 'place': place })
 
+    # LAG REPORTS (2026-11-28, js/lagreport.js): a player who turned on SETTINGS > DISPLAY > LAG REPORT sends what it recorded
+    # (frame times and what the game was doing, no names: the hero is only its level, class and zone) and gets a short code back.
+    #   POST /lag/report {report, 200 KB at most} -> { ok, code } · GET /lag/get?code=CODE -> that report (404 when there is none)
+    # Kept 14 days in Upstash on the hosted server (zch_lag:<code>), else as saves/lagreports/<time>_<code>.json on this PC.
+    # Nothing lists them: only someone given a code can read that one report (tools/lag_fetch.py CODE).
+    def _lag(self, method):
+        import json, re, secrets, urllib.parse
+        def out(obj, code=200, raw=None):
+            b = raw if raw is not None else json.dumps(obj).encode()
+            self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        ip, now = market_ip(self), time.time()
+        if method == 'GET':
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            code = re.sub(r'[^A-Z0-9]', '', ((q.get('code') or [''])[0]).upper())
+            if not re.fullmatch('[%s]{%d}' % (LAG_ABC, LAG_CODE_LEN), code): return out({ 'err': 'bad code' }, 400)
+            if not lag_ok('get', ip, now): return out({ 'err': 'Slow down a little: try again in a few minutes' }, 429)
+            try:
+                if KV_URL: body = (kv(['GET', 'zch_lag:' + code]) or '').encode('utf-8')
+                else:
+                    f = lag_file(code)
+                    body = open(f, 'rb').read() if f else b''
+            except Exception: return out({ 'err': 'storage' }, 503)
+            return out(None, raw=body) if body else out({ 'err': 'not found' }, 404)
+        n = int(self.headers.get('Content-Length') or 0)
+        if n < 20 or n > LAG_MAX: self.close_connection = True; return out({ 'err': 'too big' if n else 'empty' }, 413 if n else 400)
+        body = self.rfile.read(n)
+        if not lag_ok('post', ip, now): return out({ 'err': 'Slow down a little: try again later' }, 429)
+        try: rep = lag_clean(json.loads(body))
+        except Exception: rep = None
+        if not rep: return out({ 'err': 'bad report' }, 400)
+        code = ''.join(secrets.choice(LAG_ABC) for _ in range(LAG_CODE_LEN))
+        rep['code'], rep['got'] = code, int(now * 1000)
+        s = json.dumps(rep, ensure_ascii=False, separators=(',', ':'))
+        try:
+            if KV_URL: kv(['SET', 'zch_lag:' + code, s, 'EX', str(LAG_DAYS * 86400)])
+            else:
+                os.makedirs(LAG_DIR, exist_ok=True)
+                with open(os.path.join(LAG_DIR, '%s_%s.json' % (time.strftime('%Y%m%d-%H%M%S', time.localtime(now)), code)), 'w', encoding='utf-8', newline='') as o: o.write(s)
+        except Exception: return out({ 'err': 'storage' }, 503)
+        return out({ 'ok': 1, 'code': code })
+
     def do_GET(self):
         if self._private(): return self.send_error(404)
         if self.path == '/health': b = b'ok'; self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b); return
         if self.path.startswith('/market/'): return self._market('GET')
         if self.path.startswith('/rank/'): return self._rank('GET')
         if self.path.startswith('/net/'): return self._net('GET')
+        if self.path.split('?')[0] == '/lag/get': return self._lag('GET')
         if self.path.split('?')[0] in ('/save', '/save/list', '/save/archive', '/save/share'): return self._save('GET')
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('GET')
         if self.path.split('?')[0] == '/stats': return self._stats('GET')
@@ -369,6 +411,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/market/'): return self._market('POST')
         if self.path.startswith('/rank/'): return self._rank('POST')
         if self.path.startswith('/net/'): return self._net('POST')
+        if self.path.split('?')[0] == '/lag/report': return self._lag('POST')
         if self.path.split('?')[0] in ('/save', '/save/share'): return self._save('POST')
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('POST')
         if self.path.split('?')[0] == '/stats/hello': return self._stats('POST')
@@ -673,6 +716,36 @@ def click_ok(ip, now):   # 20 clicks in 10 minutes from one address at most, so 
     L.append(now); CLICKS[ip] = L
     if len(CLICKS) > 5000: CLICKS.clear()
     return True
+
+
+# LAG REPORTS (_lag above): 6 reports an hour and 60 look-ups in 10 minutes from one address (memory only), 200 KB each at most
+LAG_RATE, LAG_MAX, LAG_DAYS = {}, 200 << 10, 14
+LAG_ABC, LAG_CODE_LEN = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6
+LAG_DIR = os.path.join(ROOT, 'saves', 'lagreports')
+LAG_KEYS = ('v', 'build', 'live', 'apk', 'at', 'recMs', 'runs', 'app', 'device', 'set', 'sum', 'hitches', 'idle', 'long', 'heap')
+
+
+def lag_ok(what, ip, now):
+    span, most = (3600, 6) if what == 'post' else (600, 60)
+    k = (what, ip); L = [t for t in LAG_RATE.get(k, []) if now - t < span]
+    if len(L) >= most: LAG_RATE[k] = L; return False
+    L.append(now); LAG_RATE[k] = L
+    if len(LAG_RATE) > 5000: LAG_RATE.clear()
+    return True
+
+
+def lag_clean(r):   # a sent report -> only the fields the game sends (the hero: level, class and zone, nothing else), or None
+    if not isinstance(r, dict) or r.get('v') != 1 or not isinstance(r.get('hitches'), list) or not isinstance(r.get('sum'), dict): return None
+    out = { k: r[k] for k in LAG_KEYS if k in r }
+    h = r.get('hero')
+    if isinstance(h, dict): out['hero'] = { 'lv': h.get('lv') if isinstance(h.get('lv'), int) else 0, 'cls': str(h.get('cls') or '')[:24], 'zone': str(h.get('zone') or '')[:60] }
+    return out
+
+
+def lag_file(code):   # this PC's stored report for a code, or None
+    import glob
+    L = sorted(glob.glob(os.path.join(LAG_DIR, '*_%s.json' % code)))
+    return L[-1] if L else None
 
 
 def market_ip(h):   # A7: the caller's address (the hosted server sits behind a proxy that names it)

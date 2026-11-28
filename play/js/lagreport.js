@@ -1,0 +1,293 @@
+'use strict';
+// LAG RECORDER (2026-11-28; the user plays on an Android phone and says it still lags). SETTINGS ▸ DISPLAY ▸ LAG REPORT turns it
+// on (kept in SET.lagRec, so it also records from the next start). While it is on:
+//   - every browser frame is timed (the gap between frames, as js/fpsmeter.js does) and so is the time spent inside the game's
+//     own frame() (wrapped below). A frame whose gap or work is over LAG.hitchMs is a HITCH, kept with what was going on:
+//     the scene, the open menu, the place (zone, town, cave, interior, rift), monsters and effects alive, a spell cast, a black
+//     hole open, the vehicle, the idle-time jobs that ran just before it (perfmemo.js PWARM and the others: requestIdleCallback
+//     is wrapped to time them; one over LAG.idleLongMs is kept on its own list with its function name), and the JS heap.
+//   - the browser's own long tasks (PerformanceObserver 'longtask', where the phone has it) are listed too.
+//   - a small chip in the bottom-left corner (beside the move stick on touch) says "● REC  fps · hitches" (a DOM box, never over the HUD's panels).
+//   Only the last LAG.max hitches are kept (a ring), with small counters per scene and per zone. Nothing names the player:
+//   the hero is only its level, class and zone. SEND LAG REPORT posts it to the game server (tools/serve.py /lag/report), which
+//   answers with a short code the player passes on; tools/lag_fetch.py CODE reads it back. If the server does not answer, the
+//   report is copied to the clipboard instead. What was recorded is kept over a restart (localStorage, written when the page hides).
+const LAG = { hitchMs: 34, idleLongMs: 12, max: 400, maxIdle: 150, maxLong: 150, maxHeap: 120, store: 'zch_lagrec',
+  on: false, t0: 0, recMs: 0, runs: 0, ring: [], idle: [], long: [], heap: [], by: {}, zones: {},
+  frames: 0, drawn: 0, hitches: 0, h60: 0, h100: 0, worst: 0, workMax: 0,
+  prevNow: 0, prevWork: 0, drew: false, castNow: '', castPrev: '', idleRun: [], lastIdle: null,
+  gaps: [], works: [], hz: 0, hzAt: 0,
+  key: '-', zone: '-', keyAt: 0, sec: { t: 0, n: 0, fps: 0 }, chip: null, tick: 0, obs: null, code: null, copyNext: false, busy: false };
+// ---------------------------------------------------------------- the settings rows (DISPLAY, under FRAME RATE)
+{
+  const rows = [
+    { id: 'lagRec', name: 'LAG REPORT', steps: [false, true], label: v => (v ? 'On  (recording)' : 'Off') },
+    { id: 'lagSend', name: 'SEND LAG REPORT', steps: null, label: () => lagRowLabel(), act: () => lagSend() },
+  ];
+  const at = SET_ROWS.findIndex(R => R.id === 'fps');
+  SET_ROWS.splice(at < 0 ? SET_ROWS.length : at + 1, 0, ...rows);
+  const G = SET_GROUPS.find(g => g.name === 'DISPLAY');
+  if (G) { const i = G.ids.indexOf('fps'); G.ids.splice(i < 0 ? G.ids.length : i + 1, 0, 'lagRec', 'lagSend'); }
+}
+function lagRowLabel() {
+  if (LAG.busy) return 'Sending…';
+  if (LAG.copyNext) return 'Press to copy the report';
+  if (LAG.code) return `Sent · code ${LAG.code}`;
+  if (!LAG.frames) return SET.lagRec ? 'Recording · play a little first' : 'Turn LAG REPORT on first';
+  return LAG.hitches ? `${LAG.hitches} slow moment${LAG.hitches === 1 ? '' : 's'} · press to send` : 'Smooth so far · press to send';
+}
+// ---------------------------------------------------------------- what was going on (only worked out for a hitch, or twice a second)
+function lagPlace(w) {
+  if (!w) return ['none', '-'];
+  const p = w.player;
+  try {
+    if (w.rift) return ['rift', (w.rift.name || w.name || 'rift') + ''];
+    if (w.cave) return ['cave', (w.name || 'black hole') + ''];
+    if (w.interior) return ['interior', (typeof w.interior === 'string' ? w.interior : w.interior.name || w.interior.id || w.name || 'inside') + ''];
+    if (w.overworld && p && typeof regionAt === 'function') {
+      const R = regionAt(p.x), town = typeof inTown === 'function' && inTown(p.x);
+      const name = !R ? 'road' : R.zone < 0 ? areaName(R) : `${ZONES[R.zone].name} · ${areaName(R)}`;
+      return [town ? 'town' : 'wilds', name];
+    }
+    return [w.overworld ? 'overworld' : 'other', (w.name || '-') + ''];
+  } catch (e) { return ['other', '-']; }
+}
+function lagKeyNow() {
+  const G = window.GAME, m = G && G.menu, w = G && G.world;
+  const [kind, zone] = G && G.scene === 'world' ? lagPlace(w) : [G ? G.scene || '-' : '-', '-'];
+  LAG.key = (G ? G.scene || '-' : '-') + (m ? ' / menu ' + m.type : ' / ' + kind);
+  LAG.zone = G && G.scene === 'world' ? zone : '-';
+}
+function lagCtx(cast) {
+  const G = window.GAME, w = G && G.world, p = w && w.player, m = G && G.menu, o = {};
+  o.sc = G ? G.scene || '-' : '-';
+  if (m) o.menu = m.type + (m.view ? ':' + m.view : '');
+  if (w && o.sc === 'world') {
+    const [kind, zone] = lagPlace(w); o.kind = kind; o.zone = zone;
+    let mon = 0; for (const a of w.actors || []) if (a.kind === 'monster' && !a.dead) mon++;
+    o.mon = mon; o.act = (w.actors || []).length;
+    o.fx = (w.fx || []).length;
+    o.part = (w.particles || []).length + (w.sparks || []).length + (w.slashes || []).length + (w.floats || []).length;
+    o.proj = (w.bolts || []).length + (w.projectiles || w.shots || []).length + (w.circles || []).length;
+    if (w.caves && w.caves.some(c => c.open)) o.hole = 1;
+    if (p && p.driving) o.veh = String(p.driving);
+  }
+  if (G && G.net) o.net = G.net.role || 1;
+  if (cast) o.cast = cast;
+  if (performance.memory) o.heap = Math.round(performance.memory.usedJSHeapSize / 1048576);
+  return o;
+}
+// ---------------------------------------------------------------- timing every frame
+function lagAfter(now, work) {
+  const gap = LAG.prevNow ? now - LAG.prevNow : 0; LAG.prevNow = now;
+  const prevWork = LAG.prevWork; LAG.prevWork = work;
+  const idle = LAG.idleRun; LAG.idleRun = [];
+  const castPrev = LAG.castPrev; LAG.castPrev = LAG.castNow;
+  // (a hidden page or a long pause, like the phone sleeping, is not lag)
+  if (!gap || gap > 3000 || document.hidden) { LAG.castNow = ''; return; }
+  LAG.frames++; LAG.recMs += gap;
+  // (the screen's refresh rate: the median browser frame gap, worked out every 2 s; the game's own frame() work, drawn frames only)
+  LAG.gaps.push(gap); if (LAG.gaps.length > 120) LAG.gaps.shift();
+  if (now - LAG.hzAt > 2000 && LAG.gaps.length >= 30) { LAG.hzAt = now; const s = LAG.gaps.slice().sort((x, y) => x - y); LAG.hz = Math.round(1000 / s[s.length >> 1]); }
+  if (LAG.drew) {
+    LAG.works.push(work); if (LAG.works.length > 600) LAG.works.shift();
+    LAG.drawn++;
+    const S = LAG.sec; S.n++; if (now - S.t >= 1000) { S.fps = Math.round(S.n * 1000 / (now - S.t)); S.t = now; S.n = 0; }
+  }
+  if (now - LAG.keyAt > 500) { LAG.keyAt = now; lagKeyNow(); }
+  const B = LAG.by[LAG.key] || (LAG.by[LAG.key] = { f: 0, ms: 0, h: 0, h60: 0, worst: 0 });
+  const Z = LAG.zones[LAG.zone] || (LAG.zones[LAG.zone] = { f: 0, ms: 0, h: 0, h60: 0, worst: 0 });
+  for (const C of [B, Z]) { C.ms += gap; if (LAG.drew) C.f++; }
+  if (work > LAG.workMax) LAG.workMax = work;
+  if (gap > LAG.hitchMs || work > LAG.hitchMs) {
+    LAG.hitches++; if (gap > 60) LAG.h60++; if (gap > 100) LAG.h100++; if (gap > LAG.worst) LAG.worst = gap;
+    for (const C of [B, Z]) { C.h++; if (gap > 60) C.h60++; if (gap > C.worst) C.worst = Math.round(gap); }
+    const cast = [castPrev, LAG.castNow].filter(Boolean).join(' then ');
+    const H = Object.assign({ t: Math.round(now - LAG.t0), gap: Math.round(gap), work: +work.toFixed(1), prev: +prevWork.toFixed(1) }, lagCtx(cast));
+    if (idle.length) H.idle = idle.map(([n, ms]) => `${n} ${ms.toFixed(1)}`);
+    else if (LAG.lastIdle && now - LAG.lastIdle[2] < 100) H.idleJust = `${LAG.lastIdle[0]} ${LAG.lastIdle[1].toFixed(1)}`;
+    LAG.ring.push(H); if (LAG.ring.length > LAG.max) LAG.ring.shift();
+  }
+  LAG.castNow = '';
+}
+{
+  const base = frame;
+  frame = now => {
+    if (!LAG.on) return base(now);
+    const t = performance.now(); LAG.drew = false;
+    try { return base(now); } finally { try { lagAfter(now, performance.now() - t); } catch (e) {} }
+  };
+}
+{ const ef = endFrameInput; endFrameInput = (...a) => { LAG.drew = true; return ef(...a); }; }
+// a spell cast this frame (each kind of cast, by its function's name)
+for (const nm of ['castSpell', 'castFusion', 'castLayer', 'castLayered']) {
+  try {
+    const base = window[nm]; if (typeof base !== 'function') continue;
+    const wrapped = function (...a) { if (LAG.on) LAG.castNow = nm; return base.apply(this, a); };
+    if (nm === 'castSpell') castSpell = wrapped;
+    else if (nm === 'castFusion') castFusion = wrapped;
+    else if (nm === 'castLayer') castLayer = wrapped;
+    else castLayered = wrapped;
+  } catch (e) {}
+}
+// idle-time jobs: each one timed (a PWARM job by its key), a long one kept on its own list
+if (typeof window.requestIdleCallback === 'function') {
+  const ric = window.requestIdleCallback.bind(window);
+  window.requestIdleCallback = (cb, opt) => ric(dl => {
+    if (!LAG.on || typeof cb !== 'function') return cb(dl);
+    let name = cb.name || 'anonymous';
+    try { if (name === 'pwarmRun' && typeof PWARM === 'object' && PWARM.q[0]) name += ':' + PWARM.q[0].key; } catch (e) {}
+    const t = performance.now();
+    try { return cb(dl); } finally {
+      const ms = performance.now() - t, now = performance.now();
+      LAG.idleRun.push([name, ms]); if (LAG.idleRun.length > 8) LAG.idleRun.shift();
+      LAG.lastIdle = [name, ms, now];
+      if (ms > LAG.idleLongMs) {
+        const E = { t: Math.round(now - LAG.t0), ms: +ms.toFixed(1), name: name.slice(0, 120), at: LAG.key, zone: LAG.zone };
+        LAG.idle.push(E); if (LAG.idle.length > LAG.maxIdle) LAG.idle.shift();
+      }
+    }
+  }, opt);
+}
+function lagLongTasks(on) {
+  try {
+    if (!on) { if (LAG.obs) LAG.obs.disconnect(); LAG.obs = null; return; }
+    if (LAG.obs || typeof PerformanceObserver !== 'function' || !(PerformanceObserver.supportedEntryTypes || []).includes('longtask')) return;
+    LAG.obs = new PerformanceObserver(list => {
+      for (const e of list.getEntries()) {
+        LAG.long.push({ t: Math.round(e.startTime - LAG.t0), ms: Math.round(e.duration), at: LAG.key, zone: LAG.zone });
+        if (LAG.long.length > LAG.maxLong) LAG.long.shift();
+      }
+    });
+    LAG.obs.observe({ entryTypes: ['longtask'] });
+  } catch (e) { LAG.obs = null; }
+}
+// ---------------------------------------------------------------- the corner chip
+// (the bottom-left corner of the game, where no HUD is drawn: on touch just right of the move stick, else right of the key list
+// down the left edge (game x 84).
+// The top bar is full outdoors (the hero panel, ☰ ⛶, the place and clock plate, the trackers). Hidden while a menu is open.)
+function lagChipPlace(box) {
+  const G = window.GAME, hide = !G || !!G.menu || G.scene !== 'world';
+  box.style.display = hide ? 'none' : '';
+  const c = typeof cv !== 'undefined' && cv.getBoundingClientRect(); if (hide || !c || !c.width) return;
+  const st = typeof TOUCH !== 'undefined' && TOUCH.on && document.querySelector('#tc > .stick');
+  const r = st && st.getBoundingClientRect(), k = c.width / VW;
+  const left = r && r.width ? r.right + 6 : c.left + 84 * k;
+  box.style.left = Math.round(left) + 'px'; box.style.top = Math.round(Math.min(innerHeight, c.bottom) - box.offsetHeight - 6) + 'px';
+}
+function lagChip(on) {
+  if (!on) { if (LAG.chip) LAG.chip.remove(); LAG.chip = null; return; }
+  if (!LAG.chip) {
+    const box = LAG.chip = document.createElement('div'); box.id = 'lag-chip';
+    box.style.cssText = 'position:fixed;z-index:20;padding:2px 6px;border-radius:5px;background:rgba(14,8,6,0.82);border:1px solid rgba(255,140,120,0.45);color:#ffe9d0;font:600 10px/1.25 "Trebuchet MS",system-ui,sans-serif;pointer-events:none;white-space:pre;letter-spacing:0.2px';
+    document.body.appendChild(box);
+  }
+  const box = LAG.chip, fps = LAG.sec.fps;
+  const cap = typeof SET !== 'undefined' && SET.fps === 30 ? 30 : 60, hz = LAG.hz ? ` · ${LAG.hz} Hz` : '';
+  const s = `● REC  ${fps} fps\ncap ${cap}${hz}\n${LAG.hitches} hitch${LAG.hitches === 1 ? '' : 'es'}`, t = typeof tr === 'function' ? s.split('\n').map(L => tr(L)).join('\n') : s;
+  if (box.textContent !== t) box.textContent = t;
+  lagChipPlace(box);
+}
+// ---------------------------------------------------------------- on / off (the settings row only changes SET.lagRec: looked at twice a second)
+function lagReset() {
+  Object.assign(LAG, { gaps: [], works: [], hz: 0, hzAt: 0, t0: performance.now(), recMs: 0, runs: 1, ring: [], idle: [], long: [], heap: [], by: {}, zones: {}, frames: 0, drawn: 0, hitches: 0, h60: 0, h100: 0, worst: 0, workMax: 0, code: null, copyNext: false });
+}
+function lagStart(quiet) {
+  if (LAG.on) return;
+  // (at start-up a recording that was on carries on; turned on in SETTINGS, it starts afresh)
+  if (!quiet || !lagRestore()) { lagReset(); try { localStorage.removeItem(LAG.store); } catch (e) {} }
+  LAG.on = true; LAG.prevNow = 0; LAG.sec = { t: performance.now(), n: 0, fps: 0 };
+  lagLongTasks(true); lagChip(true);
+  if (!quiet && window.GAME) GAME.toast('Lag recorder on: play as usual, then SETTINGS ▸ DISPLAY ▸ SEND LAG REPORT', '#ffc8b0');
+}
+function lagStop() {
+  if (!LAG.on) return;
+  LAG.on = false; lagLongTasks(false); lagChip(false);
+  if (window.GAME) GAME.toast('Lag recorder off · what it recorded can still be sent', '#c9c1a8');
+}
+// (a recording left on starts with the game, quietly: a slow or hidden page may run its timers late)
+if (typeof SET !== 'undefined' && SET.lagRec) { try { lagStart(true); } catch (e) {} }
+setInterval(() => {
+  try {
+    const want = typeof SET !== 'undefined' && !!SET.lagRec;
+    if (want !== LAG.on) { if (want) lagStart(false); else lagStop(); }
+    LAG.tick++;
+    if (!LAG.on) return;
+    lagChip(true);
+    if (LAG.tick % 20 === 0 && performance.memory) { LAG.heap.push([Math.round(performance.now() - LAG.t0), Math.round(performance.memory.usedJSHeapSize / 1048576)]); if (LAG.heap.length > LAG.maxHeap) LAG.heap.shift(); }
+  } catch (e) {}
+}, 500);
+// kept over a restart: written when the page hides (a phone may close a hidden page), read back when recording starts again
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden || !LAG.on || !LAG.frames) return;
+  try { localStorage.setItem(LAG.store, JSON.stringify({ at: Date.now(), r: lagReport() })); } catch (e) {}
+});
+function lagRestore() {
+  try {
+    const S = JSON.parse(localStorage.getItem(LAG.store) || 'null'); if (!S || !S.r || Date.now() - S.at > 2 * 86400000) return false;
+    const R = S.r, sh = -(R.recMs || 0) - 1000;
+    lagReset();
+    const move = L => (L || []).map(e => Object.assign({}, e, { t: (e.t || 0) + sh }));
+    Object.assign(LAG, { recMs: R.recMs || 0, runs: (R.runs || 1) + 1, ring: move(R.hitches), idle: move(R.idle), long: move(R.long), by: R.sum.byScene || {}, zones: R.sum.byZone || {},
+      frames: R.sum.frames || 0, drawn: R.sum.drawn || 0, hitches: R.sum.hitches || 0, h60: R.sum.over60 || 0, h100: R.sum.over100 || 0, worst: R.sum.worst || 0, workMax: R.sum.workMax || 0 });
+    return true;
+  } catch (e) { return false; }
+}
+// ---------------------------------------------------------------- the report
+function lagReport() {
+  const G = window.GAME, pr = G && G.profile, n = navigator;
+  const fps = C => (C.ms ? +(C.f * 1000 / C.ms).toFixed(1) : 0), round = O => { const o = {}; for (const k in O) { const C = O[k]; o[k] = { f: C.f, ms: Math.round(C.ms), h: C.h, h60: C.h60, worst: C.worst, fps: fps(C) }; } return o; };
+  let cls = ''; try { cls = pr && CLASSES[pr.cls] ? CLASSES[pr.cls].name : ''; } catch (e) {}
+  const rep = {
+    v: 1, build: window.ZCH_BUILD || 'dev', live: window.ZCH_LIVE || '', apk: window.ZCH_APK_BUILD || '', at: new Date().toISOString(), recMs: Math.round(LAG.recMs), runs: LAG.runs,
+    app: !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform()),
+    device: { ua: n.userAgent, scr: [screen.width, screen.height], view: [innerWidth, innerHeight], dpr: devicePixelRatio || 1, cores: n.hardwareConcurrency || 0, mem: n.deviceMemory || 0,
+      touch: typeof TOUCH !== 'undefined' && !!TOUCH.on, canvas: typeof cv !== 'undefined' ? [cv.width, cv.height] : null },
+    set: { res: typeof RES !== 'undefined' ? RES : null, fast: !!SET.fast, fpsCap: SET.fps, text: SET.textSize, lang: SET.lang, night: SET.night, motion: !!SET.motion, tsize: SET.tsize },
+    hero: pr ? { lv: pr.lv | 0, cls, zone: LAG.zone } : null,
+    sum: { frames: LAG.frames, drawn: LAG.drawn, fps: LAG.recMs ? +(LAG.drawn * 1000 / LAG.recMs).toFixed(1) : 0, hitches: LAG.hitches, over60: LAG.h60, over100: LAG.h100,
+      worst: Math.round(LAG.worst), workMax: +LAG.workMax.toFixed(1), hz: LAG.hz, fpsCap: SET.fps === 30 ? 30 : 60, fpsNow: LAG.sec.fps, workMed: lagPct(LAG.works, 0.5), workP90: lagPct(LAG.works, 0.9), hitchMs: LAG.hitchMs, idleLong: LAG.idle.length, longTasks: LAG.long.length, longTaskApi: !!LAG.obs,
+      byScene: round(LAG.by), byZone: round(LAG.zones) },
+    hitches: LAG.ring.slice(), idle: LAG.idle.slice(), long: LAG.long.slice(), heap: LAG.heap.slice(),
+  };
+  // (the server takes 200 KB at most: the oldest hitches go first)
+  let s = JSON.stringify(rep);
+  while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); s = JSON.stringify(rep); }
+  return rep;
+}
+// (a percentile of a list of times, in ms with one decimal)
+function lagPct(L, q) { if (!L.length) return 0; const s = L.slice().sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(s.length * q))].toFixed(1); }
+function lagCopy(text) {
+  const old = () => {
+    try {
+      const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.appendChild(t); t.select(); const ok = document.execCommand('copy'); t.remove(); return ok;
+    } catch (e) { return false; }
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true, () => old());
+  return Promise.resolve(old());
+}
+function lagSend() {
+  const G = GAME;
+  if (LAG.busy) return;
+  if (!LAG.frames) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
+  const body = JSON.stringify(lagReport());
+  if (LAG.copyNext) {
+    return lagCopy(body).then(ok => { if (ok) LAG.copyNext = false; G.toast(ok ? 'Report copied: paste it in a message' : 'Copying did not work here: try again in a moment', ok ? '#8fffd0' : '#ffb070'); });
+  }
+  LAG.busy = true; G.toast('Sending the lag report…', '#c9c1a8');
+  const ac = typeof AbortController === 'function' ? new AbortController() : null, tm = setTimeout(() => ac && ac.abort(), 15000);
+  fetch(srvUrl('lag/report'), { method: 'POST', body, signal: ac ? ac.signal : undefined })
+    .then(r => r.json()).then(j => {
+      clearTimeout(tm); LAG.busy = false;
+      if (!j || !j.code) throw new Error('no code');
+      LAG.code = j.code; LAG.copyNext = false;
+      G.toast(`Lag report sent · code ${j.code} · please pass the code on`, '#8fffd0');
+    }).catch(() => {
+      clearTimeout(tm); LAG.busy = false;
+      lagCopy(body).then(ok => {
+        LAG.copyNext = !ok;
+        G.toast(ok ? 'The server did not answer: the report was copied instead, paste it in a message' : 'The server did not answer: press SEND LAG REPORT again to copy the report', '#ffb070');
+      });
+    });
+}

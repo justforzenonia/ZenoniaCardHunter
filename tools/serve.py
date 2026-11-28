@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -359,6 +359,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('POST')
         if self.path.split('?')[0] == '/stats/hello': return self._stats('POST')
         if self.path.split('?')[0] == '/stats/click': return self._clicks('POST')
+        if self.path.split('?')[0] == '/stats/beat': return self._beat()
         if self.path.split('?')[0] == '/photo': return self._photo()
         self.send_error(405)
 
@@ -416,6 +417,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 for key in ('stats:all:' + day(), 'stats:%s:%s' % (plat, day())):
                     if KV_URL: kv(['PFADD', key, h]); kv(['EXPIRE', key, str(35 * 86400)])
                     else: STATS_MEM.setdefault(key, set()).add(h)
+                live_mark(h)   # (just opened: playing now, js/playcount.js keeps it fresh with /stats/beat)
                 if plat == 'web': people_add('play', h)   # (opening the website's game counts as hitting Play: the same id as the landing page)
             except Exception: return self.send_error(503)
             self.send_response(204); self.end_headers(); return
@@ -456,9 +458,20 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             try: people_add(kind, hashlib.sha256(('zenonia-count:' + dev).encode()).hexdigest()[:24])
             except Exception: return self.send_error(503)
             self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers(); return
-        try: b = json.dumps({ 'play': people_count('play'), 'download': people_count('download') }).encode()
+        try: b = json.dumps({ 'play': people_count('play'), 'download': people_count('download'), 'now': live_count() }).encode()
         except Exception: return self.send_error(503)
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+
+    # PLAYING NOW (2026-11-28, the user chose a real count over a made-up 1-11): the game says hello when it starts and then sends
+    # POST /stats/beat?d=<id> every 4 minutes while its tab is in view (js/playcount.js). The server keeps, in memory only, the
+    # hashed id and when it was last heard; GET /stats/clicks adds 'now', the ids heard in the last LIVE_WINDOW seconds.
+    def _beat(self):
+        import re, hashlib, urllib.parse
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        dev = (q.get('d') or [''])[0]
+        if not re.fullmatch(r'[A-Za-z0-9]{12,40}', dev): return self.send_error(400)
+        live_mark(hashlib.sha256(('zenonia-count:' + dev).encode()).hexdigest()[:24])
+        self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers()
 
     def _photo(self):
         # PHOTO (F2 in the game, js/photo.js): a JPEG of the world, saved into the game folder's photos/ (this computer only)
@@ -481,6 +494,15 @@ import threading, time
 ROOMS, NET_LOCK, NET_IPS = {}, threading.Lock(), None
 SHARES = {}   # (moving a hero: code -> (profile bytes, expiry), _save /save/share)
 SAVE_LOCK = threading.Lock()
+LIVE, LIVE_WINDOW, LIVE_MAX = {}, 600, 20000   # (playing now: hashed id -> last heard; 10 minutes; at most this many kept)
+def live_mark(h):
+    now = time.time(); LIVE[h] = now
+    if len(LIVE) > LIVE_MAX:
+        for k in [k for k, t in LIVE.items() if now - t > LIVE_WINDOW]: LIVE.pop(k, None)
+def live_count():
+    now = time.time()
+    for k in [k for k, t in LIVE.items() if now - t > LIVE_WINDOW]: LIVE.pop(k, None)
+    return len(LIVE)
 STATS_MEM = {}   # (player count on a PC: day key -> set of hashed ids; the hosted server keeps them in Upstash)
 CLOUD_LAST, CLOUD_MAX = {}, 400 << 10   # (online backups: when each code last saved; the biggest hero accepted, 400 KB)
 MARKET_LOCK, MARKET_DAYS, MARKET_MAX = threading.Lock(), 7, 20   # (the market board: one change at a time; listings last a week; 20 each)

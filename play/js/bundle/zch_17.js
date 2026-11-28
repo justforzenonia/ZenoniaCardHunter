@@ -1851,7 +1851,7 @@ function feedbackOpen() {
 // game and the phone app say hello to the public game server once each time they start (tools/serve.py /stats/hello), with a
 // random id made on this device and kept in localStorage: not the hero, not the save, nothing about the player. The server only
 // counts different ids per day (/stats shows the totals). Not on the PC's own server.
-const PLAYCOUNT = { key: 'zch_device', delay: 8000 };
+const PLAYCOUNT = { key: 'zch_device', delay: 8000, beat: 240000 };
 setTimeout(() => {
   try {
     if (!window.ZCH_STATIC || typeof srvBase !== 'function' || !/^https:/i.test(srvBase())) return;
@@ -1863,6 +1863,9 @@ setTimeout(() => {
     }
     const p = typeof appIsNative === 'function' && appIsNative() ? 'app' : 'web';
     fetch(srvUrl(`stats/hello?d=${d}&p=${p}`), { method: 'POST' }).catch(() => {});
+    // (2026-11-28) PLAYING NOW on the website: every 4 minutes while the game is in view, a beat keeps this device counted
+    // (tools/serve.py /stats/beat; a hidden or closed game drops out after 10 minutes)
+    setInterval(() => { if (document.visibilityState === 'visible') fetch(srvUrl(`stats/beat?d=${d}`), { method: 'POST' }).catch(() => {}); }, PLAYCOUNT.beat);
   } catch (e) {}
 }, PLAYCOUNT.delay);
 

@@ -56,6 +56,10 @@
     background: linear-gradient(180deg, #ffe39a, #e0a94a); box-shadow: 0 0 0 4px rgba(0,0,0,.4), 0 8px 30px rgba(255,200,90,.55); animation: playPulse 2.4s ease-in-out infinite; }
   .btn.play.big svg { width: 28px; height: 28px; }
   @keyframes playPulse { 50% { box-shadow: 0 0 0 4px rgba(0,0,0,.4), 0 8px 44px rgba(255,210,110,.85); transform: translateY(-2px); } }
+  .live { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 17px; color: var(--mint); }
+  .live[hidden] { display: none; }
+  .live i { width: 9px; height: 9px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 8px var(--mint); animation: liveDot 1.6s ease-in-out infinite; }
+  @keyframes liveDot { 50% { opacity: .35; } }
   .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
   .badges span { background: rgba(0,0,0,.45); border: 1px solid var(--line2); color: var(--mint); padding: 3px 12px; border-radius: 999px; font-size: 15px; }
   .btns.sub { margin-top: 16px; justify-content: flex-start; gap: 10px; }
@@ -149,6 +153,7 @@
       <img class="logo" src="site/title_logo.png" alt="Zenonia Card Hunters">
       <p class="tag">Hunt monsters. <b>Steal their cards.</b> Fight with them. Then go home and sleep under the lanterns.</p>
       <a class="btn play big" href="play/" data-click="play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>Play now · no download <span class="cnt" data-count="play" hidden></span></a>
+      <div class="live" id="live" hidden><i></i><span></span></div>
       <div class="badges"><span>✓ Free</span><span>✓ No ads</span><span>✓ No real money, ever</span></div>
       <div class="btns sub">
         <a class="btn" href="zenonia-card-hunters.apk" download data-click="download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.5H6.5v8a1 1 0 0 0 1 1h1v3h2v-3h3v3h2v-3h1a1 1 0 0 0 1-1zM4.5 9.5a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 4.5 9.5zm15 0a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 19.5 9.5zM15.3 4.2l1.1-1.6-.4-.3-1.2 1.7a6.6 6.6 0 0 0-5.6 0L8 2.3l-.4.3 1.1 1.6A5 5 0 0 0 6.5 8.5h11a5 5 0 0 0-2.2-4.3zM10 7a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2zm4 0a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2z"/></svg>Get the Android app <small style="opacity:.7">(36 MB)</small> <span class="cnt" data-count="download" hidden></span></a>
@@ -258,7 +263,7 @@
         } catch (e) {}
       });
     });
-    var words = { play: ' playing', download: ' downloaded' };
+    var words = { play: ' played', download: ' downloaded' };
     fetch(base + 'stats/clicks', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
       if (!c) return;
       document.querySelectorAll('[data-count]').forEach(function (s) {
@@ -267,6 +272,9 @@
         s.textContent = n.toLocaleString('en') + words[k];
         s.hidden = false;
       });
+      // (2026-11-28) playing now: real games heard from in the last 10 minutes (tools/serve.py LIVE); none: no line
+      var L = document.getElementById('live');
+      if (L && typeof c.now === 'number' && c.now > 0) { L.querySelector('span').textContent = c.now.toLocaleString('en') + ' playing now'; L.hidden = false; }
     }).catch(function () {});
   })();
 </script>

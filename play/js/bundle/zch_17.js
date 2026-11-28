@@ -1688,7 +1688,7 @@ if (window.ZCH_STATIC) {
 // UPDATE READY (2026-11-20; the user picked "update notice"): the phone app is installed by hand from the website, so it never
 // learns that a newer APK is out. When the app opens it reads the website's version.json (tools/build_site.py: the build tag the
 // newest APK was made from) and, if that is newer than its own window.ZCH_BUILD (tools/build_release.py), shows one calm card
-// in the title screen's top-right corner: DOWNLOAD opens the APK in the phone's browser (Capacitor sends any outside address to the browser),
+// in the title screen's top-right corner: DOWNLOAD downloads and opens the installer (ZenInstall), or in an older app opens the APK in the phone's browser,
 // LATER hides it until an even newer one comes out. Only in the phone app: the website's game is always the newest already.
 const APPUP = { later: 'zch_update_later', css: 'position:fixed;right:max(12px, env(safe-area-inset-right));top:max(10px, env(safe-area-inset-top));z-index:9;' +
   'display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:12px;border:1.5px solid #d8a850;background:rgba(18,12,8,0.94);' +
@@ -1710,7 +1710,23 @@ function appUpdateCard(info) {
     b.style.cssText = `font:inherit;font-size:13px;padding:7px 12px;border-radius:9px;border:1px solid #d8a850;background:${bg};color:${fg};cursor:pointer;white-space:nowrap;`; return b; };
   const get = btn('DOWNLOAD', '#6a4a1a', '#ffe9a8'), later = btn('Later', 'transparent', '#c9c1a8');
   const close = () => { box.style.opacity = '0'; setTimeout(() => box.remove(), 650); };
-  get.addEventListener('click', e => { e.stopPropagation(); location.href = window.ZCH_SITE + (info.apk || 'zenonia-card-hunters.apk'); close(); });
+  // (2026-11-28, ONE-TAP UPDATE: an app with the ZenInstall plugin, ZenInstallPlugin.java, downloads the APK itself and opens
+  // Android's install screen, so the player only taps Install; the first time Android asks once to allow installs from the game.
+  // An older app without the plugin opens the download in the phone's browser, as before.)
+  get.addEventListener('click', async e => {
+    e.stopPropagation(); if (get.disabled) return;
+    const url = window.ZCH_SITE + (info.apk || 'zenonia-card-hunters.apk');
+    const C = window.Capacitor, P = C && typeof C.isPluginAvailable === 'function' && C.isPluginAvailable('ZenInstall') && C.Plugins && C.Plugins.ZenInstall;
+    if (!P) { location.href = url; close(); return; }
+    get.disabled = true; get.style.opacity = '0.6'; msg.textContent = 'Downloading the new version…';
+    let h = null; try { h = await P.addListener('progress', d => { if (d && d.total > 0) msg.textContent = `Downloading… ${Math.floor(100 * d.got / d.total)}%`; }); } catch (er) {}
+    try {
+      const r = await P.install({ url });
+      if (r && r.needsPermission) { msg.textContent = 'Allow installs from Zenonia, then tap INSTALL'; get.textContent = 'INSTALL'; get.disabled = false; get.style.opacity = '1'; }
+      else { msg.textContent = 'Tap Install on the next screen'; setTimeout(close, 4000); }
+    } catch (er) { msg.textContent = 'Download failed: try again'; get.disabled = false; get.style.opacity = '1'; }
+    finally { try { if (h && h.remove) h.remove(); } catch (er) {} }
+  });
   later.addEventListener('click', e => { e.stopPropagation(); try { localStorage.setItem(APPUP.later, info.apk_build); } catch (er) {} close(); });
   for (const el of [box, get, later]) el.addEventListener('pointerdown', e => e.stopPropagation());   // (a tap on the card is not a tap on the game)
   box.append(msg, get, later); document.body.appendChild(box);

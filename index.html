@@ -258,7 +258,7 @@
         } catch (e) {}
       });
     });
-    var words = { play: ' played', download: ' downloaded' };
+    var words = { play: ' playing', download: ' downloaded' };
     fetch(base + 'stats/clicks', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
       if (!c) return;
       document.querySelectorAll('[data-count]').forEach(function (s) {

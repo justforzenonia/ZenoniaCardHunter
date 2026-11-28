@@ -726,6 +726,748 @@ function btaleDraw(game, m, now) {
 }
 
 ;
+// ==== js/firstgoals.js ====
+'use strict';
+// FIRST STEPS (item 7 of the onboarding batch, 2026-11-28; the user: "if 1000 people play i want atleast 20 to be players", then
+// BUILD IT). A NEW hero gets a small calm checklist on the HUD, under the right-hand trackers, for its first ten minutes or so:
+// win a fight, get a card, cast a spell, the first goal, a dash, the bag. Every step ticks on its own with a soft music-box chime
+// and a few gold; all six give 10 summon coins, open SUMMON and say "Welcome to Zenonia" on the game's own story card.
+// It never blocks play: nothing is asked, the list folds to a pill with a click or tap on it, and it goes once done (or at Lv 10).
+// Saved: pr.fgoals = { on, at, done: { id: time }, fin, fold, k0, c0 }. A hero made from now on gets it at creation (the
+// newProfile wrapper below); an older save is looked at once: only a hero that has truly not begun (Lv 1, no EXP, no kills,
+// under five minutes played) gets it; everyone else is { on: false }, so a veteran never sees it.
+// firstday.js may set FGOAL.goalDone = pr => bool (and FGOAL.goalText) for its first goal; until then the step is the story's
+// first goal (the first step of Chapter I done: the Verdant Fields safe point).
+const FGOAL = { w: 152, row: 9, gold: 50, coins: 10, retireLv: 10, flashMs: 1400, peekMs: 5000, notes: [523, 659], finNotes: [392, 523, 659, 784, 880],
+  rect: null, at: 0, peek: 0, goalDone: null, goalText: null,
+  steps: [
+    { id: 'win', t: 'Win a fight' },
+    { id: 'card', t: 'Get a new card' },
+    { id: 'spell', t: 'Cast a spell (Q / E / R)', tt: 'Cast a spell (a skill button)' },
+    { id: 'goal', t: "Bring Grandpa a slime's card" },
+    { id: 'dash', t: 'Dash (Shift or K)', tt: 'Dash (the DASH button)' },
+    { id: 'bag', t: 'Open your bag (Tab)', tt: 'Open your bag (BAG)' },
+  ] };
+const fgoalCards = pr => (pr.cards || []).length + ((pr.storage && pr.storage.cards) || []).length;
+// the hero's record (made on first look; an older save only gets the list if it has truly not begun)
+function fgoalRec(pr) {
+  if (!pr) return null;
+  if (!pr.fgoals || typeof pr.fgoals !== 'object') {
+    const fresh = (pr.lv || 1) <= 1 && !pr.exp && !(pr.stats && pr.stats.kills) && (pr.playMs || 0) < 5 * 60000;
+    pr.fgoals = fresh ? { on: true, at: Date.now(), done: {} } : { on: false };
+  }
+  const S = pr.fgoals;
+  if (S.on) {
+    S.done = S.done && typeof S.done === 'object' ? S.done : {};
+    if (S.k0 == null) S.k0 = (pr.stats && pr.stats.kills) || 0;
+    if (S.c0 == null) S.c0 = fgoalCards(pr);
+  }
+  return S;
+}
+// item 7: a hero made from now on starts with the list
+{
+  const base = newProfile;
+  newProfile = (...a) => { const pr = base(...a); if (pr && !pr.fgoals) pr.fgoals = { on: true, at: Date.now(), done: {}, k0: (pr.stats && pr.stats.kills) || 0, c0: fgoalCards(pr) }; return pr; };
+}
+const fgoalLive = pr => { const S = fgoalRec(pr); return !!(S && S.on && !S.fin); };
+const fgoalTouch = () => typeof TOUCH !== 'undefined' && TOUCH.on;
+function fgoalLabel(st) {
+  if (st.id === 'goal') return FGOAL.goalText || (typeof FGOAL.goalDone === 'function' ? st.t : 'Follow the gold arrow: your first goal');
+  return fgoalTouch() && st.tt ? st.tt : st.t;
+}
+// the first goal: firstday.js's own check when it gives one; otherwise the first chapter step done
+function fgoalGoalMet(pr) {
+  if (typeof FGOAL.goalDone === 'function') { try { return !!FGOAL.goalDone(pr); } catch (e) { return false; } }
+  const S = pr.story || {};
+  return (S.ch || 0) > 0 || (S.step || 0) > 0 || S.step === -2;
+}
+function fgoalChime(notes) {
+  try {
+    if (typeof cueNote !== 'function' || (typeof SET !== 'undefined' && SET.chimes === false) || typeof SFX === 'undefined' || !SFX.audio) return;
+    const A = SFX.audio(); if (!A) return;
+    notes.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.01 + i * 0.16, 0.05));
+  } catch (e) {}
+}
+// a step is done: a soft chime, a few gold, and the list peeks open for a moment if it was folded
+function fgoalMark(game, id) {
+  const pr = game && game.profile; if (!pr || !fgoalLive(pr)) return;
+  const S = pr.fgoals; if (S.done[id]) return;
+  const st = FGOAL.steps.find(s => s.id === id); if (!st) return;
+  S.done[id] = Date.now(); pr.gold = (pr.gold || 0) + FGOAL.gold; FGOAL.peek = performance.now() + FGOAL.peekMs;
+  const n = FGOAL.steps.filter(s => S.done[s.id]).length;
+  fgoalChime(FGOAL.notes);
+  game.toast(`✔ First steps ${n}/${FGOAL.steps.length}: ${fgoalLabel(st)} · +${FGOAL.gold} G`, '#a8ffc8');
+  if (n >= FGOAL.steps.length) fgoalFinish(game);
+  game.save();
+}
+// all six: 10 summon coins (a free x10 summon), SUMMON opens, and the welcome card
+function fgoalFinish(game) {
+  const pr = game.profile, S = pr.fgoals; if (S.fin) return;
+  S.fin = Date.now(); pr.coins = (pr.coins || 0) + FGOAL.coins;
+  if (typeof unlocked === 'function' && typeof unlock === 'function' && !unlocked(pr, 'summon')) unlock(game, 'summon');
+  S.welcome = true;
+}
+// the welcome card waits for any other story card, then shows on the game's own card (unlocks.js drawGoalCard)
+function fgoalWelcomeTick(game) {
+  const pr = game.profile, S = pr && pr.fgoals; if (!S || !S.welcome || game.goalCard || game.menu || game.levelFx || game.scene !== 'world') return;
+  S.welcome = false;
+  const name = (pr.look && pr.look.name) || 'hunter';
+  game.goalCard = { at: performance.now(), head: 'WELCOME TO ZENONIA', title: `Your first steps are done, ${name}`, show: 8000,
+    lines: [`+${FGOAL.coins} summon coins: a free x10 summon on the hub (H)`, 'The road west is yours. Take it at your own pace.'] };
+  fgoalChime(FGOAL.finNotes);
+  const w = game.world, p = w && w.player;
+  if (p && w.rings) w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#ffe08a' }, { x: p.x, y: p.y, r: 18, t: -140, col: '#ffffff' });
+  game.save();
+}
+// once a frame in the world: the steps that are seen rather than heard (kills, cards, a dash, the goal), and the retirement
+function fgoalTick(game) {
+  const pr = game.profile; if (!pr || (game.net && game.net.role === 'guest')) return;
+  const S = fgoalRec(pr); if (!S || !S.on) return;
+  if (S.fin) { fgoalWelcomeTick(game); return; }
+  if ((pr.lv || 1) >= FGOAL.retireLv) { S.fin = Date.now(); S.retired = true; return; }   // (a hero this far along no longer needs it: it goes quietly)
+  const w = game.world, p = w && w.player;
+  if (!S.done.win && ((pr.stats && pr.stats.kills) || 0) > S.k0) fgoalMark(game, 'win');
+  if (!S.done.card && fgoalCards(pr) > S.c0) fgoalMark(game, 'card');
+  if (!S.done.dash && p && p.state === 'dashing') fgoalMark(game, 'dash');
+  if (!S.done.goal && fgoalGoalMet(pr)) fgoalMark(game, 'goal');
+}
+// the events: a spell from your own hero, and the bag opened
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, ...rest) => {
+    const r = base(world, a, sp, ...rest), G = window.GAME;
+    try { if (G && G.world === world && a && a === world.player && a.kind === 'player' && G.profile && fgoalLive(G.profile)) fgoalMark(G, 'spell'); } catch (e) {}
+    return r;
+  };
+}
+{
+  const base = updateInventory;
+  updateInventory = (game, m, ...a) => { try { if (game && game.profile && fgoalLive(game.profile) && !(game.profile.fgoals.done || {}).bag) fgoalMark(game, 'bag'); } catch (e) {} return base(game, m, ...a); };
+}
+// ---------------------------------------------------------------- on the HUD
+const fgoalShown = game => !!(game && game.scene === 'world' && !game.menu && game.world && game.profile && !(game.net && game.net.role === 'guest') && fgoalLive(game.profile));
+const fgoalCoopDy = game => { try { return coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; } catch (e) { return 0; } };
+function fgoalDraw(game, now) {
+  const pr = game.profile, S = pr.fgoals, n = FGOAL.steps.filter(s => S.done[s.id]).length, N = FGOAL.steps.length;
+  // the top: under the story tracker, the side list (waitchip.js gathers its lowest line), the calendar chip and the Mail pill
+  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 50 : 24;
+  if (typeof WCHIP === 'object') {
+    if (isFinite(WCHIP.low)) y = Math.max(y, WCHIP.low + 9);
+    if (WCHIP.rect && performance.now() - WCHIP.at < 60) y = Math.max(y, WCHIP.rect.y - fgoalCoopDy(game) + WCHIP.rect.h + 4);
+  }
+  if (typeof hmailPillShown === 'function' && typeof HMAIL === 'object' && hmailPillShown(game)) y = Math.max(y, HMAIL.pill.y + HMAIL.pill.h + 4);
+  const open = !S.fold || now < FGOAL.peek, W = FGOAL.w, x = VW - 6 - W;
+  if (!open) {
+    const label = `✦ First steps ${n}/${N}`, w = Math.ceil(textW(label, 7)) + 16, P = { x: VW - 6 - w, y, w, h: 13 };
+    hudPill(P, '#ffe08a', label, '#fff4d8');
+    return P;
+  }
+  const H = 15 + N * FGOAL.row + 4;
+  ctx.save();
+  const bg = ctx.createLinearGradient(x, 0, x + W, 0); bg.addColorStop(0, 'rgba(46,28,18,0.55)'); bg.addColorStop(1, 'rgba(30,18,12,0.82)');
+  ctx.fillStyle = bg; rrect(ctx, x, y, W, H, 5); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,190,100,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 5); ctx.stroke();
+  text(`✦ FIRST STEPS ${n}/${N}`, x + 7, y + 7.5, '#ffe08a', 7.5, 'left');
+  text('▾ fold', x + W - 6, y + 7.5, '#d8cbb0', 7, 'right');
+  FGOAL.steps.forEach((st, i) => {
+    const ry = y + 17 + i * FGOAL.row, d = S.done[st.id], age = d ? Date.now() - d : Infinity;
+    if (age < FGOAL.flashMs) { ctx.fillStyle = `rgba(168,255,200,${0.22 * (1 - age / FGOAL.flashMs)})`; ctx.fillRect(x + 3, ry - 4.5, W - 6, 9); }   // (a soft glow fades from a row just ticked)
+    text(d ? '✔' : '○', x + 10, ry, d ? '#8fffb0' : '#ffe9a8', 7);
+    let s = fgoalLabel(st); while (s.length > 6 && textW(s, 7) > W - 26) s = s.slice(0, -2) + '…';
+    text(s, x + 18, ry, d ? '#b8e8c4' : '#ffffff', 7, 'left');
+  });
+  ctx.restore();
+  return { x, y, w: W, h: H };
+}
+{
+  const base = drawQuestTracker;
+  drawQuestTracker = (game, now) => {
+    const r = base(game, now);
+    try { if (fgoalShown(game)) { const R = fgoalDraw(game, now); FGOAL.rect = { x: R.x, y: R.y + fgoalCoopDy(game), w: R.w, h: R.h }; FGOAL.at = performance.now(); } else FGOAL.rect = null; }
+    catch (e) { FGOAL.rect = null; }
+    return r;
+  };
+}
+// a click or tap on the list folds or unfolds it (taken before the world reads the click, so it doesn't also swing a sword)
+{
+  const uw = updateWorldScene;
+  updateWorldScene = dt => {
+    const G = window.GAME;
+    try {
+      if (G && G.profile) fgoalTick(G);
+      const R = FGOAL.rect;
+      if (R && fgoalShown(G) && performance.now() - FGOAL.at < 250 && clicked(R.x, R.y, R.w, R.h)) {
+        mouse.click = false; const S = G.profile.fgoals; S.fold = !(S.fold && performance.now() >= FGOAL.peek); FGOAL.peek = 0; G.save();
+      }
+    } catch (e) {}
+    return uw(dt);
+  };
+}
+
+;
+// ==== js/firstday.js ====
+'use strict';
+// THE FIRST DAY (onboarding, 2026-11-28, the user: "if 1000 people play i want atleast 20 to be players"; BUILD IT). A new player
+// used to go title > class > a 9-row colour editor > A WARNING > a wall of 500 partners > a second loading screen > the hub
+// lobby > inside the house > out to find a monster. Now:
+//   5. NAME AND START   after the class, one short step: a name (filled in, editable, a die for another) and START, with
+//                       "Customize look" opening the full editor (ui.js customMenu). The look stays the class's own.
+//   4. STARTER PARTNERS six good starters in big cards, one line each; "See all" (or Tab) opens the full list (charmake.js).
+//   1. NO SECOND LOAD   a hero made in a slot with no hero yet takes the world already built for the title (its seed is
+//                       WORLD_SEED, so the next load builds the very same world) and starts at once (ui.js customDone).
+//                       Replacing a saved hero still reloads once, as before, for a new world: main.js then starts them here.
+//   2. NO LOBBY         a new hero goes straight into the world; the hub is unchanged for everyone else.
+//   6. OUTDOORS         just outside the front door in Hearthvale in the morning (a new hero's clock starts at DAY.start),
+//                       Grandpa beside the door, and a few Puddle Slimes past the west bridge. The very first kill always
+//                       drops a card (once per hero).
+//   3. GRANDPA          instead of the warning: Grandpa's warm send-off in the talk box and a first goal, "Grandpa's errand":
+//                       bring him a card from a slime on the road west. It is the quest tracker's first line, with a green
+//                       pointer (to the slimes, then back to him). Talk to him with the card: a small gift, and he sends you
+//                       on to the Gate Warden (Chapter I).
+// Kept on the hero as pr.firstDay = { step: 'start' | 'card' | 'home' | 'done', kill: 1 once the first kill's card is
+// settled, at }. Only new heroes get it, so every older save simply has none and nothing here touches them.
+const FIRSTDAY = {
+  col: '#8fffb0', edge: '#103a20', gold: 100, slimes: 3, nameMax: 12,
+  // the starters, best first (only those the partner list really offers are shown, charmake.js charList): four townsfolk and two
+  // monsters with their own fighting art. Every partner grows the same way; the lines are who they are.
+  starters: [
+    ['n121', 'Squire Rowan', 'A steady shield and a brave heart. Never leaves your side.'],
+    ['n112', 'Ranger Faye', 'Quick and keen-eyed. Usually the first one into a fight.'],
+    ['n114', 'Priestess Sera', 'Calm and kind, and very hard to rattle.'],
+    ['n115', 'Monk Bao', 'Iron stance, gentle smile. Takes a hit and keeps going.'],
+    ['n126', 'Veteran Kord', 'Old scars, old tricks. He has walked every road.'],
+    ['n131', 'Golden Paladin', 'A long march behind him, and he never seems to tire.'],
+    ['nz067', 'Hunter Hask', 'Patient and sure. Hardly ever misses.'],
+    ['nz068', 'Strongman Brok', 'Carries twelve barrels for fun. Carries friends too.'],
+  ],
+  monsters: [
+    ['m007', 'Axe Lupine', 'A wolf with an axe and a big, loyal heart.'],
+    ['m202', 'Royal Soldier', 'Drilled, polite and always ready.'],
+    ['m027', 'Royal Guard', 'Heavy armour, steady feet.'],
+    ['m030', 'Shadow Squire', 'Quiet as a shadow, fierce in a fight.'],
+    ['m019', 'Orc Raider', 'Gruff, loud, and fiercely loyal once won over.'],
+  ],
+  rule: 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, a fall is goodbye, and you keep a keepsake.',
+};
+const fdState = pr => (pr && pr.firstDay) || null;
+const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
+const fdActive = pr => { const F = fdState(pr); return !!F && (F.step === 'card' || F.step === 'home'); };
+// a brand-new hero (ui.js customDone): the first day starts with their first step into the world
+function fdNewHero(pr) { if (pr) pr.firstDay = { step: 'start', at: Date.now() }; return pr; }
+// item 1: can this hero start in the world already built? Only when no hero of this slot owns WORLD_SEED (a slot with no hero
+// built its title world from the spare seed, zch_world_seed, worldgen.js readWorldSeed), and never for a co-op guest's page.
+function fdCanStartHere(game) {
+  try { if (/[?&](seed|join)=/.test(location.search)) return false; } catch (e) { return false; }
+  if (game.net || typeof WORLD_SEED === 'undefined' || typeof makeOverworld !== 'function') return false;
+  return !(game.saved && game.saved.worldSeed === WORLD_SEED);
+}
+
+// ---------------------------------------------------------------- 5. the name step (a 'custom' menu with m.fdQuick)
+function fdQuickMenu(game, cls) {
+  const m = customMenu(cls, null), C = CLASSES[cls];
+  if (!C.chef) m.name = randomHeroName('Hero');
+  // (on a phone the name box only takes focus when tapped, so the keyboard does not cover the screen at once)
+  return Object.assign(m, { fdQuick: true, fdFrom: true, fdCur: typeof TOUCH !== 'undefined' && TOUCH.on ? 1 : 0, t: 0 });
+}
+const FDQ = { name: { x: 352, y: 128, w: 196, h: 22 }, dice: { x: 552, y: 128, w: 22, h: 22 }, start: { x: 352, y: 170, w: 222, h: 26 }, look: { x: 352, y: 206, w: 222, h: 22 }, hero: { x: 178, y: 236 } };
+function fdQuickUpdate(game, m, dt) {
+  m.dirT += dt; m.t = (m.t || 0) + dt;
+  const onName = m.fdCur === 0, up = hit('ArrowUp'), down = hit('ArrowDown') || hit('Tab'), go = () => { m.fdCur = 1; customDone(game, m); };
+  if (!onName && typed.some(ch => /^[\w \-']$/.test(ch))) m.fdCur = 0;   // (start typing anywhere: the letters go into the name)
+  if (m.fdCur === 0) {
+    for (const ch of typed) if (/^[\w \-']$/.test(ch) && m.name.length < FIRSTDAY.nameMax) m.name += ch;
+    if (hit('Backspace')) m.name = m.name.slice(0, -1);
+    if (hit('ArrowLeft') || hit('ArrowRight')) m.name = randomHeroName(m.name);   // (a gamepad can't type: ←→ rolls a name)
+  } else {
+    if (hit('KeyW')) m.fdCur = Math.max(0, m.fdCur - 1);
+    if (hit('KeyS')) m.fdCur = Math.min(2, m.fdCur + 1);
+  }
+  if (up) m.fdCur = Math.max(0, m.fdCur - 1);
+  if (down) m.fdCur = (m.fdCur + 1) % 3;
+  m.row = m.fdCur === 0 ? 0 : customRows(m).length - 1;   // (phonetype.js offers the keyboard while the row is the name)
+  if (clicked(FDQ.dice.x, FDQ.dice.y, FDQ.dice.w, FDQ.dice.h)) { m.fdCur = 0; m.name = randomHeroName(m.name); }
+  else if (clicked(FDQ.name.x, FDQ.name.y, FDQ.name.w, FDQ.name.h)) m.fdCur = 0;
+  const openLook = () => { m.fdQuick = false; m.row = 0; };
+  if (clicked(FDQ.look.x, FDQ.look.y, FDQ.look.w, FDQ.look.h)) { openLook(); return; }
+  if (clicked(FDQ.start.x, FDQ.start.y, FDQ.start.w, FDQ.start.h)) { go(); return; }
+  if (hit('Escape')) { game.menu = { type: 'class', cur: m.cls, sure: true }; return; }
+  // (on the name, J and F are letters: only Enter starts)
+  if (hit('Enter', 'NumpadEnter') || (!onName && hit('KeyJ', 'KeyF', 'Space'))) { consume('Enter'); if (m.fdCur === 2) openLook(); else go(); }
+}
+function fdQuickDraw(game, m, now) {
+  const vg = ctx.createRadialGradient(VW * 0.3, VH * 0.55, 30, VW / 2, VH / 2, VW * 0.75);
+  vg.addColorStop(0, 'rgba(48,32,20,0.8)'); vg.addColorStop(1, 'rgba(4,2,12,0.96)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  goldTitle('NAME YOUR HERO', VW / 2, 26, 15, now);
+  const C = CLASSES[m.cls], H = FDQ.hero, look = lookOf(m);
+  // the hero on a soft lit stone, turning through their facings
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const pg = ctx.createRadialGradient(H.x, H.y, 2, H.x, H.y, 64); pg.addColorStop(0, 'rgba(255,214,120,0.45)'); pg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(H.x, H.y, 64, 18, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  ctx.fillStyle = '#382518'; ctx.beginPath(); ctx.ellipse(H.x, H.y + 3, 42, 11, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#6a6488'; ctx.beginPath(); ctx.ellipse(H.x, H.y, 40, 9, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#d8a850'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(H.x, H.y, 40, 9, 0, 0, Math.PI * 2); ctx.stroke();
+  const dir = [2, 1, 0, 3][Math.floor(now / 1500) % 4];
+  drawPlayerPreview(m.cls, look, customWlook(game, m), 'idle', dir, H.x, H.y, 4.2, now, true);
+  text(m.name || ' ', H.x, 270, '#ffffff', 12);
+  text(className(m.cls), H.x, 286, '#e8be64', 8.5);
+  if (C.title) text(C.title, H.x, 299, '#8fd0ff', 7.5);
+  // the name, START and the look
+  text('Name', FDQ.name.x, FDQ.name.y - 10, m.fdCur === 0 ? '#ffd23f' : '#e8e2cf', 9, 'left');
+  panel(FDQ.name.x, FDQ.name.y, FDQ.name.w, FDQ.name.h, m.fdCur === 0 ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
+  text(m.name + (m.fdCur === 0 && Math.floor(now / 450) % 2 ? '|' : ''), FDQ.name.x + 8, FDQ.name.y + 11, '#ffffff', 10, 'left');
+  panel(FDQ.dice.x, FDQ.dice.y, FDQ.dice.w, FDQ.dice.h, '#8a6ad0', 'rgba(50,33,21,0.92)'); text('🎲', FDQ.dice.x + 11, FDQ.dice.y + 11, '#d8c8ff', 9);
+  const S = FDQ.start, L = FDQ.look;
+  if (m.fdCur === 1) { ctx.fillStyle = 'rgba(255,210,63,0.12)'; rrect(ctx, S.x - 4, S.y - 3, S.w + 8, S.h + 6, 6); ctx.fill(); }
+  if (m.fdCur === 2) { ctx.fillStyle = 'rgba(255,210,63,0.12)'; rrect(ctx, L.x - 4, L.y - 3, L.w + 8, L.h + 6, 6); ctx.fill(); }
+  popupButton({ ...S, label: 'START  ▸', primary: true, col: '#ffd27a' }, now);
+  popupButton({ ...L, label: 'Customize look', on: m.fdCur === 2, col: '#8fd0ff' }, now);
+  text('Your look can change any time at the Stylist in town.', S.x + S.w / 2, L.y + L.h + 14, '#c9c1a8', 7.5);
+  text(m.fdCur === 0 ? 'Type a name · ←→ or 🎲: another name · Enter: start · ↓: more · Esc: back' : '↑↓ choose · Enter: pick · type to rename · Esc: back', VW / 2, 346, '#b8ae96', 7.5);
+}
+
+// ---------------------------------------------------------------- 4. the starter partners
+const FDP = { w: 178, h: 104, gap: 10, y0: 52, see: { x: VW / 2 + 8, y: 282, w: 150, h: 22 }, pick: { x: VW / 2 - 158, y: 282, w: 150, h: 22 } };
+const fdpCell = i => { const x0 = (VW - (FDP.w * 3 + FDP.gap * 2)) / 2; return { x: x0 + (i % 3) * (FDP.w + FDP.gap), y: FDP.y0 + Math.floor(i / 3) * (FDP.h + FDP.gap), w: FDP.w, h: FDP.h }; };
+let FD_STARTERS = null;
+function fdStarters() {
+  if (FD_STARTERS && FD_STARTERS.length) return FD_STARTERS;
+  const has = (tab, id) => { try { return charList(tab).some(c => c.id === id); } catch (e) { return false; } };
+  const folk = FIRSTDAY.starters.filter(s => has('n', s[0])), mons = FIRSTDAY.monsters.filter(s => has('m', s[0]));
+  const out = [...folk.slice(0, 4), ...mons.slice(0, 2)];
+  for (const s of [...folk.slice(4), ...mons.slice(2)]) if (out.length < 6) out.push(s);
+  // (should the lists ever change: any townsfolk with their own fighting art fill the rest)
+  if (out.length < 6) { try { for (const c of charList('n')) { if (out.length >= 6) break; const S = charSrc(c.id); if (S && charOwn(S, 'atk1') && !out.some(o => o[0] === c.id)) out.push([c.id, c.name, 'Ready to walk the road with you.']); } } catch (e) {} }
+  return (FD_STARTERS = out.map(([id, name, line]) => ({ id, name: (typeof charName === 'function' && charName(id)) || name, line })));
+}
+function fdStarterMenu(back) { return { type: 'fdpartner', back, cur: 0 }; }
+function fdSeeAll(game, m) { const cp = charPick(m.back, 'partner'); cp.fdBack = m; game.menu = cp; }
+function updateFdPartner(game, m) {
+  const L = fdStarters(); if (!L.length) { fdSeeAll(game, m); return; }
+  const k = navInput(), n = L.length; m.cur = Math.min(m.cur, n - 1);
+  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
+  if (k.u || k.d) m.cur = (m.cur + 3) % (n > 3 ? 6 : n) % n;
+  for (let i = 0; i < n; i++) { const R = fdpCell(i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
+  if (hit('Tab') || btnHit(FDP.see)) { consume('Tab'); fdSeeAll(game, m); return; }
+  if (btnHit(FDP.pick)) k.ok = true;
+  if (k.back) { game.menu = m.back; return; }
+  if (k.ok) { const B = m.back; B.partner = L[m.cur].id; customDone(game, B); }
+}
+function drawFdPartner(game, m, now) {
+  ctx.fillStyle = 'rgba(6,6,14,0.93)'; ctx.fillRect(0, 0, VW, VH);
+  goldTitle('CHOOSE YOUR PARTNER', VW / 2, 22, 14, now);
+  text('Someone to walk the road with you. Here are six good friends to start with.', VW / 2, 39, '#e8e2cf', 8);
+  const L = fdStarters();
+  ctx.imageSmoothingEnabled = false;
+  L.forEach((P, i) => {
+    const R = fdpCell(i), on = i === m.cur, S = charSrc(P.id);
+    panel(R.x, R.y, R.w, R.h, on ? '#ffd23f' : '#5a4630', on ? 'rgba(70,52,22,0.95)' : 'rgba(30,20,13,0.94)');
+    ctx.fillStyle = on ? 'rgba(255,214,120,0.14)' : 'rgba(0,0,0,0.25)'; rrect(ctx, R.x + 5, R.y + 5, 58, R.h - 10, 4); ctx.fill();
+    (on ? drawCharWalking : drawCharThumb)(P.id, R.x + 34, R.y + R.h - 12, 52, 78, 2, now);
+    text(P.name, R.x + 70, R.y + 16, on ? '#ffd23f' : '#ffffff', 9, 'left');
+    text(`${P.id[0] === 'm' ? 'Monster' : 'Townsfolk'}${S && charOwn(S, 'atk1') ? ' · own attacks' : ''}`, R.x + 70, R.y + 29, '#9fd8ff', 7, 'left');
+    wrap(P.line, R.w - 78, 7.5).slice(0, 4).forEach((ln, j) => text(ln, R.x + 70, R.y + 46 + j * 11, '#e8e2cf', 7.5, 'left', false));
+  });
+  popupButton({ ...FDP.pick, label: 'CHOOSE  [Enter]', primary: true, col: '#ffd27a' }, now);
+  popupButton({ ...FDP.see, label: 'See all  [Tab]', col: '#8fd0ff' }, now);
+  let sz = 7.5; while (sz > 7 && textW(FIRSTDAY.rule, sz) > VW - 24) sz -= 0.25;
+  text(FIRSTDAY.rule, VW / 2, 322, '#ffe0a8', sz);
+  text('Arrows or click: choose · Enter or click again: pick · Tab: see everyone · Esc: back', VW / 2, 338, '#c9c1a8', 7);
+}
+MAIN_MENU_UPDATE.fdpartner = (g, m2, d) => updateFdPartner(g, m2, d);
+MAIN_MENU_DRAW.fdpartner = (g, m2, t) => drawFdPartner(g, m2, t);
+
+// ---------------------------------------------------------------- 6. the first step outside
+function fdWestSpot() {
+  const ti = REGIONS.indexOf(TOWN_REG), B = ti > 0 && WILDS.bridges ? WILDS.bridges[ti - 1] : null;
+  if (B) return { x: (B.x0 - 2) * T, y: (B.y + (B.h || 2) / 2) * T, R: REGIONS[ti - 1] };
+  return { x: TOWN_OX - 3 * T, y: TOWN_OY + 18 * T, R: REGIONS[Math.max(0, ti - 1)] };
+}
+function fdSlimeSp() {
+  for (const sp of ['006', '203']) if (D.monsters[sp] && SPECIES[sp]) return sp;
+  const L = ZONES[0].mobs.filter(id => D.monsters[id] && SPECIES[id]);
+  return L.sort((a, b) => SPECIES[a].hp - SPECIES[b].hp)[0] || null;
+}
+// a few of the weakest monsters just past the west bridge, so the first fight comes within the first half minute
+function fdPlaceSlimes(w) {
+  const sp = fdSlimeSp(), W0 = fdWestSpot(); if (!sp || !w || !w.map) return 0;
+  let n = 0;
+  for (let k = 0; k < FIRSTDAY.slimes; k++) {
+    const m = makeMonster(sp, 0, W0.x, W0.y);
+    let at = null;
+    for (let r = 0; r <= 10 * T && !at; r += T) for (let j = 0; j < 12 && !at; j++) {
+      const a = j / 12 * Math.PI * 2 + k, x = W0.x - (k * 1.8 + 2) * T + Math.cos(a) * r, y = W0.y + (k - 1) * 1.3 * T + Math.sin(a) * r * 0.6;
+      if (x < TOWN_OX - 8 && mapReach(w.map, x, y) && !w.blocked(x, y, m) && !mapSolidAt(w.map, x, y - 12)) at = { x, y };
+      if (!r) break;
+    }
+    if (!at) continue;
+    Object.assign(m, { x: at.x, y: at.y, home: { x: at.x, y: at.y }, dir: 1, region: W0.R ? W0.R.zone : 0, area: W0.R ? W0.R.key : undefined, fdSlime: true });
+    m.ai.tx = at.x; m.ai.ty = at.y;
+    w.actors.push(m); n++;
+  }
+  return n;
+}
+// Grandpa by the front door while the errand runs (on every build of the overworld)
+function fdPlaceGrandpa(game, w) {
+  const pr = game && game.profile; if (!w || !w.overworld || !(fdIsFresh(pr) || fdActive(pr)) || !D.npcs[GRANDPA.npc] || w.actors.some(a => a.fdGrandpa)) return;
+  const at = findOpen(w, HOME_DOOR.x + TOWN_OX + 22, HOME_DOOR.y + TOWN_OY + 14), a = baseActor('npc', 2, at.x, at.y);
+  Object.assign(a, { npc: GRANDPA.npc, label: 'Grandpa', role: 'grandpa', h: 26, dir: 3, fdGrandpa: true, home: { x: at.x, y: at.y }, ai: { t: 0, still: true } });
+  w.actors.push(a);
+}
+{ const base = makeOverworld; makeOverworld = (game, spawn, ...r) => { const w = base(game, spawn, ...r); try { fdPlaceGrandpa(game, w); } catch (e) { console.warn('firstday: grandpa', e); } return w; }; }
+// the new hero's first step into the world: outside the front door, Grandpa's send-off, the errand
+function fdStartHere(game, o = {}) {
+  const pr = game.profile, F = fdState(pr) || fdNewHero(pr).firstDay;
+  // (the first save lands now, as the reload used to make sure of; a test page's stubbed save writes nothing)
+  try { saveFlush(); } catch (e) {}
+  // a hero who took the spare seed owns it now: the next empty slot gets a world of its own (worldgen.js readWorldSeed)
+  if (o.fresh && game.saved === pr && pr.worldSeed === WORLD_SEED) { try { localStorage.setItem('zch_world_seed', String(1 + Math.floor(Math.random() * 2147483646))); } catch (e) {} }
+  game.goTown('home');
+  const w = game.world; F.step = 'card'; F.at = Date.now();
+  try { fdPlaceGrandpa(game, w); fdPlaceSlimes(w); } catch (e) { console.warn('firstday: placing', e); }
+  if (w && w.player) w.player.dir = 3;   // (facing west, down the road)
+  const name = (pr.look && pr.look.name) || 'Hero', P = typeof partnerOf === 'function' && partnerOf(pr);
+  const m = dialogMenu('Grandpa', `Morning, ${name}. Look at you, all packed and ready. The kettle is still warm if you want it.`, null);
+  m.pages = [P ? `${P.name} will walk with you. Out there, nobody should go alone.` : 'Out there, nobody should go alone. Stay close to your friends.',
+    'Here is a little job to start you off: bring me back a card from a slime on the road west. Follow the green arrow, and come home safe.'];
+  m.onDone = () => game.toast('★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
+  game.openMenu(m);
+  game.save();
+  if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
+}
+// a fresh hero reaching the world any other way (CONTINUE, then the hub's adventure) still starts outdoors with Grandpa
+{ const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); return ga.apply(this, a); }; }
+// the very first kill always drops a card (once per hero)
+{ const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) {
+  const n0 = w && w.drops ? w.drops.length : 0, out = base.call(this, game, w, m, ...r), F = fdState(game && game.profile);
+  if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp]) {
+    F.kill = 1;
+    if (!w.drops.slice(n0).some(d => d.kind === 'card')) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true });
+    game.save();
+  }
+  return out;
+}; }
+// a card picked up: take it home to Grandpa
+{ const pk = GAME.pickup; GAME.pickup = function (d, ...r) {
+  const out = pk.call(this, d, ...r), F = fdState(this.profile);
+  if (F && F.step === 'card' && d && d.kind === 'card') { F.step = 'home'; F.card = d.item && d.item.sp; this.toast('★ Your first card! Take it home to Grandpa, by your front door', FIRSTDAY.col); this.save(); }
+  return out;
+}; }
+// talking to Grandpa while the errand runs
+{ const base = grandpaVisit; grandpaVisit = (game, ...r) => {
+  const pr = game.profile, F = fdState(pr); if (!F || !(F.step === 'card' || F.step === 'home' || F.step === 'start')) return base(game, ...r);
+  if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait just past the bridge on the road west. Take your time, and stay close to your partner.', null); return; }
+  const c = (pr.cards || []).find(q => q.sp === F.card), cn = c && typeof cardName === 'function' ? cardName(c) : 'a card';
+  const m = dialogMenu('Grandpa', `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
+  m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
+    'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
+  m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.gold = (pr.gold || 0) + FIRSTDAY.gold; game.toast(`★ Grandpa’s errand done · he slipped you ${FIRSTDAY.gold} G`, '#ffd27a'); game.save(); };
+  game.openMenu(m);
+}; }
+// 3. the tracker: the errand is the first line under the story's
+{ const base = drawDailyTracker; drawDailyTracker = (game, y, ...r) => {
+  const pr = game && game.profile, F = fdState(pr);
+  if (fdActive(pr) && game.scene === 'world') {
+    text('★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
+    text(F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7, 'right');
+    y += 24;
+  }
+  return base(game, y, ...r);
+}; }
+// and its green pointer: to the nearest of the slimes (or the west bridge), then back to Grandpa
+function fdGoal(game, w) {
+  const pr = game.profile, F = fdState(pr); if (!fdActive(pr) || !w || !w.overworld || w.interior || !w.player) return null;
+  const p = w.player;
+  if (F.step === 'home') { const g = w.actors.find(a => a.fdGrandpa && !a.away); return g ? { x: g.x, y: g.y } : { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY }; }
+  let best = null, bd = Infinity;
+  for (const a of w.actors) if (a.fdSlime && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
+  if (best) return { x: best.x, y: best.y };
+  const W0 = fdWestSpot(); return p.x > W0.x + 3 * T ? { x: W0.x, y: W0.y } : null;   // (past the bridge, with no slime left: any monster will do, no arrow)
+}
+{ const base = drawStoryTracker; drawStoryTracker = (game, w, now, ...r) => {
+  const out = base(game, w, now, ...r);
+  try { const g = fdGoal(game, w); if (g && w.cam) drawGoalPointer(w, g, now, FIRSTDAY.col, FIRSTDAY.edge, true, 1); } catch (e) {}
+  return out;
+}; }
+// the FIRST STEPS checklist (firstgoals.js, loaded before this file): its step 4 is Grandpa's errand
+if (typeof FGOAL !== 'undefined' && FGOAL) {
+  FGOAL.goalDone = pr => { const F = fdState(pr); return !!F && F.step === 'done'; };
+  FGOAL.goalText = 'Bring Grandpa a slime’s card';
+}
+
+;
+// ==== js/firstwow.js ====
+'use strict';
+// THE FIRST TIMES (item 8 of the onboarding batch, 2026-11-28; BUILD IT): a hero's first summon and first level-up each get one
+// special moment, once, bigger than the usual (like a level card's cast, but still calm): a soft golden light from above,
+// sparkles drifting down, a banner, and a music-box arpeggio. After that, the usual moments as before.
+// Once per hero: the first level-up is the one from Lv 1 (an older hero is long past it); the first summon is the first one the
+// hero ever makes (pr.pulls was 0). Saved: pr.fwLv, pr.fwSummon (true once seen).
+const FWOW = { lvMs: 4800, sumMs: 5200, notes: [392, 523, 659, 784, 880], vol: 0.055, n: 44 };
+function fwowChime() {
+  try {
+    if (typeof cueNote !== 'function' || (typeof SET !== 'undefined' && SET.chimes === false) || typeof SFX === 'undefined' || !SFX.audio) return;
+    const A = SFX.audio(); if (!A) return;
+    FWOW.notes.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.05 + i * 0.15, FWOW.vol * (i === FWOW.notes.length - 1 ? 1 : 0.85)));
+  } catch (e) {}
+}
+// the shared moment: light from above, sparkles drifting down, a banner with a line under it (t: ms since it began)
+// stay: the banner stays up after the light and sparkles have faded (the summon's cards are still on show)
+function fwowDraw(t, D, head, sub, by, stay) {
+  if (t < 0 || (t > D && !stay)) return;
+  const k = Math.max(0, Math.min(1, t / 400, (D - t) / 700)), kb = stay ? Math.min(1, t / 400) : k, calm = typeof SET !== 'undefined' && SET.motion;
+  if (k > 0) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createLinearGradient(0, 0, 0, VH * 0.75); g.addColorStop(0, `rgba(255,226,150,${0.2 * k})`); g.addColorStop(1, 'rgba(255,226,150,0)');
+  ctx.fillStyle = g; ctx.fillRect(VW / 2 - 170, 0, 340, VH * 0.75);
+  for (let i = 0; i < FWOW.n; i++) {   // (seeded, so each sparkle keeps its own path; under REDUCED MOTION they only twinkle in place)
+    const sx = ((i * 0.6180339) % 1) * VW, sp = 14 + (i % 7) * 4, sy = calm ? ((i * 0.41) % 1) * VH * 0.8 : ((i * 37 + t * sp / 1000) % (VH + 20)) - 10;
+    const tw = 0.5 + 0.5 * Math.sin(t / 260 + i * 1.7), a = k * tw * 0.9, s = 1 + (i % 3) * 0.7;
+    ctx.fillStyle = i % 4 ? `rgba(255,232,160,${a})` : `rgba(255,255,255,${a})`;
+    ctx.fillRect(sx - s / 2, sy - s * 1.6, s, s * 3.2); ctx.fillRect(sx - s * 1.6, sy - s / 2, s * 3.2, s);
+  }
+  ctx.restore();
+  }
+  ctx.save(); ctx.globalAlpha = kb;
+  const W = 270, H = 30, x = VW / 2 - W / 2, y = by - (1 - Math.min(1, t / 400)) * 8;
+  ctx.fillStyle = 'rgba(30,18,8,0.88)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
+  ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
+  goldText(head, VW / 2, y + 10, 10, { spacing: 1, glow: 'rgba(255,200,80,0.55)' });
+  text(sub, VW / 2, y + 22, '#fff4d8', 7);
+  ctx.restore();
+}
+// ---------------------------------------------------------------- the first level-up
+{
+  const base = drawLevelUp;
+  drawLevelUp = (game, w, cam, now) => {
+    const L = game.levelFx, pr = game.profile;
+    if (L && pr && !pr.fwLv && !L.fwSeen) {
+      L.fwSeen = true; pr.fwLv = true;
+      if (Math.max(1, (L.lv || 2) - (L.ups || 1)) <= 1) { game.fwLvl = { at: now }; fwowChime(); }
+    }
+    base(game, w, cam, now);
+    const F = game.fwLvl; if (!F) return;
+    const t = now - F.at; if (t > FWOW.lvMs || game.scene === 'title') { game.fwLvl = null; return; }
+    fwowDraw(t, FWOW.lvMs, '✦ YOUR FIRST LEVEL ✦', 'Every level makes you stronger, and opens something new', 22);
+  };
+}
+// ---------------------------------------------------------------- the first summon
+{
+  const base = summon;
+  summon = function (game, m, n) {
+    const pr = game.profile, first = pr && !pr.fwSummon && !(pr.pulls > 0) && (pr.coins || 0) >= n;
+    if (first) pr.fwSummon = true;   // (set before the summon saves, so its own save keeps it)
+    const r = base(game, m, n);
+    if (first && m.results) { m.fwFirst = true; m.fwRang = false; }
+    return r;
+  };
+  const dg = drawGacha;
+  drawGacha = (game, m, now) => {
+    const r = dg(game, m, now);
+    if (!m || !m.fwFirst || !m.results || m.allView || m.mileView) return r;
+    const rt = m.t - (m.intro || 0); if (rt < 0) return r;
+    if (!m.fwRang) { m.fwRang = true; fwowChime(); }
+    // (the banner stays up while the cards are shown; the light and sparkles fade after a while. A skip jumps m.t far ahead,
+    // so they are simply over then. Over a big summon's rank count, the banner sits just below it.)
+    fwowDraw(rt, FWOW.sumMs, '✦ YOUR FIRST SUMMON ✦', 'Every card you pull is yours to keep', m.tally ? 34 : 4, true);
+    return r;
+  };
+}
+
+;
+// ==== js/comeback.js ====
+'use strict';
+// SEE YOU TOMORROW (item 9 of the onboarding batch, 2026-11-28; BUILD IT): when a new hero (its first 7 days, by the First Steps
+// record firstgoals.js keeps) ends a session, a short warm card says what tomorrow brings: tomorrow's letter from town (mail.js
+// MAIL_FOLK, the same pick mailCalendar will make), its gift, the attendance board's next gift once SEASON & DAILY is open, and
+// a new Today's three (daytoday.js). One card a day, and any key, click or tap closes it.
+// Where: SAVE & EXIT (pause menu or hub) and SLEEP FOR THE NIGHT (both go through game.backToTitle): the card shows over the
+// title. RETURN TO MAIN MENU from the pause menu: over the hub. Saved: pr.cbkDay (the day the card was last shown).
+const CBK = { days: 7, box: { x: 140, y: 92, w: 360, h: 176 }, btn: { x: 260, y: 228, w: 120, h: 24 }, autoMs: 25000, inPause: false };
+const cbkToday = () => (typeof dayNo === 'function' ? dayNo() : Math.floor(Date.now() / 864e5));
+// a new-ish hero who has not had today's card yet (veterans have no First Steps start time, so never)
+function cbkDue(game, pr) {
+  if (!pr || (game && game.net)) return false;
+  const S = typeof fgoalRec === 'function' ? fgoalRec(pr) : pr.fgoals;
+  if (!S || !S.at || Date.now() - S.at > CBK.days * 864e5) return false;
+  return pr.cbkDay !== cbkToday();
+}
+const cbkItemName = id => (typeof ITEMS === 'object' && ITEMS[id] && ITEMS[id].name) || id;
+// what tomorrow brings, in three or four short lines
+function cbkLines(pr, game) {
+  const t = Date.now() + 864e5, day = cbkToday() + 1, out = [];
+  try {
+    if (typeof MAIL_FOLK !== 'undefined' && MAIL_FOLK.length) {
+      const F = MAIL_FOLK[((day % MAIL_FOLK.length) + MAIL_FOLK.length) % MAIL_FOLK.length], sunday = new Date(t).getDay() === 0;
+      const gift = F.gold ? `${F.gold} G` : F.item ? `${F.n || 1} ${cbkItemName(F.item)}` : '';
+      out.push([`✉ A letter from ${F.from}${gift ? `, with ${gift}` : ''}${sunday ? ' and 5 summon coins' : ''}`, '#fff4d8']);
+    }
+    if (typeof mailHoliday === 'function') { const H = mailHoliday(t); if (H && !(pr.mailKeys || {})[`hol-${H.id}-${new Date(t).getFullYear()}`]) out.push([`✦ ${H.title}, from everyone in Hearthvale`, '#ffd0e8']); }
+  } catch (e) {}
+  try {
+    if (typeof unlocked === 'function' && unlocked(pr, 'season') && typeof loginGift === 'function') {
+      const L = pr.login || {}, d = ((L.streak || 0) % (typeof LOGIN_DAYS === 'number' ? LOGIN_DAYS : 28)) + 1, G = loginGift(pr, d);
+      out.push([`☀ Your daily gift, day ${d}: +${G.coins} summon coins · +${G.gold} G${G.card ? ' · a card' : ''}`, '#ffd27a']);
+    }
+  } catch (e) {}
+  try {
+    let n = 3;
+    if (typeof TDY_LIST !== 'undefined' && typeof tdySafe === 'function') n = Math.min(3, TDY_LIST.filter(d => tdySafe(d.av, pr, game)).length);
+    if (n > 0) out.push([`✿ ${n === 3 ? 'Three' : n === 2 ? 'Two' : 'One'} new ${n === 1 ? 'daily' : 'dailies'} on Today's three`, '#b8ff8a']);
+  } catch (e) {}
+  return out;
+}
+function cbkMenu(back, pr, game) {
+  return { type: 'cbkcard', back: back || null, t: 0, name: (pr.look && pr.look.name) || 'Hunter', lines: cbkLines(pr, game) };
+}
+// ---------------------------------------------------------------- the ways out
+// SAVE & EXIT and SLEEP FOR THE NIGHT: the day is marked (and saved) before the hero leaves, then the card goes over the title
+{
+  const bt = game.backToTitle;
+  game.backToTitle = function (...a) {
+    const pr = this.profile, due = !!pr && this.scene !== 'title' && cbkDue(this, pr);
+    let card = null;
+    if (due) { try { card = cbkMenu(null, pr, this); pr.cbkDay = cbkToday(); this.save(); } catch (e) { card = null; } }
+    const out = bt.apply(this, a);
+    if (card && card.lines.length && this.scene === 'title' && this.menu && this.menu.type === 'title') { card.back = this.menu; this.menu = card; }
+    return out;
+  };
+}
+// RETURN TO MAIN MENU from the pause menu (other ways to the hub, like H in town, are not the end of a session)
+{
+  const up = updatePause;
+  updatePause = (game, m, dt) => { CBK.inPause = true; try { return up(game, m, dt); } finally { CBK.inPause = false; } };
+  const gh = game.goHub;
+  game.goHub = function (...a) {
+    const pr = this.profile, due = CBK.inPause && cbkDue(this, pr);
+    let card = null;
+    if (due) { try { card = cbkMenu(null, pr, this); pr.cbkDay = cbkToday(); } catch (e) { card = null; } }   // (goHub saves right after: the day goes with it)
+    const out = gh.apply(this, a);
+    if (card && card.lines.length && this.scene === 'hub') { card.back = this.menu && this.menu.type === 'hub' ? this.menu : null; card.hub = true; this.menu = card; }
+    return out;
+  };
+}
+// ---------------------------------------------------------------- the card
+function cbkClose(game, m) { game.menu = m.back || null; if (!game.menu && game.scene === 'hub' && typeof hubMenu === 'function') game.menu = hubMenu(); }
+function updateCbkCard(game, m, dt) {
+  m.t += dt; if (m.t < 350) return;
+  const k = navInput();
+  if (k.ok || k.back || hit('Space') || mouse.click || m.t > CBK.autoMs) { mouse.click = false; cbkClose(game, m); }
+}
+function drawCbkCard(game, m, now) {
+  try { if (m.back && typeof MAIN_MENU_DRAW === 'object' && MAIN_MENU_DRAW[m.back.type]) MAIN_MENU_DRAW[m.back.type](game, m.back, now); } catch (e) {}
+  const B = CBK.box, k = Math.min(1, m.t / 300);
+  ctx.save(); ctx.globalAlpha = k;
+  ctx.fillStyle = 'rgba(6,4,14,0.62)'; ctx.fillRect(0, 0, VW, VH);
+  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle(m.hub ? 'TOMORROW IN HEARTHVALE' : 'SEE YOU TOMORROW', VW / 2, B.y + 24, 13, now);
+  text(m.hub ? `Come back tomorrow, ${m.name}. Waiting for you:` : `Rest well, ${m.name}. Tomorrow in Hearthvale:`, VW / 2, B.y + 42, '#e8d8b8', 7.5);
+  m.lines.slice(0, 4).forEach(([s, c], i) => {
+    let str = s; while (str.length > 8 && textW(str, 7.5) > B.w - 40) str = str.slice(0, -2) + '…';
+    text(str, VW / 2, B.y + 60 + i * 15, c, 7.5);
+  });
+  for (let i = 0; i < 5; i++) {   // a few soft twinkles round the title
+    const a = 0.35 + 0.35 * Math.sin(now / 400 + i * 1.9), sx = B.x + 40 + i * ((B.w - 80) / 4), sy = B.y + 16 + (i % 2) * 6;
+    ctx.fillStyle = `rgba(255,236,170,${a})`; ctx.fillRect(sx - 0.6, sy - 2, 1.2, 4); ctx.fillRect(sx - 2, sy - 0.6, 4, 1.2);
+  }
+  popupButton({ ...CBK.btn, label: m.hub ? 'OK' : 'GOOD NIGHT', primary: true, col: '#ffe08a' }, now);
+  text('Enter, Esc, click or tap: continue', VW / 2, B.y + B.h + 10, '#e8e2cf', 7);
+  ctx.restore();
+}
+MAIN_MENU_UPDATE.cbkcard = (g, m2, d) => updateCbkCard(g, m2, d);
+MAIN_MENU_DRAW.cbkcard = (g, m2, t) => drawCbkCard(g, m2, t);
+
+;
+// ==== js/funnel.js ====
+'use strict';
+// FIRST STEPS (2026-11-28; the user: "if 1000 people play i want atleast 20 to be players", BUILD IT). So the user can see
+// where new heroes stop, each hero tells the public game server once when it first reaches each step (ZFUN_STEPS):
+// started, entered the world, won a first fight, got a first card, played 10 minutes, came back another day, came back after
+// 7 days. One tiny POST /stats/step?s=<step>&b=<build>&h=<hero id> per step (tools/serve.py counts them; /stats/funnel shows
+// the table). The hero id is random, made fresh when the hero is created (pr.funnel.id): not the device id, the name, the
+// save or anything about the player. Sent steps are remembered in pr.funnel.sent, so each goes once.
+//   Only from the website's game and the app talking to an https game server (like js/playcount.js), so play on the PC's own
+//   server never counts; never from an automated browser (tools/smoke_test.js); never for heroes made before this file (they
+//   have no pr.funnel and send nothing); and not when SETTINGS > ONLINE > SHARE PLAY STATS is Off (on by default).
+const ZFUN = { tick: 3000, tries: 3, wait: 120000, idRe: /^[A-Za-z0-9]{16,40}$/, run: 0, busy: false, until: 0, fails: {} };
+// the step keys match tools/serve.py FUNNEL_STEPS; each test is asked of the hero in play (F: its pr.funnel)
+const ZFUN_STEPS = [
+  { k: 'start', ok: () => true },
+  { k: 'world', ok: g => g.scene === 'world' },
+  { k: 'fight', ok: (g, pr) => !!(pr.stats && pr.stats.kills > 0) },
+  { k: 'card',  ok: (g, pr, F) => zfunNewCard(pr, F) },
+  { k: 'min10', ok: (g, pr) => (pr.playMs || 0) >= 600000 },
+  // (a later session: the day this page was opened, not a clock that ticked past midnight while playing)
+  { k: 'day2',  ok: (g, pr, F) => typeof F.d0 === 'number' && ZFUN.run > F.d0 },
+  { k: 'day7',  ok: (g, pr, F) => typeof F.d0 === 'number' && ZFUN.run - F.d0 >= 7 },
+];
+const zfunDay = () => (typeof dayNo === 'function' ? dayNo() : Math.floor(Date.now() / 864e5));
+ZFUN.run = zfunDay();
+const zfunId = () => { const r = new Uint32Array(4); crypto.getRandomValues(r); return Array.from(r, n => n.toString(36).padStart(7, '0')).join('').slice(0, 24); };
+// a card the hero did not start with, in the bag or in storage (fusing makes one too)
+function zfunNewCard(pr, F) {
+  const had = new Set(F.c0 || []), all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])];
+  return all.some(c => c && c.uid != null && !had.has(c.uid));
+}
+// a new hero gets its funnel record at creation: the random id, the day it was made and its starting cards
+{
+  const base = newProfile;
+  newProfile = (...a) => {
+    const pr = base(...a);
+    try { pr.funnel = { id: zfunId(), d0: zfunDay(), c0: (pr.cards || []).map(c => c && c.uid).filter(u => u != null), sent: {} }; } catch (e) {}
+    return pr;
+  };
+}
+// SETTINGS > ONLINE: SHARE PLAY STATS (on unless turned off; pressing it toggles and says in one line what it shares)
+if (typeof SET.funnel !== 'boolean') SET.funnel = true;
+SET_ROWS.push({ id: 'funnel', name: 'SHARE PLAY STATS', steps: null, label: () => (SET.funnel ? 'On  (anonymous)' : 'Off'), act: () => {
+  SET.funnel = !SET.funnel; setSave();
+  if (window.GAME) GAME.toast(SET.funnel ? 'Thank you! Only how far new heroes get is counted: no name, no save, nothing about you' : 'Play stats off: nothing is sent', '#9fd8ff');
+} });
+{ const G = SET_GROUPS.find(g => g.name === 'ONLINE'); if (G) { const i = G.ids.indexOf('server'); G.ids.splice(i < 0 ? G.ids.length : i + 1, 0, 'funnel'); } }
+const zfunOn = () => !!(SET.funnel && !navigator.webdriver && window.ZCH_STATIC && typeof srvBase === 'function' && /^https:/i.test(srvBase()));
+function zfunTick() {
+  const g = window.GAME; if (ZFUN.busy || Date.now() < ZFUN.until || !g || !g.profile || g.scene === 'title' || !zfunOn()) return;
+  const pr = g.profile, F = pr.funnel;
+  if (!F || typeof F !== 'object' || !ZFUN.idRe.test(F.id || '')) return;
+  // (only a hero that is saved on this device: not a co-op guest's stand-in made for one visit)
+  const S = g.saved && g.saved.funnel; if (!S || S.id !== F.id) return;
+  if (!F.sent || typeof F.sent !== 'object') F.sent = {};
+  const st = ZFUN_STEPS.find(s => !F.sent[s.k] && (ZFUN.fails[s.k] || 0) < ZFUN.tries && (() => { try { return s.ok(g, pr, F); } catch (e) { return false; } })());
+  if (!st) return;
+  const b = String(window.ZCH_BUILD || 'dev').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'dev';
+  ZFUN.busy = true;
+  fetch(srvUrl(`stats/step?s=${st.k}&b=${encodeURIComponent(b)}&h=${F.id}`), { method: 'POST', keepalive: true })
+    .then(r => {
+      if (!r.ok) throw new Error(r.status);
+      // (marked on the hero in play and on the saved one; the next save keeps it, and the server ignores a repeat anyway)
+      F.sent[st.k] = 1; if (S !== F) { S.sent = S.sent && typeof S.sent === 'object' ? S.sent : {}; S.sent[st.k] = 1; }
+    })
+    .catch(() => { ZFUN.fails[st.k] = (ZFUN.fails[st.k] || 0) + 1; ZFUN.until = Date.now() + ZFUN.wait; })
+    .then(() => { ZFUN.busy = false; });
+}
+setInterval(() => { try { zfunTick(); } catch (e) { ZFUN.busy = false; } }, ZFUN.tick);
+
+;
+// ==== js/calmstart.js ====
+'use strict';
+// ONE THING AT A TIME (2026-11-28, the user: "Yes, fix then publish"). On a new hero's first fight the STATUS WINDOW tip, the
+// big place banner (VERDANT FIELDS, with its Chapter I line, journey.js game.banner) and the rest landed on screen at once.
+// Now a new tip waits while a place or chapter banner is showing, and for a short breath after it fades; a tip already on
+// screen is left alone, and nothing is lost: tips stay in their queue (tips.js tipQ) and come a moment later.
+const TIPHOLD = { after: 1500 };
+{
+  const base = drawTip;
+  drawTip = (game, now, dt) => {
+    const B = game && game.banner;
+    if (B) TIPHOLD.until = performance.now() + TIPHOLD.after;
+    // (no tip is up yet, and a banner is up or has just faded: hold the next tip back)
+    if (game && !game.tip && (B || performance.now() < (TIPHOLD.until || 0))) return;
+    return base(game, now, dt);
+  };
+}
+
+;
 // ==== js/confirmask.js ====
 'use strict';
 // J3: ONE CLEAR CONFIRM STEP FOR RARE CARDS (2026-11-27, the user: BUILD IT). Selling, melting and awakening a card used

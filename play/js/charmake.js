@@ -189,7 +189,8 @@ function updateCharPick(game, m) {
   if (mouse.wheel) { m.scroll = clamp(m.scroll + mouse.wheel, 0, Math.max(0, Math.ceil(n / P.cols) - P.rows)); m.cur = clamp(m.cur, m.scroll * P.cols, Math.min(n - 1, (m.scroll + P.rows) * P.cols - 1)); mouse.wheel = 0; }
   else charScroll(m);
   for (let i = m.scroll * P.cols; i < Math.min(n, (m.scroll + P.rows) * P.cols); i++) { const c = charCell(m, i); if (clicked(c.x, c.y, P.cw - 3, P.ch - 3)) { if (m.cur === i) k.ok = true; m.cur = i; } }
-  if (k.back) { game.menu = m.back; return; }
+  // (ONBOARDING 4: opened by See all from the starter partners, Esc goes back to them, firstday.js)
+  if (k.back) { game.menu = m.fdBack || m.back; return; }
   if (k.ok) charChoose(game, m);
 }
 const charCell = (m, i) => ({ x: CHAR_PICK.x + (i % CHAR_PICK.cols) * CHAR_PICK.cw, y: CHAR_PICK.y + (Math.floor(i / CHAR_PICK.cols) - m.scroll) * CHAR_PICK.ch });
@@ -225,5 +226,5 @@ function drawCharPick(game, m, now) {
   const rows = Math.ceil(n / P.cols); if (rows > P.rows) { const h = P.rows * P.ch - 4, bh = h * P.rows / rows; ctx.fillStyle = 'rgba(255,255,255,0.12)'; rrect(ctx, VW - 16, P.y, 4, h, 2); ctx.fill(); ctx.fillStyle = '#ffd23f'; rrect(ctx, VW - 16, P.y + h * m.scroll / rows, 4, bh, 2); ctx.fill(); }
   text('Arrows or click: choose · Enter or click again: pick · Tab: next list · wheel: scroll · Esc: back', VW / 2, 322, '#c9c1a8', 8);
   // H7: a gentler, warm line about partners (same rule: up to Lv 10 a fall is a short rest; from Lv 10 a fallen partner does not come back)
-  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, a fall is goodbye.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
+  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until Lv 10 a fall is just a rest; after that, it is goodbye, and you keep a keepsake.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
 }

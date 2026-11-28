@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -338,6 +338,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.split('?')[0] == '/cloud/save': return self._cloud('GET')
         if self.path.split('?')[0] == '/stats': return self._stats('GET')
         if self.path.split('?')[0] == '/stats/clicks': return self._clicks('GET')
+        if self.path.split('?')[0] == '/stats/funnel': return self._funnel_page()
         if self.path.split('?')[0] == '/photo/list': return self._photo_list()
         return super().do_GET()
 
@@ -360,6 +361,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.split('?')[0] == '/stats/hello': return self._stats('POST')
         if self.path.split('?')[0] == '/stats/click': return self._clicks('POST')
         if self.path.split('?')[0] == '/stats/beat': return self._beat()
+        if self.path.split('?')[0] == '/stats/step': return self._step()
         if self.path.split('?')[0] == '/photo': return self._photo()
         self.send_error(405)
 
@@ -434,6 +436,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     'people_play': people_count('play'), 'people_download': people_count('download'),
                     'days': { day(i): count(['stats:all:' + day(i)]) for i in range(14) }, 'note': 'different devices that opened the game (UTC days)' }
         except Exception: return self.send_error(503)
+        # FIRST STEPS (2026-11-28): the new heroes' funnel, as plain lines (the table with every build: /stats/funnel)
+        try: res['funnel'] = { 'last_7_days': funnel_lines(7), 'last_30_days': funnel_lines(30), 'table': '/stats/funnel' }
+        except Exception: res['funnel'] = 'unavailable'
         b = json.dumps(res, indent=1).encode()
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 
@@ -472,6 +477,29 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if not re.fullmatch(r'[A-Za-z0-9]{12,40}', dev): return self.send_error(400)
         live_mark(hashlib.sha256(('zenonia-count:' + dev).encode()).hexdigest()[:24])
         self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers()
+
+    # FIRST STEPS (2026-11-28; the user: "if 1000 people play i want atleast 20 to be players", BUILD IT). js/funnel.js sends
+    #   POST /stats/step?s=<step>&b=<build>&h=<hero id>
+    # once per hero for each first step it reaches (FUNNEL_STEPS). The hero id is random, made when the hero is created, and is
+    # not the device id, a name or the save. The server keeps only a hash of it in one HyperLogLog per step and UTC day (and
+    # per step and build), a counter that tells how many different heroes it has seen but cannot list them; they expire after
+    # 30 days. On a PC without Upstash the same hashes sit in saves/funnel_stats.json, pruned to 30 days. Nothing else is kept
+    # (no address: the per-address limit lives in memory). GET /stats/funnel shows the table; /stats has the same as lines.
+    def _step(self):
+        import re, urllib.parse
+        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        s = (q.get('s') or [''])[0]; h = (q.get('h') or [''])[0]; b = (q.get('b') or [''])[0] or 'dev'
+        if s not in FUNNEL_KEYS or not re.fullmatch(r'[A-Za-z0-9]{16,40}', h) or not re.fullmatch(r'[A-Za-z0-9._-]{1,32}', b): return self.send_error(400)
+        ip = (self.headers.get('X-Forwarded-For') or self.client_address[0]).split(',')[0].strip()
+        if not funnel_ok(ip, time.time()): return self.send_error(429)
+        try: funnel_add(s, h, b)
+        except Exception: return self.send_error(503)
+        self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers()
+
+    def _funnel_page(self):
+        try: out = funnel_html().encode('utf-8')
+        except Exception: return self.send_error(503)
+        self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(out))); self.end_headers(); self.wfile.write(out)
 
     def _photo(self):
         # PHOTO (F2 in the game, js/photo.js): a JPEG of the world, saved into the game folder's photos/ (this computer only)
@@ -687,6 +715,118 @@ def kv(cmd):   # one Redis command over Upstash's REST API, e.g. ['GET', key] ->
     with urllib.request.urlopen(r, timeout=8) as x: return json.loads(x.read()).get('result')
 
 
+# FIRST STEPS (2026-11-28): the funnel's steps in order (js/funnel.js ZFUN_STEPS has the same keys), how long its counts are
+# kept, the most builds tracked at once, and the per-address limit (a new hero sends 7 steps at most, a few heroes per family)
+FUNNEL_STEPS = [('start', 'started (hero created)'), ('world', 'entered the world'), ('fight', 'won a first fight'), ('card', 'got a first card'),
+                ('min10', 'played 10 minutes'), ('day2', 'came back another day'), ('day7', 'came back after 7 days')]
+FUNNEL_KEYS = { k for k, _ in FUNNEL_STEPS }
+FUNNEL_DAYS, FUNNEL_BUILDS_MAX, FUNNEL_RATE = 30, 40, (600, 60)
+FUNNEL_FILE = os.path.join(ROOT, 'saves', 'funnel_stats.json')
+FUNNEL_LOCK, FUNNEL_IPS, FUNNEL_MEM = threading.Lock(), {}, [None]
+
+
+def funnel_day(back=0, now=None):
+    return time.strftime('%Y%m%d', time.gmtime((time.time() if now is None else now) - back * 86400))
+
+
+def funnel_hash(h):
+    import hashlib
+    return hashlib.sha256(('zenonia-funnel:' + h).encode()).hexdigest()[:24]
+
+
+def funnel_ok(ip, now):   # at most 60 steps in 10 minutes from one address (memory only), so nobody can pump the counts up
+    span, most = FUNNEL_RATE
+    with FUNNEL_LOCK:
+        L = [t for t in FUNNEL_IPS.get(ip, []) if now - t < span]
+        if len(L) >= most: FUNNEL_IPS[ip] = L; return False
+        L.append(now); FUNNEL_IPS[ip] = L
+        if len(FUNNEL_IPS) > 5000: FUNNEL_IPS.clear()
+        return True
+
+
+def funnel_file_load(now=None):   # (a PC without Upstash) {'d': {day: {step: [hash]}}, 'b': {build: {step: {hash: day}}}}, pruned to 30 days
+    import json
+    M = FUNNEL_MEM[0]
+    if M is None:
+        try: M = json.loads(open(FUNNEL_FILE, 'rb').read())
+        except Exception: M = {}
+        if not isinstance(M, dict): M = {}
+        M.setdefault('d', {}); M.setdefault('b', {}); FUNNEL_MEM[0] = M
+    keep = { funnel_day(i) for i in range(FUNNEL_DAYS) }   # (pruned by the real clock, whatever day a caller asks about)
+    for d in [d for d in M['d'] if d not in keep]: M['d'].pop(d, None)
+    for b, v in list(M['b'].items()):
+        if not isinstance(v, dict): M['b'].pop(b, None); continue
+        for k in list(v): v[k] = { h: d for h, d in v[k].items() if d in keep } if isinstance(v[k], dict) else {}
+        for k in [k for k in v if not v[k]]: v.pop(k)
+        if not v: M['b'].pop(b, None)
+    return M
+
+
+def funnel_file_save(M):
+    import json
+    os.makedirs(os.path.dirname(FUNNEL_FILE), exist_ok=True); tmp = FUNNEL_FILE + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as o: json.dump(M, o)
+    os.replace(tmp, FUNNEL_FILE)
+
+
+def funnel_add(step, hero, build, now=None):   # one hero reached one step: its hashed id into today's counter (and its build's)
+    if step not in FUNNEL_KEYS: return False
+    h, day, ex = funnel_hash(hero), funnel_day(0, now), str(FUNNEL_DAYS * 86400)
+    if KV_URL:
+        k = 'funnel:%s:%s' % (step, day); kv(['PFADD', k, h]); kv(['EXPIRE', k, ex])
+        if kv(['SISMEMBER', 'funnel:builds', build]) or int(kv(['SCARD', 'funnel:builds']) or 0) < FUNNEL_BUILDS_MAX:
+            kv(['SADD', 'funnel:builds', build]); kv(['EXPIRE', 'funnel:builds', ex])
+            kb = 'funnelb:%s:%s' % (build, step); kv(['PFADD', kb, h]); kv(['EXPIRE', kb, ex])
+        return True
+    with FUNNEL_LOCK:
+        M = funnel_file_load(now)
+        S = M['d'].setdefault(day, {}).setdefault(step, [])
+        if h not in S: S.append(h)
+        if build in M['b'] or len(M['b']) < FUNNEL_BUILDS_MAX:
+            M['b'].setdefault(build, {}).setdefault(step, {})[h] = day
+        try: funnel_file_save(M)
+        except Exception: pass
+    return True
+
+
+def funnel_counts(days, now=None):   # step -> different heroes that reached it in the last `days` UTC days (today included)
+    ds = [funnel_day(i, now) for i in range(min(days, FUNNEL_DAYS))]
+    if KV_URL: return { k: int(kv(['PFCOUNT', *['funnel:%s:%s' % (k, d) for d in ds]]) or 0) for k, _ in FUNNEL_STEPS }
+    with FUNNEL_LOCK:
+        M = funnel_file_load(now)
+        return { k: len(set().union(*[set((M['d'].get(d) or {}).get(k) or []) for d in ds])) for k, _ in FUNNEL_STEPS }
+
+
+def funnel_builds(now=None):   # build -> {step: heroes} for the builds seen in the last 30 days, newest build first
+    if KV_URL:
+        bs = sorted(kv(['SMEMBERS', 'funnel:builds']) or [], reverse=True)
+        return [(b, { k: int(kv(['PFCOUNT', 'funnelb:%s:%s' % (b, k)]) or 0) for k, _ in FUNNEL_STEPS }) for b in bs]
+    with FUNNEL_LOCK:
+        M = funnel_file_load(now)
+        return [(b, { k: len(M['b'][b].get(k) or []) for k, _ in FUNNEL_STEPS }) for b in sorted(M['b'], reverse=True)]
+
+
+def funnel_rows(C):   # [(step, label, heroes, percent of started)]
+    base = C.get('start') or 0
+    return [(k, lbl, C.get(k) or 0, round(100.0 * (C.get(k) or 0) / base, 1) if base else 0.0) for k, lbl in FUNNEL_STEPS]
+
+
+def funnel_lines(days, now=None):
+    return ['%-24s %6d  %5.1f%%' % (lbl, n, p) for _, lbl, n, p in funnel_rows(funnel_counts(days, now))]
+
+
+def funnel_html(now=None):
+    import html as H
+    def table(title, C):
+        r = ''.join('<tr><td>%s</td><td>%d</td><td>%.1f%%</td></tr>' % (H.escape(lbl), n, p) for _, lbl, n, p in funnel_rows(C))
+        return '<h2>%s</h2><table><tr><th>step</th><th>heroes</th><th>of started</th></tr>%s</table>' % (H.escape(title), r)
+    parts = [table('Last 7 days', funnel_counts(7, now)), table('Last 30 days', funnel_counts(30, now))]
+    for b, C in funnel_builds(now)[:12]: parts.append(table('Build ' + b + ' (its heroes, last 30 days)', C))
+    css = 'body{font:14px/1.4 sans-serif;background:#1d1a24;color:#eee8d8;margin:16px}table{border-collapse:collapse;margin-bottom:8px}td,th{padding:3px 10px;border-bottom:1px solid #4a4458;text-align:right}td:first-child,th:first-child{text-align:left}h2{font-size:15px;color:#ffd27a}'
+    note = '<p>Different new heroes that reached each step (UTC days; a hero counts in a window if it reached the step in it). Percent is of &quot;started&quot; in the same window. Counts are close estimates (within about 1%).</p>'
+    return '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>First steps</title><style>%s</style><h1>First steps</h1>%s%s' % (css, note, ''.join(parts))
+
+
 ROOMS_MAX, SHARES_MAX = 300, 2000   # (public server: open rooms and waiting hero codes at once)
 NET_GUESTS = 3   # (four players in a room: the host and three friends)
 
@@ -696,12 +836,14 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-if not PUBLIC:   # (the public server gets a finished build; it has no art sources)
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import build_pack
-    if build_pack.stale(): build_pack.build()   # art changed since the pack was made
+# (2026-11-28: run only as a program, so tools/test can import this file and call the handlers without a server)
+if __name__ == '__main__':
+    if not PUBLIC:   # (the public server gets a finished build; it has no art sources)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import build_pack
+        if build_pack.stale(): build_pack.build()   # art changed since the pack was made
 
-args = [a for a in sys.argv[1:] if not a.startswith('--')]
-port = int(args[0]) if args else int(os.environ.get('PORT') or 8766)   # (Render says which port in $PORT)
-host = '0.0.0.0' if '--lan' in sys.argv else '127.0.0.1'   # --lan: let other computers on your home network join online co-op
-Server((host, port), functools.partial(NoCache, directory=os.path.join(ROOT, 'www') if PUBLIC else ROOT)).serve_forever()
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    port = int(args[0]) if args else int(os.environ.get('PORT') or 8766)   # (Render says which port in $PORT)
+    host = '0.0.0.0' if '--lan' in sys.argv else '127.0.0.1'   # --lan: let other computers on your home network join online co-op
+    Server((host, port), functools.partial(NoCache, directory=os.path.join(ROOT, 'www') if PUBLIC else ROOT)).serve_forever()

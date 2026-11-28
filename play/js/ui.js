@@ -378,7 +378,8 @@ function updateClass(game, m) {
   if (k.back) game.menu = { type: 'title', cur: game.saved ? 1 : 0 };   // (back to the title with CONTINUE picked)
   if (k.ok) {
     if (game.saved && !m.sure) { m.sure = true; return; }   // (the warning box in drawClass asks first)
-    game.menu = customMenu(m.cur, null);
+    // ONBOARDING 5: a short name-and-START step first (firstday.js); "Customize look" there opens this full editor
+    game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
   }
 }
 function drawClass(game, m, now) {
@@ -543,6 +544,8 @@ function lookOf(m) {
 }
 const cusFit = m => { CUS.dy = Math.min(20, Math.floor(218 / Math.max(1, customRows(m).length - 2))); };   // (a body with many parts: the rows close up to stay above Done)
 function updateCustom(game, m, dt) {
+  // ONBOARDING 5: the short name step is this same menu (firstday.js), until "Customize look" opens the rows
+  if (m.fdQuick && typeof fdQuickUpdate === 'function') { fdQuickUpdate(game, m, dt); return; }
   m.dirT += dt; cusFit(m);
   const up = hit('ArrowUp'), down = hit('ArrowDown'), left = hit('ArrowLeft'), right = hit('ArrowRight');
   const Rows = customRows(m); m.row = Math.min(m.row, Rows.length - 1);
@@ -591,23 +594,35 @@ function updateCustom(game, m, dt) {
   if (m.edit) wardrobeInput(game, m, row === 'wardrobe', d);
   if (game.menu !== m) return;
   const go = (row === 'done' && hit('Enter', 'KeyJ', 'KeyF', 'Space')) || clicked(CUS.done.x, CUS.done.y, CUS.done.w, CUS.done.h);
-  if (hit('Escape')) { game.menu = m.edit ? null : { type: 'class', cur: m.cls, sure: true }; return; }
+  // (ONBOARDING 5: opened from the name step, Esc goes back to it)
+  if (hit('Escape')) { if (m.fdFrom && !m.edit) { m.fdQuick = true; m.fdCur = 2; return; } game.menu = m.edit ? null : { type: 'class', cur: m.cls, sure: true }; return; }
   if (go) customDone(game, m);
 }
 function customDone(game, m) {
   const look = lookOf(m);
   if (m.edit) { game.profile.look = look; game.save(); game.closeMenu(); game.refreshPlayer(); game.toast('Looking sharp!', '#ffe9a8'); return; }
-  if (!m.partner) { game.menu = partnerWarn(m); return; }   // the hero is made: the warning, then who stands beside them (heropartner.js)
+  // the hero is made: who stands beside them. ONBOARDING 3/4: six starters first (firstday.js), no warning; else the old way (heropartner.js)
+  if (!m.partner) { game.menu = typeof fdStarterMenu === 'function' ? fdStarterMenu(m) : partnerWarn(m); return; }
   // the secret hero: an Assassin named OmegaKingX becomes OmegaKingX, in his own body and colours (the name, title and glow stay)
   const sec = typeof secretHero === 'function' ? secretHero(m.cls, look.name) : -1;
   if (sec >= 0) { m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
-  game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner); game.save(); game.closeMenu();
-  // a new hero gets a new world: the Wilds are generated at load, so reload once and carry on straight into the hub
+  game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner);
+  if (typeof fdNewHero === 'function') fdNewHero(game.profile);   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
+  // ONBOARDING 1: in a slot with no hero yet the title's world was built from a spare seed nobody owns: the new hero takes that
+  // seed, so the next load builds this very world, and starts here with no reload. They go through the same save-and-load a
+  // reload gave them (a copy, migrateProfile), so they are exactly the hero the next load will read.
+  const here = typeof fdCanStartHere === 'function' && typeof fdStartHere === 'function' && fdCanStartHere(game);
+  if (here) { game.profile.worldSeed = WORLD_SEED; game.profile = migrateProfile(JSON.parse(JSON.stringify(game.profile))); }
+  game.save(); game.closeMenu();
+  if (here) { fdStartHere(game, { fresh: true, secret: sec >= 0 }); return; }
+  // replacing a saved hero: a new world, and the Wilds are generated at load, so reload once and carry on (main.js: into the world)
   if (game.profile.worldSeed !== WORLD_SEED) { try { sessionStorage.setItem('zch_autostart', '1'); if (sec >= 0) sessionStorage.setItem('zch_secret', '1'); } catch (e) {} location.reload(); return; }
+  if (typeof fdStartHere === 'function') { fdStartHere(game, { secret: sec >= 0 }); return; }   // ONBOARDING 2: no lobby for a new hero
   game.goHub();
   if (sec >= 0) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
 }
 function drawCustom(game, m, now) {
+  if (m.fdQuick && typeof fdQuickDraw === 'function') { fdQuickDraw(game, m, now); return; }   // ONBOARDING 5: the name step (firstday.js)
   ctx.fillStyle = 'rgba(14,9,6,0.86)'; ctx.fillRect(0, 0, VW, VH); cusFit(m);
   const C = CLASSES[m.cls], SETS = CUSTOM_SETS(m);
   text(m.edit ? 'STYLIST' : 'CREATE YOUR HERO', VW / 2, 30, '#ffd23f', 16);

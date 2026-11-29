@@ -9422,13 +9422,29 @@ function stepWorld(w, dt, inputFor) {
   }
   if (w.slowmo > 0) { w.slowmo -= dt; dt *= 0.4; }
   const P = w.player;
-  for (const a of w.actors) {
+  NPC_FAR.n++;
+  let heroes = null;
+  for (let ai = 0; ai < w.actors.length; ai++) {
+    const a = w.actors[ai];
     // monsters far off-screen sleep until the hero comes near (keeps the big world fast)
     if (a.kind === 'monster' && !a.ally && P && Math.abs(a.x - P.x) > 520 && a.state === 'free') continue;
-    if (a.state !== 'win') updateActor(w, a, dt, inputFor(a)); else a.t += dt;
+    // PHONE FRAME WORK (2026-11-28, item 3a): townsfolk more than NPC_FAR (1.5 screens) from every hero (you, a co-op partner, an
+    // online friend) take their turn every NPC_FAR.every-th frame with the time gone by since (so they walk and animate as far in
+    // the same time); near anyone they are updated every frame again, with any time still owed. Out in the Wilds ~100 of the
+    // ~127 actors updated each frame were the towns' folk far behind. (The host sends friends only what is near them: net.js.)
+    let d = dt;
+    if (a.kind === 'npc' && P) {
+      if (!heroes) heroes = w.actors.filter(h => h.kind === 'player' && !h.remove);
+      let far = true;
+      for (const h of heroes) if (Math.abs(a.x - h.x) <= NPC_FAR.x && Math.abs(a.y - h.y) <= NPC_FAR.y) { far = false; break; }
+      if (far) { a.farDt = (a.farDt || 0) + dt; if ((NPC_FAR.n + ai) % NPC_FAR.every) continue; d = a.farDt; a.farDt = 0; }
+      else if (a.farDt) { d = dt + a.farDt; a.farDt = 0; }
+    }
+    if (a.state !== 'win') updateActor(w, a, d, inputFor(a)); else a.t += d;
   }
   updateEntities(w, dt);
 }
+const NPC_FAR = { x: WVW * 1.5, y: WVH * 1.5, every: 4, n: 0 };
 
 // ---------------------------------------------------------------- drawing
 function drawScene(now) {

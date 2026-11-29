@@ -28,8 +28,69 @@ const variantFilter = sp => { const S = typeof sp === 'string' && SPECIES[sp]; r
 // the frames are laid out plain and the filter runs once over each whole sheet (the padding keeps each glow in its own cell, so it
 // comes out the same), and a variant spawned in the Wilds (out of sight) has its sheets coloured one palette at a time in idle
 // time (tintStep, queued by spawnMonster below and run by perfmemo.js PWARM); until they are ready it is drawn through the filter.
-const TINT = { pad: 6, banks: {}, part: {} };
-function tintStep(sp) {
+// COLOURING IN SMALL STEPS (2026-11-28, DESIGN.md "Colouring in small steps"): one palette in one idle job took 16-22 ms on the
+// user's phone. Now an idle job (tintStep with a deadline) does one small step and hands it to the graphics card without waiting
+// (perfmemo.js pwarmGpu, no read-back): the frames laid out a few at a time, then the filter run in bands of rows (TINT.stepPx
+// pixels a step). A filter with glows is run as its parts one after another (the colour part, each drop-shadow), which gives the
+// same pixels as the one filter; the colour part and the sharp drop-shadows go in bands (a sharp shadow's band reads a few rows
+// more and is clipped to its rows), a blurred drop-shadow is one whole pass (cut in bands its blur comes out a little different).
+// Checked pixel for pixel against the one-pass sheets. Without a deadline (tintedBank, the Monster Book) it is all done at once.
+const TINT = { pad: 6, banks: {}, part: {}, stepPx: 32768, stepMs: 2, dl: { timeRemaining: () => 4 } };
+// the filter's passes: colour functions together, each drop-shadow / blur on its own; ov: 0 colour only (bands), n a sharp
+// shadow reaching n rows (bands reading n rows more, clipped), -1 one whole pass
+function tintPasses(f) {
+  const r = [], re = /(drop-shadow\((?:[^()]|\([^()]*\))*\)|blur\((?:[^()]|\([^()]*\))*\)|url\((?:[^()]|\([^()]*\))*\))/g;
+  let last = 0, m;
+  while ((m = re.exec(f))) { const pre = f.slice(last, m.index).trim(); if (pre) r.push(pre); r.push(m[0]); last = re.lastIndex; }
+  const post = f.slice(last).trim(); if (post) r.push(post);
+  return r.map(p => {
+    if (!/^(drop-shadow|blur|url)\(/.test(p)) return { f: p, ov: 0 };
+    const d = /^drop-shadow\(\s*(-?[\d.]+)(?:px)?\s+(-?[\d.]+)(?:px)?(?:\s+([\d.]+)(?:px)?)?\s+[#a-z]/i.exec(p);
+    if (d && !(+d[3] > 0)) return { f: p, ov: Math.ceil(Math.max(Math.abs(+d[1]), Math.abs(+d[2]))) + 2 };
+    return { f: p, ov: -1 };
+  });
+}
+function tintCanvas(W, H) { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return [c, g]; }
+// one step of the palette being coloured; returns [pixels worked, the canvas drawn into, the finished sheet or null]
+function tintUnit(Pt, B, im) {
+  const P = TINT.pad, W = Pt.W, H = Pt.H;
+  let J = Pt.J;
+  if (!J) { const [a, ga] = tintCanvas(W, H); J = Pt.J = { a, ga, fi: 0, pi: 0, y: 0, src: null, dst: null, g: null }; }
+  // the plain frames in their padded cells, a few at a time
+  if (J.fi < B.frames.length) {
+    let px = 0;
+    while (J.fi < B.frames.length && px < TINT.stepPx) {
+      const i = J.fi++, r = B.frames[i]; if (!r) continue;
+      J.ga.drawImage(im, r[0], r[1], r[2], r[3], Pt.cells[i][0] + P, Pt.cells[i][1] + P, r[2], r[3]); px += r[2] * r[3] + 64;
+    }
+    if (J.fi >= B.frames.length) J.src = J.a;
+    return [px, J.a, null];
+  }
+  // then the filter's passes, each in bands of rows (or whole)
+  const p = Pt.ps[J.pi];
+  if (!J.dst) [J.dst, J.g] = tintCanvas(W, H);
+  const g = J.g;
+  let px;
+  if (p.ov < 0) { g.filter = p.f; g.drawImage(J.src, 0, 0); g.filter = 'none'; J.y = H; px = W * H; }
+  else {
+    const y0 = J.y, y1 = Math.min(H, y0 + Math.max(8, Math.floor(TINT.stepPx / W)));
+    if (!p.ov) { g.filter = p.f; g.drawImage(J.src, 0, y0, W, y1 - y0, 0, y0, W, y1 - y0); g.filter = 'none'; px = W * (y1 - y0); }
+    else {
+      const s0 = Math.max(0, y0 - p.ov), s1 = Math.min(H, y1 + p.ov);
+      g.save(); g.beginPath(); g.rect(0, y0, W, y1 - y0); g.clip(); g.filter = p.f; g.drawImage(J.src, 0, s0, W, s1 - s0, 0, s0, W, s1 - s0); g.restore();
+      px = W * (s1 - s0);
+    }
+    J.y = y1;
+  }
+  const c = J.dst;
+  if (J.y >= H) { J.src = c; J.dst = J.g = null; J.y = 0; J.pi++; }
+  if (J.pi < Pt.ps.length) return [px, c, null];
+  Pt.J = null;
+  return [px, c, c];
+}
+// tintStep(sp): all of it now (true when done, false while its art is loading). tintStep(sp, deadline): one idle job's worth
+// (TINT.stepPx pixels, at most TINT.stepMs or the idle time left); 0 when there is more to do
+function tintStep(sp, dl) {
   if (TINT.banks[sp]) return true;
   const f = variantFilter(sp), B = D.monsters[sp]; if (!f || !B || !B.frames) return true;
   // (not loaded yet: next time)
@@ -44,15 +105,28 @@ function tintStep(sp) {
       if (x + w > MAXW) { x = 0; y += rowH; rowH = 0; }
       cells.push([x, y]); frames.push([x, y, w, h, r[4] - P, r[5] - P]); x += w; rowH = Math.max(rowH, h); W = Math.max(W, x);
     });
-    Pt = TINT.part[sp] = { cells, frames, W: Math.max(1, W), H: Math.max(1, y + rowH), keys: [] };
+    Pt = TINT.part[sp] = { cells, frames, W: Math.max(1, W), H: Math.max(1, y + rowH), keys: [], ps: tintPasses(f), J: null };
   }
-  const k = Pt.keys.length, im = ims[k], P = TINT.pad;
-  // the plain frames in their padded cells, then the whole sheet through the filter in one pass
-  const a = document.createElement('canvas'); a.width = Pt.W; a.height = Pt.H; const ga = a.getContext('2d'); ga.imageSmoothingEnabled = false;
-  B.frames.forEach((r, i) => { if (r) ga.drawImage(im, r[0], r[1], r[2], r[3], Pt.cells[i][0] + P, Pt.cells[i][1] + P, r[2], r[3]); });
-  const c = document.createElement('canvas'); c.width = Pt.W; c.height = Pt.H; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.filter = f; g.drawImage(a, 0, 0);
-  const key = `tint:${sp}:${k}`; IMGS[key] = c; Pt.keys.push(key);
-  if (Pt.keys.length < ims.length) return false;
+  const t0 = performance.now(), P = TINT.pad;
+  const lim = dl ? Math.min(TINT.stepMs, dl.timeRemaining ? dl.timeRemaining() - 0.5 : TINT.stepMs) : Infinity;
+  let px = 0;
+  while (Pt.keys.length < ims.length) {
+    const k = Pt.keys.length, im = ims[k];
+    let c;
+    if (!dl && !Pt.J) {
+      // all at once (nothing begun on this palette): the plain frames, then the whole sheet through the filter in one pass
+      const [a, ga] = tintCanvas(Pt.W, Pt.H);
+      B.frames.forEach((r, i) => { if (r) ga.drawImage(im, r[0], r[1], r[2], r[3], Pt.cells[i][0] + P, Pt.cells[i][1] + P, r[2], r[3]); });
+      const [c1, g] = tintCanvas(Pt.W, Pt.H); g.filter = f; g.drawImage(a, 0, 0); c = c1;
+    } else {
+      const u = tintUnit(Pt, B, im); px += u[0]; c = u[2];
+      // (the step goes to the graphics card now, without a wait; with no WebGL, a finished sheet is read once as before)
+      if (dl && !(typeof pwarmGpu === 'function' && pwarmGpu(u[1])) && c && typeof pwarmFlush === 'function') pwarmFlush(c);
+    }
+    if (c) { const key = `tint:${sp}:${k}`; IMGS[key] = c; Pt.keys.push(key); }
+    if (dl && (px >= TINT.stepPx || performance.now() - t0 >= lim)) break;
+  }
+  if (Pt.keys.length < ims.length) return 0;
   TINT.banks[sp] = { ...B, imgs: Pt.keys, frames: Pt.frames }; delete TINT.part[sp];
   return true;
 }
@@ -65,8 +139,9 @@ function tintedBank(sp) {
 function tintSoon(sp) {
   if (TINT.banks[sp] || !variantFilter(sp)) return;
   if (typeof pwarmAdd !== 'function') { tintedBank(sp); return; }
-  // (each step's new sheet is painted there and then, pwarmFlush, not in the frame that first shows it)
-  pwarmAdd('tint:' + sp, () => { const r = tintStep(sp), P = TINT.part[sp], B = TINT.banks[sp], L = B ? B.imgs : P ? P.keys : []; if (L.length && typeof pwarmFlush === 'function') pwarmFlush(IMGS[L[L.length - 1]]); return r; });
+  // (one small step per idle job, painted there and then by tintStep, not in the frame that first shows it; 'step': more to do,
+  // so PWARM keeps this job first and the monster is finished before the next one is begun)
+  pwarmAdd('tint:' + sp, dl => { const r = tintStep(sp, dl || TINT.dl); return r === 0 ? 'step' : r; });
 }
 {
   const mp = monsterPreview;

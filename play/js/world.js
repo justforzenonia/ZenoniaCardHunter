@@ -26,6 +26,7 @@ function waterRef() {
   const im = img(D.world.tilesets[WATER_REF.ts]); if (!im || !im.complete || !im.naturalWidth) return null;
   const c = document.createElement('canvas'); c.width = c.height = T;
   const g = c.getContext('2d'); g.drawImage(im, (WATER_REF.tile % 16) * T, Math.floor(WATER_REF.tile / 16) * T, T, T, 0, 0, T, T);
+  SOFT_ART.add(c);
   const px = g.getImageData(0, 0, T, T).data, cols = [];
   for (let i = 0; i < px.length; i += 4) cols.push([px[i], px[i + 1], px[i + 2]]);
   const lum = q => q[0] * 0.3 + q[1] * 0.59 + q[2] * 0.11;
@@ -42,6 +43,7 @@ function tilesetImg(ts) {
   if (LAVA_TS.has(+ts)) return (TILESET_FIX[ts] = im);
   const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = +ts === DESERT_ROCK.ts ? 16 * T : +ts === ISLES.ts ? Math.max(im.naturalHeight, 11 * T) : im.naturalHeight;   // (tiles_3 gets room for the sandstone plateau pieces: desertRockRecolor)
   const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+  SOFT_ART.add(c);
   if (+ts === WATER_REF.ts) {   // the reference tileset: only its flat cyan water tiles become the shared water (its
     for (const t of REF_FLAT_WATER) g.drawImage(W.tile, (t % 16) * T, Math.floor(t / 16) * T);   // blue-green trees must stay as drawn)
     return (TILESET_FIX[ts] = c);
@@ -68,6 +70,29 @@ function tilesetImg(ts) {
   g.putImageData(id, 0, 0);
   return (TILESET_FIX[ts] = c);
 }
+// PHONE FRAME WORK (2026-11-28): a CPU copy of a piece of static art (the tilesets of tilesetImg, the water tile, the stone bridges:
+// SOFT_ART), for the maps and ground chunks painted on the CPU (world.js chunkSteps): drawn from the graphics card's copy once (the
+// same pixels; made afresh on the CPU a tileset came out a shade different), so a CPU canvas never reads the art back from the
+// graphics card again. (The art itself stays on the graphics card: a CPU water tile made the other zones' chunks 20 ms slower.)
+const TILESET_SOFT = new Map(), SOFT_ART = new WeakSet();
+function tilesetSoft(c) {
+  if (!(c instanceof HTMLCanvasElement)) return c;
+  let s = TILESET_SOFT.get(c);
+  if (!s) { s = document.createElement('canvas'); s.width = c.width; s.height = c.height; const g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0); g.getImageData(0, 0, 1, 1); TILESET_SOFT.set(c, s); }
+  return s;
+}
+// (A CPU canvas that has drawn from another canvas is slow to read the first time, ~10-15 ms, and ~1 ms each time after: Chrome,
+// measured 2026-11-28. Pictures (<img>) made of the art would avoid that, but a CPU canvas drawn only from pictures is kept as a
+// recording and replayed where it is drawn, and maps and paths came out a shade different that way (chunk hashes); so the art is
+// drawn from CPU canvases, and the chunks' work canvas is kept and used again (BG_POOL), which pays the first read once.)
+// a CPU canvas's drawImage that takes the art's CPU copy (set on a ground chunk's own context while it is painted)
+const CTX_DRAW = CanvasRenderingContext2D.prototype.drawImage;
+function softDrawImage(im) {
+  const s = im && (TILESET_SOFT.get(im) || (SOFT_ART.has(im) ? tilesetSoft(im) : null));
+  if (s) { arguments[0] = s; }
+  return CTX_DRAW.apply(this, arguments);
+}
+
 // THE DESERT'S ROCK ON PALE SAND: tiles_3's sandstone cliff pieces were drawn on the darker orange high ground (tile 84). In
 // those pieces every pixel of that orange sand is made see-through, so the Sunscorch Desert's own pale sand shows through
 // with its own grain and no seams (the mesas, plateaus.js). The art has no stairs, so four step tiles are painted into its
@@ -163,15 +188,44 @@ function islesPlateauPieces(d, cw) {
       d[j] = q[0]; d[j + 1] = q[1]; d[j + 2] = q[2]; d[j + 3] = 255;
     } });
 }
-const waterPattern = g => { const W = waterRef(); return W ? g.createPattern(W.tile, 'repeat') : '#2a8ae8'; };
+// (on a CPU canvas the water tile's CPU copy: PHONE FRAME WORK, tilesetSoft)
+const waterPattern = g => { const W = waterRef(); return W ? g.createPattern(softCtx(g) ? tilesetSoft(W.tile) : W.tile, 'repeat') : '#2a8ae8'; };
 
 // Pre-render ground + overlay + ground-level objects (layer A) into one canvas.
-function renderMapBg(map, noObjA = false) {   // noObjA: the overworld draws the big painted objects itself, after the rivers
+// PHONE FRAME WORK (2026-11-28): the work is done by renderMapBgSteps, a generator that stops after every row of tiles and
+// between the last parts, so a map can be drawn a slice at a time in idle time (world.js chunkSteps); renderMapBg runs it in
+// one go (or takes a map already drawn that way, MAP_PRE). soft: a canvas kept on the CPU (willReadFrequently), for the
+// overworld maps that the Verdant Fields' chunks are painted from (mapSoft): those chunks are painted on the CPU. The pixels are
+// the same as on the graphics card (all 147 overworld maps checked, 2026-11-28). flush: a CPU canvas draws what it has been given
+// only when something reads it, so a map drawn a slice at a time reads one pixel after each row, to draw that row there and
+// then (otherwise the whole map was drawn, 17-27 ms, by the first slice that used it).
+const MAP_PRE = new Map();
+// noObjA: the overworld draws the big painted objects itself, after the rivers
+function renderMapBg(map, noObjA = false, soft = false) {
+  const P = MAP_PRE.get(map);
+  let G = null;
+  if (P && P.noObjA === noObjA && P.soft === soft) { MAP_PRE.delete(map); if (P.c) return P.c; G = P.gen; }
+  else G = renderMapBgSteps(map, noObjA, soft);
+  let r = G.next(); while (!r.done) r = G.next();
+  // (a job still holding this map's steps sees it finished)
+  if (P && G === P.gen) P.c = r.value;
+  return r.value;
+}
+// draws out what a canvas has been given so far, so the work lands in this step: a CPU canvas by reading one pixel, one of the
+// graphics card by drawing it into a one-pixel canvas (which sends its drawing on without waiting for it)
+let MAP_FLUSH = null;
+function mapFlush(g) {
+  if (softCtx(g)) { g.getImageData(0, 0, 1, 1); return; }
+  if (!MAP_FLUSH) { const c = document.createElement('canvas'); c.width = c.height = 1; MAP_FLUSH = c.getContext('2d'); }
+  MAP_FLUSH.drawImage(g.canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+}
+function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
   const c = document.createElement('canvas');
   c.width = map.w * T; c.height = map.h * T;
-  const g = c.getContext('2d');
+  const g = c.getContext('2d', soft ? { willReadFrequently: true } : undefined);
   g.imageSmoothingEnabled = false;
-  const ts = map.z2field ? img(D.world.tilesets[map.tileset]) : tilesetImg(map.tileset);   // (a whole Zenonia 2 map keeps its tiles as drawn: its sky stays sky)
+  // (a whole Zenonia 2 map keeps its tiles as drawn: its sky stays sky)
+  const ts0 = map.z2field ? img(D.world.tilesets[map.tileset]) : tilesetImg(map.tileset), ts = soft && ts0 ? tilesetSoft(ts0) : ts0;
   const tile = (t, fl, x, y) => {
     const sx = (t % 16) * T, sy = Math.floor(t / 16) * T;
     if (fl & 3) {
@@ -181,29 +235,38 @@ function renderMapBg(map, noObjA = false) {   // noObjA: the overworld draws the
   };
   const shell = map.tileset === 100 ? interiorShell(map) : null;
   const ov = map.overlay, trim = edgeTrim(map);
-  for (let ty = 0; ty < map.h; ty++) for (let tx = 0; tx < map.w; tx++) {
-    const i = ty * map.w + tx;
-    if (shell && shell[i]) { g.fillStyle = '#000'; g.fillRect(tx * T, ty * T, T, T); continue; }
-    if (trim && trim[i]) continue;   // left clear: the open water under the map shows through
-    const v = map.ground[i];
-    // both layers store tile + 1; the ground's high byte is collision, not a flip
-    if (v & 0xff) tile((v & 0xff) - 1, 0, tx * T, ty * T);
-    const o = ov[i];
-    if (o & 0xff) tile((o & 0xff) - 1, 0, tx * T, ty * T);
+  yield;
+  for (let ty = 0; ty < map.h; ty++) {
+    for (let tx = 0; tx < map.w; tx++) {
+      const i = ty * map.w + tx;
+      if (shell && shell[i]) { g.fillStyle = '#000'; g.fillRect(tx * T, ty * T, T, T); continue; }
+      // (left clear: the open water under the map shows through)
+      if (trim && trim[i]) continue;
+      const v = map.ground[i];
+      // both layers store tile + 1; the ground's high byte is collision, not a flip
+      if (v & 0xff) tile((v & 0xff) - 1, 0, tx * T, ty * T);
+      const o = ov[i];
+      if (o & 0xff) tile((o & 0xff) - 1, 0, tx * T, ty * T);
+    }
+    if (flush) mapFlush(g);
+    yield;
   }
-  if (map.sandShapes && ts) paintSand(g, map.sandShapes, ts, map.sandTile, map.sandRim, map.pathTint);
-  if (map.grassShapes && map.grassShapes.length && ts) paintSand(g, map.grassShapes, ts, map.grassTile, map.grassRim);   // (green rings round the desert's oases: worldgen.js)
-  if (map.waterShapes && map.waterShapes.length && ts && !map.grassShapes) paintWater(g, map.waterShapes, ts, map.poolTile, map.waterRim);
+  if (map.sandShapes && ts) { paintSand(g, map.sandShapes, ts, map.sandTile, map.sandRim, map.pathTint); if (flush) mapFlush(g); yield; }
+  // (green rings round the desert's oases: worldgen.js)
+  if (map.grassShapes && map.grassShapes.length && ts) { paintSand(g, map.grassShapes, ts, map.grassTile, map.grassRim); if (flush) mapFlush(g); yield; }
+  if (map.waterShapes && map.waterShapes.length && ts && !map.grassShapes) { paintWater(g, map.waterShapes, ts, map.poolTile, map.waterRim); if (flush) mapFlush(g); yield; }
   if (!noObjA) drawObjA(g, map, 0, 0);
   if (trim) trimShores(g, map, trim);
   return c;
 }
 
+// is a context on the CPU (willReadFrequently)? Art made for it is kept on the CPU too (PHONE FRAME WORK, 2026-11-28)
+const softCtx = g => !!(g && g.getContextAttributes && g.getContextAttributes().willReadFrequently);
 // Soft sandy ground (Hearthvale's road, plaza and lanes): the shapes filled with the tileset's own sand (tile 7) as a
 // pattern, over a darker worn rim and a pale lip, so the paths have the rounded, grassy edges of Zenonia's towns.
 function paintSand(g, shapes, ts, tile = 7, rim = ['rgba(120,150,40,0.35)', '#e8dc9c'], tint = null) {
   const t = document.createElement('canvas'); t.width = t.height = T;
-  t.getContext('2d').drawImage(ts, (tile % 16) * T, Math.floor(tile / 16) * T, T, T, 0, 0, T, T);
+  t.getContext('2d', softCtx(g) ? { willReadFrequently: true } : undefined).drawImage(ts, (tile % 16) * T, Math.floor(tile / 16) * T, T, T, 0, 0, T, T);
   const pat = g.createPattern(t, 'repeat');
   const path = (grow) => { g.beginPath(); for (const s of shapes) {
     if (s[0] === 'ellipse') { g.moveTo(s[1] * T + s[3] * T + grow, s[2] * T); g.ellipse(s[1] * T, s[2] * T, s[3] * T + grow, s[4] * T + grow, 0, 0, Math.PI * 2); g.closePath(); }   // (each its own shape, or a line joins them and cuts a strip out of the road)
@@ -221,7 +284,7 @@ function paintSand(g, shapes, ts, tile = 7, rim = ['rgba(120,150,40,0.35)', '#e8
 // Zenonia 2's bright water), a dark wet edge on the sand and a pale foam line just inside.
 function paintWater(g, shapes, ts, tile = 120, rim = ['rgba(150,120,60,0.45)', 'rgba(255,255,255,0.55)']) {
   const t = document.createElement('canvas'); t.width = t.height = T;
-  t.getContext('2d').drawImage(ts, (tile % 16) * T, Math.floor(tile / 16) * T, T, T, 0, 0, T, T);
+  t.getContext('2d', softCtx(g) ? { willReadFrequently: true } : undefined).drawImage(ts, (tile % 16) * T, Math.floor(tile / 16) * T, T, T, 0, 0, T, T);
   const pat = g.createPattern(t, 'repeat');
   const path = grow => { g.beginPath(); for (const s of shapes) { g.moveTo(s[1] * T + s[3] * T + grow, s[2] * T); g.ellipse(s[1] * T, s[2] * T, s[3] * T + grow, s[4] * T + grow, 0, 0, Math.PI * 2); } };
   g.save();
@@ -1138,6 +1201,7 @@ function chunkShadow(ch) {   // a chunk of the world in one dark tint: laid offs
   if (!ch.sh) { const c = document.createElement('canvas'); c.width = ch.c.width; c.height = ch.c.height; const g = c.getContext('2d'); g.drawImage(ch.c, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = SKY_BELOW.shade; g.fillRect(0, 0, c.width, c.height); ch.sh = c; }
   return ch.sh;
 }
+const OBJ_CULL = { side: 12, top: 52 };
 function drawWorld(world, cam, bg, now) {
   world.cam = cam;
   const Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
@@ -1182,6 +1246,9 @@ function drawWorld(world, cam, bg, now) {
 
   for (const o of objsBetween(world, cam.x - 200, cam.x + vw + 200)) {
     if (o.remove || o.x < cam.x - 200 || o.x > cam.x + vw + 200 || (o.bottom ?? o.y) < cam.y - 20 || o.y > cam.y + vh + 260) continue;
+    // PHONE FRAME WORK (2026-11-28, item 3b): a plain object whose picture lies wholly off the screen is left out (about 230 a frame
+    // in the Verdant Fields were drawn, ~100 of them off it); OBJ_CULL.top above it is kept for a well's mark and prompt
+    if (!o.draw && !o.mimic) { const r = objRec(o.bank, o.fi, now); if (r) { const x0 = o.x + r[4], y0 = o.y + r[5], S = OBJ_CULL.side; if (x0 + r[2] + S < cam.x || x0 - S > cam.x + vw || y0 + r[3] + S < cam.y || y0 - OBJ_CULL.top > cam.y + vh) continue; } }
     if (o.ground) { drawObj(o, now); continue; }   // decks and bridges lie under everyone
     items.push(drawPoolTake(o.sortY ?? o.bottom ?? o.y, 1, o));
   }
@@ -1877,8 +1944,22 @@ const MAP_BG_KEEP = 10, MAP_BG_USED = new Map();
 const mapBg = key => {
   MAP_BG_USED.delete(key); MAP_BG_USED.set(key, 1);
   if (MAP_BG_USED.size > MAP_BG_KEEP) { const old = MAP_BG_USED.keys().next().value; MAP_BG_USED.delete(old); delete MAP_BG[old]; }
-  if (MAP_BG[key]) return MAP_BG[key]; const c = renderMapBg(MAPS[key], key !== 'arena2'); if (waterRef()) MAP_BG[key] = c; return c;
+  if (MAP_BG[key]) return MAP_BG[key]; const c = renderMapBg(MAPS[key], key !== 'arena2', mapSoft(key)); if (waterRef()) MAP_BG[key] = c; return c;
 };   // (overworld maps: tiles only, see paintOverworld)   // (never cache before the tiles are ready)
+// a map drawn into the chunks that are painted on the CPU (chunkNeedsPixels) is kept on the CPU too (renderMapBg soft)
+const MAP_SOFT = {};
+function mapSoft(key) {
+  if (key in MAP_SOFT) return MAP_SOFT[key];
+  // (not before z2tint.js has loaded)
+  if (typeof Z2TINT === 'undefined') return false;
+  let soft = false;
+  for (const r of REGIONS) for (const q of [r, ...(r.subs || [])]) {
+    if (q.map !== key || soft) continue;
+    const x0 = Math.floor(Math.min(r.ox, q.ox) * T / BG_CHUNK) * BG_CHUNK, x1 = Math.ceil(Math.max(r.ox + r.w, q.ox + q.w) * T / BG_CHUNK) * BG_CHUNK;
+    if (chunkNeedsPixels(null, { x: x0, w: x1 - x0 })) soft = true;
+  }
+  return (MAP_SOFT[key] = soft);
+}
 function renderOverworldBg() {
   const W = WILDS.w * T, H = WILDS.h * T, chunks = [];
   for (let cx0 = 0; cx0 < W; cx0 += BG_CHUNK) chunks.push({ x: cx0, w: Math.min(BG_CHUNK, W - cx0), c: null, used: 0 });
@@ -1886,34 +1967,176 @@ function renderOverworldBg() {
 }
 function chunkCanvas(bg, ch) {
   if (!ch.c) {
-    const c = document.createElement('canvas'); c.width = ch.w; c.height = bg.height;
-    const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.translate(-ch.x, 0);
-    paintOverworld(g, ch.x, ch.x + ch.w, bg.height);
-    if (!waterRef()) { ch.used = performance.now(); return c; }   // tiles not ready yet: paint again next frame
-    ch.c = c;
+    // (tiles not ready yet: painted plain for this frame, and again next frame)
+    if (!waterRef()) {
+      const c = document.createElement('canvas'); c.width = ch.w; c.height = bg.height;
+      const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.translate(-ch.x, 0);
+      paintOverworld(g, ch.x, ch.x + ch.w, bg.height);
+      ch.used = performance.now(); return c;
+    }
+    // (needed now: its job's steps left, or the whole chunk, in one go)
+    bgJobRun(bg, ch, Infinity);
   }
   ch.used = performance.now();
   return ch.c;
 }
-// paint one chunk ahead in the walking direction, and forget chunks nobody has looked at for a while
-// B14 (2026-11-27): the chunks just out of view (one chunk either side) are painted in idle time (requestIdleCallback, one chunk
-// per call, nearest first), so walking frames don't stall on painting and tinting them (on a busy phone the call still comes
-// within 400 ms, between frames). Without requestIdleCallback the next one is painted in a frame, as before; a chunk that comes
-// into view unpainted is still painted at once by drawWorld.
-const BG_IDLE = { bg: null, cam: { x: 0 }, vw: 0, id: 0 };
+// PHONE FRAME WORK (2026-11-28, item 1; the user's phone had idle chunk paints of 58-114 ms, its worst stutters). A chunk is
+// painted by a job of small steps (chunkSteps, a generator), run in idle time a slice at a time: BG_JOB.slice ms at most per idle
+// call and never past the idle deadline, so no idle call runs long. The steps:
+//   1 the maps it shows that are not drawn yet (MAP_BG), a row of tiles a step (renderMapBgSteps), each drawn out (mapFlush);
+//   2 the ground, a part at a time (paintOverworldSteps, the same drawing in the same order). A chunk that other files work on
+//     pixel by pixel (chunkNeedsPixels: z2tint.js's recolouring and fieldgrass.js's grass, the Verdant Fields) is painted on a CPU
+//     canvas (willReadFrequently: its pixels are then read without a read-back from the graphics card, which cost ~25-35 ms a
+//     chunk), the work canvas kept for the next chunk (BG_POOL), and drawn out by a one-pixel read in a step of its own; the
+//     tilesets and the water tile are drawn there from CPU copies (tilesetSoft); the other chunks on a canvas of the graphics
+//     card, as before;
+//   3 the pixel passes (chunkPixelSteps, which z2tint.js and fieldgrass.js wrap), a band of rows a step;
+//   4 the finished pixels put on a canvas of the graphics card a band of rows a step (so what is drawn each frame is as before).
+// Same pixels as before: every chunk of the world hashed before and after, painted both ways. The chunk is used (ch.c) only once
+// its job is done. Chunks up to BG_JOB.ahead chunks past the view get jobs, nearest first. A chunk needed on screen before its job
+// is done is finished at once (chunkCanvas): the steps left run in one go; one not started is painted the quickest way (J.sync:
+// each step in one go, no one-pixel reads).
+const BG_JOB = { slice: 2.5, ahead: 2, px: 131072, dl: Infinity, last: null };
+const BG_SOFT = { willReadFrequently: true }, BG_POOL = [];
+// does a chunk get pixel passes? (z2tint.js wraps this)
+function chunkNeedsPixels(bg, ch) { return false; }
+// the pixel passes on a chunk's CPU canvas J.c (J.g its context; J.sync: all at once, no stops); z2tint.js / fieldgrass.js wrap this
+function* chunkPixelSteps(bg, ch, J) {}
+// the maps paintOverworld draws from for a chunk (mapBg): the regions over it with their side areas, and both banks of a
+// crossing over it (the same tests as paintOverworld)
+function chunkMapKeys(ch) {
+  const X0 = ch.x, X1 = ch.x + ch.w, hit = (a, b) => a * T < X1 && b * T > X0, out = new Set();
+  for (const r of REGIONS) if (hit(r.ox, r.ox + r.w)) { out.add(r.map); for (const u of r.subs || []) out.add(u.map); }
+  WILDS.bridges.forEach((bd, i) => { const a = REGIONS[i], b = REGIONS[i + 1]; if (bd && a && b && hit(bd.x0, bd.x1 + 1) && a.tileset !== ISLES.ts && b.tileset !== ISLES.ts) { out.add(a.map); out.add(b.map); } });
+  return [...out];
+}
+function* chunkSteps(bg, ch, J) {
+  // 1) the maps, a row of tiles a step (and one pixel read, so that row is drawn in the same step)
+  for (const key of chunkMapKeys(ch)) {
+    if (!MAPS[key] || J.done.has(key)) continue;
+    const soft = mapSoft(key), map = MAPS[key], noObjA = key !== 'arena2';
+    if (!MAP_BG[key] && !J.sync) {
+      let P = MAP_PRE.get(map);
+      if (!P || P.soft !== soft || P.noObjA !== noObjA) MAP_PRE.set(map, P = { gen: renderMapBgSteps(map, noObjA, soft, true), noObjA, soft, c: null });
+      while (!P.c) { const r = P.gen.next(); if (r.done) { P.c = r.value; break; } yield; }
+    }
+    // (through mapBg and renderMapBg's wrappers, which take the map drawn here; one drawn some other way, in one go, is drawn out
+    // here, in a step of its own)
+    const M = mapBg(key);
+    J.done.add(key);
+    if (!J.sync) { yield; if (M) { mapFlush(M.getContext('2d')); yield; } }
+  }
+  while (MAP_PRE.size > 6) MAP_PRE.delete(MAP_PRE.keys().next().value);
+  // 2) the ground, a part a step (paintOverworldSteps; a CPU canvas only records the drawing: it is drawn out by the one-pixel read
+  //    after it, in a step of its own). On
+  //    the CPU the tilesets and the water tile are drawn from their CPU copies (tilesetSoft), each made once, in a step of its own,
+  //    on a work canvas kept for the next chunk (BG_POOL: a CPU canvas is slow to read the first time, ~10-15 ms)
+  const H = bg.height, soft = chunkNeedsPixels(bg, ch);
+  if (soft) {
+    const art = [];
+    for (const r of REGIONS) {
+      if (!(r.ox * T < ch.x + ch.w + 4 * T && (r.ox + r.w) * T > ch.x - 4 * T)) continue;
+      for (const q of [r, ...(r.subs || [])]) { const ts = tilesetImg(q.tileset); if (ts instanceof HTMLCanvasElement) art.push(ts); }
+    }
+    const W = waterRef(); if (W) art.push(W.tile);
+    for (const a of art) if (!TILESET_SOFT.has(a)) { tilesetSoft(a); if (!J.sync) yield; }
+  }
+  let c = null;
+  if (soft) { c = BG_POOL.find(q => !q.busy && q.width === ch.w && q.height === H) || null; if (!c && BG_POOL.length < 3) { c = document.createElement('canvas'); c.width = ch.w; c.height = H; BG_POOL.push(c); } }
+  if (!c) { c = document.createElement('canvas'); c.width = ch.w; c.height = H; }
+  c.busy = true; J.pool = c;
+  const g = c.getContext('2d', soft ? BG_SOFT : undefined);
+  // (a canvas used before starts afresh: cleared, and every drawing setting back to its default, as a new canvas has them)
+  ctxFresh(g, c);
+  g.imageSmoothingEnabled = false;
+  if (soft) g.drawImage = softDrawImage;
+  J.c = c; J.g = g;
+  g.save(); g.translate(-ch.x, 0);
+  try { if (J.sync) paintOverworld(g, ch.x, ch.x + ch.w, H); else { yield* paintOverworldSteps(g, ch.x, ch.x + ch.w, H); paintOverworldAfter(g, ch.x, ch.x + ch.w, H); } } finally { g.restore(); }
+  if (!soft) { c.busy = false; return c; }
+  if (!J.sync) { yield; g.getImageData(0, 0, 1, 1); yield; }
+  // 3) the pixel passes
+  yield* chunkPixelSteps(bg, ch, J);
+  // 4) onto a canvas of the graphics card (what is drawn each frame, as before), a band of rows a step: the pixels a pass kept
+  //    when it covers the whole chunk (the Verdant Fields), else read back from the CPU canvas
+  const out = document.createElement('canvas'); out.width = ch.w; out.height = H;
+  const o = out.getContext('2d'); o.imageSmoothingEnabled = false;
+  const L = (J.px || []).find(q => q.x0 === ch.x && q.w === ch.w && q.H === H && q.d);
+  const rows = J.sync ? H : Math.max(8, Math.floor(BG_JOB.px / ch.w));
+  for (let y = 0; y < H; y += rows) {
+    const h = Math.min(rows, H - y);
+    if (L) o.putImageData(new ImageData(new Uint8ClampedArray(L.d.buffer, L.d.byteOffset + y * ch.w * 4, h * ch.w * 4), ch.w, h), 0, y);
+    else o.putImageData(g.getImageData(0, y, ch.w, h), 0, y);
+    if (!J.sync && y + h < H) yield;
+  }
+  c.busy = false;
+  return out;
+}
+// a used canvas's context as a new one: every saved state let go (and so every clip), all settings at their defaults, cleared
+// (g.reset() would do it too, but it frees and remakes the canvas's memory, which is what the pool is there to keep)
+const CTX_DEFAULTS = { globalAlpha: 1, globalCompositeOperation: 'source-over', filter: 'none', fillStyle: '#000000', strokeStyle: '#000000',
+  lineWidth: 1, lineCap: 'butt', lineJoin: 'miter', miterLimit: 10, lineDashOffset: 0, shadowBlur: 0, shadowColor: 'rgba(0, 0, 0, 0)',
+  shadowOffsetX: 0, shadowOffsetY: 0, font: '10px sans-serif', textAlign: 'start', textBaseline: 'alphabetic', direction: 'inherit',
+  imageSmoothingEnabled: true, imageSmoothingQuality: 'low' };
+function ctxFresh(g, c) {
+  for (let i = 0; i < 64; i++) g.restore();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  for (const k in CTX_DEFAULTS) if (k in g) g[k] = CTX_DEFAULTS[k];
+  if (g.setLineDash) g.setLineDash([]);
+  g.clearRect(0, 0, c.width, c.height);
+}
+// runs a chunk's job (made if need be) for up to `budget` ms (Infinity: to the end); true once the chunk is painted (ch.c). The
+// next step is not started when one as long as the last would not fit in what is left. Each step runs inside PMEMO.asWorld, as
+// drawWorld paints (PERFORMANCE = Fast: no filters).
+function bgJobRun(bg, ch, budget) {
+  const sync = budget === Infinity;
+  let J = ch.job;
+  if (!J || J.bg !== bg) J = ch.job = { bg, gen: null, sync: false, c: null, g: null, done: new Set(), step: 0, ms: 0, n: 0 };
+  // (needed at once and not started yet: done the quickest way)
+  if (sync && !J.gen) J.sync = true;
+  if (!J.gen) J.gen = chunkSteps(bg, ch, J);
+  const t0 = performance.now(), dl = BG_JOB.dl = sync ? Infinity : t0 + budget;
+  let r = null;
+  const step = () => { r = J.gen.next(); };
+  try {
+    for (;;) {
+      const ts = performance.now();
+      if (typeof PMEMO !== 'undefined' && PMEMO.asWorld) PMEMO.asWorld(step); else step();
+      const te = performance.now(); J.step = te - ts; J.n++;
+      if (r.done || (!sync && te + Math.min(J.step, budget * 0.6) > dl)) break;
+    }
+  } catch (e) { if (J.pool) J.pool.busy = false; ch.job = null; BG_JOB.dl = Infinity; if (sync) throw e; return false; }
+  BG_JOB.dl = Infinity; J.ms += performance.now() - t0;
+  if (!r.done) return false;
+  ch.c = r.value; ch.job = null; ch.used = performance.now();
+  BG_JOB.last = { x: ch.x, ms: +J.ms.toFixed(2), steps: J.n, sync };
+  return true;
+}
+// paint ahead in idle time (nearest first), and forget chunks nobody has looked at for a while
+// B14 (2026-11-27): the chunks just out of view are painted in idle time (requestIdleCallback), so walking frames don't stall on
+// painting and tinting them (on a busy phone the call still comes within 400 ms, between frames). Without requestIdleCallback the
+// next one is painted in a frame, as before; a chunk that comes into view unpainted is still painted at once by drawWorld.
+// PHONE FRAME WORK (2026-11-28): up to BG_JOB.ahead chunks past the view, one slice of jobs per idle call (bgJobRun above);
+// BG_IDLE.ms keeps the last idle calls' times (tests).
+const BG_IDLE = { bg: null, cam: { x: 0 }, vw: 0, id: 0, ms: [] };
 function bgIdleNext(bg, cam, vw) {
-  let best = null, bd = Infinity; const mid = cam.x + vw / 2;
-  for (const ch of bg.chunks) if (!ch.c && ch.x < cam.x + vw + BG_CHUNK && ch.x + ch.w > cam.x - BG_CHUNK) { const d = Math.abs(ch.x + ch.w / 2 - mid); if (d < bd) { bd = d; best = ch; } }
+  let best = null, bd = Infinity; const mid = cam.x + vw / 2, far = BG_CHUNK * BG_JOB.ahead;
+  for (const ch of bg.chunks) if (!ch.c && ch.x < cam.x + vw + far && ch.x + ch.w > cam.x - far) { const d = Math.abs(ch.x + ch.w / 2 - mid); if (d < bd) { bd = d; best = ch; } }
   return best;
 }
 function bgIdlePaint(dl) {
   const Q = BG_IDLE; Q.id = 0;
   const bg = Q.bg; if (!bg || !waterRef()) return;
-  // (one chunk per idle call: a chunk takes a few ms, more than idle time often has left; a timed-out call paints one too)
-  if (dl && !dl.didTimeout && dl.timeRemaining() < 4) { bgIdleAsk(); return; }
-  const ch = bgIdleNext(bg, Q.cam, Q.vw); if (!ch) return;
-  // (through PMEMO.asWorld: painted as inside drawWorld, where PERFORMANCE = Fast leaves out filters)
-  try { if (typeof PMEMO !== 'undefined' && PMEMO.asWorld) PMEMO.asWorld(() => chunkCanvas(bg, ch)); else chunkCanvas(bg, ch); } catch (e) {}
+  const t0 = performance.now(), left = dl && !dl.didTimeout ? dl.timeRemaining() - 0.5 : BG_JOB.slice, budget = Math.min(BG_JOB.slice, left);
+  if (budget < 1) { bgIdleAsk(); return; }
+  // (one slice; a chunk finished early leaves the rest of the slice to the next one)
+  for (let k = 0; k < 4; k++) {
+    const ch = bgIdleNext(bg, Q.cam, Q.vw); if (!ch) break;
+    const rest = budget - (performance.now() - t0); if (rest < 0.5) break;
+    try { if (!bgJobRun(bg, ch, rest)) break; } catch (e) { ch.job = null; break; }
+  }
+  if (Q.ms.length > 200) Q.ms.length = 0;
+  Q.ms.push(performance.now() - t0);
   if (bgIdleNext(bg, Q.cam, Q.vw)) bgIdleAsk();
 }
 function bgIdleAsk() { if (!BG_IDLE.id) BG_IDLE.id = requestIdleCallback(bgIdlePaint, { timeout: 400 }); }
@@ -1924,7 +2147,11 @@ function tendChunks(bg, cam, vw) {
     if (typeof requestIdleCallback === 'function') { const Q = BG_IDLE; Q.bg = bg; Q.cam.x = cam.x; Q.vw = vw; bgIdleAsk(); }
     else chunkCanvas(bg, ahead);
   }
-  for (const ch of bg.chunks) if (ch.c && now - ch.used > 8000 && (ch.x > cam.x + vw + BG_KEEP || ch.x + ch.w < cam.x - BG_KEEP)) ch.c = ch.sh = null;
+  for (const ch of bg.chunks) {
+    if (ch.c && now - ch.used > 8000 && (ch.x > cam.x + vw + BG_KEEP || ch.x + ch.w < cam.x - BG_KEEP)) ch.c = ch.sh = null;
+    // (a job left behind far away is dropped)
+    if (ch.job && (ch.x > cam.x + vw + BG_KEEP || ch.x + ch.w < cam.x - BG_KEEP)) { if (ch.job.pool) ch.job.pool.busy = false; ch.job = null; }
+  }
 }
 // LAVA: the Ember lands' rivers and the gaps round their maps are the game's own lava (tiles_8, the plain tile of its lava pools).
 // Their maps end in rows of solid bare floor, which looked like ground you could walk on; those become lava too. Stone bridges
@@ -1949,12 +2176,22 @@ function lavaEdge(g, q) {
       if (open(x, y - 1)) g.fillRect(px, py + d, T, w0); if (open(x, y + 1)) g.fillRect(px, py + T - d - w0, T, w0); if (open(x - 1, y)) g.fillRect(px + d, py, w0, T); if (open(x + 1, y)) g.fillRect(px + T - d - w0, py, w0, T); }
   }
 }
+// PHONE FRAME WORK (2026-11-28): the painting as steps (paintOverworldSteps, a generator: it stops between the parts and between
+// regions once PO_STEP ms have gone by), so a chunk's job can paint it a slice at a time; paintOverworld runs it in one go. The
+// same drawing in the same order. paintOverworldAfter runs after it (towngates.js adds its town blends there).
+const PO_STEP = 1.5;
 function paintOverworld(g, X0, X1, H) {
+  const G = paintOverworldSteps(g, X0, X1, H); while (!G.next().done);
+  paintOverworldAfter(g, X0, X1, H);
+}
+function paintOverworldAfter(g, X0, X1, H) {}
+function* paintOverworldSteps(g, X0, X1, H) {
+  let ty = performance.now();
   const hit = (a, b) => a * T < X1 && b * T > X0;   // tile columns [a, b) overlap this chunk?
   g.fillStyle = '#0b120e'; g.fillRect(X0, 0, X1 - X0, H);
   // 1) the empty space around the maps is open water (the same Zenonia 2 water as everywhere); lava lands stand in
   //    the game's own lava instead
-  REGIONS.forEach((r, i) => {
+  const s1 = (r, i) => {
     const z2n = j => REGIONS[j] && (MAPS[REGIONS[j].map] || {}).z2field && !WILDS.bridges[Math.min(i, j)];   // (beside a whole Zenonia 2 map the water stops at this map's edge: the gap stays dark)
     // (next to a cloud island the whole gap is the island's sky: half sky, half water read as a stripe, 2026-11-20 the user: "bad transition")
     const isle = j => REGIONS[j] && REGIONS[j].tileset === ISLES.ts && r.tileset !== ISLES.ts;
@@ -1967,9 +2204,11 @@ function paintOverworld(g, X0, X1, H) {
     if (r.tileset === ISLES.ts) { g.clearRect(a * T, 0, (b - a) * T, H); return; }   // (cut open, base and all: the sky below shows through)
     if (!LAVA_TS.has(r.tileset)) { g.fillStyle = waterPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T); return; }
     g.fillStyle = lavaPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T);
-  });
+  };
+  for (let i = 0; i < REGIONS.length; i++) { s1(REGIONS[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
+  yield; ty = performance.now();
   // 2) the maps themselves, and any smaller map stacked above or below one (with the path that joins them)
-  REGIONS.forEach((r, i) => {
+  const s2 = (r, i) => {
     if (!hit(r.ox, r.ox + r.w)) return;
     g.drawImage(mapBg(r.map), r.ox * T, r.oy * T);
     for (const u of r.subs || []) g.drawImage(mapBg(u.map), u.ox * T, u.oy * T);
@@ -1997,7 +2236,9 @@ function paintOverworld(g, X0, X1, H) {
       }
       if (wet.length) { if (LAVA_TS.has(r.tileset)) g.filter = LAVA_STONE; stoneBridgeNS(g, x0, wet[0] * T - 6, w, wet.length * T + 12); g.filter = 'none'; }
     }
-  });
+  };
+  for (let i = 0; i < REGIONS.length; i++) { s2(REGIONS[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
+  yield; ty = performance.now();
   // 2a) the lake shore along Hearthvale's south edge, in Zenonia 2's lake colours (as the river banks)
   const town = REGIONS[REGIONS.length - 1];
   if (hit(town.ox, town.ox + town.w)) {
@@ -2006,7 +2247,7 @@ function paintOverworld(g, X0, X1, H) {
   }
   // 2b) where a crossing has to pass through a map's edge (trees, cliffs), lay a ground path made of that map's
   //     own walkable tiles, copied from where the path starts, so the bridge only ever spans the river
-  WILDS.bridges.forEach((bd, i) => {
+  const s3 = (bd, i) => {
     const a = REGIONS[i], b = REGIONS[i + 1]; if (!bd || !a || !b || !hit(bd.x0, bd.x1 + 1)) return;
     if (a.tileset === ISLES.ts || b.tileset === ISLES.ts) return;   // (the cloud islands take the crossing into their own shape, skyJoin: no floor copied over it and no shade lines)
     const S = riverShape(i);   // only the bit of wall (if any) left between the walkway and the water
@@ -2044,19 +2285,25 @@ function paintOverworld(g, X0, X1, H) {
     g.fillStyle = 'rgba(0,0,0,0.22)';
     if (gs > bd.x0 + 1) { g.fillRect((bd.x0 + 1) * T, bd.y * T - 2, (gs - bd.x0 - 1) * T, 2); g.fillRect((bd.x0 + 1) * T, (bd.y + rows) * T, (gs - bd.x0 - 1) * T, 2); }
     if (bd.x1 > ge + 1) { g.fillRect((ge + 1) * T, bd.y * T - 2, (bd.x1 - ge - 1) * T, 2); g.fillRect((ge + 1) * T, (bd.y + rows) * T, (bd.x1 - ge - 1) * T, 2); }
-  });
+  };
+  for (let i = 0; i < WILDS.bridges.length; i++) { s3(WILDS.bridges[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
+  yield; ty = performance.now();
   // 3) rivers in the gaps between maps: the tileset's own water tiles in the green lands, coloured flow elsewhere
   for (let i = 0; i + 1 < REGIONS.length; i++) {
     if (!WILDS.bridges[i] && ((MAPS[REGIONS[i].map] || {}).z2field || (MAPS[REGIONS[i + 1].map] || {}).z2field)) continue;   // (no river between whole Zenonia 2 maps: they join by their exits)
     const S = riverShape(i);
     if (S.x0 > X1 || S.x1 < X0) continue;
     paintRiver(g, i, 0, H);
+    if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); }
   }
+  yield; ty = performance.now();
   // 3b) the maps' big painted objects go on after the rivers, so a tree at a map's edge hangs over the water instead of
   //     being cut off along the edge
-  REGIONS.forEach(r => { if (!hit(r.ox - 4, r.ox + r.w + 4)) return; drawObjA(g, MAPS[r.map], r.ox * T, r.oy * T); for (const u of r.subs || []) drawObjA(g, MAPS[u.map], u.ox * T, u.oy * T); });
+  const sObj = r => { if (!hit(r.ox - 4, r.ox + r.w + 4)) return; drawObjA(g, MAPS[r.map], r.ox * T, r.oy * T); for (const u of r.subs || []) drawObjA(g, MAPS[u.map], u.ox * T, u.oy * T); };
+  for (let i = 0; i < REGIONS.length; i++) { sObj(REGIONS[i]); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
+  yield; ty = performance.now();
   // 4) zone mood tints over each region's column
-  REGIONS.forEach((r, i) => {
+  const s4 = (r, i) => {
     const tint = r.zone >= 0 && ZONES[r.zone].tint;
     // across the river to each neighbour the tint fades out (it used to stop in a straight line down the middle of the water, two blues
     // side by side, 2026-11-20 the user: "bad placement"); the neighbour's fades in over the same water
@@ -2071,7 +2318,9 @@ function paintOverworld(g, X0, X1, H) {
     if (i === 0) g.fillRect(0, 0, r.ox * T, H); else if (!skyBy(pv)) fade(x0, r.ox);
     if (i === REGIONS.length - 1) { g.fillStyle = tint; g.fillRect((r.ox + r.w) * T, 0, (WILDS.w - r.ox - r.w) * T, H); } else if (!skyBy(nx)) fade(r.ox + r.w, x1);
     g.restore();
-  });
+  };
+  for (let i = 0; i < REGIONS.length; i++) { s4(REGIONS[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
+  yield; ty = performance.now();
 }
 let OVERWORLD_BG = null;
 // only grass lands get the lime bank: the Frozen Abyss and Frostmere share a green land's tileset
@@ -2179,6 +2428,7 @@ function stoneSpanArt(bw, extra) {
   const key = `${bw}|${extra}`; if (SPAN_ART.has(key)) return SPAN_ART.get(key);
   const c = document.createElement('canvas'); c.width = Math.ceil(bw); c.height = 53 + extra; const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
   if (!stoneSpan(g, 0, 0, bw, extra)) return null;
+  SOFT_ART.add(c);
   SPAN_ART.set(key, c); return c;
 }
 // The way up or down to a side area over (x, y, w, h): a stone bridge drawn to run north–south, in the river
@@ -2430,7 +2680,9 @@ function makeOverworld(game, spawn) {
   spawnDog(w, p);
   w.region = regionIndexAt(p.x); w.name = regionName(w.region);
   w.spawnT = 0;
-  for (const R of localRegions(w)) for (let k = 0; k < regionPop(R); k++) spawnMonster(w, R.zone, true, R);
+  // (phones: up to the ceiling, nearest areas first: MON_CAP, tendPopulation)
+  if (!monCapOn()) { for (const R of localRegions(w)) for (let k = 0; k < regionPop(R); k++) spawnMonster(w, R.zone, true, R); }
+  else { const here = w.region; let room = MON_CAP.touch - monsNear(w); for (const R of localRegions(w).sort((a, b) => Math.abs(REGIONS.indexOf(a) - here) - Math.abs(REGIONS.indexOf(b) - here))) for (let k = 0; k < regionPop(R) && room > 0; k++) if (spawnMonster(w, R.zone, true, R)) room--; }
   w.onKill = m => { onMonsterKill(game, w, m); journeyKill(game, w, m); storyKill(game, w, m); };
   initJourney(game, w);
   initMiniBosses(w);
@@ -2491,21 +2743,47 @@ function spawnMonster(w, zi, initial, Rforce) {
     return m;
   }
 }
+// PHONE FRAME WORK (2026-11-28, item 4): A CEILING ON MONSTERS, ON TOUCH SCREENS ONLY (TOUCH.on, or a coarse pointer: a phone or a
+// tablet). The user's phone ran ~97 monsters at once at night in the Verdant Fields with a black hole open. Every monster alive
+// within DESPAWN_DIST of the hero counts (the whole live population: the Wilds' own, the night's doubled numbers, a black hole's
+// and rift's monsters, events' packs, mini bosses, guards, bosses; not allies or the fallen). While MON_CAP.touch or more are
+// alive, the Wilds' routine spawns here wait: the fill of a newly reached stretch (nearest areas first) and the steady one-at-a-
+// time spawn (looked at again every MON_CAP.retry ms). Nothing else is held back: bosses, mini bosses, quest and story monsters,
+// black holes' guards and bosses, summons, events' packs and elites, plateau guards keep their own rules. A computer is unchanged.
+const MON_CAP = { touch: 60, retry: 500, coarse: null, at: 0 };
+function monCapOn() {
+  if (typeof TOUCH !== 'undefined' && TOUCH.on) return true;
+  const now = performance.now();
+  if (MON_CAP.coarse === null || now - MON_CAP.at > 5000) { MON_CAP.at = now; MON_CAP.coarse = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); }
+  return MON_CAP.coarse;
+}
+function monsNear(w) {
+  const p = w.player; let n = 0;
+  for (const a of w.actors) if (a.kind === 'monster' && !a.ally && !a.dead && !a.remove && Math.abs(a.x - p.x) <= DESPAWN_DIST) n++;
+  return n;
+}
 function tendPopulation(w, dt) {
   const p = w.player;
   // fade out the ones left far behind (bosses and allies stay)
   for (const a of w.actors) if (a.kind === 'monster' && !a.ally && !a.boss && !a.dead && Math.abs(a.x - p.x) > DESPAWN_DIST) a.remove = true;
   // a newly reached stretch of the world fills at once, so the road ahead is never empty
   const here = regionIndexAt(p.x), target = R => Math.round(regionPop(R) * nightMul(NIGHT.pop)), live = R => w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.boss && !a.dead && a.area === R.key).length;
+  const cap = monCapOn(), near = R => Math.abs(REGIONS.indexOf(R) - here);
   if (w.popAt !== here) {
     w.popAt = here;
-    for (const R of localRegions(w)) for (let k = live(R), n = target(R); k < n; k++) spawnMonster(w, R.zone, true, R);
+    // (phones: nearest areas first, and only up to the ceiling; the steady spawn below tops up later)
+    if (!cap) { for (const R of localRegions(w)) for (let k = live(R), n = target(R); k < n; k++) spawnMonster(w, R.zone, true, R); }
+    else { let room = MON_CAP.touch - monsNear(w); for (const R of localRegions(w).sort((a, b) => near(a) - near(b))) for (let k = live(R), n = target(R); k < n && room > 0; k++) if (spawnMonster(w, R.zone, true, R)) room--; }
   }
   w.spawnT -= dt;
   if (w.spawnT > 0) return;
-  w.spawnT = 2600 / nightMul(NIGHT.spawn);   // one new monster every ~2.5 s (twice as often at night), nearest areas first, while an area is below its number
-  const regs = localRegions(w).sort((a, b) => Math.abs(REGIONS.indexOf(a) - here) - Math.abs(REGIONS.indexOf(b) - here));
-  for (const R of regs) if (live(R) < target(R)) { spawnMonster(w, R.zone, false, R); return; }   // night: twice the numbers
+  // (phones: at the ceiling the next spawn waits)
+  if (cap && monsNear(w) >= MON_CAP.touch) { w.spawnT = MON_CAP.retry; return; }
+  // one new monster every ~2.5 s (twice as often at night), nearest areas first, while an area is below its number
+  w.spawnT = 2600 / nightMul(NIGHT.spawn);
+  const regs = localRegions(w).sort((a, b) => near(a) - near(b));
+  // (night: twice the numbers)
+  for (const R of regs) if (live(R) < target(R)) { spawnMonster(w, R.zone, false, R); return; }
 }
 // Mini bosses: one in every wild area (where the stone blocks used to stand) — a bigger, tougher version of a
 // local monster, one rank up, with a "MINI BOSS" tag and health bar. It always drops a card one rank higher plus

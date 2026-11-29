@@ -7,12 +7,10 @@
 // Only grass-coloured pixels change (hue about 118-162): sand, paths, water, cliffs and the objects drawn over the ground keep
 // theirs. Nothing moves and nothing is saved: everything comes from hashed world positions, so a chunk looks the same on every
 // visit and two chunks meet without a seam.
-// HOW IT HOOKS IN: on the ground chunks only (world.js chunkCanvas), once per painted chunk, in the same pass where z2tint.js
-// recolours them: z2tint's chunk wrapper reads the chunk's pixels (getImageData) and hands them to z2TintData; while a chunk
-// is being painted, z2TintData here also lays this grass on the same pixels, before they are put back. So there is no second
-// read-back from the graphics card (that read alone cost ~15 ms a chunk). If that ever stops happening (z2tint changed), the
-// chunk wrapper below does its own read and write instead. Chunks are painted in idle time (world.js tendChunks / bgIdlePaint),
-// so this never runs in a walking frame unless a chunk comes into view unpainted.
+// HOW IT HOOKS IN: on the ground chunks only, once per painted chunk, as a pass of world.js's chunk job (chunkPixelSteps) right
+// after z2tint.js recolours the chunk: z2tint hands over the recoloured pixels it read (J.px), and the grass is laid on them and
+// put back a band at a time (see THE HOOK below). Chunks are painted in idle time, a slice at a time (world.js bgIdlePaint), so
+// this never runs in a walking frame unless a chunk comes into view unpainted.
 // Not in Hearthvale or the other towns (zone -1 / town regions), not in the other zones, caves or houses (they have no chunks).
 const FGRASS = {
   zone: 0,
@@ -317,16 +315,14 @@ function fgColourRows(u, w, lx0, lx1, Y0, ya, yb, bw, blk) {
 FGRASS.fastSkipsFine = false;
 // (FGRASS.off = true: chunks painted from then on are left as they were; for tests)
 FGRASS.off = false;
-// THE HOOKS. While a chunk is painted (FG_JOB set), each z2TintData call z2tint's chunk wrapper makes is matched to the stretch it
-// covers (z2tint walks z2Spans() in order and skips those outside the chunk), checked by size, and gets the grass on top.
-// PHONE COSTS (2026-11-28): a chunk painted in idle time (out of view: world.js bgIdlePaint) is put back plain for now and kept
-// in FG_LATE with its pixels: its preparation (if not ready) goes on in idle slices, then the grass is laid on the kept pixels a
-// band of rows at a time and each band put back (fgLate). Before a frame draws such a chunk on screen, it is finished there and
-// then (drawWorld is wrapped), so a chunk never changes in view. A chunk painted inside a frame gets its grass at once.
-let FG_JOB = null, FG_INFRAME = 0;
-const FG_LATE = [];
+// THE HOOK (PHONE FRAME WORK, 2026-11-28; it replaces the chunkCanvas / z2TintData / drawWorld wrappers of the same day): a pass
+// of world.js's chunk job (chunkPixelSteps), after z2tint.js's. z2tint hands over each stretch's recoloured pixels (J.px, the
+// chunk's CPU canvas J.c); the grass is laid on them by fgLate: the preparation (ready from FG_PRE, the one being worked out
+// ahead carried on, or made here) a slice at a time, then the stamps, then the colours a band of rows at a time, each band put
+// back on the canvas. The chunk is shown only once the job is done, so it never changes in view; a chunk needed at once runs it
+// all in one go (BG_JOB.dl = Infinity). Same pixels as before (every chunk hashed before and after).
 const FG_LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
-// the stretches of one z2TintData call (world x0, width w, rows H), each with its key and rows, or null where there is no land
+// the stretches of one span of pixels (world x0, width w, rows H), each with its key and rows, or null where there is no land
 function fgParts(x0, w, H) {
   const out = [];
   for (const [a, b] of fgSpans()) {
@@ -336,73 +332,40 @@ function fgParts(x0, w, H) {
   }
   return out;
 }
-if (FG_LE && typeof z2TintData === 'function' && typeof chunkCanvas === 'function') {
-  const tint = z2TintData;
-  z2TintData = function (d) {
-    tint(d);
-    const J = FG_JOB; if (!J || J.done || FGRASS.off) return;
-    const q = J.calls[J.k++]; if (!q) return;
-    try {
-      const H = J.bg.height, w = q[1] - q[0];
-      if (d.length !== w * H * 4 || d.byteOffset % 4) { J.done = true; return; }
-      const u = new Uint32Array(d.buffer, d.byteOffset, d.length >> 2);
-      // (painted in idle time: kept for later, see FG_LATE)
-      if (!FG_INFRAME) { J.late.push({ u, x0: q[0], w, H }); J.did = true; return; }
-      fgPass(u, q[0], w, H, J.bg); J.did = true;
-    } catch (e) { J.done = true; }
-  };
-  const base = chunkCanvas;
-  chunkCanvas = function (bg, ch) {
-    if (ch.c || FGRASS.off) return base(bg, ch);
-    const x0 = ch.x, x1 = ch.x + ch.w;
-    if (!fgSpans().some(([a, b]) => a < x1 && b > x0)) return base(bg, ch);
-    const calls = typeof z2Spans === 'function' ? z2Spans().map(([a, b]) => [Math.max(a, x0), Math.min(b, x1)]).filter(q => q[1] > q[0]) : [];
-    const J = FG_JOB = { bg, calls, k: 0, did: false, done: false, late: [] };
-    let c;
-    try { c = base(bg, ch); } finally { FG_JOB = null; }
-    if (ch.c === c && !c.fg) {
-      c.fg = true;
-      for (const L of J.late) {
-        const parts = fgParts(L.x0, L.w, L.H);
-        for (const p of parts) {
-          p.pre = FG_PRE.get(p.key) || null;
-          if (p.pre) { FG_PRE.delete(p.key); continue; }
-          // (the one being worked out ahead carries on where it was)
-          const Q = FG_AHEAD.job;
-          if (Q && Q.key === p.key && Q.bg === bg) { p.gen = Q.gen; FG_AHEAD.job = null; } else p.gen = fgPrep(p.s0, p.s1, p.Y0, p.Y1, bg);
-        }
-        FG_LATE.push({ ch, c, bg, L, parts });
-      }
-      if (FG_LATE.length) fgIdleAsk();
-      // (z2tint didn't hand the pixels over: one read and write of our own)
-      if (!J.did) try {
-        for (const [a, b] of fgSpans()) {
-          const s0 = Math.max(a, x0), s1 = Math.min(b, x1); if (s1 <= s0) continue;
-          const g = c.getContext('2d'), id = g.getImageData(s0 - x0, 0, s1 - s0, c.height);
-          fgPass(new Uint32Array(id.data.buffer), s0, s1 - s0, c.height, bg); g.putImageData(id, s0 - x0, 0);
-        }
-      } catch (e) {}
-    }
-    return c;
-  };
-  // a frame about to show a chunk still waiting in FG_LATE finishes it first
-  if (typeof drawWorld === 'function') {
-    const dw = drawWorld;
-    drawWorld = function (world, cam, bg, now) {
-      FG_INFRAME++;
-      try {
-        if (FG_LATE.length && cam) {
-          const vw = VW / ((world && world.zoom) || ZOOM);
-          for (let i = FG_LATE.length - 1; i >= 0; i--) { const J = FG_LATE[i]; if (J.ch.x < cam.x + vw + 4 && J.ch.x + J.ch.w > cam.x - 4) fgLateStep(J, true); }
-        }
-        return dw.apply(this, arguments);
-      } finally { FG_INFRAME--; }
-    };
+// a generator stepped under the chunk job's deadline (FG_DL = BG_JOB.dl while it runs, then put back)
+function* fgDriven(gen) {
+  for (;;) {
+    const dl = FG_DL; FG_DL = typeof BG_JOB !== 'undefined' ? BG_JOB.dl : Infinity;
+    let r;
+    try { r = gen.next(); } finally { FG_DL = dl; }
+    if (r.done) return r.value;
+    yield;
   }
 }
-// works on one late chunk (fgLate, a generator): its preparations a slice at a time, then in a fresh idle call the stamps, then
-// the colours a band of rows at a time, each band put back on the canvas as it is done (so no slice runs long). With now set it
-// all runs at once (a frame is about to show the chunk). Returns true once it is done (or dropped).
+if (FG_LE && typeof chunkPixelSteps === 'function') {
+  const base = chunkPixelSteps;
+  chunkPixelSteps = function* (bg, ch, J) {
+    yield* base(bg, ch, J);
+    if (FGRASS.off) return;
+    for (const L of J.px || []) {
+      if (!L.d || L.d.byteOffset % 4 || L.d.length !== L.w * L.H * 4) continue;
+      const parts = fgParts(L.x0, L.w, L.H);
+      if (!parts.length) continue;
+      for (const p of parts) {
+        p.pre = FG_PRE.get(p.key) || null;
+        if (p.pre) { FG_PRE.delete(p.key); continue; }
+        // (the one being worked out ahead carries on where it was)
+        const Q = FG_AHEAD.job;
+        if (Q && Q.key === p.key && Q.bg === bg) { p.gen = Q.gen; FG_AHEAD.job = null; } else p.gen = fgPrep(p.s0, p.s1, p.Y0, p.Y1, bg);
+      }
+      const u = new Uint32Array(L.d.buffer, L.d.byteOffset, L.d.length >> 2);
+      yield* fgDriven(fgLate({ ch, c: J.c, bg, L: { u, x0: L.x0, w: L.w, H: L.H }, parts }));
+      FG_T.fill(0);
+    }
+  };
+}
+// lays the grass on one stretch of a chunk being painted (fgLate, a generator): its preparations a slice at a time, then the
+// stamps, then the colours a band of rows at a time, each band put back on the canvas as it is done (so no slice runs long).
 function* fgLate(J) {
   let worked = false;
   for (const p of J.parts) if (!p.pre) { p.pre = yield* p.gen; p.gen = null; worked = true; }
@@ -424,23 +387,9 @@ function* fgLate(J) {
     }
   }
 }
-function fgLateStep(J, now) {
-  if (J.ch.c !== J.c) { const i = FG_LATE.indexOf(J); if (i >= 0) FG_LATE.splice(i, 1); return true; }
-  const dl = FG_DL; if (now) FG_DL = Infinity;
-  let done = true;
-  try {
-    if (!J.gen) J.gen = fgLate(J);
-    let r = J.gen.next();
-    while (now && !r.done) r = J.gen.next();
-    done = r.done;
-  } catch (e) {
-  } finally { FG_DL = dl; }
-  if (done) { const i = FG_LATE.indexOf(J); if (i >= 0) FG_LATE.splice(i, 1); FG_T.fill(0); }
-  return done;
-}
 // AHEAD: while walking, the preparations of the unpainted chunks up to two chunks past the view are worked out in idle time, in
 // slices of at most FG_AHEAD.slice ms (and never past the idle deadline), nearest first, so painting a chunk only stamps and
-// recolours. Late chunks (above) come first.
+// recolours.
 const FG_AHEAD = { id: 0, bg: null, cam: 0, vw: 0, keep: 8, slice: 2.5, job: null };
 function fgAheadNext() {
   const Q = FG_AHEAD, bg = Q.bg; if (!bg || !bg.chunks) return null;
@@ -465,7 +414,6 @@ function fgAheadRun(dl) {
   if (left < 1) { fgIdleAsk(); return; }
   const dl0 = FG_DL; FG_DL = performance.now() + Math.min(Q.slice, left);
   try {
-    if (FG_LATE.length) { fgLateStep(FG_LATE[0], false); return; }
     let J = Q.job;
     // (a job for a stretch that has been painted meanwhile, or another world, is dropped)
     if (J && (J.bg !== Q.bg || J.ch.c)) J = Q.job = null;
@@ -481,7 +429,7 @@ function fgAheadRun(dl) {
     }
   } catch (e) { Q.job = null; return; } finally {
     FG_DL = dl0;
-    if (FG_LATE.length || Q.job || fgAheadNext()) fgIdleAsk();
+    if (Q.job || fgAheadNext()) fgIdleAsk();
   }
 }
 if (typeof tendChunks === 'function' && typeof requestIdleCallback === 'function') {
@@ -489,8 +437,8 @@ if (typeof tendChunks === 'function' && typeof requestIdleCallback === 'function
   tendChunks = function (bg, cam, vw) {
     base(bg, cam, vw);
     const Q = FG_AHEAD; if (Q.id || FGRASS.off || !fgSpans().length) return;
-    const x = cam.x; if (Q.bg === bg && Math.abs(Q.cam - x) < 64 && Q.vw === vw && !FG_LATE.length) return;
+    const x = cam.x; if (Q.bg === bg && Math.abs(Q.cam - x) < 64 && Q.vw === vw) return;
     Q.bg = bg; Q.cam = x; Q.vw = vw;
-    if (FG_LATE.length || Q.job || fgAheadNext()) fgIdleAsk();
+    if (Q.job || fgAheadNext()) fgIdleAsk();
   };
 }

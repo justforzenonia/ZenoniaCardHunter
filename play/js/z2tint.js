@@ -50,20 +50,40 @@ function z2Spans() {
 }
 const z2At = x => z2Spans().some(([a, b]) => x >= a && x < b);
 // the ground: a chunk of background, recoloured where it lies in the zone, once, as it is painted
-{ const base = chunkCanvas;
-  chunkCanvas = function (bg, ch) {
-    const c = base(bg, ch);
-    if (ch.c === c && !c.z2) { c.z2 = true;   // (marked on the painted canvas, not the chunk: a chunk dropped out of view and painted again came back untinted)
-      for (const [a, b] of z2Spans()) { const x0 = Math.max(a, ch.x), x1 = Math.min(b, ch.x + ch.w); if (x1 <= x0) continue;
-        const g = c.getContext('2d'), id = g.getImageData(x0 - ch.x, 0, x1 - x0, c.height); z2TintData(id.data); g.putImageData(id, x0 - ch.x, 0); }
-      // past each end of the stretch (over the river and into the town) the colours fade back to the town's own over Z2T_FADE px
-      for (const [a, b] of z2Spans()) for (const [f0, dir] of [[a - Z2T_FADE, 1], [b, -1]]) {
-        const x0 = Math.max(f0, ch.x), x1 = Math.min(f0 + Z2T_FADE, ch.x + ch.w); if (x1 <= x0) continue;
-        const g = c.getContext('2d'), wd = x1 - x0, id = g.getImageData(x0 - ch.x, 0, wd, c.height), d = id.data;
+// PHONE FRAME WORK (2026-11-28): inside world.js's chunk job (chunkPixelSteps), a band of rows at a time on the chunk's CPU
+// canvas (at most Z2T_BAND pixels a step; J.sync: the whole height at once), the same colours as the old one-go pass. Each
+// stretch's recoloured pixels are kept for the passes after this one (J.px: fieldgrass.js lays its grass on them).
+const Z2T_BAND = 65536;
+{ const needs = chunkNeedsPixels;
+  chunkNeedsPixels = function (bg, ch) { return needs(bg, ch) || z2Spans().some(([a, b]) => a - Z2T_FADE < ch.x + ch.w && b + Z2T_FADE > ch.x); };
+  const base = chunkPixelSteps;
+  chunkPixelSteps = function* (bg, ch, J) {
+    yield* base(bg, ch, J);
+    const g = J.g, H = J.c.height;
+    for (const [a, b] of z2Spans()) {
+      const x0 = Math.max(a, ch.x), x1 = Math.min(b, ch.x + ch.w); if (x1 <= x0) continue;
+      const w = x1 - x0, rows = J.sync ? H : Math.max(8, Math.floor(Z2T_BAND / w));
+      let all = null;
+      for (let y = 0; y < H; y += rows) {
+        const h = Math.min(rows, H - y), id = g.getImageData(x0 - ch.x, y, w, h);
+        z2TintData(id.data); g.putImageData(id, x0 - ch.x, y);
+        if (h === H) all = id.data; else { if (!all) all = new Uint8ClampedArray(w * H * 4); all.set(id.data, y * w * 4); }
+        if (!J.sync) yield;
+      }
+      (J.px = J.px || []).push({ x0, w, H, d: all });
+    }
+    // past each end of the stretch (over the river and into the town) the colours fade back to the town's own over Z2T_FADE px
+    for (const [a, b] of z2Spans()) for (const [f0, dir] of [[a - Z2T_FADE, 1], [b, -1]]) {
+      const x0 = Math.max(f0, ch.x), x1 = Math.min(f0 + Z2T_FADE, ch.x + ch.w); if (x1 <= x0) continue;
+      const wd = x1 - x0, rows = J.sync ? H : Math.max(8, Math.floor(Z2T_BAND / wd));
+      for (let y = 0; y < H; y += rows) {
+        const h = Math.min(rows, H - y), id = g.getImageData(x0 - ch.x, y, wd, h), d = id.data;
         for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 8) continue; const px = x0 + ((i >> 2) % wd), k = dir > 0 ? (px - f0) / Z2T_FADE : 1 - (px - f0) / Z2T_FADE, o = z2TintPx(d[i], d[i + 1], d[i + 2]);
           d[i] += ((o >> 16) - d[i]) * k; d[i + 1] += (((o >> 8) & 255) - d[i + 1]) * k; d[i + 2] += ((o & 255) - d[i + 2]) * k; }
-        g.putImageData(id, x0 - ch.x, 0); } }
-    return c;
+        g.putImageData(id, x0 - ch.x, y);
+        if (!J.sync) yield;
+      }
+    }
   };
 }
 // the objects: trees, rocks, crates... cut from a recoloured copy of the atlas when they stand in the zone

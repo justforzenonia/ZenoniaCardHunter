@@ -121,8 +121,9 @@ function tgFringe(g, ex, side, H) {
   }
 }
 // ---- the blend: a zone's mood tint fades out across the river into the town (it used to stop in a line two tiles out from the zone)
-{ const po = paintOverworld;
-  paintOverworld = function (g, X0, X1, H) {
+// (PHONE FRAME WORK, 2026-11-28: on paintOverworldAfter, which world.js runs right after the painting, as one go or in steps)
+{ const po = paintOverworldAfter;
+  paintOverworldAfter = function (g, X0, X1, H) {
     po(g, X0, X1, H);
     for (const C of townCrossings()) {
       const L = REGIONS[C.i], Rg = REGIONS[C.i + 1], cl = L.tileset === ISLES.ts, cr = Rg.tileset === ISLES.ts; if (cl === cr) continue;

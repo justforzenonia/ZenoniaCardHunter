@@ -81,10 +81,12 @@ function pmCardsSig(pr) {
 //   - a town: the Summoning Shrine's cabinet (cabinet.js cabBake, two full-screen bakes), its art, and the card wall's art
 //   - the Summoning Shrine open: the cabinet's other four lights, used during a summon
 //   - a black hole opening: its banner's crest and title (journey.js buildCrest, holeTitlePix), the wings and its plate's art
-const PWARM = { q: [], keys: new Set(), done: new Set(), busy: false, f: 0, g: null };
+//   fn(deadline) may return 'step': one step of a longer job done (morecards.js tintStep); the job stays first in the queue
+//   (2026-11-28, DESIGN.md "Colouring in small steps"), so what was queued first (the monsters near the hero) is finished first.
+const PWARM = { q: [], keys: new Set(), done: new Set(), busy: false, f: 0, g: null, gl: undefined };
 function pwarmAdd(key, fn) {
   if (PWARM.keys.has(key) || PWARM.done.has(key)) return;
-  PWARM.keys.add(key); PWARM.q.push({ key, fn, n: 0 }); pwarmKick();
+  PWARM.keys.add(key); PWARM.q.push({ key, fn, n: 0, s: 0 }); pwarmKick();
 }
 function pwarmKick() {
   if (PWARM.busy || !PWARM.q.length) return;
@@ -92,12 +94,14 @@ function pwarmKick() {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(pwarmRun, { timeout: 2000 });
   else setTimeout(() => pwarmRun(null), 150);
 }
-function pwarmRun() {
+function pwarmRun(dl) {
   PWARM.busy = false;
   const J = PWARM.q.shift(); if (!J) return;
-  let done = true;
-  try { done = J.fn() !== false; } catch (e) { done = true; }
-  if (done || ++J.n > 60) { PWARM.keys.delete(J.key); if (done) PWARM.done.add(J.key); } else PWARM.q.push(J);
+  let r = true;
+  try { r = J.fn(dl); } catch (e) { r = true; }
+  const done = r !== false;
+  if (r === 'step' && ++J.s < 20000) PWARM.q.unshift(J);
+  else if (done || ++J.n > 60) { PWARM.keys.delete(J.key); if (done) PWARM.done.add(J.key); } else PWARM.q.push(J);
   // (a short breath between jobs, so a frame always gets in between)
   if (PWARM.q.length) setTimeout(pwarmKick, 30);
 }
@@ -108,6 +112,28 @@ function pwarmImg(src) {
 }
 // a canvas made in idle time is painted now (a one-pixel read), not later in the frame that first shows it
 function pwarmFlush(c) { try { if (c && c.getContext) c.getContext('2d').getImageData(0, 0, 1, 1); } catch (e) {} }
+// the same without a wait (2026-11-28): the browser paints a canvas only when it is first used; copying it into a WebGL texture
+// makes the graphics card paint it now, and the main thread goes on (no read-back, so the canvas also stays on the card).
+// false when there is no WebGL (the caller then uses pwarmFlush)
+function pwarmGpu(c) {
+  try {
+    let G = PWARM.gl;
+    if (G === undefined) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+      const gl = cv.getContext('webgl', { alpha: true, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+      G = PWARM.gl = gl ? { gl, t: gl.createTexture() } : null;
+      if (G) { gl.bindTexture(gl.TEXTURE_2D, G.t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); }
+    }
+    if (!G || !c || G.gl.isContextLost()) return false;
+    const gl = G.gl;
+    gl.bindTexture(gl.TEXTURE_2D, G.t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    // (then back to one pixel, so the copy's memory is let go)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.flush();
+    return true;
+  } catch (e) { return false; }
+}
 // the filter string as the canvas gives it back (the colour copies are keyed by it)
 function pwarmFilter(f) { const g = PWARM.g || (PWARM.g = document.createElement('canvas').getContext('2d')); g.filter = 'none'; g.filter = f; return g.filter; }
 function pwarmSkills(p) {

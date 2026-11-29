@@ -31,11 +31,19 @@ function applyPropSpec(o, rec) {
 // Crates scattered at random through each wild region — a different layout every visit. Broken crates come back
 // later somewhere else (respawnCrates). (The old pushable stone blocks are gone: each area has a mini boss instead.)
 const CRATES_PER_REGION = 7;
-function placeProp(w, R, bank, avoid) {
+// (2026-11-29, smoother start-up) propBoxes(w, R): those pictures' boxes. scatterProps works them out once per area and hands the
+// list to each of the area's crates, adding each new crate's box as it lands: the list a fresh look would give (only crates are
+// added in between), without going through every object of the Wilds seven times an area (~0.35 s of every makeOverworld).
+const propBox = (o, x0, x1) => { if (o.x < x0 || o.x > x1 || o.ground || o.draw || !o.bank) return null; const r = objRec(o.bank, o.fi); return r ? [o.x + r[4], o.y + r[5], r[2], r[3]] : null; };
+function propBoxes(w, R) {
+  const x0 = R.ox * T - 64, x1 = (R.ox + R.w) * T + 64, boxes = [];
+  for (const o of w.objects) { const b = propBox(o, x0, x1); if (b) boxes.push(b); }
+  return boxes;
+}
+function placeProp(w, R, bank, avoid, shared) {
   // nor on top of what already stands there: a crate sat in a desert brazier (2026-11-20, the user: "make sure there isnt any
   // incorrect placement tiles"). The pictures of this area's things (lamps, braziers, statues, trees), to keep clear of
-  const x0 = R.ox * T - 64, x1 = (R.ox + R.w) * T + 64, boxes = [];
-  for (const o of w.objects) { if (o.x < x0 || o.x > x1 || o.ground || o.draw || !o.bank) continue; const r = objRec(o.bank, o.fi); if (r) boxes.push([o.x + r[4], o.y + r[5], r[2], r[3]]); }
+  const x0 = R.ox * T - 64, x1 = (R.ox + R.w) * T + 64, boxes = shared || propBoxes(w, R);
   for (let tries = 0; tries < 120; tries++) {
     const x = (R.ox + 2 + Math.random() * (R.w - 4)) * T, y = (R.oy + 3 + Math.random() * (R.h - 5)) * T;
     if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 12) || w.blocked(x + 10, y) || w.blocked(x - 10, y)) continue;
@@ -54,7 +62,7 @@ function placeProp(w, R, bank, avoid) {
     if (!open) continue;
     const o = makeMapObject([bank, 0, Math.round(x), Math.round(y)]);
     if (o && bank === 17 && regMap(R).z2field && objRec('322', 0)) o.bank = '322';   // (on a whole Zenonia 2 map, Zenonia 2's own box: the same frames, its own art)
-    if (o) { o.region = R; if (bank === 3) maybeMimic(o); w.objects.push(o); return o; }
+    if (o) { o.region = R; if (bank === 3) maybeMimic(o); w.objects.push(o); if (shared) { const b = propBox(o, x0, x1); if (b) shared.push(b); } return o; }
   }
   return null;
 }
@@ -76,7 +84,8 @@ function cliffGround(R, x, y) {
 function scatterProps(w) {
   for (const R of REGIONS) {
     if (R.zone < 0 || isGoddessTown(R)) continue;
-    for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17);
+    const boxes = propBoxes(w, R);
+    for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17, undefined, boxes);
   }
 }
 function respawnCrates(w, dt) {

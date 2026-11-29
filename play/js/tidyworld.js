@@ -10,15 +10,29 @@
 //     never opening water; one inside a wall leaves the wall as it is.
 // Clouds (049) and things drawn flat on the ground (decks, bridges) are left as they are. The grid is built once per world (a few
 // hundred ms); the result is the same for every player in a room (it depends only on the world).
-const TIDY = { minH: 20, max: 40, step: 4, skip: new Set(['049']), inset: 0.12, top: 0.2 };
-let TIDY_GRID = null;
-function tidyGrid() {
-  if (TIDY_GRID && TIDY_GRID.seed === WORLD_SEED) return TIDY_GRID;
-  const W = WILDS.w, H = WILDS.h, g = new Uint8Array(W * H);   // 1 water, 2 bridge / path
-  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) if (waterAtPx(tx * T + 8, ty * T + 8)) g[ty * W + tx] = 1;
+const TIDY = { minH: 20, max: 40, step: 4, skip: new Set(['049']), inset: 0.12, top: 0.2, stepTiles: 96 };
+let TIDY_GRID = null, TIDY_JOB = null;
+// (2026-11-29, smoother start-up) the grid is built by tidyGridSteps, a row of tiles a step: main.js's start-up runs it a slice at a
+// time with breaths for the loading screen (it took ~4 s in one go inside the first makeOverworld); tidyGrid finishes whatever is
+// left at once. The same grid either way: the same checks, in the same order.
+function* tidyGridSteps() {
+  const W = WILDS.w, H = WILDS.h, g = new Uint8Array(W * H), seed = WORLD_SEED;   // 1 water, 2 bridge / path
+  // (a step every TIDY.stepTiles tiles: a whole row was ~25 ms here, ~100 ms on a CPU four times slower)
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) { if (waterAtPx(tx * T + 8, ty * T + 8)) g[ty * W + tx] = 1; if ((tx + 1) % TIDY.stepTiles === 0 || tx === W - 1) yield; }
   for (const b of WILDS.bridges) if (b) for (let ty = b.y - 1; ty <= b.y + bridgeRows(b); ty++) for (let tx = b.x0; tx <= b.x1; tx++) if (tx >= 0 && ty >= 0 && tx < W && ty < H) g[ty * W + tx] = 2;
   for (const R of REGIONS) for (const u of R.subs || []) for (const [x, y] of u.path || []) for (const dx of [-1, 0, 1]) if (x + dx >= 0 && x + dx < W && y >= 0 && y < H) g[y * W + x + dx] = 2;
-  return (TIDY_GRID = { seed: WORLD_SEED, g, W, H });
+  TIDY_GRID = { seed, g, W, H }; TIDY_JOB = null;
+}
+// the job under way (one at a time, for this world seed), so a slice-by-slice build and an at-once finish share their work
+function tidyGridJob() {
+  if (TIDY_GRID && TIDY_GRID.seed === WORLD_SEED) return null;
+  if (!TIDY_JOB || TIDY_JOB.seed !== WORLD_SEED) TIDY_JOB = { seed: WORLD_SEED, it: tidyGridSteps() };
+  return TIDY_JOB.it;
+}
+function tidyGrid() {
+  if (TIDY_GRID && TIDY_GRID.seed === WORLD_SEED) return TIDY_GRID;
+  const it = tidyGridJob(); if (it) for (let s = it.next(); !s.done; s = it.next()) {}
+  return TIDY_GRID;
 }
 // does the picture of o, moved by (dx, dy), cover water, a bridge or a path? (its outer edges and its top fifth may: leaves are thin there)
 function tidyHits(G, o, r, dx, dy) {

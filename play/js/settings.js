@@ -16,7 +16,8 @@
 //                 slots (reacthint.js) the timer lines under foe debuff chips (statustimer.js)
 //                 the last-stretch outline (laststretch.js) and the combo timer line (combotimer.js), on or off; the reaction chips over foes and the spell warning ! always show
 //   CALM FIELDS   monsters far below your level leave you alone unless hit (calmfoes.js), on or off
-//   PERFORMANCE   SHARP (draws at twice the size) or FAST (a quarter of the pixels, for slower phones); it applies on the next load
+//   PERFORMANCE   SHARP (draws at the screen's own pixels, up to ~2.6 MP) or FAST (up to ~1 MP, with fewer filters and shadows,
+//                 for slower phones; core.js RES_FIT, NATIVE RESOLUTION 2026-11-28); it applies on the next load
 //   SEND / GET HERO  move a hero to another device with a short code (below)
 //   TOUCH BUTTONS small, normal or large touch controls (touch.js), at once
 //   VIBRATION     on phones and tablets that can (touch.js): a buzz when you are hit, parry or perfect-dodge
@@ -345,7 +346,8 @@ function setTabRows() {
         if (R.id === 'tsize' && typeof TOUCH !== 'undefined' && TOUCH.refit) TOUCH.refit();
         if (R.id === 'night') setApplyNight();
         if (R.id === 'noFlash') setApplyFlash();
-        if (R.id === 'fast') GAME.toast(SET.fast === (RES === 1) ? 'Back as it is now' : `${SET.fast ? 'FAST' : 'SHARP'} applies the next time the game loads (save, then reload the page)`, '#9fd8ff');
+        // (NATIVE RESOLUTION 2026-11-28: RES_FIT.fast says the game loaded on FAST; RES is no longer 1 there)
+        if (R.id === 'fast') GAME.toast(SET.fast === (typeof RES_FIT !== 'undefined' ? RES_FIT.fast : RES === 1) ? 'Back as it is now' : `${SET.fast ? 'FAST' : 'SHARP'} applies the next time the game loads (save, then reload the page)`, '#9fd8ff');
       }
       if (k.back && m.t > 120) { m.view = null; m.t = 0; }
       return;

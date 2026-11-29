@@ -4,19 +4,77 @@ const D = window.GAME_DATA;
 // Layout is authored in a 640×360 "logical" space. The canvas backing store is RES× that, so text
 // and UI render crisply, and the game world is drawn with an extra ZOOM so sprites appear larger.
 const VW = 640, VH = 360, ZOOM = 0.95;   // the gameplay camera, pulled well back (1.05 until 2026-11-13: the user asked to see more)
-// the drawing resolution: 2x (sharp) unless Settings PERFORMANCE asked for FAST (1x, a quarter of the pixels: for slower phones).
-// It is read once, here, so a change applies the next time the game loads (settings.js).
-const RES = (() => { try { return JSON.parse(localStorage.getItem('zch_settings') || '{}').fast ? 1 : 2; } catch (e) { return 2; } })();
+// NATIVE RESOLUTION (2026-11-28, the user on a phone: "i cant read any text on mobile ... outline isnt smooth"). The drawing
+// resolution was a fixed 2x (1280 x 720; 1x on FAST), shown stretched by any fraction with square-pixel scaling (x1.55 on their
+// phone), so letter strokes came out 1 or 2 screen pixels wide, edges stepped and hairline seams showed. RES is now the number of
+// the screen's own (device) pixels per game pixel where the game is shown, worked out once here at load, and resFit (below)
+// shows the canvas 1:1 on those pixels, so nothing is resampled:
+//   the size at load: the window (a desktop) or, on a touch screen, the window turned sideways (the game is landscape only)
+//   RES = the canvas's CSS scale x devicePixelRatio, rounded down to a 1/40 step (so 640 x RES and 360 x RES are whole pixels,
+//   exactly, even in floating point: see step);
+//   it may be fractional (2.575, 3.1). A cap keeps the pixels drawn each frame in check: SHARP <= RES_FIT.cap.sharp, FAST <=
+//   RES_FIT.cap.fast (FAST keeps its other savings, perfmemo.js). Over the cap the size is the screen's divided by a whole
+//   number (shown x2, x3 with square pixels, exact) when that keeps at least RES_FIT.keep of the capped size, else the capped
+//   size itself, shown smoothly scaled. Never below 1.
+// A window resized or a phone turned after load keeps this RES (many drawings are baked at it, e.g. heart.js, townlife.js,
+// deckcircuit.js): resFit then shows the canvas at a whole multiple where that fits, else smoothly scaled (not square-pixel
+// stretched); the next load picks the new size. resPick is plain maths (no page), so tools can test it.
+// (step: down to a 1/40 whose 640x and 360x come out as exact whole numbers in floating point, so code that sizes a canvas
+// VW * RES, or checks one against it, daynight.js DARK, sees the very same whole number)
+function resPick(o) {
+  const C = 640 * 360, cap = o.fast ? o.capFast : o.capSharp, maxR = Math.sqrt(cap / C), exact = r => Number.isInteger(r * 640) && Number.isInteger(r * 360);
+  const step = v => { let n = Math.floor(v * 40 + 1e-6); while (n > 40 && !exact(n / 40)) n--; return n / 40; };
+  let W = o.W, H = o.H; if (o.touch && H > W) { const t = W; W = H; H = t; }
+  const N = Math.min(W / 640, H / 360) * o.dpr;
+  if (!(N > 0) || !(maxR > 0)) return { res: o.fast ? 1 : 2, mode: 'fallback', native: 0 };
+  if (N <= maxR + 1e-9) return { res: Math.max(1, step(N)), mode: 'native', native: N };
+  const k = Math.ceil(N / maxR - 1e-9), rk = step(N / k);
+  if (rk >= o.keep * maxR && rk >= 1) return { res: rk, mode: 'x' + k, native: N };
+  return { res: Math.max(1, step(maxR)), mode: 'capped', native: N };
+}
+// the size the game is given in CSS pixels: the window, or the visible part of it when that is smaller (a phone's keyboard)
+function resAvail() {
+  const vv = window.visualViewport;
+  return { W: Math.min(innerWidth, vv && vv.width ? vv.width : innerWidth), H: Math.min(innerHeight, vv && vv.height ? vv.height : innerHeight) };
+}
+const RES_FIT = (() => {
+  let fast = false; try { fast = !!JSON.parse(localStorage.getItem('zch_settings') || '{}').fast; } catch (e) {}
+  const F = { fast, cap: { sharp: 2.6e6, fast: 1.0e6 }, keep: 0.85, dpr: 1, touch: false, pick: null, show: null };
+  try {
+    const A = resAvail(); F.dpr = window.devicePixelRatio || 1;
+    F.touch = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches);
+    F.pick = resPick({ W: A.W, H: A.H, dpr: F.dpr, touch: F.touch, fast, capSharp: F.cap.sharp, capFast: F.cap.fast, keep: F.keep });
+  } catch (e) { F.pick = { res: fast ? 1 : 2, mode: 'fallback', native: 0 }; }
+  return F;
+})();
+const RES = RES_FIT.pick.res;
+// a logical position placed on a whole screen pixel (under the plain RES transform, resetView)
+const resSnap = v => Math.round(v * RES) / RES;
+// the letter spacing some card titles use was tuned in RES units at the old 2x (canvas letter spacing scales with the drawing):
+// they use this fixed 2, so their look stays the same at any RES
+const RES_LOOK = 2;
 const WVW = VW / ZOOM, WVH = VH / ZOOM;          // world view size in map pixels
 const cv = document.getElementById('c');
-cv.width = VW * RES; cv.height = VH * RES;
-const ctx = cv.getContext('2d');
+cv.width = Math.round(VW * RES); cv.height = Math.round(VH * RES);
+// (let, 2026-11-29: hudbake.js hlBake points ctx at a small canvas for a moment to keep a copy of a still HUD part, then back)
+let ctx = cv.getContext('2d');
 
-function fitCanvas() {
-  const s = Math.min(innerWidth / VW, innerHeight / VH);
-  cv.style.width = Math.floor(VW * s) + 'px';
-  cv.style.height = Math.floor(VH * s) + 'px';
+// NATIVE RESOLUTION: the canvas shown at a whole number of screen pixels per canvas pixel (1 when nothing changed since load),
+// placed on whole screen pixels (a half-pixel offset would blur it too), letterboxed in the dark page; when no whole multiple
+// fits within PIXFIT.lose (main.js) of the full size, it fills the window smoothly scaled instead (image-rendering auto).
+function resFit() {
+  const A = resAvail(), dpr = window.devicePixelRatio || 1, bw = cv.width, bh = cv.height;
+  const P = typeof PIXFIT !== 'undefined' ? PIXFIT : { lose: 0.15, on: true };
+  const f = Math.min(A.W * dpr / bw, A.H * dpr / bh); if (!(f > 0)) return;
+  const n = Math.floor(f + 1e-6), whole = P.on !== false && n >= 1 && n >= f * (1 - P.lose);
+  const dw = whole ? bw * n : Math.max(1, Math.floor(bw * f)), dh = whole ? bh * n : Math.max(1, Math.floor(bh * f));
+  const L = Math.max(0, Math.round((innerWidth * dpr - dw) / 2)), T = Math.max(0, Math.round((innerHeight * dpr - dh) / 2));
+  const S = cv.style, set = (k, v) => { if (S[k] !== v) S[k] = v; };
+  set('position', 'fixed'); set('left', L / dpr + 'px'); set('top', T / dpr + 'px');
+  set('width', dw / dpr + 'px'); set('height', dh / dpr + 'px'); set('imageRendering', whole ? 'pixelated' : 'auto');
+  RES_FIT.show = { k: whole ? n : f, whole, dw, dh, dpr };
 }
+function fitCanvas() { resFit(); }
 addEventListener('resize', fitCanvas); fitCanvas();
 new ResizeObserver(fitCanvas).observe(document.documentElement);
 function resetView() { ctx.setTransform(RES, 0, 0, RES, 0, 0); ctx.imageSmoothingEnabled = false; }
@@ -147,7 +205,8 @@ function drawBankFrame(bank, entry, x, y, opt = {}) {
 // rendered label is cached (PIX), so it is only drawn once.
 let FONT = 'Tahoma, Verdana, sans-serif';   // (let: fontpick.js can swap it)
 const fontPx = size => Math.max(8, Math.round(size * 1.1));
-const PIX = new Map(), PIXC = document.createElement('canvas').getContext('2d'), TEXT_RES = 2;
+// (NATIVE RESOLUTION, 2026-11-28: TEXT_RES was a fixed 2; labels are now drawn at the screen's own pixels, RES)
+const PIX = new Map(), PIXC = document.createElement('canvas').getContext('2d'), TEXT_RES = RES;
 // THE COZY FONT: Fredoka (assets/fonts, SIL Open Font License), soft and round. Until it has loaded (a moment) text uses Tahoma;
 // then the cached labels are dropped so everything redraws in it. The phone buttons (touch.js) use it too.
 try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => { document.fonts.add(f); FONT = '"Fredoka", Tahoma, Verdana, sans-serif'; PIX.clear(); TEXTW_MEMO.clear(); }).catch(() => {}); } catch (e) {}
@@ -172,7 +231,8 @@ function pixText(str, px, weight, shades, outline) {
   const S = TEXT_RES, fp = px * S, c = document.createElement('canvas'), g = c.getContext('2d'), font = `${weight} ${fp}px ${FONT}`;
   g.font = font; const tw = g.measureText(str).width, pad = 4, w = Math.ceil(tw) + pad * 2, h = Math.ceil(fp * 1.45) + pad * 2;
   c.width = w; c.height = h; g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round';
-  if (outline) { g.strokeStyle = outline; g.lineWidth = Math.max(2.4, fp / 6); g.strokeText(str, pad, h / 2); }
+  // (NATIVE RESOLUTION: the outline's least width is 1.2 game px, as the 2.4 screen px it was at 2x, so it looks the same at any RES)
+  if (outline) { g.strokeStyle = outline; g.lineWidth = Math.max(1.2 * S, fp / 6); g.strokeText(str, pad, h / 2); }
   const gr = g.createLinearGradient(0, h / 2 - fp * 0.45, 0, h / 2 + fp * 0.45);
   gr.addColorStop(0, shades[0]); gr.addColorStop(0.5, shades[1]); gr.addColorStop(1, shades[2]);
   g.fillStyle = gr; g.fillText(str, pad, h / 2);
@@ -180,7 +240,8 @@ function pixText(str, px, weight, shades, outline) {
 }
 function drawPix(P, x, y, align) {
   const dx = align === 'center' ? x - P.w / 2 : align === 'right' ? x - P.w : x;
-  ctx.drawImage(P.c, Math.round((dx - P.pad) * 2) / 2, Math.round((y - P.h / 2) * 2) / 2, P.c.width / TEXT_RES, P.c.height / TEXT_RES);
+  // (NATIVE RESOLUTION: placed on a whole screen pixel, resSnap; it was a half game pixel, a screen pixel at 2x)
+  ctx.drawImage(P.c, resSnap(dx - P.pad), resSnap(y - P.h / 2), P.c.width / TEXT_RES, P.c.height / TEXT_RES);
 }
 // the colour lifted a little toward white at the top of the letters and deepened at the bottom
 const SHADE_MEMO = new Map(), TEXTW_MEMO = new Map();   // (text runs ~150 times a frame: each colour's shades and each label's width are kept)
@@ -289,7 +350,7 @@ function iconCentered(kind, idx, cx, cy, size) {
   if (!rec) return;
   const [bx, by, bw, bh] = iconBox(b, rec, k + ':' + i);
   const s = size / Math.max(14, rec[2], rec[3]), w = bw * s, h = bh * s;   // scale by the frame (sizes stay as before), centre the visible part
-  ctx.drawImage(img(b.img), rec[0] + bx, rec[1] + by, bw, bh, Math.round((cx - w / 2) * 2) / 2, Math.round((cy - h / 2) * 2) / 2, w, h);
+  ctx.drawImage(img(b.img), rec[0] + bx, rec[1] + by, bw, bh, resSnap(cx - w / 2), resSnap(cy - h / 2), w, h);
 }
 function icon(kind, idx, x, y, scale = 1) {
   if (kind === 'items' && idx >= ITEM2_BASE) { kind = 'items2'; idx -= ITEM2_BASE; scale *= 16 / 18; }

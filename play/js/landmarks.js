@@ -31,25 +31,68 @@ const LANDMARK_FOUND = { r: 130, exp: 0.1 };
 const LM_RING = 1;   // walkable tiles kept clear all the way round a piece
 const LM_CLEAR = new Set(['001', '002', '040', '043', '045', '050', '066']);   // trees, rocks and flowers make way for a set piece
 // which tiles of an area can hold a piece, as a summed table so any rectangle is one lookup
+// (2026-11-29, smoother start-up) the checks that depend only on the world seed (river, cliff ground, water, bridges, side-area
+// paths, plateaus) are worked out ahead by lmStaticSteps, a row of tiles a step, which main.js's start-up runs a slice at a time
+// with breaths for the loading screen (all of it ran inside the first makeOverworld: ~2 s). The two that look at the world being
+// built (walkable ground, the decks) stay in landmarkTable, asked in the same order as before. Only made once the map art is
+// ready (waterRef: cliffGround reads it), as it is when the first world is built; otherwise landmarkTable asks everything itself.
+const LM_STEP_TILES = 32;
+function* lmStaticSteps(R) {
+  if (R._lm || R._lms || typeof waterRef !== 'function' || !waterRef()) return;
+  const ML = regMap(R), W = R.w, H = R.h, river = new Uint8Array(W * H), rest = new Uint8Array(W * H);
+  // (the map picture cliffGround reads: drawn a row of tiles a step, the way world.js's idle painter draws one (MAP_PRE), then read
+  // once in a step of its own; cliffGround and mapBg take it from there exactly as if they had drawn it themselves)
+  if ((R.tileset === 1 || R.tileset === 201) && typeof GROUND_PX === 'object' && !GROUND_PX[R.map]) {
+    const key = R.map, M = MAPS[key];
+    if (M && typeof MAP_BG === 'object' && !MAP_BG[key] && typeof renderMapBgSteps === 'function' && typeof MAP_PRE === 'object' && !MAP_PRE.has(M)) {
+      const noObjA = key !== 'arena2', soft = mapSoft(key), P = { gen: renderMapBgSteps(M, noObjA, soft, true), noObjA, soft, c: null };
+      MAP_PRE.set(M, P);
+      let r = P.gen.next(); while (!r.done) { yield; r = P.gen.next(); }
+      P.c = r.value;
+    }
+    cliffGround(R, R.ox * T + 8, R.oy * T + 8); yield;
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const tx = R.ox + x, ty = R.oy + y, px = tx * T + 8, py = ty * T + 8, i = y * W + x;
+      river[i] = inRiverAt(px, py) ? 1 : 0;
+      rest[i] = cliffGround(R, px, py) || waterTile(ML.tileset, (ML.ground[y * ML.w + x] & 0xff) - 1)
+        || WILDS.bridges.some(b => b && tx >= b.x0 - 3 && tx <= b.x1 + 3 && ty >= b.y - 3 && ty <= b.y + bridgeRows(b) + 2)
+        || (R.subs || []).some(u => (u.path || []).some(([qx, qy]) => Math.abs(qx - tx) <= 2 && Math.abs(qy - ty) <= 2))
+        || (typeof platNear === 'function' && platNear(tx, ty, 3)) ? 1 : 0;
+      // (a step every LM_STEP_TILES tiles, so a slower phone still gets its frames)
+      if ((x + 1) % LM_STEP_TILES === 0 || x === W - 1) yield;
+    }
+  }
+  if (!R._lms) R._lms = { river, rest };
+}
 function landmarkTable(w, R) {
   if (R._lm) return R._lm;
-  const ML = regMap(R), W = R.w, H = R.h, S = new Int32Array((W + 1) * (H + 1));
+  const ML = regMap(R), W = R.w, H = R.h, S = new Int32Array((W + 1) * (H + 1)), St = R._lms;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const tx = R.ox + x, ty = R.oy + y, px = tx * T + 8, py = ty * T + 8;
-    const bad = !mapReach(w.map, px, py) || inRiverAt(px, py) || onDeck(w, px, py) || cliffGround(R, px, py) || waterTile(ML.tileset, (ML.ground[y * ML.w + x] & 0xff) - 1)
+    const bad = St ? !mapReach(w.map, px, py) || St.river[y * W + x] || onDeck(w, px, py) || St.rest[y * W + x]
+      : !mapReach(w.map, px, py) || inRiverAt(px, py) || onDeck(w, px, py) || cliffGround(R, px, py) || waterTile(ML.tileset, (ML.ground[y * ML.w + x] & 0xff) - 1)
       || WILDS.bridges.some(b => b && tx >= b.x0 - 3 && tx <= b.x1 + 3 && ty >= b.y - 3 && ty <= b.y + bridgeRows(b) + 2)
       || (R.subs || []).some(u => (u.path || []).some(([qx, qy]) => Math.abs(qx - tx) <= 2 && Math.abs(qy - ty) <= 2))
       || (typeof platNear === 'function' && platNear(tx, ty, 3));   // (clear of the plateaus and their stairs: plateaus.js)
     S[(y + 1) * (W + 1) + x + 1] = (bad ? 1 : 0) + S[y * (W + 1) + x + 1] + S[(y + 1) * (W + 1) + x] - S[y * (W + 1) + x];
   }
+  R._lms = null;
   return (R._lm = S);
 }
+// (2026-11-29, smoother start-up) LM_FIX: while a plan is searched (planLandmarks, sites.js planSites) nothing is added to or taken
+// from the world, so each area's fixed things are listed once for the whole search, not again for every try (~0.5-0.9 s of the
+// first makeOverworld). Outside a search it is null and every call lists them itself, as before.
+let LM_FIX = null;
 // a random top-left tile where piece L and its ring fit in area R, on open ground with nothing fixed in the way
 function landmarkSpot(w, R, L, r) {
   const S = landmarkTable(w, R), W = R.w, M = LM_RING, a = L.w + M * 2 + 1, b = L.h + M * 2 + 1, spots = [];
   for (let y = 1; y + b < R.h - 1; y++) for (let x = 1; x + a < W - 1; x++)
     if (!(S[(y + b) * (W + 1) + x + a] - S[y * (W + 1) + x + a] - S[(y + b) * (W + 1) + x] + S[y * (W + 1) + x])) spots.push([x, y]);
-  const fixed = w.objects.filter(o => o.box && !LM_CLEAR.has(o.bank) && o.box.x < (R.ox + R.w) * T && o.box.x + o.box.w > R.ox * T);
+  const fix0 = LM_FIX && LM_FIX.objs === w.objects && LM_FIX.n === w.objects.length ? LM_FIX.m.get(R) : null;
+  const fixed = fix0 || w.objects.filter(o => o.box && !LM_CLEAR.has(o.bank) && o.box.x < (R.ox + R.w) * T && o.box.x + o.box.w > R.ox * T);
+  if (LM_FIX && !fix0) { if (LM_FIX.objs !== w.objects || LM_FIX.n !== w.objects.length) { LM_FIX.m.clear(); LM_FIX.objs = w.objects; LM_FIX.n = w.objects.length; } LM_FIX.m.set(R, fixed); }
   for (let t = 0; t < 40 && spots.length; t++) {
     const [x, y] = spots.splice(Math.floor(r() * spots.length), 1)[0], x0 = (R.ox + x) * T, y0 = (R.oy + y) * T, x1 = x0 + a * T, y1 = y0 + b * T;
     if (fixed.some(o => o.box.x < x1 && o.box.x + o.box.w > x0 && o.box.y < y1 && o.box.y + o.box.h > y0)) continue;
@@ -60,7 +103,10 @@ function landmarkSpot(w, R, L, r) {
 }
 function landmarkPlace(w, R, rx, ry, L, z, site = false) {
   const M = LM_RING, x0 = (rx - M) * T, y0 = (ry - M) * T, x1 = (rx + L.w + M + 1) * T, y1 = (ry + L.h + M + 1) * T;
-  w.objects = w.objects.filter(o => !(!o.chest && o.x >= x0 && o.x < x1 && o.bottom >= y0 && o.bottom < y1 && (!o.box || LM_CLEAR.has(o.bank))));
+  // (2026-11-29: the same objects make way, in one pass; the list is only copied when something does)
+  { const A = w.objects; let out = null;
+    for (let i = 0; i < A.length; i++) { const o = A[i], gone = !o.chest && o.x >= x0 && o.x < x1 && o.bottom >= y0 && o.bottom < y1 && (!o.box || LM_CLEAR.has(o.bank)); if (gone) { if (!out) out = A.slice(0, i); } else if (out) out.push(o); }
+    if (out) w.objects = out; }
   for (const it of L.items) {
     const S = z === 2 && SKY_SWAP[it[0]], bank = S ? S[0] : it[0], fi = S ? S[1] : it[1], [, , tx, ty, ground] = it;
     const f = objFrame(bank, fi); if (!f) continue;
@@ -75,9 +121,10 @@ function landmarkPlace(w, R, rx, ry, L, z, site = false) {
   w._grid = null;
 }
 // the search runs once per world seed (a return to town rebuilds the Wilds, the same pieces in the same spots)
+function lmSearch(f) { LM_FIX = { objs: null, n: -1, m: new Map() }; try { return f(); } finally { LM_FIX = null; } }
 const LM_PLAN = {};
 function placeLandmarks(w) {
-  const plan = LM_PLAN[WORLD_SEED] || (LM_PLAN[WORLD_SEED] = planLandmarks(w));
+  const plan = LM_PLAN[WORLD_SEED] || (LM_PLAN[WORLD_SEED] = lmSearch(() => planLandmarks(w)));
   for (const [z, i, ri, rx, ry] of plan) landmarkPlace(w, REGIONS[ri], rx, ry, LANDMARKS[z][i], z);
 }
 function planLandmarks(w) {

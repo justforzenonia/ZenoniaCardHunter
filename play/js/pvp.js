@@ -171,15 +171,33 @@ function hubFrame(x, y, w, h, k = 0.5) {
 // ADVENTURE's window shows the real Hearthvale: the first time the hub is drawn, the town is built off to the side (the same
 // way the title screen builds it), one frame of it is drawn and kept as a picture, and the world is let go
 let HUB_SNAP = null, HUB_SNAP_TRIED = false;
-function hubSnapshot(game, now) {
+// SMOOTHER START-UP (2026-11-29): building that town cost a whole makeOverworld (~1.2 s) in the hub's first frame. The title
+// screen's own Hearthvale (the same town, built the same way at the same spot) is used instead when it is there: main.js's
+// start-up makes the picture from it in idle time on the title (fromW), with its townsfolk, effects and ripples set aside for that
+// one drawing and put back after, and what the screen showed drawn back over it, so the title never shows it. Without it (a hub
+// reached some other way first) the town is built off to the side as before.
+const HUB_SNAP_SET = ['projs', 'strikes', 'fx', 'summons', 'rings', 'sparks', 'floats', 'particles', 'drops', 'slashes', 'circles', 'bolts', 'ripples'];
+function hubSnapshot(game, now, fromW) {
   if (HUB_SNAP || HUB_SNAP_TRIED) return HUB_SNAP; HUB_SNAP_TRIED = true;
+  let put = null, back = null;
   try {
-    const w = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 }); w.player.alpha = 0; w.showTags = false; w.actors = w.actors.filter(a => a === w.player);   // (just the town: no townsfolk and their name tags)
+    let w;
+    if (fromW) {
+      w = fromW; const keep = {}, alpha = w.player.alpha;
+      for (const k of [...HUB_SNAP_SET, 'actors', 'showTags', 'shake', 'flash', 'hitStop']) keep[k] = [k in w, w[k]];
+      put = () => { for (const k in keep) { if (keep[k][0]) w[k] = keep[k][1]; else delete w[k]; } w.player.alpha = alpha; };
+      for (const k of HUB_SNAP_SET) if (Array.isArray(w[k])) w[k] = []; else delete w[k];
+      w.shake = 0; w.flash = null; w.hitStop = 0;
+      back = document.createElement('canvas'); back.width = ctx.canvas.width; back.height = ctx.canvas.height; back.getContext('2d').drawImage(ctx.canvas, 0, 0);
+    } else w = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 });
+    w.player.alpha = 0; w.showTags = false; w.actors = w.actors.filter(a => a === w.player);   // (just the town: no townsfolk and their name tags)
     const cam = { x: Math.round(clamp(ALTAR_W.x - WVW / 2, w.bounds.x0, w.bounds.x1 - WVW)), y: Math.round(ALTAR_W.y - WVH / 2 - 127) };   // (aimed north of the fountain: the row of houses, the hall and the fountain in front)
     ctx.save(); drawWorld(w, cam, w.bg, now); ctx.restore();
     const c = document.createElement('canvas'); c.width = ctx.canvas.width; c.height = ctx.canvas.height; c.getContext('2d').drawImage(ctx.canvas, 0, 0);
     HUB_SNAP = c;
   } catch (e) { HUB_SNAP = null; }
+  try { if (put) put(); } catch (e) {}
+  if (back) { try { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'copy'; ctx.filter = 'none'; ctx.drawImage(back, 0, 0); ctx.restore(); } catch (e) {} }
   return HUB_SNAP;
 }
 // (the painted stand-in, if the town could not be drawn) Hearthvale at dusk, hills, pines, a lit cottage, the road west, drifting clouds and fireflies

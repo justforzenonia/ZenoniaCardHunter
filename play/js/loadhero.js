@@ -11,12 +11,14 @@ const LH = { key: 'zch_ls_hero', sig: null, at: 0, every: 5000, poses: [['cast',
 // saveSlotTag), so playing slot 2 no longer puts its hero on slot 1's loading screen
 LH.key = saveSlotTag(LH.key);
 function lhCapture(pr) {
-  const S = cv.width / VW, W = 80, D = Math.round(W * S), keep = ctx.getImageData(0, 0, D, D), out = [];
+  // (NATIVE RESOLUTION 2026-11-28: the canvas may now be 3x and more; each hero is still drawn at most 2x, O px, as before, so
+  // the saved pictures stay crisp and take no more room in the browser's storage than they did)
+  const S = cv.width / VW, W = 80, D = Math.round(W * S), O = Math.min(D, W * 2), keep = ctx.getImageData(0, 0, D, D), out = [];
   try {
     for (const [anim, t] of LH.poses) {
-      ctx.save(); resetView(); ctx.clearRect(0, 0, W, W); drawPlayerPreview(pr.cls || 0, pr.look || null, null, anim, 2, W / 2, 64, 2, t, true); ctx.restore();
-      const c = document.createElement('canvas'); c.width = c.height = D; const g = c.getContext('2d'); g.drawImage(cv, 0, 0, D, D, 0, 0, D, D);
-      const px = g.getImageData(0, 0, D, D).data; let n = 0; for (let i = 3; i < px.length; i += 16) if (px[i] > 40) n++;
+      ctx.save(); ctx.setTransform(O / W, 0, 0, O / W, 0, 0); ctx.imageSmoothingEnabled = false; ctx.clearRect(0, 0, W, W); drawPlayerPreview(pr.cls || 0, pr.look || null, null, anim, 2, W / 2, 64, 2, t, true); ctx.restore();
+      const c = document.createElement('canvas'); c.width = c.height = O; const g = c.getContext('2d'); g.drawImage(cv, 0, 0, O, O, 0, 0, O, O);
+      const px = g.getImageData(0, 0, O, O).data; let n = 0; for (let i = 3; i < px.length; i += 16) if (px[i] > 40) n++;
       if (n < 40) return null;   // (the hero's art isn't ready yet: try again later)
       out.push(c.toDataURL('image/png'));
     }

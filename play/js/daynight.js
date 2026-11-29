@@ -161,23 +161,31 @@ function drawClock(now) {
   const { P, ff, k } = dayPhaseInfo(pr), nk = nightK(pr), { W, H } = SKY, x0 = Math.round(VW / 2 - W / 2), y0 = 20;
   if (!(now - SKYC._at < SKY.repaint)) { SKYC._at = now; paintSky(SKYC.getContext('2d'), ff, nk, P, now); }   // (its clouds move a pixel every quarter second: no need to repaint it every frame)
   ctx.save(); ctx.imageSmoothingEnabled = false;
+  const pw = 72, px0 = Math.round(VW / 2 - pw / 2), py0 = y0 + H + 1, ct = clockText(pr), bw = Math.round((pw - 8) * Math.max(0, Math.min(1, k)));
   // the frame: a dark outline, a gold bevel (light above, dark below), rivets at the corners
+  const frame = () => {
   ctx.fillStyle = '#1a0e06'; ctx.fillRect(x0 - 3, y0 - 3, W + 6, H + 6);
   ctx.fillStyle = '#e0a63a'; ctx.fillRect(x0 - 2, y0 - 2, W + 4, H + 4);
   ctx.fillStyle = '#fff2b8'; ctx.fillRect(x0 - 2, y0 - 2, W + 4, 1); ctx.fillRect(x0 - 2, y0 - 2, 1, H + 4);
   ctx.fillStyle = '#8a5210'; ctx.fillRect(x0 - 2, y0 + H + 1, W + 4, 1); ctx.fillRect(x0 + W + 1, y0 - 2, 1, H + 4);
   ctx.fillStyle = '#2a1408'; ctx.fillRect(x0 - 1, y0 - 1, W + 2, H + 2);
-  ctx.drawImage(SKYC, x0, y0, W, H);
+  };
+  const rest = () => {
   for (const [rx, ry] of [[x0 - 3, y0 - 3], [x0 + W + 1, y0 - 3], [x0 - 3, y0 + H + 1], [x0 + W + 1, y0 + H + 1]]) { ctx.fillStyle = '#5a3208'; ctx.fillRect(rx, ry, 2, 2); ctx.fillStyle = '#fff2b8'; ctx.fillRect(rx, ry, 1, 1); }
   // the plaque hung from its foot: the time and the phase, with how far through it
-  const pw = 72, px0 = Math.round(VW / 2 - pw / 2), py0 = y0 + H + 1;
   ctx.fillStyle = '#1a0e06'; ctx.fillRect(px0 - 1, py0 - 1, pw + 2, 14);
   ctx.fillStyle = '#e0a63a'; ctx.fillRect(px0, py0, pw, 12); ctx.fillStyle = '#fff2b8'; ctx.fillRect(px0, py0, pw, 1); ctx.fillStyle = '#8a5210'; ctx.fillRect(px0, py0 + 11, pw, 1);
   ctx.fillStyle = '#20121e'; ctx.fillRect(px0 + 2, py0 + 2, pw - 4, 8);
-  text(clockText(pr), VW / 2 - 12, py0 + 6, '#fff6e0', 7.5);
+  text(ct, VW / 2 - 12, py0 + 6, '#fff6e0', 7.5);
   text(P.name, VW / 2 + 21, py0 + 6.2, P.col, 5.5);
   ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(px0 + 4, py0 + 9, pw - 8, 1);
-  ctx.fillStyle = P.col; ctx.fillRect(px0 + 4, py0 + 9, Math.round((pw - 8) * Math.max(0, Math.min(1, k))), 1);
+  ctx.fillStyle = P.col; ctx.fillRect(px0 + 4, py0 + 9, bw, 1);
+  };
+  // HUD LAYER (2026-11-29): the frame, rivets and plaque are kept as one picture per time shown, phase and bar length
+  // (hudbake.js hlBake), and the little sky is drawn over it fresh. Nothing kept lies over the sky's window (the rivets and
+  // the plaque sit outside it), so the sky drawn last comes out as when it was drawn between them.
+  if (typeof hlBake === 'function' && hlBake('clock', 'clk|' + x0 + ',' + y0 + '|' + ct + '|' + P.name + '|' + P.col + '|' + bw, x0 - 3, y0 - 3, W + 6, H + 18, 2, () => { frame(); rest(); })) ctx.drawImage(SKYC, x0, y0, W, H);
+  else { frame(); ctx.drawImage(SKYC, x0, y0, W, H); rest(); }
   ctx.restore();
   // the rent: owed (red) or coming up within 5 days
   const R = pr.rent;

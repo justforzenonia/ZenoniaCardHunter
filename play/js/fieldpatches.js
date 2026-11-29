@@ -100,7 +100,10 @@ function fpatchLay(G, M, set, table, fullAs, inside, allow, rnd) {
   for (const [i, t] of tile) { if (t === 0) continue; M.ground[i] = (M.ground[i] & 0xff00) | ((t === fullAs ? fpatchMix(inside, rnd()) : t) + 1); out.push(i); }
   return out;
 }
-function fieldPatches() {
+// (2026-11-29, smoother start-up) the work is done by fieldPatchSteps, a generator that stops between areas and between the
+// steps of an area: run here at once, or handed to boot.js (zchBootJob), which runs it a slice at a time with breaths for the
+// loading screen before the next script runs (~1.8-4 s in one go before). The same steps in the same order: the same result.
+function* fieldPatchSteps() {
   let s = (WORLD_SEED ^ 0x7a7c4) >>> 0; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296), rr = (a, b) => a + rnd() * (b - a);
   const done = new Set();
   for (const R of REGIONS.filter(r => r.zone >= 0 && FPATCH.zones[r.zone] && r.gen).sort((a, b) => b.ox - a.ox)) {
@@ -113,6 +116,7 @@ function fieldPatches() {
     const nearPlat = (x, y, m = FPATCH.clearPlat) => plats.some(([px, py, pw, ph]) => x > px - m - 1 && x < px + pw + m && y > py - m - 1 && y < py + ph + m);
     const objs = (M.objB || []).map(o => { const r = objRec(String(o[0]).padStart(3, '0'), o[1]); return r ? { x: (o[2] + r[4] + r[2] / 2) / 16, y: (o[3] + r[5] + r[3] - 2) / 16, h: r[3] } : null; }).filter(Boolean);
     const objAt = new Set(objs.filter(o => o.h >= FPATCH.tall).map(o => `${Math.floor(o.x)},${Math.floor(o.y)}`));   // (where trees and rocks stand)
+    yield;
     // 1. SAND
     const S = fpatchGrid(M), ok = new Uint8Array(M.w * M.h);
     for (let y = 0; y < M.h; y++) for (let x = 0; x < M.w; x++) ok[y * M.w + x] = plain(x, y) && !nearPlat(x, y) && !objAt.has(`${x},${y}`) ? 1 : 0;
@@ -120,6 +124,7 @@ function fieldPatches() {
     const seeds = []; for (let y = 5; y < M.h - 5; y++) for (let x = FPATCH.edge + 4; x < M.w - FPATCH.edge - 4; x++) if (okAt(x, y)) seeds.push([x, y]);
     const [lo, hi] = FPATCH.zones[R.zone], want = lo + Math.floor(rnd() * (hi - lo + 1));
     for (let k = 0, tries = 0; k < want && tries < 200; tries++) {
+      yield;
       const c0 = seeds[Math.floor(rnd() * seeds.length)]; if (!c0) break;
       const cx = c0[0] + rnd(), cy = c0[1] + rnd(), rx0 = rr(...FPATCH.rx), ry0 = rr(...FPATCH.ry);
       const lobes = []; for (let j = 0, n = 1 + Math.floor(rnd() * 3); j < n; j++) lobes.push([rr(-1, 1) * 0.85, rr(-1, 1) * 0.75, rr(0.4, 0.7), rr(0.45, 0.8)]);
@@ -133,7 +138,9 @@ function fieldPatches() {
         k++; break;
       }
     }
+    yield;
     const sandCells = new Set(fpatchLay(S, M, 'sand', FPATCH_SAND, 7, FPATCH.sandIn, (x, y) => plain(x, y), rnd));
+    yield;
     // 2. DARK GRASS: under about half the trees, and under the forest walls; only on light grass, a cell away from any sand
     const Dg = fpatchGrid(M);
     for (const o of objs) if (o.h >= FPATCH.tree && !nearPlat(o.x, o.y, 0) && rnd() < FPATCH.treeP) fpatchOval(Dg, o.x + rr(-0.3, 0.3), o.y + rr(-0.2, 0.4), rr(...FPATCH.treeR), rr(...FPATCH.treeRy));
@@ -142,7 +149,9 @@ function fieldPatches() {
       if (y >= 0 && y < M.h && Math.abs(y - (dir > 0 ? 0 : M.h - 1)) > 1) fpatchOval(Dg, x + 0.5, y + 0.5 - dir * 0.5, FPATCH.wallR, rr(1.1, 1.9));
     }
     const nearSand = (x, y) => N8.concat([[0, 0]]).some(([dx, dy]) => sandCells.has((y + dy) * M.w + x + dx));
+    yield;
     fpatchLay(Dg, M, 'dark', FPATCH_DARK, 30, FPATCH.darkIn, (x, y) => base(x, y) && !nearSand(x, y), rnd);
+    yield;
     // 3. the little things, on open cells of a whole ground (not beside rock, water or a wall), never over something already painted
     const kind = t => t === 0 ? 'l' : FPATCH.darkFull.includes(t) ? 'd' : FPATCH.sandFull.includes(t) ? 's' : null;
     for (let y = 1; y < M.h - 1; y++) for (let x = 1; x < M.w - 1; x++) {
@@ -153,4 +162,5 @@ function fieldPatches() {
     }
   }
 }
-try { fieldPatches(); } catch (e) { console.warn('fieldpatches:', e); }
+function fieldPatches() { const it = fieldPatchSteps(); for (let r = it.next(); !r.done; r = it.next()) {} }
+{ const it = fieldPatchSteps(); if (!(window.zchBootJob && zchBootJob('fieldpatches', it))) { try { for (let r = it.next(); !r.done; r = it.next()) {} } catch (e) { console.warn('fieldpatches:', e); } } }

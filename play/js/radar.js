@@ -36,7 +36,9 @@ function drawRadar(world, now) {
     ctx.fillStyle = done ? 'rgba(210,200,170,0.5)' : '#ffd27a'; ctx.beginPath(); ctx.moveTo(q.x, q.y - 3); ctx.lineTo(q.x + 3.2, q.y + 2); ctx.lineTo(q.x - 3.2, q.y + 2); ctx.closePath(); ctx.fill();
     ctx.fillStyle = '#3a2410'; ctx.fillRect(q.x - 0.6, q.y, 1.2, 2);   // (its door)
   }
-  for (const o of world.objects || []) if (o.chest && !o.opened) { const q = dot(o.x, o.bottom != null ? o.bottom : o.y); if (q) { ctx.fillStyle = '#ffd23f'; ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3); } }
+  // (HUD layer, 2026-11-29: the chests come from world.js objProps, its short list of chests and crates in world.objects order,
+  // the list drawWorld itself uses; walking all ~37,000 objects here cost ~1 ms a frame. The same dots in the same order.)
+  for (const o of (typeof objProps === 'function' ? objProps(world) : world.objects) || []) if (o.chest && !o.opened) { const q = dot(o.x, o.bottom != null ? o.bottom : o.y); if (q) { ctx.fillStyle = '#ffd23f'; ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3); } }
   for (const C of world._rcCaves || []) {   // cave mouths (rockcaves.js): a little arch, dim once today's chest is taken
     if (!(pr.rcFound && pr.rcFound[C.key])) continue;   // (a hidden cave, not found yet, stays off the radar)
     const q = dot(C.x, C.y); if (!q) continue; const done = typeof rcToday === 'function' && rcToday(pr, C.key);

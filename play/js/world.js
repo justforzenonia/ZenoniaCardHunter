@@ -81,6 +81,30 @@ function tilesetSoft(c) {
   if (!s) { s = document.createElement('canvas'); s.width = c.width; s.height = c.height; const g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0); g.getImageData(0, 0, 1, 1); TILESET_SOFT.set(c, s); }
   return s;
 }
+// PHONE FRAME WORK, ROUND 2 (2026-11-29): a canvas that has drawn the copy above (art drawn from the graphics card's) stays tied
+// to the graphics card: every read of it waits on the graphics card (~1 ms on this PC however little was drawn; measured: a
+// one-pixel read after one tile 1.6 ms, after a hundred 1.9 ms, after none 0.8 ms), and the old maps paid that for every row of
+// tiles (a 57-row map 83 ms in its steps, 18 ms in one go). A copy made from that copy's pixels (putImageData) is a plain CPU
+// canvas: a map drawn from it is drawn and read on the CPU (the same map 12.6 ms in its steps, a row 0.2 ms). Used only for the
+// maps with nothing but whole tiles on them (mapPlain): every one of their pixels is a copy of a tile pixel, the same on the CPU
+// as on the graphics card (all 27 such maps and every chunk hashed). A map with soft shapes (the sand paths' and lakes' rounded
+// edges, gv0 and vtown) keeps the copy above: its edges' smoothing came out a shade different on the CPU.
+const TILESET_CLEAN = new Map();
+function tilesetClean(c) {
+  if (!(c instanceof HTMLCanvasElement)) return c;
+  let s = TILESET_CLEAN.get(c);
+  if (!s) {
+    const d = tilesetSoft(c), w = c.width, h = c.height;
+    s = document.createElement('canvas'); s.width = w; s.height = h;
+    s.getContext('2d', { willReadFrequently: true }).putImageData(d.getContext('2d').getImageData(0, 0, w, h), 0, 0);
+    TILESET_CLEAN.set(c, s);
+  }
+  return s;
+}
+// the art a map's tiles come from (renderMapBgSteps), and whether the map is only whole tiles (no shapes, shell, trimmed shore
+// or objects painted on: mapPlain)
+const mapArt0 = map => map.z2field ? img(D.world.tilesets[map.tileset]) : tilesetImg(map.tileset);
+const mapPlain = (map, noObjA = true) => noObjA && map.tileset !== 100 && !(map.sandShapes && map.sandShapes.length) && !(map.grassShapes && map.grassShapes.length) && !(map.waterShapes && map.waterShapes.length) && !edgeTrim(map);
 // (A CPU canvas that has drawn from another canvas is slow to read the first time, ~10-15 ms, and ~1 ms each time after: Chrome,
 // measured 2026-11-28. Pictures (<img>) made of the art would avoid that, but a CPU canvas drawn only from pictures is kept as a
 // recording and replayed where it is drawn, and maps and paths came out a shade different that way (chunk hashes); so the art is
@@ -225,7 +249,8 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
   const g = c.getContext('2d', soft ? { willReadFrequently: true } : undefined);
   g.imageSmoothingEnabled = false;
   // (a whole Zenonia 2 map keeps its tiles as drawn: its sky stays sky)
-  const ts0 = map.z2field ? img(D.world.tilesets[map.tileset]) : tilesetImg(map.tileset), ts = soft && ts0 ? tilesetSoft(ts0) : ts0;
+  // (ROUND 2: a map of whole tiles only, on the CPU, is drawn from the plain CPU copy: tilesetClean)
+  const plain = soft && mapPlain(map, noObjA), ts0 = mapArt0(map), ts = soft && ts0 ? (plain ? tilesetClean(ts0) : tilesetSoft(ts0)) : ts0;
   const tile = (t, fl, x, y) => {
     const sx = (t % 16) * T, sy = Math.floor(t / 16) * T;
     if (fl & 3) {
@@ -236,9 +261,15 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
   const shell = map.tileset === 100 ? interiorShell(map) : null;
   const ov = map.overlay, trim = edgeTrim(map);
   yield;
+  // (ROUND 2: drawn a slice at a time (flush), a step is as many tiles as the step size for this kind of map says (bgTune: about
+  // BG_TUNE.ms on this device), each step drawn out at its end; in one go, a row a stop as before. The same tiles in the same order.)
+  const kind = soft ? (plain ? 'map' : 'mapS') : 'mapG';
+  let left = flush ? bgTuneSize(kind) : 0, n = 0;
   for (let ty = 0; ty < map.h; ty++) {
     for (let tx = 0; tx < map.w; tx++) {
       const i = ty * map.w + tx;
+      if (flush && n >= left) { mapFlush(g); bgTuneMark(kind, n); yield; n = 0; left = bgTuneSize(kind); }
+      n++;
       if (shell && shell[i]) { g.fillStyle = '#000'; g.fillRect(tx * T, ty * T, T, T); continue; }
       // (left clear: the open water under the map shows through)
       if (trim && trim[i]) continue;
@@ -248,9 +279,9 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
       const o = ov[i];
       if (o & 0xff) tile((o & 0xff) - 1, 0, tx * T, ty * T);
     }
-    if (flush) mapFlush(g);
-    yield;
+    if (!flush) yield;
   }
+  if (flush) { mapFlush(g); bgTuneMark(kind, n); yield; }
   if (map.sandShapes && ts) { paintSand(g, map.sandShapes, ts, map.sandTile, map.sandRim, map.pathTint); if (flush) mapFlush(g); yield; }
   // (green rings round the desert's oases: worldgen.js)
   if (map.grassShapes && map.grassShapes.length && ts) { paintSand(g, map.grassShapes, ts, map.grassTile, map.grassRim); if (flush) mapFlush(g); yield; }
@@ -544,7 +575,7 @@ function drawFiltered(im, sx, sy, sw, sh, dx, dy, dw, dh, seam = true) {
   if (fcColorOnly(f) && fcTintDraw(im, sx, sy, sw, sh, dx, dy, dw, dh, seam, f)) return;
   const t = ctx.getTransform();
   if (t.b || t.c || t.a <= 0 || t.a !== t.d || !(sw > 0 && sh > 0)) return old();   // (not while squashed by a hit: that size changes every frame)
-  const sk = seam && ctx.drawImage === seamlessImage ? SEAM : 0, DW = (dw + sk) * t.a, DH = (dh + sk) * t.d;
+  const sk = seam && ctx.drawImage === seamlessImage ? SEAM_W : 0, DW = (dw + sk) * t.a, DH = (dh + sk) * t.d;
   if (!(DW > 0 && DH > 0) || DW * DH > 1e6) return old();
   let id = FCACHE.ids.get(im); if (!id) { id = FCACHE.nid++; FCACHE.ids.set(im, id); }
   const sm = ctx.imageSmoothingEnabled;
@@ -1067,7 +1098,7 @@ function drawSpark(s) {
 // game's own shadow tiles (the dark grass patches used to be painted on, standing still; now they move). A lattice
 // of cells in world space, one cloud per cell (its shape and place hashed from the cell), all of it sliding west.
 // Outdoors in the overworld only; none over the Skyreach Isles (smoke, not sky).
-const CLOUD_SHADOW = { cell: [430, 320], speed: [-11, 3], alpha: 0.17, step: 4, col: '#0d3a12', sky: '#24407a', shapes: 8 };   // sky: the same shapes in blue-grey over the cloud islands (green on white cloud read as a stain)
+const CLOUD_SHADOW = { cell: [430, 320], speed: [-11, 3], alpha: 0.17, step: 2, col: '#0d3a12', sky: '#24407a', shapes: 8 };   // sky: the same shapes in blue-grey over the cloud islands (green on white cloud read as a stain)
 let CLOUD_SHAPES = null;
 function cloudShapes() {
   if (CLOUD_SHAPES) return CLOUD_SHAPES;
@@ -1076,11 +1107,19 @@ function cloudShapes() {
   for (let k = 0; k < CLOUD_SHADOW.shapes; k++) {
     const w = 150 + R() * 130, h = 80 + R() * 70, gw = Math.ceil(w / S), gh = Math.ceil(h / S);
     const blobs = Array.from({ length: 3 + Math.floor(R() * 3) }, () => ({ x: 0.2 + R() * 0.6, y: 0.3 + R() * 0.4, rx: 0.18 + R() * 0.2, ry: 0.22 + R() * 0.2 }));
-    const c = document.createElement('canvas'); c.width = gw; c.height = gh; const g = c.getContext('2d'); g.fillStyle = CLOUD_SHADOW.col;
+    // SOFT EDGES (2026-11-28, the user on a phone: "lines on the ground"): the shape used to be hard 4-px steps, which read
+    // as straight lines and blocks drifting over the grass. Now it is drawn at a finer step with a feathered rim
+    // (a smooth fade over the outer ~35% of each blob), and drawn smoothed below, so a cloud's shadow has no edge to see.
+    const c = document.createElement('canvas'); c.width = gw; c.height = gh; const g = c.getContext('2d');
+    const img = g.createImageData(gw, gh), col = CLOUD_SHADOW.col, cr = parseInt(col.slice(1, 3), 16), cg = parseInt(col.slice(3, 5), 16), cb = parseInt(col.slice(5, 7), 16);
     for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
       const u = (x + 0.5) / gw, v = (y + 0.5) / gh;
-      if (blobs.some(b => ((u - b.x) / b.rx) ** 2 + ((v - b.y) / b.ry) ** 2 <= 1)) g.fillRect(x, y, 1, 1);
+      let d = 9; for (const b of blobs) d = Math.min(d, Math.sqrt(((u - b.x) / b.rx) ** 2 + ((v - b.y) / b.ry) ** 2));
+      // (d: 0 at a blob's middle, 1 at its old hard rim; full shade inside 0.65, fading to nothing at 1)
+      const e = Math.max(0, Math.min(1, (1 - d) / 0.35)), a = e * e * (3 - 2 * e), o = (y * gw + x) * 4;
+      img.data[o] = cr; img.data[o + 1] = cg; img.data[o + 2] = cb; img.data[o + 3] = Math.round(a * 255);
     }
+    g.putImageData(img, 0, 0);
     const sky = document.createElement('canvas'); sky.width = gw; sky.height = gh; const q = sky.getContext('2d'); q.drawImage(c, 0, 0); q.globalCompositeOperation = 'source-in'; q.fillStyle = CLOUD_SHADOW.sky; q.fillRect(0, 0, gw, gh);
     CLOUD_SHAPES.push({ c, sky, w: gw * S, h: gh * S });
   }
@@ -1090,7 +1129,7 @@ function drawCloudShadows(world, cam, vw, vh, now) {
   if (!world.overworld || world.interior || world.cave || world.rift) return;
   const t = now / 1000, ox = t * CLOUD_SHADOW.speed[0], oy = t * CLOUD_SHADOW.speed[1], [cw, ch] = CLOUD_SHADOW.cell, shapes = cloudShapes();
   const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-  ctx.save(); ctx.globalAlpha = CLOUD_SHADOW.alpha; ctx.imageSmoothingEnabled = false;
+  ctx.save(); ctx.globalAlpha = CLOUD_SHADOW.alpha; ctx.imageSmoothingEnabled = true;
   const i0 = Math.floor((cam.x - ox - 300) / cw), i1 = Math.floor((cam.x + vw - ox + 40) / cw), j0 = Math.floor((cam.y - oy - 200) / ch), j1 = Math.floor((cam.y + vh - oy + 40) / ch);
   for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
     const r = hash(i, j); if (r < 0.25) continue;   // a clear patch of sky
@@ -1153,10 +1192,42 @@ function drawGloom(w, cam, now) {
 // SEAMS: at a zoom of 1.15 a map pixel is 2.3 screen pixels, so the edges of pieces drawn side by side (a bridge's stones, a
 // sign's panels, shore strips) fall between screen pixels and whatever is underneath shows through as a thin line. While the
 // world is drawn, every cut-out piece is laid a hair larger, so it overlaps the next one.
-const SEAM = 0.25, ctxImage = ctx.drawImage;
+// NATIVE RESOLUTION (2026-11-28, the user: "lines on the ground"): an overlap of 0.25 map px is under one screen pixel at most
+// scales (0.5 at 2x), and two pieces' soft edges falling in the same screen pixel still let a faint line through. While the world
+// is drawn the overlap is SEAM_W: at least one screen pixel (wSnap sets it from the drawing scale), never under SEAM, at most
+// SEAM_MAX (one screen pixel even at 1x). On screen the overlap is always about one screen pixel, whatever the scale.
+const SEAM = 0.25, SEAM_MAX = 1.1, ctxImage = ctx.drawImage;
+let SEAM_W = SEAM;
 function seamlessImage(im, sx, sy, sw, sh, dx, dy, dw, dh) {
-  if (arguments.length === 9) return ctxImage.call(this, im, sx, sy, sw, sh, dx, dy, dw + SEAM, dh + SEAM);
+  if (arguments.length === 9) return ctxImage.call(this, im, sx, sy, sw, sh, dx, dy, dw + SEAM_W, dh + SEAM_W);
   return ctxImage.apply(this, arguments);
+}
+// NATIVE RESOLUTION: after the camera's translate, the world's origin is moved (by under half a screen pixel) onto a whole screen
+// pixel. Everything still in the world then keeps its own place on the screen's pixels as the camera moves a map pixel at a
+// time, so the square-pixel pattern of the art at a fractional scale stays put (no shimmer), and the ground chunks, placed on
+// whole screen pixels too (wGround), stay a fixed fraction of a pixel from the things standing on them.
+function wSnap() {
+  const t = ctx.getTransform(); if (t.b || t.c || !(t.a > 0 && t.d > 0)) { SEAM_W = SEAM; return; }
+  ctx.translate((Math.round(t.e) - t.e) / t.a, (Math.round(t.f) - t.f) / t.d);
+  SEAM_W = Math.min(SEAM_MAX, Math.max(SEAM, 1.02 / Math.min(t.a, t.d)));
+}
+// NATIVE RESOLUTION: the ground chunks laid on whole screen pixels, each one a screen pixel wider than its share, under the next:
+// chunk k covers from round(a * x + e) to at least round(a * (x + w) + e) + 0.5, where chunk k + 1 begins, so no screen pixel
+// between two chunks is left part-covered at any scale (tools/test/nativeres_math.js checks it). Drawn in screen pixels with
+// square pixels; false when the drawing is turned or skewed (the caller lays them the old way then).
+function wGround(bg, cam, vw) {
+  const t = ctx.getTransform(); if (t.b || t.c || !(t.a > 0 && t.d > 0)) return false;
+  // (E, F: the origin, a whole screen pixel after wSnap, so each chunk's place is the same fraction off every frame)
+  const E = Math.round(t.e), F = Math.round(t.f);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+  try {
+    for (const ch of bg.chunks) if (ch.x < cam.x + vw + 4 && ch.x + ch.w > cam.x - 4) {
+      const im = bg.lazy ? chunkCanvas(bg, ch) : ch.c; if (!im) continue;
+      const L = Math.round(t.a * ch.x) + E, T = F;
+      ctxImage.call(ctx, im, 0, 0, ch.w, im.height, L, T, ch.w * t.a + 1, im.height * t.d);   // (the plain drawImage: exact sizes, no seam added)
+    }
+  } finally { ctx.restore(); }
+  return true;
 }
 // THE SKY BELOW the Skyreach Isles: under the see-through sky a deep blue falls away, with two layers of pixel cloud far below
 // drifting on the wind and sliding slower than the islands as you walk (the nearer layer faster), and every island casting its
@@ -1211,12 +1282,14 @@ function drawWorld(world, cam, bg, now) {
   const sx = world.shake ? rand(-world.shake, world.shake) : 0, sy = world.shake ? rand(-world.shake, world.shake) : 0;
   ctx.scale(Z, Z);
   ctx.translate(Math.round(-cam.x + sx), Math.round(-cam.y + sy));
+  wSnap();   // (NATIVE RESOLUTION: the origin on a whole screen pixel, and the seam overlap for this scale)
   if (skyView) for (const ch of bg.chunks) if (ch.c && ch.x < cam.x + vw + 4 && ch.x + ch.w > cam.x - 40) ctx.drawImage(chunkShadow(ch), ch.x + SKY_BELOW.shadow[0], SKY_BELOW.shadow[1]);
   // B8 (2026-11-27): the seam fix (seamlessImage) is put on only from the ground chunks through the objects and people (the
   // pieces laid side by side: ground strips, bridges, signs, shores) and taken off after world.decor; the sky, effects, particles,
   // the overlays and the damage numbers are drawn with the plain drawImage
   ctx.drawImage = seamlessImage;
-  if (bg && bg.chunks) { for (const ch of bg.chunks) if (ch.x < cam.x + vw + 4 && ch.x + ch.w > cam.x - 4) { const im = bg.lazy ? chunkCanvas(bg, ch) : ch.c; ctx.drawImage(im, ch.x, 0, ch.w + 0.5, im.height); } if (bg.lazy) tendChunks(bg, cam, vw); }   // (a hair wider than it is, under the next chunk: at this zoom their edges fall between screen pixels and left a line)
+  // (NATIVE RESOLUTION: wGround lays them on whole screen pixels; the old way below only if the drawing is turned)
+  if (bg && bg.chunks) { if (!wGround(bg, cam, vw)) for (const ch of bg.chunks) if (ch.x < cam.x + vw + 4 && ch.x + ch.w > cam.x - 4) { const im = bg.lazy ? chunkCanvas(bg, ch) : ch.c; ctx.drawImage(im, ch.x, 0, ch.w + 0.5, im.height); } if (bg.lazy) tendChunks(bg, cam, vw); }   // (a hair wider than it is, under the next chunk: at this zoom their edges fall between screen pixels and left a line)
   else ctx.drawImage(bg, world.bgX, world.bgY);
   if (world.decorBehind) world.decorBehind(world, now);
   for (const d of world.drops) if (d.x > cam.x - 40 && d.x < cam.x + vw + 40 && d.y > cam.y - 30 && d.y < cam.y + vh + 60) drawDropHop(d, now);   // (only what is on screen)
@@ -1302,6 +1375,7 @@ function drawWorld(world, cam, bg, now) {
   ctx.save();
   ctx.scale(Z, Z);
   ctx.translate(Math.round(-cam.x), Math.round(-cam.y));
+  wSnap(); SEAM_W = SEAM;   // (NATIVE RESOLUTION: the same whole-pixel origin; the seam fix is off here)
   drawCloudShadows(world, cam, vw, vh, now);   // over everything on the ground, under the damage numbers
   if (world.lateDraw) { for (const f of world.lateDraw) f(); world.lateDraw = []; }   // labels kept clear of the night's tint (a black hole's plate)
   if (world.platePops && world.platePops.length) drawPlatePops(world, performance.now());
@@ -1974,7 +2048,8 @@ function chunkCanvas(bg, ch) {
       paintOverworld(g, ch.x, ch.x + ch.w, bg.height);
       ch.used = performance.now(); return c;
     }
-    // (needed now: its job's steps left, or the whole chunk, in one go)
+    // (needed now: its job's steps left, or the whole chunk, in one go; BG_JOB.syncs counts these, BG_JOB.early those not started)
+    BG_JOB.syncs++; if (!ch.job) BG_JOB.early++;
     bgJobRun(bg, ch, Infinity);
   }
   ch.used = performance.now();
@@ -1996,7 +2071,59 @@ function chunkCanvas(bg, ch) {
 // its job is done. Chunks up to BG_JOB.ahead chunks past the view get jobs, nearest first. A chunk needed on screen before its job
 // is done is finished at once (chunkCanvas): the steps left run in one go; one not started is painted the quickest way (J.sync:
 // each step in one go, no one-pixel reads).
-const BG_JOB = { slice: 2.5, ahead: 2, px: 131072, dl: Infinity, last: null };
+const BG_JOB = { slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, last: null, syncs: 0, early: 0 };
+// PHONE FRAME WORK, ROUND 2 (2026-11-29; the user's phone, report PFY67D: 150 idle calls of 20-43 ms, the phone ~10-15x slower
+// than this PC at this work). STEPS SIZED BY THE DEVICE (bgTune): each kind of step whose size can be chosen (tiles of a map, the
+// ground's parts between two draw-outs, z2tint's bands, the bands put on the graphics card) measures how long it took (bgJobRun
+// times every step, the step says what it was: bgTuneMark) and its next size is set from that, so a step takes about BG_TUNE.ms
+// on whatever device this is: size = last size x goal / time (at most x1.5 up, x0.5 down a step). A step that must wait on the
+// graphics card has a floor no size can go under (the wait itself, ~1 ms here); its goal is then 1.5 x that floor, so it does not
+// shrink into many waits for nothing. Never more than fits before the idle deadline (bgTuneSize scales it down to what is left).
+// Touch devices start each kind small (touch), others at the old sizes (def). BG_TUNE.log (an array, tests only) keeps
+// [kind, size, ms] of each step.
+const BG_TUNE = { ms: 2, mark: null, units: 0, log: null, s: {}, kinds: {
+  map: { def: 128, touch: 24, min: 4, max: 16384 }, mapS: { def: 64, touch: 16, min: 4, max: 16384 }, mapG: { def: 64, touch: 16, min: 4, max: 16384 },
+  po: { def: 4, touch: 1, min: 1, max: 256 },
+  z2r: { def: 1 << 19, touch: 131072, min: 8192, max: 1 << 22 }, z2t: { def: 65536, touch: 8192, min: 2048, max: 1 << 21 }, z2f: { def: 16384, touch: 2048, min: 1024, max: 1 << 21 },
+  out: { def: 131072, touch: 16384, min: 4096, max: 1 << 21 } } };
+function bgTuneState(kind) {
+  let s = BG_TUNE.s[kind];
+  if (!s) { const K = BG_TUNE.kinds[kind]; s = BG_TUNE.s[kind] = { n: monCapOn() ? K.touch : K.def, floor: Infinity, ms: 0, steps: 0, worst: 0 }; }
+  return s;
+}
+const bgTuneGoal = s => Math.max(BG_TUNE.ms, s.floor === Infinity ? 0 : s.floor * 1.5);
+// the size for the next step of this kind (what is left of the idle slice permitting)
+function bgTuneSize(kind) {
+  const s = bgTuneState(kind), K = BG_TUNE.kinds[kind], dl = BG_JOB.dl;
+  if (dl === Infinity || !s.steps) return s.n;
+  const room = dl - performance.now(), goal = bgTuneGoal(s);
+  return room >= goal ? s.n : Math.max(K.min, Math.floor(s.n * Math.max(0, room) / goal));
+}
+// a step says what it was, just before it stops (bgJobRun notes its time)
+function bgTuneMark(kind, units) { BG_TUNE.mark = kind; BG_TUNE.units = units; }
+function bgTuneNote(kind, units, ms) {
+  const s = bgTuneState(kind), K = BG_TUNE.kinds[kind];
+  s.steps++; s.ms = ms; if (ms > s.worst) s.worst = ms;
+  // (the floor: the quickest step seen, let rise slowly so it follows the device)
+  s.floor = Math.min(s.floor === Infinity ? ms : s.floor * 1.02 + 0.002, ms);
+  if (BG_TUNE.log) BG_TUNE.log.push([kind, units, +ms.toFixed(3)]);
+  const goal = bgTuneGoal(s);
+  // (a short last step of a map or a band says little, unless it ran long)
+  if (units < s.n * 0.5 && ms <= goal) return;
+  // (one long step alone may be the graphics card or the collector, not the size: the size goes down after two long steps in a
+  // row, or one over 4 x the goal; at most to a half a time)
+  if (ms > goal) { const once = !s.over && ms < goal * 4; s.over = true; if (once) return; } else s.over = false;
+  const f = Math.min(1.5, Math.max(0.5, goal / Math.max(ms, 0.01)));
+  s.n = Math.max(K.min, Math.min(K.max, Math.round(Math.max(units, 1) * f)));
+}
+// ROUND 2: while a menu is open the hero stands still (the inventory, the pause menu...): the ground jobs wait, unless a chunk
+// near the view (half a screen past either side) is still unpainted
+function bgMenuWait(bg, cam, vw) {
+  if (!(window.GAME && GAME.menu) || !bg || !bg.chunks) return false;
+  const a = cam.x - vw / 2, b = cam.x + vw * 1.5;
+  for (const ch of bg.chunks) if (!ch.c && ch.x < b && ch.x + ch.w > a) return false;
+  return true;
+}
 const BG_SOFT = { willReadFrequently: true }, BG_POOL = [];
 // does a chunk get pixel passes? (z2tint.js wraps this)
 function chunkNeedsPixels(bg, ch) { return false; }
@@ -2016,6 +2143,12 @@ function* chunkSteps(bg, ch, J) {
     if (!MAPS[key] || J.done.has(key)) continue;
     const soft = mapSoft(key), map = MAPS[key], noObjA = key !== 'arena2';
     if (!MAP_BG[key] && !J.sync) {
+      // (ROUND 2: the art's CPU copies a map is drawn from, each made in a step of its own)
+      const a0 = soft ? mapArt0(map) : null;
+      if (a0 instanceof HTMLCanvasElement) {
+        if (!TILESET_SOFT.has(a0)) { tilesetSoft(a0); yield; }
+        if (mapPlain(map, noObjA) && !TILESET_CLEAN.has(a0)) { tilesetClean(a0); yield; }
+      }
       let P = MAP_PRE.get(map);
       if (!P || P.soft !== soft || P.noObjA !== noObjA) MAP_PRE.set(map, P = { gen: renderMapBgSteps(map, noObjA, soft, true), noObjA, soft, c: null });
       while (!P.c) { const r = P.gen.next(); if (r.done) { P.c = r.value; break; } yield; }
@@ -2046,15 +2179,23 @@ function* chunkSteps(bg, ch, J) {
   if (!c) { c = document.createElement('canvas'); c.width = ch.w; c.height = H; }
   c.busy = true; J.pool = c;
   const g = c.getContext('2d', soft ? BG_SOFT : undefined);
+  // (ROUND 2: a new CPU work canvas first draws the water tile's CPU copy once and is read, in a step of its own, so it is tied to
+  // the graphics card from the start, as every work canvas was before: the maps it now draws can be plain CPU canvases (tilesetClean),
+  // and a fresh canvas that met those first drew the trails' and bridges' soft edges a shade different (chunk hashes); ctxFresh then
+  // clears it)
+  if (soft && !c.primed) { const W = waterRef(); if (W) { CTX_DRAW.call(g, tilesetSoft(W.tile), 0, 0); g.getImageData(0, 0, 1, 1); c.primed = true; if (!J.sync) yield; } }
   // (a canvas used before starts afresh: cleared, and every drawing setting back to its default, as a new canvas has them)
   ctxFresh(g, c);
   g.imageSmoothingEnabled = false;
   if (soft) g.drawImage = softDrawImage;
   J.c = c; J.g = g;
   g.save(); g.translate(-ch.x, 0);
-  try { if (J.sync) paintOverworld(g, ch.x, ch.x + ch.w, H); else { yield* paintOverworldSteps(g, ch.x, ch.x + ch.w, H); paintOverworldAfter(g, ch.x, ch.x + ch.w, H); } } finally { g.restore(); }
+  // (ROUND 2: on the CPU work canvas the ground is drawn out every few parts (a one-pixel read, bgTune 'po'), so no single read at
+  // the end draws the whole chunk: that read was 3-5 ms here, 40-75 ms on the phone)
+  const fl = soft && !J.sync ? () => g.getImageData(0, 0, 1, 1) : null;
+  try { if (J.sync) paintOverworld(g, ch.x, ch.x + ch.w, H); else { yield* paintOverworldSteps(g, ch.x, ch.x + ch.w, H, fl); paintOverworldAfter(g, ch.x, ch.x + ch.w, H); } } finally { g.restore(); }
   if (!soft) { c.busy = false; return c; }
-  if (!J.sync) { yield; g.getImageData(0, 0, 1, 1); yield; }
+  if (!J.sync) { yield; g.getImageData(0, 0, 1, 1); bgTuneMark('po', 1); yield; }
   // 3) the pixel passes
   yield* chunkPixelSteps(bg, ch, J);
   // 4) onto a canvas of the graphics card (what is drawn each frame, as before), a band of rows a step: the pixels a pass kept
@@ -2062,12 +2203,13 @@ function* chunkSteps(bg, ch, J) {
   const out = document.createElement('canvas'); out.width = ch.w; out.height = H;
   const o = out.getContext('2d'); o.imageSmoothingEnabled = false;
   const L = (J.px || []).find(q => q.x0 === ch.x && q.w === ch.w && q.H === H && q.d);
-  const rows = J.sync ? H : Math.max(8, Math.floor(BG_JOB.px / ch.w));
-  for (let y = 0; y < H; y += rows) {
+  // (ROUND 2: the band's size from bgTune 'out')
+  for (let y = 0, rows = 0; y < H; y += rows) {
+    rows = J.sync ? H : Math.max(1, Math.floor(bgTuneSize('out') / ch.w));
     const h = Math.min(rows, H - y);
     if (L) o.putImageData(new ImageData(new Uint8ClampedArray(L.d.buffer, L.d.byteOffset + y * ch.w * 4, h * ch.w * 4), ch.w, h), 0, y);
     else o.putImageData(g.getImageData(0, y, ch.w, h), 0, y);
-    if (!J.sync && y + h < H) yield;
+    if (!J.sync && y + h < H) { bgTuneMark('out', h * ch.w); yield; }
   }
   c.busy = false;
   return out;
@@ -2100,9 +2242,12 @@ function bgJobRun(bg, ch, budget) {
   const step = () => { r = J.gen.next(); };
   try {
     for (;;) {
+      BG_TUNE.mark = null;
       const ts = performance.now();
       if (typeof PMEMO !== 'undefined' && PMEMO.asWorld) PMEMO.asWorld(step); else step();
       const te = performance.now(); J.step = te - ts; J.n++;
+      // (ROUND 2: the step's time sets the next size of its kind, bgTune; in one go nothing is measured)
+      if (BG_TUNE.mark && !sync) bgTuneNote(BG_TUNE.mark, BG_TUNE.units, J.step);
       if (r.done || (!sync && te + Math.min(J.step, budget * 0.6) > dl)) break;
     }
   } catch (e) { if (J.pool) J.pool.busy = false; ch.job = null; BG_JOB.dl = Infinity; if (sync) throw e; return false; }
@@ -2120,13 +2265,16 @@ function bgJobRun(bg, ch, budget) {
 // BG_IDLE.ms keeps the last idle calls' times (tests).
 const BG_IDLE = { bg: null, cam: { x: 0 }, vw: 0, id: 0, ms: [] };
 function bgIdleNext(bg, cam, vw) {
-  let best = null, bd = Infinity; const mid = cam.x + vw / 2, far = BG_CHUNK * BG_JOB.ahead;
+  // (ROUND 2: a chunk takes longer on a phone, so a touch device starts its jobs a chunk further ahead: BG_JOB.aheadTouch)
+  let best = null, bd = Infinity; const mid = cam.x + vw / 2, far = BG_CHUNK * (monCapOn() ? BG_JOB.aheadTouch : BG_JOB.ahead);
   for (const ch of bg.chunks) if (!ch.c && ch.x < cam.x + vw + far && ch.x + ch.w > cam.x - far) { const d = Math.abs(ch.x + ch.w / 2 - mid); if (d < bd) { bd = d; best = ch; } }
   return best;
 }
 function bgIdlePaint(dl) {
   const Q = BG_IDLE; Q.id = 0;
   const bg = Q.bg; if (!bg || !waterRef()) return;
+  // (ROUND 2: in a menu the jobs wait (bgMenuWait); drawWorld's tendChunks asks again once it is closed)
+  if (bgMenuWait(bg, Q.cam, Q.vw)) { Q.waits = (Q.waits || 0) + 1; return; }
   const t0 = performance.now(), left = dl && !dl.didTimeout ? dl.timeRemaining() - 0.5 : BG_JOB.slice, budget = Math.min(BG_JOB.slice, left);
   if (budget < 1) { bgIdleAsk(); return; }
   // (one slice; a chunk finished early leaves the rest of the slice to the next one)
@@ -2185,8 +2333,15 @@ function paintOverworld(g, X0, X1, H) {
   paintOverworldAfter(g, X0, X1, H);
 }
 function paintOverworldAfter(g, X0, X1, H) {}
-function* paintOverworldSteps(g, X0, X1, H) {
+function* paintOverworldSteps(g, X0, X1, H, fl = null) {
   let ty = performance.now();
+  // (ROUND 2, fl: the chunk job's draw-out (a one-pixel read). Given, a stop comes after every bgTune 'po' parts that drew
+  // something here (a region near this chunk, a crossing, a river), each drawn out first; else after PO_STEP ms as before)
+  let u = 0, lim = fl ? bgTuneSize('po') : 0;
+  const due = (w = true) => fl ? w && ++u >= lim : performance.now() - ty > PO_STEP;
+  const cut = () => { if (fl) { fl(); bgTuneMark('po', u); u = 0; } };
+  const rest = () => { ty = performance.now(); if (fl) lim = bgTuneSize('po'); };
+  const near = r => r.ox * T < X1 + 4 * T && (r.ox + r.w) * T > X0 - 4 * T;
   const hit = (a, b) => a * T < X1 && b * T > X0;   // tile columns [a, b) overlap this chunk?
   g.fillStyle = '#0b120e'; g.fillRect(X0, 0, X1 - X0, H);
   // 1) the empty space around the maps is open water (the same Zenonia 2 water as everywhere); lava lands stand in
@@ -2205,8 +2360,8 @@ function* paintOverworldSteps(g, X0, X1, H) {
     if (!LAVA_TS.has(r.tileset)) { g.fillStyle = waterPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T); return; }
     g.fillStyle = lavaPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T);
   };
-  for (let i = 0; i < REGIONS.length; i++) { s1(REGIONS[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
-  yield; ty = performance.now();
+  for (let i = 0; i < REGIONS.length; i++) { s1(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
+  if (!fl) { yield; ty = performance.now(); }
   // 2) the maps themselves, and any smaller map stacked above or below one (with the path that joins them)
   const s2 = (r, i) => {
     if (!hit(r.ox, r.ox + r.w)) return;
@@ -2237,8 +2392,8 @@ function* paintOverworldSteps(g, X0, X1, H) {
       if (wet.length) { if (LAVA_TS.has(r.tileset)) g.filter = LAVA_STONE; stoneBridgeNS(g, x0, wet[0] * T - 6, w, wet.length * T + 12); g.filter = 'none'; }
     }
   };
-  for (let i = 0; i < REGIONS.length; i++) { s2(REGIONS[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
-  yield; ty = performance.now();
+  for (let i = 0; i < REGIONS.length; i++) { s2(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
+  if (!fl) { yield; ty = performance.now(); }
   // 2a) the lake shore along Hearthvale's south edge, in Zenonia 2's lake colours (as the river banks)
   const town = REGIONS[REGIONS.length - 1];
   if (hit(town.ox, town.ox + town.w)) {
@@ -2286,22 +2441,22 @@ function* paintOverworldSteps(g, X0, X1, H) {
     if (gs > bd.x0 + 1) { g.fillRect((bd.x0 + 1) * T, bd.y * T - 2, (gs - bd.x0 - 1) * T, 2); g.fillRect((bd.x0 + 1) * T, (bd.y + rows) * T, (gs - bd.x0 - 1) * T, 2); }
     if (bd.x1 > ge + 1) { g.fillRect((ge + 1) * T, bd.y * T - 2, (bd.x1 - ge - 1) * T, 2); g.fillRect((ge + 1) * T, (bd.y + rows) * T, (bd.x1 - ge - 1) * T, 2); }
   };
-  for (let i = 0; i < WILDS.bridges.length; i++) { s3(WILDS.bridges[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
-  yield; ty = performance.now();
+  for (let i = 0; i < WILDS.bridges.length; i++) { s3(WILDS.bridges[i], i); if (due(!!WILDS.bridges[i] && hit(WILDS.bridges[i].x0, WILDS.bridges[i].x1 + 1))) { cut(); yield; rest(); } }
+  if (!fl) { yield; ty = performance.now(); }
   // 3) rivers in the gaps between maps: the tileset's own water tiles in the green lands, coloured flow elsewhere
   for (let i = 0; i + 1 < REGIONS.length; i++) {
     if (!WILDS.bridges[i] && ((MAPS[REGIONS[i].map] || {}).z2field || (MAPS[REGIONS[i + 1].map] || {}).z2field)) continue;   // (no river between whole Zenonia 2 maps: they join by their exits)
     const S = riverShape(i);
     if (S.x0 > X1 || S.x1 < X0) continue;
     paintRiver(g, i, 0, H);
-    if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); }
+    if (due()) { cut(); yield; rest(); }
   }
-  yield; ty = performance.now();
+  if (!fl) { yield; ty = performance.now(); }
   // 3b) the maps' big painted objects go on after the rivers, so a tree at a map's edge hangs over the water instead of
   //     being cut off along the edge
   const sObj = r => { if (!hit(r.ox - 4, r.ox + r.w + 4)) return; drawObjA(g, MAPS[r.map], r.ox * T, r.oy * T); for (const u of r.subs || []) drawObjA(g, MAPS[u.map], u.ox * T, u.oy * T); };
-  for (let i = 0; i < REGIONS.length; i++) { sObj(REGIONS[i]); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
-  yield; ty = performance.now();
+  for (let i = 0; i < REGIONS.length; i++) { sObj(REGIONS[i]); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
+  if (!fl) { yield; ty = performance.now(); }
   // 4) zone mood tints over each region's column
   const s4 = (r, i) => {
     const tint = r.zone >= 0 && ZONES[r.zone].tint;
@@ -2319,8 +2474,8 @@ function* paintOverworldSteps(g, X0, X1, H) {
     if (i === REGIONS.length - 1) { g.fillStyle = tint; g.fillRect((r.ox + r.w) * T, 0, (WILDS.w - r.ox - r.w) * T, H); } else if (!skyBy(nx)) fade(r.ox + r.w, x1);
     g.restore();
   };
-  for (let i = 0; i < REGIONS.length; i++) { s4(REGIONS[i], i); if (performance.now() - ty > PO_STEP) { yield; ty = performance.now(); } }
-  yield; ty = performance.now();
+  for (let i = 0; i < REGIONS.length; i++) { s4(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
+  if (!fl) { yield; ty = performance.now(); }
 }
 let OVERWORLD_BG = null;
 // only grass lands get the lime bank: the Frozen Abyss and Frostmere share a green land's tileset

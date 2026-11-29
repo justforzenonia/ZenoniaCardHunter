@@ -932,7 +932,8 @@ function jmapDeco(g, kind, x, y, s, q, P) {
 // the parchment, the raised lands and their drawings never change: painted once at full canvas size, then reused
 function jmapBg() {
   if (JMAP.bg) return JMAP.bg;
-  const c = document.createElement('canvas'); c.width = VW * 2; c.height = VH * 2; const g = c.getContext('2d'); g.scale(2, 2);
+  // (NATIVE RESOLUTION 2026-11-28: at the screen's own pixels, RES; it was a fixed 2x)
+  const c = document.createElement('canvas'); c.width = Math.round(VW * RES); c.height = Math.round(VH * RES); const g = c.getContext('2d'); g.scale(c.width / VW, c.height / VH);
   const gr = g.createRadialGradient(VW / 2, VH / 2, 40, VW / 2, VH / 2, VW * 0.7); gr.addColorStop(0, '#efe0b8'); gr.addColorStop(1, '#dcc391');
   g.fillStyle = gr; g.fillRect(0, 0, VW, VH);
   const q = jmapRng(7);

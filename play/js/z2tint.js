@@ -62,26 +62,47 @@ const Z2T_BAND = 65536;
     const g = J.g, H = J.c.height;
     for (const [a, b] of z2Spans()) {
       const x0 = Math.max(a, ch.x), x1 = Math.min(b, ch.x + ch.w); if (x1 <= x0) continue;
-      const w = x1 - x0, rows = J.sync ? H : Math.max(8, Math.floor(Z2T_BAND / w));
+      // (ROUND 2: read and recoloured in separate steps. A read waits on the graphics card (~1 ms here however small), so the
+      // pixels are read in big bands (world.js bgTune 'z2r'); the recolouring is the CPU's alone, in bands of bgTune 'z2t' (about
+      // BG_TUNE.ms each on this device). A stretch over the whole chunk is not put back on the work canvas: world.js puts the kept
+      // pixels (J.px) on the graphics card's canvas, and the work canvas is not read again. The same colours: each pixel is
+      // recoloured on its own.)
+      const w = x1 - x0, keep = x0 === ch.x && w === ch.w, tune = typeof bgTuneSize === 'function';
       let all = null;
-      for (let y = 0; y < H; y += rows) {
-        const h = Math.min(rows, H - y), id = g.getImageData(x0 - ch.x, y, w, h);
-        z2TintData(id.data); g.putImageData(id, x0 - ch.x, y);
-        if (h === H) all = id.data; else { if (!all) all = new Uint8ClampedArray(w * H * 4); all.set(id.data, y * w * 4); }
-        if (!J.sync) yield;
+      if (J.sync || !tune) {
+        const rows = J.sync ? H : Math.max(8, Math.floor(Z2T_BAND / w));
+        for (let y = 0; y < H; y += rows) {
+          const h = Math.min(rows, H - y), id = g.getImageData(x0 - ch.x, y, w, h);
+          z2TintData(id.data); if (!keep) g.putImageData(id, x0 - ch.x, y);
+          if (h === H) all = id.data; else { if (!all) all = new Uint8ClampedArray(w * H * 4); all.set(id.data, y * w * 4); }
+          if (!J.sync) yield;
+        }
+      } else {
+        all = new Uint8ClampedArray(w * H * 4);
+        for (let yr = 0, yt = 0; yt < H;) {
+          if (yt >= yr) {
+            const h = Math.min(H - yr, Math.max(1, Math.floor(bgTuneSize('z2r') / w)));
+            all.set(g.getImageData(x0 - ch.x, yr, w, h).data, yr * w * 4); yr += h;
+            bgTuneMark('z2r', w * h); yield; continue;
+          }
+          const h = Math.min(yr - yt, Math.max(1, Math.floor(bgTuneSize('z2t') / w))), band = new Uint8ClampedArray(all.buffer, yt * w * 4, h * w * 4);
+          z2TintData(band); if (!keep) g.putImageData(new ImageData(band, w, h), x0 - ch.x, yt); yt += h;
+          bgTuneMark('z2t', w * h); yield;
+        }
       }
       (J.px = J.px || []).push({ x0, w, H, d: all });
     }
     // past each end of the stretch (over the river and into the town) the colours fade back to the town's own over Z2T_FADE px
     for (const [a, b] of z2Spans()) for (const [f0, dir] of [[a - Z2T_FADE, 1], [b, -1]]) {
       const x0 = Math.max(f0, ch.x), x1 = Math.min(f0 + Z2T_FADE, ch.x + ch.w); if (x1 <= x0) continue;
-      const wd = x1 - x0, rows = J.sync ? H : Math.max(8, Math.floor(Z2T_BAND / wd));
-      for (let y = 0; y < H; y += rows) {
+      const wd = x1 - x0, tune = typeof bgTuneSize === 'function';
+      for (let y = 0, rows = 0; y < H; y += rows) {
+        rows = J.sync ? H : Math.max(1, Math.floor((tune ? bgTuneSize('z2f') : Z2T_BAND) / wd));
         const h = Math.min(rows, H - y), id = g.getImageData(x0 - ch.x, y, wd, h), d = id.data;
         for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 8) continue; const px = x0 + ((i >> 2) % wd), k = dir > 0 ? (px - f0) / Z2T_FADE : 1 - (px - f0) / Z2T_FADE, o = z2TintPx(d[i], d[i + 1], d[i + 2]);
           d[i] += ((o >> 16) - d[i]) * k; d[i + 1] += (((o >> 8) & 255) - d[i + 1]) * k; d[i + 2] += ((o & 255) - d[i + 2]) * k; }
         g.putImageData(id, x0 - ch.x, y);
-        if (!J.sync) yield;
+        if (!J.sync) { if (tune) bgTuneMark('z2f', wd * h); yield; }
       }
     }
   };

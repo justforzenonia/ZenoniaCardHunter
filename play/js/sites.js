@@ -31,7 +31,7 @@ function planSites(w) {
   return out;
 }
 function placeSites(w) {
-  const plan = SITE_PLAN[WORLD_SEED] || (SITE_PLAN[WORLD_SEED] = planSites(w)), pr = window.GAME && GAME.profile, today = dayNo(), done = (pr && pr.sites) || {};
+  const plan = SITE_PLAN[WORLD_SEED] || (SITE_PLAN[WORLD_SEED] = typeof lmSearch === 'function' ? lmSearch(() => planSites(w)) : planSites(w)), pr = window.GAME && GAME.profile, today = dayNo(), done = (pr && pr.sites) || {};
   w.sites = [];
   for (const S of plan) {
     const R = REGIONS[S.ri], L = SITES.pieces[R.zone][S.i], [rx, ry] = S.at, cx = (rx + SITES.chestAt[0]) * T, cy = (ry + SITES.chestAt[1]) * T;

@@ -41,10 +41,10 @@ const pfitLowEnd = () => {
   if (PFIT.low == null) { const n = navigator, m = n.deviceMemory, c = n.hardwareConcurrency; PFIT.low = (m > 0 && m <= 4) || (c > 0 && c <= 4); }
   return PFIT.low;
 };
-const pfitWanted = () => typeof TOUCH !== 'undefined' && TOUCH.on && typeof SET !== 'undefined' && !SET.fast && !SET.fastAsked && typeof RES !== 'undefined' && RES !== 1;
+const pfitWanted = () => typeof TOUCH !== 'undefined' && TOUCH.on && typeof SET !== 'undefined' && !SET.fast && !SET.fastAsked && typeof RES_FIT !== 'undefined' && !RES_FIT.fast;   // (NATIVE RESOLUTION 2026-11-28: RES_FIT.fast, loaded on FAST; RES itself is no longer 1 there)
 // 16b: may the card come again? (Sharp now, touch, not yet this session, and a day, or a week after a choice, since the last time)
 function pfitAgainOk() {
-  if (PFIT.againShown || typeof TOUCH === 'undefined' || !TOUCH.on || typeof SET === 'undefined' || SET.fast || typeof RES === 'undefined' || RES === 1) return false;
+  if (PFIT.againShown || typeof TOUCH === 'undefined' || !TOUCH.on || typeof SET === 'undefined' || SET.fast || typeof RES_FIT === 'undefined' || RES_FIT.fast) return false;   // (NATIVE RESOLUTION: loaded on FAST, RES_FIT.fast)
   const chose = !!SET.fastAsked;
   // (a choice saved before 16b, or just made in SETTINGS, has no time: the week counts from now)
   if (chose && !SET.fastAskedAt) { SET.fastAskedAt = Date.now(); if (typeof setSave === 'function') setSave(); }

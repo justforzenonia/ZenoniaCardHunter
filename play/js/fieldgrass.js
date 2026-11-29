@@ -359,7 +359,9 @@ if (FG_LE && typeof chunkPixelSteps === 'function') {
         if (Q && Q.key === p.key && Q.bg === bg) { p.gen = Q.gen; FG_AHEAD.job = null; } else p.gen = fgPrep(p.s0, p.s1, p.Y0, p.Y1, bg);
       }
       const u = new Uint32Array(L.d.buffer, L.d.byteOffset, L.d.length >> 2);
-      yield* fgDriven(fgLate({ ch, c: J.c, bg, L: { u, x0: L.x0, w: L.w, H: L.H }, parts }));
+      // (ROUND 2, keep: these pixels cover the whole chunk, and world.js puts them (J.px) on the graphics card's canvas itself, so the
+      // bands are not put back on the work canvas, which is not read again)
+      yield* fgDriven(fgLate({ ch, c: J.c, bg, L: { u, x0: L.x0, w: L.w, H: L.H }, parts, keep: L.x0 === ch.x && L.w === ch.w && L.H === J.c.height }));
       FG_T.fill(0);
     }
   };
@@ -381,7 +383,7 @@ function* fgLate(J) {
       let yb = ya;
       do { const yn = Math.min(p.Y1, yb + 8); fgColourRows(L.u, L.w, lx0, lx1, p.Y0, yb, yn, bw, p.pre.blk); yb = yn; } while (yb < p.Y1 && performance.now() <= FG_DL - 0.5);
       const d = new Uint8ClampedArray(L.u.buffer, L.u.byteOffset + ya * L.w * 4, (yb - ya) * L.w * 4);
-      g.putImageData(new ImageData(d, L.w, yb - ya), ox, ya, lx0, 0, lx1 - lx0, yb - ya);
+      if (!J.keep) g.putImageData(new ImageData(d, L.w, yb - ya), ox, ya, lx0, 0, lx1 - lx0, yb - ya);
       ya = yb;
       if (ya < p.Y1) yield;
     }
@@ -410,6 +412,9 @@ function fgIdleAsk() { const Q = FG_AHEAD; if (!Q.id && typeof requestIdleCallba
 function fgAheadRun(dl) {
   const Q = FG_AHEAD; Q.id = 0;
   if (FGRASS.off) return;
+  // (ROUND 2: in a menu this waits too, as world.js's ground jobs do: bgMenuWait; asked again once the menu is closed)
+  if (typeof bgMenuWait === 'function' && bgMenuWait(Q.bg, { x: Q.cam }, Q.vw)) { Q.paused = true; return; }
+  Q.paused = false;
   const left = dl && !dl.didTimeout ? dl.timeRemaining() - 0.5 : Q.slice;
   if (left < 1) { fgIdleAsk(); return; }
   const dl0 = FG_DL; FG_DL = performance.now() + Math.min(Q.slice, left);
@@ -437,7 +442,7 @@ if (typeof tendChunks === 'function' && typeof requestIdleCallback === 'function
   tendChunks = function (bg, cam, vw) {
     base(bg, cam, vw);
     const Q = FG_AHEAD; if (Q.id || FGRASS.off || !fgSpans().length) return;
-    const x = cam.x; if (Q.bg === bg && Math.abs(Q.cam - x) < 64 && Q.vw === vw) return;
+    const x = cam.x; if (Q.bg === bg && Math.abs(Q.cam - x) < 64 && Q.vw === vw && !(Q.paused && !(window.GAME && GAME.menu))) return;
     Q.bg = bg; Q.cam = x; Q.vw = vw;
     if (Q.job || fgAheadNext()) fgIdleAsk();
   };

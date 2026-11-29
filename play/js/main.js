@@ -709,13 +709,65 @@ function frame(now) {
   endFrameInput();
 }
 
-preloadAll().then(idbBackupRestore).then(diskRestore).then(appFileRestore).then(() => new Promise(r => setTimeout(r, 30))).then(() => {   // (a moment for the 'Building' line to show)
+// SMOOTHER START-UP (2026-11-29): the first world took ~8 s in one go, the loading screen frozen and the page deaf to taps. Most of
+// it was work that depends only on the world seed and is kept once made: the tidy grid of water, bridges and paths (tidyworld.js
+// tidyGridSteps, ~4 s) and the landmark and site checks of every area (landmarks.js lmStaticSteps, ~2 s). Here they are made
+// first, a slice of ZCH_WARM.slice ms at a time with a breath for the loading screen after each (boot.js zchBreathe), and the
+// message under the logo counts them up ("Building the world… 42%"). makeOverworld then finds them made: the same world as before.
+const ZCH_WARM = { slice: 12 };
+async function zchWarmWorld() {
+  const breathe = window.zchBreathe || (() => new Promise(r => setTimeout(r, 0))), status = document.getElementById('load');
+  const jobs = [], seen = new Set();
+  if (typeof tidyGridJob === 'function') jobs.push({ n: WILDS.h * Math.ceil(WILDS.w / ((typeof TIDY === 'object' && TIDY.stepTiles) || WILDS.w)), it: () => tidyGridJob() });
+  if (typeof lmStaticSteps === 'function') {
+    const want = R => { if (!R || seen.has(R)) return; seen.add(R); jobs.push({ n: R.h * Math.ceil(R.w / (typeof LM_STEP_TILES === 'number' ? LM_STEP_TILES : R.w)), it: () => lmStaticSteps(R) }); };
+    // (the areas the landmarks look in, then every area that gets sites: the same ones planLandmarks and planSites ask about)
+    try { for (let z = 0; z < LANDMARKS.length; z++) zoneAreas(z).slice(1, -1).filter(R => !isGoddessTown(R)).forEach(want); } catch (e) {}
+    try { for (const R of REGIONS) if (R.zone != null && R.zone >= 0 && !R.town && !isGoddessTown(R) && SITES.pieces[R.zone]) want(R); } catch (e) {}
+  }
+  const total = jobs.reduce((a, J) => a + J.n, 0) || 1; let done = 0, t = performance.now(), shownPct = -1;
+  const show = () => { const pct = Math.min(99, Math.floor(100 * done / total)); if (status && pct !== shownPct) { shownPct = pct; status.textContent = `Building the world… ${pct}%`; } };
+  for (const J of jobs) {
+    let it = null; try { it = J.it(); } catch (e) { it = null; }
+    let k = 0;
+    if (it) for (;;) {
+      let r; try { r = it.next(); } catch (e) { console.warn('start-up warm-up:', e); break; }
+      if (r.done) break;
+      k++; done++;
+      if (performance.now() - t > ZCH_WARM.slice) { show(); await breathe(); t = performance.now(); }
+    }
+    done += Math.max(0, J.n - k);
+  }
+  if (status) status.textContent = 'Building the world…';
+  try { performance.mark('zch-warm'); } catch (e) {}
+}
+// then, once the title's world is built, the ground it shows (Hearthvale round the fountain, the hub's picture too): its chunks
+// painted in slices (world.js bgJobRun, the idle painter's own steps) before the title appears, instead of all at once in the
+// title's first frame. (After the world, not before: part of that ground is painted from what makeOverworld sets up.)
+async function zchWarmGround(w) {
+  const breathe = window.zchBreathe || (() => new Promise(r => setTimeout(r, 0)));
+  try {
+    const bg = w && w.bg; if (!bg || !bg.chunks || typeof bgJobRun !== 'function' || !waterRef()) return;
+    const x0 = w.player.x - WVW, x1 = w.player.x + WVW;
+    for (const ch of bg.chunks) {
+      if (ch.c || ch.x >= x1 || ch.x + ch.w <= x0) continue;
+      for (let n = 0; n < 3000 && !ch.c; n++) {
+        if (!bgJobRun(bg, ch, ZCH_WARM.slice) && !ch.job) break;
+        if (!ch.c) await breathe();
+      }
+      await breathe();
+    }
+  } catch (e) { console.warn('start-up ground:', e); }
+}
+preloadAll().then(idbBackupRestore).then(diskRestore).then(appFileRestore).then(zchWarmWorld).then(() => new Promise(r => setTimeout(r, 30))).then(() => {   // (a moment for the 'Building' line to show)
   // title backdrop: the town with villagers wandering
   game.profile = game.saved || newProfile(0);
   game.world = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 });
   game.world.player.alpha = 0;
   game.scene = 'title';
   game.profile = null;
+  return zchWarmGround(game.world);
+}).then(() => {
   let auto = false; try { auto = sessionStorage.getItem('zch_autostart') === '1'; sessionStorage.removeItem('zch_autostart'); } catch (e) {}
   // just made a new hero: their new world is ready. ONBOARDING 2/6: straight out of the front door, no lobby (firstday.js)
   if (auto && game.saved) { game.profile = game.saved; game.closeMenu(); if (typeof fdStartHere === 'function' && fdIsFresh(game.profile)) fdStartHere(game, {}); else game.goHub(); }
@@ -730,6 +782,13 @@ preloadAll().then(idbBackupRestore).then(diskRestore).then(appFileRestore).then(
   if (game.diskRestored || SAVE_BOOT.from === 'backup') { game.toast(`Save restored from ${SAVE_BOOT.from === 'app' ? "the app's own copy" : SAVE_BOOT.from === 'backup' ? 'a backup' : 'disk'}: ${(game.saved.look && game.saved.look.name) || 'your hero'}, Lv ${game.saved.lv}`, '#8fffb0'); if (game.menu && game.menu.type === 'title') game.menu.cur = 1; }   // (CONTINUE picked)
   { const s = document.getElementById('load'); if (s) s.remove(); }
   requestAnimationFrame(frame);
+  try { performance.mark('zch-title'); } catch (e) {}
+  // SMOOTHER START-UP (2026-11-29): the hub's ADVENTURE picture of Hearthvale (pvp.js hubSnapshot) is made from this title world in
+  // idle time once the title has settled, so the hub's first frame no longer builds a whole second world (~1.2 s). Leaving the
+  // title for the hub before then makes it on the way, from the same world (one drawing, not a build).
+  { const snapNow = () => { try { const W = game.world; if (typeof hubSnapshot === 'function' && !HUB_SNAP && !HUB_SNAP_TRIED && game.scene === 'title' && W && W.overworld && W.player) hubSnapshot(game, performance.now(), W); } catch (e) {} };
+    setTimeout(() => { if (typeof requestIdleCallback === 'function') requestIdleCallback(snapNow, { timeout: 3000 }); else snapNow(); }, 1500);
+    const gh = game.goHub; game.goHub = function (...a) { snapNow(); const r = gh.apply(this, a); if (typeof loginWarmSoon === 'function') loginWarmSoon(this); return r; }; }
 });
 
 window.GAME = game;
@@ -740,20 +799,11 @@ window.GAME = game;
 // = 1, 2, 3... screen pixels, measured in device pixels so a phone's or a zoomed screen's pixel ratio counts), letterboxed in
 // the dark page, when that loses less than PIXFIT.lose of the size; otherwise the full fit stays. It runs after core.js's own
 // listeners (registered later), also on visualViewport resize and orientationchange, and then lets touch.js re-place its buttons.
+// NATIVE RESOLUTION (2026-11-28): the canvas is now made at the screen's own pixel size at load (core.js RES_FIT), so the whole
+// multiple is normally 1 (1:1, nothing resampled). The fitting itself moved to core.js resFit (placed on whole screen pixels;
+// smoothly scaled, not square-pixel stretched, when no whole multiple fits within PIXFIT.lose); pixFit keeps its name and hooks.
 const PIXFIT = { lose: 0.15, on: true };
-function pixFit() {
-  const vv = window.visualViewport, W = Math.min(innerWidth, vv && vv.width ? vv.width : innerWidth), H = Math.min(innerHeight, vv && vv.height ? vv.height : innerHeight);
-  const s = Math.min(W / VW, H / VH); if (!(s > 0)) return;
-  let w = Math.floor(VW * s), h = Math.floor(VH * s);
-  if (PIXFIT.on) {
-    const dpr = window.devicePixelRatio || 1, n = Math.floor(w * dpr / cv.width);
-    const iw = cv.width * n / dpr, ih = cv.height * n / dpr;
-    if (n >= 1 && iw >= w * (1 - PIXFIT.lose) && iw <= W + 0.5 && ih <= H + 0.5) { w = iw; h = ih; }
-  }
-  const sw = w + 'px', sh = h + 'px';
-  if (cv.style.width !== sw) cv.style.width = sw;
-  if (cv.style.height !== sh) cv.style.height = sh;
-}
+function pixFit() { resFit(); }
 fitCanvas = pixFit;
 {
   let again = 0;

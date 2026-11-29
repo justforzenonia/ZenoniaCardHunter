@@ -116,7 +116,8 @@ const NAME_METAL = [
 ];
 function cardNameText(str, cx, cy, maxW, size, t, now) {
   ctx.save();
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${size * (size < 6 ? 0.02 : 0.06) * RES}px`;
+  // (NATIVE RESOLUTION 2026-11-28: RES_LOOK, the 2x this spacing was tuned at, so titles look the same at any RES)
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${size * (size < 6 ? 0.02 : 0.06) * RES_LOOK}px`;
   let fs = size;
   const set = () => { ctx.font = `700 ${fs * 1.1}px ${CARD_TITLE}`; };
   // (2026-11-27, improvement list E4) the name stops shrinking at 7 px (or its asked size, if smaller); a longer name ends in '…'

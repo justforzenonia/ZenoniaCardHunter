@@ -105,7 +105,7 @@
           g.fillStyle = `rgba(120,200,255,${0.42 * k})`; g.fillRect(0, 0, c.width, c.height);
           const lg = g.createLinearGradient(0, 0, 0, c.height); lg.addColorStop(0, `rgba(220,245,255,${0.18 * k})`); lg.addColorStop(1, `rgba(40,90,200,${0.25 * k})`); g.fillStyle = lg; g.fillRect(0, 0, c.width, c.height);
           g.fillStyle = `rgba(10,20,50,${0.28 * k})`; for (let y = 0; y < c.height; y += 4) g.fillRect(0, y, c.width, 1.5);
-          gi.src = c.toDataURL(); } catch (e) {} };
+          c.toBlob(b => { if (b) gi.src = URL.createObjectURL(b); }); } catch (e) {} };
       if (gi.complete && gi.naturalWidth) holo(); else gi.addEventListener('load', holo, { once: true }); }
     // the drifting rows of card backs
     // (same day, the user: "the background cards sliding has an end, I want it to slide on and on": the rows were made for the
@@ -113,14 +113,30 @@
     // enough for the widest the screen could be, and the rows are made again the moment the window's size changes, checked
     // every frame, keeping each row's place in its loop.)
     const rows = []; let builtW = 0, builtH = 0;
+    // (2026-11-29, smoother start-up) each row drifts as a browser animation of its transform, run by the compositor: the same
+    // steady speed and loop as before (off grows by dir x speed px a second, wrapping at the row's span), but it keeps moving while
+    // the game's start-up work holds the page (the rows stood still through every long task). rowOff reads where a row is now.
+    const rowRun = R => {
+      const A = `translateX(${-R.cw}px)`, B = `translateX(${-R.cw - R.span}px)`, dur = R.span / R.speed * 1000;
+      try {
+        R.anim = R.el.animate(R.dir > 0 ? [{ transform: A }, { transform: B }] : [{ transform: B }, { transform: A }], { duration: dur, iterations: Infinity, easing: 'linear' });
+        R.anim.currentTime = (R.dir > 0 ? R.off / R.span : 1 - R.off / R.span) * dur;
+      } catch (e) { R.anim = null; }
+    };
+    const rowOff = R => {
+      if (!R.anim) return R.off;
+      const dur = R.span / R.speed * 1000, k = ((+R.anim.currentTime || 0) % dur) / dur;
+      return (R.dir > 0 ? k : 1 - k) * R.span % R.span;
+    };
     const build = () => {
-      const box = $('ls-cards'), keep = rows.map(R => R.off / R.span); box.innerHTML = ''; rows.length = 0; builtW = innerWidth; builtH = innerHeight;
+      const box = $('ls-cards'), keep = rows.map(R => rowOff(R) / R.span); box.innerHTML = ''; rows.length = 0; builtW = innerWidth; builtH = innerHeight;
       const widest = Math.max(innerWidth, (screen && screen.width) || 0, (screen && screen.height) || 0, 1280) * 1.25;
       const GAP = 28, CARD = Math.max(60, Math.round(innerWidth / 5 - GAP)), CW = CARD + GAP, RH = Math.round(CARD * 1.4 + 24), n = Math.ceil(widest / CW) + 3;
       for (let r = 0, y = -40; y < innerHeight + 40; r++, y += RH) {
         const row = document.createElement('div'); row.className = 'row'; row.style.top = y + 'px'; row.style.gap = GAP + 'px';
         for (let i = 0; i < n * 2; i++) { const im = document.createElement('img'); im.className = 'bk'; im.src = 'assets/card_back.png'; im.alt = ''; im.style.width = CARD + 'px'; im.style.height = Math.round(CARD * 1.4) + 'px'; row.appendChild(im); }
-        box.appendChild(row); rows.push({ el: row, dir: r % 2 ? 1 : -1, speed: 9 + Math.random() * 7, off: keep[r] != null ? keep[r] * n * CW : Math.random() * CW, span: n * CW, cw: CW });
+        const R = { el: row, dir: r % 2 ? 1 : -1, speed: 9 + Math.random() * 7, off: keep[r] != null ? keep[r] * n * CW : Math.random() * CW, span: n * CW, cw: CW };
+        box.appendChild(row); rows.push(R); rowRun(R);
       }
     };
     build();
@@ -174,7 +190,7 @@
     heroSrc.forEach((src, i) => { const im = new Image(); im.onload = () => { try { const k = 0.65, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d');
       g.filter = `saturate(${1 - 0.65 * k}) brightness(${1 + 0.12 * k})`; g.drawImage(im, 0, 0); g.filter = 'none'; g.globalCompositeOperation = 'source-atop';
       g.fillStyle = `rgba(120,200,255,${0.42 * k})`; g.fillRect(0, 0, c.width, c.height); g.fillStyle = `rgba(10,20,50,${0.28 * k})`; for (let y = 0; y < c.height; y += 4) g.fillRect(0, y, c.width, 1.5);
-      heroPics[i] = c.toDataURL(); } catch (e) { heroPics[i] = src; } }; im.src = src; });
+      c.toBlob(b => { heroPics[i] = b ? URL.createObjectURL(b) : src; }); } catch (e) { heroPics[i] = src; } }; im.src = src; });
     const hero = $('ls-hero'), orb = $('ls-orb'), og = orb.getContext('2d'), art = $('ls-art'), motesC = $('ls-motes'), mg = motesC.getContext('2d');
     const EB = { charge: 4.0, toss: 0.45, burst: 0.5, rebuild: 1.1, rest: 0.4, t0: performance.now(), motes: [], bits: [], burst0: false, heroAt: '' };
     EB.loop = EB.charge + EB.toss + EB.burst + EB.rebuild + EB.rest;
@@ -238,7 +254,8 @@
     (function frame(now) {
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
       if (innerWidth !== builtW || innerHeight !== builtH) build();
-      for (const R of rows) { R.off = (R.off + R.dir * R.speed * dt + R.span) % R.span; R.el.style.transform = `translateX(${-R.off - R.cw}px)`; }
+      // (a row whose browser animation could not start is moved here, frame by frame, as before)
+      for (const R of rows) if (!R.anim) { R.off = (R.off + R.dir * R.speed * dt + R.span) % R.span; R.el.style.transform = `translateX(${-R.off - R.cw}px)`; }
       for (const fc of document.querySelectorAll('#ls-cards .face')) { const r = fc.getBoundingClientRect(), mid = Math.abs((r.left + r.right) / 2 - innerWidth / 2) < innerWidth * 0.24; fc.style.opacity = mid ? 0.35 : 1; }
       drawLife(now, dt);
       const load = document.getElementById('load'), txt = load ? load.textContent : '';

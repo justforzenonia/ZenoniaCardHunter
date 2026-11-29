@@ -152,13 +152,17 @@ function platDress(M, D, x0, y0, w, h, F, sx) {
 function platNear(tx, ty, m = 0) { return PLAT.list.some(P => tx >= P.x - m && tx < P.x + P.w + m && ty >= P.y - m && ty < P.y + P.h + m); }
 // place them through the lands that have a piece set (the grass lands and the ice lands): always one in the map next to
 // Hearthvale, then in about two maps out of five (PLAT.share), chosen by the world seed
-function placePlateaus() {
+// (2026-11-29, smoother start-up) the work is done by placePlateauSteps, a generator that stops between areas and between the
+// steps of an area: run here at once, or handed to boot.js (zchBootJob), which runs it a slice at a time with breaths for the
+// loading screen before the next script runs (~0.6-0.7 s in one go before). The same steps in the same order: the same result.
+function* placePlateauSteps() {
   let s = (WORLD_SEED ^ 0x5a17e) >>> 0; const rnd1 = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
   const lands = REGIONS.filter(r => r.zone >= 0 && PLAT_SETS[regMap(r).tileset] && regMap(r).tileset !== 209).sort((a, b) => b.ox - a.ox);
   // (Skyreach Isles came later: its maps come after all the others, on a stream of their own, so nothing else moved)
   const isles = REGIONS.filter(r => r.zone >= 0 && regMap(r).tileset === 209).sort((a, b) => b.ox - a.ox);
   let s2 = (WORLD_SEED ^ 0x15e5) >>> 0; const rnd2 = () => ((s2 = (s2 * 1664525 + 1013904223) >>> 0) / 4294967296);
   for (const [i, R] of [...lands, ...isles].entries()) {
+    if (i) yield;
     const rnd = i < lands.length ? rnd1 : rnd2;
     if (i > 0 && i !== lands.length && rnd() > (i < lands.length ? PLAT.share : PLAT.isles.share)) continue;
     const S = PLAT_SETS[regMap(R).tileset], extra = S.face.length - 2;
@@ -175,7 +179,8 @@ function placePlateaus() {
     }
   }
 }
-try { placePlateaus(); } catch (e) { console.warn('plateaus:', e); }
+function placePlateaus() { const it = placePlateauSteps(); for (let r = it.next(); !r.done; r = it.next()) {} }
+{ const it = placePlateauSteps(); if (!(window.zchBootJob && zchBootJob('plateaus', it))) { try { for (let r = it.next(); !r.done; r = it.next()) {} } catch (e) { console.warn('plateaus:', e); } } }
 // (no painted shadow round it: a dark band under the face made it look as if it floated; the face's own tiles carry the height)
 
 // ---- STAGE 3: the high ground's own life

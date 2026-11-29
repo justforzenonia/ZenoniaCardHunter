@@ -722,6 +722,8 @@ function enterHome(game, door = null) {
   placeHomeFeatures(w, M); placeDecor(w); homeCompany(game, w, party);   // (homelife.js)
   game.outside = outside; game.world = w;
   game.toast('Home: the book by the wall sells furniture and rooms, and the bed is yours to sleep in', '#ffe9a8');
+  // (2026-11-29: today's attendance board, still to come outside, gets its labels ready in idle time: daily.js loginWarmSoon)
+  if (typeof loginWarmSoon === 'function') loginWarmSoon(game);
 }
 // The Relic Hall: its own room, through the arched door at the back of the house (and back down its stairs)
 function enterHall(game) {

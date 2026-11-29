@@ -360,12 +360,13 @@ const HS_INK = {
   star: { top: '#ffffff', mid: '#cfe6ff', line: '#101a40' }, moon: { top: '#ffffff', mid: '#c8ccda', line: '#34080f' } };
 const hsInk = c => HS_INK[hsTheme(c)] || HS_INK.dark;
 function hsNameFit(str, short, bw, bh) {
-  const fs0 = bh * 0.68, room = bw - bh * 0.5, W = (s, fs, sp) => { ctx.save(); ctx.font = `700 ${fs}px ${CARD_TITLE}`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${fs * sp * RES}px`; const w = ctx.measureText(s).width; ctx.restore(); return w; };
+  // (NATIVE RESOLUTION 2026-11-28: letter spacing in RES_LOOK units, the 2x it was tuned at, so the title fits the same at any RES)
+  const fs0 = bh * 0.68, room = bw - bh * 0.5, W = (s, fs, sp) => { ctx.save(); ctx.font = `700 ${fs}px ${CARD_TITLE}`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${fs * sp * RES_LOOK}px`; const w = ctx.measureText(s).width; ctx.restore(); return w; };
   for (const s of [str, short].filter(Boolean)) for (const [k, sp] of [[1, 0.06], [1, 0.02], [0.93, 0.02], [0.85, 0.02]]) { const w = W(s, fs0 * k, sp); if (w <= room) return { str: s, fs: fs0 * k, sp, w }; }
   const s = short || str; let fs = fs0 * 0.85; while (fs > 4 && W(s, fs, 0.02) > room) fs -= 0.25; return { str: s, fs, sp: 0.02, w: W(s, fs, 0.02) };
 }
 function hsNameText(str, cx, cy, fs, sp, ink) {
-  ctx.save(); ctx.font = `700 ${fs}px ${CARD_TITLE}`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${fs * sp * RES}px`;
+  ctx.save(); ctx.font = `700 ${fs}px ${CARD_TITLE}`; if ('letterSpacing' in ctx) ctx.letterSpacing = `${fs * sp * RES_LOOK}px`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; const y = cy + fs * 0.05;
   ctx.globalAlpha = 0.55; ctx.fillStyle = ink.line; ctx.fillText(str, cx + fs * 0.05, y + fs * 0.09); ctx.globalAlpha = 1;
   ctx.lineWidth = Math.max(1, fs * 0.2); ctx.strokeStyle = ink.line; ctx.strokeText(str, cx, y);

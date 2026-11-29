@@ -204,6 +204,27 @@ function drawLoginBoard(game, m, now) {
   text(done ? 'Enter: close · Come back tomorrow for the next day' : 'Enter / click: claim · A missed day costs nothing', VW / 2, LB.y + LB.h + 10, '#ffe9d8', 7.5);
 }
 
+// SMOOTHER START-UP (2026-11-29): the board's first frame made every one of its ~90 labels, frames and plates at once (a 290 ms
+// stall on the user's phone as it opened). When today's board is still to come, it is drawn once, unseen, in idle time a moment
+// after the home or the hub opens (home.js enterHome, main.js goHub), so its labels are ready when it opens. Unseen: what the screen
+// showed is drawn straight back over it, between two frames. Once a day, and nothing about the hero or the board is changed.
+const LOGIN_WARM = { day: null, wait: 1200 };
+function loginWarmSoon(game) {
+  const pr = game && game.profile, L = pr && pr.login; if (!pr || (L && L.last === dayNo()) || LOGIN_WARM.day === dayNo()) return;
+  LOGIN_WARM.day = dayNo();
+  const go = () => {
+    const pr2 = game.profile, L2 = pr2 && pr2.login; if (!pr2 || (L2 && L2.last === dayNo()) || (game.menu && game.menu.type === 'login')) return;
+    const m = { type: 'login', day: ((L2 && L2.streak) || 0) % LOGIN_DAYS + 1, t: 0, stamp: null, got: '', sparks: [] };
+    let back = null;
+    try {
+      back = document.createElement('canvas'); back.width = ctx.canvas.width; back.height = ctx.canvas.height; back.getContext('2d').drawImage(ctx.canvas, 0, 0);
+      ctx.save(); resetView(); drawLoginBoard(game, m, performance.now());
+    } catch (e) {}
+    try { ctx.restore(); } catch (e) {}
+    if (back) { try { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'copy'; ctx.filter = 'none'; ctx.drawImage(back, 0, 0); ctx.restore(); } catch (e) {} }
+  };
+  setTimeout(() => { if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 3000 }); else go(); }, LOGIN_WARM.wait);
+}
 // each world frame (main.js): the gift, then the Lord
 function dailyTick(game, w) {
   const pr = game.profile; if (!pr || !w.overworld) return;

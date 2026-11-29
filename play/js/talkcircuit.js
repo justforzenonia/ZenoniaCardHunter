@@ -13,7 +13,7 @@
 // Fonts: assets/fonts/Lato-Regular.ttf and Orbitron.ttf (SIL Open Font License, the licences beside them). Until both have
 // loaded, or if they fail, or if anything here throws, the original drawDialog draws the box.
 const TCIRC = {
-  px: 12, lineH: 15, lineHBig: 17, top: 280, topCrowd: 276, bottom: 333, minPx: 9, nameSize: 9, nameSpace: 1.1, S: 2,
+  px: 12, lineH: 15, lineHBig: 17, top: 280, topCrowd: 276, bottom: 333, minPx: 9, nameSize: 9, nameSpace: 1.1, S: RES,   // (S: the screen's own pixels per game pixel, NATIVE RESOLUTION 2026-11-28; it was a fixed 2)
   ok: false, failed: false, broken: false, loads: 0,
   cream: '#f6f1e4', key: '#7ddcff', cyan: '#6fdcff', gold: '#d9b25e', name: '#e8f6ff',
   lines: new Map(), widths: new Map(), names: new Map(), box: null, boxKey: '', keyRe: null, keyBuilt: false,
@@ -109,7 +109,7 @@ function tcRow(R, px) {
   const S = TCIRC.S, g0 = TCIRC.mc; g0.font = tcFontAt(F.css, S);
   const cum = [0]; for (let i = 1; i <= R.s.length; i++) cum.push(g0.measureText(R.s.slice(0, i)).width / S);
   const w = cum[cum.length - 1], pad = 3, h = Math.ceil(px * 1.8), c = document.createElement('canvas');
-  c.width = Math.ceil((w + pad * 2) * S); c.height = h * S;
+  c.width = Math.ceil((w + pad * 2) * S); c.height = Math.ceil(h * S);
   const g = c.getContext('2d'); g.font = tcFontAt(F.css, S); g.textBaseline = 'middle';
   const runs = []; for (let i = 0; i < R.s.length;) { const k = R.mark[i] || 0; let j = i; while (j < R.s.length && (R.mark[j] || 0) === k) j++; runs.push([i, j, k]); i = j; }
   const y = h * S / 2;
@@ -134,7 +134,7 @@ function tcName(name) {
   const g0 = TCIRC.mc; g0.font = css;
   const chars = [...up], adv = chars.map(ch => g0.measureText(ch).width / S);
   const w = adv.reduce((a, b) => a + b, 0) + sp * Math.max(0, chars.length - 1), pad = 3, h = 16, c = document.createElement('canvas');
-  c.width = Math.ceil((w + pad * 2) * S); c.height = h * S;
+  c.width = Math.ceil((w + pad * 2) * S); c.height = Math.ceil(h * S);
   const g = c.getContext('2d'); g.font = css; g.textBaseline = 'middle';
   let x = pad;
   g.shadowColor = 'rgba(90,210,255,0.6)'; g.shadowBlur = 2.5 * S; g.fillStyle = TCIRC.name;
@@ -250,7 +250,7 @@ function tkcDraw(game, m, now) {
     if (left <= 0) return;
     const P = tcRow(R, L.px), n = Math.min(R.s.length, left), cw = P.pad + P.cum[n];
     const x = 70 + pic - P.pad, y = L.top + i * L.step - P.h / 2;
-    if (cw > 0) ctx.drawImage(P.c, 0, 0, Math.min(P.c.width, Math.ceil(cw * TCIRC.S)), P.c.height, Math.round(x * 2) / 2, Math.round(y * 2) / 2, Math.min(P.c.width / TCIRC.S, Math.ceil(cw * TCIRC.S) / TCIRC.S), P.h);
+    if (cw > 0) ctx.drawImage(P.c, 0, 0, Math.min(P.c.width, Math.ceil(cw * TCIRC.S)), P.c.height, resSnap(x), resSnap(y), Math.min(P.c.width / TCIRC.S, Math.ceil(cw * TCIRC.S) / TCIRC.S), P.c.height / TCIRC.S);   // (NATIVE RESOLUTION: on whole screen pixels, 1:1)
     left -= R.s.length + 1;
   });
   if (dialogShown(m) >= (m.line || '').length) tcChevron(572, 332 + Math.sin(now / 150) * 1.5);

@@ -124,6 +124,43 @@ function capsuleBar(x, y, w, h, v, trail, cols, now, flip, heal) {
   const TA = trail && trail.a != null ? trail.a : 1; if (trail && trail.v != null) trail = trail.v;   // (trail may be an hpGhost)
   v = Math.max(0, Math.min(1, v)); trail = Math.max(v, Math.min(1, trail || 0));
   const r = h / 2, fx = (k, ww) => flip ? x + w - k - ww : x + k;
+  // HUD LAYER (2026-11-29): while no hit trail or heal shine shows (and not the low-HP throb), the bar under its light sweep
+  // (rim, trough, fill, gloss) and over it (ticks, leading edge, outline) are kept as two pictures per value (hudbake.js
+  // hlBake); the sweep is drawn fresh between them, inside the same rounded clip.
+  if (typeof hlBake === 'function' && !(trail > v && TA > 0) && !(heal && heal.glow > 0 && v > heal.from) && !/^hsl/.test(cols[0])) {
+    const id = x + ',' + y, kb = w + 'x' + h + '|' + (flip ? 1 : 0);
+    const under = () => {
+      ctx.save();
+      ctx.fillStyle = '#04030a'; rrect(ctx, x - 1, y - 1, w + 2, h + 2, r + 1); ctx.fill();
+      rrect(ctx, x, y, w, h, r); ctx.clip();
+      const tg = ctx.createLinearGradient(0, y, 0, y + h); tg.addColorStop(0, '#120c08'); tg.addColorStop(1, '#302014');
+      ctx.fillStyle = tg; ctx.fillRect(x, y, w, h);
+      const g = ctx.createLinearGradient(0, y, 0, y + h);
+      g.addColorStop(0, cols[0]); g.addColorStop(0.5, cols[1]); g.addColorStop(1, cols[2]);
+      ctx.fillStyle = g; ctx.fillRect(fx(0, w * v), y, w * v, h);
+      ctx.fillStyle = 'rgba(255,255,255,0.38)'; ctx.fillRect(fx(0, w * v), y + 0.6, w * v, Math.max(0.8, h * 0.28));
+      ctx.restore();
+    };
+    const over = () => {
+      ctx.save(); rrect(ctx, x, y, w, h, r); ctx.clip();
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      for (let k = 1; k < 10; k++) ctx.fillRect(x + w * k / 10, y + h * 0.55, 0.6, h * 0.45);
+      if (v > 0 && v < 1) { ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.fillRect(fx(w * v - 1, 1), y, 1, h); }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(232,196,120,0.55)'; ctx.lineWidth = 0.6; rrect(ctx, x - 0.6, y - 0.6, w + 1.2, h + 1.2, r + 0.6); ctx.stroke();
+    };
+    if (!hlBake('cbu|' + id, kb + '|' + v + '|' + cols.join(','), x - 1, y - 1, w + 2, h + 2, 2, under)) under();
+    if (v > 0) {
+      ctx.save(); rrect(ctx, x, y, w, h, r); ctx.clip();
+      const k = ((now / 2600) % 1) * (w + 40) - 20, sx = flip ? x + w - k : x + k;
+      const sg = ctx.createLinearGradient(sx - 12, 0, sx + 12, 0);
+      sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, 'rgba(255,255,255,0.3)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.save(); ctx.beginPath(); ctx.rect(fx(0, w * v), y, w * v, h); ctx.clip(); ctx.fillStyle = sg; ctx.fillRect(sx - 12, y, 24, h); ctx.restore();
+      ctx.restore();
+    }
+    if (!hlBake('cbo|' + id, kb + '|' + (v > 0 && v < 1 ? v : v > 0 ? 1 : 0), x - 1, y - 1, w + 2, h + 2, 2, over)) over();
+    return;
+  }
   ctx.save();
   ctx.fillStyle = '#04030a'; rrect(ctx, x - 1, y - 1, w + 2, h + 2, r + 1); ctx.fill();
   rrect(ctx, x, y, w, h, r); ctx.clip();
@@ -153,7 +190,11 @@ function capsuleBar(x, y, w, h, v, trail, cols, now, flip, heal) {
   ctx.strokeStyle = 'rgba(232,196,120,0.55)'; ctx.lineWidth = 0.6; rrect(ctx, x - 0.6, y - 0.6, w + 1.2, h + 1.2, r + 0.6); ctx.stroke();
 }
 // a small rounded chip under the frame; returns its width
+// (HL_CHIP.quiet: the chips row was stamped from its kept picture; hudChip is still called for each chip, drawing nothing, so
+// what wraps it, zscreens.js's click to open the wallet, works as before)
+const HL_CHIP = { quiet: false };
 function hudChip(x, y, w, border, fill = 'rgba(56,36,22,0.92)') {   // (warm cocoa, 2026-11-06: it was navy)
+  if (HL_CHIP.quiet) return w;
   ctx.fillStyle = fill; rrect(ctx, x, y, w, 12, 6); ctx.fill();
   ctx.strokeStyle = border; ctx.lineWidth = 0.7; rrect(ctx, x + 0.35, y + 0.35, w - 0.7, 11.3, 6); ctx.stroke();
   return w;
@@ -216,16 +257,21 @@ function drawHUD(a, side, now, label) {
   const pr = world ? GAME.profile : null;
   // ---- the plate: Mana Soul's navy panel with its gold scrollwork (a red wash when HP is low)
   const { px, py, pw, ph } = UF;
+  const nx = X(px + 8), name = `Lv ${a.lv || 1}${world && pr && pr.asc && pr.asc.lv ? ` ✦${pr.asc.lv}` : ''}  ` + (world ? ((pr.look && pr.look.name) || 'Hero') + (pr.look && pr.look.title ? ' ' + pr.look.title : '') : label), cls = world ? className(pr.cls) : '';
+  const belt = world && typeof dojoBeltOf === 'function' ? dojoBeltOf(pr) : null;   // your dojo belt (dojolesson.js), after the class
+  // HUD LAYER (2026-11-29): the plate and its name line are kept as one picture per name, class and belt (hudbake.js hlBake);
+  // live while HP is low (the red wash throbs)
+  const plate = () => {
   hudNine('assets/hud_panel_warm.png', X(px - 4, pw + 8), py - 5, pw + 8, ph + 8, 0.5);
   if (hpLow) { ctx.fillStyle = `rgba(220,30,30,${0.1 + 0.08 * Math.sin(now / 160)})`; ctx.fillRect(X(px + 2, pw - 4), py, pw - 4, ph - 3); }
   // ---- name line: the hero's name, then the class in gold
-  const nx = X(px + 8), name = `Lv ${a.lv || 1}${world && pr && pr.asc && pr.asc.lv ? ` ✦${pr.asc.lv}` : ''}  ` + (world ? ((pr.look && pr.look.name) || 'Hero') + (pr.look && pr.look.title ? ' ' + pr.look.title : '') : label), cls = world ? className(pr.cls) : '';
   ctx.save(); ctx.beginPath(); ctx.rect(X(px + 6, pw - 12), py + 1, pw - 12, 11); ctx.clip();
   text(name, nx, py + 7, '#fff4e0', 7.5, al);
   if (cls) text(cls.toUpperCase(), nx + (flip ? -1 : 1) * (textW(name, 7.5) + 6), py + 7.3, '#e8be64', 5.5, al);
-  const belt = world && typeof dojoBeltOf === 'function' ? dojoBeltOf(pr) : null;   // your dojo belt (dojolesson.js), after the class
   if (belt && cls) { const off = textW(name, 7.5) + 6 + textW(cls.toUpperCase(), 5.5) + 5; drawBeltChip(belt, flip ? nx - off - 12 : nx + off, py + 7, 0.8); }
   ctx.restore();
+  };
+  if (hpLow || !(typeof hlBake === 'function' && hlBake('uf|' + side, 'uf|' + side + '|' + name + '|' + cls + '|' + (belt ? belt.col + '/' + belt.edge : ''), X(px - 4, pw + 8), py - 5, pw + 8, ph + 8, 3, plate))) plate();
   // ---- bars
   const bx = px + 12, bw = pw - 24;
   const hpCols = hpLow ? [`hsl(0,100%,${70 + 10 * Math.sin(now / 120)}%)`, '#e8201a', '#6a0808'] : ['#ff9a7a', '#e2362a', '#7a1010'];
@@ -233,19 +279,32 @@ function drawHUD(a, side, now, label) {
   a.hudHpSeen = a.hp;
   capsuleBar(X(bx + 3, bw - 6), py + 13, bw - 6, 9, a.hp / a.maxHp, hpGhost(a, 'ghHud', Math.max(0, a.hp / a.maxHp), now), hpCols, now, flip, a.healAt ? { from: a.healFrom, glow: Math.max(0, 1 - (now - a.healAt) / 600) } : null);
   if (a.shield > 0) { const sw = (bw - 6) * Math.min(1, a.shield / a.maxHp); ctx.fillStyle = 'rgba(190,235,255,0.95)'; ctx.fillRect(X(bx + 3, sw), py + 13, sw, 1.6); }
+  // (HUD layer: the bar's gold frame and its numbers kept as one picture per value shown, hudbake.js hlBake)
+  const hpTop = () => {
   hudBar('assets/hud_bar_a_warm.png', X(bx, bw), py + 11, bw);
   text(`${Math.ceil(a.hp)} / ${a.maxHp}`, X(bx + bw - 8), py + 17.6, '#ffffff', 6.5, flip ? 'left' : 'right');
   text('HP', X(bx + 7), py + 17.6, 'rgba(255,230,220,0.85)', 5.5, al);
+  };
+  if (!(typeof hlBake === 'function' && hlBake('hpf|' + side, 'hpf|' + Math.ceil(a.hp) + '/' + a.maxHp, X(bx, bw), py + 9, bw, 18, 4, hpTop))) hpTop();
   const mw = bw * 0.72;
   capsuleBar(X(bx + 5, mw - 10), py + 31, mw - 10, 6, a.mp / a.maxMp, 0, ['#a8e4ff', '#2a7ef0', '#0e2a7a'], now, flip);
+  const mpShort = a.mpShort && now - a.mpShort.at < 700;
+  // (HUD layer: as the HP bar's, while no NOT ENOUGH MP blink is showing between the frame and the numbers)
+  const mpTop = () => {
   hudBar('assets/hud_bar_b_warm.png', X(bx, mw), py + 28, mw);
-  if (a.mpShort && now - a.mpShort.at < 700) {   // NOT ENOUGH MP: the bar blinks blue-white and a white tick marks what the spell needs
+  text(`${Math.floor(a.mp)} / ${a.maxMp}`, X(bx + mw - 8), py + 34, '#e8f4ff', 5, flip ? 'left' : 'right');
+  text('MP', X(bx + 8), py + 34, 'rgba(220,236,255,0.85)', 4.5, al);
+  };
+  if (mpShort || !(typeof hlBake === 'function' && hlBake('mpf|' + side, 'mpf|' + Math.floor(a.mp) + '/' + a.maxMp, X(bx, mw), py + 26, mw, 14, 4, mpTop))) {
+  hudBar('assets/hud_bar_b_warm.png', X(bx, mw), py + 28, mw);
+  if (mpShort) {   // NOT ENOUGH MP: the bar blinks blue-white and a white tick marks what the spell needs
     const k = (now - a.mpShort.at) / 700, on = Math.floor(k * 6) % 2 === 0, mx = bx + 5, mwi = mw - 10, nx = mx + mwi * Math.min(1, a.mpShort.need / a.maxMp);
     if (on) { ctx.save(); ctx.globalAlpha = 0.85 * (1 - k); ctx.strokeStyle = '#bfe6ff'; ctx.lineWidth = 1; rrect(ctx, X(mx - 1, mwi + 2), py + 30, mwi + 2, 8, 4); ctx.stroke(); ctx.restore(); }
     ctx.fillStyle = `rgba(255,255,255,${0.95 * (1 - k * k)})`; ctx.fillRect(X(nx - 0.5, 1), py + 29.5, 1, 9);
   }
   text(`${Math.floor(a.mp)} / ${a.maxMp}`, X(bx + mw - 8), py + 34, '#e8f4ff', 5, flip ? 'left' : 'right');
   text('MP', X(bx + 8), py + 34, 'rgba(220,236,255,0.85)', 4.5, al);
+  }
   // EXP: a thin gold line along the plate's foot
   const ew = pw - 22, ex = px + 11, k = pr ? Math.min(1, (pr.exp || 0) / expNeed(pr.lv || 1)) : 0;
   ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(X(ex, ew), py + ph - 4.5, ew, 2);
@@ -260,25 +319,47 @@ function drawHUD(a, side, now, label) {
   // ---- chips under the frame: coins, stat points, quick potion, status effects
   let cx = px + 4; const cy = py + ph + 5, chip = (w, border) => { const x = X(cx, w); hudChip(x, cy, w, border); cx += w + 4; return x; };
   if (pr) {
-    const cs = String(pr.coins || 0), x = chip(textW(cs, 7) + 20, 'rgba(232,190,100,0.6)');
-    coinIcon(x + 7, cy + 6, 9);
+    // HUD LAYER (2026-11-29): the coin, gold, Souls and hunger chips are kept as one picture per shown value (hudbake.js hlBake);
+    // live while a value counts up or glows, the bread hops, or you are starving (the edge throbs). The values are worked
+    // out first (the count-ups step once a frame as before), then the row is drawn or stamped.
+    const cs = String(pr.coins || 0), gs = String(pr.gold || 0), ss = String(pr.souls || 0), hu = pr.hunger ?? 80, hs = hungerState(hu);
     const cf = flip ? { v: pr.coins || 0, glow: 0 } : goldFx(pr.coins || 0, now, COINFX);
-    text(String(cf.v), x + 13, cy + 6.3 - cf.glow * 1.2, cf.glow > 0 ? mixCol('#ffd23f', '#ffffff', cf.glow * 0.8) : '#ffd23f', 7, 'left');
-    const gs = String(pr.gold || 0), xg = chip(textW(gs, 7) + 24, 'rgba(255,210,80,0.6)');
-    iconCentered('items', homeIcon(21), xg + 8, cy + 6, 9);
     const gf = flip ? { v: pr.gold || 0, glow: 0 } : goldFx(pr.gold || 0, now);
+    const ef = flip ? { v: hu, glow: 0 } : goldFx(hu, now, EATFX), eatHop = ef.glow > 0.5 ? Math.sin((1 - ef.glow) * 2 * Math.PI) * 1.5 : 0;   // EATING: the bar fills up smoothly with a white shine and the bread hops
+    const wc = textW(cs, 7) + 20, wg = textW(gs, 7) + 24, ws = textW(ss, 7) + 20, cx0 = cx;
+    let x, xg, xs, xh;
+    const chips = (icons = true) => {
+    cx = cx0;
+    x = chip(wc, 'rgba(232,190,100,0.6)');
+    if (icons) coinIcon(x + 7, cy + 6, 9);
+    text(String(cf.v), x + 13, cy + 6.3 - cf.glow * 1.2, cf.glow > 0 ? mixCol('#ffd23f', '#ffffff', cf.glow * 0.8) : '#ffd23f', 7, 'left');
+    xg = chip(wg, 'rgba(255,210,80,0.6)');
+    if (icons) iconCentered('items', homeIcon(21), xg + 8, cy + 6, 9);
     text(gf.v + ' G', xg + 14, cy + 6.3 - gf.glow * 1.2, gf.glow > 0 ? mixCol('#ffe9a8', '#ffffff', gf.glow * 0.8) : '#ffe9a8', 7, 'left');   // (it counts up and hops a touch on a gain)
     // SOULS (2026-11-20, the user: "soul currency isnt showing up"): melted spare cards (bigsummon.js), shown beside the gold: a small violet flame
-    const ss = String(pr.souls || 0), xs = chip(textW(ss, 7) + 20, 'rgba(90,224,168,0.6)');
+    xs = chip(ws, 'rgba(90,224,168,0.6)');
     drawSoulWisp(xs + 3, cy + 1);   // (a crisp pixel wisp in the summon console's soul green: the soft violet flame looked bad, 2026-11-20)
     text(ss, xs + 13, cy + 6.3, '#bff8dc', 7, 'left');
-    const hu = pr.hunger ?? 80, hs = hungerState(hu), xh = chip(52, hs === 'starving' ? `rgba(255,80,60,${0.6 + 0.35 * Math.sin(now / 150)})` : hs === 'hungry' ? 'rgba(255,150,80,0.75)' : 'rgba(200,190,170,0.5)');
-    const ef = flip ? { v: hu, glow: 0 } : goldFx(hu, now, EATFX), eatHop = ef.glow > 0.5 ? Math.sin((1 - ef.glow) * 2 * Math.PI) * 1.5 : 0;   // EATING: the bar fills up smoothly with a white shine and the bread hops
-    iconCentered('items', homeIcon(11), xh + 8, cy + 6 - eatHop, 9);
+    xh = chip(52, hs === 'starving' ? `rgba(255,80,60,${0.6 + 0.35 * Math.sin(now / 150)})` : hs === 'hungry' ? 'rgba(255,150,80,0.75)' : 'rgba(200,190,170,0.5)');
+    if (icons) iconCentered('items', homeIcon(11), xh + 8, cy + 6 - eatHop, 9);
     ctx.fillStyle = '#05030a'; rrect(ctx, xh + 15, cy + 4, 32, 4, 2); ctx.fill();
     ctx.fillStyle = hs === 'starving' || hs === 'hungry' ? '#ff7a4a' : hs === 'full' ? '#8fffb0' : '#ffd27a'; rrect(ctx, xh + 15, cy + 4, Math.max(2, 32 * Math.min(hu, EATFX.v ?? hu) / 100), 4, 2); ctx.fill();
     if (ef.glow > 0) { ctx.fillStyle = `rgba(255,255,255,${0.7 * ef.glow})`; rrect(ctx, xh + 15, cy + 4, Math.max(2, 32 * Math.min(hu, EATFX.v ?? hu) / 100), 4, 2); ctx.fill(); }
     if (hs === 'starving') text(`−${Math.round(starveCut(pr) * 100)}% DMG`, xh + 31, cy + 6.3, '#ff9a8a', 5.5);   // how weak starving has made you
+    };
+    const still = !flip && !(cf.glow > 0) && !(gf.glow > 0) && !(ef.glow > 0) && hs !== 'starving';
+    if (still && typeof hlBake === 'function' && hlBake('ufc|' + side, 'ufc|' + cs + '|' + gs + '|' + ss + '|' + cf.v + '|' + gf.v + '|' + hu + '|' + (EATFX.v ?? hu) + '|' + hs, px + 4, cy, wc + wg + ws + 52 + 12, 12, 3, () => chips(false))) {
+      // (stamped from the kept picture: the chips' places are worked out here, and hudChip is called for each one without
+      // drawing, so what wraps it, the wallet click, still runs)
+      if (x === undefined) {
+        cx = cx0; HL_CHIP.quiet = true;
+        try { x = chip(wc, 'rgba(232,190,100,0.6)'); xg = chip(wg, 'rgba(255,210,80,0.6)'); xs = chip(ws, 'rgba(90,224,168,0.6)'); xh = chip(52, hs === 'hungry' ? 'rgba(255,150,80,0.75)' : 'rgba(200,190,170,0.5)'); }
+        finally { HL_CHIP.quiet = false; }
+      }
+      // (the three little icons are scaled pictures: drawn fresh over the kept row, where they would have been. Nothing else
+      // in the row lies over them, so drawing them after the numbers comes out the same)
+      coinIcon(x + 7, cy + 6, 9); iconCentered('items', homeIcon(21), xg + 8, cy + 6, 9); iconCentered('items', homeIcon(11), xh + 8, cy + 6 - eatHop, 9);
+    } else chips();
     if (a.kind === 'player' && GAME.scene === 'world' && !GAME.menu && clicked(xh, cy, 52, 12)) GAME.openMenu(diningMenu());   // click the hunger bar: MEAL TIME
     const sp = statPoints(pr);
     if (sp > 0) {
@@ -316,28 +397,45 @@ function skillSlot(x, y, s, card, el, now, o = {}) {
   const t = card ? card.tier : 0, rc = card ? (t === 9 ? `hsl(${(now / 8) % 360},100%,68%)` : RANK_COL[t]) : '#5a4a3a';
   // Zenonia 2 silver skill button as the bezel (pops when the spell fires)
   const pop = o.popT ? 1 + 0.18 * clamp(1 - (now - o.popT) / 180, 0, 1) : 1;
-  if (pop > 1) { ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.scale(pop, pop); ctx.translate(-x - s / 2, -y - s / 2); }
+  const ec = el ? ELEMENTS[el].col : '#ffd23f';
+  // HUD LAYER (2026-11-29): under the card (the frame, the well, the element's glow) and over it (the rank ring, the sheen) are
+  // kept as two pictures (hudbake.js hlBake) per element, rank and picked state; the card's creature is drawn fresh between
+  // them (a scaled sprite: kept as a picture it could land a pixel differently). All live while it pops or for a rainbow (tier
+  // 9) card. The overlays below are drawn fresh as before.
+  const slotUnder = () => {
   ctx.save();
   ctx.shadowColor = o.picked ? '#ffffff' : 'rgba(0,0,0,0.7)'; ctx.shadowBlur = (o.picked ? 8 : 3) * RES; ctx.shadowOffsetY = o.picked ? 0 : 1.5 * RES;
   if (!hudNine('assets/hud_slot_warm.png', x - 3, y - 3, s + 6, s + 6, 0.3)) { ctx.fillStyle = '#0a0610'; rrect(ctx, x - 1.5, y - 1.5, s + 3, s + 3, 4); ctx.fill(); }
   ctx.restore();
   // element-lit well
-  const ec = el ? ELEMENTS[el].col : '#ffd23f';
   hudWell(x, y, s);   // (2026-11-27, the user: the slots' backgrounds "don't fit the aesthetic of the HUD": one warm well for every slot)
   if (card) { const eg = ctx.createRadialGradient(x + s / 2, y + s * 0.85, 1, x + s / 2, y + s * 0.85, s * 0.55); eg.addColorStop(0, hexA(ec, 0.28)); eg.addColorStop(1, hexA(ec, 0));   // (the element: a faint glow under the card and a thin line along the bottom)
     ctx.fillStyle = eg; rrect(ctx, x, y, s, s, 3); ctx.fill(); ctx.fillStyle = hexA(ec, 0.85); ctx.fillRect(x + 3, y + s - 2.2, s - 6, 1.2); }
+  };
+  const slotCard = () => {
   if (card) {
     ctx.save(); rrect(ctx, x + 1, y + 1, s - 2, s - 2, 3); ctx.clip();
     if (card.fusion) card.fusion.slice(0, 2).forEach((p, i) => monsterPreview(cardIconSpecies(p), x + i * s / 2 - 1, y + 2, s / 2 + 2, s - 4, p.tier, 0));
     else monsterPreview(card.sp, x + 2, y + 2, s - 4, s - 4, t, 0);
     ctx.restore();
   }
+  };
+  const slotOver = () => {
   // frame: rank-coloured inner ring and a glassy top sheen
   ctx.strokeStyle = card ? rc : 'rgba(200,200,220,0.25)'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, s - 1, s - 1, 3); ctx.stroke();
   const gl = ctx.createLinearGradient(0, y, 0, y + s * 0.5);
   gl.addColorStop(0, 'rgba(255,255,255,0.22)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = gl; rrect(ctx, x + 1, y + 1, s - 2, s * 0.45, 3); ctx.fill();
-  if (pop > 1) ctx.restore();
+  };
+  if (pop > 1 || t === 9 || typeof hlBake !== 'function') {
+    if (pop > 1) { ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.scale(pop, pop); ctx.translate(-x - s / 2, -y - s / 2); }
+    slotUnder(); slotCard(); slotOver();
+    if (pop > 1) ctx.restore();
+  } else {
+    if (!hlBake('ssu|' + x + ',' + y, s + '|' + ec + '|' + (card ? 1 : 0) + '|' + (o.picked ? 1 : 0), x - 3, y - 3, s + 6, s + 6, 14, slotUnder)) slotUnder();
+    slotCard();
+    if (!hlBake('sso|' + x + ',' + y, s + '|' + (card ? rc : '-'), x, y, s, s, 2, slotOver)) slotOver();
+  }
   // cooldown / no-MP / picked overlays
   if (o.cd > 0) {
     ctx.save(); rrect(ctx, x, y, s, s, 3); ctx.clip();
@@ -409,10 +507,14 @@ const HUD_ICON = { dash: ITEM2_BASE + 630, block: ITEM2_BASE + 696, items: ITEM2
 // THE WARM WELL every HUD slot sits in: dark cocoa, a soft gold inner rim, a glassy sheen at the top (matches the tray and the
 // LAYER crest). An action slot's state (dashing, guarding, broken) lights its rim instead of filling it.
 function hudWell(x, y, s) {
+  const well = () => {
   const g = ctx.createLinearGradient(0, y, 0, y + s); g.addColorStop(0, '#3e2818'); g.addColorStop(1, '#160d07');
   ctx.fillStyle = g; rrect(ctx, x, y, s, s, 3); ctx.fill();
   ctx.strokeStyle = 'rgba(232,184,96,0.45)'; ctx.lineWidth = 0.7; rrect(ctx, x + 1.2, y + 1.2, s - 2.4, s - 2.4, 2.5); ctx.stroke();
   const gl = ctx.createLinearGradient(0, y, 0, y + s * 0.5); gl.addColorStop(0, 'rgba(255,236,200,0.14)'); gl.addColorStop(1, 'rgba(255,236,200,0)'); ctx.fillStyle = gl; rrect(ctx, x + 1, y + 1, s - 2, s * 0.45, 3); ctx.fill();
+  };
+  // (HUD layer: kept as one picture per size, hudbake.js hlBake)
+  if (!(typeof hlBake === 'function' && hlBake('hw|' + x + ',' + y, 'hw|' + s, x, y, s, s, 2, well))) well();
 }
 const ACTION_IDLE = ['#123a58', '#1a2a48'];
 function actionSlot(x, y, s, col) {
@@ -452,7 +554,7 @@ function goldText(str, x, y, size, opt = {}) {   // gold pixel lettering (see pi
   // PHONE COSTS (2026-11-28): a glowing label (a blurred shadow every frame) is baked once with its glow (hbStamp, hudbake.js),
   // at the place and size drawPix would use
   if (opt.glow && typeof hbStamp === 'function') {
-    const dx = x - P.w / 2, x0 = Math.round((dx - P.pad) * 2) / 2, y0 = Math.round((y - P.h / 2) * 2) / 2, w = P.c.width / TEXT_RES, h = P.c.height / TEXT_RES;
+    const dx = x - P.w / 2, x0 = resSnap(dx - P.pad), y0 = resSnap(y - P.h / 2), w = P.c.width / TEXT_RES, h = P.c.height / TEXT_RES;   // (NATIVE RESOLUTION: on a whole screen pixel, as drawPix)
     const sm = ctx.imageSmoothingEnabled, q = ctx.imageSmoothingQuality, glow = opt.glow;
     if (!P.gid) P.gid = ++GOLDTEXT_ID;
     const draw = g => { g.imageSmoothingEnabled = sm; g.imageSmoothingQuality = q; g.shadowColor = glow; g.shadowBlur = 5 * RES; g.drawImage(P.c, x0, y0, w, h); };
@@ -626,9 +728,14 @@ function drawItemBelt(game, now) {
   // the plate: dark glass in a gold rim, with a little ITEMS tab on top
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 4 * RES; ctx.shadowOffsetY = 1.5 * RES;
   const g = ctx.createLinearGradient(0, y, 0, y + H); g.addColorStop(0, 'rgba(46,30,19,0.92)'); g.addColorStop(1, 'rgba(10,7,18,0.94)');
-  ctx.restore(); hudNine('assets/hud_panel_warm.png', x - 2, y + 2, W + 4, H - 1, 0.42);
+  ctx.restore();
+  const plate = () => {
+  hudNine('assets/hud_panel_warm.png', x - 2, y + 2, W + 4, H - 1, 0.42);
   ctx.fillStyle = '#3a2618'; rrect(ctx, x + W / 2 - 18, y, 36, 9, 3); ctx.fill(); ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.7; rrect(ctx, x + W / 2 - 17.6, y + 0.4, 35.2, 8.2, 3); ctx.stroke();
   text('ITEMS', x + W / 2, y + 4.6, '#ffe9a8', 5.6);
+  };
+  // (HUD layer, 2026-11-29: the plate and its ITEMS tab kept as one picture, hudbake.js hlBake)
+  if (!(typeof hlBake === 'function' && hlBake('belt|' + x + ',' + y, 'belt|' + W + 'x' + H, x - 2, y, W + 4, H + 1, 3, plate))) plate();
   let tip = null;
   const p = game.world && game.world.player, low = p && !p.dead && p.hp < p.maxHp * 0.3 ? items.findIndex(e => GOODS_USE[e.it.sub].hp) : -1;   // LOW HP: the first healing potion's socket glows to say "here"
   for (let i = 0; i < 4; i++) {
@@ -641,9 +748,13 @@ function drawItemBelt(game, now) {
   }
   function drawBeltSocket(i) {
     const S = beltSlot(i), e = items[i], cx = S.x + S.w / 2, cy = S.y + S.h / 2, hov = mouse.x >= S.x && mouse.x < S.x + S.w && mouse.y >= S.y && mouse.y < S.y + S.h;
+    const sock = () => {
     const sg = ctx.createRadialGradient(cx, cy - 3, 1, cx, cy, S.w * 0.7); sg.addColorStop(0, e ? '#3a2c4a' : '#1c1626'); sg.addColorStop(1, '#0a0710');
     ctx.fillStyle = sg; rrect(ctx, S.x, S.y, S.w, S.h, 4); ctx.fill();
     ctx.strokeStyle = hov && e ? '#ffd23f' : e ? 'rgba(224,166,58,0.85)' : 'rgba(150,130,100,0.35)'; ctx.lineWidth = hov && e ? 1.2 : 0.8; rrect(ctx, S.x + 0.4, S.y + 0.4, S.w - 0.8, S.h - 0.8, 4); ctx.stroke();
+    };
+    // (HUD layer: the socket kept as one picture per filled / empty and hover, hudbake.js hlBake; live while it pops)
+    if (!(typeof hlBake === 'function' && hlBake('bsock|' + i, 'bs|' + S.x + ',' + S.y + '|' + S.w + '|' + (e ? 1 : 0) + (hov && e ? 1 : 0), S.x, S.y, S.w, S.h, 2, sock))) sock();
     if (e) {
       iconCentered('items', ITEM2_BASE + e.idx, cx, cy, BELT.s * 0.75);
       text(String(e.n), S.x + S.w - 2, S.y + S.h - 3, '#ffffff', 5.6, 'right');
@@ -664,9 +775,13 @@ function drawItemBelt(game, now) {
 }
 function keyGem(label, x, y) {
   const w = Math.max(9, textW(label, 6) + 4);
+  const gem = () => {
   ctx.fillStyle = '#302014'; rrect(ctx, x - 1, y - 4, w, 8, 2); ctx.fill();
   ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.6; rrect(ctx, x - 0.7, y - 3.7, w - 0.6, 7.4, 2); ctx.stroke();
   text(label, x - 1 + w / 2, y + 0.2, '#ffe9c8', 6);
+  };
+  // (HUD layer: kept as one picture per label, hudbake.js hlBake)
+  if (!(typeof hlBake === 'function' && hlBake('kg|' + x + ',' + y, 'kg|' + label, x - 1, y - 4, w, 8, 4, gem))) gem();
 }
 
 // THE SPIRIT CANNON'S WORDS: while it charges, the words live at the top of the screen and everything about them climbs.
@@ -762,7 +877,13 @@ const SOUL_PIX = ['...ooo...', '..oLLLo..', '.oLWWLLo.', '.oLWLLLo.', '.oLLLLGo.
 const SOUL_COL = { o: '#0a3a24', L: '#5ae0a8', W: '#ffffff', G: '#2a9a6a' };
 function drawSoulWisp(x, y) { ctx.save(); SOUL_PIX.forEach((row, j) => { for (let i = 0; i < row.length; i++) { const c = SOUL_COL[row[i]]; if (!c) continue; ctx.fillStyle = c; ctx.fillRect(x + i, y + j, 1, 1); } }); ctx.restore(); }
 function hudPill(P, col, label, tc = '#f0ecff', ty = P.y + P.h / 2 + 0.4) {
-  const hov = mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h, r = Math.min(5, P.h / 2);
+  const hov = mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h;
+  // HUD LAYER (2026-11-29): the whole pill, its words too, kept as one picture per size, colour, words and hover (hlBake)
+  const pill = () => hudPill0(P, col, label, tc, ty, hov);
+  if (!(typeof hlBake === 'function' && hlBake('hp|' + P.x + ',' + P.y, 'hp|' + P.w + 'x' + P.h + '|' + col + '|' + label + '|' + tc + '|' + (ty - P.y) + '|' + (hov ? 1 : 0), P.x, P.y, P.w, P.h, 8, pill))) pill();
+}
+function hudPill0(P, col, label, tc, ty, hov) {
+  const r = Math.min(5, P.h / 2);
   const m = /^(\w+): (.*)$/.exec(label);
   const b = P.h - 5, bx = P.x + 3, by = P.y + 2.5;
   // B5: the pill and its key cap (no text) are baked once per size, colour and hover (hbStamp, hudbake.js) and stamped after

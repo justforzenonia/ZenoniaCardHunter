@@ -61,6 +61,9 @@ for (const [id, name, tier, how, prog, pas] of [
 // ---- into the arena
 function enterRaid(game, R) {
   const outside = game.world, p = outside.player, pr = game.profile, w = mapWorld('arena2'), [sx, sy] = ARENA2.p1, [ex, ey] = ARENA2.p2;
+  // the way back out: where you stood, taken BEFORE the party moves into the arena (2026-11-30: it was read after the move,
+  // so a win, a Hall of Echoes run too, sent you to the arena's own spot in the overworld: the sea off the far west edge)
+  const from = { x: p.x, y: p.y + 18 };
   w.rift = { raid: R.id, t: RAID.enrage, addT: RAID.adds, start: performance.now() }; w.name = R.name;
   if (typeof evilCourtMap === 'function') { const CM = evilCourtMap(); w.map = CM; w.blocked = blockedFn(w); w.tileSolid = (x, y) => mapSolidAt(CM, x, y); if (CM.paved) w.objects = w.objects.filter(o => !CM.paved.has(Math.floor(o.y / T) * CM.w + Math.floor(o.x / T))); w.bg = renderMapBg(CM); }
   w.bg = tintCanvas(tintCanvas(w.bg, R.tint), R.tint);
@@ -71,7 +74,7 @@ function enterRaid(game, R) {
     maxHp: raidBossHp(p, R), atk: p.maxHp * R.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: R.sp, tier: 9 }) });
   m.hp = m.maxHp; m.ai.cast = 6000;
   giveKit(m, 'sovereign'); m.label = R.name; m.kitHaste = RAID.haste;
-  w.actors.push(m); w.player = p; w.portals = []; w.from = { x: p.x, y: p.y + 18 }; w.raidBoss = m;
+  w.actors.push(m); w.player = p; w.portals = []; w.from = from; w.raidBoss = m;
   w.onKill = q => onMonsterKill(game, w, q);
   w.onPlayerDown = () => { game.toast(`${R.name} stands over you. The raid is lost.`, '#ff8a8a'); w.leaveT = 1800; w.rift.failed = true; };
   game.outside = outside; game.world = w;

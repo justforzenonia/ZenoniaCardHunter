@@ -1353,7 +1353,7 @@ function summon(game, m, n) {
   const rolls = Array.from({ length: n }, gachaRoll);
   if (n >= GACHA_FLOOR.n && !rolls.some(c => c.tier >= GACHA_FLOOR.tier)) { let c = rolls[n - 1]; for (let k = 0; k < 200 && c.tier < GACHA_FLOOR.tier; k++) c = gachaRoll(); rolls[n - 1] = c; }
   for (const c of rolls) {
-    if (pr.cards.length < 200) { pr.cards.push(c); if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); }
+    if (pr.cards.length < CARD_BAG_MAX) { pr.cards.push(c); if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); }
     else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }   // (never lost: it waits in Storage at home)
     m.results.push(c);
   }

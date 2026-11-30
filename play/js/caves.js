@@ -19,12 +19,20 @@ function inHoleCore(p, c) {
 function initCaves(w) {
   w.caves = ZONES.map((Z, zi) => ({ zi, t: rand(2000, 15000), open: false }));
 }
+// (2026-11-30, a player: holes in the safe places never grew. A goddess's sanctuary (her towns and shrine areas, goddess.js sanctAt)
+// lets no monster in, not even the hole's own guards, so a hole there could never eat and stayed at its lowest grade. Holes now
+// open only where monsters live: never in a goddess town or a sanctuary, nor inside a safe point's ring (safepoints.js).)
+function holeSpotSafe(w, x, y) {
+  if (typeof sanctAt === 'function' && (sanctAt(x, y) || sanctAt(x, y - 40))) return true;
+  if (typeof safePoints === 'function' && typeof SAFE === 'object') for (const S of safePoints(w)) if (S && Math.hypot(S.x - x, S.y - y) < SAFE.r + CAVE.pull) return true;
+  return false;
+}
 function openCave(w, c) {
-  const regs = zoneRegions(c.zi);
+  const all = zoneRegions(c.zi), wild = all.filter(R => !(typeof isGoddessTown === 'function' && isGoddessTown(R))), regs = wild.length ? wild : all;
   for (let k = 0; k < 200; k++) {
     const R = pick(regs);
     const x = (R.ox + rand(2, R.w - 2)) * T, y = (R.oy + rand(3, R.h - 2)) * T;
-    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 14)) continue;
+    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 14) || holeSpotSafe(w, x, y)) continue;
     Object.assign(c, { open: true, x, y, t: CAVE.life, grade: 0, eaten: 0, fed: 0, coreK: 1, announced: false, guarded: false });
     if (Math.abs(x - w.player.x) < 1200) window.GAME.toast(`A black hole has torn open in ${ZONES[c.zi].name}!`, '#c88aff');
     return;
@@ -34,10 +42,27 @@ function openCave(w, c) {
 // swallowed at the event horizon (shrinking, spinning, fading), which grades the hole up. Further out, inside the
 // lure ring, wandering monsters drift slowly toward it. Its own guards resist (half the pull) but fall in all the
 // same if you leave them: kill them first or the hole feeds on them.
+// one more bite: the hole's count goes up, and once it has eaten holeNeed it climbs a grade (also fed by your kills near it: below)
+function holeFeed(w, c) {
+  const cx = c.x, cy = c.y;
+  c.eaten++; c.fed = (c.fed || 0) + 1;
+  const top = c.grade >= 9 - ZONES[c.zi].ranks[0];
+  if (!top && c.fed < holeNeed(c)) holeText(w, c, 'devour');   // still hungry
+  else if (!top) {
+    c.grade++; c.fed = 0;
+    // fed its way into a greater tier with the hero nearby: announced again, grander
+    if (c.announced && holeTier(caveRank(c)) > (c.tier || 0) && Math.hypot(w.player.x - cx, w.player.y - cy) < 900 && window.GAME && !window.GAME.holeBanner) holeAnnounce(window.GAME, w, c, true);
+    holeText(w, c, 'rank');
+  } else holeText(w, c, 'devour');
+  w.rings.push({ x: cx, y: cy, r: 34, t: 0, col: '#c890ff' });
+  if (Math.hypot(w.player.x - cx, w.player.y - cy) < 260) { w.shake = Math.max(w.shake || 0, 2); if (typeof SFX !== 'undefined') SFX.smite(); }
+}
+// (the story's bosses are not food, by pull or by kill)
+const holeFood = m => m.kind === 'monster' && !m.ally && !(m.guardian != null || m.miniBoss || m.alphaKey || m.wellGuard || m.storyKeeper || m.storyFinal || m.trialSovereign || m.weeklyLord || m.wellBoss || m.sqBoss);
 function pullIntoHole(w, c, dt) {
   const cx = c.x, cy = c.y, R = CAVE.pull * (1 + caveRank(c) * 0.04);
   for (const m of w.actors) {
-    if (m.kind !== 'monster' || m.ally || m.dead || m.remove || m.guardian != null || m.miniBoss || m.alphaKey || m.wellGuard || m.storyKeeper || m.storyFinal || m.trialSovereign || m.weeklyLord || m.wellBoss || m.sqBoss) continue;   // (the story's bosses are not food)
+    if (m.dead || m.remove || !holeFood(m)) continue;
     if (m.sucked) {
       const S = m.sucked; S.t += dt;
       const k = Math.min(1, S.t / CAVE.eat);
@@ -48,17 +73,7 @@ function pullIntoHole(w, c, dt) {
       m.scale = S.s0 * (1 - 0.85 * k); m.alpha = 1 - k * 0.9;
       if (k >= 1) {
         m.remove = true; m.dead = true;
-        c.eaten++; c.fed = (c.fed || 0) + 1;
-        const top = c.grade >= 9 - ZONES[c.zi].ranks[0];
-        if (!top && c.fed < holeNeed(c)) holeText(w, c, 'devour');   // still hungry
-        else if (!top) {
-          c.grade++; c.fed = 0;
-          // fed its way into a greater tier with the hero nearby: announced again, grander
-          if (c.announced && holeTier(caveRank(c)) > (c.tier || 0) && Math.hypot(w.player.x - cx, w.player.y - cy) < 900 && window.GAME && !window.GAME.holeBanner) holeAnnounce(window.GAME, w, c, true);
-          holeText(w, c, 'rank');
-        } else holeText(w, c, 'devour');
-        w.rings.push({ x: cx, y: cy, r: 34, t: 0, col: '#c890ff' });
-        if (Math.hypot(w.player.x - cx, w.player.y - cy) < 260) { w.shake = Math.max(w.shake || 0, 2); if (typeof SFX !== 'undefined') SFX.smite(); }
+        holeFeed(w, c);
       }
       continue;
     }
@@ -1011,4 +1026,24 @@ function drawVoidRock(x, y, s, spin, lit) {
   ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.9, -s * 0.2); ctx.lineTo(s * 0.5, s * 0.8); ctx.lineTo(-s * 0.7, s * 0.6); ctx.lineTo(-s, -s * 0.3); ctx.closePath(); ctx.fill();
   ctx.strokeStyle = 'rgba(210,160,255,0.7)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(-s, -s * 0.3); ctx.lineTo(0, -s); ctx.lineTo(s * 0.9, -s * 0.2); ctx.stroke();
   ctx.restore();
+}
+// YOUR KILLS FEED IT (2026-11-30, a player: a hole where few monsters wander never climbed). A monster you defeat inside a hole's
+// pull leaves a little violet shade that drifts into the core a moment later and counts as one bite (holeFeed), so a hunter
+// can grade a hole up by fighting beside it. The story's bosses are not food (holeFood); a monster already being swallowed is not counted twice.
+{
+  const base = onMonsterKill;
+  onMonsterKill = (game, w, m) => {
+    const r = base(game, w, m);
+    try {
+      if (w && w.overworld && !w.interior && w.caves && m && !m.sucked && holeFood(m)) {
+        const c = w.caves.find(h => h.open && Math.hypot(h.x - m.x, (h.y - m.y) / 0.7) < CAVE.pull * (1 + caveRank(h) * 0.04));
+        if (c) {
+          const sx = m.x, sy = m.y - 10, ty = c.y - holeLift(c), ms = 600;
+          for (let i = 0; i < 6; i++) w.particles.push({ x: sx + rand(-4, 4), y: sy + rand(-4, 4), vx: (c.x - sx) / (ms / 1000), vy: (ty - sy) / (ms / 1000), t: i * 30, life: ms, col: i % 2 ? '#c890ff' : '#e8d8ff', size: 2, puff: true });
+          w.timers.push({ t: ms, fn: () => { if (c.open && game.world === w) holeFeed(w, c); } });
+        }
+      }
+    } catch (e) {}
+    return r;
+  };
 }

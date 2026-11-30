@@ -99,6 +99,9 @@ langSet((() => { try { return JSON.parse(localStorage.getItem('zch_settings') ||
 'use strict';
 // Core: canvas, input, image cache, sprite/animation drawing, text & UI primitives, RNG, save.
 const D = window.GAME_DATA;
+// how many cards the bag holds; past it a found card waits in Storage at home (main.js HOME_STORE_CAP). 200 until 2026-11-30, written
+// out in 14 places; a player with over 1,000 kinds of card found it too few
+const CARD_BAG_MAX = 400;
 // Layout is authored in a 640×360 "logical" space. The canvas backing store is RES× that, so text
 // and UI render crisply, and the game world is drawn with an extra ZOOM so sprites appear larger.
 const VW = 640, VH = 360, ZOOM = 0.95;   // the gameplay camera, pulled well back (1.05 until 2026-11-13: the user asked to see more)

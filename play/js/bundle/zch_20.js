@@ -1936,7 +1936,7 @@ const DECK_KC = { lastMx: -1, lastMy: -1 };
 // them to souls or something; give a reason to hunt more cards").
 //   ×100          (and ×1000 until 2026-11-18, "1000 might be too much"): a token on the console beside ×10 (gacha.js GBTN; key 2).
 //                 Every ten cards still hold one B or better. The reveal shows the ten best, with a count of every rank across the
-//                 top, then Enter pages through all of them. Cards past your 200 wait in Storage at home, as before.
+//                 top, then Enter pages through all of them. Cards past your bag's limit (CARD_BAG_MAX) wait in Storage at home, as before.
 //   SOULS         the panel on the left of the console. MELT SPARES turns spare cards into Souls by rank (F 1, E 2, D 4 … A 30);
 //                 BUY COIN trades SOUL.coin Souls for one summon coin. So every card you hunt is worth something.
 //                 What counts as a spare: a copy of a card you already hold a better (or equal) copy of, rank A or lower, and
@@ -2014,7 +2014,7 @@ summon = function (game, m, n) {
   for (const c of rolls) {
     if (pr.autoMelt && c.tier <= SOUL.autoMax && (have[c.sp] ?? -1) >= c.tier) { c.melted = true; m.melted++; m.meltSouls += SOUL.per[c.tier]; continue; }
     have[c.sp] = Math.max(have[c.sp] ?? -1, c.tier);
-    if (pr.cards.length < 200) { pr.cards.push(c); toBag++; if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); }
+    if (pr.cards.length < CARD_BAG_MAX) { pr.cards.push(c); toBag++; if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); }
     else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); toStore++; }
   }
   if (m.meltSouls) { pr.souls = (pr.souls || 0) + m.meltSouls; m.soulFx = performance.now(); }
@@ -2027,7 +2027,7 @@ summon = function (game, m, n) {
   m.results = n > 10 ? rolls.slice().sort((a, b) => b.tier - a.tier).slice(0, 10) : rolls;
   m.t = 0; m.best = Math.max(...m.results.map(c => c.tier)); pachinkoStart(m);
   pr.pulls = (pr.pulls || 0) + n; pr.pullBest = Math.max(pr.pullBest == null ? -1 : pr.pullBest, m.best);
-  if (n > 10 && pr.cards.length >= 200) game.toast('Your card bag is full: the rest wait in Storage at home', '#c8b8e8');
+  if (n > 10 && pr.cards.length >= CARD_BAG_MAX) game.toast('Your card bag is full: the rest wait in Storage at home', '#c8b8e8');
   game.save();
 };
 // a ribbon like the summon tokens' (casino.js summonToken), as a button
@@ -2094,7 +2094,7 @@ function drawAllCards(m, now) {
     try { drawTFCard(c, x, y, ALLV.w, ALLV.h, now, {}); } catch (e) { ctx.fillStyle = '#302040'; rrect(ctx, x, y, ALLV.w, ALLV.h, 3); ctx.fill(); }
   });
   if (m.melted) text(`${m.melted} spares melted into ${m.meltSouls} Souls (auto-melt)`, VW / 2, VH - 44, '#7ad8b0', 7);
-  const where = m.toStore ? `${m.toBag} went to your bag · ${m.toStore} wait in Storage at home (your bag holds 200)` : `all ${m.toBag} went to your bag`;
+  const where = m.toStore ? `${m.toBag} went to your bag · ${m.toStore} wait in Storage at home (your bag holds ${CARD_BAG_MAX})` : `all ${m.toBag} went to your bag`;
   text(where, VW / 2, VH - 34, '#bff0d8', 7);
   text(`Page ${V.page + 1} / ${pages}   ·   arrow keys or click a side: pages   ·   Enter / Esc: done`, VW / 2, VH - 16, '#e8dcff', 7);
 }
@@ -2159,7 +2159,7 @@ function mileUpdate(game, m) {
   const cost = V.ss ? MILE.ss : MILE.s, tier = V.ss ? 7 : 6;
   if ((pr.miles || 0) < cost) { game.toast(`${V.ss ? 'SS' : 'S'} costs ${cost} miles (you have ${pr.miles || 0})`, '#ff8a8a'); return; }
   const c = makeCard(L[V.cur], tier); pr.miles -= cost;
-  if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
+  if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
   game.toast(`Mileage: ${cardName(c)} at rank ${RANKS[tier]} is yours${pr.cards.includes(c) ? '' : ', waiting in Storage at home'}`, '#d8b8ff'); game.save();
   m.mileView = null;
 }
@@ -2462,7 +2462,7 @@ function goddessBuyGift(game, S, g) {
   if ((pr.gold || 0) < g.price) { game.toast(`Not enough gold (${fmtG(g.price)})`, '#ff8a8a'); return; }
   pr.gold -= g.price;
   if (g.kind === 'bless') { pr.perm = pr.perm || {}; pr.perm[g.stat] = Math.round(((pr.perm[g.stat] || 0) + g.amt) * 10) / 10; game.refreshPlayer && game.refreshPlayer(); }
-  else if (g.kind === 'card') { const c = makeCard(g.sp, g.tier); if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); } }
+  else if (g.kind === 'card') { const c = makeCard(g.sp, g.tier); if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); } }
   else if (g.kind === 'goods') { pr.goods = pr.goods || {}; pr.goods[g.idx] = (pr.goods[g.idx] || 0) + g.n; }
   else if (g.kind === 'coins') pr.coins = (pr.coins || 0) + g.n;
   const got = pr.goddessDay.got[S.key] = pr.goddessDay.got[S.key] || []; got.push(g.i);
@@ -4602,7 +4602,7 @@ function goddessBuyFoodCard(game, id) {
   if (have < price) { game.toast(`She asks ${price.toLocaleString()} × ${fcName(food)} for it (you have ${have.toLocaleString()})`, '#ff8a8a'); return; }
   matGive(pr, food, -price); pr.foodCards[id] = 1;
   const c = makeCard(id, FOODC.tier); pr.cards = pr.cards || [];
-  if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; (pr.storage.cards = pr.storage.cards || []).push(c); }
+  if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; (pr.storage.cards = pr.storage.cards || []).push(c); }
   game.toast(`The goddess turns ${price.toLocaleString()} × ${fcName(food)} into the ${S.name}. Put it on your action bar`, '#ffc8e8'); game.save();
 }
 function drawFoodCardsTab(game, m, now) {

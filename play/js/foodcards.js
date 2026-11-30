@@ -172,7 +172,7 @@ function goddessBuyFoodCard(game, id) {
   if (have < price) { game.toast(`She asks ${price.toLocaleString()} × ${fcName(food)} for it (you have ${have.toLocaleString()})`, '#ff8a8a'); return; }
   matGive(pr, food, -price); pr.foodCards[id] = 1;
   const c = makeCard(id, FOODC.tier); pr.cards = pr.cards || [];
-  if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; (pr.storage.cards = pr.storage.cards || []).push(c); }
+  if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; (pr.storage.cards = pr.storage.cards || []).push(c); }
   game.toast(`The goddess turns ${price.toLocaleString()} × ${fcName(food)} into the ${S.name}. Put it on your action bar`, '#ffc8e8'); game.save();
 }
 function drawFoodCardsTab(game, m, now) {

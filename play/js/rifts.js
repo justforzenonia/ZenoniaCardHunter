@@ -132,6 +132,9 @@ function exitRift(game) {
   if (p.dead || p.remove || p.alpha < 1) revivePlayer(out, p, p.dead ? 0.5 : p.hp / p.maxHp);
   p.invuln = 1500;
   out.player = p; game.world = out; game.outside = null;
+  // (2026-11-30) never back out into water or a wall: a spot that can't be reached sends you to your door, one boxed in steps to open ground
+  if (!fell && out.map && out.map.reach && typeof mapReach === 'function' && !mapReach(out.map, p.x, p.y)) { sendHome(out, p); game.toast(`The way back was lost: you step out at home in ${typeof homePlace === 'function' ? homePlace(game.profile) : 'Hearthvale'}`, '#ffe9a8'); }
+  else if (!fell && typeof unstick === 'function') unstick(out, p);
   if (fell) { sendHome(out, p); game.toast(`You wake at home in ${typeof homePlace === 'function' ? homePlace(game.profile) : 'Hearthvale'}`, '#ffe9a8'); if (typeof wakeHint === 'function') wakeHint(game); }   // no checkpoints: a defeat sends you home
   out.flash = { t: 0, dur: 600, col: '#ffffff' };
 }

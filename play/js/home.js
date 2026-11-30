@@ -968,6 +968,10 @@ function updateStorage(game, m) {
     if (!m.findOn && m.findQ && hit('Escape')) { findClear(m); pressed.clear(); return; }
     findTyping(m);
   }
+  // (2026-11-30: Storage holds 3,000 cards now) Page Up / Page Down move a whole page, Home / End to the first and last row
+  { const n0 = storageRows(pr, m.tab, m.findQ).length;
+    if (hit('PageDown')) m.cur = Math.min(Math.max(0, n0 - 1), (m.cur || 0) + PM.rows); if (hit('PageUp')) m.cur = Math.max(0, (m.cur || 0) - PM.rows);
+    if (hit('Home')) m.cur = 0; if (hit('End')) m.cur = Math.max(0, n0 - 1); }
   const rows = storageRows(pr, m.tab, m.findQ), nav = panelNav(m, rows.length, 2), r = rows[m.cur];
   if (nav.back) { game.closeMenu(); return; }
   const list = m.tab === 0 ? pr.storage.cards : pr.storage.gear;
@@ -1017,9 +1021,9 @@ function drawStorage(game, m, now) {
   const pr = game.profile, rows = storageRows(pr, m.tab, m.findQ), lk = (m.tab === 0 ? pr.deckLock : pr.gearLock) || [], total = rows.filter(x => !lk.includes(x.ref.uid)).reduce((s, x) => s + (m.tab === 0 ? sellCard(x.ref) : sellGear(x.ref)), 0);
   const all = { ...SB.all, label: m.confirm === 'all' ? `CLICK AGAIN: +${total} G` : 'SELL ALL' };
   panelMenu(m, { title: 'STORAGE', gold: pr.gold || 0, tabs: STORE_TABS.map((t, i) => `${t} (${(i ? (pr.storage || {}).gear : (pr.storage || {}).cards || []).length || 0})`), rows,
-    empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? 'Cards past your 200 limit wait here.' : 'Nothing stored here.',
+    empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? `Cards past your bag's ${CARD_BAG_MAX} wait here (up to ${HOME_STORE_CAP}).` : 'Nothing stored here.',
     buttons: [{ ...SB.take, label: m.tab === 0 ? 'ADD TO DECK (Enter)' : 'EQUIP (Enter)' }, SB.sell, all],
-    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · Enter take · X sell one · / find · Esc close' }, now);
+    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · PgUp/PgDn page · Enter take · X sell one · / find · Esc close' }, now);
   // J5: the FIND chip, right of the tabs (a bar once a search is on)
   if (typeof findBar === 'function') m.findRect = findBar(m, PM.x + 170, PM.y + 30, PM.w - 186, 15, now, { count: m.findQ || m.findOn ? rows.length : null, chipW: 34 });
 }

@@ -959,7 +959,7 @@ function gevRareCard() {
     const add = [];
     for (let i = 0; i < Math.floor(n / GACHA_FLOOR.n) * k; i++) {
       const c = gevRareCard(); add.push(c);
-      if (pr.cards.length < 200) { pr.cards.push(c); if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); m.toBag = (m.toBag || 0) + 1; }
+      if (pr.cards.length < CARD_BAG_MAX) { pr.cards.push(c); if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); m.toBag = (m.toBag || 0) + 1; }
       else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards = pr.storage.cards || []; pr.storage.cards.push(c); m.toStore = (m.toStore || 0) + 1; }
     }
     if (!add.length) return r;
@@ -1760,6 +1760,7 @@ function lagRowLabel() {
   if (LAG.busy) return 'Sending…';
   if (LAG.copyNext) return 'Press to copy the report';
   if (LAG.code) return `Sent · code ${LAG.code}`;
+  if (!LAG.frames) { let e = false; try { e = (localStorage.getItem('zch_rifterr') || '[]').length > 2; } catch (x) {} if (e) return 'A raid error was kept · press to send'; }
   if (!LAG.frames) return SET.lagRec ? 'Recording · play a little first' : 'Turn LAG REPORT on first';
   return LAG.hitches ? `${LAG.hitches} slow moment${LAG.hitches === 1 ? '' : 's'} · press to send` : 'Smooth so far · press to send';
 }
@@ -1980,6 +1981,8 @@ function lagReport() {
   // (2026-11-30, after report YUF3UZ: the ground painter's steps of each kind, world.js BG_TUNE: [size now, steps, slowest ms], so
   // a long idle job can be traced to the step behind it)
   try { if (typeof BG_TUNE !== 'undefined') { rep.bgTune = {}; for (const k in BG_TUNE.s) { const s = BG_TUNE.s[k]; rep.bgTune[k] = [s.n, s.steps, +s.worst.toFixed(1)]; } } } catch (e) {}
+  // (2026-11-30: the errors the rift guard caught in a raid, the tower or a rift (riftguard.js), so a player's black screen can be traced)
+  try { const E = JSON.parse(localStorage.getItem('zch_rifterr') || '[]'); if (E.length) rep.riftErr = E; } catch (e) {}
   // (the server takes 200 KB at most: the oldest hitches go first)
   let s = JSON.stringify(rep);
   while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); s = JSON.stringify(rep); }
@@ -2000,7 +2003,9 @@ function lagCopy(text) {
 function lagSend() {
   const G = GAME;
   if (LAG.busy) return;
-  if (!LAG.frames) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
+  // (a caught raid or tower error is worth sending even with nothing recorded: riftguard.js)
+  let riftErr = false; try { riftErr = (localStorage.getItem('zch_rifterr') || '[]').length > 2; } catch (e) {}
+  if (!LAG.frames && !riftErr) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
   const body = JSON.stringify(lagReport());
   if (LAG.copyNext) {
     return lagCopy(body).then(ok => { if (ok) LAG.copyNext = false; G.toast(ok ? 'Report copied: paste it in a message' : 'Copying did not work here: try again in a moment', ok ? '#8fffd0' : '#ffb070'); });
@@ -2936,7 +2941,7 @@ function goddessVisit(game, key) {
   pr.gdCards = pr.gdCards || {};
   if (!pr.gdCards[key] && SPECIES[GDV.card] && typeof makeCard === 'function') {
     const c = makeCard(GDV.card, Math.min(9, Z.ranks[0] + 1));
-    if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
+    if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
     pr.gdCards[key] = 1;
     notes.push(`her card (rank ${RANKS[c.tier]}) · ${Object.keys(pr.gdCards).length} of ${gdvTotal(w)} goddess cards`);
   }
@@ -3424,6 +3429,50 @@ if (typeof SALT === 'object') { SALT.order.push('portrait'); SALT.short.portrait
   return out;
 }; }
 { const ss = saltShort; saltShort = (t, p, pr) => t === 'portrait' && !/yours|mailbox/.test(p.line) ? `${puzCount(pr)}/${PUZ.n}` : ss(t, p, pr); }
+
+;
+// ==== js/riftguard.js ====
+'use strict';
+// RIFT GUARD (2026-11-30, a player's report: "since the weekly reset every raid and the tower is a black screen"). It could not be
+// made to happen here, so this is the safety net. A black screen is what drawScene leaves when it throws part-way through
+// (main.js: it fills the screen dark first), and the game looks frozen though frame() keeps running. While you are in a raid,
+// the tower, a rift or the Dark Court (w.rift), an error in the world's update or drawing is caught. After RGUARD.max frames in a
+// row with an error, you are set back outside with a calm word, and the error is kept (localStorage zch_rifterr, the newest
+// RGUARD.keep) so it can be read back and fixed. Anywhere else, errors go on exactly as before.
+const RGUARD = { max: 3, keep: 5, bad: 0, key: 'zch_rifterr' };
+function rguardNote(where, e) {
+  const w = window.GAME && GAME.world, Rf = w && w.rift, pr = window.GAME && GAME.profile;
+  const rec = { at: new Date().toISOString(), where, msg: String((e && e.message) || e), stack: String((e && e.stack) || '').split('\n').slice(0, 6).join(' | '),
+    run: Rf ? (Rf.raid ? 'raid:' + Rf.raid + (Rf.weekly ? ':' + Rf.weekly : '') + (Rf.echo ? ':echo' : '') : Rf.tower ? 'tower:' + Rf.floor : Rf.evil ? 'court' : 'rift') : '-',
+    lv: pr ? pr.lv : 0, build: window.ZCH_BUILD || 'dev', touch: typeof TOUCH !== 'undefined' && !!TOUCH.on };
+  console.error('RIFT GUARD:', rec);
+  try { const L = JSON.parse(localStorage.getItem(RGUARD.key) || '[]'); L.unshift(rec); localStorage.setItem(RGUARD.key, JSON.stringify(L.slice(0, RGUARD.keep))); } catch (e2) {}
+}
+// out of the run: the run's own way out first; if even that fails, straight back to the world outside, at your door
+function rguardOut() {
+  const game = window.GAME; RGUARD.bad = 0;
+  try { exitRift(game); }
+  catch (e) {
+    rguardNote('exit', e);
+    try { const out = game.outside, p = game.world.player; if (out && p) { if (!out.actors.includes(p)) out.actors.push(p); out.player = p; p.dead = false; p.state = 'free'; p.hp = Math.max(1, p.hp || 1); game.world = out; game.outside = null; sendHome(out, p); } } catch (e2) {}
+  }
+  try { game.menu = null; game.toast('Something went wrong in there, so you are back outside. Nothing you earned was lost.', '#ffe9a8'); game.toast('SETTINGS ▸ DISPLAY ▸ SEND LAG REPORT sends what went wrong, so it can be fixed', '#c9c1a8'); } catch (e) {}
+}
+const rguardIn = () => !!(window.GAME && GAME.scene === 'world' && GAME.world && GAME.world.rift);
+function rguardFail(where, e) {
+  rguardNote(where, e);
+  if (++RGUARD.bad >= RGUARD.max) rguardOut();
+}
+{
+  const up = updateWorldScene;
+  // (a frame counts as good only when both its update and its drawing ran without an error)
+  updateWorldScene = dt => { RGUARD.upErr = false; if (!rguardIn()) return up(dt); try { return up(dt); } catch (e) { RGUARD.upErr = true; rguardFail('update', e); } };
+  const dr = drawScene;
+  drawScene = now => {
+    if (!rguardIn()) { RGUARD.bad = 0; return dr(now); }
+    try { const r = dr(now); if (!RGUARD.upErr) RGUARD.bad = 0; return r; } catch (e) { rguardFail('draw', e); }
+  };
+}
 
 ;
 //# sourceMappingURL=zch_25.js.map

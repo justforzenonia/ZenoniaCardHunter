@@ -22,7 +22,8 @@ const WR = { col: '#ffb86a', first: 12, again: 2, newBest: 3,
     { id: 'gold', name: 'Gold ×20,000', d: 'twenty thousand gold', cost: 3 },
   ] };
 const wrWeek = () => Math.floor((dayNo() + 3) / 7);   // (weeks turn on Monday)
-function wrState(pr) { const S = pr.wraid = pr.wraid || {}; if (S.wk !== wrWeek()) { S.wk = wrWeek(); S.cleared = 0; S.best = 0; S.tome = false; } S.bestEver = S.bestEver || {}; return S; }
+// (2026-11-30: S.hfrag, the Raid Shop's one Hollow Fragment a week (altar.js), is cleared each Monday too; it never was, so one buy blocked it for good)
+function wrState(pr) { const S = pr.wraid = pr.wraid || {}; if (S.wk !== wrWeek()) { S.wk = wrWeek(); S.cleared = 0; S.best = 0; S.tome = false; S.hfrag = false; } S.bestEver = S.bestEver || {}; return S; }
 // this week's boss (one you have reached, by level; never the secret one) and twist
 function wrChallenge(pr) {
   const open = RAIDS.filter(R => !R.secret && (pr.lv || 1) >= R.lv), pool = open.length ? open : [RAIDS[0]], k = wrWeek();

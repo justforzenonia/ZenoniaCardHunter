@@ -119,7 +119,7 @@ function goddessBuyGift(game, S, g) {
   if ((pr.gold || 0) < g.price) { game.toast(`Not enough gold (${fmtG(g.price)})`, '#ff8a8a'); return; }
   pr.gold -= g.price;
   if (g.kind === 'bless') { pr.perm = pr.perm || {}; pr.perm[g.stat] = Math.round(((pr.perm[g.stat] || 0) + g.amt) * 10) / 10; game.refreshPlayer && game.refreshPlayer(); }
-  else if (g.kind === 'card') { const c = makeCard(g.sp, g.tier); if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); } }
+  else if (g.kind === 'card') { const c = makeCard(g.sp, g.tier); if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); } }
   else if (g.kind === 'goods') { pr.goods = pr.goods || {}; pr.goods[g.idx] = (pr.goods[g.idx] || 0) + g.n; }
   else if (g.kind === 'coins') pr.coins = (pr.coins || 0) + g.n;
   const got = pr.goddessDay.got[S.key] = pr.goddessDay.got[S.key] || []; got.push(g.i);

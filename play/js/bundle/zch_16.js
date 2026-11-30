@@ -1813,6 +1813,10 @@ function updateStorage(game, m) {
     if (!m.findOn && m.findQ && hit('Escape')) { findClear(m); pressed.clear(); return; }
     findTyping(m);
   }
+  // (2026-11-30: Storage holds 3,000 cards now) Page Up / Page Down move a whole page, Home / End to the first and last row
+  { const n0 = storageRows(pr, m.tab, m.findQ).length;
+    if (hit('PageDown')) m.cur = Math.min(Math.max(0, n0 - 1), (m.cur || 0) + PM.rows); if (hit('PageUp')) m.cur = Math.max(0, (m.cur || 0) - PM.rows);
+    if (hit('Home')) m.cur = 0; if (hit('End')) m.cur = Math.max(0, n0 - 1); }
   const rows = storageRows(pr, m.tab, m.findQ), nav = panelNav(m, rows.length, 2), r = rows[m.cur];
   if (nav.back) { game.closeMenu(); return; }
   const list = m.tab === 0 ? pr.storage.cards : pr.storage.gear;
@@ -1862,9 +1866,9 @@ function drawStorage(game, m, now) {
   const pr = game.profile, rows = storageRows(pr, m.tab, m.findQ), lk = (m.tab === 0 ? pr.deckLock : pr.gearLock) || [], total = rows.filter(x => !lk.includes(x.ref.uid)).reduce((s, x) => s + (m.tab === 0 ? sellCard(x.ref) : sellGear(x.ref)), 0);
   const all = { ...SB.all, label: m.confirm === 'all' ? `CLICK AGAIN: +${total} G` : 'SELL ALL' };
   panelMenu(m, { title: 'STORAGE', gold: pr.gold || 0, tabs: STORE_TABS.map((t, i) => `${t} (${(i ? (pr.storage || {}).gear : (pr.storage || {}).cards || []).length || 0})`), rows,
-    empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? 'Cards past your 200 limit wait here.' : 'Nothing stored here.',
+    empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? `Cards past your bag's ${CARD_BAG_MAX} wait here (up to ${HOME_STORE_CAP}).` : 'Nothing stored here.',
     buttons: [{ ...SB.take, label: m.tab === 0 ? 'ADD TO DECK (Enter)' : 'EQUIP (Enter)' }, SB.sell, all],
-    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · Enter take · X sell one · / find · Esc close' }, now);
+    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · PgUp/PgDn page · Enter take · X sell one · / find · Esc close' }, now);
   // J5: the FIND chip, right of the tabs (a bar once a search is on)
   if (typeof findBar === 'function') m.findRect = findBar(m, PM.x + 170, PM.y + 30, PM.w - 186, 15, now, { count: m.findQ || m.findOn ? rows.length : null, chipW: 34 });
 }
@@ -4830,6 +4834,9 @@ for (const [id, name, tier, how, prog, pas] of [
 // ---- into the arena
 function enterRaid(game, R) {
   const outside = game.world, p = outside.player, pr = game.profile, w = mapWorld('arena2'), [sx, sy] = ARENA2.p1, [ex, ey] = ARENA2.p2;
+  // the way back out: where you stood, taken BEFORE the party moves into the arena (2026-11-30: it was read after the move,
+  // so a win, a Hall of Echoes run too, sent you to the arena's own spot in the overworld: the sea off the far west edge)
+  const from = { x: p.x, y: p.y + 18 };
   w.rift = { raid: R.id, t: RAID.enrage, addT: RAID.adds, start: performance.now() }; w.name = R.name;
   if (typeof evilCourtMap === 'function') { const CM = evilCourtMap(); w.map = CM; w.blocked = blockedFn(w); w.tileSolid = (x, y) => mapSolidAt(CM, x, y); if (CM.paved) w.objects = w.objects.filter(o => !CM.paved.has(Math.floor(o.y / T) * CM.w + Math.floor(o.x / T))); w.bg = renderMapBg(CM); }
   w.bg = tintCanvas(tintCanvas(w.bg, R.tint), R.tint);
@@ -4840,7 +4847,7 @@ function enterRaid(game, R) {
     maxHp: raidBossHp(p, R), atk: p.maxHp * R.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: R.sp, tier: 9 }) });
   m.hp = m.maxHp; m.ai.cast = 6000;
   giveKit(m, 'sovereign'); m.label = R.name; m.kitHaste = RAID.haste;
-  w.actors.push(m); w.player = p; w.portals = []; w.from = { x: p.x, y: p.y + 18 }; w.raidBoss = m;
+  w.actors.push(m); w.player = p; w.portals = []; w.from = from; w.raidBoss = m;
   w.onKill = q => onMonsterKill(game, w, q);
   w.onPlayerDown = () => { game.toast(`${R.name} stands over you. The raid is lost.`, '#ff8a8a'); w.leaveT = 1800; w.rift.failed = true; };
   game.outside = outside; game.world = w;
@@ -9029,7 +9036,8 @@ if (!SLOT_DISK.on) {
   } catch (e) {}
 }
 // A6: how many cards Storage at home takes from pickups (a full collection's overflow); generous, far above normal play
-const HOME_STORE_CAP = 500;
+// (2026-11-30, a player: over 1,000 kinds of card and Storage sold past 500: now 3,000, two or three of every kind; about 37 bytes a card in the save)
+const HOME_STORE_CAP = 3000;
 function diskSave(pr) {
   // (J4: slot 1's alone)
   if (!SLOT_DISK.on) return;
@@ -9254,7 +9262,7 @@ const game = {
     const pr = this.profile;
     if (typeof SFX !== 'undefined') SFX.pickup();
     if (d.kind === 'card') {
-      if (pr.cards.length >= 200 && !d.force) {   // a full collection never loses a card: it waits in Storage at home (d.force: one-of-a-kind rewards)
+      if (pr.cards.length >= CARD_BAG_MAX && !d.force) {   // a full collection never loses a card: it waits in Storage at home (d.force: one-of-a-kind rewards)
         pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards = pr.storage.cards || [];
         // A6: Storage holds up to HOME_STORE_CAP cards (cards already there are never removed); past that a found card is sold for its gold
         if (pr.storage.cards.length >= HOME_STORE_CAP) { const g = typeof sellCard === 'function' ? sellCard(d.item) : 0; pr.gold = (pr.gold || 0) + g; this.toast(`Storage at home is full (${HOME_STORE_CAP} cards): ${cardName(d.item)} was sold for ${g} G`, '#ffd27a'); return; }
@@ -9947,7 +9955,7 @@ const ARCANA2_GIFT = { wait: 8000, tier: 3, calm: 200 };
       G.a2T = (G.a2T || 0) + dt;
       if (G.a2T >= ARCANA2_GIFT.wait) {
         const c = makeCard(pick(Object.keys(ARCANA2)), ARCANA2_GIFT.tier); pr.arcana2Gift = c.sp;
-        if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
+        if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
         if (G.reveals) G.reveals.push({ card: c, t: 0 });
         G.toast(`A gift from the Card Oracle: ${SPECIES[c.sp].name}, one of ${Object.keys(ARCANA2).length} new Arcana · find the rest in Summons, hoards and from bosses`, '#d8c8ff');
         G.save();

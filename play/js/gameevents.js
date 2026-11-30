@@ -287,7 +287,7 @@ function gevRareCard() {
     const add = [];
     for (let i = 0; i < Math.floor(n / GACHA_FLOOR.n) * k; i++) {
       const c = gevRareCard(); add.push(c);
-      if (pr.cards.length < 200) { pr.cards.push(c); if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); m.toBag = (m.toBag || 0) + 1; }
+      if (pr.cards.length < CARD_BAG_MAX) { pr.cards.push(c); if (pr.deck.length < deckMax(pr)) pr.deck.push(c.uid); m.toBag = (m.toBag || 0) + 1; }
       else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards = pr.storage.cards || []; pr.storage.cards.push(c); m.toStore = (m.toStore || 0) + 1; }
     }
     if (!add.length) return r;

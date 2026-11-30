@@ -16,7 +16,7 @@ const ARCANA2_GIFT = { wait: 8000, tier: 3, calm: 200 };
       G.a2T = (G.a2T || 0) + dt;
       if (G.a2T >= ARCANA2_GIFT.wait) {
         const c = makeCard(pick(Object.keys(ARCANA2)), ARCANA2_GIFT.tier); pr.arcana2Gift = c.sp;
-        if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
+        if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
         if (G.reveals) G.reveals.push({ card: c, t: 0 });
         G.toast(`A gift from the Card Oracle: ${SPECIES[c.sp].name}, one of ${Object.keys(ARCANA2).length} new Arcana · find the rest in Summons, hoards and from bosses`, '#d8c8ff');
         G.save();

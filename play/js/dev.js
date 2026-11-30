@@ -140,7 +140,7 @@ function devAct(game, id) {
   }
   if (id === 'time') pr.clock = ((pr.clock || 0) + DAY.len / 8) % DAY.len;
   if (id === 'kill' && w && p) { let n = 0; for (const m of w.actors) if (m.kind === 'monster' && !m.ally && !m.dead && Math.hypot(m.x - p.x, m.y - p.y) < DEV.killR) { m.invuln = 0; dealDamage(w, p, m, { base: 1e7, spell: true }); n++; } game.toast(`DEV · cleared ${n} monster${n === 1 ? '' : 's'}`, '#ffd23f'); game.save(); return; }
-  if ((id === 'card' || id === 'sss') && pr.cards.length < 200) { const c = makeCard(pick(SPECIES_IDS), id === 'sss' ? 9 : Math.floor(Math.random() * 10)); pr.cards.push(c); game.toast(`DEV · ${cardName(c)} (${rankStr(c)})`, '#ffd23f'); game.save(); return; }
+  if ((id === 'card' || id === 'sss') && pr.cards.length < CARD_BAG_MAX) { const c = makeCard(pick(SPECIES_IDS), id === 'sss' ? 9 : Math.floor(Math.random() * 10)); pr.cards.push(c); game.toast(`DEV · ${cardName(c)} (${rankStr(c)})`, '#ffd23f'); game.save(); return; }
   if (id === 'lvcards') {   // every kind of level card (hollowsoul.js HS_NAMES), one each, put in the deck (a full deck: its last ordinary cards give way)
     if (typeof makeHollowCard !== 'function') return;
     const kinds = Object.keys(HS_NAMES), all = [...pr.cards, ...((pr.storage || {}).cards || [])], got = [];

@@ -40,7 +40,7 @@ function goddessVisit(game, key) {
   pr.gdCards = pr.gdCards || {};
   if (!pr.gdCards[key] && SPECIES[GDV.card] && typeof makeCard === 'function') {
     const c = makeCard(GDV.card, Math.min(9, Z.ranks[0] + 1));
-    if (pr.cards.length < 200) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
+    if (pr.cards.length < CARD_BAG_MAX) pr.cards.push(c); else { pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards.push(c); }
     pr.gdCards[key] = 1;
     notes.push(`her card (rank ${RANKS[c.tier]}) · ${Object.keys(pr.gdCards).length} of ${gdvTotal(w)} goddess cards`);
   }

@@ -62,7 +62,8 @@ if (!SLOT_DISK.on) {
   } catch (e) {}
 }
 // A6: how many cards Storage at home takes from pickups (a full collection's overflow); generous, far above normal play
-const HOME_STORE_CAP = 500;
+// (2026-11-30, a player: over 1,000 kinds of card and Storage sold past 500: now 3,000, two or three of every kind; about 37 bytes a card in the save)
+const HOME_STORE_CAP = 3000;
 function diskSave(pr) {
   // (J4: slot 1's alone)
   if (!SLOT_DISK.on) return;
@@ -287,7 +288,7 @@ const game = {
     const pr = this.profile;
     if (typeof SFX !== 'undefined') SFX.pickup();
     if (d.kind === 'card') {
-      if (pr.cards.length >= 200 && !d.force) {   // a full collection never loses a card: it waits in Storage at home (d.force: one-of-a-kind rewards)
+      if (pr.cards.length >= CARD_BAG_MAX && !d.force) {   // a full collection never loses a card: it waits in Storage at home (d.force: one-of-a-kind rewards)
         pr.storage = pr.storage || { cards: [], gear: [] }; pr.storage.cards = pr.storage.cards || [];
         // A6: Storage holds up to HOME_STORE_CAP cards (cards already there are never removed); past that a found card is sold for its gold
         if (pr.storage.cards.length >= HOME_STORE_CAP) { const g = typeof sellCard === 'function' ? sellCard(d.item) : 0; pr.gold = (pr.gold || 0) + g; this.toast(`Storage at home is full (${HOME_STORE_CAP} cards): ${cardName(d.item)} was sold for ${g} G`, '#ffd27a'); return; }

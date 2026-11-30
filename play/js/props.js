@@ -88,14 +88,26 @@ function scatterProps(w) {
     for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17, undefined, boxes);
   }
 }
+// LAG REPORT YUF3UZ (2026-11-30): this went through every object of the Wilds (~37,000) once per area (~98 areas), and again for
+// each area short of crates (propBoxes): ~88 ms on this PC every 12-22 s, many times that on the user's phone. Now the crates
+// are counted in one pass, and each area's boxes of things to keep clear of are worked out once per world and kept
+// (w.crateBoxes; placeProp adds each new crate's box to the list, as scatterProps does). Same rules for where a crate may go.
+const CRATE_RESPAWN_MAX = 4;
 function respawnCrates(w, dt) {
   w.crateT = (w.crateT == null ? 15000 : w.crateT) - dt;
   if (w.crateT > 0) return;
   w.crateT = rand(12000, 22000);
-  for (const R of REGIONS) {
-    if (R.zone < 0 || isGoddessTown(R)) continue;
-    const have = w.objects.filter(o => o.region === R && o.breakable && o.breaking == null).length;
-    if (have < CRATES_PER_REGION) placeProp(w, R, 17, w.player);   // out of sight of the hero
+  const have = new Map();
+  for (const o of w.objects) if (o.region && o.breakable && o.breaking == null) have.set(o.region, (have.get(o.region) || 0) + 1);
+  if (!w.crateBoxes) w.crateBoxes = new Map();
+  // (at most CRATE_RESPAWN_MAX areas a time, the nearest first, so one call stays small; the rest wait for the next one)
+  const px = w.player ? w.player.x : 0, short = [];
+  for (const R of REGIONS) if (R.zone >= 0 && !isGoddessTown(R) && (have.get(R) || 0) < CRATES_PER_REGION) short.push(R);
+  short.sort((a, b) => Math.abs((a.ox + a.w / 2) * T - px) - Math.abs((b.ox + b.w / 2) * T - px));
+  for (const R of short.slice(0, CRATE_RESPAWN_MAX)) {
+    let boxes = w.crateBoxes.get(R);
+    if (!boxes) w.crateBoxes.set(R, boxes = propBoxes(w, R));
+    placeProp(w, R, 17, w.player, boxes);   // out of sight of the hero
   }
 }
 

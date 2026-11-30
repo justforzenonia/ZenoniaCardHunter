@@ -2843,8 +2843,15 @@ function updateLayerSkills(game, m) {
 function drawLayerSkillsPage(game, m, now) {
   const P = PAGE_R, el = LAYER_CHOICES[m.cur], L = LAYER_ELS[el], M = layerMastery(game.profile.layerM = game.profile.layerM || {}, el);
   goldTitle(`${L.name.toUpperCase()} MASTERY`, P.x + P.w / 2, 66, 12, now);
-  ink(`${Math.floor(M.xp)} XP to spend`, P.x + 14, 86, '#2a6a2a', 8);
-  ink(`earned ${Math.floor(M.total)} from kills`, P.x + P.w - 14, 86, INK_SOFT, 6.6, 'right', false);
+  // (2026-11-30, the user: "Divine mastery hard to see earned points": the points were dim 8 px green and a 6.6 px tan line on the dark
+  // page. Now a dark plate under the title: the XP to spend big and bright, in the layer's own colour when there is any, and what was
+  // earned in all beside it, both at least 7.5 px)
+  { const y0 = 76, h = 17, xp = Math.floor(M.xp), any = xp > 0;
+    ctx.fillStyle = 'rgba(8,6,14,0.78)'; rrect(ctx, P.x + 10, y0, P.w - 20, h, 6); ctx.fill();
+    ctx.strokeStyle = any ? '#ffd860' : 'rgba(255,214,120,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, P.x + 10.5, y0 + 0.5, P.w - 21, h - 1, 6); ctx.stroke();
+    text('XP TO SPEND', P.x + 18, y0 + h / 2 + 0.5, '#e8e2cf', 7.5, 'left');
+    text(xp.toLocaleString(), P.x + 18 + textW('XP TO SPEND', 7.5) + 6, y0 + h / 2 + 0.5, any ? '#ffe46a' : '#c9c1a8', 10.5, 'left');
+    text(`earned ${Math.floor(M.total).toLocaleString()} in all`, P.x + P.w - 18, y0 + h / 2 + 0.5, '#bfe6ff', 7.5, 'right'); }
   LAYER_SK_KEYS.forEach((key, i) => {
     const S = LAYER_SKILLS[key], l = M.sk[key], R = LSK_ROW(i), B = LSK_BTN(i), max = l >= S.max, cost = S.cost[l], can = !max && M.xp >= cost;
     const locked = LAYER_UNLOCK.includes(key) && !l, sel = m.col === 1 && m.sk === i;
@@ -2854,11 +2861,11 @@ function drawLayerSkillsPage(game, m, now) {
     for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? L.body : 'rgba(80,60,40,0.3)'; ctx.fillRect(R.x + 8 + textW(`${locked ? '🔒 ' : ''}${S.name}`, 8) + 6 + p * 6, R.y + 4, 4, 5); }
     // one short line: what it does now — or, on the chosen row, what the next level gives
     const line = locked ? S.desc(1, el) : sel && !max ? `next: ${S.desc(l + 1, el)}` : S.desc(l, el);
-    ink(line, R.x + 8, R.y + 16, sel && !max && !locked ? '#2a6a2a' : INK_SOFT, 5.8, 'left', false);
+    ink(line, R.x + 8, R.y + 16, sel && !max && !locked ? '#2a6a2a' : INK_SOFT, 7, 'left', false);
     ctx.fillStyle = max ? 'rgba(200,160,40,0.5)' : can ? '#3a8a3a' : 'rgba(110,90,70,0.45)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
-    text(max ? 'MAX' : `${locked ? 'UNLOCK' : 'UP'} ${cost}`, B.x + B.w / 2, B.y + B.h / 2 + 0.4, max ? '#fff6d0' : can ? '#ffffff' : '#e8dcc8', 6.4);
+    text(max ? 'MAX' : `${locked ? 'UNLOCK' : 'UP'} ${cost}`, B.x + B.w / 2, B.y + B.h / 2 + 0.4, max ? '#fff6d0' : can ? '#ffffff' : '#e8dcc8', 7);
   });
-  ink('Earn its XP by killing monsters while transcended in this layer.', P.x + P.w / 2, 320, INK_SOFT, 6, 'center', false);
+  ink('Earn its XP by killing monsters while transcended in this layer.', P.x + P.w / 2, 320, INK_SOFT, 7, 'center', false);
 }
 const id2col = el => el === 'holy' ? '#8a5a00' : LAYER_ELS[el].halo;
 

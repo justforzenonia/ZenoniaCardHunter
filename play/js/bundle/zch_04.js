@@ -1383,7 +1383,7 @@ const AREA_VARIANTS = [
   { id: 'calm', w: 1.2, name: 'Quiet Glade', tag: 'few monsters — a place to breathe' },
 ];
 function generateWilds(seed) {
-  const R0 = seededRng(seed), RD = seededRng((seed ^ 0xd35e7) >>> 0); let R = R0; const pick1 = a => a[Math.floor(R() * a.length)];   // (R: the stream in use; the desert's entries use RD, so a world made before the desert keeps its layout)
+  const R0 = seededRng(seed), RD = seededRng((seed ^ 0xd35e7) >>> 0), RB = seededRng((seed ^ 0xbeac4) >>> 0); let R = R0; const pick1 = a => a[Math.floor(R() * a.length)];   // (R: the stream in use; the desert's entries use RD, so a world made before the desert keeps its layout)
   // every zone: its generated areas, and (2026-11-13, the user: "zones still feel flat", chose both) a few of Zenonia's own hand-made
   // field maps of the same look, with their raised ledges, steps and mixed ground (the Sun Temple, z3m, still closes the far end)
   // (Zenonia's own field maps, ORIG_FIELDS, were mixed in here on 2026-11-13 and taken out the same day, the user: "EXTREMLY BAD tile
@@ -1414,6 +1414,9 @@ function generateWilds(seed) {
     }
     seq.push(...out);
   }
+  // Driftwood Shore, the beach where a new hero wakes (beachmap.js), just west of the village. It is pushed after every zone
+  // area, so the areas, their heights and their bridges come out exactly as before; only Hearthvale moves east.
+  if (WG_MAPS.beach) seq.push({ map: 'beach', zone: -1, key: 'beach' });
   seq.push({ map: 'vtown', zone: -1, key: 'town' });
   // each zone's 5th area from Hearthvale (journey order: zoneAreas) is its goddess town (GODDESS TOWNS, above)
   for (let z = 0; z < 5; z++) { if (!GTOWN_KEYS[z]) continue; const idx = seq.map((q, i) => q.zone === z && q.map !== 'z3m' ? i : -1).filter(i => i >= 0); let i = idx[idx.length - 5]; const nextToTown = j => [seq[j - 1], seq[j + 1]].some(q => q && q.town);   // (never right beside an outpost town: Hikari's Haven was, by Mirage Springs, 2026-11-19)
@@ -1423,7 +1426,7 @@ function generateWilds(seed) {
   const seen = {}, regs = [];
   let ox = 0;
   for (const s of seq) {
-    R = s.zone === 4 || s.town === 5 ? RD : R0;   // (the desert's areas and its town draw from their own stream)
+    R = s.zone === 4 || s.town === 5 ? RD : s.key === 'beach' ? RB : R0;   // (the desert's areas and its town draw from their own stream; so does Driftwood Shore, so every older world keeps its rolls)
     const m = WG_MAPS[s.map];
     const occ = (seen[s.map] = (seen[s.map] || 0) + 1);
     const slack = MH - m.h;
@@ -1512,7 +1515,7 @@ function generateWilds(seed) {
     // a town's crossings land on its road (Hearthvale's where it always was; an outpost's on both its ends)
     // (Hearthvale's west road: rows 16-19; an original-map town may name its own way in on each side, M.roadW / M.roadE, ORIG_TOWNS crossW / crossE)
     // (a goddess town's street runs edge to edge too, buildGoddessTown: its bridges land on it, 2026-11-20 the user: "path doesnt connect to it")
-    const townRoad = (r, side) => { if (r.key === 'town') return r.oy + 18; const m = WG_MAPS[r.map], gt = m && m.goddessTown; if (!r.town && !gt) return null; const rd = gt ? gt.road : m['road' + side] || m.road || OUTPOST.road; return r.oy + (rd[0] + rd[1] + 1) / 2; };
+    const townRoad = (r, side) => { if (r.key === 'town') return r.oy + 18; if (r.key === 'beach') return r.oy + BEACH.roadRow; const m = WG_MAPS[r.map], gt = m && m.goddessTown; if (!r.town && !gt) return null; const rd = gt ? gt.road : m['road' + side] || m.road || OUTPOST.road; return r.oy + (rd[0] + rd[1] + 1) / 2; };
     const tw = townRoad(b, 'W') ?? townRoad(a, 'E');
     const want = tw != null ? tw : sy0 + (sy1 - sy0) * (i % 2 ? 0.18 + R() * 0.1 : 0.72 + R() * 0.1);
     for (let h = BRIDGE_ROWS; h >= 2 && !best; h--) {
@@ -1563,6 +1566,102 @@ function generateWilds(seed) {
 
 buildVillageMap();
 buildArenaMap();
+
+;
+// ==== js/beachmap.js ====
+'use strict';
+// DRIFTWOOD SHORE (2026-11-30, the user: "lets do a path of exile begging play through, start on a beach ... build the tutorial zone
+// to the left of the beginer town", then BUILD IT). A hand-built beach between the last Verdant Fields area and Hearthvale
+// (worldgen.js generateWilds puts it in the chain just west of the village). Loaded after worldgen.js and before world.js.
+// Its look, after many mock-ups (_mockups/beach_*.jpg): "whole zone beach with out the side, and make the plaements of the palm
+// trees look nice", the foam shoreline down the side edges, then "build it". Only Zenonia 1's own tiles_1 pieces and objects,
+// placed the way its maps place them (the user's standing rule: everything must blend with the game; no drawn shapes):
+//   - the forest wall along the top over a thin strip of grass, ending in the grass-to-sand edge (2/3) with rounded sand tongues
+//     (junction pieces 1 and 4, the rounded tip 16);
+//   - sand everywhere below (7 with a few of its speckled pieces 8, 17, 27, 37) down to the sea's foam shore (131/132), one row of
+//     shallows (124-127) and the open water (120, the river's water);
+//   - down both side edges below the bridges, the foam shoreline 145 (water to the left) / 144 (water to the right), topped by the
+//     corner piece where the sand meets the bridge rows (133 / 130); rocks (2:1) stand in the shallows at both bottom corners and off the middle;
+//   - palms laid like a coast: a fringe along the grass edge with uneven gaps, a single palm frame up each river edge (the bridge
+//     rows left open), three groves of different sizes with bushes round them, a pair by the wreck, a lone palm on the open sand;
+//   - the wreck of Grandpa's boat (75:0) at the waterline, its timber (29:0), white driftwood (286:5/6), sand mounds (247:3),
+//     shells (40:2/3) along the tide line, and the golden goddess statue (39:0) near the east end;
+//   - beachstart.js warms the sand's own pixels (never the grass or the water).
+// Rules kept: no original field map stitched in, no green moss (222), no black pillars (18).
+const BEACH = {
+  W: 72, H: 40, roadRow: 18, grass: 5, shore: 37, sideFrom: 20,
+  tongues: [9, 22, 37, 50, 61],
+  // the quest's stations (beachstart.js), in tiles, on open sand west to east
+  wake: [17, 34], wreck: [20, 37], crates: [[24, 31], [25.6, 32.3], [23.4, 33.4]], slimes: [31, 28], crabs: [38, 21], dash: [44, 24],
+  big: [51, 31], shrine: [64, 11],
+};
+const BEACH_SAND = [7, 8, 17, 27, 37];
+function buildBeachMap() {
+  const B = BEACH, W = B.W, H = B.H, GT = B.grass, SH = B.shore, M = blankMap(W, H, 1, 0), R = seededRng(23);
+  M.name = 'Driftwood Shore'; M.beach = true; M.warmFrom = GT - 1;
+  const put = (x, y, g, s) => setTile(M, x, y, g, s ? 1 : 0);
+  const sandMid = () => (R() < 0.88 ? 7 : BEACH_SAND[1 + Math.floor(R() * 4)]);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) put(x, y, 0, 0);
+  // the grass edge, the sand, the sea's shore, the shallows, the open water
+  for (let x = 0; x < W; x++) {
+    put(x, GT, x % 2 ? 3 : 2, 0);
+    for (let y = GT + 1; y < SH; y++) put(x, y, sandMid(), 0);
+    put(x, SH, x % 2 ? 132 : 131, 1); put(x, SH + 1, 124 + (x % 4), 1);
+    for (let y = SH + 2; y < H; y++) put(x, y, 120, 1);
+  }
+  for (const x of B.tongues) { put(x - 1, GT, 1, 0); put(x, GT, 7, 0); put(x + 1, GT, 4, 0); put(x, GT - 1, 16, 0); }
+  // the side edges below the bridges: the foam shoreline, its corner piece at the top
+  for (let y = B.sideFrom; y < SH; y++) { put(0, y, 145, 1); put(W - 1, y, 144, 1); }
+  // and above the bridges, from the grass strip down to the bridge rows
+  for (let y = GT + 1; y <= 15; y++) { put(0, y, 145, 1); put(W - 1, y, 144, 1); }
+  // (2026-11-30, the user: "the edge of the beach cuts off i want it going all the way": the shoreline runs on past the bridge rows
+  // too; there it is walkable, so the bridges still land)
+  for (let y = 16; y < B.sideFrom; y++) { put(0, y, 145, 0); put(W - 1, y, 144, 0); }
+  // the forest wall along the top (solid under its trunks: the top rows)
+  for (let x = 0; x < W; x += 2) { placeObj(M, 1, 2, x * WG_T + 8, 1 * WG_T + 14); placeObj(M, 1, 1, (x + 1) * WG_T + 8, 2 * WG_T + 14); }
+  for (let y = 0; y < 3; y++) for (let x = 0; x < W; x++) setSolid(M, x, y, 1);
+  const busy = new Set(), keep = [B.wake, B.wreck, B.slimes, B.crabs, B.big, B.dash, ...B.crates];
+  const near = (x, y, r) => keep.some(([a, b]) => Math.abs(a - x) <= r && Math.abs(b - y) <= r);
+  // (both bridges land on rows 16-19 at the map's sides: nothing stands there)
+  const open = (x, y) => (x < 3 || x > W - 4) && y >= 14 && y <= 21;
+  const place = (b, fi, tx, ty, solid = true, dy = 14, jx = 0) => {
+    const k = tx + ',' + ty; if (busy.has(k) || tx < 0 || ty < 0 || tx >= W || ty >= H || M.solid[ty * W + tx] || open(tx, ty) || near(tx, ty, 1)) return false;
+    busy.add(k); placeObj(M, b, fi, tx * WG_T + 8 + jx, ty * WG_T + dy); if (solid) setSolid(M, tx, ty, 1); return true;
+  };
+  const palm = (x, y, big) => place(28, big ? 1 : 2, x, y, true, 14, Math.round((R() - 0.5) * 6));
+  // a fringe of palms along the grass edge, uneven gaps, big and small
+  for (let x = 2, i = 0; x < W - 2; i++) { palm(x, GT + 1 + (i % 3 === 1 ? 1 : 0), i % 3 !== 2); x += 3 + Math.floor(R() * 3); }
+  // a single palm frame up each river edge, the bridge rows open
+  for (const x of [1, W - 2]) for (const y of [8, 11, 24, 28, 32]) palm(x, y, true);
+  // three groves of different sizes, tall palms at the heart, small ones and bushes round the rim
+  const grove = (cx, cy, pts) => pts.forEach(([dx, dy, k]) => (k === 'b' ? place(1, 3, cx + dx, cy + dy, true, 12) : palm(cx + dx, cy + dy, k === 1)));
+  grove(14, 11, [[0, 0, 1], [2, -1, 1], [1, 2, 1], [-2, 1, 2], [3, 2, 2], [-1, 3, 'b'], [4, 0, 'b']]);
+  grove(46, 9, [[0, 0, 1], [2, 1, 1], [-2, 2, 2], [1, 3, 2], [4, 2, 'b']]);
+  grove(59, 26, [[0, 0, 1], [-2, 1, 1], [1, 2, 1], [3, 0, 2], [-1, 4, 2], [2, 4, 'b'], [-3, 3, 'b']]);
+  // a pair by the wreck, a lone palm on the open sand
+  palm(11, 33, true); palm(13, 34, false); palm(33, 17, true);
+  // (2026-11-30, the user: "bit more palm tress a bit empty": a small grove on the west side and pairs and singles through the open
+  // sand, kept three tiles or more from the quest's stations so the fights have room)
+  grove(8, 22, [[0, 0, 1], [2, 1, 2], [-1, 2, 'b'], [1, 3, 1]]);
+  for (const [x, y, big] of [[24, 22, true], [26, 23, false], [55, 15, true], [57, 16, false], [36, 32, true], [38, 33, false], [63, 20, true], [27, 13, true], [40, 15, false], [58, 33, true], [19, 27, false], [66, 31, true]])
+    if (![B.wake, B.slimes, B.crabs, B.dash, B.big, [B.dash[0] + 3, B.dash[1]], ...B.crates].some(([a, c]) => Math.abs(a - x) < 3 && Math.abs(c - y) < 3)) palm(x, y, big);
+  // the wreck at the waterline, its timber, driftwood, mounds, shells along the tide line
+  { const [wx, wy] = B.wreck; placeObj(M, 75, 0, wx * WG_T + 8, wy * WG_T + 4); for (let x = wx - 2; x <= wx + 3; x++) setSolid(M, x, wy - 1, 1); }
+  for (const [b, fi, x, y, dy] of [[29, 0, 15, 35, 12], [286, 5, 28, 34, 12], [247, 3, 25, 16, 6], [247, 3, 53, 18, 6], [286, 5, 36, 13, 12]]) place(b, fi, x, y, false, dy);
+  // (2026-11-30, the user: "dont use those 3 brown sprites at the bottom use the rock": rocks standing in the shallows, 2:1, at both
+  // bottom corners and one off the middle of the beach, instead of the driftwood logs)
+  for (const [x, y] of [[0, SH], [1, SH + 1], [W - 1, SH], [W - 2, SH + 1], [41, SH + 1]]) placeObj(M, 2, 1, x * WG_T + 8, y * WG_T + 12);
+  for (let i = 0; i < 22; i++) place(40, 2 + (i % 2), 4 + Math.floor(R() * 64), SH - 1 - Math.floor(R() * 2), false, 12);
+  // the goddess statue (39:0) on a broad base; beachstart.js makes her a shrine
+  { const [sx, sy] = B.shrine; placeObj(M, 39, 0, sx * WG_T + 8, sy * WG_T + 6); for (let y = sy - 2; y <= sy; y++) for (let x = sx - 2; x <= sx + 2; x++) setSolid(M, x, y, 1); }
+  M.spawn = [B.wake[0] * WG_T + 8, B.wake[1] * WG_T + 8];
+  M.entry = [WG_T * 2, B.roadRow * WG_T + 8];
+  floodReach(M, 2, B.roadRow);
+  M.filler = 198;
+  WG_MAPS.beach = M;
+  return M;
+}
+buildBeachMap();
 
 ;
 // ==== js/world.js ====
@@ -1838,7 +1937,10 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
       const i = ty * map.w + tx;
       if (flush && n >= left) { mapFlush(g); bgTuneMark(kind, n); yield; n = 0; left = bgTuneSize(kind); }
       n++;
-      if (shell && shell[i]) { g.fillStyle = '#000'; g.fillRect(tx * T, ty * T, T, T); continue; }
+      // (INTERIORS FRAMED, 2026-11-30: the black outside of a house, the shell and the void tile 25, is left clear: the room's
+      // backdrop, interiorBackdrop, shows there; it was painted black)
+      if (shell && shell[i]) continue;
+      if (shell && (map.ground[i] & 0xff) - 1 === 25 && !(ov[i] & 0xff)) continue;
       // (left clear: the open water under the map shows through)
       if (trim && trim[i]) continue;
       const v = map.ground[i];
@@ -2841,9 +2943,20 @@ function chunkShadow(ch) {   // a chunk of the world in one dark tint: laid offs
   return ch.sh;
 }
 const OBJ_CULL = { side: 12, top: 52 };
+// INTERIORS FRAMED (2026-11-30): round a house's room, in place of flat black, a warm dark backdrop: dim cocoa lit softly from the
+// room, darker toward the screen's edges (the home's wood, by lamplight). Screen space, under the room.
+function interiorBackdrop(world, cam, Z) {
+  const F = world.ifit, b = world.bounds, R = F ? F.room : [b.x0, b.y0, b.x1, b.y1];
+  const x0 = (R[0] - cam.x) * Z, y0 = (R[1] - cam.y) * Z, x1 = (R[2] - cam.x) * Z, y1 = (R[3] - cam.y) * Z;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, r0 = Math.max(20, Math.min(x1 - x0, y1 - y0) * 0.45), r1 = Math.hypot(VW, VH) * 0.62;
+  const g = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+  g.addColorStop(0, '#3a291b'); g.addColorStop(0.4, '#21170f'); g.addColorStop(1, '#070503');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+}
 function drawWorld(world, cam, bg, now) {
   world.cam = cam;
   const Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
+  if (world.interior && world.map && world.map.tileset === 100) interiorBackdrop(world, cam, Z);
   const skyView = world.overworld && bg && bg.chunks && skyInView(cam, vw);
   if (skyView) drawSkyBelow(cam, now);
   ctx.save();
@@ -3065,7 +3178,42 @@ function drawCardDrop(d, now) {
   drawCardBack(cx - w / 2, cy - h / 2, w, h, now);
 }
 
+// INTERIORS FRAMED (2026-11-30, the user on the phone: "inside houses too much black/empty tiles"). A small room (the home, a
+// house, the cellar / workshop / trophy room, the Relic Hall) was drawn at the world's ZOOM in the middle of the screen, with dark
+// all round it. Now a calm room (not a dojo fight, not a rock cave) that fits is drawn larger: its own extent (the cells drawn and
+// its furniture, not the black outside) scaled to fill the free box of the screen: below the HUD's top row (plate, chips), above
+// the hint line at the bottom, right of the buffs' column and the phone's stick, and left of the right-hand column (the trackers,
+// the Mail and goddess pills, the FIRST STEPS panel at x 482), at most IFIT.max, each tile a whole number of screen pixels;
+// the room is centred in that box. Kept on the world (world.ifit, world.zoom), worked out once. A room too big keeps the old camera.
+const IFIT = { top: 74, bot: 338, x0: 118, x1: 476, max: 1.35 };
+function interiorFit(world) {
+  if (world.ifit !== undefined) return world.ifit;
+  world.ifit = null;
+  const m = world.map, b = world.bounds;
+  if (!world.interior || world.dojoRoom || world.rockCave || !m || !b || !m.ground) return null;
+  const sh = m.tileset === 100 ? interiorShell(m) : null;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  const add = (ax, ay, bx, by) => { x0 = Math.min(x0, ax); y0 = Math.min(y0, ay); x1 = Math.max(x1, bx); y1 = Math.max(y1, by); };
+  for (let i = 0; i < m.w * m.h; i++) {
+    const g = (m.ground[i] & 0xff) - 1, o = m.overlay ? (m.overlay[i] & 0xff) - 1 : -1;
+    if ((sh && sh[i]) || ((g < 0 || g === 25) && o < 0)) continue;
+    const x = (i % m.w) * T, y = Math.floor(i / m.w) * T; add(x, y, x + T, y + T);
+  }
+  for (const o of world.objects || []) { const r = objRec(o.bank, o.fi); if (r) add(o.x + r[4], o.y + r[5], o.x + r[4] + r[2], o.y + r[5] + r[3]); }
+  x0 = Math.max(x0, b.x0); y0 = Math.max(y0, b.y0); x1 = Math.min(x1, b.x1); y1 = Math.min(y1, b.y1);
+  // (and the way out: the carpet and the "▼ Exit" under it, main.js, always in the box)
+  if (world.entry) add(world.entry.x - 16, world.entry.y - 8, world.entry.x + 16, world.entry.y + 15);
+  const rw = x1 - x0, rh = y1 - y0; if (!(rw > 0 && rh > 0)) return null;
+  const band = IFIT.bot - IFIT.top, px = RES * T;
+  let z = Math.min(IFIT.max, (IFIT.x1 - IFIT.x0) / rw, band / rh);
+  z = Math.floor(z * px) / px;
+  if (z <= ZOOM + 0.01) return null;
+  const top = IFIT.top + (band - rh * z) / 2;
+  world.zoom = z;
+  return (world.ifit = { z, x: Math.round((x0 + x1) / 2 - (IFIT.x0 + IFIT.x1) / 2 / z), y: Math.round(y0 - top / z), room: [x0, y0, x1, y1] });
+}
 function cameraFor(world, target) {
+  if (world.interior) { const F = interiorFit(world); if (F) return { x: F.x, y: F.y }; }
   const b = world.bounds, Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
   // maps smaller than the view (house interiors) are centred
   const cx = b.x1 - b.x0 < vw ? (b.x0 + b.x1 - vw) / 2 : clamp(target.x - vw / 2, b.x0, b.x1 - vw);
@@ -3651,7 +3799,7 @@ const BG_JOB = { slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, 
 // [kind, size, ms] of each step.
 const BG_TUNE = { ms: 2, mark: null, units: 0, log: null, s: {}, kinds: {
   map: { def: 128, touch: 24, min: 4, max: 16384 }, mapS: { def: 64, touch: 16, min: 4, max: 16384 }, mapG: { def: 64, touch: 16, min: 4, max: 16384 },
-  po: { def: 4, touch: 1, min: 1, max: 256 },
+  po: { def: 4, touch: 1, min: 1, max: 256 }, wf: { def: 1 << 20, touch: 32768, min: 4096, max: 1 << 22 },
   z2r: { def: 1 << 19, touch: 131072, min: 8192, max: 1 << 22 }, z2t: { def: 65536, touch: 8192, min: 2048, max: 1 << 21 }, z2f: { def: 16384, touch: 2048, min: 1024, max: 1 << 21 },
   out: { def: 131072, touch: 16384, min: 4096, max: 1 << 21 } } };
 function bgTuneState(kind) {
@@ -3912,9 +4060,21 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
   const near = r => r.ox * T < X1 + 4 * T && (r.ox + r.w) * T > X0 - 4 * T;
   const hit = (a, b) => a * T < X1 && b * T > X0;   // tile columns [a, b) overlap this chunk?
   g.fillStyle = '#0b120e'; g.fillRect(X0, 0, X1 - X0, H);
+  // (LAG REPORT YUF3UZ, 2026-11-30: the open water under a region, filled in one go, was the longest step a chunk's job had left:
+  // 6-14 ms on this PC for one full-height strip, many times that on the user's phone. In a job (fl) it is filled a band of rows
+  // a step (bgTune 'wf'), each drawn out; the same pattern at the same place, so the same pixels. Painted in one go, as before.)
+  const fillRows = function* (x, w, h) {
+    if (!fl || w <= 0) { g.fillRect(x, 0, w, h); return; }
+    for (let y = 0, rows = 0; y < h; y += rows) {
+      rows = Math.max(1, Math.floor(bgTuneSize('wf') / w));
+      const n = Math.min(rows, h - y);
+      g.fillRect(x, y, w, n); fl(); bgTuneMark('wf', n * w); yield;
+    }
+    rest();
+  };
   // 1) the empty space around the maps is open water (the same Zenonia 2 water as everywhere); lava lands stand in
   //    the game's own lava instead
-  const s1 = (r, i) => {
+  const s1 = function* (r, i) {
     const z2n = j => REGIONS[j] && (MAPS[REGIONS[j].map] || {}).z2field && !WILDS.bridges[Math.min(i, j)];   // (beside a whole Zenonia 2 map the water stops at this map's edge: the gap stays dark)
     // (next to a cloud island the whole gap is the island's sky: half sky, half water read as a stripe, 2026-11-20 the user: "bad transition")
     const isle = j => REGIONS[j] && REGIONS[j].tileset === ISLES.ts && r.tileset !== ISLES.ts;
@@ -3925,10 +4085,10 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
     const a = Math.max(x0, Math.floor(X0 / T)), b = Math.min(x1, Math.ceil(X1 / T));
     if (typeof z2Surround === 'function' && (MAPS[r.map] || {}).z2field && z2Surround(g, r, a, b)) return;   // (a whole Zenonia 2 map: its own border ground all round, z2links.js)
     if (r.tileset === ISLES.ts) { g.clearRect(a * T, 0, (b - a) * T, H); return; }   // (cut open, base and all: the sky below shows through)
-    if (!LAVA_TS.has(r.tileset)) { g.fillStyle = waterPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T); return; }
-    g.fillStyle = lavaPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T);
+    if (!LAVA_TS.has(r.tileset)) { g.fillStyle = waterPattern(g); yield* fillRows(a * T, (b - a) * T, WILDS.h * T); return; }
+    g.fillStyle = lavaPattern(g); yield* fillRows(a * T, (b - a) * T, WILDS.h * T);
   };
-  for (let i = 0; i < REGIONS.length; i++) { s1(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
+  for (let i = 0; i < REGIONS.length; i++) { yield* s1(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
   if (!fl) { yield; ty = performance.now(); }
   // 2) the maps themselves, and any smaller map stacked above or below one (with the path that joins them)
   const s2 = (r, i) => {
@@ -4473,7 +4633,9 @@ function spawnMonster(w, zi, initial, Rforce) {
 // alive, the Wilds' routine spawns here wait: the fill of a newly reached stretch (nearest areas first) and the steady one-at-a-
 // time spawn (looked at again every MON_CAP.retry ms). Nothing else is held back: bosses, mini bosses, quest and story monsters,
 // black holes' guards and bosses, summons, events' packs and elites, plateau guards keep their own rules. A computer is unchanged.
-const MON_CAP = { touch: 60, retry: 500, coarse: null, at: 0 };
+// (LAG REPORT YUF3UZ, 2026-11-30: 60 -> 45. The user's phone sat at the ceiling, 57-60 alive, in nearly every stutter in the
+// Verdant Fields; most of them are far off screen (within DESPAWN_DIST), so the screen looks as full, with a quarter less to move.)
+const MON_CAP = { touch: 45, retry: 500, coarse: null, at: 0 };
 function monCapOn() {
   if (typeof TOUCH !== 'undefined' && TOUCH.on) return true;
   const now = performance.now();

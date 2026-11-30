@@ -329,19 +329,24 @@ function hubTile(o, T, on, locked, now, pr) {
     // (2026-11-28, "not in frame": a title too wide for its tile, gold or plain, any text size or language, shrinks until it fits)
     if (on && !locked) hubTitle(o.title, x + 34, y + 18, 9.5, T.w - 34 - 8, true, hexA(o.col, 0.6));
     else hubTitle(o.title, x + 34, y + 18, 9, T.w - 34 - 8, false, dim || '#e8e2cf');
-    hubWrap(sub, 6.5, T.w - 84, 4).forEach((s, i) => text(s, x + 12, y + 38 + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
+    // (a locked tile keeps three lines: its level plate sits on the fourth, 2026-11-30)
+    hubWrap(sub, 6.5, T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + 38 + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
   } else {   // a utility tile: slimmer, icon and title with the line under
     text(o.icon, x + 16, y + T.h / 2, ic, 13);
     if (on && !locked) hubTitle(o.title, x + 30, y + 17, 8.5, T.w - 30 - 7, true, hexA(o.col, 0.6));
     else hubTitle(o.title, x + 30, y + 17, 8, T.w - 30 - 7, false, dim || (o.id === 'quit' ? '#b8b0a0' : '#e8e2cf'));
     hubWrap(o.id === 'summon' ? `${pr.coins || 0} coins` : sub, 6.3, T.w - (o.id === 'quit' || o.id === 'market' ? 40 : o.id === 'deck' ? 62 : 76), 2).forEach((s1, i) => text(s1, x + 30, y + 30 + i * 9, dim || (on ? '#f0ecff' : '#9a917c'), 6.3, 'left', false));
   }
-  if (locked) {   // a locked mode teases rather than clutters: a small lock tag in the corner
-    const s = `LOCKED · Lv ${locked}`, tw = textW(s, 6) + 10;
-    const ly = y + T.h - 16;   // (bottom-right, clear of the title)
-    ctx.fillStyle = 'rgba(8,6,14,0.8)'; rrect(ctx, x + T.w - tw - 6, ly, tw, 10, 5); ctx.fill();
-    ctx.strokeStyle = 'rgba(200,180,140,0.5)'; ctx.lineWidth = 0.6; rrect(ctx, x + T.w - tw - 5.6, ly + 0.4, tw - 0.8, 9.2, 5); ctx.stroke();
-    text(s, x + T.w - 6 - tw / 2, ly + 5.2, '#d8ccb0', 6);
+  // (2026-11-30, the user: "just show what lvl they need to be": a locked mode shows its level big and bright on a dark plate across
+  // the tile's foot, 'LOCKED · OPENS AT Lv N' (shorter on a narrow tile); a level already reached whose unlock waits its turn
+  // (unlocks.js unlockTick) says OPENS SOON)
+  if (locked) {
+    const soon = (pr.lv || 1) >= locked, full = soon ? 'LOCKED · OPENS SOON' : `LOCKED · OPENS AT Lv ${locked}`, short = soon ? 'OPENS SOON' : `🔒 Lv ${locked}`;
+    let s = full, sz = 8; while (sz > 7 && textW(s, sz) > T.w - 16) sz -= 0.25; if (textW(s, sz) > T.w - 16) { s = short; sz = 8; while (sz > 7 && textW(s, sz) > T.w - 16) sz -= 0.25; }
+    const tw = Math.min(T.w - 8, textW(s, sz) + 14), ly = y + T.h - 17, lx = x + (T.w - tw) / 2;
+    ctx.fillStyle = 'rgba(8,6,14,0.88)'; rrect(ctx, lx, ly, tw, 13, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,120,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, lx + 0.4, ly + 0.4, tw - 0.8, 12.2, 6); ctx.stroke();
+    text(s, lx + tw / 2, ly + 6.8, '#ffe9a8', sz);
   }
 }
 function drawHub(game, m, now) {
@@ -369,7 +374,9 @@ function drawHub(game, m, now) {
   // the hero, big, on a pedestal lit in the league's colour
   const col = RANK_COL[L] === 'rainbow' ? '#ffffff' : RANK_COL[L];
   hubShowcase(cx, C.y + 172, col, now);
-  heroPedestal(pr.cls, pr.look, st.look, cx, C.y + 172, 4, now, col, 2, 'idle');   // (idle only: the win pose's particles turned into blocky specks at this size)
+  // (2026-11-30, the user: "Hub character should be static": the hero and the rune ring under them are drawn at a fixed moment, so
+  // nothing on them moves; the light behind them still turns slowly)
+  heroPedestal(pr.cls, pr.look, st.look, cx, C.y + 172, 4, 0, col, 2, 'idle');   // (idle only: the win pose's particles turned into blocky specks at this size)
   text(`${(pr.look && pr.look.name) || 'Hero'}`, cx, C.y + 193, '#ffffff', 10);
   text(`Lv ${pr.lv || 1} ${className(pr.cls)}`, cx, C.y + 204, '#bfe6ff', 7);
   divider(C.y + 212);
@@ -605,11 +612,14 @@ function updatePause(game, m, dt) {
 const PAUSE_ICONS = { resume: '▶', inv: '❖', hub: '⌂', quit: '◀', settings: '⚙', guide: '✎', unlocks: '✧', album: '▣' };
 function drawPause(game, m, now) {
   ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-  goldText('PAUSED', VW / 2, 52, 22, { spacing: 4, glow: 'rgba(255,200,80,0.6)' });
+  // (2026-11-30: the heading rides up with the first row when the list grows (GO HOME, homeroad.js), so the place and the play time
+  // are never under a button: top 92 with up to seven rows, as before)
+  const hy = Math.min(0, PAUSE_BTN(0).y - 92);
+  goldText('PAUSED', VW / 2, 52 + hy, 22, { spacing: 4, glow: 'rgba(255,200,80,0.6)' });
   const w = game.world;
-  text(w && w.name ? w.name : 'Adventure', VW / 2, 74, '#f0e6d0', 7.5);
+  text(w && w.name ? w.name : 'Adventure', VW / 2, 74 + hy, '#f0e6d0', 7.5);
   if (game.profile && typeof drawWeekStrip === 'function') drawWeekStrip(game.profile, VW / 2 + 132, 96);   // THIS WEEK, beside the buttons (journey.js)
-  if (game.profile) text(`Played today ${fmtShort(playTodayMs(game.profile))}  ·  in all ${fmtPlay(game.profile.playMs || 0)}`, VW / 2, 84, '#c9b48a', 7);   // (journey.js)
+  if (game.profile) text(`Played today ${fmtShort(playTodayMs(game.profile))}  ·  in all ${fmtPlay(game.profile.playMs || 0)}`, VW / 2, 84 + hy, '#c9b48a', 7);   // (journey.js)
   PAUSE_OPTS.forEach((o, i) => {
     const B = PAUSE_BTN(i), sel = i === m.cur, hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
     // (dressed like the hub's tiles: dark glass, a wash of the row's colour, gold corners, a glassy bevel, and an icon)

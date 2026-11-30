@@ -319,6 +319,53 @@ function memoTrim(M, max, drop) {
   if (M.size <= max) return;
   let n = drop; for (const k of M.keys()) { M.delete(k); if (--n <= 0) break; }
 }
+// TEXT STYLED LIKE PIXEL ART (2026-11-30; the user: the font "doesn't blend with the game", and picked option C of
+// _mockups/text_blend_options.jpg, BUILD IT). Fredoka stays (smooth letters at the screen's own resolution, as readable as
+// before), drawn a little bolder, in flat colour bands (light top, the colour, a darker foot) instead of a smooth gradient,
+// over a hard blocky outline exactly one game pixel thick laid on the game-pixel grid, with a one-game-pixel drop shadow
+// under it, no soft blur. Labels are placed on whole game pixels so the blocks line up with the pixel art.
+// THINNER EDGE (2026-11-30, later the same day; the user played it: "looks smushed", the game-pixel-thick edge and the extra
+// bold filled the gaps between letters and the holes of a, e, o. They picked B of _mockups/text_unsmush_options.jpg, BUILD IT):
+// normal weight (bold 0), and the hard dark edge is now one SCREEN pixel thick, with a hard drop shadow one game pixel down
+// (the edge's shape moved down round(RES) screen pixels, drawn behind). Flat colour bands, whole-game-pixel placement and
+// normal letter spacing stay.
+// TEXT_LOOK: bold (extra stroke, in game px; 0 = none), cut (how much a screen pixel must be covered by the letters to grow the
+// edge from it), bands (where the top band and the foot band start, 0..1 down the letters), shadow (its colour), lightEdge (an
+// outline brighter than this, 0..1, gets no shadow: pale ink with a cream edge on bubbles).
+const TEXT_LOOK = { bold: 0, cut: 0.3, bands: [0.42, 0.8], shadow: 'rgba(0,0,0,0.55)', lightEdge: 0.6 };
+// one work canvas the edges are laid out on (reused by every label, grown when a label is bigger)
+const TEXT_EDGE = { c: null, g: null };
+// textHardEdge(g, w, h, S, edge, shadow): the letters already drawn on g (w x h screen px, S screen px per game px) get a
+// hard edge: every screen pixel the letters cover (by more than TEXT_LOOK.cut), grown by one pixel all round, takes the edge
+// colour; that shape moved down round(S) pixels takes the shadow (if any) where it is not edge; both go in behind the letters
+// (destination-over), so the letters' own soft rims sit on the edge. Runs once per cached label (never per frame).
+// talkcircuit.js uses it for the talk box's words and name too.
+function textHardEdge(g, w, h, S, edge, shadow) {
+  if (!(w > 0 && h > 0)) return;
+  const u = new Uint32Array(g.getImageData(0, 0, w, h).data.buffer), cut = Math.round(255 * TEXT_LOOK.cut), n = w * h;
+  // (the pixel's alpha is its top byte: the screen's byte order is little-endian on every phone and PC the game runs on)
+  const m = new Uint8Array(n), hr = new Uint8Array(n), e = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if ((u[i] >>> 24) > cut) m[i] = 1;
+  // grown by one pixel: first along each row, then up and down
+  for (let y = 0; y < h; y++) { const o = y * w; for (let x = 0; x < w; x++) hr[o + x] = m[o + x] | (x > 0 ? m[o + x - 1] : 0) | (x + 1 < w ? m[o + x + 1] : 0); }
+  for (let y = 0; y < h; y++) { const o = y * w; for (let x = 0; x < w; x++) e[o + x] = hr[o + x] | (y > 0 ? hr[o + x - w] : 0) | (y + 1 < h ? hr[o + x + w] : 0); }
+  const pack = c => (((Math.round(c[3] * 255) & 255) << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+  const E = pack(cssRgba(edge)), Z = shadow ? pack(cssRgba(shadow)) : 0, dy = Math.max(1, Math.round(S)), out = new Uint32Array(n);
+  for (let i = 0; i < n; i++) if (e[i]) out[i] = E; else if (Z && i >= dy * w && e[i - dy * w]) out[i] = Z;
+  const T = TEXT_EDGE;
+  if (!T.c) { T.c = document.createElement('canvas'); T.g = T.c.getContext('2d', { willReadFrequently: true }); }
+  if (T.c.width < w || T.c.height < h) { T.c.width = Math.max(T.c.width, w); T.c.height = Math.max(T.c.height, h); }
+  T.g.putImageData(new ImageData(new Uint8ClampedArray(out.buffer), w, h), 0, 0);
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-over'; g.globalAlpha = 1; g.shadowBlur = 0; g.imageSmoothingEnabled = false;
+  g.drawImage(T.c, 0, 0, w, h, 0, 0, w, h);
+  g.restore();
+}
+// whether a colour is light (0..1 brightness over TEXT_LOOK.lightEdge), kept per colour
+const TEXT_LIGHT = new Map();
+function textLightCol(col) {
+  let v = TEXT_LIGHT.get(col); if (v !== undefined) return v;
+  const c = cssRgba(col); v = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255 > TEXT_LOOK.lightEdge; TEXT_LIGHT.set(col, v); return v;
+}
 function pixText(str, px, weight, shades, outline) {
   if (typeof tr === 'function') str = tr(str);   // (LANGUAGE, i18n.js: English passes straight through)
   // B6: sizes are rounded to half a pixel, so a size that wobbles a little reuses the same label
@@ -326,20 +373,28 @@ function pixText(str, px, weight, shades, outline) {
   const key = `${str}|${px}|${weight}|${shades.k || shades.join('/')}|${outline}`;
   let P = PIX.get(key); if (P) return P;
   memoTrim(PIX, 900, 120);
-  const S = TEXT_RES, fp = px * S, c = document.createElement('canvas'), g = c.getContext('2d'), font = `${weight} ${fp}px ${FONT}`;
-  g.font = font; const tw = g.measureText(str).width, pad = 4, w = Math.ceil(tw) + pad * 2, h = Math.ceil(fp * 1.45) + pad * 2;
+  // (TEXT STYLED LIKE PIXEL ART: two game pixels of room on every side for the edge and the shadow; the label's corner is a
+  // whole game pixel from the letters, so its cells are the game's pixels once drawPix places it on a whole game pixel)
+  const S = TEXT_RES, fp = px * S, c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }), font = `${weight} ${fp}px ${FONT}`;
+  g.font = font; const tw = g.measureText(str).width, padG = 2, pad = padG * S, w = Math.ceil(tw + pad * 2), h = Math.ceil(fp * 1.45 + pad * 2);
   c.width = w; c.height = h; g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round';
-  // (NATIVE RESOLUTION: the outline's least width is 1.2 game px, as the 2.4 screen px it was at 2x, so it looks the same at any RES)
-  if (outline) { g.strokeStyle = outline; g.lineWidth = Math.max(1.2 * S, fp / 6); g.strokeText(str, pad, h / 2); }
-  const gr = g.createLinearGradient(0, h / 2 - fp * 0.45, 0, h / 2 + fp * 0.45);
-  gr.addColorStop(0, shades[0]); gr.addColorStop(0.5, shades[1]); gr.addColorStop(1, shades[2]);
-  g.fillStyle = gr; g.fillText(str, pad, h / 2);
-  P = { c, w: tw / S, pad: pad / S, h: h / S }; PIX.set(key, P); return P;   // sizes in game pixels
+  const gr = g.createLinearGradient(0, h / 2 - fp * 0.45, 0, h / 2 + fp * 0.45), B = TEXT_LOOK.bands;
+  gr.addColorStop(0, shades[0]); gr.addColorStop(B[0], shades[0]); gr.addColorStop(B[0], shades[1]);
+  gr.addColorStop(B[1], shades[1]); gr.addColorStop(B[1], shades[2]); gr.addColorStop(1, shades[2]);
+  g.fillStyle = gr; g.strokeStyle = gr;
+  if (TEXT_LOOK.bold > 0) { g.lineWidth = TEXT_LOOK.bold * S; g.strokeText(str, pad, h / 2); }
+  g.fillText(str, pad, h / 2);
+  if (outline) textHardEdge(g, w, h, S, outline, textLightCol(outline) ? null : TEXT_LOOK.shadow);
+  // (w, pad, h: sizes in game pixels)
+  P = { c, w: tw / S, pad: padG, h: h / S }; PIX.set(key, P); return P;
 }
 function drawPix(P, x, y, align) {
   const dx = align === 'center' ? x - P.w / 2 : align === 'right' ? x - P.w : x;
-  // (NATIVE RESOLUTION: placed on a whole screen pixel, resSnap; it was a half game pixel, a screen pixel at 2x)
-  ctx.drawImage(P.c, resSnap(dx - P.pad), resSnap(y - P.h / 2), P.c.width / TEXT_RES, P.c.height / TEXT_RES);
+  // (NATIVE RESOLUTION: placed on a whole screen pixel, resSnap. TEXT STYLED LIKE PIXEL ART: under the plain game view, first
+  // on a whole game pixel, so the blocky edge sits on the game's own pixel grid; scaled or turned drawings keep resSnap)
+  const t = ctx.getTransform();
+  if (t.a === RES && t.d === RES && !t.b && !t.c) ctx.drawImage(P.c, resSnap(Math.round(dx - P.pad)), resSnap(Math.round(y - P.h / 2)), P.c.width / TEXT_RES, P.c.height / TEXT_RES);
+  else ctx.drawImage(P.c, resSnap(dx - P.pad), resSnap(y - P.h / 2), P.c.width / TEXT_RES, P.c.height / TEXT_RES);
 }
 // the colour lifted a little toward white at the top of the letters and deepened at the bottom
 const SHADE_MEMO = new Map(), TEXTW_MEMO = new Map();   // (text runs ~150 times a frame: each colour's shades and each label's width are kept)
@@ -762,17 +817,32 @@ const SFX = (() => {
     // master: the effects bus (cues, chimes, world sounds); main: the true master, for the music (bgm.js) and VOLUME (settings.js)
     audio() { return ac && ac.state === 'running' ? { ac, master, main, fx: master } : null; },
     toggle,
-    // blade cutting air: band-passed noise sweeping down
-    swing(heavy) { if (!ok('swing', 60)) return; noise(heavy ? 0.2 : 0.13, 'bandpass', heavy ? 2600 : 3400, heavy ? 500 : 900, heavy ? 0.5 : 0.35, 1.4); },
-    // hit: a low body thump + a short crunchy noise burst; crits add a bright crack, launches a deeper boom
+    // blade cutting air (2026-11-30, the user: "Better sounds when attacking/hitting enemy"): a soft airy whoosh sweeping down, a thin
+    // bright edge on top, each swing a little different in pitch (one noise sweep before, the same every time)
+    swing(heavy) {
+      if (!ok('swing', 60)) return;
+      const v = rand(0.9, 1.1);
+      noise(heavy ? 0.22 : 0.14, 'bandpass', (heavy ? 2200 : 2900) * v, (heavy ? 420 : 700) * v, heavy ? 0.46 : 0.32, 0.9);
+      noise(heavy ? 0.09 : 0.06, 'highpass', 6500 * v, 3200 * v, heavy ? 0.16 : 0.12, 0.7, 0.012);
+    },
+    // hit (2026-11-30, the same request): a layered, rounder thwack instead of one thump and a hiss. A tiny bright click on contact,
+    // a punchy body that drops in pitch, a short woody knock, and a mid-band crunch of the blow itself; every hit varies a little.
+    // A critical rings with a soft bell on top (it was a square-wave crack); a launch or a big blow adds a deeper boom. All within
+    // the old loudness, through the effects bus (Settings' EFFECTS VOLUME), so the calm bedtime feel stays.
     hit(o = {}) {
-      if (!ok('hit', 35)) return;
-      const p = o.hurtPlayer ? 0.75 : 1;
-      tone('sine', o.big ? 170 : 210, 45, o.big ? 0.22 : 0.14, 0.9 * p);
-      noise(o.big ? 0.12 : 0.08, 'lowpass', 5000, 400, 0.7 * p, 0.8);
-      tone('triangle', 900, 260, 0.05, 0.25 * p);
-      if (o.crit) { noise(0.06, 'highpass', 6000, 2500, 0.6); tone('square', 1500, 400, 0.08, 0.18); }
-      if (o.magic) tone('triangle', 660, 1320, 0.12, 0.18, 0.01);
+      // (2026-11-30, the user: "the hit effect doesnt sound impactful", then BUILD IT: more punch. A sharp crack on contact, a deep
+      // body thump that falls a long way and rings longer, a wooden knock and a crunchy mid burst; big blows and criticals add a low
+      // kick that you feel. Pitch still varies per hit; the Effects volume in Settings sets it all)
+      if (!ok('hit', 30)) return;
+      const p = o.hurtPlayer ? 0.7 : 1, v = rand(0.92, 1.08);
+      noise(0.022, 'highpass', 4200, 2200, 0.55 * p, 0.8);
+      tone('sine', (o.big ? 130 : 165) * v, (o.big ? 34 : 44) * v, o.big ? 0.28 : 0.17, 1.0 * p);
+      tone('square', 230 * v, 70 * v, 0.05, 0.12 * p, 0.002);
+      tone('triangle', 480 * v, 240 * v, 0.06, 0.26 * p, 0.004);
+      noise(o.big ? 0.14 : 0.09, 'bandpass', 1300 * v, 360 * v, 0.75 * p, 1.2, 0.003);
+      if (o.big || o.crit) { tone('sine', 85, 30, 0.3, 0.9 * p, 0.006); noise(0.2, 'lowpass', 700, 90, 0.5 * p, 0.8, 0.01); }
+      if (o.crit) { noise(0.04, 'highpass', 6500, 3500, 0.5); tone('sine', 1568, 1560, 0.3, 0.12, 0.014); tone('sine', 2349, 2340, 0.22, 0.06, 0.022); }
+      if (o.magic) { tone('triangle', 660, 1320, 0.12, 0.16, 0.01); tone('sine', 1320, 1980, 0.16, 0.06, 0.03); }
     },
     block() { if (!ok('block', 50)) return; tone('triangle', 920, 860, 0.18, 0.4); tone('triangle', 1390, 1300, 0.14, 0.25); noise(0.05, 'highpass', 4000, 2000, 0.4); },
     parry() { if (!ok('parry', 50)) return; tone('triangle', 1300, 1250, 0.35, 0.45); tone('sine', 2600, 2500, 0.25, 0.25); noise(0.08, 'highpass', 7000, 3000, 0.5); },

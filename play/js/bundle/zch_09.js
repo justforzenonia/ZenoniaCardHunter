@@ -491,7 +491,8 @@ function safeTick(game, w, dt) {
 }
 // a floating Z card (the card back) over a rune ring; found ones blaze in their zone's colour, unfound ones are grey. Shrines keep a crystal
 const SHRINE_SEAL = { r: 10, k: 0.27, cy: 0.485 };   // its size on the ground, and the emblem's circle on the card back (radius as a share of its width, centre height)
-function drawWaystone(x, y, col, lit, now, label, sub) {
+// (2026-11-30: face, a picture for the card's front instead of the card back: a travel point shows its goddess's card, goddessvisit.js)
+function drawWaystone(x, y, col, lit, now, label, sub, face) {
   const bob = Math.sin(now / 500) * 2;
   ctx.save();
   const card = label !== 'SHRINE', cy = y - 20 + bob;
@@ -510,7 +511,7 @@ function drawWaystone(x, y, col, lit, now, label, sub) {
     const W = 28, H = 39, turn = 0.88 + 0.12 * Math.cos(now / 900), tilt = Math.sin(now / 1300) * 0.05, im = img(CARD_BACK);   // it sways gently and never turns its back
     ctx.save(); ctx.translate(x, y - 28 + bob); ctx.rotate(tilt); ctx.scale(turn, 1); ctx.imageSmoothingEnabled = true;
     if (lit) { ctx.shadowColor = col; ctx.shadowBlur = (5 + 2 * Math.sin(now / 400)) * RES; } else ctx.filter = 'grayscale(1) brightness(0.65)';
-    if (im && im.complete) ctx.drawImage(im, -W / 2, -H / 2, W, H);
+    if (face) face(W, H); else if (im && im.complete) ctx.drawImage(im, -W / 2, -H / 2, W, H);
     ctx.restore();
   } else {
   // the shrine is the cards' back emblem: the ringed Z from the middle of the card back, cut out as a round seal (2026-11-20, the user:
@@ -526,7 +527,7 @@ function drawWaystone(x, y, col, lit, now, label, sub) {
   }
   if (lit) { ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const k = ((now / 1400) + i / 4) % 1; ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = col; ctx.fillRect(x - 6 + i * 4, cy + 8 - k * 26, 1.5, 1.5); } }
   ctx.restore();
-  worldTag(sub ? [[label, lit ? '#ffffff' : '#c8c8d0', 7], [sub, lit ? col : '#9a9aa8', 5.6]] : [[label, lit ? '#ffffff' : '#c8c8d0', 7]], x, y - (card ? 61 : 48) + bob);   // (on a soft pill: hud.js worldTag)
+  worldTag(sub ? [[label, lit ? '#ffffff' : '#c8c8d0', 7.5], [sub, lit ? col : '#c8c8d0', 7]] : [[label, lit ? '#ffffff' : '#c8c8d0', 7]], x, y - (card ? 61 : 48) + bob);   // (on a soft pill: hud.js worldTag)
 }
 function drawSafePoints(w, now, items) {
   if (!w.overworld || w.interior) return;

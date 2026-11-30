@@ -34,7 +34,7 @@ const CREDITS = [
   { name: 'Rare-drop twinkles: Pixel FX Pack', sub: 'CodeManu (OpenGameArt) · CC0' },
   { name: 'Casino hall backdrop', sub: 'Generated with Pollinations' },
   // H10: art the creator designed and painted with Google Gemini (DESIGN.md)
-  { name: 'Painted art: title logo, Ki, journey map, Relic Hall, card frames, cars', sub: 'Designed by the creator, painted with Google Gemini' },
+  { name: 'Painted art: title logo, Ki, journey map, Relic Hall, card frames, cars, event pictures', sub: 'Designed by the creator, painted with Google Gemini' },
   { name: 'Made with care', sub: 'Thank you for playing. Rest well, hunter', col: '#9fe8a8' },
 ];
 function creditsMenu() { return { type: 'credits', cur: 0, scroll: 0, tab: 0 }; }

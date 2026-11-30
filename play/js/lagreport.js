@@ -250,6 +250,9 @@ function lagReport() {
       byScene: round(LAG.by), byZone: round(LAG.zones) },
     hitches: LAG.ring.slice(), idle: LAG.idle.slice(), long: LAG.long.slice(), heap: LAG.heap.slice(),
   };
+  // (2026-11-30, after report YUF3UZ: the ground painter's steps of each kind, world.js BG_TUNE: [size now, steps, slowest ms], so
+  // a long idle job can be traced to the step behind it)
+  try { if (typeof BG_TUNE !== 'undefined') { rep.bgTune = {}; for (const k in BG_TUNE.s) { const s = BG_TUNE.s[k]; rep.bgTune[k] = [s.n, s.steps, +s.worst.toFixed(1)]; } } } catch (e) {}
   // (the server takes 200 KB at most: the oldest hitches go first)
   let s = JSON.stringify(rep);
   while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); s = JSON.stringify(rep); }

@@ -45,10 +45,14 @@ const FIRSTDAY = {
 };
 const fdState = pr => (pr && pr.firstDay) || null;
 const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
-const fdActive = pr => { const F = fdState(pr); return !!F && (F.step === 'card' || F.step === 'home'); };
+// (2026-11-30: also 'shore' and 'house', the beach quest's steps, beachstart.js)
+// (and 'fuse', the fountain step after Grandpa, 2026-11-30)
+const fdActive = pr => { const F = fdState(pr); return !!F && (F.step === 'card' || F.step === 'home' || F.step === 'shore' || F.step === 'fuse' || F.step === 'house'); };
 // a brand-new hero (ui.js customDone): the first day starts with their first step into the world
 // (LIST2 item 6: the FIRST STEPS list is made here too, at real hero creation, not in newProfile; funnel.js adds its record)
-function fdNewHero(pr) { if (pr) { pr.firstDay = { step: 'start', at: Date.now() }; if (typeof fgoalStart === 'function') fgoalStart(pr); } return pr; }
+// (2026-11-30: a hero who will wake on Driftwood Shore gets no FIRST STEPS list: the beach quest teaches the same things one at a time
+// and gives its rewards at the end, beachstart.js bsFinish)
+function fdNewHero(pr) { if (pr) { pr.firstDay = { step: 'start', at: Date.now() }; if (typeof bsReg === 'function' && typeof BEACH === 'object') pr.fgoals = { on: false, shore: true }; else if (typeof fgoalStart === 'function') fgoalStart(pr); } return pr; }
 // LIST2 item 4: the errand's guidance lives its full life on screen (calmpop.js), the next message waits
 const fdToast = (game, str, col) => (typeof calmPriorityToast === 'function' ? calmPriorityToast(game, str, col) : game.toast(str, col));
 const fdGuest = game => !!(game && game.net && game.net.role === 'guest');
@@ -226,6 +230,8 @@ function fdStartHere(game, o = {}) {
   // a hero who took the spare seed owns it now: the next empty slot gets a world of its own (worldgen.js readWorldSeed)
   if (o.fresh && game.saved === pr && pr.worldSeed === WORLD_SEED) { try { localStorage.setItem('zch_world_seed', String(1 + Math.floor(Math.random() * 2147483646))); } catch (e) {} }
   game.goTown('home');
+  // (2026-11-30: the new hero wakes on Driftwood Shore instead, beachstart.js; the outdoor start below is kept for a world with no beach)
+  if (typeof bsWake === 'function' && bsReg()) { bsWake(game); if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f'); return; }
   const w = game.world; F.step = 'card'; F.at = Date.now();
   try { fdPlaceGrandpa(game, w); fdPlaceSlimes(w); } catch (e) { console.warn('firstday: placing', e); }
   if (w && w.player) w.player.dir = 3;   // (facing west, down the road)
@@ -239,7 +245,7 @@ function fdStartHere(game, o = {}) {
   if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
 }
 // a fresh hero reaching the world any other way (CONTINUE, then the hub's adventure) still starts outdoors with Grandpa
-{ const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); return ga.apply(this, a); }; }
+{ const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); if (typeof bsOn === 'function' && bsOn(this.profile) && !this.net) return bsResume(this); return ga.apply(this, a); }; }
 // the very first kill always drops a card (once per hero). LIST2 item 5: F.kill is set only once a card from the world has been
 // picked up, so a reload or a trip indoors with the card still on the ground (gone with that world) keeps the promise; while one
 // lies on the ground no other is added, and it stays there (keep) until picked up
@@ -264,10 +270,13 @@ function fdStartHere(game, o = {}) {
 }; }
 // talking to Grandpa while the errand runs
 { const base = grandpaVisit; grandpaVisit = (game, ...r) => {
-  const pr = game.profile, F = fdState(pr); if (!F || !(F.step === 'card' || F.step === 'home' || F.step === 'start')) return base(game, ...r);
+  const pr = game.profile, F = fdState(pr); if (!F || !(F.step === 'card' || F.step === 'home' || F.step === 'start' || F.step === 'shore' || F.step === 'fuse' || F.step === 'house')) return base(game, ...r);
+  if (F.step === 'fuse') { game.openDialog('Grandpa', 'The Fusion Fountain is right there in the plaza. Put two cards in its slots and they become one stronger card.', null); return; }
+  if (F.step === 'house') { game.openDialog('Grandpa', 'Go on in and get warm. The kettle is on, and your bed is made.', null); return; }
+  if (F.step === 'shore') { game.openDialog('Grandpa', 'There you are! I saw the boat go down from the window. Are you hurt? Come home the moment the shore is safe.', null); return; }
   if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait just past the bridge on the road west. Take your time, and stay close to your partner.', null); return; }
   const c = (pr.cards || []).find(q => q.sp === F.card), cn = c && typeof cardName === 'function' ? cardName(c) : 'a card';
-  const m = dialogMenu('Grandpa', `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
+  const m = dialogMenu('Grandpa', F.shore ? `You’re home! I saw the squall take the boat and I have not sat down since. And what is this, ${cn}? Your very first card!` : `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
   // LIST2 item 1: the old bridge talk (story.js) no longer comes for a new hero, so its useful parts are said here, gently: the
   // rent is a later worry (with the 300 G it gave toward it), and the dog he keeps until the farm can feed it (pet.js). A hero who
   // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
@@ -275,16 +284,23 @@ function fdStartHere(game, o = {}) {
   m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
     ...(told ? [] : ['One thing for later, no need to fret today: once your first chapter’s work on the road west is done, the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
       'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
+    ...(F.shore ? ['Before you go in: see the fountain in the plaza? That is the Fusion Fountain. Put two cards in it and they become one stronger card. I caught a slime of my own this morning: take its card, and fuse the two.'] : []),
     'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
-  m.onDone = () => { if (F.step !== 'home') return; F.step = 'done'; pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
+  // (a hero from the shore has one step left: going inside, beachstart.js bsFinish)
+  // (a new hero has only their first card and their three spell cards: Grandpa adds a second card of the same monster, so the
+  // fountain step fuses the two and no spell is lost)
+  m.onDone = () => { if (F.step !== 'home') return; F.step = F.shore ? 'fuse' : 'done'; F.fz0 = (pr.stats && pr.stats.fusions) || 0;
+    if (F.shore && typeof makeCard === 'function') { const g = makeCard(F.card || '006', 0); pr.cards.push(g); if (Array.isArray(pr.deck) && !pr.deck.includes(g.uid)) pr.deck.push(g.uid); F.gift = g.uid; } pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, F.shore ? `★ Grandpa gave you ${gold} G and a slime card · now fuse your two slime cards at the fountain` : `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
   game.openMenu(m);
 }; }
 // 3. the tracker: the errand is the first line under the story's
 { const base = drawDailyTracker; drawDailyTracker = (game, y, ...r) => {
   const pr = game && game.profile, F = fdState(pr);
   if (fdActive(pr) && game.scene === 'world' && !fdGuest(game)) {
-    text('★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
-    text(F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7, 'right');
+    // (the beach quest, beachstart.js: its title, how far along, and the step)
+    const sh = F.shore || F.step === 'shore', n = F.step === 'shore' ? (F.s || 0) + 1 : F.step === 'home' ? SHORE.steps.length + 1 : F.step === 'fuse' ? SHORE.steps.length + 2 : SHORE.steps.length + 3, N = SHORE.steps.length + 3;
+    text(sh ? `★ Washed Ashore ${n}/${N}` : '★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
+    text(F.step === 'shore' ? bsStepText(F, SHORE.steps[F.s || 0]) : F.step === 'house' ? 'Go inside your house' : F.step === 'fuse' ? 'Fuse your two slime cards at the Fusion Fountain (plaza)' : F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : sh ? 'Cross into Hearthvale: show Grandpa your card' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7.5, 'right');
     y += 24;
   }
   return base(game, y, ...r);
@@ -295,6 +311,9 @@ function fdGoal(game, w) {
   const p = w.player;
   // (LIST2 item 5: a card lying on the ground comes first)
   if (F.step === 'card' && Array.isArray(w.drops)) { let c = null, cd = Infinity; for (const d of w.drops) if (d.kind === 'card' && !d.taken) { const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < cd) { cd = k; c = d; } } if (c) return { x: c.x, y: c.y }; }
+  if (F.step === 'shore') return typeof bsGoal === 'function' ? bsGoal(game, w) : null;
+  if (F.step === 'house') return { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY + 4 };
+  if (F.step === 'fuse') return { x: ALTAR_W.x, y: ALTAR_W.y + 18 };
   if (F.step === 'home') { const g = w.actors.find(a => a.fdGrandpa && !a.away); return g ? { x: g.x, y: g.y } : { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY }; }
   let best = null, bd = Infinity;
   for (const a of w.actors) if (a.fdSlime && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }

@@ -36,6 +36,20 @@ function serveDir(dir) {
 
 async function main() {
   if (!EDGE) { console.log('FAIL: no Edge or Chrome found'); process.exit(1); }
+  // NAME CLASH CHECK (2026-11-30): two scripts declaring the same top-level function, the later one silently replaces the earlier
+  // (talkcircuit.js tcDraw blanked the title screen; morecards.js tintCanvas froze the dark teleporter). Long-standing pairs where
+  // the later copy is the one meant to win are listed in CLASH_OK.
+  if (!flag('--live')) {
+    const CLASH_OK = new Set(['drawHUD', 'drawSpellBar', 'gridNav']), seen = new Map(), clash = [], jsDir = path.join(__dirname, '..', 'js');
+    for (const f of fs.readdirSync(jsDir).filter(n => n.endsWith('.js'))) {
+      for (const m of fs.readFileSync(path.join(jsDir, f), 'utf8').matchAll(/^(?:async\s+)?function\*?\s*([A-Za-z_$][\w$]*)/gm)) {
+        const n = m[1];
+        if (seen.has(n) && !CLASH_OK.has(n)) clash.push(n + ': ' + seen.get(n) + ' and ' + f); else seen.set(n, f);
+      }
+    }
+    if (clash.length) { console.log('FAIL: the same function name in two scripts (the later one replaces the earlier): ' + clash.join(' | ')); process.exit(1); }
+    console.log('name clash check: ' + seen.size + ' top-level functions, none declared twice');
+  }
   let url = argv.find(a => /^https?:\/\//.test(a)) || (flag('--live') ? LIVE : 'http://127.0.0.1:8767/index.html'), local = null;
   if (opt('--dir')) { local = await serveDir(path.resolve(opt('--dir'))); url = `http://127.0.0.1:${local.address().port}/index.html`; }
   url += (url.includes('?') ? '&' : '?') + 'smoke=' + Date.now();   // (never a cached page)

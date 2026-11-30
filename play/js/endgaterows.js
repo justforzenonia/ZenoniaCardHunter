@@ -5,7 +5,9 @@
 // yours), and an UNLOCKED card says when it opens. A hero who already qualified keeps every row (unlocksOf opens them quietly).
 // How: the full lists are kept here; every frame, before anything reads them, PAUSE_OPTS, HUB_OPTS and HUB_GRID are trimmed in
 // place to the open rows, and the chosen row is kept by its id. Loaded last (after every file that adds a row).
-const ROW_GATE = { pause: { ascension: 'ascension', heart: 'heart', rank: 'rank' }, hub: { training: 'training', market: 'market' } };
+const ROW_GATE = { pause: { ascension: 'ascension', heart: 'heart' }, hub: { training: 'training' } };
+// (2026-11-30, the user: "add online ranking to the Hub from the start": RANKING (the hub globe, K, and its pause row) is open from Lv 1)
+// (2026-11-30, the user: "online market should be right there in the hub": the ONLINE MARKET row is always on the hub now)
 // (ONLINE CO-OP stays open from a hero's first minute, an earlier decision of the user's: friends can play together at once)
 const ROW_FULL = { pause: PAUSE_OPTS.slice(), hub: HUB_OPTS.slice(), grid: HUB_GRID.map(r => r.slice()) };
 const rowOpen = (pr, id) => typeof unlocked !== 'function' || !pr || unlocked(pr, id);
@@ -39,20 +41,15 @@ function hubGateSync(game, m) {
   const dp = drawPause;
   drawPause = (game, m, now) => { pauseGateSync(game, m); return dp(game, m, now); };
 }
-// the hub (and RANKING's globe in its corner, with its K key, waits with the RANKING row)
+// the hub
 {
   const uh = updateHub;
   updateHub = (game, m, dt) => {
     hubGateSync(game, m);
-    if (game.profile && !rowOpen(game.profile, 'rank') && typeof RANK_HUB !== 'undefined') {
-      pressed.delete('KeyK');
-      const H = RANK_HUB.hit; if (mouse.y < HUB_L.prim.y && clicked(H.x, H.y, H.w, H.h)) mouse.click = false;
-    }
     return uh(game, m, dt);
   };
   const dh = drawHub;
   drawHub = (game, m, now) => { hubGateSync(game, m); return dh(game, m, now); };
-  if (typeof drawHubRank === 'function') { const dr = drawHubRank; drawHubRank = now => (window.GAME && GAME.profile && !rowOpen(GAME.profile, 'rank') ? undefined : dr(now)); }
 }
 // G6 (2026-11-27): a level card needs at most a capped number of kills a level (hollowsoul.js HSOUL.need: 500 since LIST2 decision 5,
 // 2026-11-28; was 2,000), so selling one pays for the

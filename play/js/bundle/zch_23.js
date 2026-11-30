@@ -1,1615 +1,1245 @@
 'use strict';
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_23.js'] = 1;
-// ==== js/saveslots.js ====
+// ==== js/lanternnight.js ====
 'use strict';
-// J4 (2026-11-27): HERO SLOTS. Up to three heroes on one device (core.js SAVE_SLOT). The title shows the hero of the slot in use
-// (CONTINUE plays them); a small HEROES button at the right (H, a click or a tap, or the arrows down to it with keys or a
-// gamepad) opens the three slots with each hero's name, class, level and play time. Picking another slot reloads the page into
-// it, as IMPORT SAVE does; an empty slot then opens on choosing a new hero. Slot 1 is the save every player already had.
-// Each slot has its own backups, app copy and online backup code; the PC's disk copy (saves/slot_<port>.json) is slot 1's only.
-const SLOTUI = { btn: { x: VW - 112 - 62, y: 312, w: 124, h: 16 }, box: { w: 400, rowH: 46 }, moving: false };
-// what each slot holds: { n, name, cls, lv, ms } or { n, empty } or { n, bad } (a save that could not be read)
-function slotRows(game) {
-  const out = [];
-  for (let n = 1; n <= SAVE_SLOT.n; n++) {
-    let p = null, bad = false;
-    if (n === SAVE_SLOT.now) p = game.saved;
-    else { try { const raw = localStorage.getItem(saveSlotKey(n)); if (raw) { p = JSON.parse(raw); if (!p || !p.lv) { p = null; bad = true; } } } catch (e) { p = null; bad = true; } }
-    if (!p) { out.push(bad ? { n, bad: true } : { n, empty: true }); continue; }
-    let cn = 'Hero'; try { cn = className(p.cls); } catch (e) {}
-    out.push({ n, name: (p.look && p.look.name) || 'Hero', cls: cn, lv: p.lv || 1, ms: p.playMs || 0 });
-  }
+// K8 LANTERN NIGHT (batch 6, 2026-11-27, the user: "BUILD IT"): a calm weekly festival in Hearthvale once the story is won
+// (pr.story.done, the Sun Sovereign fallen; the same flag that starts Chapter VII, homecoming.js).
+// WHEN: every Saturday evening by the real clock, from 6 pm until 4 am (the small hours count as Saturday night). The game's own
+// day is only 12 minutes long (daynight.js), so a festival tied to its dusk would come round every few minutes; the real
+// Saturday evening makes it one evening a week, and the game is played in the evening, before bed.
+// WHAT (no fighting, nothing to do unless you want to):
+//   - paper lanterns float up gently from the plaza (the Homecoming festival's sky lanterns, homecoming.js hwSky), brighter
+//     after dark, a few at a time
+//   - up to five of the townsfolk out today leave what they were doing (or come out of their houses at night) and gather on the
+//     plaza round the fountain, facing it; afterwards they go back to their day
+//   - the market stall by the fountain (winterhearth.js) opens with a festival vendor: the season week's meal and a few
+//     sweets, its lanterns in the week's colour (season.js SEASON_WEEKS)
+//   - now and then, near the fountain, a soft music-box phrase (cues.js cueNote; off with the chimes setting)
+//   - one gentle line when it begins (once per Saturday: pr.lanternNight keeps that Saturday's day number; old saves have none)
+// Test: window.__lnForce = true / false.
+const LNX = { vendor: '121', from: 18, until: 4, gather: 5, chimeMs: [8000, 14000], chimeNear: 260, vol: 0.03,
+  notes: [523, 587, 659, 784, 880],
+  // where the gathered folk stand (village tiles, all on the plaza's open sand, off the road and clear of everyone's spot)
+  spots: [[19.4, 15.3], [28.8, 15.3], [20.4, 20.4], [25.9, 20.3], [29.3, 20.9]],
+  sweets: [['toastberry', 40], ['compote', 90], ['warmmilk', 70]],
+  sky: [], skyAt: 0, last: 0,
+};
+const lnxWon = pr => !!(pr && pr.story && pr.story.done);
+// is it Saturday evening (or the small hours after it)?
+function lnxTime(t = Date.now()) {
+  const d = new Date(t), day = d.getDay(), h = d.getHours();
+  return (day === 6 && h >= LNX.from) || (day === 0 && h < LNX.until);
+}
+// the day number of this Saturday (the small hours belong to the evening before)
+const lnxKey = (t = Date.now()) => dayNo(t - LNX.until * 3600000);
+function lnxOn() {
+  if (typeof window.__lnForce === 'boolean') return window.__lnForce;
+  const pr = window.GAME && GAME.profile; if (!lnxWon(pr)) return false;
+  const t = Date.now(); if (lnxOn.at && t - lnxOn.at < 1000) return lnxOn.v;
+  lnxOn.at = t; lnxOn.v = lnxTime(t); return lnxOn.v;
+}
+// this season week's theme (read without starting a season on a profile that has none)
+function lnxWeek() {
+  const pr = window.GAME && GAME.profile, S = pr && pr.season;
+  return SEASON_WEEKS[S ? Math.max(0, Math.min(3, seasonWeekNo(S))) : 0];
+}
+// the festival vendor's list: the week's meal, then the sweets ([id, price, sub])
+function lnxRows(pr) {
+  const W = lnxWeek(), out = [];
+  if (W && ITEMS[W.meal]) out.push([W.meal, 600, `${W.name} · ${ITEMS[W.meal].desc}`]);
+  for (const [id, price] of LNX.sweets) out.push([id, price]);
   return out;
 }
-function slotsOpen(game, m) { m.slots = true; m.slotRows = slotRows(game); m.slotPick = SAVE_SLOT.now - 1; }
-const slotBox = () => { const B = SLOTUI.box, h = 64 + SAVE_SLOT.n * B.rowH; return { x: VW / 2 - B.w / 2, y: VH / 2 - h / 2, w: B.w, h }; };
-const slotRowRect = i => { const X = slotBox(); return { x: X.x + 16, y: X.y + 34 + i * SLOTUI.box.rowH, w: X.w - 32, h: SLOTUI.box.rowH - 6 }; };
-// into slot n: the save in play is written first, then nothing writes until the page has reloaded into the new slot
-function slotSwitch(game, n, fresh) {
-  if (SLOTUI.moving) return;
-  try { saveFlush(); } catch (e) {}
-  let ok = false;
-  try { localStorage.setItem(SAVE_SLOT.key, String(n)); ok = localStorage.getItem(SAVE_SLOT.key) === String(n); } catch (e) {}
-  if (!ok) { game.toast('The browser would not switch slots', '#ff8a8a'); return; }
-  try { sessionStorage.setItem('zch_slotgo', fresh ? 'new' : 'hero'); } catch (e) {}
-  SLOTUI.moving = true;
-  // (as sfUse does: the hero of this page must not be written over the next one while the page reloads)
-  game.save = () => {}; game.heroMoving = true;
-  setTimeout(() => location.reload(), 250);
+// THE GATHERING: a few of Hearthvale's folk walk to the fountain, and back again afterwards
+const lnxSpot = i => ({ x: LNX.spots[i][0] * T + TOWN_OX, y: LNX.spots[i][1] * T + TOWN_OY });
+function lnxGather(w, on) {
+  const folk = w.actors.filter(a => a._lnx);
+  if (!on) {
+    for (const a of folk) { const K = a._lnx; a.home = K.home; Object.assign(a.ai, { still: K.still, roam: K.roam, walk: false, t: 0 }); delete a._lnx; }
+    return;
+  }
+  if (folk.length < LNX.gather && !w._lnxPicked) {
+    w._lnxPicked = true;
+    const pool = w.actors.filter(a => a.kind === 'npc' && a.role === 'folk' && a.ai && !a.ai.nightOnly && !a._lnx && a.home && a.home.x >= TOWN_OX - 4)
+      .sort((a, b) => Math.hypot(a.home.x - ALTAR_W.x, a.home.y - ALTAR_W.y) - Math.hypot(b.home.x - ALTAR_W.x, b.home.y - ALTAR_W.y)).slice(0, LNX.gather);
+    pool.forEach((a, i) => { a._lnx = { i, home: a.home, still: a.ai.still, roam: a.ai.roam, t0: performance.now() }; a.away = false; a.home = lnxSpot(i); });
+  }
+  for (const a of w.actors) {
+    const K = a._lnx; if (!K) continue;
+    const S = lnxSpot(K.i), d = Math.hypot(S.x - a.x, S.y - a.y);
+    a.away = false;
+    if (d <= 4) { a.ai.still = true; a.ai.walk = false; a.dir = dirTo(ALTAR_W.x - a.x, ALTAR_W.y - a.y); continue; }
+    // walking there; if something keeps them from it for long, they are simply there (only off screen)
+    if (performance.now() - K.t0 > 25000 && !lnxSeen(w, a)) { a.x = S.x; a.y = S.y; continue; }
+    Object.assign(a.ai, { still: false, roam: false, walk: true, tx: S.x, ty: S.y, t: 4000 });
+  }
 }
-function slotPickRow(game, m, i) {
-  const R = m.slotRows[i]; if (!R) return;
-  if (R.n === SAVE_SLOT.now) { m.slots = false; m.cur = game.saved ? 1 : 0; return; }
-  if (R.bad) { game.toast(`Slot ${R.n}'s save could not be read: open it to let the backups put it right`, '#ffd27a'); }
-  slotSwitch(game, R.n, !!R.empty);
+function lnxSeen(w, a) { const c = w.cam, Z = w.zoom || ZOOM; return !!c && a.x > c.x - 20 && a.x < c.x + VW / Z + 20 && a.y > c.y - 40 && a.y < c.y + VH / Z + 40; }
+// the gathered folk stay out after dark while it lasts (folkday.js sends the rest indoors)
+{
+  const base = folkNight;
+  folkNight = (w, n, ...r) => { if (n._lnx) { n.away = false; return false; } return base(w, n, ...r); };
+}
+// the festival's own tick: the line that announces it, the gathering, the music box
+{
+  const base = dailyTick;
+  dailyTick = (game, w, ...r) => {
+    const out = base(game, w, ...r);
+    try { lnxTick(game, w); } catch (e) { if (!lnxTick.warned) { lnxTick.warned = true; console.warn('lantern night', e); } }
+    return out;
+  };
+}
+function lnxTick(game, w) {
+  const pr = game.profile; if (!pr || !w || !w.overworld) return;
+  const on = lnxOn();
+  if (!on) { if (w.actors.some(a => a._lnx)) lnxGather(w, false); w._lnxPicked = false; return; }
+  const key = lnxKey();
+  if (pr.lanternNight !== key && !game.menu) { pr.lanternNight = key; game.toast('☾ Lantern Night in Hearthvale: lanterns over the fountain this evening', '#ffd8a0'); }
+  lnxGather(w, true);
+  // a soft music-box phrase now and then, near the fountain
+  const now = performance.now(), p = w.player;
+  if (now < LNX.chimeNext) return;
+  LNX.chimeNext = now + LNX.chimeMs[0] + Math.random() * (LNX.chimeMs[1] - LNX.chimeMs[0]);
+  if (!whxInTown(w) || !p || Math.hypot(p.x - ALTAR_W.x, p.y - ALTAR_W.y) > LNX.chimeNear) return;
+  if ((typeof SET !== 'undefined' && SET.chimes === false) || typeof cueNote !== 'function' || typeof SFX === 'undefined' || !SFX.audio) return;
+  const A = SFX.audio(); if (!A) return;
+  const k = Math.floor(Math.random() * 3), ph = [LNX.notes[k], LNX.notes[k + 2], LNX.notes[k + 1]];
+  ph.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.02 + i * 0.42, LNX.vol));
+}
+// THE SKY LANTERNS: drawn over the night's tint (after drawDayNight, with the weather), rising from the plaza
+{
+  const base = drawWeather;
+  drawWeather = (w, now, ...r) => {
+    const out = base(w, now, ...r);
+    try { lnxSky(w, now); } catch (e) { if (!lnxSky.warned) { lnxSky.warned = true; console.warn('lantern night sky', e); } }
+    return out;
+  };
+}
+function lnxSky(w, now) {
+  const dt = Math.max(0, Math.min(100, now - (LNX.last || now))); LNX.last = now;
+  if (!lnxOn() || !whxInTown(w) || !w.cam || typeof hwSky !== 'function') { LNX.sky.length = 0; return; }
+  const cam = w.cam, Z = w.zoom || ZOOM;
+  // a new one every second or two, from the plaza round the fountain; at most a dozen in the air
+  if (now > LNX.skyAt && LNX.sky.length < 12) {
+    LNX.skyAt = now + 1300 + Math.random() * 1300;
+    LNX.sky.push({ wx: ALTAR_W.x + (Math.random() - 0.5) * 180, wy: ALTAR_W.y + 10 + Math.random() * 40, v: 0.006 + Math.random() * 0.005, t: 0, c: Math.floor(Math.random() * 3) });
+  }
+  for (const L of LNX.sky) { L.t += dt; L.wy -= dt * L.v; }
+  // (gone once well above the screen's top)
+  for (let i = LNX.sky.length - 1; i >= 0; i--) if ((LNX.sky[i].wy - cam.y) * Z < -20) LNX.sky.splice(i, 1);
+  const night = typeof nightK === 'function' ? nightK(GAME.profile) : 0;
+  const m = { sky: LNX.sky.map(L => ({ x: (L.wx - cam.x) * Z, y: (L.wy - cam.y) * Z, t: L.t, c: L.c })) };
+  ctx.save(); hwSky(m, 0.55 + 0.45 * night); ctx.restore();
+}
+
+;
+// ==== js/hatgifts.js ====
+'use strict';
+// K5 HATS AND WALLPAPERS (batch 6, 2026-11-27, the user said BUILD IT): a light cosmetics layer that only ever arrives as a gift.
+//   HATS        six small pixel hats drawn on the hero's head (in the world, the arena and every hero preview). The head is found
+//               per animation frame from the body's own pixels (the top row and the width just under it), so a hat follows the
+//               hero through walks, swings and casts, on any body from the character maker. Chosen at the Stylist (and the
+//               MIRROR, the same screen): the HAT button in the preview's top right corner, or H (C on a gamepad's X).
+//   WALLPAPERS  the house's own back wall, recoloured (the Soul Frames / luxhome.js way: a CSS filter, baked once into the room's
+//               picture when you walk in), for every house style. Chosen at the house's wardrobe, on the new Wallpaper row.
+//   HOW THEY COME  by letter (mail.js sendMail): on the holidays mail.js already knows (Hollow-Night, Winter Hearth, New Year),
+//               one per holiday per year (key cos-<holiday>-<year>), and at each season's end (season.js, key cos-season-<no>).
+//               Each occasion hands out its own list in order and never one you own or one still waiting in a letter; the
+//               letter carries a loaf of bread too, and the hat or wallpaper is yours when you CLAIM it.
+// Saved (all optional, old saves simply have none): pr.hats = [hat id] owned, pr.look.hat worn, pr.wallpapers = [id] owned,
+// pr.home.wallpaper worn. A worn id you do not own is ignored, never drawn.
+const HATG = {
+  col: '#ffd0e8', sink: 4, heads: new WeakMap(), canv: {},
+  btn: { x: 250, y: 60, w: 36, h: 14 }, box: { x: 304, y: 46, w: 322, h: 288 }, rowH: 30,
+  // px: rows of the picture (k is the dark edge); sink: how many of its rows sit below the top of the head
+  hats: {
+    pumpkin: { name: 'Pumpkin Cap', from: 'Hollow-Night', sink: 4,
+      pal: { k: '#2a160c', O: '#f08a2a', o: '#b8561a', g: '#5aa040', h: '#ffc070' },
+      px: ['.....kk.....', '....kgk.....', '..kkkkkkkk..', '.khOoOOoOOk.', 'kOOOoOOoOOOk', 'kOOOoOOoOOOk', '.kkkkkkkkkk.'] },
+    witch: { name: 'Lantern Witch Hat', from: 'Hollow-Night', sink: 4,
+      pal: { k: '#1a1028', P: '#5a3a8a', Y: '#ffd23f' },
+      px: ['........kk...', '.......kPk...', '......kPPk...', '.....kPPPk...', '....kPPPPk...', '....kYYYYk...', '..kkPPPPPPkk.', '.kPPPPPPPPPPk', '..kkkkkkkkkk.'] },
+    hearthcap: { name: 'Winter Hearth Cap', from: 'Winter Hearth', sink: 4,
+      pal: { k: '#2a1010', R: '#d23a3a', r: '#ff7a6a', W: '#f4f4f0', w: '#c8d0d8' },
+      px: ['.....kkk.....', '....kWWWk....', '....kkkkk....', '...kRRRRRk...', '..kRRRRRRRk..', '..kRrRRRRRk..', '.kWWWWWWWWWk.', '.kWwWWwWWwWk.', '..kkkkkkkkk..'] },
+    party: { name: 'New Year Party Hat', from: 'New Year', sink: 2,
+      pal: { k: '#141a30', Y: '#ffe070', B: '#4a7ae0', G: '#ffd23f' },
+      px: ['....Y....', '...kYk...', '...kBk...', '..kBGBk..', '..kGBGk..', '.kBGBGBk.', '.kGBGBGk.', 'kBGBGBGBk', '.kkkkkkk.'] },
+    flowers: { name: 'Flower Crown', from: 'a season\'s end', sink: 4,
+      pal: { k: '#1e2a14', P: '#ff9ac8', y: '#ffe070', Y: '#fff0a0', p: '#ff7ab0', G: '#5ab050' },
+      px: ['.kkk..kkk..kkk.', 'kPyPkkYpYkkPyPk', '.kkkGGkkkGGkkk.', 'kGGGGGGGGGGGGGk', '.kkkkkkkkkkkkk.'] },
+    straw: { name: 'Straw Sun Hat', from: 'a season\'s end', sink: 4,
+      pal: { k: '#3a2810', S: '#e8c870', s: '#c8a050', R: '#d04a3a' },
+      px: ['....kkkkk....', '...kSSSSSk...', '...kSsSSSk...', '...kRRRRRk...', 'kkkSSSSSSSkkk', 'kSSSsSSSsSSSk', '.kkkkkkkkkkk.'] },
+  },
+  // the back wall's colour: f is the filter laid over the style's own wall tiles; col is its swatch
+  walls: {
+    wp_dusk: { name: 'Hollow-Night Plum', from: 'Hollow-Night', col: '#7a4a9a', f: 'sepia(0.6) hue-rotate(240deg) saturate(1.1) brightness(0.85)' },
+    wp_hearth: { name: 'Winter Hearth Red', from: 'Winter Hearth', col: '#c04838', f: 'sepia(0.7) hue-rotate(-30deg) saturate(1.6) brightness(0.95)' },
+    wp_stars: { name: 'New Year Midnight', from: 'New Year', col: '#34508a', f: 'sepia(0.6) hue-rotate(190deg) saturate(1.3) brightness(0.72)' },
+    wp_meadow: { name: 'Meadow Green', from: 'a season\'s end', col: '#6aa850', f: 'sepia(0.6) hue-rotate(60deg) saturate(1.2) brightness(1.05)' },
+    wp_sky: { name: 'Summer Sky', from: 'a season\'s end', col: '#7ab8e0', f: 'sepia(0.5) hue-rotate(160deg) saturate(1.1) brightness(1.2)' },
+    wp_amber: { name: 'Harvest Amber', from: 'a season\'s end', col: '#d89a40', f: 'sepia(0.8) saturate(1.6) brightness(1.05)' },
+  },
+  // each occasion's gifts, in the order they come (hat:<id> or wall:<id>)
+  occ: {
+    halloween: ['hat:pumpkin', 'wall:wp_dusk', 'hat:witch'],
+    christmas: ['hat:hearthcap', 'wall:wp_hearth'],
+    newyear: ['hat:party', 'wall:wp_stars'],
+    season: ['hat:flowers', 'wall:wp_meadow', 'hat:straw', 'wall:wp_sky', 'wall:wp_amber'],
+  },
+  occName: { halloween: 'Hollow-Night', christmas: 'Winter Hearth', newyear: 'The New Year', season: 'The season' },
+};
+const HATG_IDS = Object.keys(HATG.hats);
+// ---- owning: old saves have no lists (and a broken one counts as empty)
+const hatgHats = pr => (pr && Array.isArray(pr.hats) ? pr.hats : []);
+const hatgWalls = pr => (pr && Array.isArray(pr.wallpapers) ? pr.wallpapers : []);
+const hatgSplit = tok => { const i = String(tok).indexOf(':'); return [String(tok).slice(0, i), String(tok).slice(i + 1)]; };
+const hatgDef = tok => { const [k, id] = hatgSplit(tok); return k === 'hat' ? HATG.hats[id] : k === 'wall' ? HATG.walls[id] : null; };
+const hatgHas = (pr, tok) => { const [k, id] = hatgSplit(tok); return (k === 'hat' ? hatgHats(pr) : hatgWalls(pr)).includes(id); };
+const hatgLabel = tok => { const D2 = hatgDef(tok), [k] = hatgSplit(tok); return D2 ? (k === 'hat' ? `the ${D2.name}` : `${D2.name} wallpaper`) : ''; };
+// the hat you wear, if it is one you own
+const hatgWorn = pr => { const h = pr && pr.look && pr.look.hat; return h && HATG.hats[h] && hatgHats(pr).includes(h) ? h : null; };
+const hatgWallWorn = pr => { const w = pr && pr.home && pr.home.wallpaper; return w && HATG.walls[w] && hatgWalls(pr).includes(w) ? w : null; };
+function hatgGrant(pr, tok) {
+  const [k, id] = hatgSplit(tok); if (!hatgDef(tok) || hatgHas(pr, tok)) return false;
+  if (k === 'hat') { if (!Array.isArray(pr.hats)) pr.hats = []; pr.hats.push(id); } else { if (!Array.isArray(pr.wallpapers)) pr.wallpapers = []; pr.wallpapers.push(id); }
+  return true;
+}
+// a letter still holding it, not yet claimed
+const hatgPending = (pr, tok) => (pr.mail || []).some(M => M && !M.claimed && M.gifts && M.gifts.cos === tok);
+
+// ---------------------------------------------------------------- the letters
+function hatgSend(game, occ, key) {
+  const pr = game.profile; if (!pr || typeof sendMail !== 'function' || !HATG.occ[occ] || (pr.mailKeys || {})[key]) return null;
+  const tok = HATG.occ[occ].find(t => !hatgHas(pr, t) && !hatgPending(pr, t)); if (!tok) return null;
+  const D2 = hatgDef(tok), hat = hatgSplit(tok)[0] === 'hat', who = HATG.occName[occ];
+  const text = hat
+    ? `${who} came round again, and the town wanted you to have something to wear for it: the ${D2.name}. Put it on at the Stylist or the Mirror (the HAT button). There is a warm loaf in here too.`
+    : `${who} came round again, and the town rolled up a little something for your home: ${D2.name} wallpaper. Hang it at the wardrobe in your house. There is a warm loaf in here too.`;
+  return sendMail(game, { key, from: occ === 'season' ? 'The Hunters\' Guild' : 'Everyone in Hearthvale', title: hat ? `A gift to wear: ${D2.name}` : `A gift for home: ${D2.name}`, text,
+    gifts: { items: { bread: 1 }, cos: tok } });
+}
+// the holidays: with the mailbox's own daily check (only on the day it really runs)
+{
+  const base = mailCalendar;
+  mailCalendar = (game, t = Date.now()) => {
+    const pr = game.profile, fresh = pr && pr.mailDay !== dayNo(t);
+    const r = base(game, t);
+    if (fresh) { try { const H = mailHoliday(t); if (H && HATG.occ[H.id]) hatgSend(game, H.id, `cos-${H.id}-${new Date(t).getFullYear()}`); } catch (e) { console.warn('hat gift letter', e); } }
+    return r;
+  };
+}
+// a season's end
+{
+  const base = seasonTick;
+  seasonTick = game => {
+    const pr = game.profile, no = pr && pr.season ? pr.season.no : null;
+    const r = base(game);
+    if (no != null && pr.season && pr.season.no > no) { try { hatgSend(game, 'season', `cos-season-${no}`); } catch (e) { console.warn('season gift letter', e); } }
+    return r;
+  };
+}
+// claiming the letter gives the hat or wallpaper
+{
+  const base = mailClaim;
+  mailClaim = (game, M, ...a) => {
+    const tok = M && !M.claimed && M.gifts && M.gifts.cos;
+    const r = base(game, M, ...a), pr = game.profile;
+    if (r && tok && pr && hatgGrant(pr, tok)) {
+      game.toast(hatgSplit(tok)[0] === 'hat' ? `New hat: ${hatgDef(tok).name} · wear it at the Stylist` : `New wallpaper: ${hatgDef(tok).name} · hang it at your wardrobe`, HATG.col);
+      game.save();
+    }
+    return r;
+  };
+}
+{ const base = mailGiftLine; mailGiftLine = M => { const s = base(M), tok = M && M.gifts && M.gifts.cos; return tok && hatgDef(tok) ? [s, hatgLabel(tok)].filter(Boolean).join(' · ') : s; }; }
+
+// ---------------------------------------------------------------- drawing a hat
+// the picture, baked once into a little canvas
+function hatgCanvas(id) {
+  if (HATG.canv[id]) return HATG.canv[id];
+  const H = HATG.hats[id]; if (!H) return null;
+  const w = Math.max(...H.px.map(r => r.length)), h = H.px.length, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d');
+  H.px.forEach((row, y) => { for (let x = 0; x < row.length; x++) { const col = H.pal[row[x]]; if (col) { g.fillStyle = col; g.fillRect(x, y, 1, 1); } } });
+  return (HATG.canv[id] = c);
+}
+// where the head is in a body frame: its top row and the middle of the head a few rows below it (from the frame's own pixels,
+// worked out once per frame); null until the picture has loaded. Falls back to the frame's top middle if pixels can't be read.
+function hatgHead(bank, fi) {
+  const image = bank && (bank.canvas || img(bank.imgs ? bank.imgs[0] : bank.img)), r = bank && bank.frames && bank.frames[fi];
+  if (!image || !r || image.complete === false || !(image.naturalWidth || image.width)) return null;
+  let M = HATG.heads.get(image); if (!M) { M = new Map(); HATG.heads.set(image, M); }
+  if (M.has(fi)) return M.get(fi);
+  let out = { top: 0, cx: r[2] / 2 };
+  try {
+    const w = Math.max(1, r[2]), h = Math.max(1, r[3]), c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.drawImage(image, r[0], r[1], w, h, 0, 0, w, h);
+    const px = g.getImageData(0, 0, w, h).data, on = (x, y) => px[(y * w + x) * 4 + 3] > 80;
+    let top = -1; for (let y = 0; y < h && top < 0; y++) for (let x = 0; x < w; x++) if (on(x, y)) { top = y; break; }
+    if (top >= 0) {
+      // (the widest row of the first few under the top: the hair's full width, not one spike)
+      let best = null; for (let y = top; y < Math.min(h, top + 6); y++) { let a = -1, b = -1; for (let x = 0; x < w; x++) if (on(x, y)) { if (a < 0) a = x; b = x; } if (a >= 0 && (!best || b - a > best[1] - best[0])) best = [a, b]; }
+      out = { top, cx: best ? (best[0] + best[1] + 1) / 2 : w / 2 };
+    }
+  } catch (e) { /* (pixels blocked, e.g. opened from file://: the frame's top middle) */ }
+  M.set(fi, out); return out;
+}
+// the hat on the body frame `e` drawn with its feet at (x, y) in the current transform; dir 3 (facing left) mirrors it
+function hatgDraw(body, e, x, y, id, dir) {
+  const c = hatgCanvas(id), H = HATG.hats[id]; if (!c || !e || !body) return;
+  const r = body.frames[e[0]], P = r && hatgHead(body, e[0]); if (!P) return;
+  const hx = x + e[2] + r[4] + P.cx, hy = y + e[3] + r[5] + P.top + (H.sink != null ? H.sink : HATG.sink);
+  ctx.save(); ctx.imageSmoothingEnabled = false;
+  if (dir === 3) { ctx.translate(Math.round(hx), 0); ctx.scale(-1, 1); ctx.drawImage(c, Math.round(-c.width / 2), Math.round(hy - c.height)); }
+  else ctx.drawImage(c, Math.round(hx - c.width / 2), Math.round(hy - c.height));
+  ctx.restore();
+}
+// the hero in the world (and the arena): the actor carries the hat it wears
+{
+  const base = makePlayerActor;
+  makePlayerActor = (profile, ...a) => { const A = base(profile, ...a); if (A) A.hat = hatgWorn(profile); return A; };
 }
 {
-  const ut = updateTitle;
-  updateTitle = (game, m) => {
-    if (m.slots) {
-      const k = navInput(), n = m.slotRows.length;
-      if (k.back) { m.slots = false; return; }
-      if (k.u) m.slotPick = (m.slotPick + n - 1) % n;
-      if (k.d) m.slotPick = (m.slotPick + 1) % n;
-      for (let i = 0; i < n; i++) { const r = slotRowRect(i); if (clicked(r.x, r.y, r.w, r.h)) { if (m.slotPick === i) k.ok = true; m.slotPick = i; } }
-      const X = slotBox(); if (mouse.click && !clicked(X.x, X.y, X.w, X.h)) { m.slots = false; return; }
-      if (k.ok) slotPickRow(game, m, m.slotPick);
-      return;
+  const base = drawActor;
+  drawActor = (a, now, opts) => {
+    const r = base(a, now, opts);
+    if (a && a.hat && a.kind === 'player' && !a.dead && !a.away && !a.driving && !a.riding && !a.drawSelf && a.banks && a.banks.body) {
+      try {
+        const e = seqFrame(animSeq(a, a.anim), a.t, a.loop, animSpeed(a));
+        ctx.save(); ctx.globalAlpha = a.alpha ?? 1; hatgDraw(a.banks.body, e, a.x, a.y - a.z, a.hat, a.dir); ctx.restore();
+      } catch (e2) { /* a hat never stops the hero drawing */ }
     }
-    const B = SLOTUI.btn;
-    if (!m.diary && !m.prev && !SLOTUI.moving && (hit('KeyH') || clicked(B.x, B.y, B.w, B.h))) { m.cur = 2; slotsOpen(game, m); return; }
-    return ut(game, m);
+    return r;
   };
-  const dt = drawTitle;
-  drawTitle = (game, m, now) => {
-    dt(game, m, now);
-    if (m.diary || m.prev) return;
-    if (!m.slots) {
-      const B = SLOTUI.btn, on = m.cur === 2, hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
-      ctx.save(); ctx.shadowColor = on ? '#ffd25a' : 'rgba(0,0,0,0.7)'; ctx.shadowBlur = (on ? 8 : 3) * RES;
-      const g = ctx.createLinearGradient(0, B.y, 0, B.y + B.h); g.addColorStop(0, on || hov ? '#5a3e1c' : '#3e2819'); g.addColorStop(1, '#140c10');
-      ctx.fillStyle = g; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.restore();
-      ctx.strokeStyle = on ? '#ffd860' : hov ? '#d8b070' : 'rgba(216,168,80,0.7)'; ctx.lineWidth = on ? 1.2 : 0.9; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
-      if (on) for (const dx of [-9, B.w + 9]) { ctx.fillStyle = '#ffd25a'; const ax = B.x + dx, ay = B.y + B.h / 2, s = dx < 0 ? 1 : -1; ctx.beginPath(); ctx.moveTo(ax, ay - 3); ctx.lineTo(ax + 5 * s, ay); ctx.lineTo(ax, ay + 3); ctx.fill(); }
-      text(`H: HEROES · slot ${SAVE_SLOT.now} of ${SAVE_SLOT.n}`, B.x + B.w / 2, B.y + B.h / 2 + 0.4, on ? '#ffe9a8' : '#f0e4c8', 7.5);
-      return;
+}
+// every hero preview (the Stylist, the hub, hero cards): the look's hat
+{
+  const base = drawPlayerPreview;
+  drawPlayerPreview = (cls, look, wlook, anim, dir, x, y, scale, now, center = false) => {
+    const r = base(cls, look, wlook, anim, dir, x, y, scale, now, center);
+    if (look && look.hat && HATG.hats[look.hat]) {
+      try {
+        const B = playerBanks(cls, look, wlook), seq = (B.anims[anim] || B.anims.idle)[dir], e = seqFrame(seq, now, true);
+        if (e) {
+          let X = x; if (center) { const q = B.body.frames[e[0]]; if (q) X -= (e[2] + q[4] + q[2] / 2) * scale; }
+          ctx.save(); ctx.translate(X, y); ctx.scale(scale, scale); hatgDraw(B.body, e, 0, 0, look.hat, dir); ctx.restore();
+        }
+      } catch (e2) { /* (a hat never stops the preview) */ }
     }
-    // the three slots, in the game's iron frame
-    ctx.fillStyle = 'rgba(6,4,14,0.62)'; ctx.fillRect(0, 0, VW, VH);
-    const X = slotBox(); drawIronFrame(X);
-    goldTitle('YOUR HEROES', VW / 2, X.y + 18, 12, now);
-    m.slotRows.forEach((R, i) => {
-      const r = slotRowRect(i), on = i === m.slotPick, cur = R.n === SAVE_SLOT.now;
-      drawSlatePage(r, on ? '#5a3e24' : '#3d281a', on ? '#2e1e12' : '#251810');
-      if (on) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1.2; rrect(ctx, r.x + 0.6, r.y + 0.6, r.w - 1.2, r.h - 1.2, 4); ctx.stroke(); }
-      text(`SLOT ${R.n}`, r.x + 12, r.y + 12, on ? '#ffe9a8' : '#e8be64', 8, 'left');
-      if (cur) text('playing now', r.x + r.w - 12, r.y + 12, '#9fe8b4', 7.5, 'right');
-      if (R.empty) { text('Empty', r.x + 12, r.y + 28, '#c8c0b0', 8, 'left'); text('NEW HERO', r.x + r.w - 12, r.y + 28, on ? '#ffe9a8' : '#e8d8b0', 8.5, 'right'); return; }
-      if (R.bad) { text('This save could not be read', r.x + 12, r.y + 28, '#ffc46b', 8, 'left'); return; }
-      text(`${R.name}`, r.x + 12, r.y + 28, '#fff4e0', 9, 'left');
-      text(`${R.cls} · Lv ${R.lv} · ${typeof fmtPlay === 'function' ? fmtPlay(R.ms) : Math.round(R.ms / 60000) + ' min'} played`, r.x + r.w - 12, r.y + 28, '#e8e2cf', 7.5, 'right');
-    });
-    text('↑↓ choose · Enter: play this slot · Esc: back', VW / 2, X.y + X.h - 13, '#d8cfb8', 7.5);
+    return r;
+  };
+}
+
+// ---------------------------------------------------------------- the Stylist: the HAT button and the hat picker
+// the look carries the hat (only when one is worn, so looks without one stay exactly as they were)
+{ const base = lookOf; lookOf = m => { const L = base(m); if (m && m.hat && HATG.hats[m.hat]) L.hat = m.hat; return L; }; }
+{
+  const base = customMenu;
+  customMenu = (cls, profile) => { const out = base(cls, profile); out.hat = profile ? hatgWorn(profile) : null; out.startKey = customLookKey(lookOf(out)); return out; };
+}
+{ const base = wardrobeWear; wardrobeWear = (m, L, ...a) => { const r = base(m, L, ...a); m.hat = L && L.hat && hatgHats(GAME.profile).includes(L.hat) ? L.hat : null; return r; }; }
+const hatgList = () => [null, ...HATG_IDS];
+function hatgOpen(game, m) { const L = hatgList(); m.hatPick = { cur: Math.max(0, L.indexOf(m.hat || null)), was: m.hat || null }; }
+function hatgPickInput(game, m) {
+  const P = m.hatPick, L = hatgList(), pr = game.profile, k = navInput(), B = HATG.box;
+  const own = id => !id || hatgHats(pr).includes(id);
+  const close = () => { m.hatPick = null; consume(...KEYS_OK, ...KEYS_BACK); mouse.click = false; };
+  if (k.u) P.cur = (P.cur + L.length - 1) % L.length;
+  if (k.d) P.cur = (P.cur + 1) % L.length;
+  if (k.u || k.d) { const id = L[P.cur]; m.hat = own(id) ? id : P.was; }   // (an owned hat shows on the hero at once)
+  let pick = k.ok ? P.cur : -1;
+  L.forEach((id, i) => { if (clicked(B.x + 10, B.y + 30 + i * HATG.rowH, B.w - 20, HATG.rowH - 4)) pick = i; });
+  if (k.back || (mouse.click && !clicked(B.x, B.y, B.w, B.h))) { m.hat = P.was; close(); return; }
+  if (pick < 0) return;
+  P.cur = pick; const id = L[pick];
+  if (!own(id)) { game.toast(`The ${HATG.hats[id].name} comes in a letter at ${HATG.hats[id].from}`, '#c9c1a8'); mouse.click = false; return; }
+  m.hat = id; close();
+  game.toast(id ? `Wearing the ${HATG.hats[id].name} · SAVE LOOK to keep it` : 'No hat · SAVE LOOK to keep it', '#ffe9a8');
+}
+{
+  const base = updateCustom;
+  updateCustom = (game, m, dt) => {
+    if (m.edit && m.hatPick) { m.dirT += dt; hatgPickInput(game, m); return; }
+    if (m.edit && game.profile) {
+      const B = HATG.btn, row = customRows(m)[m.row];
+      if (clicked(B.x, B.y, B.w, B.h) || (row !== 'name' && hit('KeyH', 'KeyC'))) { consume('KeyH', 'KeyC'); mouse.click = false; hatgOpen(game, m); return; }
+    }
+    return base(game, m, dt);
+  };
+  const dc = drawCustom;
+  drawCustom = (game, m, now) => {
+    const r = dc(game, m, now);
+    if (m.edit && game.profile) {
+      const B = HATG.btn; panel(B.x, B.y, B.w, B.h, HATG.col, 'rgba(48,32,20,0.92)'); text('Hat (H)', B.x + B.w / 2, B.y + B.h / 2 + 0.5, HATG.col, 7);
+      if (m.hatPick) hatgDrawPicker(game, m, now);
+    }
+    return r;
+  };
+}
+function hatgDrawPicker(game, m, now) {
+  const B = HATG.box, P = m.hatPick, L = hatgList(), pr = game.profile;
+  panel(B.x, B.y, B.w, B.h, '#c9a85a', 'rgba(20,13,8,0.97)');
+  text('HATS', B.x + B.w / 2, B.y + 15, '#ffd23f', 12);
+  L.forEach((id, i) => {
+    const y = B.y + 30 + i * HATG.rowH, on = P.cur === i, own = !id || hatgHats(pr).includes(id), H = id && HATG.hats[id];
+    panel(B.x + 10, y, B.w - 20, HATG.rowH - 4, on ? '#ffd23f' : '#5a5040', on ? 'rgba(70,55,20,0.95)' : 'rgba(30,20,13,0.92)');
+    const c = id && hatgCanvas(id);
+    if (c) { ctx.save(); ctx.imageSmoothingEnabled = false; if (!own) ctx.globalAlpha = 0.35; ctx.drawImage(c, Math.round(B.x + 34 - c.width), Math.round(y + 13 - c.height), c.width * 2, c.height * 2); ctx.restore(); }
+    else text('—', B.x + 34, y + 13, '#c9c1a8', 10);
+    text(id ? (own ? H.name : '? ? ?') : 'No hat', B.x + 60, y + 9, own ? '#ffffff' : '#a8a090', 9, 'left');
+    text(id ? (own ? (m.hat === id ? 'wearing it' : 'yours') : `comes in a letter at ${H.from}`) : 'your own hair', B.x + 60, y + 19, own ? '#c9c1a8' : '#a8a090', 7, 'left');
+    if (id && own && m.hat === id) text('✔', B.x + B.w - 24, y + 13, '#8fffb0', 9);
+  });
+  text('↑↓ choose · Enter wear · Esc back · hats come in holiday and season letters', B.x + B.w / 2, B.y + B.h - 10, '#c9c1a8', 7);
+}
+
+// ---------------------------------------------------------------- wallpapers: the house's back wall, recoloured
+const hatgWallTile = (map, S, x, y) => { const v = map.ground[y * map.w + x]; return ((v & 0xff) - 1) === S.wall; };
+// the room's picture with its back wall (the style's own wall tiles in rows 1-2; the windows stay) through the wallpaper's filter
+function hatgPaper(bg, map, S, wp) {
+  if (!bg || bg.chunks || !map || !map.ground || !S || !bg.width) return bg;
+  const c = document.createElement('canvas'); c.width = bg.width; c.height = bg.height;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(bg, 0, 0);
+  g.filter = HATG.walls[wp].f;
+  for (let y = 1; y <= 2 && y < map.h; y++) for (let x = 0; x < map.w; x++) if (hatgWallTile(map, S, x, y)) g.drawImage(bg, x * T, y * T, T, T, x * T, y * T, T, T);
+  g.filter = 'none';
+  return c;
+}
+{
+  const base = enterHome;
+  enterHome = (game, ...a) => {
+    const r = base(game, ...a), w = game.world, pr = game.profile;
+    try {
+      const wp = hatgWallWorn(pr);
+      if (wp && w && w.home && !w.hall) { const H = homeOf(pr), key = HOME_LAYOUTS[H.layout || 0]; w.bg = hatgPaper(w.bg, MAPS[key] || WG_MAPS[key], HOME_STYLES[H.layout || 0], wp); }
+    } catch (e) { console.warn('wallpaper', e); }
+    return r;
+  };
+}
+const hatgWallList = pr => [null, ...Object.keys(HATG.walls).filter(id => hatgWalls(pr).includes(id))];
+{
+  const wr = wardrobeRows;
+  wardrobeRows = pr => {
+    const rows = wr(pr), wp = hatgWallWorn(pr), n = hatgWalls(pr).filter(id => HATG.walls[id]).length;
+    const row = { k: 'wallp', draw: (x, y) => { ctx.fillStyle = wp ? HATG.walls[wp].col : '#7a6450'; rrect(ctx, x - 7, y - 7, 14, 14, 3); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - 6.5, y - 6.5, 13, 13, 3); ctx.stroke(); },
+      name: `Wallpaper: ${wp ? HATG.walls[wp].name : 'the style\'s own'}${n ? ` (${n} owned)` : ''}`,
+      sub: n ? '← → change the back wall · more come in holiday and season letters' : 'none yet · wallpapers come in holiday and season letters' };
+    const i = rows.findIndex(r => r.k === 'rest'); rows.splice(i < 0 ? rows.length : i, 0, row);
+    return rows;
+  };
+  const base = updateWardrobe;
+  updateWardrobe = (game, m, ...a) => {
+    const pr = game.profile, rows = wardrobeRows(pr), r = rows[m.cur];
+    if (r && r.k === 'wallp') {
+      const lr = hit('ArrowLeft', 'KeyA') ? -1 : hit('ArrowRight', 'KeyD') ? 1 : 0, ok = hit(...KEYS_OK);
+      if (lr || ok) {
+        const L = hatgWallList(pr);
+        if (L.length < 2) game.toast('No wallpapers yet · they come in holiday and season letters', '#c9c1a8');
+        else {
+          const H = homeOf(pr), i = Math.max(0, L.indexOf(hatgWallWorn(pr))); H.wallpaper = L[(i + (lr || 1) + L.length) % L.length];
+          game.save();
+          const w = game.world;   // (back in through the door, the way the wardrobe's other rows restyle the room)
+          if (w && w.home && !w.hall && game.outside) { const out = game.outside; game.world = out; game.outside = null; out.player = w.player; out.actors.push(...w.actors.filter(x => x === w.player || (x.ally && x.owner === w.player))); enterHome(game); game.menu = m; }
+        }
+        consume('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', ...KEYS_OK);
+      }
+    }
+    return base(game, m, ...a);
   };
 }
 
 ;
-// ==== js/daytoday.js ====
+// ==== js/momentletters.js ====
 'use strict';
-// TODAY'S THREE (G11, batch 5, 2026-11-27; the user said "begin"): about 35 daily resets and the weekly loops read like a to-do
-// list. Each real day this page picks THREE of the dailies the hero can do right now as "today's three", with a small bonus
-// for finishing all three. Every other daily stays as it was (nothing removed, nothing made harder) and is listed under
-// ALSO TODAY, folded away until you open it.
-// Open it from: the "☀ Daily contracts" line on the HUD (a click or tap), the TODAY panel on the hub (a click or tap), and
-// Journal in the pause menu (keyboard and gamepad).
-// The page borrows the season menu's type ('season' with m.tdy), so main.js's menu tables need no new entry.
-// Saved: pr.today3 = { day, ids, done: { id: true }, bonus } (made fresh each day; an old save simply has none yet).
-const TDY = { col: '#ffe08a', frame: { x: 26, y: 42, w: 588, h: 298 }, page: { x: 36, y: 50, w: 568, h: 282 },
-  card: { y: 62, w: 176, h: 112, gap: 8 }, fold: { x: 44, y: 214, w: 552, h: 18 }, close: { x: 504, y: 296, w: 92, h: 28 },
-  bonusCoins: 3, bonusGold: 300, checkMs: 1000 };
-const tdyToday = () => (typeof dayNo === 'function' ? dayNo() : Math.floor(Date.now() / 864e5));
-const tdyOpen = (pr, id) => typeof unlocked !== 'function' || unlocked(pr, id);
-const tdyPartner = pr => { const P = typeof partnerOf === 'function' && partnerOf(pr); return P && !P.dead ? P : null; };
-const tdyHome = pr => (typeof homeBits === 'function' ? homeBits(pr) : (pr.home || {}));
-// every daily the page knows: av (can be done today), done, prog (a short count), how (where to go). Order is fixed: the
-// day's pick is a seeded shuffle of the ones open at the first look of the day.
-const TDY_LIST = [
-  { id: 'contracts', icon: '☀', col: '#ffe08a', name: 'Guild contracts', how: 'Finish all three daily contracts (HUD, top right)',
-    av: pr => tdyOpen(pr, 'season'), done: pr => !!(pr.daily && pr.daily.list && pr.daily.day === tdyToday() && pr.daily.list.every(c => c.done)),
-    prog: pr => pr.daily && pr.daily.list ? `${pr.daily.list.filter(c => c.done).length}/${pr.daily.list.length}` : '' },
-  { id: 'season', icon: '✦', col: '#ffd25a', name: 'Season points', how: 'Earn 60 Season points from fights today',
-    av: pr => tdyOpen(pr, 'season') && typeof seasonState === 'function', done: pr => (seasonState(pr).kills || 0) >= 60,
-    prog: pr => `${Math.min(60, seasonState(pr).kills || 0)}/60` },
-  { id: 'farm', icon: '✿', col: '#b8ff8a', name: 'Farm order', how: 'Deliver the Farm Board’s order at home', ev: true,
-    av: pr => typeof farmOrder === 'function' && ((pr.farm || []).some(P => P && P.crop) || ((pr.farmer && pr.farmer.lv) || 1) > 1) },
-  { id: 'fish', icon: '~', col: '#8fd8ff', name: 'Gone fishing', how: 'Catch a fish (the lake by home, or a town’s water)', ev: true,
-    av: pr => (pr.lv || 1) >= 3 && typeof catchFish === 'function' },
-  { id: 'visitor', icon: '⌂', col: '#ffc9a8', name: 'House visitor', how: 'Visit a traveller resting in a town house',
-    av: pr => (pr.lv || 1) >= 5 && typeof hvDone === 'function', done: pr => !!(pr.hvDone && pr.hvDone.day === tdyToday() && (pr.hvDone.keys || []).length) },
-  { id: 'mail', icon: '✉', col: '#fff4d8', name: 'Read your mail', how: 'Open the mailbox beside your house and take what waits',
-    av: (pr, game) => !!game && typeof mailCount === 'function' && mailCount(game) > 0, done: (pr, game) => !!game && typeof mailCount === 'function' && mailCount(game) === 0 },
-  { id: 'pat', icon: '♥', col: '#ffb0c8', name: 'A pat for your partner', how: 'Click or tap your partner once today',
-    av: pr => !!tdyPartner(pr), done: pr => pr.patDay === tdyToday() },
-  { id: 'colour', icon: '◆', col: '#ffd0e8', name: 'Colour of the day', how: 'Wear today’s colour at the Stylist for a small gift',
-    av: pr => (pr.lv || 1) >= 2 && typeof dayColourId === 'function', done: pr => pr.dayColour === tdyToday(),
-    prog: () => { try { return STYLE_COLORS[dayColourId()].name; } catch (e) { return ''; } } },
-  { id: 'errand', icon: '✧', col: '#ffd27a', name: 'A town errand', how: 'Carry something between neighbours in a town (Notice Board)',
-    av: pr => (pr.lv || 1) >= 8 && typeof tlErrands === 'function',
-    done: pr => { const S = pr.town && pr.town.errand; return !!(S && S.day === tdyToday() && (S.list || []).some(L => (L || []).some(e => e.state === 2))); } },
-  { id: 'cellar', icon: '◉', col: '#e8c8a0', name: 'The Cellar', how: 'Take what has aged in your Cellar at home',
-    av: pr => !!tdyHome(pr).rooms && !!tdyHome(pr).rooms.cellar, done: pr => tdyHome(pr).cellarDay === tdyToday() },
-  { id: 'grandpa', icon: '☾', col: '#c8d8ff', name: 'Grandpa’s visit', how: 'Grandpa is at your table today: say hello',
-    av: pr => !!pr.grandpa && tdyToday() % 2 === 0, done: pr => tdyHome(pr).gift === tdyToday() },
-];
-const tdyDef = id => TDY_LIST.find(d => d.id === id);
-const tdySafe = (f, ...a) => { try { return f(...a); } catch (e) { return false; } };
-// today's state: rolled at the first look of the day from what is open then
-function tdyState(pr, game) {
-  const today = tdyToday(); let S = pr.today3;
-  if (!S || S.day !== today || !Array.isArray(S.ids)) {
-    const open = TDY_LIST.filter(d => tdySafe(d.av, pr, game)).map(d => d.id), r = typeof rng === 'function' ? rng(today * 7349 + 11) : Math.random;
-    for (let i = open.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [open[i], open[j]] = [open[j], open[i]]; }
-    const keep = S && S.day === today && S.done ? S.done : {};
-    S = pr.today3 = { day: today, ids: open.slice(0, 3), done: keep, bonus: false };
+// K6 LETTERS AFTER BIG MOMENTS (batch 6, 2026-11-27, the user said BUILD IT): someone writes a short warm letter after
+//   a zone Guardian falls for the first time (journey.js journeyKill)          key ml-guard-<zone>
+//   a story chapter ends, each chapter (chapters.js storyTick, S.ch moves on)  key ml-ch-<chapter>
+//   a level card reaches LV 10 for the first time (hollowsoul.js hsoulLevelUp) key ml-lv10-<card kind>
+// Your partner writes after a Guardian and a LV 10 card (if you have one with you, alive; signed with their name), else someone
+// from town (mail.js MAIL_FOLK, each in their own voice); a chapter's end is always the town's letter. Each letter is sent once
+// (mail.js sendMail key) and carries a small gift at most: a loaf of bread or a coin or two. Nothing here is saved beyond the
+// mailbox's own keys.
+const MOML = {
+  // each townsperson's voice: news is a short phrase ("the Guardian of the Fields has fallen"); g is their small gift
+  folk: {
+    'Farmer Tilda': { g: { items: { bread: 1 } }, t: n => `Word reached the farm that ${n}. I baked a loaf the moment I heard. It is still warm, so eat it now.` },
+    'Little Pip': { g: { coins: 1 }, t: n => `Everyone is saying ${n}! I told them I knew you first. Here is my lucky coin. You can give it back when you are famous.` },
+    'Washer Bree': { g: { items: { bread: 1 } }, t: n => `I heard ${n}. Bring me whatever you tore doing it and I will mend it. I am proud of you, you know.` },
+    'Old Corvin': { g: { coins: 1 }, t: n => `The fish were jumping this morning, and then the news came: ${n}. Sit by the water a while. You have earned the quiet.` },
+    'Lamplighter Ves': { g: { coins: 1 }, t: n => `I lit an extra lamp on your road tonight, because ${n}. Walk home slow, and walk home safe.` },
+    'Sable the Bard': { g: { coins: 2 }, t: n => `${momlCap(n)}, and I have a new verse already. It rhymes "brave" with "came home safe". I will sing it for you soon.` },
+    'Herbalist Oona': { g: { items: { bread: 1 } }, t: n => `The spirit trees hummed louder today. I think they knew ${n}. Rest well tonight, hunter.` },
+    'Grandfather Rook': { g: { coins: 1 }, t: n => `I hear ${n}. A fine move. Come to the Lantern Table some evening and tell me how you played it.` },
+    'Foundrywoman Hale': { g: { coins: 2 }, t: n => `The engines rang like bells when the news came in: ${n}. The whole foundry cheered. A coin or two for your pocket.` },
+    'Auntie Ragna': { g: { items: { bread: 1 } }, t: n => `${momlCap(n)}, and I suppose you have not eaten. Here, bread. Eat all of it. Then sleep.` },
+    'Tam Two-Mittens': { g: { coins: 1 }, t: n => `I still have not found my mitten, but I did hear ${n}! That is better news than mittens. Much better.` },
+    'Young Bram': { g: { coins: 1 }, t: n => `${momlCap(n)}! The Master let me ring the anvil for you. Three times. Very loud.` },
+  },
+  // the partner's letters, by moment (P: the partner's name, H: the hero's)
+  partner: {
+    guard: (P, H, what) => `${H}, I saw it fall. ${what} is gone, and we are both still standing. I keep thinking about it. Thank you for letting me walk beside you. There is bread in here, because you forget to eat. Yours, ${P}`,
+    lv10: (P, H, what) => `${H}, your ${what} glowed so bright tonight I had to look away. LV 10! I knew it would. I am a little jealous, and very proud. Yours, ${P}`,
+  },
+  gift: { guard: { items: { bread: 1 } }, lv10: { coins: 1 } },
+};
+const momlCap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const momlHash = s => { let h = 7; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+// a writer from town (the same one for the same moment: it is picked from the letter's key)
+// (avoid: a writer not to use again, so a chapter's letter never comes from the one who just wrote about its Guardian)
+function momlFolk(key, avoid) {
+  const names = (typeof MAIL_FOLK !== 'undefined' ? MAIL_FOLK.map(F => F.from) : []).filter(n => MOML.folk[n]);
+  const L = names.length ? names : Object.keys(MOML.folk), i = momlHash(key) % L.length;
+  return L[i] === avoid && L.length > 1 ? L[(i + 1) % L.length] : L[i];
+}
+function momlSend(game, kind, key, news, what) {
+  const pr = game.profile; if (!pr || typeof sendMail !== 'function' || (pr.mailKeys || {})[key]) return null;
+  const P = typeof partnerOf === 'function' ? partnerOf(pr) : null, hero = (pr.look && pr.look.name) || 'Hero';
+  if (P && !P.dead && P.name && MOML.partner[kind]) {
+    return sendMail(game, { key, from: P.name, title: `A letter from ${P.name}`, text: MOML.partner[kind](P.name, hero, what), gifts: JSON.parse(JSON.stringify(MOML.gift[kind] || {})) });
   }
-  S.done = S.done || {};
+  const who = momlFolk(key), F = MOML.folk[who];
+  return sendMail(game, { key, from: who, title: `A letter from ${who}`, text: F.t(news), gifts: JSON.parse(JSON.stringify(F.g)) });
+}
+// 1. a zone Guardian's first fall
+{
+  const base = journeyKill;
+  journeyKill = (game, w, m, ...a) => {
+    const pr = game && game.profile, zi = m && !m.trial ? m.guardian : null, first = zi != null && pr && pr.cleared && !pr.cleared[zi];
+    const r = base(game, w, m, ...a);
+    if (first && pr.cleared[zi]) {
+      try { const Z = ZONES[zi] ? ZONES[zi].name : 'that land'; momlSend(game, 'guard', `ml-guard-${zi}`, `the Guardian of ${Z} has fallen`, `The Guardian of ${Z}`); } catch (e) { console.warn('moment letter', e); }
+    }
+    return r;
+  };
+}
+// 2. a story chapter's end
+{
+  const base = storyTick;
+  storyTick = (game, w, ...a) => {
+    const pr = game && game.profile, S = pr && pr.story, ch = S ? S.ch : null;
+    const r = base(game, w, ...a);
+    const S2 = pr && pr.story;
+    if (ch != null && S2 && S2.ch > ch) {
+      try {
+        const C = CHAPTERS[ch], title = C && C.title ? C.title.replace(' · ', ': ') : `Chapter ${ch + 1}`;
+        const pr2 = game.profile, key = `ml-ch-${ch}`, who = momlFolk(key, C && C.zone != null ? momlFolk(`ml-guard-${C.zone}`) : null), F = MOML.folk[who];
+        if (pr2 && !(pr2.mailKeys || {})[key] && typeof sendMail === 'function')
+          sendMail(game, { key, from: who, title: `A letter from ${who}`, text: F.t(`you finished ${title}`), gifts: JSON.parse(JSON.stringify(F.g)) });
+      } catch (e) { console.warn('chapter letter', e); }
+    }
+    return r;
+  };
+}
+// 3. a level card reaching LV 10
+{
+  const base = hsoulLevelUp;
+  hsoulLevelUp = (game, w, c, ...a) => {
+    const r = base(game, w, c, ...a);
+    if (c && c.hl && c.hl.lv === 10) {
+      try { const theme = typeof hsTheme === 'function' ? hsTheme(c) : 'dark', name = typeof cardName === 'function' ? cardName(c) : 'level card';
+        momlSend(game, 'lv10', `ml-lv10-${theme}`, `your ${name} card has reached LV 10`, `${name} card`); } catch (e) { console.warn('level card letter', e); }
+    }
+    return r;
+  };
+}
+
+;
+// ==== js/bedstory.js ====
+'use strict';
+// K7 (batch 6, 2026-11-27) BEDTIME STORY: the first time each real day your hero lies down in their own bed (either choice of
+// bedtime.js, NAP or SLEEP FOR THE NIGHT), the room goes dark and Grandpa tells a short tale of that day in a little storybook:
+// where you went, the monsters you sent home, the Guardians, levels, cards found, fish caught, gold and photos. The words appear
+// letter by letter with a soft music-box note for each line (cues.js cueNote), then the sleep goes on as before.
+// Enter or a tap shows the whole page at once, then closes it; Esc closes it any time. Later sleeps that day just sleep.
+// What the day held: pr.bedTale (new, optional; an old save without it simply starts one) keeps the day's start counts, the
+// places seen today (a light check every few seconds) and the last day a tale was told. Sessions earlier today that ended
+// before pr.bedTale was started come from the diary (diary.js pr.diary, read only). Co-op rooms keep the plain sleep.
+const BTALE = { cps: 30, typeAt: 900, fadeIn: 600, fadeOut: 650, wait: 30000, places: 6, vol: 0.045,
+  B: { x: 96, y: 34, w: 448, h: 292 }, size: 8.5, col: '#ffe9c8', notes: [392, 440, 523, 587, 659, 784] };
+const btaleDayNo = (t = Date.now()) => { const d = new Date(t); return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 864e5); };
+const btaleHash = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+function btaleCounts(pr) {
+  const st = pr.stats || {}, F = (pr.town && pr.town.fish) || {};
+  let fish = 0; for (const k in F) fish += (F[k] && F[k].n) || 0;
+  return { kills: st.kills || 0, cards: (pr.cards || []).length + ((pr.storage && pr.storage.cards) || []).length, gold: pr.gold || 0,
+    lv: pr.lv || 1, guardians: Object.keys(pr.cleared || {}).length, photos: st.photos || 0, fish };
+}
+// what the diary says of sessions today that ended before `before` (the recap's own words, sessionrecap.js recapBuild)
+function btaleDiary(pr, before) {
+  const o = { kills: 0, cards: 0, gold: 0, lv: 0, guardians: 0, photos: 0, fish: 0 }, today = btaleDayNo();
+  for (const e of Array.isArray(pr.diary) ? pr.diary : []) {
+    if (!e || !e.at || e.at >= before || btaleDayNo(e.at) !== today) continue;
+    for (const p of e.parts || []) {
+      let r;
+      if ((r = /^(\d+) monsters/.exec(p))) o.kills += +r[1];
+      else if ((r = /^\+(\d+) level/.exec(p))) o.lv += +r[1];
+      else if ((r = /^(\d+) new card/.exec(p))) o.cards += +r[1];
+      else if ((r = /^\+(\d+) G$/.exec(p))) o.gold += +r[1];
+      else if (/^a Guardian/.test(p)) o.guardians += 1;
+      else if ((r = /^(\d+) Guardians/.exec(p))) o.guardians += +r[1];
+      else if ((r = /^(\d+) photo/.exec(p))) o.photos += +r[1];
+    }
+  }
+  return o;
+}
+// today's page of pr.bedTale, started fresh on a new day (the day a tale was last told is kept)
+function btaleToday(pr) {
+  const day = btaleDayNo(); let T = pr.bedTale;
+  if (!T || typeof T !== 'object' || T.day !== day || !T.s0) {
+    const now = Date.now();
+    T = pr.bedTale = { day, at: now, s0: btaleCounts(pr), pre: btaleDiary(pr, now), places: [], told: (T && typeof T === 'object' && T.told) || 0 };
+  }
+  if (!Array.isArray(T.places)) T.places = [];
+  return T;
+}
+// a place's short name: "Twilight Grove · Mossy Path (2/5)" is told as "Twilight Grove"
+function btalePlace(w) {
+  if (!w || !w.name || w.home || w.hall || w.interior || w.doorRoom) return '';
+  return String(w.name).replace(/\s*\([^)]*\)\s*$/, '').split(' · ')[0].trim();
+}
+setInterval(() => {
+  try {
+    const G = window.GAME, pr = G && G.profile, w = G && G.world;
+    if (!pr || G.scene !== 'world' || !w || (G.net && G.net.role === 'guest')) return;
+    const T = btaleToday(pr), p = btalePlace(w);
+    if (p && !T.places.includes(p)) { T.places.push(p); if (T.places.length > BTALE.places) T.places.shift(); }
+  } catch (e) {}
+}, 4000);
+// ---- the tale
+const btaleThe = p => (/^(the|a|an) /i.test(p) || (!/\s/.test(p) && !/^(Dojo)$/i.test(p)) ? p : 'the ' + p);
+function btaleLines(game) {
+  const pr = game.profile, T = btaleToday(pr), a = T.s0, b = btaleCounts(pr), q = T.pre || {};
+  const d = k => Math.max(0, (b[k] - a[k]) + (q[k] || 0));
+  const name = (pr.look && pr.look.name) || 'our hero';
+  let cls = 'hunter'; try { cls = className(pr.cls) || cls; } catch (e) {}
+  const R = rng(btaleHash(`${T.day}|${name}|${cls}`)), pick = L => L[Math.floor(R() * L.length)];
+  const s = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const P = T.places.map(btaleThe), out = [];
+  const ev = [];
+  const g = d('guardians'), lv = d('lv'), k = d('kills'), f = d('fish'), c = d('cards'), gold = d('gold'), ph = d('photos');
+  if (g) ev.push(g === 1 ? pick(['A great Guardian rose up, tall as a tower, and the hero beat it all the same.', 'Then came a Guardian, old and grumbling, and it was beaten fair and square.', 'Deep in the wild a Guardian stood guard. Not any more.'])
+    : pick([`${g} great Guardians rose up that day, and one by one they bowed.`, `Not one, but ${g} Guardians were beaten. Grandpa still can't believe it.`]));
+  if (lv) ev.push(pick([`By evening the hero felt stronger: Level ${b.lv} now!`, `Something in the hero grew a little bigger, all the way to Level ${b.lv}.`, `The road taught them well, and they reached Level ${b.lv}.`]));
+  if (k) ev.push(k < 6 ? (k === 1 ? 'A single grumpy monster got in the way, and was sent off home.' : pick([`A few grumpy monsters got in the way, and were sent off home.`, `${k} monsters tried to be fierce. It did not go well for them.`]))
+    : pick([`${k} monsters stood in the way. Not one of them stood for long.`, `The hero's blade sang ${k} times, and the monsters ran off to bed.`, `${k} monsters learned that day to keep out of the hero's path.`]));
+  if (f) ev.push(pick([`By the water, ${f} fish took the bait and came home in the basket.`, `They sat a while with a fishing line, and ${f} fish said hello.`, `The river was kind: ${f} fish, shining like coins.`]));
+  if (c) ev.push(pick([`Along the way they found ${s(c, 'new card')}, tucked away like little treasures.`, `${c === 1 ? 'A new card' : `${c} new cards`} found their way into the hero's deck.`, `In the grass and the dark corners, ${s(c, 'card')} waited to be found.`]));
+  if (gold) ev.push(pick([`Their purse grew heavier by ${gold} gold, jingling all the way.`, `${gold} gold coins clinked in the hero's pocket.`]));
+  if (ph) ev.push(pick([`They stopped ${ph === 1 ? 'once' : `${ph} times`} to keep a picture of the view.`, `And they kept ${s(ph, 'picture')}, so the day would not be forgotten.`]));
+  if (!ev.length && !P.length) {
+    out.push(pick([`Once, there was a ${cls} named ${name}.`, `Once upon a time lived ${name}, a ${cls} with a good heart.`]));
+    out.push(pick(['Today the hero stayed close to home, and the kettle sang.', 'Today nothing much happened at all. The clouds went by, slowly.', 'Today was a quiet one. The hero rested, and the world waited.']));
+    out.push(pick(['Some days are for resting, and those are good days too.', 'Even the bravest heroes need a day like this.']));
+    out.push(pick(['Sleep well, little hunter. Tomorrow is another story.', 'Close your eyes now. Grandpa will keep the fire going.']));
+    return out;
+  }
+  out.push(pick([`Once, a brave ${cls} named ${name} set out from home.`, `Once upon a time, ${name} the ${cls} laced up their boots.`, `There was once a ${cls} called ${name}, and this is their day.`]));
+  if (P.length === 1) out.push(pick([`They walked into ${P[0]}, one careful step at a time.`, `The path carried them to ${P[0]}, and they went bravely on.`, `Their road led into ${P[0]}, and the wind came along too.`]));
+  else if (P.length) {
+    const last = P[P.length - 1], mid = P.slice(Math.max(0, P.length - 3), -1);
+    out.push(pick([`From ${mid.join(', ')} they wandered all the way to ${last}.`, `They walked through ${mid.join(' and ')}, and on to ${last}.`]));
+  }
+  if (!ev.length) out.push(pick(['Nothing much happened there, and that was just fine.', 'They looked about, and listened, and that was enough.']));
+  out.push(...ev.slice(0, 4));
+  out.push(pick([`And now ${name} is home, warm in bed, and the fire is low.`, 'And so the hero came home, and the stars came out to watch.', 'Then the hero came home, tired and happy, as heroes should.']));
+  out.push(pick(['Sleep well, little hunter. Tomorrow is another story.', 'Close your eyes now. Grandpa will keep the fire going.', 'Goodnight. The monsters are sleeping too.']));
+  return out.slice(0, 8);
+}
+// ---- its page: rows (wrapped lines) with the line each belongs to
+function btaleStart(game, m) {
+  const pr = game.profile, T = btaleToday(pr); T.told = T.day;
+  const lines = btaleLines(game), B = BTALE.B, maxW = B.w - 64, rows = [];
+  lines.forEach((L, li) => { let W; try { W = wrapLines(L, maxW, BTALE.size, true); } catch (e) { W = [L]; } (W.length ? W : [L]).forEach(r => rows.push({ s: r, li })); });
+  let n = 0; for (const r of rows) { r.c0 = n; n += r.s.length + 6; }
+  m.tale = { t: 0, rows, total: n, shown: 0, line: -1, out: 0, full: 0 };
+}
+function btaleNote(notes) {
+  try {
+    if (typeof cueNote !== 'function' || (typeof SET !== 'undefined' && SET.chimes === false) || !SFX.audio) return;
+    const A = SFX.audio(); if (!A) return;
+    notes.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.01 + i * 0.17, BTALE.vol));
+  } catch (e) {}
+}
+function btaleUpdate(game, m, dt) {
+  const S = m.tale; S.t += dt;
+  if (S.out) { S.out += dt; if (S.out >= BTALE.fadeOut) { S.over = true; m.t = 500; } return; }
+  const ty = S.t - BTALE.typeAt;
+  if (ty > 0 && S.shown < S.total) S.shown = Math.min(S.total, S.shown + dt * BTALE.cps / 1000);
+  const cur = S.rows.filter(r => r.c0 <= S.shown).pop();
+  if (ty > 0 && cur && cur.li !== S.line) { S.line = cur.li; btaleNote(cur.li === 0 ? [392, 523, 659] : [BTALE.notes[(cur.li * 2) % BTALE.notes.length]]); }
+  if (S.shown >= S.total && !S.full) S.full = S.t;
+  if (S.t < 350) return;
+  const k = navInput(), tap = !!mouse.click;
+  if (k.back) { S.out = 1; return; }
+  if (k.ok || tap) { if (S.shown < S.total) { S.shown = S.total; S.full = S.t; } else S.out = 1; return; }
+  if (S.full && S.t - S.full > BTALE.wait) S.out = 1;
+}
+function btaleGrandpa() {
+  if (BTALE.gp !== undefined) return BTALE.gp;
+  try { const id = typeof GRANDPA !== 'undefined' ? GRANDPA.npc : '107'; if (!D.npcs[id]) return (BTALE.gp = null); const a = baseActor('npc', 2, 0, 0); Object.assign(a, { npc: id, h: 26 }); BTALE.gp = a; } catch (e) { BTALE.gp = null; }
+  return BTALE.gp;
+}
+function btaleDraw(game, m, now) {
+  const S = m.tale, B = BTALE.B;
+  ctx.fillStyle = `rgba(4,4,14,${Math.min(1, S.t / BTALE.fadeIn)})`; ctx.fillRect(0, 0, VW, VH);
+  let a = Math.max(0, Math.min(1, (S.t - 250) / 550)); if (S.out) a *= Math.max(0, 1 - S.out / BTALE.fadeOut); if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;
+  // a few faint stars round the book
+  for (let i = 0; i < 14; i++) { const x = (btaleHash('sx' + i) % VW), y = (btaleHash('sy' + i) % VH); if (x > B.x - 6 && x < B.x + B.w + 6 && y > B.y - 6 && y < B.y + B.h + 6) continue; ctx.globalAlpha = a * (0.35 + 0.3 * Math.sin(now / 900 + i * 1.7)); ctx.fillStyle = '#e8dcff'; ctx.fillRect(x, y, 1.5, 1.5); }
+  ctx.globalAlpha = a;
+  panel(B.x, B.y, B.w, B.h, '#c9a85a', 'rgba(30,20,13,0.97)');
+  ctx.strokeStyle = 'rgba(224,184,96,0.45)'; ctx.lineWidth = 1; rrect(ctx, B.x + 4.5, B.y + 4.5, B.w - 9, B.h - 9, 4); ctx.stroke();
+  drawSlatePage({ x: B.x + 10, y: B.y + 40, w: B.w - 20, h: B.h - 64 });
+  const gp = btaleGrandpa(); if (gp && typeof drawDialogPortrait === 'function') { try { drawDialogPortrait(gp, B.x + 12, B.y + 6, 30, now); } catch (e) {} }
+  goldTitle('GRANDPA’S BEDTIME STORY', B.x + B.w / 2, B.y + 21, 11, now);
+  const top = B.y + 58, room = B.h - 94, rh = Math.min(22, room / Math.max(1, S.rows.length - 1)), x0 = B.x + 32;
+  S.rows.forEach((r, i) => {
+    const n = Math.floor(S.shown - r.c0); if (n <= 0) return;
+    const y = top + i * rh;
+    if (n >= r.s.length) { text(r.s, x0, y, BTALE.col, BTALE.size, 'left'); return; }
+    const w = textW(r.s.slice(0, n), BTALE.size);
+    ctx.save(); ctx.beginPath(); ctx.rect(x0 - 2, y - 12, w + 2, 24); ctx.clip(); text(r.s, x0, y, BTALE.col, BTALE.size, 'left'); ctx.restore();
+  });
+  const hint = S.shown < S.total ? 'Enter / tap: show it all · Esc: sleep now' : 'Enter / tap: goodnight';
+  text(hint, B.x + B.w / 2, B.y + B.h - 12, '#d8ccb0', 7);
+  ctx.restore();
+}
+// ---- into the bed (outermost wrap, after homelife.js and bedtime.js)
+{
+  const us = updateSleep;
+  updateSleep = (game, m, dt) => {
+    if (m.tale && !m.tale.over) { btaleUpdate(game, m, dt); return; }
+    const out = us(game, m, dt);
+    if (!m.taleSeen && !m.ask && game.menu === m) {
+      m.taleSeen = true;
+      try {
+        const pr = game.profile;
+        if (pr && !game.net && game.world && game.world.home && !m.done && m.t < 200 && btaleToday(pr).told !== btaleDayNo()) { btaleStart(game, m); m.t = 0; }
+      } catch (e) { console.warn('bedstory', e); m.tale = null; }
+    }
+    return out;
+  };
+  const ds = drawSleep;
+  drawSleep = (game, m, now) => { if (m.tale && !m.tale.over) { try { btaleDraw(game, m, now); } catch (e) { m.tale.over = true; m.t = 500; } return; } return ds(game, m, now); };
+}
+
+;
+// ==== js/firstgoals.js ====
+'use strict';
+// FIRST STEPS (item 7 of the onboarding batch, 2026-11-28; the user: "if 1000 people play i want atleast 20 to be players", then
+// BUILD IT). A NEW hero gets a small calm checklist on the HUD, under the right-hand trackers, for its first ten minutes or so:
+// win a fight, get a card, cast a spell, the first goal, a dash, the bag. Every step ticks on its own with a soft music-box chime
+// and a few gold; all six give 10 summon coins, open SUMMON and say "Welcome to Zenonia" on the game's own story card.
+// It never blocks play: nothing is asked, the list folds to a pill with a click or tap on it, and it goes once done (or at Lv 10).
+// Saved: pr.fgoals = { on, at, done: { id: time }, fin, fold, k0, c0 }. A hero made from now on gets it at creation (the
+// newProfile wrapper below); an older save is looked at once: only a hero that has truly not begun (Lv 1, no EXP, no kills,
+// under five minutes played) gets it; everyone else is { on: false }, so a veteran never sees it.
+// firstday.js may set FGOAL.goalDone = pr => bool (and FGOAL.goalText) for its first goal; until then the step is the story's
+// first goal (the first step of Chapter I done: the Verdant Fields safe point).
+const FGOAL = { w: 152, row: 9, gold: 50, coins: 10, retireLv: 10, flashMs: 1400, peekMs: 5000, notes: [523, 659], finNotes: [392, 523, 659, 784, 880],
+  rect: null, at: 0, peek: 0, goalDone: null, goalText: null,
+  steps: [
+    { id: 'win', t: 'Win a fight' },
+    { id: 'card', t: 'Get a new card' },
+    { id: 'spell', t: 'Cast a spell (Q / E / R)', tt: 'Cast a spell (a skill button)' },
+    { id: 'goal', t: "Bring Grandpa a slime's card" },
+    { id: 'dash', t: 'Dash (Shift or K)', tt: 'Dash (the DASH button)' },
+    { id: 'bag', t: 'Open your bag (Tab)', tt: 'Open your bag (BAG)' },
+  ] };
+const fgoalCards = pr => (pr.cards || []).length + ((pr.storage && pr.storage.cards) || []).length;
+// the hero's record (made on first look; an older save only gets the list if it has truly not begun)
+function fgoalRec(pr) {
+  if (!pr) return null;
+  if (!pr.fgoals || typeof pr.fgoals !== 'object') {
+    const fresh = (pr.lv || 1) <= 1 && !pr.exp && !(pr.stats && pr.stats.kills) && (pr.playMs || 0) < 5 * 60000;
+    pr.fgoals = fresh ? { on: true, at: Date.now(), done: {} } : { on: false };
+  }
+  const S = pr.fgoals;
+  if (S.on) {
+    S.done = S.done && typeof S.done === 'object' ? S.done : {};
+    if (S.k0 == null) S.k0 = (pr.stats && pr.stats.kills) || 0;
+    if (S.c0 == null) S.c0 = fgoalCards(pr);
+  }
   return S;
 }
-// a daily is done when its own record says so today, or when its event was heard today (ev: farm orders, fish)
-function tdyIsDone(pr, game, d) {
-  const S = tdyState(pr, game); if (S.done[d.id]) return true;
-  if (d.done && tdySafe(d.done, pr, game)) { S.done[d.id] = true; return true; }
-  return false;
+// item 7: a hero made from now on starts with the list. LIST2 item 6: made at real hero creation (firstday.js fdNewHero, from
+// ui.js customDone), no longer in newProfile, so throwaway profiles (CPU and P2 opponents, the title's stand-in) get none
+function fgoalStart(pr) { if (pr && !pr.fgoals) pr.fgoals = { on: true, at: Date.now(), done: {}, k0: (pr.stats && pr.stats.kills) || 0, c0: fgoalCards(pr) }; return pr; }
+const fgoalLive = pr => { const S = fgoalRec(pr); return !!(S && S.on && !S.fin); };
+const fgoalTouch = () => typeof TOUCH !== 'undefined' && TOUCH.on;
+// LIST2 item 6: firstday.js's goal is only for a hero with its record (pr.firstDay); any other hero's goal is the story's first step
+const fgoalErrand = pr => typeof FGOAL.goalDone === 'function' && !!(pr && pr.firstDay);
+function fgoalLabel(st) {
+  if (st.id === 'goal') return fgoalErrand(window.GAME && GAME.profile) ? FGOAL.goalText || st.t : 'Follow the gold arrow: your first goal';
+  return fgoalTouch() && st.tt ? st.tt : st.t;
 }
-const tdyMark = (game, id) => { const pr = game && game.profile; if (!pr) return; tdyState(pr, game).done[id] = true; };
-const tdyCount = (pr, game) => { const S = tdyState(pr, game); return S.ids.filter(id => tdyDef(id) && tdyIsDone(pr, game, tdyDef(id))).length; };
-const tdyBonusGold = pr => Math.round(TDY.bonusGold * ((typeof storyZone === 'function' ? storyZone(pr) : 0) + 1));
-// the words added to the HUD's daily-contracts line (daily.js drawDailyTracker)
-function tdyHudWord(game) {
-  const pr = game && game.profile; if (!pr) return '';
-  const S = tdyState(pr, game); if (!S.ids.length) return '';
-  const n = tdyCount(pr, game); return n >= S.ids.length ? ' · Today ✔ ›' : ` · Today ${n}/${S.ids.length} ›`;
+// the first goal: firstday.js's own check when it gives one; otherwise the first chapter step done
+function fgoalGoalMet(pr) {
+  if (fgoalErrand(pr)) { try { return !!FGOAL.goalDone(pr); } catch (e) { return false; } }
+  const S = pr.story || {};
+  return (S.ch || 0) > 0 || (S.step || 0) > 0 || S.step === -2;
 }
-// once a second in the world: pay the bonus when the three are done
-function tdyTick(game) {
-  const pr = game.profile; if (!pr || !game.world) return;
-  const now = performance.now(); if (now - (TDY.last || 0) < TDY.checkMs) return; TDY.last = now;
-  const S = tdyState(pr, game); if (S.bonus || !S.ids.length) return;
-  if (tdyCount(pr, game) < S.ids.length) return;
-  S.bonus = true; const g = tdyBonusGold(pr);
-  pr.coins = (pr.coins || 0) + TDY.bonusCoins; pr.gold = (pr.gold || 0) + g;
-  game.toast(`✿ Today's three, all done: +${TDY.bonusCoins} summon coins · +${g} G. Rest well!`, TDY.col); game.save();
+function fgoalChime(notes) {
+  try {
+    if (typeof cueNote !== 'function' || (typeof SET !== 'undefined' && SET.chimes === false) || typeof SFX === 'undefined' || !SFX.audio) return;
+    const A = SFX.audio(); if (!A) return;
+    notes.forEach((f, i) => cueNote(A, f, A.ac.currentTime + 0.01 + i * 0.16, 0.05));
+  } catch (e) {}
 }
-// events the page listens for
-{ const base = deliverOrder; deliverOrder = game => { const pr = game.profile, F = pr && farmer(pr), was = F && F.order; const r = base(game); if (was && F.order !== was) tdyMark(game, 'farm'); return r; }; }
-{ const base = catchFish; catchFish = (game, m, ...a) => { const r = base(game, m, ...a); tdyMark(game, 'fish'); return r; }; }
-{ const uw = updateWorldScene; updateWorldScene = dt => { const G = window.GAME; if (G && G.profile) tdySafe(tdyTick, G); return uw(dt); }; }
-
-// ---------------------------------------------------------------- the page
-function tdyMenu(back) { return { type: 'season', tdy: true, t: 0, cur: 0, fold: true, back: back || null }; }
-function tdyOpenPage(game) { const back = game.menu || null; if (back) game.closeMenu(); game.openMenu(tdyMenu(back && back.type !== 'hub' ? back : null)); }
-const tdyCardBox = i => { const C = TDY.card, x0 = TDY.page.x + (TDY.page.w - (3 * C.w + 2 * C.gap)) / 2; return { x: x0 + i * (C.w + C.gap), y: C.y, w: C.w, h: C.h }; };
-const tdyOthers = (pr, game) => { const S = tdyState(pr, game); return TDY_LIST.filter(d => !S.ids.includes(d.id) && tdySafe(d.av, pr, game)); };
-function tdyUpdate(game, m, dt) {
-  m.t += dt; const k = navInput(), F = TDY.fold, B = TDY.close;
-  const close = () => { game.closeMenu(); if (m.back) game.openMenu(m.back); };
-  if (m.t < 150) return;
-  if (k.back || hit('KeyP')) { close(); return; }
-  if (k.u || k.d || k.l || k.r) m.cur = m.cur ? 0 : 1;
-  if (clicked(F.x, F.y, F.w, F.h)) { m.fold = !m.fold; m.cur = 0; return; }
-  if (clicked(B.x, B.y, B.w, B.h)) { close(); return; }
-  if (k.ok || hit('Space')) { if (m.cur === 0) m.fold = !m.fold; else close(); }
+// a step is done: a soft chime, a few gold, and the list peeks open for a moment if it was folded
+function fgoalMark(game, id) {
+  const pr = game && game.profile; if (!pr || !fgoalLive(pr)) return;
+  const S = pr.fgoals; if (S.done[id]) return;
+  const st = FGOAL.steps.find(s => s.id === id); if (!st) return;
+  S.done[id] = Date.now(); pr.gold = (pr.gold || 0) + FGOAL.gold; FGOAL.peek = performance.now() + FGOAL.peekMs;
+  const n = FGOAL.steps.filter(s => S.done[s.id]).length;
+  fgoalChime(FGOAL.notes);
+  game.toast(`✔ First steps ${n}/${FGOAL.steps.length}: ${fgoalLabel(st)} · +${FGOAL.gold} G`, '#a8ffc8');
+  if (n >= FGOAL.steps.length) fgoalFinish(game);
+  game.save();
 }
-function tdyDrawCard(pr, game, id, i, now) {
-  const d = tdyDef(id), T = tdyCardBox(i); if (!d) return;
-  const done = tdyIsDone(pr, game, d), cx = T.x + T.w / 2;
-  const g = ctx.createLinearGradient(0, T.y, 0, T.y + T.h); g.addColorStop(0, done ? '#2e3a26' : '#4a3a22'); g.addColorStop(1, '#22160e');
-  ctx.fillStyle = g; rrect(ctx, T.x, T.y, T.w, T.h, 5); ctx.fill();
-  ctx.strokeStyle = done ? '#8fffb0' : goldFrameGrad(T.y, T.h); ctx.lineWidth = 1.2; rrect(ctx, T.x + 0.5, T.y + 0.5, T.w - 1, T.h - 1, 5); ctx.stroke();
-  text(d.icon, cx, T.y + 20, d.col, 16);
-  drawPix(pixText(d.name.toUpperCase(), fontPx(9), 700, ['#ffffff', d.col, d.col], '#14100c'), cx, T.y + 42, 'center');
-  const words = d.how.split(' '); let line = '', ys = T.y + 58; const out = [];
-  for (const w of words) { const t2 = line ? line + ' ' + w : w; if (textW(t2, 7) > T.w - 16 && line) { out.push(line); line = w; } else line = t2; }
-  if (line) out.push(line);
-  out.slice(0, 3).forEach((s, j) => text(s, cx, ys + j * 10, '#f0e6d2', 7));
-  const p = d.prog ? tdySafe(d.prog, pr, game) : '';
-  text(done ? '✔ Done today' : p ? `Today: ${p}` : 'Not yet today', cx, T.y + T.h - 10, done ? '#8fffb0' : '#ffe9a8', 7.5);
-  if (done) drawLoginStamp({ x: T.x + T.w - 38, y: T.y + 4, w: 34, h: 34 });
+// all six: 10 summon coins (a free x10 summon), SUMMON opens, and the welcome card
+function fgoalFinish(game) {
+  const pr = game.profile, S = pr.fgoals; if (S.fin) return;
+  S.fin = Date.now(); pr.coins = (pr.coins || 0) + FGOAL.coins;
+  if (typeof unlocked === 'function' && typeof unlock === 'function' && !unlocked(pr, 'summon')) unlock(game, 'summon');
+  S.welcome = true;
 }
-function tdyDraw(game, m, now) {
-  const pr = game.profile, S = tdyState(pr, game), n = tdyCount(pr, game), F = TDY.fold, B = TDY.close;
-  ctx.fillStyle = 'rgba(8,6,14,0.74)'; ctx.fillRect(0, 0, VW, VH);
-  goldTitle("TODAY'S THREE", VW / 2, 22, 17, now);
-  drawIronFrame(TDY.frame); drawSlatePage(TDY.page);
-  if (!S.ids.length) text('Nothing to pick today yet: the dailies open as you play', VW / 2, 110, '#e8e2cf', 8);
-  S.ids.forEach((id, i) => tdyDrawCard(pr, game, id, i, now));
-  const by = TDY.card.y + TDY.card.h + 14, g = tdyBonusGold(pr);
-  const bText = S.bonus ? `✔ All three done: +${TDY.bonusCoins} summon coins and +${g} G were yours` : `Finish all three: +${TDY.bonusCoins} summon coins and +${g} G  ·  ${n}/${S.ids.length || 3}`;
-  text(bText, VW / 2, by, S.bonus ? '#8fffb0' : '#ffd23f', 8);
-  text('Everything else stays open: do as much or as little as you like', VW / 2, by + 12, '#c8d0e0', 7);
-  // ALSO TODAY: folded away; Enter (or a click) opens it
-  const rest = tdyOthers(pr, game), hov = mouse.x >= F.x && mouse.x < F.x + F.w && mouse.y >= F.y && mouse.y < F.y + F.h, sel = m.cur === 0;
-  ctx.fillStyle = hov || sel ? 'rgba(90,64,40,0.9)' : 'rgba(46,30,18,0.85)'; rrect(ctx, F.x, F.y, F.w, F.h, 4); ctx.fill();
-  ctx.strokeStyle = sel ? '#ffd860' : '#6a5440'; ctx.lineWidth = 1; rrect(ctx, F.x + 0.5, F.y + 0.5, F.w - 1, F.h - 1, 4); ctx.stroke();
-  text(`${m.fold ? '▸' : '▾'} ALSO TODAY (${rest.length}, optional)`, F.x + 10, F.y + F.h / 2 + 0.5, '#ffe9a8', 8, 'left');
-  text(m.fold ? 'Enter: open' : 'Enter: fold', F.x + F.w - 10, F.y + F.h / 2 + 0.5, '#c8d0e0', 7, 'right');
-  if (!m.fold) {
-    const extra = [];
-    if (tdyOpen(pr, 'season')) extra.push({ icon: '☀', col: '#ffd27a', name: 'Daily gift', done: !!(pr.login && pr.login.last === tdyToday()), p: 'step outside' });
-    const all = [...rest.map(d => ({ icon: d.icon, col: d.col, name: d.name, done: tdyIsDone(pr, game, d), p: d.prog ? tdySafe(d.prog, pr, game) : '' })), ...extra];
-    if (!all.length) text('Nothing else today', VW / 2, F.y + F.h + 14, '#9aa4b8', 7);
-    all.slice(0, 10).forEach((e, i) => {
-      const x = F.x + 10 + (i % 2) * (F.w / 2), y = F.y + F.h + 12 + Math.floor(i / 2) * 11;
-      text(`${e.done ? '✔' : e.icon} ${e.name}${e.p && !e.done ? ` · ${e.p}` : ''}`, x, y, e.done ? '#8fffb0' : '#f0e6d2', 7, 'left');
-    });
+// the welcome card waits for any other story card, then shows on the game's own card (unlocks.js drawGoalCard)
+function fgoalWelcomeTick(game) {
+  const pr = game.profile, S = pr && pr.fgoals; if (!S || !S.welcome || game.goalCard || game.menu || game.levelFx || game.scene !== 'world') return;
+  S.welcome = false;
+  const name = (pr.look && pr.look.name) || 'hunter';
+  // (LIST2 item 3: calmExempt, so the one-card-per-sitting rule never swallows it, calmpop.js; item 7: the Card Hall, where a
+  // new hero can really summon)
+  game.goalCard = { at: performance.now(), head: 'WELCOME TO ZENONIA', title: `Your first steps are done, ${name}`, show: 8000, calmExempt: true,
+    lines: [`+${FGOAL.coins} summon coins: a free x10 summon at the Card Hall in Hearthvale`, 'The road west is yours. Take it at your own pace.'] };
+  fgoalChime(FGOAL.finNotes);
+  const w = game.world, p = w && w.player;
+  if (p && w.rings) w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#ffe08a' }, { x: p.x, y: p.y, r: 18, t: -140, col: '#ffffff' });
+  game.save();
+}
+// once a frame in the world: the steps that are seen rather than heard (kills, cards, a dash, the goal), and the retirement
+function fgoalTick(game) {
+  const pr = game.profile; if (!pr || (game.net && game.net.role === 'guest')) return;
+  const S = fgoalRec(pr); if (!S || !S.on) return;
+  if (S.fin) { fgoalWelcomeTick(game); return; }
+  if ((pr.lv || 1) >= FGOAL.retireLv) { S.fin = Date.now(); S.retired = true; return; }   // (a hero this far along no longer needs it: it goes quietly)
+  const w = game.world, p = w && w.player;
+  if (!S.done.win && ((pr.stats && pr.stats.kills) || 0) > S.k0) fgoalMark(game, 'win');
+  if (!S.done.card && fgoalCards(pr) > S.c0) fgoalMark(game, 'card');
+  if (!S.done.dash && p && p.state === 'dashing') fgoalMark(game, 'dash');
+  if (!S.done.goal && fgoalGoalMet(pr)) fgoalMark(game, 'goal');
+}
+// the events: a spell from your own hero, and the bag opened
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, ...rest) => {
+    const r = base(world, a, sp, ...rest), G = window.GAME;
+    try { if (G && G.world === world && a && a === world.player && a.kind === 'player' && G.profile && fgoalLive(G.profile)) fgoalMark(G, 'spell'); } catch (e) {}
+    return r;
+  };
+}
+{
+  const base = updateInventory;
+  updateInventory = (game, m, ...a) => { try { if (game && game.profile && fgoalLive(game.profile) && !(game.profile.fgoals.done || {}).bag) fgoalMark(game, 'bag'); } catch (e) {} return base(game, m, ...a); };
+}
+// ---------------------------------------------------------------- on the HUD
+const fgoalShown = game => !!(game && game.scene === 'world' && !game.menu && game.world && game.profile && !(game.net && game.net.role === 'guest') && fgoalLive(game.profile));
+const fgoalCoopDy = game => { try { return coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; } catch (e) { return 0; } };
+function fgoalDraw(game, now) {
+  const pr = game.profile, S = pr.fgoals, n = FGOAL.steps.filter(s => S.done[s.id]).length, N = FGOAL.steps.length;
+  // the top: under the story tracker, the side list (waitchip.js gathers its lowest line), the calendar chip and the Mail pill
+  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 50 : 24;
+  if (typeof WCHIP === 'object') {
+    if (isFinite(WCHIP.low)) y = Math.max(y, WCHIP.low + 9);
+    if (WCHIP.rect && performance.now() - WCHIP.at < 60) y = Math.max(y, WCHIP.rect.y - fgoalCoopDy(game) + WCHIP.rect.h + 4);
   }
-  popupButton({ ...B, label: 'CLOSE', primary: m.cur === 1, col: TDY.col }, now);
-  text('Enter: open or fold · arrows: choose · Esc / P: close · a new three tomorrow', VW / 2, TDY.frame.y + TDY.frame.h + 10, '#ffe9d8', 7.5);
-}
-{
-  const us = updateSeason; updateSeason = (game, m, dt) => (m && m.tdy ? tdyUpdate(game, m, dt) : us(game, m, dt));
-  const ds = drawSeason; drawSeason = (game, m, now) => (m && m.tdy ? tdyDraw(game, m, now) : ds(game, m, now));
-}
-// ---------------------------------------------------------------- the ways in
-// 1. the HUD's daily-contracts line (daily.js keeps where it was drawn in DAILY.hud); the trackers move down in co-op (main.js)
-function tdyHudRect(game) {
-  const H = typeof DAILY === 'object' && DAILY.hud; if (!H || performance.now() - H.at > 250) return null;
-  let dy = 0; try { dy = coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; } catch (e) {}
-  return { x: VW - 8 - H.w - 4, y: H.y + dy - 7, w: H.w + 8, h: 14 };
-}
-{
-  const uw = updateWorldScene;
-  updateWorldScene = dt => {
-    const G = window.GAME, R = G && G.scene === 'world' && !G.menu && G.profile && tdyHudRect(G);
-    if (R && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; tdyOpenPage(G); return; }
-    return uw(dt);
-  };
-}
-// 2. the hub's TODAY panel (unlocks.js drawHubToday): a line for today's three, and a click on the panel opens the page
-if (typeof HUB_TODAY_EXTRA === 'function') {
-  const base = HUB_TODAY_EXTRA;
-  HUB_TODAY_EXTRA = pr => { const rows = base(pr), G = window.GAME; try { const S = tdyState(pr, G); if (S.ids.length) rows.unshift([`✿ Today's three ${tdyCount(pr, G)}/${S.ids.length} (tap)`, TDY.col]); } catch (e) {} return rows; };
-}
-{
-  const uh = updateHub;
-  updateHub = (game, m, dt) => {
-    if (game.profile && typeof HUB_L === 'object') { const C = HUB_L.card; if (clicked(C.x, C.y + 242, C.w, 42)) { mouse.click = false; tdyOpenPage(game); return; } }
-    return uh(game, m, dt);
-  };
-}
-// 3. the pause menu's Journal (keyboard and gamepad)
-if (typeof JOURNAL === 'object' && Array.isArray(JOURNAL) && !JOURNAL.some(o => o.id === 'today3')) {
-  JOURNAL.unshift({ id: 'today3', title: "TODAY'S THREE", sub: "Three dailies picked for today, and what else is open", col: TDY.col });
-  const jo = journalOpen;
-  journalOpen = (game, m, id) => { if (id === 'today3') { tdyOpenPage(game); return; } return jo(game, m, id); };
-}
-
-;
-// ==== js/waitchip.js ====
-'use strict';
-// THE CALENDAR WAITS ON THE HUD (G10, batch 5, 2026-11-27; the user said "begin"): two level cards come only with real time,
-// the Holy Goddess (her letter, a calendar month after the journey began) and the Moonwatch Warden (the weekly raid challenge
-// cleared in 8 different weeks). Until now only the Soul Altar showed how far along they were. While such a wait is running,
-// a small calm chip sits under the right-hand trackers ("✧ Holy Goddess · 12 days", "☾ Moonwatch 3/8 weeks"); a click or tap
-// opens the Soul Altar on that card, and Esc there comes straight back to the world.
-// It waits for SEASON & DAILY (Lv 6) like the daily contracts, so a brand-new hero's screen stays clear. Nothing is saved.
-const WCHIP = { col: '#c9a8ff', h: 13, gapBelow: 5, mailPill: 86, rect: null, at: 0 };
-function wchipLines(pr) {
-  if (!pr || typeof soulAltarPaths !== 'function' || (typeof unlocked === 'function' && !unlocked(pr, 'season'))) return [];
-  const own = t => typeof hsOwned === 'function' && hsOwned(pr, t), mk = pr.mailKeys || {}, out = [];
-  if (pr.hsStart && !own('holy') && !mk.holyGoddess && typeof saltHolyDue === 'function') {
-    const left = saltHolyDue(pr.hsStart) - Date.now();
-    if (left > 0) out.push({ t: 'holy', s: `✧ Holy Goddess · ${saltLeft(left)}` });
+  if (typeof hmailPillShown === 'function' && typeof HMAIL === 'object' && hmailPillShown(game)) y = Math.max(y, HMAIL.pill.y + HMAIL.pill.h + 4);
+  const open = !S.fold || now < FGOAL.peek, W = FGOAL.w, x = VW - 6 - W;
+  if (!open) {
+    const label = `✦ First steps ${n}/${N}`, w = Math.ceil(textW(label, 7)) + 16, P = { x: VW - 6 - w, y, w, h: 13 };
+    hudPill(P, '#ffe08a', label, '#fff4d8');
+    return P;
   }
-  const n = pr.wrWeeks || 0;
-  if (n > 0 && n < 8 && !own('moon') && !mk.moonWarden) out.push({ t: 'moon', s: `☾ Moonwatch ${n}/8 weeks` });
-  return out;
-}
-const wchipShown = game => !!(game && game.scene === 'world' && !game.menu && game.world && game.profile);
-// the band's lowest line: drawQuestTrackerLines writes through text() (gathered by drawQuestTracker), so the y of each line is seen here
-{
-  const base = drawQuestTrackerLines;
-  drawQuestTrackerLines = (game, now) => {
-    const t0 = text; let low = -Infinity;
-    text = (...a) => { if (a[2] != null && a[0]) low = Math.max(low, a[2]); return t0(...a); };
-    try { return base(game, now); } finally { text = t0; WCHIP.low = low; }
-  };
+  const H = 15 + N * FGOAL.row + 4;
+  ctx.save();
+  const bg = ctx.createLinearGradient(x, 0, x + W, 0); bg.addColorStop(0, 'rgba(46,28,18,0.55)'); bg.addColorStop(1, 'rgba(30,18,12,0.82)');
+  ctx.fillStyle = bg; rrect(ctx, x, y, W, H, 5); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,190,100,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 5); ctx.stroke();
+  text(`✦ FIRST STEPS ${n}/${N}`, x + 7, y + 7.5, '#ffe08a', 7.5, 'left');
+  text('▾ fold', x + W - 6, y + 7.5, '#d8cbb0', 7, 'right');
+  FGOAL.steps.forEach((st, i) => {
+    const ry = y + 17 + i * FGOAL.row, d = S.done[st.id], age = d ? Date.now() - d : Infinity;
+    if (age < FGOAL.flashMs) { ctx.fillStyle = `rgba(168,255,200,${0.22 * (1 - age / FGOAL.flashMs)})`; ctx.fillRect(x + 3, ry - 4.5, W - 6, 9); }   // (a soft glow fades from a row just ticked)
+    text(d ? '✔' : '○', x + 10, ry, d ? '#8fffb0' : '#ffe9a8', 7);
+    let s = fgoalLabel(st); while (s.length > 6 && textW(s, 7) > W - 26) s = s.slice(0, -2) + '…';
+    text(s, x + 18, ry, d ? '#b8e8c4' : '#ffffff', 7, 'left');
+  });
+  ctx.restore();
+  return { x, y, w: W, h: H };
 }
 {
   const base = drawQuestTracker;
   drawQuestTracker = (game, now) => {
-    WCHIP.low = -Infinity; const r = base(game, now);
-    try {
-      const L = wchipShown(game) ? wchipLines(game.profile) : []; if (!L.length) { WCHIP.rect = null; return r; }
-      const label = L.map(e => e.s).join('  ·  '), w = Math.ceil(textW(label, 7)) + 14;
-      let y = Math.max(26, (isFinite(WCHIP.low) ? WCHIP.low : 20) + 8 + WCHIP.gapBelow);
-      if (typeof hmailPillShown === 'function' && hmailPillShown(game) && y < WCHIP.mailPill) y = WCHIP.mailPill;   // (clear of the ✉ Mail pill, housemail.js)
-      const P = { x: VW - 6 - w, y, w, h: WCHIP.h };
-      hudPill(P, WCHIP.col, label, '#efe4ff');
-      // (in co-op main.js draws the trackers moved down; the same offset, for the click box)
-      let dy = 0; try { dy = coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; } catch (e) {}
-      WCHIP.rect = { x: P.x, y: P.y + dy, w: P.w, h: P.h, t: L[0].t }; WCHIP.at = performance.now();
-    } catch (e) { WCHIP.rect = null; }
+    const r = base(game, now);
+    try { if (fgoalShown(game)) { const R = fgoalDraw(game, now); FGOAL.rect = { x: R.x, y: R.y + fgoalCoopDy(game), w: R.w, h: R.h }; FGOAL.at = performance.now(); } else FGOAL.rect = null; }
+    catch (e) { FGOAL.rect = null; }
     return r;
   };
 }
-// the click: the Soul Altar on that card; Esc there goes back to the world (not to the Raid board)
+// a click or tap on the list folds or unfolds it (taken before the world reads the click, so it doesn't also swing a sword)
 {
   const uw = updateWorldScene;
   updateWorldScene = dt => {
-    const G = window.GAME, R = WCHIP.rect;
-    if (R && wchipShown(G) && performance.now() - WCHIP.at < 250 && clicked(R.x, R.y, R.w, R.h) && typeof soulAltarMenu === 'function') {
-      mouse.click = false; const m = soulAltarMenu(), i = SALT.order.indexOf(R.t); if (i >= 0) m.cur = i; m.wchip = true; G.openMenu(m); return;
-    }
+    const G = window.GAME;
+    try {
+      if (G && G.profile) fgoalTick(G);
+      const R = FGOAL.rect;
+      if (R && fgoalShown(G) && performance.now() - FGOAL.at < 250 && clicked(R.x, R.y, R.w, R.h)) {
+        mouse.click = false; const S = G.profile.fgoals; S.fold = !(S.fold && performance.now() >= FGOAL.peek); FGOAL.peek = 0; G.save();
+      }
+    } catch (e) {}
     return uw(dt);
   };
-  const us = updateSoulAltar;
-  updateSoulAltar = (game, m, ...a) => {
-    if (m && m.wchip) { const k = navInput(); if (k.back) { game.closeMenu(); return; } }
-    return us(game, m, ...a);
-  };
 }
 
 ;
-// ==== js/luxhome.js ====
+// ==== js/firstday.js ====
 'use strict';
-// LATE-GAME GOLD SINKS, ALL COSMETIC (G7, batch 5, 2026-11-27; the user said "begin"). Nothing here changes power: it is
-// what a rich hero can spend gold on to make home theirs. All of it lives in the Home Catalogue (the book by the wall,
-// homelife.js) and uses the game's own art, recoloured the Soul Frames way (soulframes.js: a CSS filter, baked once):
-//   BUY       three furniture SETS of late pieces, 50,000 to 500,000 G (Moonlit, Rose Gold and Jade; Jade after the Frost
-//             Guardian). Each is an existing piece in a new colour. Comfort is modest (Well Rested is capped anyway).
-//   ROOMS     three more HOUSE STYLES (floor, walls and rug from the house's own tiles, in new pairings), bought once
-//             (pr.home.styles), then picked at the wardrobe like the four free ones. Unbought ones are skipped there.
-//   OUTFITS   partner outfits: a dye for your partner's clothes (pr.outfits owned, pr.partner.outfit worn), painted once
-//             onto their sprite sheet the way the hero's Stylist colours are (style.js pixelPart / applyColor). Co-op
-//             friends see the partner's usual colours (the outfit is not sent).
-//   FESTIVAL  the festival stall: each season week (Frost, Ember, Storm, Gale) brings two decorations in that week's colour
-//             that can only be bought that week. Bought pieces stay yours for good.
-// Saved fields (all optional, old saves simply have none): pr.home.styles, pr.outfits, pr.partner.outfit.
-const LUX = { cache: {}, col: '#ffd27a',
-  f: {
-    moon: 'sepia(0.6) hue-rotate(180deg) saturate(0.8) brightness(1.15)', rose: 'sepia(0.6) hue-rotate(300deg) saturate(1.3) brightness(1.05)',
-    jade: 'sepia(0.7) hue-rotate(95deg) saturate(1.3)', frost: 'sepia(0.6) hue-rotate(170deg) saturate(0.6) brightness(1.25)',
-    ember: 'sepia(0.7) hue-rotate(-20deg) saturate(1.8)', storm: 'sepia(0.6) hue-rotate(230deg) saturate(1.2)', gale: 'sepia(0.6) hue-rotate(70deg) saturate(1.1) brightness(1.1)',
-  } };
-// id, name, filter, art (n: frames), gold, comfort; set: its set's name; fest: the season week it is sold in (0-3)
-const LUX_DECOR = [
-  { id: 'lux_mlamp', name: 'Moonlit Lamp', fx: 'moon', art: '034:0', gold: 50000, set: 'Moonlit' },
-  { id: 'lux_mpillar', name: 'Moonlit Pillar', fx: 'moon', art: '034:1', gold: 60000, set: 'Moonlit' },
-  { id: 'lux_mbanner', name: 'Moonlit Banner', fx: 'moon', art: '038', n: 10, ms: 130, gold: 90000, set: 'Moonlit' },
-  { id: 'lux_mseat', name: 'Moonlit Seat', fx: 'moon', art: '039:0', gold: 140000, set: 'Moonlit' },
-  { id: 'lux_mfount', name: 'Moonlit Fountain', fx: 'moon', art: '032:2', gold: 220000, set: 'Moonlit' },
-  { id: 'lux_rorb', name: 'Rose Gold Orb', fx: 'rose', art: '035:1', gold: 75000, set: 'Rose Gold' },
-  { id: 'lux_rthrone', name: 'Rose Gold Throne', fx: 'rose', art: '039:1', gold: 160000, set: 'Rose Gold' },
-  { id: 'lux_rstatue', name: 'Rose Gold Statue', fx: 'rose', art: '037:0', gold: 200000, set: 'Rose Gold' },
-  { id: 'lux_rpool', name: 'Rose Gold Pool', fx: 'rose', art: '032:1', gold: 260000, set: 'Rose Gold', flat: true, s: 0.7 },
-  { id: 'lux_jbench', name: 'Jade Bench', fx: 'jade', art: '034:4', gold: 100000, set: 'Jade', late: true },
-  { id: 'lux_jstatue', name: 'Jade Statue', fx: 'jade', art: '037:0', gold: 300000, set: 'Jade', late: true },
-  { id: 'lux_jdemon', name: 'Jade Demon Head', fx: 'jade', art: '061', n: 2, ms: 500, gold: 500000, set: 'Jade', late: true },
-  { id: 'lux_flamp', name: 'Frost Lantern', fx: 'frost', art: '034:0', gold: 60000, fest: 0 },
-  { id: 'lux_ffount', name: 'Frost Fountain', fx: 'frost', art: '032:2', gold: 120000, fest: 0 },
-  { id: 'lux_ecaul', name: 'Ember Cauldron', fx: 'ember', art: '020', n: 4, ms: 180, gold: 60000, fest: 1 },
-  { id: 'lux_ebanner', name: 'Ember Banner', fx: 'ember', art: '038', n: 10, ms: 130, gold: 120000, fest: 1 },
-  { id: 'lux_sorb', name: 'Storm Orb', fx: 'storm', art: '035:1', gold: 60000, fest: 2 },
-  { id: 'lux_spillar', name: 'Storm Pillar', fx: 'storm', art: '034:1', gold: 120000, fest: 2 },
-  { id: 'lux_gfan', name: 'Gale Fan', fx: 'gale', art: '071', n: 4, ms: 110, gold: 60000, fest: 3 },
-  { id: 'lux_gbush', name: 'Gale Bush', fx: 'gale', art: '034:6', gold: 120000, fest: 3 },
-];
-// into the catalogue: a "lux:<filter>:<art>" key, with frame aliases so every existing drawing path finds the frame
-for (const L of LUX_DECOR) {
-  const key = `lux:${L.fx}:${L.art}`;
-  if (L.n) for (let i = 0; i < L.n; i++) HA.frames[`${key}:${i}`] = HA.frames[`${L.art}:${i}`]; else HA.frames[key] = HA.frames[L.art];
-  const d = { id: L.id, name: L.name, art: key, n: L.n, ms: L.ms, gold: L.gold, comfort: 6, flat: L.flat, s: L.s, lux: L };
-  if (L.late) d.need = needZone(3, 'Frost');
-  if (!decorOf(L.id)) HOME_DECOR.push(d);
-}
-// a frame in a lux colour: baked once into its own little canvas, then drawn like the plain one
-function luxFrame(key) {
-  if (LUX.cache[key]) return LUX.cache[key];
-  const i = key.indexOf(':', 4), fid = key.slice(4, i), real = key.slice(i + 1), r = HA.frames[real], im = img(HA.img);
-  if (!r || !im || !im.complete || !im.naturalWidth) return null;
-  const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; const g = c.getContext('2d');
-  g.filter = LUX.f[fid] || 'none'; g.drawImage(im, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]);
-  return (LUX.cache[key] = { c, r });
-}
-{
-  const base = drawHomeArt;
-  drawHomeArt = (key, x, y, s = 1, ground = false) => {
-    if (typeof key !== 'string' || key.slice(0, 4) !== 'lux:') return base(key, x, y, s, ground);
-    const F = luxFrame(key); if (!F) return; const r = F.r;
-    ctx.imageSmoothingEnabled = false; ctx.drawImage(F.c, Math.round(x + r[4] * s), Math.round(y + (ground ? -r[3] / 2 * s : r[5] * s)), r[2] * s, r[3] * s);
-  };
-}
-// the catalogue row's little picture, in its colour
-const luxRowDraw = d => (x, y) => { const F = luxFrame(d.n ? `${d.art}:0` : d.art); if (!F) return; const r = F.r, s = Math.min(1, 20 / r[2], 20 / r[3]); ctx.imageSmoothingEnabled = false; ctx.drawImage(F.c, x - r[2] * s / 2, y - r[3] * s / 2, r[2] * s, r[3] * s); };
-
-// ---------------------------------------------------------------- house styles (ROOMS tab, then the wardrobe)
-const LUX_STYLES = [
-  { id: 'moonstone', name: 'Moonstone Hall', floor: 33, wall: 38, rug: 2, gold: 50000 },
-  { id: 'harvest', name: 'Harvest Loft', floor: 44, wall: 37, rug: 21, gold: 80000 },
-  { id: 'teahouse', name: 'Lantern Teahouse', floor: 57, wall: 18, rug: 12, gold: 120000 },
-];
-for (const S of LUX_STYLES) {
-  if (HOME_STYLES.some(x => x.lux === S.id)) continue;
-  const i = HOME_STYLES.length, H = { name: S.name, floor: S.floor, wall: S.wall, rug: S.rug, lux: S.id, gold: S.gold };
-  HOME_STYLES.push(H); WG_MAPS['home_s' + i] = buildHomeMap(H); HOME_LAYOUTS.push('home_s' + i);
-}
-const luxStyleOwned = (pr, i) => { const S = HOME_STYLES[i]; return !!S && (!S.lux || !!(homeBits(pr).styles || {})[S.lux]); };
-{
-  const base = updateWardrobe;
-  updateWardrobe = (game, m, ...a) => {
-    const pr = game.profile, H = homeOf(pr), rows = wardrobeRows(pr), r = rows[m.cur], N = HOME_LAYOUTS.length;
-    const lr = hit('ArrowLeft', 'KeyA') ? -1 : hit('ArrowRight', 'KeyD') ? 1 : 0, ok = hit(...KEYS_OK);
-    if (r && r.k === 'layout' && (lr || ok)) {   // (the wardrobe steps by one: start it one short of the next style you own)
-      const step = lr || 1; let t = H.layout || 0;
-      for (let k = 0; k < N; k++) { t = (t + step + N) % N; if (luxStyleOwned(pr, t)) break; }
-      H.layout = (t - step + N) % N;
-    }
-    return base(game, m, ...a);
-  };
-  const wr = wardrobeRows;
-  wardrobeRows = pr => wr(pr).map(r => {
-    if (r.k !== 'layout') return r;
-    const H = homeOf(pr), own = HOME_STYLES.map((S, i) => i).filter(i => luxStyleOwned(pr, i)), at = own.indexOf(H.layout || 0);
-    return { ...r, name: `Style: ${(HOME_STYLES[H.layout] || HOME_STYLES[0]).name} (${at + 1} of ${own.length})`, sub: own.length > 4 ? r.sub : `${r.sub} · more in the Home Catalogue` };
-  });
-}
-
-// ---------------------------------------------------------------- partner outfits (OUTFITS tab)
-const LUX_OUTFITS = [
-  { id: 'moonlit', name: 'Moonlit Coat', swatch: '#d8e8ff', h: 212, s: 0.35, l: 1.25, gold: 80000 },
-  { id: 'rose', name: 'Rose Silk', swatch: '#ff9ac8', h: 335, s: 0.85, l: 1.1, gold: 120000 },
-  { id: 'jade', name: 'Jade Robe', swatch: '#5ae0a8', h: 155, s: 0.8, l: 0.95, gold: 160000 },
-  { id: 'velvet', name: 'Midnight Velvet', swatch: '#6a5ab0', h: 255, s: 0.6, l: 0.62, gold: 220000 },
-  { id: 'festgold', name: 'Festival Gold', swatch: '#ffc83c', h: 44, s: 1.0, l: 1.08, gold: 320000 },
-];
-const luxOutfit = id => LUX_OUTFITS.find(o => o.id === id) || null;
-// the clothes (style.js pixelPart 'outfit') take the dye; skin and the blond hair stay. Painted once per sheet and outfit.
-const LUX_DYED = new WeakMap();
-function luxDye(src, O) {
-  if (!src) return src; let M = LUX_DYED.get(src); if (!M) { M = {}; LUX_DYED.set(src, M); } if (M[O.id]) return M[O.id];
-  try {
-    const c = document.createElement('canvas'); c.width = src.naturalWidth || src.width; c.height = src.naturalHeight || src.height; if (!c.width || !c.height) return src;
-    const g = c.getContext('2d'); g.drawImage(src, 0, 0); const D2 = g.getImageData(0, 0, c.width, c.height), px = D2.data;
-    for (let i = 0; i < px.length; i += 4) {
-      if (!px[i + 3]) continue; const [h, s, l] = rgb2hsl(px[i], px[i + 1], px[i + 2]);
-      if (pixelPart(h, s, l) !== 'outfit') continue; const rgb = applyColor(h, s, l, O); if (rgb) { px[i] = rgb[0]; px[i + 1] = rgb[1]; px[i + 2] = rgb[2]; }
-    }
-    g.putImageData(D2, 0, 0); return (M[O.id] = c);
-  } catch (e) { return src; }
-}
-{
-  const base = partnerBank;
-  partnerBank = (...a) => {
-    const b = base(...a);
-    try {
-      const G = window.GAME, P = G && G.profile && partnerOf(G.profile), O = P && P.outfit && luxOutfit(P.outfit);
-      if (O && a.length >= 2 && a[0] === P.id && (a[1] === P.paint || (G.menu && G.menu.type === 'pstyle'))) b.canvas = luxDye(b.canvas, O);
-    } catch (e) {}
-    return b;
-  };
-}
-
-// ---------------------------------------------------------------- the catalogue's new tabs and rows
-DECOR_TABS.push('OUTFITS', 'FESTIVAL');
-const LUX_TAB = { outfits: DECOR_TABS.indexOf('OUTFITS'), fest: DECOR_TABS.indexOf('FESTIVAL') };
-const luxWeek = pr => { try { return seasonWeekNo(seasonState(pr)); } catch (e) { return 0; } };
-const luxSwatch = col => (x, y) => { ctx.fillStyle = col; rrect(ctx, x - 7, y - 7, 14, 14, 3); ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - 6.5, y - 6.5, 13, 13, 3); ctx.stroke(); };
-function luxRows(pr, m) {
-  const H = homeBits(pr), gold = pr.gold || 0;
-  if (m.tab === LUX_TAB.outfits) {
-    const P = partnerOf(pr), on = P && !P.dead ? P.outfit || null : null, own = pr.outfits || {};
-    return [{ outfit: null, draw: luxSwatch('#7a6450'), name: 'Their own clothes', sub: P && !P.dead ? `${P.name} as they came · colours still at the Stylist` : 'No partner with you just now', right: on ? 'WEAR' : 'WORN', rightCol: on ? '#8fffb0' : '#ffd23f' },
-      ...LUX_OUTFITS.map(O => ({ outfit: O.id, draw: luxSwatch(O.swatch), name: O.name, sub: own[O.id] ? 'Yours: Enter to wear it' : 'A dye for your partner’s clothes (looks only)', right: own[O.id] ? (on === O.id ? 'WORN' : 'WEAR') : fmtG(O.gold), rightCol: own[O.id] ? (on === O.id ? '#ffd23f' : '#8fffb0') : gold >= O.gold ? '#ffd23f' : '#ff8a8a' }))];
-  }
-  const wk = luxWeek(pr), W = (typeof SEASON_WEEKS === 'object' && SEASON_WEEKS[wk]) || { name: 'This week', col: '#ffe9a8' };
-  return [{ info: true, icon: homeIcon(22), name: `The festival stall · ${W.name}`, sub: 'New wares each season week; what you buy stays yours', col: W.col },
-    ...HOME_DECOR.filter(d => d.lux && d.lux.fest === wk).map(d => ({ d, draw: luxRowDraw(d), name: d.name, sub: `${W.name} only · Comfort +${d.comfort}${H.stock[d.id] ? ` · ${H.stock[d.id]} unplaced` : ''}`, right: fmtG(d.gold), rightCol: gold >= d.gold ? '#ffd23f' : '#ff8a8a' }))];
-}
-{
-  const base = decorRows;
-  decorRows = (pr, m) => {
-    if (m.tab === LUX_TAB.outfits || m.tab === LUX_TAB.fest) return luxRows(pr, m);
-    let rows = base(pr, m);
-    if (m.tab === 0) rows = rows.filter(r => !(r.d && r.d.lux && r.d.lux.fest != null)).map(r => r.d && r.d.lux ? { ...r, draw: luxRowDraw(r.d), sub: `${r.d.lux.set} set · ${r.sub}` } : r);
-    else if (m.tab === 1) rows = rows.map(r => r.d && r.d.lux ? { ...r, draw: luxRowDraw(r.d) } : r);
-    else if (m.tab === 2) {
-      const own = homeBits(pr).styles || {};
-      rows = [...rows, ...HOME_STYLES.filter(S => S.lux).map(S => ({ style: S.lux, icon: ITEM2_BASE + 979, name: `House style: ${S.name}`, sub: own[S.lux] ? 'Yours: pick it at the wardrobe' : 'New floor, walls and rug for the house (looks only)', right: own[S.lux] ? 'OWNED' : fmtG(S.gold), rightCol: own[S.lux] ? '#ffd23f' : (pr.gold || 0) >= S.gold ? '#8fffb0' : '#ff8a8a' }))];
-    }
-    return rows;
-  };
-}
-function luxAct(game, m, r) {
-  const pr = game.profile, H = homeBits(pr);
-  if (r.info) return;
-  if (r.style) {
-    H.styles = H.styles || {}; if (H.styles[r.style]) { game.toast('Already yours: pick it at the wardrobe', '#c9c1a8'); return; }
-    const S = HOME_STYLES.find(x => x.lux === r.style); if ((pr.gold || 0) < S.gold) { game.toast('Not enough gold', '#ff8a8a'); return; }
-    pr.gold -= S.gold; H.styles[r.style] = true; game.toast(`${S.name} is yours: pick it at the wardrobe`, LUX.col); game.save(); return;
-  }
-  if (r.d) {
-    if ((pr.gold || 0) < r.d.gold) { game.toast('Not enough gold', '#ff8a8a'); return; }
-    pr.gold -= r.d.gold; H.stock[r.d.id] = (H.stock[r.d.id] || 0) + 1; game.toast(`Bought ${r.d.name}: open PLACE to set it down`, '#ffd27a'); game.save(); return;
-  }
-  if (m.tab !== LUX_TAB.outfits) return;
-  const P = partnerOf(pr), own = pr.outfits = pr.outfits || {};
-  if (r.outfit && !own[r.outfit]) {
-    const O = luxOutfit(r.outfit); if ((pr.gold || 0) < O.gold) { game.toast('Not enough gold', '#ff8a8a'); return; }
-    pr.gold -= O.gold; own[O.id] = true; game.toast(`${O.name} bought`, LUX.col);
-  }
-  if (!P || P.dead) { game.toast('No partner with you to wear it (it waits for them)', '#c9c1a8'); game.save(); return; }
-  P.outfit = r.outfit || null; game.save();
-  if (typeof partnerRefit === 'function' && game.world && game.world.actors.some(a => a.heroPartner)) partnerRefit(game);
-  game.toast(r.outfit ? `${P.name} wears the ${luxOutfit(r.outfit).name}` : `${P.name} is back in their own clothes`, HERO_P.col);
-}
-{
-  const base = updateDecor;
-  updateDecor = (game, m, ...a) => {
-    const pr = game.profile, rows = decorRows(pr, m), r = rows[m.cur];
-    // (on ROOMS, a step and Enter in one frame could land base's Enter on a style row it does not know: that Enter waits)
-    if (m.tab === 2) { const k = navInput(); if ((k.u || k.d) && k.ok) consume(...KEYS_OK); }
-    if (m.tab !== LUX_TAB.outfits && m.tab !== LUX_TAB.fest && !(m.tab === 2 && r && r.style)) return base(game, m, ...a);
-    const nav = panelNav(m, rows.length, DECOR_TABS.length); if (nav.back) { game.closeMenu(); return; }
-    const r2 = decorRows(pr, m)[m.cur]; if (!nav.ok || !r2) return;
-    luxAct(game, m, r2);
-  };
-}
-
-;
-// ==== js/wildfish.js ====
-'use strict';
-// K3 (batch 5, 2026-11-27): FISHING OUT IN THE WILDS. Two anglers sit in the zones themselves, each with a water of its own,
-// eleven fish of its own and its own page in the Fish Book, fished in the same window as the towns' waters (townlife.js):
-//   TWILIGHT GROVE   Night Angler Wren, on a shore of the grove's river woods: FIREFLY FISHING. The grove's fish only rise
-//                    from dusk to dawn (the game's own clock, daynight.js); by day Wren says to come back at dusk.
-//   SKYREACH ISLES   Cloud Angler Pell, at the foot of an island where the land ends in open sky: CLOUD FISHING, the line
-//                    dropped off the cloud edge.
-// Each spot is found once per world from the world seed (the same place every visit): open ground, no tree or rock over it, and
-// water (or sky) right below. Enter beside the angler (the Wilds' talk key, as for the wells and travellers). The fish are cells
-// of the fish sheet ('Critters of Yonder - Gone Fishing' by Ajiyuu) in new colours, as the oasis fish are (FISH_ART).
-// Nothing new is saved: catches go into the Fish Book (pr.town.fish) like any other.
-const ZFISH = { near: 34, tell: 120, spots: [
-  { zone: 1, key: 'grove', npc: '110', name: 'Night Angler Wren', kind: 'water' },
-  { zone: 2, key: 'clouds', npc: '113', name: 'Cloud Angler Pell', kind: 'sky' },
-] };
-// the two waters' fish ([name, rarity, gold]) and their art ([sheet row, cell, colour filter]); each rarity has at least one fish
-{
-  const add = (rows, art) => {
-    const t = FISH.length;
-    FISH.push(rows.map(([name, rar, gold], k) => ({ id: `${t}.${k}`, name, rar, gold })));
-    art.forEach((A, k) => { FISH_ART[`${t}.${k}`] = A; });
-    return t;
-  };
-  ZFISH.grove = add(
-    [['Dusk Minnow', 0, 30], ['Mossback Chub', 0, 35], ['Firefly Dace', 0, 40], ['Lantern Loach', 1, 120], ['Owl-Eye Perch', 1, 140], ['Shadow Bream', 1, 160],
-     ['Glowworm Eel', 2, 400], ['Moonscale Trout', 2, 450], ['Wisp Pike', 3, 1000], ['Starlit Koi', 3, 1200], ['The Grove Dreamer', 4, 3000]],
-    [[1, 1, 'hue-rotate(30deg) saturate(1.2) brightness(0.95)'], [0, 0, 'hue-rotate(60deg) saturate(1.3)'], [1, 3, 'hue-rotate(-120deg) saturate(1.6) brightness(1.2)'],
-     [0, 8, 'hue-rotate(40deg) saturate(1.8) brightness(1.5)'], [0, 1, 'hue-rotate(200deg) saturate(1.1)'], [1, 7, 'hue-rotate(220deg) saturate(0.8) brightness(0.8)'],
-     [1, 8, 'hue-rotate(110deg) saturate(1.6) brightness(1.2)'], [0, 3, 'saturate(0.3) brightness(1.35)'], [1, 10, 'hue-rotate(180deg) saturate(1.4) brightness(1.25)'],
-     [0, 10, 'hue-rotate(210deg) saturate(1.4) brightness(1.15)'], [1, 11, 'hue-rotate(60deg) saturate(1.5) brightness(1.2)']]);
-  ZFISH.clouds = add(
-    [['Cloud Minnow', 0, 45], ['Puff Gudgeon', 0, 50], ['Breeze Dace', 0, 55], ['Skylark Trout', 1, 160], ['Mist Herring', 1, 180], ['Lavender Carp', 1, 200],
-     ['Gale Flounder', 2, 520], ['Sunwing Flyer', 2, 600], ['Rainbow Glider', 3, 1400], ['Storm Pike', 3, 1600], ['The Sky Whale', 4, 4500]],
-    [[1, 0, 'saturate(0.25) brightness(1.5)'], [1, 1, 'saturate(0.5) brightness(1.4)'], [1, 3, 'hue-rotate(20deg) saturate(0.7) brightness(1.3)'],
-     [0, 3, 'hue-rotate(180deg) saturate(1.1) brightness(1.25)'], [1, 4, 'saturate(0.4) brightness(1.45)'], [0, 5, 'hue-rotate(-70deg) saturate(0.9) brightness(1.15)'],
-     [1, 2, 'saturate(0.3) brightness(1.6)'], [0, 11, 'sepia(0.5) saturate(2) hue-rotate(-5deg) brightness(1.3)'], [1, 9, 'hue-rotate(120deg) saturate(1.6) brightness(1.2)'],
-     [1, 10, 'hue-rotate(200deg) saturate(0.8) brightness(1.1)'], [1, 7, 'hue-rotate(180deg) saturate(0.6) brightness(1.6)']]);
-  // the scenes: a moonlit river under dark trees; open sky with cloud banks and a lavender stone pier
-  FISH_LOOK[ZFISH.grove] = { sky: ['#1a1838', '#3a3670'], hill: '#262a48', tree: '#1c3436', tree2: '#264446', water: ['#3a5a8a', '#2e4a7a', '#243c68', '#1c3058', '#152548', '#0e1a38'], band: 'rgba(190,210,255,0.35)', pad: ['#2a5a3a', '#4a8a5a', '#163a24'], flower: ['#e8d8ff', '#fff0a0'], reed: ['#3a5a3a', '#4a6a40'], head: '#4a3a24', wood: ['#4a3420', '#33220f', '#6a4a2a'] };
-  FISH_LOOK[ZFISH.clouds] = { sky: ['#8ccaf6', '#e4f4ff'], hill: '#ffffff', tree: '#e4ecff', tree2: '#cfdcf8', water: ['#f4f8ff', '#e2ecfc', '#cddcf6', '#b4c8ee', '#9cb4e4', '#86a0d8'], band: 'rgba(255,255,255,0.75)', pad: ['#ffffff', '#ffffff', '#c8d4f0'], flower: null, reed: ['#b0a0d0', '#d0c4ec'], head: '#8a7ab0', wood: ['#6a5a7a', '#4a3e5a', '#8a7a9a'] };
-  FISH_FRAME[ZFISH.grove] = ['#e8f8b0', '#6a8ad8']; FISH_FRAME[ZFISH.clouds] = ['#ffffff', '#9ab8f0'];
-  FISH_TITLE[ZFISH.grove] = 'FIREFLY FISHING'; FISH_TITLE[ZFISH.clouds] = 'CLOUD FISHING';
-  // their Fish Book pages (townlife.js FISH_BOOK_TABS), in the zones' own colours
-  FISH_BOOK_TABS[ZFISH.grove] = { name: 'Grove', frame: { top: '#e0d8ff', bot: '#6a6ac8', fill: '#161428' } };
-  FISH_BOOK_TABS[ZFISH.clouds] = { name: 'Clouds', frame: { top: '#ffffff', bot: '#8ab0e8', fill: '#1c2238' } };
-}
-// the grove's fish bite from dusk to dawn
-const zfBiting = () => nightNow() > 0;
-function zfMenu(S) { const m = fishMenu(0); m.town = null; m.set = ZFISH[S.key]; m.zfish = S.key; return m; }
-
-// ---- finding each spot (once per world, from the world seed)
-const zfOpen = (w, x, y) => mapReach(w.map, x, y) && !w.blocked(x, y) && !w.blocked(x - 10, y) && !w.blocked(x + 10, y) && !w.blocked(x, y - 8);
-// nothing drawn over the spot or just behind it: no tree, rock or well
-function zfClear(w, x, y) {
-  for (const o of w.objects) {
-    if (o.remove || Math.abs(o.x - x) > 200) continue;
-    const r = objRec(o.bank, o.fi); if (!r) continue;
-    const ox = o.x + r[4], oy = o.y + r[5];
-    if (ox < x + 20 && ox + r[2] > x - 20 && oy < y + 12 && oy + r[3] > y - 36) return false;
-  }
-  return true;
-}
-// a sky cell of an island map (worldgen.js skyify lays open sky as tile 1)
-function zfSky(R, tx, ty) {
-  const M = MAPS[R.map]; if (!M || R.tileset !== ISLES.ts) return false;
-  const lx = tx - R.ox, ly = ty - R.oy; if (lx < 0 || ly < 0 || lx >= M.w || ly >= M.h) return false;
-  return ((M.ground[ly * M.w + lx] & 0xff) - 1) === 1;
-}
-function zfSpotIn(w, R, S, r) {
-  const cells = []; for (let ty = R.oy + 3; ty < R.oy + R.h - 3; ty++) for (let tx = R.ox + 3; tx < R.ox + R.w - 3; tx++) cells.push([tx, ty]);
-  for (let i = cells.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)), t = cells[i]; cells[i] = cells[j]; cells[j] = t; }
-  const P = (tx, ty) => [tx * T + 8, ty * T + 8], wet = (tx, ty) => !mapReach(w.map, ...P(tx, ty)) && waterAtPx(...P(tx, ty));
-  for (const [tx, ty] of cells) {
-    const [x, y] = P(tx, ty);
-    if (S.kind === 'sky') {
-      // the foot of an island: open ground here and either side, the rim below, then open sky
-      if (mapReach(w.map, x, y + 16) || mapReach(w.map, x - 16, y + 16) || mapReach(w.map, x + 16, y + 16)) continue;
-      if (!(zfSky(R, tx, ty + 2) || zfSky(R, tx, ty + 3)) || !(zfSky(R, tx - 1, ty + 2) || zfSky(R, tx - 1, ty + 3)) || !(zfSky(R, tx + 1, ty + 2) || zfSky(R, tx + 1, ty + 3))) continue;
-      if (!zfOpen(w, x, y) || !zfOpen(w, x - 16, y) || !zfOpen(w, x + 16, y) || inTown(x) || !zfClear(w, x, y)) continue;
-      return { x, y, dir: 2, R };
-    }
-    // a shore: water below (two deep, three wide), or to one side
-    let dir = -1;
-    if (wet(tx, ty + 1) && wet(tx, ty + 2) && wet(tx - 1, ty + 1) && wet(tx + 1, ty + 1)) dir = 2;
-    else if (wet(tx + 1, ty) && wet(tx + 2, ty) && wet(tx + 1, ty - 1) && wet(tx + 1, ty + 1)) dir = 1;
-    else if (wet(tx - 1, ty) && wet(tx - 2, ty) && wet(tx - 1, ty - 1) && wet(tx - 1, ty + 1)) dir = 3;
-    if (dir < 0 || !zfOpen(w, x, y) || inTown(x) || !zfClear(w, x, y)) continue;
-    if (dir === 2 ? !(zfOpen(w, x - 16, y) || zfOpen(w, x + 16, y)) : !(zfOpen(w, x, y - 16) || zfOpen(w, x, y + 16))) continue;
-    return { x, y, dir, R };
-  }
-  return null;
-}
-function zfFind(w, S) {
-  const r = rng(hashStr(`zfish${S.key}${WORLD_SEED}`)), regs = zoneRegions(S.zone).filter(R => !R.subOf);
-  const order = regs.map(R => ({ R, k: r() })).sort((a, b) => a.k - b.k).map(q => q.R);
-  for (const R of order) { const at = zfSpotIn(w, R, S, r); if (at) return at; }
-  return null;
-}
-function zfPlace(w) {
-  if (w.zfPut || !w.overworld || w.interior || w.cave || w.rift || !w.map || !w.map.reach) return; w.zfPut = true;
-  for (const S of ZFISH.spots) {
-    if (!D.npcs[S.npc]) continue;
-    let at = null; try { at = zfFind(w, S); } catch (e) { console.warn('wildfish: no spot', e); }
-    if (!at) continue;
-    const a = baseActor('npc', 2, at.x, at.y);
-    Object.assign(a, { npc: S.npc, label: S.name, h: 26, home: { x: at.x, y: at.y }, dir: at.dir, ai: { t: 0, still: true }, zfish: S.key });
-    w.actors.push(a);
-  }
-}
-// (placed after the wild wells go down, so a well never lands on an angler: wellquest.js wellsPlace)
-{ const base = wellTick; wellTick = (game, w) => { const r = base(game, w); zfPlace(w); return r; }; }
-const zfNear = (w, d0 = ZFISH.near) => { const p = w.player; let best = null, bd = d0; for (const a of w.actors) if (a.zfish && !a.remove) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } } return best; };
-
-// ---- Enter beside an angler (main.js asks wellLuck in the Wilds)
-function zfTalk(game, w) {
-  if (!w.overworld || w.interior) return false;
-  const a = zfNear(w); if (!a) return false;
-  const S = ZFISH.spots.find(q => q.key === a.zfish); if (!S || ZFISH[S.key] == null) return false;
-  if (S.key === 'grove' && !zfBiting()) { game.openDialog(a.label, 'Nothing bites in the grove by daylight. Come back at dusk, when the fireflies come out. The fish rise to look at them.', null); return true; }
-  game.openDialog(a.label, S.key === 'grove' ? 'Sit, sit. Mind the fireflies, they like the float. The fish here only wake after dark, and they are curious.' : 'Drop the line over the edge, all the way down into the cloud. Things swim in there. Do not ask me how.', null);
-  game.menu.onDone = () => game.openMenu(zfMenu(S));
-  return true;
-}
-{ const base = wellLuck; wellLuck = (game, w) => zfTalk(game, w) || base(game, w); }
-
-// ---- the grove's fish wait for the dark
-{
-  const base = updateFish;
-  updateFish = (game, m, dt) => { if (m.zfish === 'grove' && m.st === 'wait' && !zfBiting()) m.t = 0; return base(game, m, dt); };
-}
-// the fishing window: fireflies over the grove's water (and a word when dawn comes while you sit)
-{
-  const base = drawFish;
-  drawFish = (game, m, now) => {
-    base(game, m, now);
-    if (m.zfish !== 'grove') return;
-    const W = 400, x0 = VW / 2 - W / 2, wx = x0 + 18, wy = VH / 2 - 125 + 40, ww = W - 36 - (m.st === 'reel' ? 58 : 0), wh = 128;
-    ctx.save(); ctx.beginPath(); rrect(ctx, wx, wy, ww, wh, 6); ctx.clip();
-    if (m.st !== 'done') {
-      ctx.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 9; i++) {
-        const t = now / 1000, blink = 0.5 + 0.5 * Math.sin(t * 1.6 + i * 1.7); if (blink < 0.3) continue;
-        const x = wx + ((((i * 53 + Math.sin(t * 0.4 + i) * 30 + t * 6 * (i % 2 ? 1 : -1)) % ww) + ww) % ww), y = wy + 18 + ((i * 37) % 70) + Math.sin(t * 0.7 + i * 2) * 8;
-        const g = ctx.createRadialGradient(x, y, 0, x, y, 5); g.addColorStop(0, `rgba(220,255,140,${0.45 * blink})`); g.addColorStop(1, 'rgba(220,255,140,0)');
-        ctx.fillStyle = g; ctx.fillRect(x - 5, y - 5, 10, 10); ctx.fillStyle = `rgba(248,255,190,${blink})`; ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
-      }
-    }
-    ctx.restore();
-    if (!zfBiting() && m.st === 'wait') { ctx.fillStyle = 'rgba(14,10,24,0.85)'; rrect(ctx, VW / 2 - 120, wy + 6, 240, 16, 5); ctx.fill(); text('Dawn is here: the grove fish have gone deep', VW / 2, wy + 14, '#ffe9a8', 7); }
-  };
-}
-
-// ---- in the world: the angler's name and Enter prompt, a first word as you come near, and fireflies round Wren at night
-{
-  const base = drawJourney;
-  drawJourney = (w, now) => {
-    base(w, now);
-    if (!w.overworld || w.interior || !w.player) return;
-    const p = w.player, night = nightNow();
-    for (const a of w.actors) {
-      if (!a.zfish || a.remove) continue;
-      const d = Math.hypot(a.x - p.x, a.y - p.y);
-      if (a.zfish === 'grove' && night > 0.2 && d < 500) {
-        ctx.save(); ctx.globalCompositeOperation = 'lighter';
-        for (let i = 0; i < 5; i++) {
-          const t = now / 1000, blink = 0.5 + 0.5 * Math.sin(t * 1.4 + i * 2.1); if (blink < 0.35) continue;
-          const x = a.x + Math.sin(t * 0.5 + i * 1.9) * 26, y = a.y - 14 + Math.cos(t * 0.6 + i * 1.3) * 14;
-          ctx.fillStyle = `rgba(220,255,140,${0.25 * blink * night})`; ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
-          ctx.fillStyle = `rgba(250,255,200,${blink * night})`; ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
-        }
-        ctx.restore();
-      }
-      if (d < 90) text(a.label, a.x, a.y - 50, '#ffe9a8', 7);
-      if (d < ZFISH.near) text('Enter: fish', a.x, a.y - 41, '#ffffff', 7);
-      const told = w.zfTold = w.zfTold || {};
-      if (d < ZFISH.tell && !told[a.zfish] && window.GAME) { told[a.zfish] = true; GAME.toast(`${a.label} is fishing here. Press Enter beside them to fish`, '#9fd8ff'); }
-    }
-  };
-}
-
-;
-// ==== js/desertguard.js ====
-'use strict';
-// K2 (batch 5, 2026-11-27): THE SUN WARDEN, the Sunscorch Desert's Guardian. The desert came with no Guardian (desert.js: its
-// road to the Sun Temple and Frostmere stays open), so this one blocks nothing: it sleeps inside its own SEAL, a pair of the
-// seal stones every zone has (journey.js drawSealStone) standing on open sand in the desert's far area before the temple.
-//   THE SIDE QUEST  "The Sun Seal" (sidequests.js format, level 52): Old Caravaneer Bastu in Mirage Springs tells of the
-//                   Warden, you see its scorch marks at the Twin Buttes, calm the desert's beasts, and he hands you the
-//                   SUN SEAL KEY (pr.sdg.key). Until then the stones stay shut and the Warden never stirs.
-//   THE FIGHT       with the key, walk up to the stones and the Warden rises: the desert's own Sun Guardian (monster 241)
-//                   dyed a deeper sun orange, fought as the other Guardians are (8x health, 1.6x attack, scale 1.8, warded
-//                   below Lv 52, the zone's Guardian kit, bosses.js). It sinks back into the sand if you walk far away.
-//   THE PRIZE       its own card (a Sun Guardian card at the zone's top rank +1, like every Guardian's), a Guardian relic,
-//                   and the first time a piece of gear, 3 coins and the zone marked cleared (pr.cleared[4], pr.milestones[4]):
-//                   the stones break as the others do. It rises again 3 minutes after each fall, as the other Guardians do.
-// pr.sdg = { key, wins } (absent in older saves: no key, no wins).
-const SDG = { zone: 4, sp: '241', lv: 52, near: 380, gone: 2600, tell: 170, respawn: 180000, col: '#ffb040', name: 'The Sun Warden',
-  dye: 'sepia(0.35) saturate(1.7) hue-rotate(-24deg) brightness(1.02)', hpK: 8, atkK: 1.6, scale: 1.8, quest: 'sunwarden', giver: 'Old Caravaneer Bastu' };
-const sdgOf = pr => (pr && pr.sdg) || {};
-const sdgBeaten = pr => !!(pr && pr.cleared && pr.cleared[SDG.zone]);
-// the Hall of Echoes' entry for it, shaped like echohall.js echoGuardian (for the Hall's helper to add to echoBeaten)
-const sdgEcho = pr => sdgBeaten(pr) ? [{ id: '_g' + SDG.zone, kind: 'guardian', zi: SDG.zone, name: SDG.name, col: SDG.col, sp: SDG.sp, scale: SDG.scale, hp: 40, atk: 0.08 }] : [];
-
-// its look: the Sun Guardian's sheets dyed once into canvases (kept in IMGS like twilight.js's goddess)
-function sdgBank() {
-  if (SDG.bank) return SDG.bank;
-  const B = D.monsters[SDG.sp]; if (!B) return null;
-  const ims = (B.imgs || [B.img]).map(s => img(s)); if (ims.some(im => !im || !im.complete || !im.naturalWidth)) return null;
-  const keys = ims.map((im, i) => {
-    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
-    const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.filter = SDG.dye; g.drawImage(im, 0, 0);
-    IMGS[`sdg:${i}`] = c; return `sdg:${i}`;
-  });
-  return (SDG.bank = Object.assign({}, B, { imgs: keys, img: keys[0] }));
-}
-
-// ---- the lair: open sand near the middle of the desert's last area before the Sun Temple, away from towns and set pieces
-const sdgRoom = (w, x, y) => !inTown(x) && [[0, 0], [-40, 0], [40, 0], [0, -24], [0, 20], [-52, 10], [52, 10], [-24, -16], [24, -16]].every(([dx, dy]) => mapReach(w.map, x + dx, y + dy) && !w.blocked(x + dx, y + dy))
-  && !(w.landmarks || []).some(l => Math.hypot(l.x - x, l.y - y) < 150);
-function sdgLair(w) {
-  if (w.sdgLair !== undefined) return w.sdgLair;
-  const L = zoneAreas(SDG.zone).filter(R => R.map !== 'z3m'), order = [L[L.length - 1], L[L.length - 2]].filter(Boolean);
-  let at = null;
-  for (const R of order) {
-    const cx = (R.ox + R.w / 2) * T, cy = (R.oy + R.h / 2) * T, maxR = Math.max(R.w, R.h) * T / 2;
-    for (let rad = 0; rad < maxR && !at; rad += 12) for (let k = 0; k < 24 && !at; k++) {
-      const a = k / 24 * Math.PI * 2, x = Math.round(cx + Math.cos(a) * rad), y = Math.round(cy + Math.sin(a) * rad * 0.6);
-      if (x > R.ox * T + 64 && x < (R.ox + R.w) * T - 64 && y > R.oy * T + 64 && y < (R.oy + R.h) * T - 48 && sdgRoom(w, x, y)) at = { x, y, R };
-      if (rad === 0) break;
-    }
-    if (at) break;
-  }
-  return (w.sdgLair = at);
-}
-
-// ---- each world frame (journey.js updateJourney): the Warden wakes, keeps to its lair, or sinks back
-function sdgTick(game, w, dt) {
-  const pr = game.profile, p = w.player;
-  if (!pr || !p || !w.overworld || w.interior || w.cave || w.rift || !w.guardians || (game.net && game.net.role === 'guest')) return;
-  const L = sdgLair(w); if (!L) return;
-  const d = Math.hypot(p.x - L.x, p.y - L.y), m = w.sdgM;
-  if (m && !m.dead && !m.remove) {
-    if (d > SDG.gone) { m.remove = true; w.sdgM = null; return; }   // far away: it sinks back into the sand
-    m.ward = (pr.lv || 1) < SDG.lv; m.wardWhy = `reach Lv ${SDG.lv}`; if (m.wardT > 0) m.wardT -= dt;
-    if (inTown(m.x)) { m.x = m.home.x; m.y = m.home.y; m.hazards = []; }
-    if (!m.bank) { const B = sdgBank(); if (B) m.bank = B; }
-    return;
-  }
-  if (m && (m.dead || m.remove)) w.sdgM = null;
-  if (d > SDG.tell + 80) w.sdgTold = false;
-  if (d < SDG.tell && !w.sdgTold && !game.menu) {
-    w.sdgTold = true;
-    if (!sdgOf(pr).key && !sdgBeaten(pr)) game.toast(`Violet runes hum in two old stones. ${SDG.giver} in Mirage Springs may know what they hold`, '#d8b8ff');
-  }
-  if ((w.sdgT || 0) > 0) { w.sdgT -= dt; return; }
-  if (!(sdgOf(pr).key || sdgBeaten(pr)) || d > SDG.near) return;
-  const at = findOpen(w, L.x, L.y), g = makeMonster(SDG.sp, 9, at.x, at.y);
-  Object.assign(g, { boss: true, sdGuard: true, heavy: true, scale: SDG.scale, region: SDG.zone, label: SDG.name, home: { x: at.x, y: at.y }, dir: 2 });
-  g.maxHp = g.hp = Math.round(g.maxHp * SDG.hpK); g.atk *= SDG.atkK;
-  giveKit(g, GUARDIAN_KITS[SDG.zone] || 'molten');
-  const B = sdgBank(); if (B) g.bank = B;
-  w.actors.push(g); w.sdgM = g;
-  w.rings.push({ x: at.x, y: at.y, r: 44, t: 0, col: SDG.col });
-  if (!sdgBeaten(pr)) { w.shake = Math.max(w.shake || 0, 4); game.toast('The seal stones flare, and the SUN WARDEN rises out of the sand', SDG.col); }
-}
-{ const base = updateJourney; updateJourney = (game, w, dt) => { base(game, w, dt); try { sdgTick(game, w, dt); } catch (e) { console.warn('desertguard', e); } }; }
-
-// ---- its fall (journey.js journeyKill: every kill passes through it)
-function sdgKill(game, w, m) {
-  const pr = game.profile, first = !sdgBeaten(pr), tier = Math.min(9, ZONES[SDG.zone].ranks[1] + 1), S = pr.sdg = pr.sdg || {};
-  S.wins = (S.wins || 0) + 1; w.sdgM = null; w.sdgT = SDG.respawn;
-  game.pickup({ kind: 'card', item: makeCard(SDG.sp, tier), force: first });
-  game.pickup({ kind: 'relic', item: makeRelic(m.sp, tier, 'guardian') });
-  if (first) {
-    (pr.cleared = pr.cleared || {})[SDG.zone] = true;
-    (pr.milestones = pr.milestones || {})[SDG.zone] = { ms: pr.playMs || 0, lv: pr.lv || 1 };
-    game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), tier, pr.cls) });
-    pr.coins = (pr.coins || 0) + 3; game.gainExp(killExp(tier) * 15);
-    game.toast('GUARDIAN DEFEATED: the Sun Seal breaks, and the Sun Warden sleeps in peace', '#ffd23f');
-    w.flash = { t: 0, dur: 700, col: '#ffe9a8' };
-  } else { game.gainExp(killExp(tier) * 5); game.toast('The Sun Warden defeated again', '#ffe9a8'); }
-  game.save();
-}
-{ const base = journeyKill; journeyKill = (game, w, m) => { if (m && m.sdGuard) { sdgKill(game, w, m); return; } return base(game, w, m); }; }
-
-// ---- the seal stones round the lair (drawn with the other seals, journey.js drawJourney)
-{
-  const base = drawJourney;
-  drawJourney = (w, now) => {
-    base(w, now);
-    const L = w.sdgLair, pr = window.GAME && GAME.profile, p = w.player;
-    if (!L || !pr || !p || !w.overworld || w.interior) return;
-    const cam = w.cam || { x: 0, y: 0 }; if (L.x < cam.x - 120 || L.x > cam.x + VW / ZOOM + 120) return;
-    const broken = sdgBeaten(pr), pulse = 0.5 + 0.5 * Math.sin(now / 500);
-    drawSealStone(Math.round(L.x - 52), Math.round(L.y + 10), 0, broken, pulse, now);
-    drawSealStone(Math.round(L.x + 52), Math.round(L.y + 10), 1, broken, pulse, now + 780);
-    if (broken || Math.hypot(p.x - L.x, p.y - L.y) > 220 || (w.sdgM && !w.sdgM.dead)) return;
-    text('THE SUN SEAL', L.x, L.y - 66, '#ffd27a', 7.5);
-    text(sdgOf(pr).key ? 'it stirs as you come near' : `${SDG.giver} in Mirage Springs knows of it`, L.x, L.y - 56, '#e8d8ff', 7);
-  };
-}
-
-// ---- THE SUN SEAL, the side quest that hands over the key
-if (typeof SIDE_QUESTS !== 'undefined' && !SIDE_QUESTS.some(q => q.id === SDG.quest)) SIDE_QUESTS.push(
-  { id: SDG.quest, name: 'The Sun Seal', lv: SDG.lv, zone: SDG.zone, town: 4, giver: SDG.giver, steps: [
-    { type: 'talk', who: SDG.giver, say: ['Forty crossings, and on every one I passed two old stones out on the far sands. Rune stones, the violet kind.', 'Something sleeps between them. The caravans call it the Sun Warden. It used to guard the road. Now it only dreams, and it dreams of fire.', 'Go and look at the Twin Buttes first. That is where it walked, in the old days. You will see what I mean.'], hint: `Talk to ${SDG.giver} in Mirage Springs` },
-    { type: 'visit', lm: 'The Twin Buttes', say: ['Black scorch marks run up both buttes, higher than any campfire could reach.', 'The sand between them has turned to glass in places. The creatures here circle it and will not cross.'], hint: 'Go to the Twin Buttes in the Sunscorch Desert' },
-    { type: 'hunt', zone: SDG.zone, n: 20, say: 'The beasts of the sands have caught the Warden\'s restlessness. Calm the road a little.', hint: 'Calm the Sunscorch Desert\'s beasts' },
-    { type: 'talk', who: SDG.giver, say: ['Glass, you say. Then it is the Warden, and it is waking on its own.', 'Better it wakes for you than for the next caravan. My grandmother carried this, and hers before her: the Sun Seal Key.', 'Walk up to the stones with it and the seal will open. Be ready when it does.'], hint: `Tell ${SDG.giver}` },
-  ], reward(game) {
-    const pr = game.profile; (pr.sdg = pr.sdg || {}).key = true;
-    let where = ''; try { const L = game.world && game.world.overworld && sdgLair(game.world); if (L) where = ` (the seal stones in ${areaName(L.R)})`; } catch (e) { where = ''; }
-    return `the SUN SEAL KEY${where}`;
-  } });
-// the tracker line once the key is yours, until the Warden falls
-{
-  const base = sqTracker;
-  sqTracker = (game, y) => {
-    y = base(game, y); const pr = game.profile;
-    if (!pr || !sdgOf(pr).key || sdgBeaten(pr)) return y;
-    const L = game.world && game.world.sdgLair;
-    text('◆ The Sun Warden', VW - 8, y, '#8fd8ff', 7.5, 'right'); text(`Break the Sun Seal${L ? ` in ${areaName(L.R)}` : ' in the far desert'} (Lv ${SDG.lv})`, VW - 8, y + 10, '#fff4d8', 7, 'right');
-    return y + 22;
-  };
-}
-
-;
-// ==== js/zscreens.js ====
-'use strict';
-// BATCH 5 SCREENS (2026-11-27): the WALLET (I1), two STATUS WINDOW explainers (I5, I6) and the TRAINING HALL (I7), plus the
-// way back from the ∞ LEVEL tab to where it was opened (I2: zBack).
-//
-// THE SCREEN HOST: main.js lists every menu type by name, and this file may not add to that list. Each screen here is a menu of
-// type 'lvcards' (the Level Cards page's old type, which only ever redirected) carrying zx: the screen's id in ZSCR. While a
-// menu has zx, updateLevelCards / drawLevelCards run that screen instead. m.back is the menu to go back to on Esc (or none).
-const ZSCR = {};
-function zscrMenu(id, back, extra) { return Object.assign({ type: 'lvcards', zx: id, back: back || null, cur: 0, scroll: 0, t0: performance.now() }, extra || {}); }
-function zscrClose(game, m) { game.closeMenu(); if (m.back) game.openMenu(m.back); }
-{
-  const u = updateLevelCards;
-  updateLevelCards = (game, m, ...a) => (m && m.type === 'lvcards' && m.zx && ZSCR[m.zx] ? ZSCR[m.zx].update(game, m) : u(game, m, ...a));
-  const d = drawLevelCards;
-  drawLevelCards = (game, m, now, ...a) => (m && m.type === 'lvcards' && m.zx && ZSCR[m.zx] ? ZSCR[m.zx].draw(game, m, now) : d(game, m, now, ...a));
-}
-// a small round marker with a glyph, for a currency the game has no icon picture for
-function zscrGem(x, y, col, glyph) {
-  ctx.fillStyle = 'rgba(10,6,4,0.75)'; ctx.beginPath(); ctx.arc(x, y, 7.5, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.stroke();
-  text(glyph, x, y + 0.5, col, 7.5);
-}
-// a small square key button ('?', a word), in the book's own plate look
-function zscrKey(B, label, col = '#ffe9a8') {
-  const hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
-  ctx.fillStyle = hov ? 'rgba(90,60,30,0.95)' : 'rgba(40,26,14,0.92)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
-  ctx.strokeStyle = goldFrameGrad(B.y, B.h); ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
-  text(label, B.x + B.w / 2, B.y + B.h / 2 + 0.4, col, label.length > 2 ? 7 : 9);
-}
-
-// ================================================================ I1: THE WALLET
-// Every currency in one place, each with its icon, the amount, what it is for and where it is spent. Nothing is merged:
-// Renown is one row per town, Layer EXP one row per element. Opened from STATS (the WALLET button, or M) and from the coin,
-// gold and Souls chips on the HUD. Read only: it reads the profile and never writes to it (no defaults are filled in).
-const ZW = { col: '#ffe08a', btn: { x: PAGE_L.x + PAGE_L.w - 16 - 84, y: 285, w: 84, h: 13 }, chips: ['rgba(232,190,100,0.6)', 'rgba(255,210,80,0.6)', 'rgba(90,224,168,0.6)'] };
-function zwRows(pr) {
-  const n = v => Math.floor(v || 0).toLocaleString(), rows = [];
-  const add = (name, amt, col, icon, sub, where) => rows.push({ name, amt, col, icon, sub, where });
-  add('Gold', `${n(pr.gold)} G`, '#ffe9a8', (x, y) => iconCentered('items', homeIcon(21), x, y, 14), 'Everyday money: monsters, sales, quests and bounties', 'Spent at the shops: gear, food, seeds, rope, repairs, homes and rent');
-  add('Summon Coins', n(pr.coins), '#ffd23f', (x, y) => coinIcon(x, y, 13), 'One coin, one summon of a new card', 'Spent at the Card Hall in Hearthvale, or SUMMON on the hub');
-  add('Souls', n(pr.souls), '#bff8dc', (x, y) => drawSoulWisp(x - 5, y - 5), 'Melted spare cards, and the Hall of Echoes', 'Spent on Awakening, Engraving, Soul Frames, the Hall of Echoes and the Goddess\'s Heart');
-  add('Raid Marks', n(pr.marks), '#ff9a7a', (x, y) => zscrGem(x, y, '#ff9a7a', '✠'), 'From raids, the weekly raid challenge and the Hall of Echoes', 'Spent in the Raid Shop on the Raid Herald\'s board');
-  add('Sun Sigils', n((pr.trial || {}).sigils), '#ffd27a', (x, y) => zscrGem(x, y, '#ffd27a', '☀'), 'From every Trial kill (most for each tier\'s first)', 'Spent at the Sigil Exchange (M, then T) on things found nowhere else');
-  add('Hollow Fragments', `${n(pr.hfrag)} / ${typeof SALT === 'object' ? SALT.frag.need : 30}`, '#b89cff', (x, y) => zscrGem(x, y, '#b89cff', '◆'), 'Left by the Hollow Sage when she does not drop', 'Forge the Fallen Goddess at the Soul Altar (the shrine by the fountain)');
-  add('Mileage', n(pr.miles), '#d8b8ff', (x, y) => zscrGem(x, y, '#d8b8ff', 'M'), 'One mile for every card you summon', `Traded at the summon console: ${typeof MILE === 'object' ? MILE.s : 300} for an S card, ${typeof MILE === 'object' ? MILE.ss : 600} for an SS`);
-  { const S = pr.season; add('Season Points', n(S && S.pts), '#9fd8ff', (x, y) => zscrGem(x, y, '#9fd8ff', '❀'), `This season's points${S ? ` · season ${S.no}` : ''}: kills, chests, caves, harvests`, 'Every 200 open a tier of prizes on the Season board (P)'); }
-  if (typeof OUTPOST_TOWNS !== 'undefined') OUTPOST_TOWNS.forEach((O, i) => {
-    const v = ((pr.town || {}).renown || {})[i] || 0, L = typeof TL_RENOWN !== 'undefined' ? TL_RENOWN.filter(q => v >= q).length : 0;
-    add(`Renown · ${O.name}`, `${n(v)} · Lv ${L}`, '#ffd27a', (x, y) => zscrGem(x, y, '#ffd27a', '★'), `${O.name}'s regard: favours, errands, fishing and duels there`, 'Never spent: each Renown level pays gold and coins, and titles wait at level 5');
-  });
-  add('Dojo Seals', n(pr.dojoSeals), '#c8e8a0', (x, y) => zscrGem(x, y, '#c8e8a0', '☯'), 'From the Dojo masters\' daily lessons', 'Spent at a beaten master\'s board (Enter in their dojo)');
-  { const F = pr.farmer; add('Farm XP', F ? `${n(F.xp)} · Lv ${F.lv || 1}` : '0', '#8fffb0', (x, y) => zscrGem(x, y, '#8fffb0', '✿'), 'Planting, watering, harvests and the animals', 'Never spent: each Farm Level gives a point for the Farm Board'); }
-  if (typeof LAYER_CHOICES !== 'undefined') for (const el of LAYER_CHOICES) {
-    const L = LAYER_ELS[el]; if (!L) continue; const M = (pr.layerM || {})[el] || { xp: 0 };
-    add(`Layer EXP · ${L.name}`, n(M.xp), L.mote || '#9fe8ff', (x, y) => { if (typeof drawElementIcon === 'function') drawElementIcon(el, x, y, 15, 0); else zscrGem(x, y, L.mote || '#9fe8ff', '◇'); },
-      'Kills made while transcended in this Layer', 'Spent on this Layer\'s skills on Tab ▸ LAYER (the right page)');
-  }
-  { const K = pr.chi; add('Ki XP', K ? `${n(K.xp)} · Lv ${K.lv || 1}` : 'not learned', '#9fe8ff', (x, y) => zscrGem(x, y, '#9fe8ff', '◉'), K ? 'Every Ki release trains it, up to level 5' : 'The Last Grandmaster teaches Ki', 'Past level 5, mastery points go on Tab ▸ KI'); }
-  { const P = pr.partner; add(P ? `Bond · ${P.name}` : 'Bond', P ? `Lv ${P.lv || 1} · ${n(P.xp)} / ${n(expNeed(P.lv || 1))}` : 'no partner', '#ffb0c8',
-    (x, y) => { let ok = false; if (P) try { const B = partnerBank(P.id, P.paint); if (B) { monsterPreview(B, x - 9, y - 10, 18, 20); ok = true; } } catch (e) {} if (!ok) zscrGem(x, y, '#ffb0c8', '♥'); },
-    'Your partner levels on the EXP you earn (and a daily pat)', 'Never spent: every partner level brings a new Bond Card (N)'); }
-  return rows;
-}
-const ZW_SUBW = PM.w - 28 - 44 - 90;
-function zwFit(s, w, size) { if (textW(s, size) <= w) return s; let t = s; while (t.length > 4 && textW(t + '…', size) > w) t = t.slice(0, -1); return t + '…'; }
-ZSCR.wallet = {
-  update(game, m) {
-    const rows = zwRows(game.profile), nav = panelNav(m, rows.length, 0);
-    if (nav.back || hit('KeyM')) { consume('KeyM'); zscrClose(game, m); }
-  },
-  draw(game, m, now) {
-    const rows = zwRows(game.profile), top = m.scroll || 0, y0 = PM.y + 34;
-    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-    zWindow(PM.x, PM.y, PM.w, PM.h);
-    goldText('WALLET', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
-    for (let k = 0; k < PM.rows; k++) {
-      const i = top + k, r = rows[i]; if (!r) break;
-      const y = y0 + k * PM.rowH, sel = i === m.cur, iy = y + (PM.rowH - 3) / 2;
-      ctx.fillStyle = sel ? 'rgba(255,215,120,0.18)' : k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, PM.x + 14, y, PM.w - 28, PM.rowH - 3, 4); ctx.fill();
-      if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, PM.x + 14.5, y + 0.5, PM.w - 29, PM.rowH - 4, 4); ctx.stroke(); }
-      try { r.icon(PM.x + 28, iy); } catch (e) {}
-      text(r.name, PM.x + 44, iy - 4, r.col, 8, 'left');
-      text(zwFit(r.sub, ZW_SUBW, 7), PM.x + 44, iy + 6, '#d8ccb4', 7, 'left');
-      text(r.amt, PM.x + PM.w - 22, iy, r.col, 8, 'right');
-    }
-    if (rows.length > PM.rows) text(`${top + 1}–${Math.min(rows.length, top + PM.rows)} of ${rows.length}`, PM.x + PM.w - 18, PM.y + 16, '#b8ae96', 7, 'right');
-    const R = rows[m.cur]; if (R) text(zwFit(R.where, PM.w - 30, 7), VW / 2, PM.y + PM.h - 18, '#ffe9a8', 7);
-    text(`↑↓ choose · Esc${m.back ? ' / M' : ''}: ${m.back ? 'back' : 'close'}`, VW / 2, PM.y + PM.h + 10, '#b8ae96', 7);
-  },
-};
-// the HUD's coin, gold and Souls chips open it (a click or a tap while walking about)
-{
-  const base = hudChip;
-  hudChip = (x, y, w, border, ...a) => {
-    const r = base(x, y, w, border, ...a), G = window.GAME;
-    if (G && G.scene === 'world' && !G.menu && mouse.click && ZW.chips.includes(border) && clicked(x, y, w, 12)) { mouse.click = false; G.openMenu(zscrMenu('wallet', null)); }
-    return r;
-  };
-}
-
-// ================================================================ I5 + I6: TWO EXPLAINERS, in the tips' STATUS WINDOW
-// (tips.js: the cocoa panel in its gold frame with the winged crown). ← → turn the pages; Esc closes. Each item is a gold
-// keyword and its line. Reached from the Journal (two rows), the LAYER tab's ? button (or H) and the card screen's ? (or H).
-const ZX = {
-  layer: { title: 'LAYER AND KI IN ONE MINUTE', pages: [
-    { head: 'THE LAYER', items: [
-      ['V', 'transcends when the Layer is ready (LAYER on a phone): +40% attack, defence, speed and MP regen for 15 s, +3 s for each Endurance level.'],
-      ['SWORDS', 'three little swords of your element hover behind you and chip the nearest foe now and then.'],
-      ['LAYER EXP', 'each element earns its own, only from kills made while transcended in it. Spend it on Tab ▸ LAYER: Power, Awakening Burst, Element Strike, Ascended Blows and more.'],
-      ['AFTERWARDS', 'you are exhausted for a while and take double damage, then the Layer rests (30 s; Recovery shortens both).'] ] },
-    { head: 'FUSION IN THE LAYER', items: [
-      ['Q / E / R', 'while transcended they pick spells instead of casting (they light up on the HUD); V again fires them all at once as one LAYERED skill, 1.8x as strong, and more for each extra card.'],
-      ['C', 'on its own raises the GUARDIAN HALO from your fusion card: a ring that takes the next hit whole and answers with a lance of light, until its fuel is spent.'],
-      ['FUSION BLADE', 'pick Q / E / R first, then C: the fusion card joins the layered skill, and it ends with your swords joined into one giant blade plunged into the foe.'],
-      ['ONCE A LAYER', 'either way the fusion card works once per Layer. Make one by merging 2 or 3 cards at the Fusion Fountain.'] ] },
-    { head: 'KI', items: [
-      ['LEARN IT', 'the Last Grandmaster (the fifth dojo) teaches Ki. Its gauge, the cup on the Layer button, fills as you land blows (faster with a perfect parry) and slowly drains.'],
-      ['RELEASE', 'pick KI on Tab ▸ KI and it takes the Layer button: with about a third of the gauge, release it all: a shockwave, then KI FORM.'],
-      ['KI FORM', 'harder hits while the gauge lasts, a Spirit Cannon shot with every basic attack, and a Ki Bomb that charges twice as fast.'],
-      ['KI SURGE', 'in Ki form, keep holding a full Ki Bomb and it sinks into you: every stat doubles until the gauge runs dry.'],
-      ['TRAINING', 'each release trains Ki, up to level 5; then mastery points go on the KI tab (Inner Power, Deep Well, Quick Gathering, Bomb Heart).'] ] },
-  ] },
-  card: { title: 'WHAT MAKES A CARD STRONG', pages: [
-    { head: 'THE CARD ITSELF', items: [
-      ['RANK', 'F up to SSS+: a higher rank means a stronger spell and stronger passives.'],
-      ['STARS', 'Awaken a card with Souls (A on its card screen): up to ★5, each star +8% to its spell and passives.'],
-      ['ENGRAVING', 'draw a passive out of a spare copy, then set it in a card\'s engraving slot for Souls: one extra passive.'],
-      ['FRAMES', 'Soul Frames change a card\'s look only, never its power.'],
-      ['FUSION', 'merge 2 or 3 cards: x1.5 or x2.2 of their power together. It powers the Guardian Halo and the Fusion Blade.'] ] },
-    { head: 'HOW YOU PLAY IT', items: [
-      ['SETS', 'one card of every monster from a zone completes its set for good: a lasting stat bonus (O).'],
-      ['CHAINS', 'cards cast close together chain: the 2nd hits harder, a 3rd finishes for a big hit and MP back.'],
-      ['REACTIONS', 'a spell meeting another element\'s status (frozen, burning, poisoned, cracked) reacts: Thaw, Steam, Overload, Shatter and more.'],
-      ['DRAW PILE', 'K on the deck page: your spells rotate through the whole deck as you cast, +10% power.'],
-      ['LOADOUTS', 'three saved decks, each with its Q / E / R and fusion card: switch builds in one click.'] ] },
-    { head: 'SPECIAL CARDS AND HELP', items: [
-      ['ARCANA', 'skill cards with moves no monster card has (a gold dot), from summons, hoards and rich chests.'],
-      ['BOND', 'Bond Cards belong to your partner: up to six cast on their own, and merging ranks them up.'],
-      ['FOOD', 'food cards and meals give buffs; a starving hero hits weaker.'],
-      ['KI', 'Ki cards never fuse: feed them other cards at the Fusion Fountain to raise their rank.'],
-      ['RAID CARDS', 'each raid boss\'s card carries its own signature skill, at SSS or SSS+.'],
-      ['LEVEL CARDS', 'no rank: a level that grows from kills for ever, one of each per hunter (Tab ▸ ∞ LEVEL).'] ] },
-  ] },
-};
-const ZX_WIN = { w: 440, img: 1082 / 720 };
-// the window's place, and the body's lines for one page (a keyword, then its words wrapped beside it), cut to fit
-function zxBox() { const W = ZX_WIN.w, H = Math.round(W / ZX_WIN.img), s = W / 1082; return { x: Math.round((VW - W) / 2), y: 18, W, H, s, bx: Math.round((VW - W) / 2 + 100 * s), bw: Math.round(880 * s) }; }
-function zxLines(P, B) {
-  const out = [];
-  for (const [k, s] of P.items) {
-    const kw = textW(k, 7.5) + 6, L = wrap(s, B.bw - 10 - kw, 7);
-    L.forEach((ln, i) => out.push({ k: i ? null : k, kw, ln }));
-    out.push(null);
-  }
-  if (out.length && out[out.length - 1] === null) out.pop();
-  return out;
-}
-ZSCR.explain = {
-  update(game, m) {
-    const X = ZX[m.page] || ZX.layer, n = X.pages.length, k = navInput(), B = zxBox();
-    if (k.l || hit('KeyQ', 'PageUp')) m.cur = (m.cur + n - 1) % n;
-    if (k.r || hit('KeyE', 'PageDown', 'Space')) m.cur = (m.cur + 1) % n;
-    if (clicked(B.x, B.y + 40, B.W / 2, B.H - 40)) m.cur = (m.cur + n - 1) % n; else if (clicked(B.x + B.W / 2, B.y + 40, B.W / 2, B.H - 40)) m.cur = (m.cur + 1) % n;
-    if (k.back || hit('KeyH') || (k.ok && m.cur === n - 1)) { consume('KeyH'); zscrClose(game, m); return; }
-    if (k.ok) m.cur = Math.min(n - 1, m.cur + 1);
-  },
-  draw(game, m, now) {
-    const X = ZX[m.page] || ZX.layer, P = X.pages[m.cur] || X.pages[0], B = zxBox(), s = B.s, im = img('assets/ui_status_warm.png');
-    ctx.fillStyle = 'rgba(10,6,4,0.62)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 6 * RES; ctx.shadowOffsetY = 2 * RES;
-    if (im && im.complete && im.naturalWidth) ctx.drawImage(im, B.x, B.y, B.W, B.H); else zWindow(B.x, B.y + 40, B.W, B.H - 40);
-    ctx.restore();
-    const cy = B.y + 222 * s;
-    text('STATUS WINDOW', B.bx + 2, cy - 6, '#f0d8a8', 7, 'left');
-    text(`${m.cur + 1}/${X.pages.length}`, B.bx + B.bw - 2, cy - 6, '#f0d8a8', 7, 'right');
-    text('?', B.bx + 6, cy + 10, '#ffd23f', 11);
-    text(X.title, B.bx + 15, cy + 10, '#ffd23f', 8.5, 'left');
-    text(P.head, B.bx + B.bw - 2, cy + 10, '#ffffff', 8, 'right');
-    ctx.fillStyle = 'rgba(255,210,63,0.6)'; ctx.fillRect(B.bx, cy + 19, B.bw, 1);
-    // (a full page drops its blank spacer lines before anything is cut)
-    const L0 = zxLines(P, B), lh = 9, room = Math.floor((B.y + 668 * s - (cy + 28)) / lh), L = L0.length > room ? L0.filter(Boolean) : L0, shown = L.slice(0, room);
-    shown.forEach((l, i) => {
-      if (!l) return; const y = cy + 29 + i * lh;
-      if (l.k) text(l.k, B.bx + 4, y, '#ffd27a', 7.5, 'left');
-      text(l.ln, B.bx + 4 + l.kw, y, '#f6eedc', 7, 'left', false);
-    });
-    text('← → or a click: turn the page · Enter: next · Esc: close', VW / 2, Math.min(VH - 8, B.y + B.H + 8), '#d8ccb4', 7);
-  },
-};
-const zxOpen = (game, page, back) => { game.closeMenu(); game.openMenu(zscrMenu('explain', back, { page })); };
-// the Journal's two rows (journal.js jnlAddRow: OVERVIEW, before GUIDE); closing comes back to the Journal
-if (typeof jnlAddRow === 'function') {
-  jnlAddRow({ id: 'zx_layer', title: 'LAYER AND KI', sub: 'Layer, swords, Guardian Halo, Fusion Blade, Ki and Surge in one minute', col: '#9fe8ff', open: (game, m) => zxOpen(game, 'layer', m) });
-  jnlAddRow({ id: 'zx_card', title: 'WHAT MAKES A CARD STRONG', sub: 'Rank, stars, engraving, sets, chains, reactions and more, one line each', col: '#ffd27a', open: (game, m) => zxOpen(game, 'card', m) });
-}
-
-// ================================================================ the inventory book: WALLET on STATS, ? on LAYER and the card screen,
-// and Esc back to where the book was opened from (I2: m.zBack, set by the Soul Altar and the pause menu's HEART row)
-const ZINV = { layerQ: { x: PAGE_L.x + PAGE_L.w - 30, y: 62, w: 16, h: 15 }, cardQ: { x: POP.bx + POP.bw + 6, y: POP.y + 44, w: 16, h: 16 } };
-{
-  const base = updateInventory;
-  updateInventory = (game, m, ...a) => {
-    if (m && !m.picker && !m.circuit) {
-      if (m.open != null && !m.details) {
-        const Q = ZINV.cardQ; if (clicked(Q.x, Q.y, Q.w, Q.h) || hit('KeyH')) { consume('KeyH'); mouse.click = false; zxOpen(game, 'card', m); return; }
-      } else if (m.open == null) {
-        if (m.tab === 'layer') { const Q = ZINV.layerQ; if (clicked(Q.x, Q.y, Q.w, Q.h) || hit('KeyH')) { consume('KeyH'); mouse.click = false; zxOpen(game, 'layer', m); return; } }
-        if (m.tab === 'stats') { const W = ZW.btn; if (clicked(W.x, W.y, W.w, W.h) || hit('KeyM')) { consume('KeyM'); mouse.click = false; game.closeMenu(); game.openMenu(zscrMenu('wallet', m)); return; } }
-        if (m.zBack && !m.findOn && !m.findQ && m.fillSlot == null && !m.placeCard && hit('Escape', 'KeyI')) { consume('Escape', 'KeyI'); const B = m.zBack; HS_VIEW = null; game.closeMenu(); game.openMenu(B); return; }
-      }
-    }
-    return base(game, m, ...a);
-  };
-  const dr = drawInventory;
-  drawInventory = (game, m, now, ...a) => {
-    const r = dr(game, m, now, ...a);
-    if (!m || m.picker || m.circuit) return r;
-    if (m.open != null && !m.details) zscrKey(ZINV.cardQ, '?');
-    else if (m.open == null && m.tab === 'layer') zscrKey(ZINV.layerQ, '?');
-    else if (m.open == null && m.tab === 'stats') zscrKey(ZW.btn, 'WALLET  (M)', ZW.col);
-    return r;
-  };
-}
-
-// ================================================================ I7: THE TRAINING HALL
-// The hub's TRAINING row opens one hall with three tabs, each a front door to a mode that already exists (nothing in the modes
-// changes): DUMMY (the training dummy and its drills, training.js), DOJO (walk into Hearthvale's Dojo, or read the Dojo Road,
-// dojo.js / dojolesson.js) and REACTIONS (the dummy's reactions drill, trainreact.js). Esc goes back to the hub.
-const ZH = { tabs: ['DUMMY', 'DOJO', 'REACTIONS'], col: '#7fc0ff',
-  drills: { free: 'A dummy that never falls: total damage, best hit and damage per second', shield: 'It keeps a shield up toward you: flank it or break its guard', charge: 'It charges down a red lane: dash into it as it lands for a PERFECT DODGE', parry: 'It throws slow bolts: block, or block just as one lands to PARRY it back', chains: 'Practise card chains: the board counts your chain finishes' } };
-function zhRows(game, m) {
-  const pr = game.profile;
-  if (m.tab === 0) return DRILLS.filter(D2 => D2.id !== 'react').map(D2 => ({ k: 'drill', id: D2.id, name: D2.id === 'free' ? 'TRAINING DUMMY' : `${D2.name} DRILL`, sub: ZH.drills[D2.id] || 'Another of the dummy\'s drills (Y changes drill in the hall)', right: 'START', rightCol: ZH.col, col: '#e8f4ff' }));
-  if (m.tab === 1) {
-    const B = typeof dojoBeltOf === 'function' ? dojoBeltOf(pr) : null;
-    return [
-      { k: 'dojo', name: 'ENTER THE HEARTHVALE DOJO', sub: pr.dojoWon ? 'Spar with the Dojo Master again, or take today\'s lesson' : 'Beat the Dojo Master and he teaches you the Spirit Cannon', right: 'GO', rightCol: '#c8e8a0', col: '#e8f4d8' },
-      { k: 'road', name: 'THE DOJO ROAD', sub: B ? `Every master on the road · your belt: ${B.name} · Dojo Seals: ${pr.dojoSeals || 0}` : 'Every master on the road west, and the belts they give', right: 'OPEN', rightCol: '#c8e8a0', col: '#e8f4d8' },
-    ];
-  }
-  const C = typeof TRAIN_REACT === 'object' ? TRAIN_REACT.cycle : [];
-  return [{ k: 'drill', id: 'react', name: 'REACTIONS DRILL', sub: `The dummy wears one status at a time, changing every ${typeof TRAIN_REACT === 'object' ? TRAIN_REACT.every / 1000 : 4} s: set off reactions on it`, right: 'START', rightCol: '#ffd27a', col: '#fff0d0' },
-    ...C.map(([, word, col]) => ({ k: 'drill', id: 'react', name: word.split(' · ')[0], sub: `What reacts with it: ${word.split(' · ')[1] || ''}`, right: '', col }))];
-}
-function zhStart(game, id) {
-  game.closeMenu(); game.goTraining();
-  const w = game.world, T0 = w && w.train, i = typeof DRILLS !== 'undefined' ? DRILLS.findIndex(D2 => D2.id === id) : -1;
-  if (T0 && i > 0) { T0.drill = i - 1; T0.pick = true; }   // (the drill's own switch-over runs: training.js trainingTick)
-}
-function zhDojo(game) {
-  const door = typeof townDoors === 'function' ? townDoors().find(d => d.role === 'dojo' && !d.dojoI) : null;
-  game.closeMenu(); game.goTown('hall');
-  const p = game.world && game.world.player; if (!door || !p) return;
-  p.x = door.x; p.y = door.y + 18; p.dir = 0; enterHouse(game, door);
-}
-ZSCR.hall = {
-  update(game, m) {
-    m.tab = m.tab || 0; const rows = zhRows(game, m), nav = panelNav(m, rows.length, ZH.tabs.length);
-    if (nav.back) { zscrClose(game, m); return; }
-    if (!nav.ok) return; const r = rows[m.cur]; if (!r) return;
-    if (r.k === 'drill') zhStart(game, r.id);
-    else if (r.k === 'dojo') zhDojo(game);
-    else if (r.k === 'road' && typeof dojoRoadMenu === 'function') { game.closeMenu(); game.openMenu(Object.assign(dojoRoadMenu(), { zBack: m })); }
-  },
-  draw(game, m, now) {
-    m.tab = m.tab || 0;
-    panelMenu(m, { title: 'TRAINING HALL', tabs: ZH.tabs, rows: zhRows(game, m), info: ['Y in the hall changes the drill · Esc there comes back to the hub', 'The Dojo is on Hearthvale\'s north street, between the General Store and the Card Hall', 'Fire on frozen, ice on burning, fire on poisoned: watch the word over the dummy'][m.tab],
-      keys: '↑↓ choose · Q / E or ← →: tabs · Enter: go · Esc: back to the hub' }, now);
-  },
-};
-// the Dojo Road opened from the hall comes back to it
-{ const base = updateDojoRoad; updateDojoRoad = (game, m, ...a) => { const B = m.zBack; if (B) { const k = navInput(); if (k.back || k.ok) { game.closeMenu(); game.openMenu(B); return; } } return base(game, m, ...a); }; }
-// the hub's TRAINING row opens the hall
-{
-  const base = hubChoose;
-  hubChoose = (game, id, ...a) => (id === 'training' ? game.openMenu(zscrMenu('hall', game.menu, { tab: 0 })) : base(game, id, ...a));
-  const T = HUB_OPTS.find(o => o.id === 'training'); if (T) T.sub = 'The dummy, the Dojo and the reactions drill';
-}
-
-;
-// ==== js/ztownspots.js ====
-'use strict';
-// I3 (batch 5, 2026-11-27): THE SOUL ALTAR AND THE HALL OF ECHOES IN HEARTHVALE. The Raid Herald's board held raids, the weekly
-// challenge, its shop, the Soul Altar and the Hall of Echoes. The Altar and the Hall now also have places of their own on the
-// plaza by the fountain (worldgen.js VILLAGE.soulAltar / echoHall: the soul-wisp shrine 305:0 between two soul-flame braziers (was the golden box 100:55) south-west of the fountain, near the
-// Herald, and the golden guardian statue 253:0 south-east of it). Walk up to one and Enter opens it; Esc closes it again. The
-// Herald's rows for both stay as they were, so nobody loses the way in.
-const ZTS = { reach: 24, tag: 90,
-  spots: [
-    { id: 'altar', at: () => VILLAGE.soulAltar, label: 'Soul Altar', col: '#d8c8ff', tagY: 40 },
-    { id: 'hall', at: () => VILLAGE.echoHall, label: 'Hall of Echoes', col: '#9fe8ff', tagY: 100 },
-  ] };
-// a spot's place in the world: the middle of the ground just in front of its base
-const ztsPos = S => { const A = S.at(); return { x: A[0] * T + TOWN_OX, y: (A[1] + 1) * T + 4 + TOWN_OY }; };
-function ztsNear(w) {
-  const p = w && w.player; if (!p || !w.overworld || w.interior || w.cave || w.rift || !VILLAGE.soulAltar) return null;
-  let best = null, bd = ZTS.reach;
-  for (const S of ZTS.spots) { const P = ztsPos(S), d = Math.hypot(P.x - p.x, P.y - p.y); if (d < bd) { bd = d; best = S; } }
-  return best ? { S: best, d: bd } : null;
-}
-function ztsOpen(game, S) {
-  if (S.id === 'altar' && typeof soulAltarMenu === 'function') { game.openMenu({ ...soulAltarMenu(), shrine: true }); return true; }
-  if (S.id === 'hall' && typeof echoMenu === 'function') {
-    const b = echoBeaten(game.profile).length;
-    if (b < ECHO.min) { game.toast(echoWait(b), '#ffe9a8'); return true; }
-    game.openMenu({ ...echoMenu(), shrine: true }); return true;
-  }
-  return false;
-}
-// Enter beside one opens it, unless a person with something to say stands nearer
-{
-  const base = townInteract;
-  townInteract = (game, w) => {
-    const N = ztsNear(w);
-    if (N) {
-      const p = w.player; let nearer = false;
-      for (const a of w.actors) if (a.role && !a.away && dist(a, p) < N.d) { nearer = true; break; }
-      if (!nearer && ztsOpen(game, N.S)) return true;
-    }
-    return base(game, w);
-  };
-}
-// the names over them when you come close, and the Enter prompt at their foot (drawn among the world, in its own space)
-{
-  const base = drawSideShrines;
-  drawSideShrines = (w, now, items) => {
-    const r = base(w, now, items);
-    const p = w && w.player; if (!p || !w.overworld || w.interior || !VILLAGE.soulAltar) return r;
-    const N = ztsNear(w);
-    for (const S of ZTS.spots) {
-      const P = ztsPos(S); if (Math.hypot(P.x - p.x, P.y - p.y) > ZTS.tag) continue;
-      items.push({ y: P.y + 40, draw: () => {
-        worldTag([[S.label, S.col, 7.5]], P.x, P.y - S.tagY);
-        if (N && N.S === S && !(window.GAME && GAME.menu)) text(`Enter: ${S.label}`, P.x, P.y + 10, '#ffe9a8', 7);
-      } });
-    }
-    return r;
-  };
-}
-
-;
-// ==== js/journalhub.js ====
-'use strict';
-// I4 (batch 5, 2026-11-27): ONE JOURNAL. The record pages (log, diary and this session, the story journal, the Monster Book, the
-// Fish Book, titles, card sets, curios, relics) overlapped, each behind its own key. They are now the tabs of one Journal:
-// OVERVIEW (the pause menu's Journal list: unlocks, album, caves, guide, explainers) · LOG · DIARY · STORY · MONSTERS · FISH ·
-// TITLES · SETS · CURIOS · RELICS. Each tab is the SAME screen as before, opened with a Journal tab bar along the top.
-// Every old key and button (X log, Y titles, O sets, - the Monster Book, B at a fishing spot, the Curio Collector, the Relic Hall's
-// circle, the story tracker, J on the map) still opens its screen, now with the bar, at its tab. Q / E (LB / RB) or a click/tap on
-// the bar turns the tabs; a screen's own tabs move with [ / ] or PgUp / PgDn (LT / RT). Esc goes back where you came from: the
-// game, or the Journal's OVERVIEW when you came in through the pause menu.
-// Nothing new is saved: the tags live on the open menu only (m.jnl: its tab, m.jnlRet: 'pause' when entered from the pause menu).
-const JNL_TABS = [
-  { id: 'overview', label: 'OVERVIEW', col: '#ffe9a8' },
-  { id: 'log', label: 'LOG', col: '#d8f0a8', lock: 'log' },
-  { id: 'diary', label: 'DIARY', col: '#ffd0e8' },
-  { id: 'story', label: 'STORY', col: '#ffd27a' },
-  { id: 'monsters', label: 'MONSTERS', col: '#c8a8ff' },
-  { id: 'fish', label: 'FISH', col: '#9fd8ff' },
-  { id: 'titles', label: 'TITLES', col: '#e8be64', lock: 'log' },
-  { id: 'sets', label: 'SETS', col: '#d8f0ff', lock: 'sets' },
-  { id: 'curios', label: 'CURIOS', col: '#ffd8a0' },
-  { id: 'relics', label: 'RELICS', col: '#ffb88a' },
-];
-// menu type -> its tab (glog also hosts this file's own pages: m.jpage = 'diary' | 'relics' | 'lock')
-const JNL_TYPE = { glog: 'log', journal: 'story', mbook: 'monsters', tlbook: 'fish', titles: 'titles', sets: 'sets', curio: 'curios', ritual: 'relics' };
-const JNL_BAR = { x: 8, y: 1, h: 13, gap: 2 };
-const jnlTabRect = i => { const n = JNL_TABS.length, w = (VW - JNL_BAR.x * 2 - JNL_BAR.gap * (n - 1)) / n; return { x: JNL_BAR.x + i * (w + JNL_BAR.gap), y: JNL_BAR.y, w, h: JNL_BAR.h }; };
-const jnlIdx = id => JNL_TABS.findIndex(t => t.id === id);
-const jnlLocked = (game, T) => !!(T && T.lock && typeof unlocked === 'function' && !unlocked(game.profile, T.lock));
-// the Journal only exists out in the world, with a hero
-const jnlHere = game => game.scene === 'world' && !!game.profile && !!game.world;
-// every old way in tags its screen with its tab
-{
-  const om = game.openMenu;
-  game.openMenu = function (m, ...a) {
-    try { if (m && !m.jnl && JNL_TYPE[m.type] && jnlHere(this)) m.jnl = JNL_TYPE[m.type]; } catch (e) {}
-    return om.call(this, m, ...a);
-  };
-}
-// a tab's screen, made fresh
-function jnlMake(game, id) {
-  const T = JNL_TABS[jnlIdx(id)], host = page => ({ type: 'glog', tab: 0, cur: 0, scroll: 0, t: 0, jpage: page });
-  if (jnlLocked(game, T)) return { ...host('lock'), jlock: T.lock };
-  if (id === 'log') return logMenu();
-  if (id === 'diary') { const m = host('diary'); if (typeof diaryStart === 'function') diaryStart(m); return m; }
-  if (id === 'story') return journalMenu(game);
-  if (id === 'monsters') return monsterBookMenu();
-  if (id === 'fish') return fishBook(null);
-  if (id === 'titles') return titlesMenu();
-  if (id === 'sets') return setsMenu();
-  // (from the Journal the curios are the record only: they are handed in to the collector in person, curios.js)
-  if (id === 'curios') return { ...curioMenu(), jnlView: true };
-  if (id === 'relics') { const w = game.world, p = w && w.player; return w && w.hall && p && typeof nearRite === 'function' && nearRite(w, p) ? riteMenu() : host('relics'); }
-  return null;
-}
-// the OVERVIEW tab: the pause menu, on its Journal list
-function jnlOverview(ret) {
-  const pm = pauseMenu(), i = pauseRowIdx('journal');
-  pm.view = 'journal'; pm.t = 0; pm.jcur = 0; pm.jnl = 'overview'; pm.jnlRet = ret; pm.jnlKeyed = ret !== 'pause';
-  if (i >= 0) pm.cur = i;
-  return pm;
-}
-function jnlGo(game, from, id) {
-  const ret = from.type === 'pause' ? (from.jnlKeyed ? from.jnlRet : 'pause') : from.jnlRet;
-  const nm = id === 'overview' ? jnlOverview(ret) : jnlMake(game, id); if (!nm) return;
-  nm.jnl = id; nm.jnlRet = ret;
-  game.closeMenu(); game.openMenu(nm);
-}
-// (a screen in the middle of something keeps the keys: the Ritual forging, a card held up in the Monster Book, a page of the overview)
-const jnlCanSwitch = m => !(m.type === 'ritual' && m.st !== 'pick') && !(m.type === 'mbook' && m.card) && !(m.type === 'pause' && m.view !== 'journal');
-function jnlSwitchInput(game, m) {
-  if (!jnlCanSwitch(m)) return false;
-  const n = JNL_TABS.length, i = Math.max(0, jnlIdx(m.jnl)); let to = null;
-  if (hit('KeyQ')) to = (i + n - 1) % n; else if (hit('KeyE')) to = (i + 1) % n;
-  JNL_TABS.forEach((t, j) => { const B = jnlTabRect(j); if (clicked(B.x, B.y, B.w, B.h)) to = j; });
-  consume('KeyQ', 'KeyE');
-  if (to == null) return false;
-  mouse.click = false;
-  if (to !== i) jnlGo(game, m, JNL_TABS[to].id);
-  return true;
-}
-// a screen's own tabs: [ / ] and PgUp / PgDn press its Q / E
-function jnlInnerKeys() {
-  if (hit('BracketLeft', 'PageUp')) pressed.add('KeyQ');
-  if (hit('BracketRight', 'PageDown')) pressed.add('KeyE');
-}
-// after a screen closes itself: entered from the pause menu, Esc comes back to the Journal's OVERVIEW
-function jnlAfter(game, m) {
-  if (!game.menu && m.jnlRet === 'pause' && jnlHere(game)) game.openMenu(jnlOverview('pause'));
-}
-function drawJnlBar(game, m) {
-  const cur = jnlIdx(m.jnl);
-  ctx.fillStyle = 'rgba(12,8,6,0.94)'; ctx.fillRect(0, 0, VW, JNL_BAR.y + JNL_BAR.h + 1);
-  ctx.fillStyle = 'rgba(201,168,90,0.55)'; ctx.fillRect(0, JNL_BAR.y + JNL_BAR.h + 1, VW, 0.8);
-  JNL_TABS.forEach((T, i) => {
-    const B = jnlTabRect(i), on = i === cur, lock = jnlLocked(game, T), hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
-    ctx.fillStyle = on ? 'rgba(90,58,30,0.98)' : hov ? 'rgba(58,38,22,0.95)' : 'rgba(34,22,14,0.95)'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
-    ctx.strokeStyle = on ? T.col : 'rgba(201,168,90,0.5)'; ctx.lineWidth = on ? 1 : 0.7; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
-    text(T.label, B.x + B.w / 2, B.y + B.h / 2 + 0.4, on ? T.col : lock ? '#a89c88' : '#e8e2cf', 7);
-  });
-}
-// ---- this file's own pages (hosted on the log's menu type, which main.js already knows)
-function jnlRelicRows(pr) {
-  const on = new Set((pr.pedestals || []).filter(Boolean));
-  return (pr.relics || []).slice().sort((a, b) => (on.has(b.uid) - on.has(a.uid)) || b.tier - a.tier)
-    .map(r => ({ icon: r.icon, name: r.name, sub: `${relicLine(r)}${on.has(r.uid) ? ' · on a pedestal' : ''}`, col: rankColor(r.tier), right: on.has(r.uid) ? '◆' : '', rightCol: '#ffd27a' }));
-}
-function updateJnlPage(game, m, dt) {
-  m.t = (m.t || 0) + dt;
-  if (m.jpage === 'diary') {
-    const pr = game.profile, D = pr.diary || [], back = hit(...KEYS_BACK);
-    diaryNav(m, D.length);
-    // (this session so far, as the title's recap will say it; counted once a second)
-    if (!m.recapAt || m.t - m.recapAt > 1000) { m.recapAt = m.t || 1; const R0 = game.recap0; let R = null; try { R = R0 && R0.pr === pr && typeof recapBuild === 'function' ? recapBuild(R0) : null; } catch (e) {} m.recap = R; }
-    if (back) game.closeMenu();
-    return;
-  }
-  const n = m.jpage === 'relics' ? jnlRelicRows(game.profile).length : 0, nav = panelNav(m, n, 0);
-  if (nav.back) game.closeMenu();
-}
-function drawJnlPage(game, m, now) {
-  const pr = game.profile;
-  if (m.jpage === 'diary') {
-    const R = m.recap, head = R ? `Tonight so far: ${R.time} · ${R.parts.slice(0, 4).join(' · ')}` : 'Tonight so far: a quiet start';
-    diaryDraw(game, m, pr.diary || [], pr, now, { y: 24, head, keys: '↑↓ read back · ←→ a page at a time · Q / E: Journal tabs · Esc: close' });
-    return;
-  }
-  if (m.jpage === 'lock') {
-    const U = typeof UNLOCK_BY === 'object' && UNLOCK_BY[m.jlock], lv = U && isFinite(U.lv) ? U.lv : null;
-    panelMenu(m, { title: JNL_TABS[jnlIdx(m.jnl)] ? JNL_TABS[jnlIdx(m.jnl)].label : 'JOURNAL', rows: [], empty: lv ? `This page opens at level ${lv}` : 'This page opens later on your journey', info: U ? U.how : '', keys: 'Q / E: Journal tabs · Esc close' }, now);
-    return;
-  }
-  const R = typeof resonanceOf === 'function' ? resonanceOf(pr) : [], rows = jnlRelicRows(pr);
-  panelMenu(m, { title: `RELICS  ${rows.length}`, rows, empty: 'No relics yet: Guardians, mini bosses and black holes drop them',
-    info: R.length ? R.slice(0, 3).map(x => `${x.name}: ${resoText(x)}`).join(' · ') : 'Matching relics on the Relic Hall pedestals at home wake a resonance',
-    keys: '↑↓ look · the Relic Hall at home holds the pedestals and the Ritual · Esc close' }, now);
-}
-// ---- the wrappers: each tagged screen reads the bar first, then runs exactly as before; the bar is drawn on top
-for (const [u, d] of [['updateLog', 'drawLog'], ['updateJournal', 'drawJournal'], ['updateMonsterBook', 'drawMonsterBook'], ['updateFishBook', 'drawFishBook'], ['updateTitlesMenu', 'drawTitlesMenu'], ['updateSets', 'drawSets'], ['updateCurio', 'drawCurio'], ['updateRitual', 'drawRitual']]) {
-  const bu = window[u], bd = window[d]; if (typeof bu !== 'function' || typeof bd !== 'function') continue;
-  window[u] = function (game, m, ...a) {
-    if (!m || !m.jnl) return bu.call(this, game, m, ...a);
-    if (!jnlHere(game)) { m.jnl = null; return bu.call(this, game, m, ...a); }
-    if (jnlSwitchInput(game, m)) return;
-    jnlInnerKeys();
-    const r = m.jpage ? updateJnlPage(game, m, a[0] || 0) : bu.call(this, game, m, ...a);
-    jnlAfter(game, m);
-    return r;
-  };
-  window[d] = function (game, m, ...a) {
-    const r = m && m.jpage ? drawJnlPage(game, m, a[0]) : bd.call(this, game, m, ...a);
-    if (m && m.jnl && jnlHere(game) && jnlCanSwitch(m)) drawJnlBar(game, m);
-    return r;
-  };
-}
-// OVERVIEW: the pause menu's Journal list gets the bar too; reached by a key (not the pause menu), Esc leaves the Journal
-{
-  const up = updatePause;
-  updatePause = (game, m, dt) => {
-    if (m.view === 'journal' && jnlHere(game)) {
-      m.jnl = 'overview';
-      if (jnlSwitchInput(game, m)) return;
-      if (m.jnlKeyed && hit(...KEYS_BACK) && (m.t || 0) > 120) { consume(...KEYS_BACK); game.closeMenu(); return; }
-    }
-    return up(game, m, dt);
-  };
-  const dp = drawPause;
-  drawPause = (game, m, now) => {
-    const r = dp(game, m, now);
-    if (m.view === 'journal' && jnlHere(game)) { m.jnl = 'overview'; drawJnlBar(game, m); }
-    return r;
-  };
-}
-// a controller: in a Journal screen LT / RT press [ / ] (the screen's own tabs); in play they stay block and the third spell
-if (typeof PAD_BTN === 'object') for (const [b, key] of [[6, 'BracketLeft'], [7, 'BracketRight']]) {
-  const base = PAD_BTN[b];
-  PAD_BTN[b] = () => (!padPlay() && window.GAME && GAME.menu && GAME.menu.jnl ? key : base());
-}
-
-;
-// ==== js/winterhearth.js ====
-'use strict';
-// K4 WINTER HEARTH (batch 6, 2026-11-27, the user: "BUILD IT"). From 18 to 31 December (real calendar: the same window as the
-// Winter Hearth letter, mail.js MAIL_HOLIDAYS 'christmas', read from there) Hearthvale dresses for winter:
-//   SNOW      a light, calm snowfall: town air's own Frostmere snowflakes (townair.js TAIR_LOOK[3]) over Hearthvale instead of
-//             its petals, a little slower. Still only a dozen flakes on screen.
-//   GARLANDS  a thin pine garland along the front eave of every house in town (bank 013), sagging a little between nails,
-//             with red berries and small gold bows (at night the bows glow softly). Anchors set by hand per house picture.
-//   LANTERNS  the Homecoming's string of paper lanterns (homecoming.js hcGarland), smaller, over the Dojo lane where it meets
-//             the plaza: its two posts stand in the pair of round hedges either side of the lane (tiles 22 and 26, row 12).
-//   MARKET    a small market stall (the Harvest Stall art, home_art 040:1) on the plaza's open sand south-east of the fountain
-//             (tiles 25.7-27.6, rows 22-23: clear of the spawn point, the benches, the road, the lanes and every door), with a
-//             vendor behind it. Enter beside it opens WINTER MARKET: warm treats and three winter decorations (only sold here,
-//             in the house catalogue they show as locked with where to find them).
-// Nothing is saved but what you buy (pr.items, pr.home.stock: the existing fields). Test: window.__whForce = true / false.
-// Lantern Night (lanternnight.js) shares the stall: when both are on, the stall sells both lists.
-const WHX = {
-  look: { cols: ['#ffffff', '#e8f2ff', '#f4f8ff'], size: 2, fall: 9, sway: 12, glow: false },
-  // the stall: its centre, the line its base stands on (village tiles), and its blocked foot
-  stall: { tx: 26.6, ty: 23.94, art: '040:1', reach: 30, tag: 58 },
-  arch: { tx: 24.4, ty: 12.9, half: 32 },
-  vendor: '117',
-  treats: [['warmmilk', 70], ['carrotcake', 110], ['pie', 150], ['cheesetoast', 240]],
-  decor: [
-    { id: 'wh_lantern', name: 'Hearth Lantern', fx: 'ember', art: '034:0', gold: 2500, comfort: 3 },
-    { id: 'wh_shrub', name: 'Snowy Shrub', fx: 'frost', art: '034:6', gold: 2000, comfort: 2 },
-    { id: 'wh_mat', name: 'Frosted Mat', fx: 'frost', art: '006:5', gold: 1500, comfort: 2, flat: true },
+// THE FIRST DAY (onboarding, 2026-11-28, the user: "if 1000 people play i want atleast 20 to be players"; BUILD IT). A new player
+// used to go title > class > a 9-row colour editor > A WARNING > a wall of 500 partners > a second loading screen > the hub
+// lobby > inside the house > out to find a monster. Now:
+//   5. NAME AND START   after the class, one short step: a name (filled in, editable, a die for another) and START, with
+//                       "Customize look" opening the full editor (ui.js customMenu). The look stays the class's own.
+//   4. STARTER PARTNERS six good starters in big cards, one line each; "See all" (or Tab) opens the full list (charmake.js).
+//   1. NO SECOND LOAD   a hero made in a slot with no hero yet takes the world already built for the title (its seed is
+//                       WORLD_SEED, so the next load builds the very same world) and starts at once (ui.js customDone).
+//                       Replacing a saved hero still reloads once, as before, for a new world: main.js then starts them here.
+//   2. NO LOBBY         a new hero goes straight into the world; the hub is unchanged for everyone else.
+//   6. OUTDOORS         just outside the front door in Hearthvale in the morning (a new hero's clock starts at DAY.start),
+//                       Grandpa beside the door, and a few Puddle Slimes past the west bridge. The very first kill always
+//                       drops a card (once per hero).
+//   3. GRANDPA          instead of the warning: Grandpa's warm send-off in the talk box and a first goal, "Grandpa's errand":
+//                       bring him a card from a slime on the road west. It is the quest tracker's first line, with a green
+//                       pointer (to the slimes, then back to him). Talk to him with the card: a small gift, and he sends you
+//                       on to the Gate Warden (Chapter I).
+// Kept on the hero as pr.firstDay = { step: 'start' | 'card' | 'home' | 'done', kill: 1 once the first kill's card is
+// settled, at }. Only new heroes get it, so every older save simply has none and nothing here touches them.
+const FIRSTDAY = {
+  col: '#8fffb0', edge: '#103a20', gold: 100, slimes: 3, nameMax: 12,
+  // the errand pointer's own ring at the screen's edge (chapters.js drawGoalPointer: 0 the story, 1 the return arrow and Homecoming)
+  slot: 2,
+  // the starters, best first (only those the partner list really offers are shown, charmake.js charList): four townsfolk and two
+  // monsters with their own fighting art. Every partner grows the same way; the lines are who they are.
+  starters: [
+    ['n121', 'Squire Rowan', 'A steady shield and a brave heart. Never leaves your side.'],
+    ['n112', 'Ranger Faye', 'Quick and keen-eyed. Usually the first one into a fight.'],
+    ['n114', 'Priestess Sera', 'Calm and kind, and very hard to rattle.'],
+    ['n115', 'Monk Bao', 'Iron stance, gentle smile. Takes a hit and keeps going.'],
+    ['n126', 'Veteran Kord', 'Old scars, old tricks. He has walked every road.'],
+    ['n131', 'Golden Paladin', 'A long march behind him, and he never seems to tire.'],
+    ['nz067', 'Hunter Hask', 'Patient and sure. Hardly ever misses.'],
+    ['nz068', 'Strongman Brok', 'Carries twelve barrels for fun. Carries friends too.'],
   ],
-  // the garland's nails along each house picture's front eave (bank 013 frame -> frame-local pixels, left to right)
-  eaves: {
-    1: [[6, 49], [26, 42], [48, 37], [70, 42], [90, 49]], 2: [[2, 45], [13, 38], [24, 32], [35, 38], [46, 45]], 3: [[2, 45], [13, 38], [24, 32], [35, 38], [46, 45]],
-    4: [[3, 45], [13, 38], [24, 33], [35, 38], [46, 45]], 5: [[4, 32], [14, 35], [24, 36], [34, 35], [44, 32]], 7: [[4, 32], [14, 35], [24, 36], [34, 35], [44, 32]],
-    8: [[4, 32], [14, 35], [24, 36], [34, 35], [44, 32]], 9: [[19, 41], [29, 44], [38, 45], [47, 44], [57, 41]], 10: [[17, 34], [27, 37], [37, 38], [47, 37], [57, 34]],
-    12: [[28, 38], [37, 35], [46, 34], [55, 35], [64, 38]], 13: [[6, 50], [21, 40], [36, 32], [51, 40], [66, 50]], 14: [[22, 33], [32, 37], [41, 38], [50, 37], [60, 33]],
-  },
+  monsters: [
+    ['m007', 'Axe Lupine', 'A wolf with an axe and a big, loyal heart.'],
+    ['m202', 'Royal Soldier', 'Drilled, polite and always ready.'],
+    ['m027', 'Royal Guard', 'Heavy armour, steady feet.'],
+    ['m030', 'Shadow Squire', 'Quiet as a shadow, fierce in a fight.'],
+    ['m019', 'Orc Raider', 'Gruff, loud, and fiercely loyal once won over.'],
+  ],
+  rule: 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; then it is goodbye, with a keepsake.',   // (LIST2 decision 2)
 };
-// the winter decorations: into the house catalogue (locked there: only the market sells them), tinted the luxhome way when it is loaded
-for (const d of WHX.decor) {
-  if (decorOf(d.id)) continue;
-  let art = d.art;
-  if (typeof LUX === 'object' && typeof HA === 'object' && HA.frames[d.art]) { art = `lux:${d.fx}:${d.art}`; HA.frames[art] = HA.frames[d.art]; }
-  HOME_DECOR.push({ id: d.id, name: d.name, art, gold: d.gold, comfort: d.comfort, flat: d.flat, need: [() => false, 'Sold at the Winter Market in Hearthvale (18-31 Dec)'] });
+const fdState = pr => (pr && pr.firstDay) || null;
+const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
+// (2026-11-30: also 'shore' and 'house', the beach quest's steps, beachstart.js)
+// (and 'fuse', the fountain step after Grandpa, 2026-11-30)
+const fdActive = pr => { const F = fdState(pr); return !!F && (F.step === 'card' || F.step === 'home' || F.step === 'shore' || F.step === 'fuse' || F.step === 'house'); };
+// a brand-new hero (ui.js customDone): the first day starts with their first step into the world
+// (LIST2 item 6: the FIRST STEPS list is made here too, at real hero creation, not in newProfile; funnel.js adds its record)
+// (2026-11-30: a hero who will wake on Driftwood Shore gets no FIRST STEPS list: the beach quest teaches the same things one at a time
+// and gives its rewards at the end, beachstart.js bsFinish)
+function fdNewHero(pr) { if (pr) { pr.firstDay = { step: 'start', at: Date.now() }; if (typeof bsReg === 'function' && typeof BEACH === 'object') pr.fgoals = { on: false, shore: true }; else if (typeof fgoalStart === 'function') fgoalStart(pr); } return pr; }
+// LIST2 item 4: the errand's guidance lives its full life on screen (calmpop.js), the next message waits
+const fdToast = (game, str, col) => (typeof calmPriorityToast === 'function' ? calmPriorityToast(game, str, col) : game.toast(str, col));
+const fdGuest = game => !!(game && game.net && game.net.role === 'guest');
+// item 1: can this hero start in the world already built? Only when no hero of this slot owns WORLD_SEED (a slot with no hero
+// built its title world from the spare seed, zch_world_seed, worldgen.js readWorldSeed), and never for a co-op guest's page.
+function fdCanStartHere(game) {
+  try { if (/[?&](seed|join)=/.test(location.search)) return false; } catch (e) { return false; }
+  if (game.net || typeof WORLD_SEED === 'undefined' || typeof makeOverworld !== 'function') return false;
+  return !(game.saved && game.saved.worldSeed === WORLD_SEED);
 }
-// is it Winter Hearth? (the letter's own window; checked at most once a second)
-function whxOn() {
-  if (typeof window.__whForce === 'boolean') return window.__whForce;
-  const t = Date.now(); if (whxOn.at && t - whxOn.at < 1000) return whxOn.v;
-  const H = typeof MAIL_HOLIDAYS === 'object' && MAIL_HOLIDAYS.find(h => h.id === 'christmas'), from = H ? H.from : [12, 18], to = H ? H.to : [12, 31];
-  const d = new Date(t), md = (d.getMonth() + 1) * 100 + d.getDate();
-  whxOn.at = t; whxOn.v = md >= from[0] * 100 + from[1] && md <= to[0] * 100 + to[1];
-  return whxOn.v;
+
+// ---------------------------------------------------------------- 5. the name step (a 'custom' menu with m.fdQuick)
+function fdQuickMenu(game, cls) {
+  const m = customMenu(cls, null), C = CLASSES[cls];
+  if (!C.chef) m.name = randomHeroName('Hero');
+  // (on a phone the name box only takes focus when tapped, so the keyboard does not cover the screen at once)
+  return Object.assign(m, { fdQuick: true, fdFrom: true, fdCur: typeof TOUCH !== 'undefined' && TOUCH.on ? 1 : 0, t: 0 });
 }
-// out in Hearthvale itself (the east end of the overworld), not in a house, cave or rift
-const whxInTown = w => !!(w && w.overworld && !w.interior && !w.cave && !w.rift && w.player && w.player.x >= TOWN_OX - 4);
-// the stall is out when Winter Hearth or Lantern Night is on (lanternnight.js lnxOn)
-const whxLantern = () => typeof lnxOn === 'function' && lnxOn();
-const whxStallOn = () => whxOn() || whxLantern();
-const whxStallPos = () => ({ x: WHX.stall.tx * T + TOWN_OX, y: WHX.stall.ty * T + TOWN_OY });
-// 1. SNOW: Frostmere's flakes over Hearthvale while it lasts
-{
-  const base = drawTownAir;
-  drawTownAir = (world, cam, now) => {
-    if (!cam || !whxOn() || tairTown(cam.x + WVW / 2) !== 'hv') return base(world, cam, now);
-    const keep = TAIR_LOOK.hv; TAIR_LOOK.hv = WHX.look;
-    try { return base(world, cam, now); } finally { TAIR_LOOK.hv = keep; }
-  };
-}
-// 2. GARLANDS: Hearthvale's houses, found once per object list
-function whxHouses(w) {
-  const OB = w.objects || [];
-  if (w._whxSrc !== OB || w._whxN !== OB.length) { w._whxSrc = OB; w._whxN = OB.length; w._whxH = OB.filter(o => o.bank === '013' && WHX.eaves[o.fi] && o.x >= TOWN_OX - 4); }
-  return w._whxH;
-}
-function whxGarland(o, now, night) {
-  const rec = objRec('013', o.fi), A = WHX.eaves[o.fi]; if (!rec || !A) return;
-  const ox = Math.round(o.x + rec[4]), oy = Math.round(o.y + rec[5]), sag = 1.5;
-  ctx.save(); ctx.globalAlpha = 1;
-  for (let k = 0; k < A.length - 1; k++) {
-    const [ax, ay] = A[k], [bx, by] = A[k + 1], n = Math.max(1, Math.ceil(Math.max(Math.abs(bx - ax), Math.abs(by - ay))));
-    for (let i = 0; i <= n; i++) {
-      const u = i / n, x = Math.round(ox + ax + (bx - ax) * u), y = Math.round(oy + ay + (by - ay) * u + sag * Math.sin(Math.PI * u));
-      ctx.fillStyle = '#2e5e34'; ctx.fillRect(x, y, 1, 1);
-      ctx.fillStyle = i % 2 ? '#5a9a4a' : '#2e5e34'; ctx.fillRect(x, y - 1, 1, 1);
-    }
-    // a cluster of red berries where it hangs lowest
-    const mx = Math.round(ox + (ax + bx) / 2), my = Math.round(oy + (ay + by) / 2 + sag);
-    ctx.fillStyle = '#d8453a'; ctx.fillRect(mx, my + 1, 2, 2); ctx.fillStyle = '#96281f'; ctx.fillRect(mx, my + 2, 1, 1); ctx.fillStyle = '#ffb0a0'; ctx.fillRect(mx + 1, my + 1, 1, 1);
+const FDQ = { name: { x: 352, y: 128, w: 196, h: 22 }, dice: { x: 552, y: 128, w: 22, h: 22 }, start: { x: 352, y: 170, w: 222, h: 26 }, look: { x: 352, y: 206, w: 222, h: 22 }, hero: { x: 178, y: 236 } };
+function fdQuickUpdate(game, m, dt) {
+  m.dirT += dt; m.t = (m.t || 0) + dt;
+  const onName = m.fdCur === 0, up = hit('ArrowUp'), down = hit('ArrowDown') || hit('Tab'), go = () => { m.fdCur = 1; customDone(game, m); };
+  if (!onName && typed.some(ch => /^[\w \-']$/.test(ch))) m.fdCur = 0;   // (start typing anywhere: the letters go into the name)
+  if (m.fdCur === 0) {
+    for (const ch of typed) if (/^[\w \-']$/.test(ch) && m.name.length < FIRSTDAY.nameMax) m.name += ch;
+    if (hit('Backspace')) m.name = m.name.slice(0, -1);
+    if (hit('ArrowLeft') || hit('ArrowRight')) m.name = randomHeroName(m.name);   // (a gamepad can't type: ←→ rolls a name)
+  } else {
+    if (hit('KeyW')) m.fdCur = Math.max(0, m.fdCur - 1);
+    if (hit('KeyS')) m.fdCur = Math.min(2, m.fdCur + 1);
   }
-  // small gold bows on the nails between; a soft warm glow on them at night
-  for (let k = 1; k < A.length - 1; k++) {
-    const x = ox + A[k][0], y = oy + A[k][1];
-    if (night > 0.2) { ctx.globalAlpha = 0.25 * night * (0.8 + 0.2 * Math.sin(now / 900 + k + o.x)); ctx.fillStyle = '#ffd27a'; ctx.beginPath(); ctx.arc(x + 0.5, y, 3, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }
-    ctx.fillStyle = '#ffd27a'; ctx.fillRect(x - 1, y - 1, 1, 1); ctx.fillRect(x + 1, y - 1, 1, 1); ctx.fillStyle = '#e8a83a'; ctx.fillRect(x, y, 1, 1);
+  if (up) m.fdCur = Math.max(0, m.fdCur - 1);
+  if (down) m.fdCur = (m.fdCur + 1) % 3;
+  m.row = m.fdCur === 0 ? 0 : customRows(m).length - 1;   // (phonetype.js offers the keyboard while the row is the name)
+  if (clicked(FDQ.dice.x, FDQ.dice.y, FDQ.dice.w, FDQ.dice.h)) { m.fdCur = 0; m.name = randomHeroName(m.name); }
+  else if (clicked(FDQ.name.x, FDQ.name.y, FDQ.name.w, FDQ.name.h)) m.fdCur = 0;
+  const openLook = () => { m.fdQuick = false; m.row = 0; };
+  if (clicked(FDQ.look.x, FDQ.look.y, FDQ.look.w, FDQ.look.h)) { openLook(); return; }
+  if (clicked(FDQ.start.x, FDQ.start.y, FDQ.start.w, FDQ.start.h)) { go(); return; }
+  if (hit('Escape')) { game.menu = { type: 'class', cur: m.cls, sure: true }; return; }
+  // (on the name, J and F are letters: only Enter starts)
+  if (hit('Enter', 'NumpadEnter') || (!onName && hit('KeyJ', 'KeyF', 'Space'))) { consume('Enter'); if (m.fdCur === 2) openLook(); else go(); }
+}
+function fdQuickDraw(game, m, now) {
+  const vg = ctx.createRadialGradient(VW * 0.3, VH * 0.55, 30, VW / 2, VH / 2, VW * 0.75);
+  vg.addColorStop(0, 'rgba(48,32,20,0.8)'); vg.addColorStop(1, 'rgba(4,2,12,0.96)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  goldTitle('NAME YOUR HERO', VW / 2, 26, 15, now);
+  const C = CLASSES[m.cls], H = FDQ.hero, look = lookOf(m);
+  // the hero on a soft lit stone, turning through their facings
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const pg = ctx.createRadialGradient(H.x, H.y, 2, H.x, H.y, 64); pg.addColorStop(0, 'rgba(255,214,120,0.45)'); pg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(H.x, H.y, 64, 18, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  ctx.fillStyle = '#382518'; ctx.beginPath(); ctx.ellipse(H.x, H.y + 3, 42, 11, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#6a6488'; ctx.beginPath(); ctx.ellipse(H.x, H.y, 40, 9, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#d8a850'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(H.x, H.y, 40, 9, 0, 0, Math.PI * 2); ctx.stroke();
+  const dir = [2, 1, 0, 3][Math.floor(now / 1500) % 4];
+  drawPlayerPreview(m.cls, look, customWlook(game, m), 'idle', dir, H.x, H.y, 4.2, now, true);
+  text(m.name || ' ', H.x, 270, '#ffffff', 12);
+  text(className(m.cls), H.x, 286, '#e8be64', 8.5);
+  if (C.title) text(C.title, H.x, 299, '#8fd0ff', 7.5);
+  // the name, START and the look
+  text('Name', FDQ.name.x, FDQ.name.y - 10, m.fdCur === 0 ? '#ffd23f' : '#e8e2cf', 9, 'left');
+  panel(FDQ.name.x, FDQ.name.y, FDQ.name.w, FDQ.name.h, m.fdCur === 0 ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
+  text(m.name + (m.fdCur === 0 && Math.floor(now / 450) % 2 ? '|' : ''), FDQ.name.x + 8, FDQ.name.y + 11, '#ffffff', 10, 'left');
+  panel(FDQ.dice.x, FDQ.dice.y, FDQ.dice.w, FDQ.dice.h, '#8a6ad0', 'rgba(50,33,21,0.92)'); text('🎲', FDQ.dice.x + 11, FDQ.dice.y + 11, '#d8c8ff', 9);
+  const S = FDQ.start, L = FDQ.look;
+  if (m.fdCur === 1) { ctx.fillStyle = 'rgba(255,210,63,0.12)'; rrect(ctx, S.x - 4, S.y - 3, S.w + 8, S.h + 6, 6); ctx.fill(); }
+  if (m.fdCur === 2) { ctx.fillStyle = 'rgba(255,210,63,0.12)'; rrect(ctx, L.x - 4, L.y - 3, L.w + 8, L.h + 6, 6); ctx.fill(); }
+  popupButton({ ...S, label: 'START  ▸', primary: true, col: '#ffd27a' }, now);
+  popupButton({ ...L, label: 'Customize look', on: m.fdCur === 2, col: '#8fd0ff' }, now);
+  text('Your look can change any time at the Stylist in town.', S.x + S.w / 2, L.y + L.h + 14, '#c9c1a8', 7.5);
+  text(m.fdCur === 0 ? 'Type a name · ←→ or 🎲: another name · Enter: start · ↓: more · Esc: back' : '↑↓ choose · Enter: pick · type to rename · Esc: back', VW / 2, 346, '#b8ae96', 7.5);
+}
+
+// ---------------------------------------------------------------- 4. the starter partners
+const FDP = { w: 178, h: 104, gap: 10, y0: 52, see: { x: VW / 2 + 8, y: 282, w: 150, h: 22 }, pick: { x: VW / 2 - 158, y: 282, w: 150, h: 22 } };
+const fdpCell = i => { const x0 = (VW - (FDP.w * 3 + FDP.gap * 2)) / 2; return { x: x0 + (i % 3) * (FDP.w + FDP.gap), y: FDP.y0 + Math.floor(i / 3) * (FDP.h + FDP.gap), w: FDP.w, h: FDP.h }; };
+let FD_STARTERS = null;
+function fdStarters() {
+  if (FD_STARTERS && FD_STARTERS.length) return FD_STARTERS;
+  const has = (tab, id) => { try { return charList(tab).some(c => c.id === id); } catch (e) { return false; } };
+  const folk = FIRSTDAY.starters.filter(s => has('n', s[0])), mons = FIRSTDAY.monsters.filter(s => has('m', s[0]));
+  const out = [...folk.slice(0, 4), ...mons.slice(0, 2)];
+  for (const s of [...folk.slice(4), ...mons.slice(2)]) if (out.length < 6) out.push(s);
+  // (should the lists ever change: any townsfolk with their own fighting art fill the rest)
+  if (out.length < 6) { try { for (const c of charList('n')) { if (out.length >= 6) break; const S = charSrc(c.id); if (S && charOwn(S, 'atk1') && !out.some(o => o[0] === c.id)) out.push([c.id, c.name, 'Ready to walk the road with you.']); } } catch (e) {} }
+  return (FD_STARTERS = out.map(([id, name, line]) => ({ id, name: (typeof charName === 'function' && charName(id)) || name, line })));
+}
+function fdStarterMenu(back) { return { type: 'fdpartner', back, cur: 0 }; }
+function fdSeeAll(game, m) { const cp = charPick(m.back, 'partner'); cp.fdBack = m; game.menu = cp; }
+function updateFdPartner(game, m) {
+  const L = fdStarters(); if (!L.length) { fdSeeAll(game, m); return; }
+  const k = navInput(), n = L.length; m.cur = Math.min(m.cur, n - 1);
+  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
+  if (k.u || k.d) m.cur = (m.cur + 3) % (n > 3 ? 6 : n) % n;
+  for (let i = 0; i < n; i++) { const R = fdpCell(i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
+  if (hit('Tab') || btnHit(FDP.see)) { consume('Tab'); fdSeeAll(game, m); return; }
+  if (btnHit(FDP.pick)) k.ok = true;
+  if (k.back) { game.menu = m.back; return; }
+  if (k.ok) { const B = m.back; B.partner = L[m.cur].id; customDone(game, B); }
+}
+function drawFdPartner(game, m, now) {
+  ctx.fillStyle = 'rgba(6,6,14,0.93)'; ctx.fillRect(0, 0, VW, VH);
+  goldTitle('CHOOSE YOUR PARTNER', VW / 2, 22, 14, now);
+  text('Someone to walk the road with you. Here are six good friends to start with.', VW / 2, 39, '#e8e2cf', 8);
+  const L = fdStarters();
+  ctx.imageSmoothingEnabled = false;
+  L.forEach((P, i) => {
+    const R = fdpCell(i), on = i === m.cur, S = charSrc(P.id);
+    panel(R.x, R.y, R.w, R.h, on ? '#ffd23f' : '#5a4630', on ? 'rgba(70,52,22,0.95)' : 'rgba(30,20,13,0.94)');
+    ctx.fillStyle = on ? 'rgba(255,214,120,0.14)' : 'rgba(0,0,0,0.25)'; rrect(ctx, R.x + 5, R.y + 5, 58, R.h - 10, 4); ctx.fill();
+    (on ? drawCharWalking : drawCharThumb)(P.id, R.x + 34, R.y + R.h - 12, 52, 78, 2, now);
+    text(P.name, R.x + 70, R.y + 16, on ? '#ffd23f' : '#ffffff', 9, 'left');
+    text(`${P.id[0] === 'm' ? 'Monster' : 'Townsfolk'}${S && charOwn(S, 'atk1') ? ' · own attacks' : ''}`, R.x + 70, R.y + 29, '#9fd8ff', 7, 'left');
+    wrap(P.line, R.w - 78, 7.5).slice(0, 4).forEach((ln, j) => text(ln, R.x + 70, R.y + 46 + j * 11, '#e8e2cf', 7.5, 'left', false));
+  });
+  popupButton({ ...FDP.pick, label: 'CHOOSE  [Enter]', primary: true, col: '#ffd27a' }, now);
+  popupButton({ ...FDP.see, label: 'See all  [Tab]', col: '#8fd0ff' }, now);
+  let sz = 7.5; while (sz > 7 && textW(FIRSTDAY.rule, sz) > VW - 24) sz -= 0.25;
+  text(FIRSTDAY.rule, VW / 2, 322, '#ffe0a8', sz);
+  text('Arrows or click: choose · Enter or click again: pick · Tab: see everyone · Esc: back', VW / 2, 338, '#c9c1a8', 7);
+}
+MAIN_MENU_UPDATE.fdpartner = (g, m2, d) => updateFdPartner(g, m2, d);
+MAIN_MENU_DRAW.fdpartner = (g, m2, t) => drawFdPartner(g, m2, t);
+
+// ---------------------------------------------------------------- 6. the first step outside
+function fdWestSpot() {
+  const ti = REGIONS.indexOf(TOWN_REG), B = ti > 0 && WILDS.bridges ? WILDS.bridges[ti - 1] : null;
+  if (B) return { x: (B.x0 - 2) * T, y: (B.y + (B.h || 2) / 2) * T, R: REGIONS[ti - 1] };
+  return { x: TOWN_OX - 3 * T, y: TOWN_OY + 18 * T, R: REGIONS[Math.max(0, ti - 1)] };
+}
+function fdSlimeSp() {
+  for (const sp of ['006', '203']) if (D.monsters[sp] && SPECIES[sp]) return sp;
+  const L = ZONES[0].mobs.filter(id => D.monsters[id] && SPECIES[id]);
+  return L.sort((a, b) => SPECIES[a].hp - SPECIES[b].hp)[0] || null;
+}
+// a few of the weakest monsters just past the west bridge, so the first fight comes within the first half minute
+function fdPlaceSlimes(w) {
+  const sp = fdSlimeSp(), W0 = fdWestSpot(); if (!sp || !w || !w.map || w.actors.some(a => a.fdSlime && !a.dead)) return 0;
+  let n = 0;
+  for (let k = 0; k < FIRSTDAY.slimes; k++) {
+    const m = makeMonster(sp, 0, W0.x, W0.y);
+    let at = null;
+    for (let r = 0; r <= 10 * T && !at; r += T) for (let j = 0; j < 12 && !at; j++) {
+      const a = j / 12 * Math.PI * 2 + k, x = W0.x - (k * 1.8 + 2) * T + Math.cos(a) * r, y = W0.y + (k - 1) * 1.3 * T + Math.sin(a) * r * 0.6;
+      if (x < TOWN_OX - 8 && mapReach(w.map, x, y) && !w.blocked(x, y, m) && !mapSolidAt(w.map, x, y - 12)) at = { x, y };
+      if (!r) break;
+    }
+    if (!at) continue;
+    Object.assign(m, { x: at.x, y: at.y, home: { x: at.x, y: at.y }, dir: 1, region: W0.R ? W0.R.zone : 0, area: W0.R ? W0.R.key : undefined, fdSlime: true });
+    m.ai.tx = at.x; m.ai.ty = at.y;
+    w.actors.push(m); n++;
   }
-  ctx.restore();
+  return n;
 }
-// 3. the Homecoming lanterns over the Dojo lane, smaller, their posts in the two round hedges
-function whxArch(now) {
-  if (typeof hcGarland !== 'function') return;
-  const x = WHX.arch.tx * T + TOWN_OX, y = WHX.arch.ty * T + TOWN_OY, s = WHX.arch.half / 60;
-  ctx.save(); ctx.translate(Math.round(x), Math.round(y - 82 * s)); ctx.scale(s, s); hcGarland(now); ctx.restore();
+// Grandpa by the front door while the errand runs (on every build of the overworld)
+function fdPlaceGrandpa(game, w) {
+  const pr = game && game.profile; if (!w || !w.overworld || !(fdIsFresh(pr) || fdActive(pr)) || !D.npcs[GRANDPA.npc] || w.actors.some(a => a.fdGrandpa)) return;
+  const at = findOpen(w, HOME_DOOR.x + TOWN_OX + 22, HOME_DOOR.y + TOWN_OY + 14), a = baseActor('npc', 2, at.x, at.y);
+  Object.assign(a, { npc: GRANDPA.npc, label: 'Grandpa', role: 'grandpa', h: 26, dir: 3, fdGrandpa: true, home: { x: at.x, y: at.y }, ai: { t: 0, still: true } });
+  w.actors.push(a);
 }
-// 4. THE STALL: the Harvest Stall art with its vendor behind it
-function whxVendorNpc() { const L = whxLantern() && typeof LNX === 'object' ? LNX.vendor : WHX.vendor; return D.npcs[L] ? L : Object.keys(D.npcs)[0]; }
-function whxDrawVendor(x, y) {
-  const B = D.npcs[whxVendorNpc()], e = B && B.anims && B.anims.idle && B.anims.idle[2] && B.anims.idle[2][0]; if (!e) return;
-  ctx.save(); ctx.imageSmoothingEnabled = false; drawBankFrame(B, e, Math.round(x), Math.round(y)); ctx.restore();
+// (LIST2 item 5: and while the card is still to find, the slimes too: a reload or a trip indoors builds a world without them)
+{ const base = makeOverworld; makeOverworld = (game, spawn, ...r) => {
+  const w = base(game, spawn, ...r);
+  try { fdPlaceGrandpa(game, w); } catch (e) { console.warn('firstday: grandpa', e); }
+  try { const F = fdState(game && game.profile); if (F && F.step === 'card' && w && w.overworld && !fdGuest(game)) fdPlaceSlimes(w); } catch (e) { console.warn('firstday: slimes', e); }
+  return w;
+}; }
+// the new hero's first step into the world: outside the front door, Grandpa's send-off, the errand
+function fdStartHere(game, o = {}) {
+  const pr = game.profile, F = fdState(pr) || fdNewHero(pr).firstDay;
+  // (the first save lands now, as the reload used to make sure of; a test page's stubbed save writes nothing)
+  try { saveFlush(); } catch (e) {}
+  // a hero who took the spare seed owns it now: the next empty slot gets a world of its own (worldgen.js readWorldSeed)
+  if (o.fresh && game.saved === pr && pr.worldSeed === WORLD_SEED) { try { localStorage.setItem('zch_world_seed', String(1 + Math.floor(Math.random() * 2147483646))); } catch (e) {} }
+  game.goTown('home');
+  // (2026-11-30: the new hero wakes on Driftwood Shore instead, beachstart.js; the outdoor start below is kept for a world with no beach)
+  if (typeof bsWake === 'function' && bsReg()) { bsWake(game); if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f'); return; }
+  const w = game.world; F.step = 'card'; F.at = Date.now();
+  try { fdPlaceGrandpa(game, w); fdPlaceSlimes(w); } catch (e) { console.warn('firstday: placing', e); }
+  if (w && w.player) w.player.dir = 3;   // (facing west, down the road)
+  const name = (pr.look && pr.look.name) || 'Hero', P = typeof partnerOf === 'function' && partnerOf(pr);
+  const m = dialogMenu('Grandpa', `Morning, ${name}. Look at you, all packed and ready. The kettle is still warm if you want it.`, null);
+  m.pages = [P ? `${P.name} will walk with you. Out there, nobody should go alone.` : 'Out there, nobody should go alone. Stay close to your friends.',
+    'Here is a little job to start you off: bring me back a card from a slime on the road west. Follow the green arrow, and come home safe.'];
+  m.onDone = () => fdToast(game, '★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
+  game.openMenu(m);
+  game.save();
+  if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
 }
-function whxDrawStall(now) {
-  const P = whxStallPos(), sx = P.x, by = P.y;
-  drawHomeArt(WHX.stall.art, sx, by - 10);
-  // a short string of lanterns along the stall's top: warm for winter, the season week's colour on Lantern Night
-  const col = whxLantern() && typeof lnxWeek === 'function' ? lnxWeek().col : '#ffcf7a';
-  ctx.save(); ctx.strokeStyle = 'rgba(60,40,24,0.9)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(sx - 14, by - 29); ctx.quadraticCurveTo(sx, by - 24, sx + 14, by - 29); ctx.stroke();
-  for (const [dx, dy] of [[-7, -27.5], [0, -26.5], [7, -27.5]]) { ctx.fillStyle = col; rrect(ctx, sx + dx - 1.5, by + dy, 3, 4, 1); ctx.fill(); ctx.fillStyle = 'rgba(255,250,220,0.9)'; ctx.fillRect(sx + dx - 0.5, by + dy + 2.5, 1, 1); }
-  ctx.restore();
-}
-function whxStallNear(w) {
-  if (!whxStallOn() || !whxInTown(w)) return null;
-  const P = whxStallPos(), p = w.player, d = Math.hypot(P.x - p.x, P.y + 4 - p.y);
-  return d < WHX.stall.reach ? d : null;
-}
-// the stall's foot is solid (only while it is out): the lower half of its picture
-function whxBlock(w) {
-  if (w._whxBlk || !w.overworld || !w.blocked) return; w._whxBlk = true;
-  const base = w.blocked;
-  w.blocked = (x, y, a) => { if (whxStallOn()) { const P = whxStallPos(); if (x > P.x - 14 && x < P.x + 14 && y > P.y - 14 && y < P.y + 1) return true; } return base(x, y, a); };
-}
-// everything in the world's depth order (sideareas.js drawSideShrines hands out the list)
-{
-  const base = drawSideShrines;
-  drawSideShrines = (w, now, items) => {
-    const r = base(w, now, items);
-    if (!w || !w.overworld || w.interior || !w.player || !w.cam) return r;
-    const winter = whxOn(), lantern = whxLantern(); if (!winter && !lantern) return r;
-    const cam = w.cam, Z = w.zoom || ZOOM, vw = VW / Z, vh = VH / Z, seen = (x, y, m) => x > cam.x - m && x < cam.x + vw + m && y > cam.y - m && y < cam.y + vh + m * 2;
-    if (cam.x + vw < TOWN_OX - 40) return r;   // (nowhere near Hearthvale)
-    const night = typeof nightK === 'function' ? nightK(GAME.profile) : 0;
-    if (winter) for (const o of whxHouses(w)) if (seen(o.x, o.y, 100)) items.push({ y: (o.sortY ?? o.bottom ?? o.y) + 0.01, draw: () => whxGarland(o, now, night) });
-    const ax = WHX.arch.tx * T + TOWN_OX, ay = WHX.arch.ty * T + TOWN_OY;
-    if (seen(ax, ay, 80)) items.push({ y: ay, draw: () => whxArch(now) });
-    const P = whxStallPos();
-    if (seen(P.x, P.y, 60)) {
-      whxBlock(w);
-      items.push({ y: P.y - 23, draw: () => whxDrawVendor(P.x, P.y - 22) });
-      items.push({ y: P.y, draw: () => whxDrawStall(now) });
-      const near = whxStallNear(w), title = whxMarketName();
-      if (Math.hypot(P.x - w.player.x, P.y - w.player.y) < 90) items.push({ y: P.y + 40, draw: () => {
-        worldTag([[title, lantern ? lnxWeek().col : '#ffe0b0', 7.5]], P.x, P.y - WHX.stall.tag);
-        if (near != null && !(window.GAME && GAME.menu)) text(`Enter: ${title}`, P.x, P.y + 10, '#ffe9a8', 7);
-      } });
-    }
-    return r;
-  };
-}
-const whxMarketName = () => whxLantern() ? (whxOn() ? 'Lantern Night Market' : 'Lantern Night Stall') : 'Winter Market';
-// Enter beside the stall opens it, unless a person with something to say stands nearer
-{
-  const base = townInteract;
-  townInteract = (game, w) => {
-    const d = whxStallNear(w);
-    if (d != null) {
-      const p = w.player; let nearer = false;
-      for (const a of w.actors) if (a.role && !a.away && dist(a, p) < d) { nearer = true; break; }
-      if (!nearer) { game.openMenu(whxMenu()); return true; }
-    }
-    return base(game, w);
-  };
-}
-// THE MENU: the shared shop panel (home.js panelMenu / panelNav), buy only
-function whxMenu() { return { type: 'whstall', cur: 0, scroll: 0 }; }
-function whxRows(game) {
-  const pr = game.profile, H = homeBits(pr), out = [], gold = pr.gold || 0;
-  const food = (id, price, sub) => { if (ITEMS[id] && !out.some(r => r.item === id)) out.push({ item: id, icon: itemIcon(id), name: ITEMS[id].name, sub: sub || ITEMS[id].desc, right: fmtG(price), price, rightCol: gold >= price ? '#ffd23f' : '#8a6a4a' }); };
-  if (whxLantern() && typeof lnxRows === 'function') for (const [id, price, sub] of lnxRows(pr)) food(id, price, sub);
-  if (whxOn()) {
-    for (const [id, price] of WHX.treats) food(id, price);
-    for (const d0 of WHX.decor) {
-      const d = decorOf(d0.id); if (!d) continue;
-      const draw = typeof luxRowDraw === 'function' && d.art.slice(0, 4) === 'lux:' ? luxRowDraw(d) : decorRow(d);
-      out.push({ decor: d, draw, name: d.name, sub: `Decoration · Comfort +${d.comfort}${H.stock[d.id] ? ` · ${H.stock[d.id]} unplaced` : ''}`, right: fmtG(d0.gold), price: d0.gold, rightCol: gold >= d0.gold ? '#ffd23f' : '#8a6a4a' });
-    }
+// a fresh hero reaching the world any other way (CONTINUE, then the hub's adventure) still starts outdoors with Grandpa
+{ const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); if (typeof bsOn === 'function' && bsOn(this.profile) && !this.net) return bsResume(this); return ga.apply(this, a); }; }
+// the very first kill always drops a card (once per hero). LIST2 item 5: F.kill is set only once a card from the world has been
+// picked up, so a reload or a trip indoors with the card still on the ground (gone with that world) keeps the promise; while one
+// lies on the ground no other is added, and it stays there (keep) until picked up
+{ const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) {
+  const n0 = w && w.drops ? w.drops.length : 0, out = base.call(this, game, w, m, ...r), F = fdState(game && game.profile);
+  if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp] && !fdGuest(game)) {
+    const fresh = w.drops.slice(n0).filter(d => d.kind === 'card');
+    for (const d of fresh) { d.keep = true; d.noRoll = true; }
+    if (!fresh.length && !w.drops.some(d => d.kind === 'card' && !d.taken)) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true, noRoll: true });
   }
   return out;
+}; }
+// a card picked up: take it home to Grandpa. LIST2 item 5: only a card from the ground of the world (not mail, a gift, a quest's
+// reward) that really landed in the bag (a level card becomes a letter instead, lvmail.js; a full bag sends it to Storage)
+{ const pk = GAME.pickup; GAME.pickup = function (d, ...r) {
+  const w = this.world, fromWorld = !!(d && d.kind === 'card' && w && Array.isArray(w.drops) && w.drops.includes(d));
+  const out = pk.call(this, d, ...r), F = fdState(this.profile);
+  const landed = fromWorld && !!(d.item && this.profile && Array.isArray(this.profile.cards) && this.profile.cards.includes(d.item));
+  if (F && landed && F.step !== 'done' && !F.kill) { F.kill = 1; this.save(); }
+  if (F && F.step === 'card' && landed) { F.step = 'home'; F.card = d.item && d.item.sp; fdToast(this, '★ Your first card! Take it home to Grandpa, by your front door', FIRSTDAY.col); this.save(); }
+  return out;
+}; }
+// talking to Grandpa while the errand runs
+{ const base = grandpaVisit; grandpaVisit = (game, ...r) => {
+  const pr = game.profile, F = fdState(pr); if (!F || !(F.step === 'card' || F.step === 'home' || F.step === 'start' || F.step === 'shore' || F.step === 'fuse' || F.step === 'house')) return base(game, ...r);
+  if (F.step === 'fuse') { game.openDialog('Grandpa', 'The Fusion Fountain is right there in the plaza. Put two cards in its slots and they become one stronger card.', null); return; }
+  if (F.step === 'house') { game.openDialog('Grandpa', 'Go on in and get warm. The kettle is on, and your bed is made.', null); return; }
+  if (F.step === 'shore') { game.openDialog('Grandpa', 'There you are! I saw the boat go down from the window. Are you hurt? Come home the moment the shore is safe.', null); return; }
+  if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait just past the bridge on the road west. Take your time, and stay close to your partner.', null); return; }
+  const c = (pr.cards || []).find(q => q.sp === F.card), cn = c && typeof cardName === 'function' ? cardName(c) : 'a card';
+  const m = dialogMenu('Grandpa', F.shore ? `You’re home! I saw the squall take the boat and I have not sat down since. And what is this, ${cn}? Your very first card!` : `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
+  // LIST2 item 1: the old bridge talk (story.js) no longer comes for a new hero, so its useful parts are said here, gently: the
+  // rent is a later worry (with the 300 G it gave toward it), and the dog he keeps until the farm can feed it (pet.js). A hero who
+  // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
+  const told = !!pr.grandpa, gold = FIRSTDAY.gold + (told ? 0 : GRANDPA.gold);
+  m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
+    ...(told ? [] : ['One thing for later, no need to fret today: once your first chapter’s work on the road west is done, the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
+      'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
+    ...(F.shore ? ['Before you go in: see the fountain in the plaza? That is the Fusion Fountain. Put two cards in it and they become one stronger card. I caught a slime of my own this morning: take its card, and fuse the two.'] : []),
+    'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
+  // (a hero from the shore has one step left: going inside, beachstart.js bsFinish)
+  // (a new hero has only their first card and their three spell cards: Grandpa adds a second card of the same monster, so the
+  // fountain step fuses the two and no spell is lost)
+  m.onDone = () => { if (F.step !== 'home') return; F.step = F.shore ? 'fuse' : 'done'; F.fz0 = (pr.stats && pr.stats.fusions) || 0;
+    if (F.shore && typeof makeCard === 'function') { const g = makeCard(F.card || '006', 0); pr.cards.push(g); if (Array.isArray(pr.deck) && !pr.deck.includes(g.uid)) pr.deck.push(g.uid); F.gift = g.uid; } pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, F.shore ? `★ Grandpa gave you ${gold} G and a slime card · now fuse your two slime cards at the fountain` : `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
+  game.openMenu(m);
+}; }
+// 3. the tracker: the errand is the first line under the story's
+{ const base = drawDailyTracker; drawDailyTracker = (game, y, ...r) => {
+  const pr = game && game.profile, F = fdState(pr);
+  if (fdActive(pr) && game.scene === 'world' && !fdGuest(game)) {
+    // (the beach quest, beachstart.js: its title, how far along, and the step)
+    const sh = F.shore || F.step === 'shore', n = F.step === 'shore' ? (F.s || 0) + 1 : F.step === 'home' ? SHORE.steps.length + 1 : F.step === 'fuse' ? SHORE.steps.length + 2 : SHORE.steps.length + 3, N = SHORE.steps.length + 3;
+    text(sh ? `★ Washed Ashore ${n}/${N}` : '★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
+    text(F.step === 'shore' ? bsStepText(F, SHORE.steps[F.s || 0]) : F.step === 'house' ? 'Go inside your house' : F.step === 'fuse' ? 'Fuse your two slime cards at the Fusion Fountain (plaza)' : F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : sh ? 'Cross into Hearthvale: show Grandpa your card' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7.5, 'right');
+    y += 24;
+  }
+  return base(game, y, ...r);
+}; }
+// and its green pointer: to the nearest of the slimes (or the west bridge), then back to Grandpa
+function fdGoal(game, w) {
+  const pr = game.profile, F = fdState(pr); if (!fdActive(pr) || fdGuest(game) || !w || !w.overworld || w.interior || !w.player) return null;
+  const p = w.player;
+  // (LIST2 item 5: a card lying on the ground comes first)
+  if (F.step === 'card' && Array.isArray(w.drops)) { let c = null, cd = Infinity; for (const d of w.drops) if (d.kind === 'card' && !d.taken) { const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < cd) { cd = k; c = d; } } if (c) return { x: c.x, y: c.y }; }
+  if (F.step === 'shore') return typeof bsGoal === 'function' ? bsGoal(game, w) : null;
+  if (F.step === 'house') return { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY + 4 };
+  if (F.step === 'fuse') return { x: ALTAR_W.x, y: ALTAR_W.y + 18 };
+  if (F.step === 'home') { const g = w.actors.find(a => a.fdGrandpa && !a.away); return g ? { x: g.x, y: g.y } : { x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY }; }
+  let best = null, bd = Infinity;
+  for (const a of w.actors) if (a.fdSlime && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
+  if (best) return { x: best.x, y: best.y };
+  const W0 = fdWestSpot(); return p.x > W0.x + 3 * T ? { x: W0.x, y: W0.y } : null;   // (past the bridge, with no slime left: any monster will do, no arrow)
 }
-function updateWhStall(game, m) {
-  if (!whxStallOn()) { game.closeMenu(); return; }
-  const pr = game.profile, rows = whxRows(game), nav = panelNav(m, rows.length, 0), r = rows[m.cur];
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok || !r) return;
-  if ((pr.gold || 0) < r.price) { game.toast(`Not enough gold (${fmtG(r.price)})`, '#ff8a8a'); return; }
-  pr.gold -= r.price;
-  if (r.decor) { const H = homeBits(pr); H.stock[r.decor.id] = (H.stock[r.decor.id] || 0) + 1; game.toast(`Bought the ${r.decor.name}: place it at home (Decorate > PLACE)`, '#ffd27a'); }
-  else { addItem(pr, r.item, 1); game.toast(`Bought ${ITEMS[r.item].name}`, '#ffe9a8'); }
-  game.save();
+{ const base = drawStoryTracker; drawStoryTracker = (game, w, now, ...r) => {
+  const out = base(game, w, now, ...r);
+  try { const g = fdGoal(game, w); if (g && w.cam) drawGoalPointer(w, g, now, FIRSTDAY.col, FIRSTDAY.edge, true, FIRSTDAY.slot); } catch (e) {}
+  return out;
+}; }
+// the FIRST STEPS checklist (firstgoals.js, loaded before this file): its step 4 is Grandpa's errand
+if (typeof FGOAL !== 'undefined' && FGOAL) {
+  FGOAL.goalDone = pr => { const F = fdState(pr); return !!F && F.step === 'done'; };
+  FGOAL.goalText = 'Bring Grandpa a slime’s card';
 }
-function drawWhStall(game, m, now) {
-  const lantern = whxLantern(), W = lantern && typeof lnxWeek === 'function' ? lnxWeek() : null;
-  panelMenu(m, { title: whxMarketName().toUpperCase(), gold: game.profile.gold || 0, rows: whxRows(game), empty: 'The stall is packing up for tonight.',
-    info: lantern ? `Lantern Night · ${W ? W.name : ''} treats` : 'Winter Hearth · 18-31 December', keys: '↑↓ choose · Enter buy · Esc close' }, now);
-}
-MAIN_MENU_UPDATE.whstall = (g, m2, d) => updateWhStall(g, m2, d);
-MAIN_MENU_DRAW.whstall = (g, m2, t) => drawWhStall(g, m2, t);
 
 ;
 //# sourceMappingURL=zch_23.js.map

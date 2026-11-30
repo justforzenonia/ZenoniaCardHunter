@@ -37,22 +37,25 @@
   #ls-cards .flip.on .bk { transform: rotateY(180deg); }
   #ls-cards .flip.on .face { transform: rotateY(360deg); }
   #ls-cards .flip.on { z-index: 3; }
-  #ls-life { position: absolute; left: 8%; top: 3%; width: 84%; pointer-events: none; image-rendering: pixelated; transform-origin: 50% 49.7%; }
+  #ls, #ls * { -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; outline: none; }
+  #ls img { -webkit-user-drag: none; }
+  #ls-planet { position: absolute; left: 8%; top: 3%; width: 84%; aspect-ratio: 320 / 310; transform-origin: 50% 49.7%; will-change: transform; cursor: pointer; pointer-events: auto; touch-action: manipulation; }
+  #ls-life { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; image-rendering: pixelated; transform-origin: 50% 49.7%; will-change: transform, opacity; }
   #ls-cards .row { position: absolute; left: 0; display: flex; will-change: transform; }
   #ls-cards img { border-radius: 6px; box-shadow: 0 4px 10px rgba(0,0,0,0.6); }
   #ls-veil, #ls-hex, #ls-mid { pointer-events: none; }
-  #ls-globe, #ls-pop { pointer-events: auto; }
+  #ls-pop { pointer-events: auto; }
   #ls-veil { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 50%, rgba(10,8,24,0.78) 0%, rgba(10,8,24,0.4) 45%, rgba(6,5,12,0.62) 100%); }
   #ls-hex { position: absolute; inset: 0; opacity: 0.07; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='42' height='72' viewBox='0 0 42 72'%3E%3Cpath d='M21 0 L42 12 L42 36 L21 48 L0 36 L0 12 Z M21 48 L21 72' fill='none' stroke='%23b8a8ff' stroke-width='1'/%3E%3C/svg%3E"); }
   #ls-mid { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
   #ls-title { font-size: clamp(26px, 6vmin, 46px); font-weight: 700; letter-spacing: 3px; color: #ffd27a; text-shadow: 0 2px 0 #5a3a0a, 0 3px 6px rgba(0,0,0,0.7); }
   #ls-sub { font-size: clamp(14px, 2vmin, 17px); font-weight: 600; letter-spacing: 6px; color: #e8dcff; margin-top: 2px; }
   #ls-art { position: relative; width: var(--a); height: calc(var(--a) * 1.36); margin: calc(var(--a) * 1.3) 0 0.6vmin; --a: clamp(150px, 26vmin, 260px); }
-  #ls-globe { position: absolute; left: 8%; top: 3%; width: 84%; opacity: 0.25; transform-origin: 50% 49.7%; cursor: pointer; }
+  #ls-globe { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0.25; transform-origin: 50% 49.7%; will-change: transform, opacity; pointer-events: none; }
   #ls-beam { position: absolute; left: 50%; top: 44%; width: 52%; height: 25%; transform: translateX(-50%); clip-path: polygon(0 0, 100% 0, 51.5% 100%, 48.5% 100%);
     background: linear-gradient(to top, rgba(150,220,255,0.5), rgba(130,210,255,0.32) 20%, rgba(130,210,255,0)); opacity: 0.25; transition: opacity 0.4s; pointer-events: none; }
   #ls-base { position: absolute; left: 50%; bottom: 0; width: 55%; transform: translateX(-50%); filter: brightness(0.85) saturate(0.85); }
-  #ls-hero { position: absolute; left: 50%; top: -38%; width: 30%; margin-left: -15%; image-rendering: pixelated; pointer-events: none; opacity: 0.9; filter: drop-shadow(0 0 4px rgba(150,215,255,0.45)); }
+  #ls-hero { position: absolute; left: 50%; top: -38%; width: 30%; margin-left: -15%; image-rendering: pixelated; pointer-events: none; opacity: 0.9; filter: drop-shadow(0 0 4px rgba(150,215,255,0.45)); will-change: transform; }
   #ls-orb { position: absolute; left: 50%; top: 0; transform: translate(-50%, -50%); pointer-events: none; image-rendering: pixelated; }
   #ls-motes { position: absolute; inset: 0; pointer-events: none; }
   #ls #load { position: static; margin-top: 14px; font: 600 16px 'Fredoka', Tahoma, sans-serif; color: #ffffff; text-align: center; min-height: 20px; }
@@ -70,22 +73,23 @@
   /* (2026-11-28, the user: "a loading issue in mobile its misplaced") a phone held sideways is only ~300-412 px tall, but the
      one centred column needs ~530 px, so the pedestal, planet and text piled up. On short landscape screens the art goes on
      the left and the words on the right, the art sized from the height actually visible (svh: after a browser's bar). */
+  /* (2026-11-30, the user: the planet sat in the bottom-left corner and the hero at the top-left) the one centred column again,
+     as on a computer (title, the hero flying over the planet, the base, then the words), made to fit: smaller title and words,
+     tighter gaps, the art sized from what the text leaves of the visible height. */
   @media (orientation: landscape) and (max-height: 520px) {
-    #ls-mid { display: grid; grid-template-columns: auto auto; grid-template-areas: 'art .' 'art title' 'art sub' 'art status' 'art tip' 'art .';
-      grid-template-rows: 1fr auto auto auto auto 1fr; align-content: center; justify-content: center; column-gap: 7vw; }
-    #ls-title { grid-area: title; text-align: center; }
-    #ls-sub { grid-area: sub; text-align: center; }
-    #ls-status { grid-area: status; justify-self: center; }
-    #ls-tip { grid-area: tip; justify-self: center; max-width: 40vw; }
-    #ls-art { grid-area: art; --a: clamp(60px, calc((100vh - 24px) / 2.7), 170px); margin: calc(var(--a) * 1.3) 0 0; align-self: center; }
-    @supports (height: 100svh) { #ls-art { --a: clamp(60px, calc((100svh - 24px) / 2.7), 170px); } }
+    #ls-title { font-size: clamp(22px, 8vh, 34px); line-height: 1.1; letter-spacing: 2px; }
+    #ls-sub { font-size: clamp(11px, 3.4vh, 14px); letter-spacing: 5px; margin-top: 0; }
+    #ls-art { --a: clamp(60px, calc((100vh - 122px) / 2.61), 170px); margin: calc(var(--a) * 1.25) 0 0; }
+    @supports (height: 100svh) { #ls-art { --a: clamp(60px, calc((100svh - 122px) / 2.61), 170px); } }
+    #ls #load { margin-top: 3px; font-size: 14px; min-height: 18px; }
+    #ls-tip { margin-top: 4px; font-size: 13px; min-height: 18px; padding: 2px 12px; }
   }`;
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => document.fonts.add(f)).catch(() => {}); } catch (e) {}
   const ls = document.createElement('div'); ls.id = 'ls';
   ls.innerHTML = `<div id="ls-cards"></div><div id="ls-veil"></div><div id="ls-hex"></div><canvas id="ls-motes"></canvas>
     <div id="ls-mid"><div id="ls-title">ZENONIA</div><div id="ls-sub">CARD HUNTERS</div>
-      <div id="ls-art"><img id="ls-globe" src="assets/rank_globe.png" alt=""><canvas id="ls-life" width="320" height="310"></canvas><div id="ls-beam"></div><img id="ls-base" src="assets/rank_pedestal.png" alt=""><img id="ls-hero" alt=""><canvas id="ls-orb"></canvas></div>
+      <div id="ls-art"><div id="ls-planet"><img id="ls-globe" src="assets/rank_globe.png" alt="" draggable="false"><canvas id="ls-life" width="320" height="310"></canvas></div><div id="ls-beam"></div><img id="ls-base" src="assets/rank_pedestal.png" alt=""><img id="ls-hero" alt=""><canvas id="ls-orb"></canvas></div>
       <div id="ls-status"></div><div id="ls-tip"></div></div>
     <div id="ls-pop"><div class="box"><img id="ls-popImg" alt=""><div class="txt"><div class="name" id="ls-popName"></div><div class="meta" id="ls-popMeta"></div>
       <div class="spell" id="ls-popSpell"></div><div class="desc" id="ls-popDesc"></div><div class="close">tap anywhere to close</div></div></div></div>`;
@@ -166,8 +170,22 @@
     };
     const cardT = setInterval(flipOne, 2600); setTimeout(flipOne, 900);
     // the little planet's life, on a small canvas over the planet picture (in its own pixels, 320 x 310)
-    const life = $('ls-life'), lg = life.getContext('2d'), C0 = [160, 154], RR = 126, puffs = [], glints = []; let spinAt = -1e9;
-    $('ls-globe').onclick = () => { spinAt = performance.now(); };
+    const life = $('ls-life'), lg = life.getContext('2d'), C0 = [160, 154], RR = 126, puffs = [], glints = [];
+    // (2026-11-30, the user on the phone: "when clicking the globe it has a blue box when it spins and some lag") the tap-spin is a
+    // browser animation of the planet's holder (#ls-planet: the picture and its life canvas), turned by the compositor, so it stays
+    // smooth while the game's start-up work holds the page; a second tap mid-spin carries on from where the planet is. The blue box
+    // was the phone's tap highlight (and a long press's selection) on the picture: off for the whole loading screen (CSS above).
+    { const pl = $('ls-planet'); let spinA = null;
+      pl.addEventListener('pointerdown', e => {
+        if (e.button > 0) return;
+        let a0 = 0;
+        try { const m = getComputedStyle(pl).transform; if (m && m !== 'none') { const v = m.match(/-?[\d.e]+/g).map(Number); a0 = (Math.atan2(v[1], v[0]) * 180 / Math.PI + 360) % 360; } } catch (er) {}
+        const end = 360 - a0 < 240 ? 720 : 360, dur = 1200 * (end - a0) / 360;
+        try { if (spinA) spinA.cancel();
+          spinA = pl.animate([{ transform: `rotate(${a0}deg)` }, { transform: `rotate(${end}deg)` }], { duration: dur, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' });
+          const me = spinA; me.onfinish = () => { if (spinA === me) spinA = null; };
+        } catch (er) {}
+      }); }
     const car = (x, y, a) => { lg.save(); lg.translate(Math.round(x), Math.round(y)); lg.rotate(a); lg.scale(1.7, 1.7);
       lg.fillStyle = '#2a1a10'; lg.fillRect(-7, -7, 14, 6); lg.fillStyle = '#e8a040'; lg.fillRect(-6, -6, 12, 4); lg.fillStyle = '#ffe0a0'; lg.fillRect(-3, -10, 7, 4); lg.fillStyle = '#8fd0ff'; lg.fillRect(-2, -9, 5, 2);
       lg.fillStyle = '#1a1208'; lg.fillRect(-5, -2, 3, 3); lg.fillRect(2, -2, 3, 3); lg.restore(); };
@@ -209,7 +227,7 @@
         for (let r = R + 1; r < R + 1 + len; r++) { og.fillStyle = `rgba(220,245,255,${0.8 * (1 - (r - R) / (len + 1))})`; og.fillRect(Math.round(c + Math.cos(an) * r), Math.round(c + Math.sin(an) * r), 1, 1); } }
     };
     const energy = (now, dt, f) => {
-      const t = ((now - EB.t0) / 1000) % EB.loop, ar = art.getBoundingClientRect(), gx = ar.width / 2, gy = ar.height * 0.03 + ar.width * 0.84 * (310 / 320) * 0.497;
+      const t = ((now - EB.t0) / 1000) % EB.loop, ar = art.getBoundingClientRect(), ok = Math.min(1, ar.width / 200), gx = ar.width / 2, gy = ar.height * 0.03 + ar.width * 0.84 * (310 / 320) * 0.497;
       const bob = Math.sin(now / 900) * 4, home = { x: ar.width / 2, y: -ar.height * 0.62 + bob };
       let size = 12, ox = home.x, oy = home.y, show = true, planetK = 1, burstK = 0;
       if (t < EB.charge) size = 12 + 128 * (t / EB.charge) * (1 + 0.04 * Math.sin(now / 300));
@@ -223,12 +241,12 @@
       const pic = heroPics[throwing ? 2 : Math.floor(now / 700) % 2]; if (pic && EB.heroAt !== pic) { hero.src = pic; EB.heroAt = pic; }
       hero.style.transform = `translateY(${bob + lunge}px)`; hero.style.opacity = String(0.9 * Math.min(1, 0.4 + f));
       orb.style.display = show ? '' : 'none';
-      if (show) { drawOrb(size, now); orb.style.left = ox + 'px'; orb.style.top = oy + 'px'; }
-      // the planet: a flash and a small shake as it's hit, shrinking away and rebuilding (and the tap-spin)
-      const sp = Math.min(1, (now - spinAt) / 1200), spin = sp < 1 ? 360 * (1 - Math.pow(1 - sp, 3)) : 0;
+      if (show) { drawOrb(size * ok, now); orb.style.left = ox + 'px'; orb.style.top = oy + 'px'; }
+      // the planet: a flash and a small shake as it's hit, shrinking away and rebuilding (the tap-spin turns its holder)
       const sc = 0.15 + 0.85 * (burstK > 0 ? planetK : 1 - Math.pow(1 - planetK, 3)), hit = burstK > 0 ? 1 - burstK : 0;
       const sh = burstK > 0 && burstK < 0.4 ? 3 * (1 - burstK / 0.4) : 0, jx = sh ? (Math.random() - 0.5) * 2 * sh : 0, jy = sh ? (Math.random() - 0.5) * 2 * sh : 0;
-      for (const el of [$('ls-globe'), life]) el.style.transform = `translate(${jx}px, ${jy}px) scale(${sc}) rotate(${spin}deg)`;
+      const tf = `translate(${jx}px, ${jy}px) scale(${sc})`;
+      for (const el of [$('ls-globe'), life]) if (el.style.transform !== tf) el.style.transform = tf;
       $('ls-globe').style.filter = hit ? `brightness(${1 + 2.2 * hit}) saturate(${1 - 0.6 * hit})` : '';
       // the motes, the shockwave rings, the light streaks and the bits, on one canvas over the whole screen
       if (motesC.width !== innerWidth || motesC.height !== innerHeight) { motesC.width = innerWidth; motesC.height = innerHeight; }
@@ -239,12 +257,12 @@
         const a = Math.min(1, p.t * 3) * Math.min(1, L / 40); g.fillStyle = `rgba(200,236,255,${0.8 * a})`; g.fillRect(Math.round(p.x) - 1, Math.round(p.y) - 1, 3, 3); g.fillStyle = `rgba(255,255,255,${a})`; g.fillRect(Math.round(p.x), Math.round(p.y), 1, 1); }
       for (let i = EB.motes.length - 1; i >= 0; i--) if (Math.hypot(hx - EB.motes[i].x, hy - EB.motes[i].y) < 12) EB.motes.splice(i, 1);
       if (burstK > 0 && !EB.burst0) { EB.burst0 = true; const cols = ['#cfeeff', '#ffffff', '#7fd07a', '#5aa85a', '#c8a070', '#ffe9a8', '#8fd0ff'];
-        for (let i = 0; i < 46; i++) { const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 170; EB.bits.push({ x: cx + Math.cos(a) * 10, y: cy + Math.sin(a) * 10, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, c: cols[i % cols.length], s: i % 4 === 0 ? 5 : i % 2 ? 3 : 2 }); } }
+        for (let i = 0; i < 46; i++) { const a = Math.random() * Math.PI * 2, v = (80 + Math.random() * 170) * ok; EB.bits.push({ x: cx + Math.cos(a) * 10, y: cy + Math.sin(a) * 10, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, c: cols[i % cols.length], s: i % 4 === 0 ? 5 : i % 2 ? 3 : 2 }); } }
       if (t < EB.charge) EB.burst0 = false;
       if (burstK > 0) { const P = 3, ring = (R, a, col) => { g.fillStyle = col; g.globalAlpha = a; const k = Math.max(16, Math.round(R * 0.9)); for (let i = 0; i < k; i++) { const an = i / k * Math.PI * 2; g.fillRect(Math.round((cx + Math.cos(an) * R) / P) * P, Math.round((cy + Math.sin(an) * R * 0.92) / P) * P, P, P); } g.globalAlpha = 1; };
-        ring(14 + 150 * Math.pow(burstK, 0.6), 0.9 * (1 - burstK), '#e8f8ff'); if (burstK > 0.2) ring(10 + 110 * Math.pow((burstK - 0.2) / 0.8, 0.7), 0.7 * (1 - burstK), '#9ad8ff');
-        for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + 0.3, r0 = 18 + 60 * burstK, r1 = r0 + 26 * (1 - burstK); g.fillStyle = `rgba(230,246,255,${0.8 * (1 - burstK)})`; for (let r = r0; r < r1; r += P) g.fillRect(Math.round((cx + Math.cos(an) * r) / P) * P, Math.round((cy + Math.sin(an) * r) / P) * P, P, P); }
-        const R = 20 + 110 * burstK, rg = g.createRadialGradient(cx, cy, 0, cx, cy, R); rg.addColorStop(0, `rgba(220,245,255,${0.35 * (1 - burstK)})`); rg.addColorStop(1, 'rgba(220,245,255,0)'); g.fillStyle = rg; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill(); }
+        ring(14 + 150 * ok * Math.pow(burstK, 0.6), 0.9 * (1 - burstK), '#e8f8ff'); if (burstK > 0.2) ring(10 + 110 * ok * Math.pow((burstK - 0.2) / 0.8, 0.7), 0.7 * (1 - burstK), '#9ad8ff');
+        for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + 0.3, r0 = 18 + 60 * ok * burstK, r1 = r0 + 26 * ok * (1 - burstK); g.fillStyle = `rgba(230,246,255,${0.8 * (1 - burstK)})`; for (let r = r0; r < r1; r += P) g.fillRect(Math.round((cx + Math.cos(an) * r) / P) * P, Math.round((cy + Math.sin(an) * r) / P) * P, P, P); }
+        const R = 20 + 110 * ok * burstK, rg = g.createRadialGradient(cx, cy, 0, cx, cy, R); rg.addColorStop(0, `rgba(220,245,255,${0.35 * (1 - burstK)})`); rg.addColorStop(1, 'rgba(220,245,255,0)'); g.fillStyle = rg; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill(); }
       for (const b of EB.bits) { b.t += dt; b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= 0.94; b.vy *= 0.94; g.globalAlpha = Math.max(0, 1 - b.t / 1.2); g.fillStyle = b.c; g.fillRect(Math.round(b.x), Math.round(b.y), b.s, b.s); g.globalAlpha = 1; }
       for (let i = EB.bits.length - 1; i >= 0; i--) if (EB.bits[i].t > 1.2) EB.bits.splice(i, 1);
       return planetK;

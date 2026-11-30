@@ -550,7 +550,11 @@ function tSpellCopy(a, cx, y, t) {
     const I = S[i], has = !!(a.spells && a.spells[i]);
     if (I.had !== has) { I.had = has; I.c.style.display = has ? '' : 'none'; I.plus.style.display = has ? 'none' : ''; }
     if (!has || I.b._shown === false) continue;
-    const gx = x0 + i * (s + gap) - 2, gy = y - 2, X = t.a * gx + t.e, Y = t.d * gy + t.f, W = t.a * (s + 4);
+    // (2026-11-30, the user: "when layer active in mobile skills get their icon cut off": a card picked for the Layer is drawn
+    // 5 px higher on the bar (drawSpellBar: picked = transcended and chosen), so the copy took its top off and the key's label
+    // under it; the copy follows the slot up)
+    const lift = a.transcend > 0 && (a.layerSel || [])[i] ? 5 : 0;
+    const gx = x0 + i * (s + gap) - 2, gy = y - 2 - lift, X = t.a * gx + t.e, Y = t.d * gy + t.f, W = t.a * (s + 4);
     I.g.clearRect(0, 0, I.c.width, I.c.height);
     try { I.g.drawImage(cv, X, Y, W, W, 0, 0, I.c.width, I.c.height); } catch (e) {}
   }

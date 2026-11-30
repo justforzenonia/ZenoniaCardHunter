@@ -270,7 +270,10 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
       const i = ty * map.w + tx;
       if (flush && n >= left) { mapFlush(g); bgTuneMark(kind, n); yield; n = 0; left = bgTuneSize(kind); }
       n++;
-      if (shell && shell[i]) { g.fillStyle = '#000'; g.fillRect(tx * T, ty * T, T, T); continue; }
+      // (INTERIORS FRAMED, 2026-11-30: the black outside of a house, the shell and the void tile 25, is left clear: the room's
+      // backdrop, interiorBackdrop, shows there; it was painted black)
+      if (shell && shell[i]) continue;
+      if (shell && (map.ground[i] & 0xff) - 1 === 25 && !(ov[i] & 0xff)) continue;
       // (left clear: the open water under the map shows through)
       if (trim && trim[i]) continue;
       const v = map.ground[i];
@@ -1273,9 +1276,20 @@ function chunkShadow(ch) {   // a chunk of the world in one dark tint: laid offs
   return ch.sh;
 }
 const OBJ_CULL = { side: 12, top: 52 };
+// INTERIORS FRAMED (2026-11-30): round a house's room, in place of flat black, a warm dark backdrop: dim cocoa lit softly from the
+// room, darker toward the screen's edges (the home's wood, by lamplight). Screen space, under the room.
+function interiorBackdrop(world, cam, Z) {
+  const F = world.ifit, b = world.bounds, R = F ? F.room : [b.x0, b.y0, b.x1, b.y1];
+  const x0 = (R[0] - cam.x) * Z, y0 = (R[1] - cam.y) * Z, x1 = (R[2] - cam.x) * Z, y1 = (R[3] - cam.y) * Z;
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, r0 = Math.max(20, Math.min(x1 - x0, y1 - y0) * 0.45), r1 = Math.hypot(VW, VH) * 0.62;
+  const g = ctx.createRadialGradient(cx, cy, r0, cx, cy, r1);
+  g.addColorStop(0, '#3a291b'); g.addColorStop(0.4, '#21170f'); g.addColorStop(1, '#070503');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, VW, VH);
+}
 function drawWorld(world, cam, bg, now) {
   world.cam = cam;
   const Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
+  if (world.interior && world.map && world.map.tileset === 100) interiorBackdrop(world, cam, Z);
   const skyView = world.overworld && bg && bg.chunks && skyInView(cam, vw);
   if (skyView) drawSkyBelow(cam, now);
   ctx.save();
@@ -1497,7 +1511,42 @@ function drawCardDrop(d, now) {
   drawCardBack(cx - w / 2, cy - h / 2, w, h, now);
 }
 
+// INTERIORS FRAMED (2026-11-30, the user on the phone: "inside houses too much black/empty tiles"). A small room (the home, a
+// house, the cellar / workshop / trophy room, the Relic Hall) was drawn at the world's ZOOM in the middle of the screen, with dark
+// all round it. Now a calm room (not a dojo fight, not a rock cave) that fits is drawn larger: its own extent (the cells drawn and
+// its furniture, not the black outside) scaled to fill the free box of the screen: below the HUD's top row (plate, chips), above
+// the hint line at the bottom, right of the buffs' column and the phone's stick, and left of the right-hand column (the trackers,
+// the Mail and goddess pills, the FIRST STEPS panel at x 482), at most IFIT.max, each tile a whole number of screen pixels;
+// the room is centred in that box. Kept on the world (world.ifit, world.zoom), worked out once. A room too big keeps the old camera.
+const IFIT = { top: 74, bot: 338, x0: 118, x1: 476, max: 1.35 };
+function interiorFit(world) {
+  if (world.ifit !== undefined) return world.ifit;
+  world.ifit = null;
+  const m = world.map, b = world.bounds;
+  if (!world.interior || world.dojoRoom || world.rockCave || !m || !b || !m.ground) return null;
+  const sh = m.tileset === 100 ? interiorShell(m) : null;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  const add = (ax, ay, bx, by) => { x0 = Math.min(x0, ax); y0 = Math.min(y0, ay); x1 = Math.max(x1, bx); y1 = Math.max(y1, by); };
+  for (let i = 0; i < m.w * m.h; i++) {
+    const g = (m.ground[i] & 0xff) - 1, o = m.overlay ? (m.overlay[i] & 0xff) - 1 : -1;
+    if ((sh && sh[i]) || ((g < 0 || g === 25) && o < 0)) continue;
+    const x = (i % m.w) * T, y = Math.floor(i / m.w) * T; add(x, y, x + T, y + T);
+  }
+  for (const o of world.objects || []) { const r = objRec(o.bank, o.fi); if (r) add(o.x + r[4], o.y + r[5], o.x + r[4] + r[2], o.y + r[5] + r[3]); }
+  x0 = Math.max(x0, b.x0); y0 = Math.max(y0, b.y0); x1 = Math.min(x1, b.x1); y1 = Math.min(y1, b.y1);
+  // (and the way out: the carpet and the "▼ Exit" under it, main.js, always in the box)
+  if (world.entry) add(world.entry.x - 16, world.entry.y - 8, world.entry.x + 16, world.entry.y + 15);
+  const rw = x1 - x0, rh = y1 - y0; if (!(rw > 0 && rh > 0)) return null;
+  const band = IFIT.bot - IFIT.top, px = RES * T;
+  let z = Math.min(IFIT.max, (IFIT.x1 - IFIT.x0) / rw, band / rh);
+  z = Math.floor(z * px) / px;
+  if (z <= ZOOM + 0.01) return null;
+  const top = IFIT.top + (band - rh * z) / 2;
+  world.zoom = z;
+  return (world.ifit = { z, x: Math.round((x0 + x1) / 2 - (IFIT.x0 + IFIT.x1) / 2 / z), y: Math.round(y0 - top / z), room: [x0, y0, x1, y1] });
+}
 function cameraFor(world, target) {
+  if (world.interior) { const F = interiorFit(world); if (F) return { x: F.x, y: F.y }; }
   const b = world.bounds, Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
   // maps smaller than the view (house interiors) are centred
   const cx = b.x1 - b.x0 < vw ? (b.x0 + b.x1 - vw) / 2 : clamp(target.x - vw / 2, b.x0, b.x1 - vw);
@@ -2083,7 +2132,7 @@ const BG_JOB = { slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, 
 // [kind, size, ms] of each step.
 const BG_TUNE = { ms: 2, mark: null, units: 0, log: null, s: {}, kinds: {
   map: { def: 128, touch: 24, min: 4, max: 16384 }, mapS: { def: 64, touch: 16, min: 4, max: 16384 }, mapG: { def: 64, touch: 16, min: 4, max: 16384 },
-  po: { def: 4, touch: 1, min: 1, max: 256 },
+  po: { def: 4, touch: 1, min: 1, max: 256 }, wf: { def: 1 << 20, touch: 32768, min: 4096, max: 1 << 22 },
   z2r: { def: 1 << 19, touch: 131072, min: 8192, max: 1 << 22 }, z2t: { def: 65536, touch: 8192, min: 2048, max: 1 << 21 }, z2f: { def: 16384, touch: 2048, min: 1024, max: 1 << 21 },
   out: { def: 131072, touch: 16384, min: 4096, max: 1 << 21 } } };
 function bgTuneState(kind) {
@@ -2344,9 +2393,21 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
   const near = r => r.ox * T < X1 + 4 * T && (r.ox + r.w) * T > X0 - 4 * T;
   const hit = (a, b) => a * T < X1 && b * T > X0;   // tile columns [a, b) overlap this chunk?
   g.fillStyle = '#0b120e'; g.fillRect(X0, 0, X1 - X0, H);
+  // (LAG REPORT YUF3UZ, 2026-11-30: the open water under a region, filled in one go, was the longest step a chunk's job had left:
+  // 6-14 ms on this PC for one full-height strip, many times that on the user's phone. In a job (fl) it is filled a band of rows
+  // a step (bgTune 'wf'), each drawn out; the same pattern at the same place, so the same pixels. Painted in one go, as before.)
+  const fillRows = function* (x, w, h) {
+    if (!fl || w <= 0) { g.fillRect(x, 0, w, h); return; }
+    for (let y = 0, rows = 0; y < h; y += rows) {
+      rows = Math.max(1, Math.floor(bgTuneSize('wf') / w));
+      const n = Math.min(rows, h - y);
+      g.fillRect(x, y, w, n); fl(); bgTuneMark('wf', n * w); yield;
+    }
+    rest();
+  };
   // 1) the empty space around the maps is open water (the same Zenonia 2 water as everywhere); lava lands stand in
   //    the game's own lava instead
-  const s1 = (r, i) => {
+  const s1 = function* (r, i) {
     const z2n = j => REGIONS[j] && (MAPS[REGIONS[j].map] || {}).z2field && !WILDS.bridges[Math.min(i, j)];   // (beside a whole Zenonia 2 map the water stops at this map's edge: the gap stays dark)
     // (next to a cloud island the whole gap is the island's sky: half sky, half water read as a stripe, 2026-11-20 the user: "bad transition")
     const isle = j => REGIONS[j] && REGIONS[j].tileset === ISLES.ts && r.tileset !== ISLES.ts;
@@ -2357,10 +2418,10 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
     const a = Math.max(x0, Math.floor(X0 / T)), b = Math.min(x1, Math.ceil(X1 / T));
     if (typeof z2Surround === 'function' && (MAPS[r.map] || {}).z2field && z2Surround(g, r, a, b)) return;   // (a whole Zenonia 2 map: its own border ground all round, z2links.js)
     if (r.tileset === ISLES.ts) { g.clearRect(a * T, 0, (b - a) * T, H); return; }   // (cut open, base and all: the sky below shows through)
-    if (!LAVA_TS.has(r.tileset)) { g.fillStyle = waterPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T); return; }
-    g.fillStyle = lavaPattern(g); g.fillRect(a * T, 0, (b - a) * T, WILDS.h * T);
+    if (!LAVA_TS.has(r.tileset)) { g.fillStyle = waterPattern(g); yield* fillRows(a * T, (b - a) * T, WILDS.h * T); return; }
+    g.fillStyle = lavaPattern(g); yield* fillRows(a * T, (b - a) * T, WILDS.h * T);
   };
-  for (let i = 0; i < REGIONS.length; i++) { s1(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
+  for (let i = 0; i < REGIONS.length; i++) { yield* s1(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
   if (!fl) { yield; ty = performance.now(); }
   // 2) the maps themselves, and any smaller map stacked above or below one (with the path that joins them)
   const s2 = (r, i) => {
@@ -2905,7 +2966,9 @@ function spawnMonster(w, zi, initial, Rforce) {
 // alive, the Wilds' routine spawns here wait: the fill of a newly reached stretch (nearest areas first) and the steady one-at-a-
 // time spawn (looked at again every MON_CAP.retry ms). Nothing else is held back: bosses, mini bosses, quest and story monsters,
 // black holes' guards and bosses, summons, events' packs and elites, plateau guards keep their own rules. A computer is unchanged.
-const MON_CAP = { touch: 60, retry: 500, coarse: null, at: 0 };
+// (LAG REPORT YUF3UZ, 2026-11-30: 60 -> 45. The user's phone sat at the ceiling, 57-60 alive, in nearly every stutter in the
+// Verdant Fields; most of them are far off screen (within DESPAWN_DIST), so the screen looks as full, with a quarter less to move.)
+const MON_CAP = { touch: 45, retry: 500, coarse: null, at: 0 };
 function monCapOn() {
   if (typeof TOUCH !== 'undefined' && TOUCH.on) return true;
   const now = performance.now();

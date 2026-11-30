@@ -6,7 +6,10 @@
 // A new player, or a browser without them, gets the default hero in assets/loadhero/0-2.png.
 // The pictures are drawn in the screen's top-left corner at the very start of a frame and the corner is put straight back, so
 // nothing shows.
-const LH = { key: 'zch_ls_hero', sig: null, at: 0, every: 5000, poses: [['cast', 250], ['cast', 500], ['atk1', 360]] };
+// (2026-11-30, the user: "when ki bomb is thrown only 1 character throws it other characters just turn side ways", then BUILD IT:
+// the throw was each class's first strike at 360 ms, which for most classes is a half-turned swing, some with their own slash art.
+// It is now the forward 'cast' pose for every class; the loading screen's bow and lunge make it the throw)
+const LH = { key: 'zch_ls_hero', sig: null, at: 0, every: 5000, poses: [['cast', 250], ['cast', 500], ['cast', 900]] };
 // LIST2 item 10 (2026-11-28): one set of pictures per save slot (slot 1 keeps 'zch_ls_hero', slot 2 'zch_ls_hero_s2', core.js
 // saveSlotTag), so playing slot 2 no longer puts its hero on slot 1's loading screen
 LH.key = saveSlotTag(LH.key);

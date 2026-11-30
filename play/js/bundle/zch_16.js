@@ -8178,7 +8178,7 @@ const NBUB = { size: 9, h: 17, pad: 7, gap: 4, name: 7, lift: 6 };
 function drawNetChatBubbles(game, w, now, cam) {
   const N = game.net, latest = {}; if (!cam) return;
   for (const c of N.role === 'host' ? (N.chat || []) : (N.chatShown || [])) if (performance.now() - c.at < NPARTY.show) latest[c.pid] = c;
-  const sx = x => (x - cam.x) * ZOOM, sy = y => (y - cam.y) * ZOOM, B = [];   // (world to screen)
+  const Zm = w.zoom || ZOOM, sx = x => (x - cam.x) * Zm, sy = y => (y - cam.y) * Zm, B = [];   // (world to screen)
   for (const c of Object.values(latest)) {
     const a = netChatActor(game, w, c.pid); if (!a) continue;
     if (c.i >= NEMOTE.base) { const ex = Math.round(sx(a.x)), ey = Math.round(sy(a.y - (a.h || 26) * (a.scale || 1) - (a.z || 0))) - 20; ctx.save(); ctx.globalAlpha = Math.min(1, (NPARTY.show - (performance.now() - c.at)) / 400); drawNetEmote(c.i, ex, ey, performance.now() - c.at, a.marker || '#ffd27a'); ctx.restore(); continue; }   // (an emote plays over the hero instead: netquest.js)
@@ -8210,7 +8210,7 @@ function drawNetPartyArrows(game, w, now, cam) {
   const N = game.net, me = w.player; if (!cam || !me) return;
   const others = N.role === 'host' ? netGuestList(game).map(G => netGuestActor(w, G.gid)).filter(Boolean) : w.actors.filter(a => a.kind === 'player' && a !== me && a.netWho);
   for (const a of others) {
-    const x = (a.x - cam.x) * ZOOM, y = (a.y - 14 - cam.y) * ZOOM, m = 22, top = 34, bot = 104;   // (bot: clear of the skill bar and a boss's health bar)
+    const x = (a.x - cam.x) * (w.zoom || ZOOM), y = (a.y - 14 - cam.y) * (w.zoom || ZOOM), m = 22, top = 34, bot = 104;   // (bot: clear of the skill bar and a boss's health bar)
     if (x > m && x < VW - m && y > top && y < VH - 22) continue;   // (on screen: no arrow)
     const cx = VW / 2, cy = (top + VH - bot) / 2, dx = x - cx, dy = y - cy, k = Math.min((VW / 2 - m) / Math.abs(dx || 1e-6), (dy < 0 ? cy - top : VH - bot - cy) / Math.abs(dy || 1e-6));
     const ex = cx + dx * k, ey = cy + dy * k, ang = Math.atan2(dy, dx), col = N.role === 'host' ? a.marker : (a.netWho === 'h' ? '#ffd27a' : a.marker || '#8fd8ff');
@@ -8699,7 +8699,7 @@ function drawNetFishers(game, w, cam) {
   const list = N.role === 'host' ? Object.keys(N.fishers || {}) : (N.snap && N.snap.fsh) || [];
   for (const pid of list) {
     if (pid === npMe(game)) continue; const a = netChatActor(game, w, pid); if (!a) continue;
-    const x = Math.round((a.x - cam.x) * ZOOM), y = Math.round((a.y - (a.h || 26) * (a.scale || 1) - (a.z || 0) - cam.y) * ZOOM) - 12;
+    const x = Math.round((a.x - cam.x) * (w.zoom || ZOOM)), y = Math.round((a.y - (a.h || 26) * (a.scale || 1) - (a.z || 0) - cam.y) * (w.zoom || ZOOM)) - 12;
     ctx.fillStyle = 'rgba(30,20,13,0.85)'; rrect(ctx, x - 22, y - 6, 44, 12, 4); ctx.fill(); text('Fishing', x, y, '#9fd8ff', 6.5);
   }
 }
@@ -9462,7 +9462,7 @@ function drawScene(now) {
   const safe = game.scene === 'world' && (w.interior ? !w.dojoRoom && !w.rockCave : !w.cave && !w.rift && inTown(w.player.x));   // (a rock cave shows the fighting HUD)
   w.showTags = game.scene === 'world' && !safe;
   drawWorld(w, cam, w.bg, now);
-  ctx.save(); ctx.scale(ZOOM, ZOOM); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
+  ctx.save(); ctx.scale(w.zoom || ZOOM, w.zoom || ZOOM); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
   if (game.net && game.scene === 'world') { drawNetDuelRing(game, now); drawNetRevive(game, w, now); }   // a duel's ring, fallen friends (netduel.js, netparty.js)
   if (game.scene === 'world' && !w.interior && !w.cave && !w.rift) { drawDoorHints(w, now); if (w.overworld) drawZoneDoors(w, now); }   // (the dark teleporter is drawn with the world, sorted by depth)
   if (w.interior) text('▼ Exit', w.entry.x, w.entry.y + 10, 'rgba(255,233,168,0.8)', 7);

@@ -29,7 +29,8 @@ function wk1Rec(pr) {
   return pr.wk1;
 }
 // (the mailbox session, same day: start it only once FIRST STEPS is over: finished, retired at Lv 10, or never given to this hero)
-const wk1Ready = pr => { const F = pr.fgoals; return !F || typeof F !== 'object' || F.on === false || !!F.fin || (pr.lv || 1) >= 10; };
+// (2026-11-30: and never while the beach quest runs, beachstart.js)
+const wk1Ready = pr => { const F = pr.fgoals; return !(pr.firstDay && pr.firstDay.shore && pr.firstDay.step !== 'done') && (!F || typeof F !== 'object' || F.on === false || !!F.fin || (pr.lv || 1) >= 10); };
 const wk1Live = pr => { const S = wk1Rec(pr); return !!(S && S.on && !S.fin && wk1Ready(pr)); };
 // the goal now open: the first not done, if today is far enough into your week for it (null: wait for tomorrow)
 function wk1Cur(S) {
@@ -152,7 +153,7 @@ function cupLines(pr, t = Date.now()) {
   drawTitle = (game, m, now) => {
     dt(game, m, now);
     try {
-      const pr = game.saved; if (!pr || m.prev || game.menu !== m) return;
+      const pr = game.saved; if (!pr || m.prev || game.menu !== m || (typeof EVB === 'object' && EVB.on)) return;
       const L = cupLines(pr); if (!L.length) return;
       const H = 14 + L.length * 10, { x, y, w } = CUP;
       ctx.save();

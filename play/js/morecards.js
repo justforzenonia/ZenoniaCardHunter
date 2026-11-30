@@ -50,12 +50,13 @@ function tintPasses(f) {
     return { f: p, ov: -1 };
   });
 }
-function tintCanvas(W, H) { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return [c, g]; }
+// (2026-11-30: was tintCanvas, which replaced caves.js tintCanvas(src, col) and froze the dark teleporter, rifts, raids, the tower and tinted homes)
+function tintSheetCanvas(W, H) { const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return [c, g]; }
 // one step of the palette being coloured; returns [pixels worked, the canvas drawn into, the finished sheet or null]
 function tintUnit(Pt, B, im) {
   const P = TINT.pad, W = Pt.W, H = Pt.H;
   let J = Pt.J;
-  if (!J) { const [a, ga] = tintCanvas(W, H); J = Pt.J = { a, ga, fi: 0, pi: 0, y: 0, src: null, dst: null, g: null }; }
+  if (!J) { const [a, ga] = tintSheetCanvas(W, H); J = Pt.J = { a, ga, fi: 0, pi: 0, y: 0, src: null, dst: null, g: null }; }
   // the plain frames in their padded cells, a few at a time
   if (J.fi < B.frames.length) {
     let px = 0;
@@ -68,7 +69,7 @@ function tintUnit(Pt, B, im) {
   }
   // then the filter's passes, each in bands of rows (or whole)
   const p = Pt.ps[J.pi];
-  if (!J.dst) [J.dst, J.g] = tintCanvas(W, H);
+  if (!J.dst) [J.dst, J.g] = tintSheetCanvas(W, H);
   const g = J.g;
   let px;
   if (p.ov < 0) { g.filter = p.f; g.drawImage(J.src, 0, 0); g.filter = 'none'; J.y = H; px = W * H; }
@@ -115,9 +116,9 @@ function tintStep(sp, dl) {
     let c;
     if (!dl && !Pt.J) {
       // all at once (nothing begun on this palette): the plain frames, then the whole sheet through the filter in one pass
-      const [a, ga] = tintCanvas(Pt.W, Pt.H);
+      const [a, ga] = tintSheetCanvas(Pt.W, Pt.H);
       B.frames.forEach((r, i) => { if (r) ga.drawImage(im, r[0], r[1], r[2], r[3], Pt.cells[i][0] + P, Pt.cells[i][1] + P, r[2], r[3]); });
-      const [c1, g] = tintCanvas(Pt.W, Pt.H); g.filter = f; g.drawImage(a, 0, 0); c = c1;
+      const [c1, g] = tintSheetCanvas(Pt.W, Pt.H); g.filter = f; g.drawImage(a, 0, 0); c = c1;
     } else {
       const u = tintUnit(Pt, B, im); px += u[0]; c = u[2];
       // (the step goes to the graphics card now, without a wait; with no WebGL, a finished sheet is read once as before)

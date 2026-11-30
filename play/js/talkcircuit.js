@@ -16,6 +16,9 @@ const TCIRC = {
   px: 12, lineH: 15, lineHBig: 17, top: 280, topCrowd: 276, bottom: 333, minPx: 9, nameSize: 9, nameSpace: 1.1, S: RES,   // (S: the screen's own pixels per game pixel, NATIVE RESOLUTION 2026-11-28; it was a fixed 2)
   ok: false, failed: false, broken: false, loads: 0,
   cream: '#f6f1e4', key: '#7ddcff', cyan: '#6fdcff', gold: '#d9b25e', name: '#e8f6ff',
+  // TEXT STYLED LIKE PIXEL ART (2026-11-30): the words' extra stroke (game px; 0 since the thinner edge), their hard edge and
+  // its shadow
+  bold: 0, edge: 'rgba(2,6,20,0.92)', edgeShadow: 'rgba(0,0,0,0.6)',
   lines: new Map(), widths: new Map(), names: new Map(), box: null, boxKey: '', keyRe: null, keyBuilt: false,
   mc: document.createElement('canvas').getContext('2d'),
 };
@@ -110,18 +113,19 @@ function tcRow(R, px) {
   const cum = [0]; for (let i = 1; i <= R.s.length; i++) cum.push(g0.measureText(R.s.slice(0, i)).width / S);
   const w = cum[cum.length - 1], pad = 3, h = Math.ceil(px * 1.8), c = document.createElement('canvas');
   c.width = Math.ceil((w + pad * 2) * S); c.height = Math.ceil(h * S);
-  const g = c.getContext('2d'); g.font = tcFontAt(F.css, S); g.textBaseline = 'middle';
+  const g = c.getContext('2d', { willReadFrequently: true }); g.font = tcFontAt(F.css, S); g.textBaseline = 'middle'; g.lineJoin = 'round';
   const runs = []; for (let i = 0; i < R.s.length;) { const k = R.mark[i] || 0; let j = i; while (j < R.s.length && (R.mark[j] || 0) === k) j++; runs.push([i, j, k]); i = j; }
   const y = h * S / 2;
-  // a soft dark shadow under the letters, then the letters (key words with a faint cyan glow)
-  g.fillStyle = 'rgba(2,6,20,0.85)';
-  for (const [a, b] of runs) g.fillText(R.s.slice(a, b), (pad + cum[a]) * S + 0.6 * S, y + 0.8 * S);
+  // TEXT STYLED LIKE PIXEL ART (2026-11-30): the letters (key words cyan) in flat colours, then core.js textHardEdge's hard
+  // navy edge (one screen pixel thick since the thinner-edge change) with a shadow one game pixel down (it was a soft shadow
+  // and a glow). TCIRC.bold > 0 would thicken the letters (0 now: normal weight).
+  const bold = TCIRC.bold > 0; if (bold) g.lineWidth = TCIRC.bold * S;
   for (const [a, b, k] of runs) {
-    g.save();
-    if (k) { g.shadowColor = 'rgba(80,200,255,0.55)'; g.shadowBlur = 3 * S; }
-    g.fillStyle = k ? TCIRC.key : TCIRC.cream; g.fillText(R.s.slice(a, b), (pad + cum[a]) * S, y);
-    g.restore();
+    g.fillStyle = g.strokeStyle = k ? TCIRC.key : TCIRC.cream;
+    if (bold) g.strokeText(R.s.slice(a, b), (pad + cum[a]) * S, y);
+    g.fillText(R.s.slice(a, b), (pad + cum[a]) * S, y);
   }
+  textHardEdge(g, c.width, c.height, S, TCIRC.edge, TCIRC.edgeShadow);
   P = { c, cum, pad, h, w }; M.set(key, P); return P;
 }
 // the name on its tab: Orbitron, upper case, letters spaced out (the game font for a name Orbitron cannot spell)
@@ -135,10 +139,12 @@ function tcName(name) {
   const chars = [...up], adv = chars.map(ch => g0.measureText(ch).width / S);
   const w = adv.reduce((a, b) => a + b, 0) + sp * Math.max(0, chars.length - 1), pad = 3, h = 16, c = document.createElement('canvas');
   c.width = Math.ceil((w + pad * 2) * S); c.height = Math.ceil(h * S);
-  const g = c.getContext('2d'); g.font = css; g.textBaseline = 'middle';
+  const g = c.getContext('2d', { willReadFrequently: true }); g.font = css; g.textBaseline = 'middle';
   let x = pad;
-  g.shadowColor = 'rgba(90,210,255,0.6)'; g.shadowBlur = 2.5 * S; g.fillStyle = TCIRC.name;
+  // (TEXT STYLED LIKE PIXEL ART: flat letters with the hard navy edge and shadow, no glow)
+  g.fillStyle = TCIRC.name;
   chars.forEach((ch, i) => { g.fillText(ch, x * S, h * S / 2); x += adv[i] + sp; });
+  textHardEdge(g, c.width, c.height, S, TCIRC.edge, TCIRC.edgeShadow);
   P = { c, w, pad, h }; M.set(key, P); return P;
 }
 // the box itself (glass, hex grid, rims, traces, nodes), drawn once into a canvas

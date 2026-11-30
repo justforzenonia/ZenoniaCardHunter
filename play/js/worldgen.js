@@ -1380,7 +1380,7 @@ const AREA_VARIANTS = [
   { id: 'calm', w: 1.2, name: 'Quiet Glade', tag: 'few monsters — a place to breathe' },
 ];
 function generateWilds(seed) {
-  const R0 = seededRng(seed), RD = seededRng((seed ^ 0xd35e7) >>> 0); let R = R0; const pick1 = a => a[Math.floor(R() * a.length)];   // (R: the stream in use; the desert's entries use RD, so a world made before the desert keeps its layout)
+  const R0 = seededRng(seed), RD = seededRng((seed ^ 0xd35e7) >>> 0), RB = seededRng((seed ^ 0xbeac4) >>> 0); let R = R0; const pick1 = a => a[Math.floor(R() * a.length)];   // (R: the stream in use; the desert's entries use RD, so a world made before the desert keeps its layout)
   // every zone: its generated areas, and (2026-11-13, the user: "zones still feel flat", chose both) a few of Zenonia's own hand-made
   // field maps of the same look, with their raised ledges, steps and mixed ground (the Sun Temple, z3m, still closes the far end)
   // (Zenonia's own field maps, ORIG_FIELDS, were mixed in here on 2026-11-13 and taken out the same day, the user: "EXTREMLY BAD tile
@@ -1411,6 +1411,9 @@ function generateWilds(seed) {
     }
     seq.push(...out);
   }
+  // Driftwood Shore, the beach where a new hero wakes (beachmap.js), just west of the village. It is pushed after every zone
+  // area, so the areas, their heights and their bridges come out exactly as before; only Hearthvale moves east.
+  if (WG_MAPS.beach) seq.push({ map: 'beach', zone: -1, key: 'beach' });
   seq.push({ map: 'vtown', zone: -1, key: 'town' });
   // each zone's 5th area from Hearthvale (journey order: zoneAreas) is its goddess town (GODDESS TOWNS, above)
   for (let z = 0; z < 5; z++) { if (!GTOWN_KEYS[z]) continue; const idx = seq.map((q, i) => q.zone === z && q.map !== 'z3m' ? i : -1).filter(i => i >= 0); let i = idx[idx.length - 5]; const nextToTown = j => [seq[j - 1], seq[j + 1]].some(q => q && q.town);   // (never right beside an outpost town: Hikari's Haven was, by Mirage Springs, 2026-11-19)
@@ -1420,7 +1423,7 @@ function generateWilds(seed) {
   const seen = {}, regs = [];
   let ox = 0;
   for (const s of seq) {
-    R = s.zone === 4 || s.town === 5 ? RD : R0;   // (the desert's areas and its town draw from their own stream)
+    R = s.zone === 4 || s.town === 5 ? RD : s.key === 'beach' ? RB : R0;   // (the desert's areas and its town draw from their own stream; so does Driftwood Shore, so every older world keeps its rolls)
     const m = WG_MAPS[s.map];
     const occ = (seen[s.map] = (seen[s.map] || 0) + 1);
     const slack = MH - m.h;
@@ -1509,7 +1512,7 @@ function generateWilds(seed) {
     // a town's crossings land on its road (Hearthvale's where it always was; an outpost's on both its ends)
     // (Hearthvale's west road: rows 16-19; an original-map town may name its own way in on each side, M.roadW / M.roadE, ORIG_TOWNS crossW / crossE)
     // (a goddess town's street runs edge to edge too, buildGoddessTown: its bridges land on it, 2026-11-20 the user: "path doesnt connect to it")
-    const townRoad = (r, side) => { if (r.key === 'town') return r.oy + 18; const m = WG_MAPS[r.map], gt = m && m.goddessTown; if (!r.town && !gt) return null; const rd = gt ? gt.road : m['road' + side] || m.road || OUTPOST.road; return r.oy + (rd[0] + rd[1] + 1) / 2; };
+    const townRoad = (r, side) => { if (r.key === 'town') return r.oy + 18; if (r.key === 'beach') return r.oy + BEACH.roadRow; const m = WG_MAPS[r.map], gt = m && m.goddessTown; if (!r.town && !gt) return null; const rd = gt ? gt.road : m['road' + side] || m.road || OUTPOST.road; return r.oy + (rd[0] + rd[1] + 1) / 2; };
     const tw = townRoad(b, 'W') ?? townRoad(a, 'E');
     const want = tw != null ? tw : sy0 + (sy1 - sy0) * (i % 2 ? 0.18 + R() * 0.1 : 0.72 + R() * 0.1);
     for (let h = BRIDGE_ROWS; h >= 2 && !best; h--) {

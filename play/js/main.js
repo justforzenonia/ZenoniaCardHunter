@@ -495,7 +495,7 @@ function drawScene(now) {
   const safe = game.scene === 'world' && (w.interior ? !w.dojoRoom && !w.rockCave : !w.cave && !w.rift && inTown(w.player.x));   // (a rock cave shows the fighting HUD)
   w.showTags = game.scene === 'world' && !safe;
   drawWorld(w, cam, w.bg, now);
-  ctx.save(); ctx.scale(ZOOM, ZOOM); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
+  ctx.save(); ctx.scale(w.zoom || ZOOM, w.zoom || ZOOM); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
   if (game.net && game.scene === 'world') { drawNetDuelRing(game, now); drawNetRevive(game, w, now); }   // a duel's ring, fallen friends (netduel.js, netparty.js)
   if (game.scene === 'world' && !w.interior && !w.cave && !w.rift) { drawDoorHints(w, now); if (w.overworld) drawZoneDoors(w, now); }   // (the dark teleporter is drawn with the world, sorted by depth)
   if (w.interior) text('▼ Exit', w.entry.x, w.entry.y + 10, 'rgba(255,233,168,0.8)', 7);

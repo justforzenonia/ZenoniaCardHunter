@@ -18,7 +18,7 @@ const AREAS = {
 };
 const CHAPTER = ['I', 'II', 'III', 'IV'];
 // an area's name: its map's name, numbered when the same land turns up again further along the road
-const areaName = R => R.zone < 0 ? (R.town ? OUTPOST_TOWNS[R.town - 1].name : 'Hearthvale') : (AREAS[R.map] || AREAS[String(R.map).split('@')[0]] || (WG_MAPS[R.map] && WG_MAPS[R.map].name) || 'Wilds') + (ROMAN[(R.occ || 1) - 1] || '');
+const areaName = R => R.zone < 0 ? (R.town ? OUTPOST_TOWNS[R.town - 1].name : R.key === 'beach' ? 'Driftwood Shore' : 'Hearthvale') : (AREAS[R.map] || AREAS[String(R.map).split('@')[0]] || (WG_MAPS[R.map] && WG_MAPS[R.map].name) || 'Wilds') + (ROMAN[(R.occ || 1) - 1] || '');
 const VARIANT_INFO = Object.fromEntries(AREA_VARIANTS.map(v => [v.id, v]));
 const ZONE_TAG = ['Where every hunter takes their first steps — and the first seal waits.', 'The light goes out of these woods a little more each night.', 'Islands of cloud, torn loose by whatever the seals were built to hold.', 'Ice to the horizon, and the temple where something sleeps.'];
 const GUARDIAN_RESPAWN = 180000;
@@ -27,7 +27,7 @@ const GUARDIAN_RESPAWN = 180000;
 const zoneAreas = zi => REGIONS.filter(r => r.zone === zi).reverse();
 function areaStage(R) { const L = zoneAreas(R.zone); return { i: L.indexOf(R) + 1, n: L.length }; }
 function areaLabel(R) {
-  if (R.zone < 0) return R.town ? OUTPOST_TOWNS[R.town - 1].name : 'Hearthvale';
+  if (R.zone < 0) return R.town ? OUTPOST_TOWNS[R.town - 1].name : R.key === 'beach' ? 'Driftwood Shore' : 'Hearthvale';
   const s = areaStage(R);
   return `${ZONES[R.zone].name} · ${areaName(R)} (${s.i}/${s.n})`;
 }
@@ -265,7 +265,8 @@ const WEATHER = {   // by tileset: kind of ambient particles
 function journeyEnter(game, w, R, prevR) {
   const pr = game.profile;
   pr.seen = pr.seen || {};
-  if (R.zone < 0) { const O = R.town && OUTPOST_TOWNS[R.town - 1]; game.banner = { kind: 'area', title: O ? O.name : 'Hearthvale', sub: O ? O.sub : 'home, sweet home', t: 0, dur: 2600 }; return; }
+  // (Driftwood Shore, the beach just west of Hearthvale: beachmap.js)
+  if (R.zone < 0) { const O = R.town && OUTPOST_TOWNS[R.town - 1], sh = R.key === 'beach'; game.banner = { kind: 'area', title: O ? O.name : sh ? 'Driftwood Shore' : 'Hearthvale', sub: O ? O.sub : sh ? 'sand, sea and the road home' : 'home, sweet home', t: 0, dur: 2600 }; return; }
   const s = areaStage(R), Z = ZONES[R.zone];
   if (s.i >= s.n - 1) tipEvent(game, 'guardian');
   if (!prevR || prevR.zone !== R.zone) {

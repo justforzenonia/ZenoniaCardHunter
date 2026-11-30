@@ -100,7 +100,7 @@ function drawGoddess(game, m, now) {
       if (Math.abs(S.x - p.x) > 460 || Math.abs(S.y - p.y) > 320) continue;
       const lit = !!got[S.key], G = GODDESSES[S.gi];
       items.push({ y: S.y, draw: () => {
-        drawWaystone(S.x, S.y, TP.col, lit, now, 'TRAVEL POINT', lit ? `${ZONES[S.z].name} · area ${S.k + 1}` : 'touch it to unlock');
+        drawWaystone(S.x, S.y, TP.col, lit, now, 'TRAVEL POINT', lit ? `${ZONES[S.z].name} · area ${S.k + 1}` : 'touch it to unlock', typeof goddessCardFace === 'function' ? (W, H) => goddessCardFace(S.gi, W, H, now, lit) : null);
         if (lit && tpNear(w, S)) text('Enter: Travel', S.x, S.y + 12, '#ffe9a8', 7);
       } });
       if (typeof goddessDrawItems === 'function') { goddessDrawItems(w, S, now, items); continue; }   // (the goddess herself, in her garden: goddess.js)

@@ -1,0 +1,174 @@
+'use strict';
+// THE ROAD HOME (2026-11-30, the user's list, then BUILD IT):
+//   2 "All menus are shown with out unlocking in the hub just show what lvl they need to be": TRAINING was taken off the hub until
+//     Lv 3 (endgaterows.js); now it stays on the hub, dimmed with its level like SUMMON and RANKED (pvp.js hubTile draws the
+//     'LOCKED · OPENS AT Lv N' plate), and choosing it says when it opens (unlocks.js HUB_LOCK).
+//   3 "Easier menu for back home": going home took the bag, its HOME tab, then a row. The pause menu (Esc, or ☰ Menu) now has
+//     GO HOME right under RESUME: one choice, straight to your house (your home point, towns.js), as the bag's HOME did.
+//   4 "Better travel menu": TRAVEL was one long list of about 21 rows, eight at a time, a third of them places not found yet, in
+//     an odd order, with no way to see where you were. It is now a wide window: on the left the road in the order you walk it,
+//     each zone a heading with how many of its stops you have found and only the found ones listed (area 5, area 10, the far
+//     end, then the town past it); on the right the chosen place: what is there, who waits there and a big TRAVEL button. The
+//     cursor starts on your farthest stop when you are at home, else on Hearthvale; where you stand is marked YOU ARE HERE. The
+//     mouse wheel scrolls, a held direction scrolls (navrepeat.js), a tap picks and a second tap (or the button) travels.
+const TRAVELW = { x: 34, y: 24, w: 572, h: 312, rowH: 21, rows: 11, listW: 352,
+  townAfter: { 0: [0], 1: [1], 2: [2], 3: [], 4: [4, 3] } };   // (the outpost towns past each zone, OUTPOSTS index: worldgen.js seq)
+
+// ---------------------------------------------------------------- 2. TRAINING on the hub, dimmed with its level
+if (typeof HUB_LOCK === 'object' && typeof UNLOCK_BY === 'object' && UNLOCK_BY.training) HUB_LOCK.training = 'training';
+if (typeof ROW_GATE === 'object' && ROW_GATE.hub) delete ROW_GATE.hub.training;
+
+// ---------------------------------------------------------------- 3. GO HOME in the pause menu
+{
+  const row = { id: 'home', title: 'GO HOME', sub: 'Teleport to your house', col: '#9fe8ff' };
+  const put = L => { if (!L || L.some(o => o.id === 'home')) return; const i = L.findIndex(o => o.id === 'resume'); L.splice(i + 1, 0, row); };
+  put(PAUSE_OPTS); if (typeof ROW_FULL === 'object') put(ROW_FULL.pause);
+  // (RETURN TO MAIN MENU had the house too: it takes the arena's crossed swords now, so the two never look alike)
+  if (typeof PAUSE_ICONS === 'object') { PAUSE_ICONS.home = '⌂'; PAUSE_ICONS.hub = '⚔'; }
+  const base = updatePause;
+  updatePause = (game, m, dt) => {
+    const i = PAUSE_OPTS.findIndex(o => o.id === 'home');
+    if (i >= 0) {
+      // the row's own line names the place
+      PAUSE_OPTS[i].sub = `Teleport to your house in ${typeof homePlace === 'function' ? homePlace(game.profile) : 'Hearthvale'}`;
+      const B = PAUSE_BTN(i), onIt = m.cur === i, w = game.world, inside = w && (w.cave || w.rift);
+      const go = (onIt && hit(...KEYS_OK)) || (onIt && clicked(B.x, B.y, B.w, B.h));
+      if (go) {
+        consume(...KEYS_OK); mouse.click = false;
+        // (leaving a black hole or a rift forfeits it: asked once, as RETURN TO MAIN MENU does)
+        if (inside && m.confirm !== 'home') { m.confirm = 'home'; return; }
+        if (typeof teleportHome === 'function') teleportHome(game);
+        return;
+      }
+    }
+    return base(game, m, dt);
+  };
+}
+
+// ---------------------------------------------------------------- 4. TRAVEL
+const roadWorld = game => (game.world && game.world.overworld ? game.world : game.outside) || null;
+// the road as rows: { head } for a zone, { dest, ... } for a place you can go
+function roadRows(game) {
+  const pr = game.profile, w = roadWorld(game), stones = w && typeof midStones === 'function' ? midStones(w) : [];
+  const safe = pr.safePts || {}, town = pr.townStones || {}, tps = pr.travelPts || {}, out = [];
+  out.push({ key: 'home', draw: HOUSE_ROW, name: 'Hearthvale', sub: 'Your front door', dest: null, col: '#ffe9a8',
+    about: ['Home: your house, the farm, the shops,', 'the Card Hall and the Soul Altar.', 'You arrive at your front door.'] });
+  ZONES.forEach((Z, z) => {
+    const col = SAFE_COLS[z % 6], mine = stones.filter(S => S.z === z).sort((a, b) => a.k - b.k), places = [];
+    for (const S of mine) {
+      const G = GODDESSES[S.gi] || ['the goddess', ''];
+      if (tps[S.key]) places.push({ key: 'm' + S.key, icon: ITEM2_BASE + 940, gi: S.gi, name: `Travel Point · area ${S.k + 1}`, sub: `${G[0]} waits beside it`, dest: { mid: S.key }, col: TP.col,
+        about: [`${G[0]}, ${G[1]}, stands beside it.`, 'She heals you, keeps a free blessing for you', 'each day, and sells a weapon of her own.'] });
+    }
+    if (safe[z]) places.push({ key: 's' + z, icon: ITEM2_BASE + 940, name: 'Safe Point · the far end', sub: Z.desc, dest: { z }, col,
+      about: [`The far west end of the ${Z.name}.`, 'Monsters keep away from its light.'] });
+    for (const i of TRAVELW.townAfter[z] || []) {
+      const O = OUTPOSTS[i]; if (!O || !town[O.i]) continue;
+      places.push({ key: 't' + O.i, icon: ITEM2_BASE + 941, name: `${O.name} · Waystone`, sub: ownsTownHome(pr, O.i) ? 'Your house and its farm' : `A house for sale · ${fmtG(O.price)}`, dest: { town: O.i }, col: '#ffd27a',
+        about: [OUTPOST_TOWNS[O.i].sub || 'A town on the road west.', ownsTownHome(pr, O.i) ? 'Your house and farm are here.' : `Its house is for sale: ${fmtG(O.price)}.`] });
+    }
+    const total = mine.length + 1 + (TRAVELW.townAfter[z] || []).length, found = places.length;
+    out.push({ head: true, name: Z.name, col, found, total, reached: found > 0 });
+    out.push(...places);
+    if (found && found < total) out.push({ note: true, name: `${total - found} more to find in the ${Z.name}` });
+  });
+  return out;
+}
+// which stop the hero stands at now (within 90 px), by row key
+function roadHere(game) {
+  const w = roadWorld(game), p = w && w.player; if (!p || !w.overworld) return null;
+  if (game.world && game.world.interior) return null;
+  if (typeof inTown === 'function' && inTown(p.x)) return 'home';
+  for (const S of (typeof midStones === 'function' ? midStones(w) : [])) if (Math.hypot(S.x - p.x, S.y - p.y) < 90) return 'm' + S.key;
+  for (const S of safePoints(w)) if (S && Math.hypot(S.x - p.x, S.y - p.y) < 90) return 's' + S.z;
+  for (const H of homeStones(w)) if (H.town != null && Math.hypot(H.x - p.x, H.y - p.y) < 90) return 't' + H.town;
+  return null;
+}
+const roadPicks = rows => rows.map((r, i) => (r.head || r.note ? -1 : i)).filter(i => i >= 0);
+travelMenu = () => ({ type: 'travel', cur: -1, scroll: 0, here: undefined });
+function roadStart(game, m, rows) {
+  m.here = roadHere(game);
+  const picks = roadPicks(rows), hi = rows.findIndex(r => r.key === m.here);
+  // at home: the farthest stop found; anywhere else: Hearthvale
+  m.cur = m.here === 'home' || hi === 0 ? picks[picks.length - 1] : picks[0];
+  if (m.cur == null) m.cur = 0;
+}
+const roadRowY = k => TRAVELW.y + 40 + k * TRAVELW.rowH;
+const TRAVELW_GO = () => ({ x: TRAVELW.x + TRAVELW.listW + 40, y: TRAVELW.y + TRAVELW.h - 50, w: TRAVELW.w - TRAVELW.listW - 60, h: 24 });
+function roadGo(game, m, rows) {
+  const r = rows[m.cur]; if (!r || r.head || r.note) return;
+  if (m.here === r.key) { game.toast('You are already here', '#c9c1a8'); return; }
+  if (leadingBlocks(game)) return;
+  game.closeMenu(); travelTo(game, r.dest);
+}
+updateTravel = (game, m) => {
+  const rows = roadRows(game), picks = roadPicks(rows);
+  if (m.cur < 0 || m.here === undefined) roadStart(game, m, rows);
+  const k = navInput(), at = Math.max(0, picks.indexOf(m.cur));
+  if (k.back) { game.closeMenu(); return; }
+  if (k.u) m.cur = picks[Math.max(0, at - 1)];
+  if (k.d) m.cur = picks[Math.min(picks.length - 1, at + 1)];
+  if (picks.indexOf(m.cur) < 0) m.cur = picks[0] || 0;
+  // keep the chosen row in view (with its zone's heading when it is the first under it); the wheel scrolls freely
+  if (k.u || k.d) { const top = rows[m.cur - 1] && rows[m.cur - 1].head ? m.cur - 1 : m.cur; if (top < m.scroll) m.scroll = top; if (m.cur >= m.scroll + TRAVELW.rows) m.scroll = m.cur - TRAVELW.rows + 1; }
+  if (mouse.wheel) { m.scroll += Math.sign(mouse.wheel) * 2; mouse.wheel = 0; }
+  m.scroll = clamp(m.scroll, 0, Math.max(0, rows.length - TRAVELW.rows));
+  let ok = k.ok;
+  for (let j = 0; j < TRAVELW.rows; j++) {
+    const i = m.scroll + j, r = rows[i]; if (!r || r.head || r.note) continue;
+    if (clicked(TRAVELW.x + 14, roadRowY(j), TRAVELW.listW - 8, TRAVELW.rowH - 2)) { mouse.click = false; if (m.cur === i) ok = true; m.cur = i; }
+  }
+  if (btnHit(TRAVELW_GO())) { mouse.click = false; ok = true; }
+  if (ok) roadGo(game, m, rows);
+};
+drawTravel = (game, m, now) => {
+  const rows = roadRows(game); if (m.cur < 0 || m.here === undefined) roadStart(game, m, rows);
+  ctx.fillStyle = 'rgba(14,8,4,0.7)'; ctx.fillRect(0, 0, VW, VH);
+  zWindow(TRAVELW.x, TRAVELW.y, TRAVELW.w, TRAVELW.h);
+  goldText('TRAVEL', VW / 2, TRAVELW.y + 17, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
+  const lx = TRAVELW.x + 14, lw = TRAVELW.listW - 8;
+  for (let j = 0; j < TRAVELW.rows; j++) {
+    const i = m.scroll + j, r = rows[i]; if (!r) break;
+    const y = roadRowY(j), h = TRAVELW.rowH - 2, cy = y + h / 2;
+    if (r.head) {
+      // a zone's heading: its name in its colour, a rule, and how many of its stops are found
+      text(r.name.toUpperCase(), lx + 4, cy + 1, r.reached ? r.col : '#8a826e', 8.5, 'left');
+      const tag = r.reached ? `${r.found} of ${r.total} found` : 'not reached yet', tw = textW(tag, 7.5);
+      ctx.fillStyle = r.reached ? hexA(r.col, 0.45) : 'rgba(140,130,110,0.35)'; ctx.fillRect(lx + 10 + textW(r.name.toUpperCase(), 8.5), cy + 1, lw - 26 - textW(r.name.toUpperCase(), 8.5) - tw, 1);
+      text(tag, lx + lw - 4, cy + 1, r.reached ? '#e8e2cf' : '#a89f88', 7.5, 'right');
+      continue;
+    }
+    if (r.note) { text(`· ${r.name}`, lx + 26, cy, '#b8ae96', 7, 'left'); continue; }
+    const sel = i === m.cur, here = r.key === m.here;
+    ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : j % 2 ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.24)'; rrect(ctx, lx, y, lw, h, 4); ctx.fill();
+    if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, lx + 0.5, y + 0.5, lw - 1, h - 1, 4); ctx.stroke(); }
+    // (a travel point shows its goddess's card, goddessvisit.js)
+    if (r.gi != null && typeof goddessCardFace === 'function') { ctx.save(); ctx.translate(lx + 13, cy); ctx.scale(0.44, 0.44); goddessCardFace(r.gi, 28, 39, now, true); ctx.restore(); }
+    else if (r.draw) r.draw(lx + 13, cy); else if (r.icon != null) iconCentered('items', r.icon, lx + 13, cy, 15);
+    text(r.name, lx + 26, cy - 4, sel ? '#ffe9a8' : r.col || '#f4ecd8', 8, 'left');
+    let sub = r.sub || ''; while (sub.length > 8 && textW(sub, 7) > lw - 90) sub = sub.slice(0, -2) + '…';
+    text(sub, lx + 26, cy + 5, '#d8cfb8', 7, 'left');
+    if (here) { const s = 'YOU ARE HERE', tw = textW(s, 7) + 10; ctx.fillStyle = 'rgba(40,90,60,0.9)'; rrect(ctx, lx + lw - tw - 4, cy - 6, tw, 12, 5); ctx.fill(); text(s, lx + lw - 4 - tw / 2, cy + 0.5, '#bfffd0', 7); }
+  }
+  // the scroll bar
+  if (rows.length > TRAVELW.rows) {
+    const bx = TRAVELW.x + TRAVELW.listW + 10, by = roadRowY(0), bh = TRAVELW.rows * TRAVELW.rowH - 2, th = Math.max(16, bh * TRAVELW.rows / rows.length), ty = by + (bh - th) * m.scroll / Math.max(1, rows.length - TRAVELW.rows);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, bx, by, 4, bh, 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,214,120,0.7)'; rrect(ctx, bx, ty, 4, th, 2); ctx.fill();
+  }
+  // the chosen place
+  const r = rows[m.cur], px = TRAVELW.x + TRAVELW.listW + 26, pw = TRAVELW.w - TRAVELW.listW - 40, py = roadRowY(0);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, px, py, pw, TRAVELW.h - 64, 6); ctx.fill();
+  if (r && !r.head && !r.note) {
+    const cx = px + pw / 2;
+    if (r.gi != null && typeof goddessCardFace === 'function') { ctx.save(); ctx.translate(cx, py + 24); ctx.scale(0.95, 0.95); goddessCardFace(r.gi, 28, 39, now, true); ctx.restore(); }
+    else if (r.draw) { ctx.save(); ctx.translate(cx, py + 26); ctx.scale(1.6, 1.6); r.draw(0, 0); ctx.restore(); } else if (r.icon != null) iconCentered('items', r.icon, cx, py + 26, 30);
+    const zone = r.key === 'home' ? 'Hearthvale' : (rows.slice(0, m.cur).reverse().find(q => q.head) || {}).name || '';
+    hubWrap(r.name, 9.5, pw - 16, 2).forEach((s, i) => text(s, cx, py + 54 + i * 12, '#ffe9a8', 9.5));
+    if (zone && r.key !== 'home') text(zone, cx, py + 80, '#bfe6ff', 7.5);
+    (r.about || []).forEach((s, i) => text(s, cx, py + 98 + i * 11, '#e8e2cf', 7.5));
+    if (r.key === m.here) text('You are here now.', cx, py + 98 + (r.about || []).length * 11 + 6, '#bfffd0', 7.5);
+    popupButton({ ...TRAVELW_GO(), label: m.here === r.key ? 'YOU ARE HERE' : 'TRAVEL  ▸', primary: m.here !== r.key, col: '#ffd27a' }, now);
+  }
+  text(typeof TOUCH !== 'undefined' && TOUCH.on ? 'Tap a place to choose it · tap it again or TRAVEL to go' : '↑↓ choose (hold to scroll) · wheel: scroll · Enter or click again: travel · Esc: close', VW / 2, TRAVELW.y + TRAVELW.h - 12, '#c9c1a8', 7);
+};

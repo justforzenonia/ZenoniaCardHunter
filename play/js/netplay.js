@@ -81,7 +81,7 @@ function drawNetFishers(game, w, cam) {
   const list = N.role === 'host' ? Object.keys(N.fishers || {}) : (N.snap && N.snap.fsh) || [];
   for (const pid of list) {
     if (pid === npMe(game)) continue; const a = netChatActor(game, w, pid); if (!a) continue;
-    const x = Math.round((a.x - cam.x) * ZOOM), y = Math.round((a.y - (a.h || 26) * (a.scale || 1) - (a.z || 0) - cam.y) * ZOOM) - 12;
+    const x = Math.round((a.x - cam.x) * (w.zoom || ZOOM)), y = Math.round((a.y - (a.h || 26) * (a.scale || 1) - (a.z || 0) - cam.y) * (w.zoom || ZOOM)) - 12;
     ctx.fillStyle = 'rgba(30,20,13,0.85)'; rrect(ctx, x - 22, y - 6, 44, 12, 4); ctx.fill(); text('Fishing', x, y, '#9fd8ff', 6.5);
   }
 }

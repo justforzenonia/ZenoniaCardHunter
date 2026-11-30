@@ -60,17 +60,32 @@ const SFX = (() => {
     // master: the effects bus (cues, chimes, world sounds); main: the true master, for the music (bgm.js) and VOLUME (settings.js)
     audio() { return ac && ac.state === 'running' ? { ac, master, main, fx: master } : null; },
     toggle,
-    // blade cutting air: band-passed noise sweeping down
-    swing(heavy) { if (!ok('swing', 60)) return; noise(heavy ? 0.2 : 0.13, 'bandpass', heavy ? 2600 : 3400, heavy ? 500 : 900, heavy ? 0.5 : 0.35, 1.4); },
-    // hit: a low body thump + a short crunchy noise burst; crits add a bright crack, launches a deeper boom
+    // blade cutting air (2026-11-30, the user: "Better sounds when attacking/hitting enemy"): a soft airy whoosh sweeping down, a thin
+    // bright edge on top, each swing a little different in pitch (one noise sweep before, the same every time)
+    swing(heavy) {
+      if (!ok('swing', 60)) return;
+      const v = rand(0.9, 1.1);
+      noise(heavy ? 0.22 : 0.14, 'bandpass', (heavy ? 2200 : 2900) * v, (heavy ? 420 : 700) * v, heavy ? 0.46 : 0.32, 0.9);
+      noise(heavy ? 0.09 : 0.06, 'highpass', 6500 * v, 3200 * v, heavy ? 0.16 : 0.12, 0.7, 0.012);
+    },
+    // hit (2026-11-30, the same request): a layered, rounder thwack instead of one thump and a hiss. A tiny bright click on contact,
+    // a punchy body that drops in pitch, a short woody knock, and a mid-band crunch of the blow itself; every hit varies a little.
+    // A critical rings with a soft bell on top (it was a square-wave crack); a launch or a big blow adds a deeper boom. All within
+    // the old loudness, through the effects bus (Settings' EFFECTS VOLUME), so the calm bedtime feel stays.
     hit(o = {}) {
-      if (!ok('hit', 35)) return;
-      const p = o.hurtPlayer ? 0.75 : 1;
-      tone('sine', o.big ? 170 : 210, 45, o.big ? 0.22 : 0.14, 0.9 * p);
-      noise(o.big ? 0.12 : 0.08, 'lowpass', 5000, 400, 0.7 * p, 0.8);
-      tone('triangle', 900, 260, 0.05, 0.25 * p);
-      if (o.crit) { noise(0.06, 'highpass', 6000, 2500, 0.6); tone('square', 1500, 400, 0.08, 0.18); }
-      if (o.magic) tone('triangle', 660, 1320, 0.12, 0.18, 0.01);
+      // (2026-11-30, the user: "the hit effect doesnt sound impactful", then BUILD IT: more punch. A sharp crack on contact, a deep
+      // body thump that falls a long way and rings longer, a wooden knock and a crunchy mid burst; big blows and criticals add a low
+      // kick that you feel. Pitch still varies per hit; the Effects volume in Settings sets it all)
+      if (!ok('hit', 30)) return;
+      const p = o.hurtPlayer ? 0.7 : 1, v = rand(0.92, 1.08);
+      noise(0.022, 'highpass', 4200, 2200, 0.55 * p, 0.8);
+      tone('sine', (o.big ? 130 : 165) * v, (o.big ? 34 : 44) * v, o.big ? 0.28 : 0.17, 1.0 * p);
+      tone('square', 230 * v, 70 * v, 0.05, 0.12 * p, 0.002);
+      tone('triangle', 480 * v, 240 * v, 0.06, 0.26 * p, 0.004);
+      noise(o.big ? 0.14 : 0.09, 'bandpass', 1300 * v, 360 * v, 0.75 * p, 1.2, 0.003);
+      if (o.big || o.crit) { tone('sine', 85, 30, 0.3, 0.9 * p, 0.006); noise(0.2, 'lowpass', 700, 90, 0.5 * p, 0.8, 0.01); }
+      if (o.crit) { noise(0.04, 'highpass', 6500, 3500, 0.5); tone('sine', 1568, 1560, 0.3, 0.12, 0.014); tone('sine', 2349, 2340, 0.22, 0.06, 0.022); }
+      if (o.magic) { tone('triangle', 660, 1320, 0.12, 0.16, 0.01); tone('sine', 1320, 1980, 0.16, 0.06, 0.03); }
     },
     block() { if (!ok('block', 50)) return; tone('triangle', 920, 860, 0.18, 0.4); tone('triangle', 1390, 1300, 0.14, 0.25); noise(0.05, 'highpass', 4000, 2000, 0.4); },
     parry() { if (!ok('parry', 50)) return; tone('triangle', 1300, 1250, 0.35, 0.45); tone('sine', 2600, 2500, 0.25, 0.25); noise(0.08, 'highpass', 7000, 3000, 0.5); },

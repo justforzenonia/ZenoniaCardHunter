@@ -122,14 +122,26 @@ function scatterProps(w) {
     for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17, undefined, boxes);
   }
 }
+// LAG REPORT YUF3UZ (2026-11-30): this went through every object of the Wilds (~37,000) once per area (~98 areas), and again for
+// each area short of crates (propBoxes): ~88 ms on this PC every 12-22 s, many times that on the user's phone. Now the crates
+// are counted in one pass, and each area's boxes of things to keep clear of are worked out once per world and kept
+// (w.crateBoxes; placeProp adds each new crate's box to the list, as scatterProps does). Same rules for where a crate may go.
+const CRATE_RESPAWN_MAX = 4;
 function respawnCrates(w, dt) {
   w.crateT = (w.crateT == null ? 15000 : w.crateT) - dt;
   if (w.crateT > 0) return;
   w.crateT = rand(12000, 22000);
-  for (const R of REGIONS) {
-    if (R.zone < 0 || isGoddessTown(R)) continue;
-    const have = w.objects.filter(o => o.region === R && o.breakable && o.breaking == null).length;
-    if (have < CRATES_PER_REGION) placeProp(w, R, 17, w.player);   // out of sight of the hero
+  const have = new Map();
+  for (const o of w.objects) if (o.region && o.breakable && o.breaking == null) have.set(o.region, (have.get(o.region) || 0) + 1);
+  if (!w.crateBoxes) w.crateBoxes = new Map();
+  // (at most CRATE_RESPAWN_MAX areas a time, the nearest first, so one call stays small; the rest wait for the next one)
+  const px = w.player ? w.player.x : 0, short = [];
+  for (const R of REGIONS) if (R.zone >= 0 && !isGoddessTown(R) && (have.get(R) || 0) < CRATES_PER_REGION) short.push(R);
+  short.sort((a, b) => Math.abs((a.ox + a.w / 2) * T - px) - Math.abs((b.ox + b.w / 2) * T - px));
+  for (const R of short.slice(0, CRATE_RESPAWN_MAX)) {
+    let boxes = w.crateBoxes.get(R);
+    if (!boxes) w.crateBoxes.set(R, boxes = propBoxes(w, R));
+    placeProp(w, R, 17, w.player, boxes);   // out of sight of the hero
   }
 }
 
@@ -1467,7 +1479,7 @@ const AREAS = {
 };
 const CHAPTER = ['I', 'II', 'III', 'IV'];
 // an area's name: its map's name, numbered when the same land turns up again further along the road
-const areaName = R => R.zone < 0 ? (R.town ? OUTPOST_TOWNS[R.town - 1].name : 'Hearthvale') : (AREAS[R.map] || AREAS[String(R.map).split('@')[0]] || (WG_MAPS[R.map] && WG_MAPS[R.map].name) || 'Wilds') + (ROMAN[(R.occ || 1) - 1] || '');
+const areaName = R => R.zone < 0 ? (R.town ? OUTPOST_TOWNS[R.town - 1].name : R.key === 'beach' ? 'Driftwood Shore' : 'Hearthvale') : (AREAS[R.map] || AREAS[String(R.map).split('@')[0]] || (WG_MAPS[R.map] && WG_MAPS[R.map].name) || 'Wilds') + (ROMAN[(R.occ || 1) - 1] || '');
 const VARIANT_INFO = Object.fromEntries(AREA_VARIANTS.map(v => [v.id, v]));
 const ZONE_TAG = ['Where every hunter takes their first steps — and the first seal waits.', 'The light goes out of these woods a little more each night.', 'Islands of cloud, torn loose by whatever the seals were built to hold.', 'Ice to the horizon, and the temple where something sleeps.'];
 const GUARDIAN_RESPAWN = 180000;
@@ -1476,7 +1488,7 @@ const GUARDIAN_RESPAWN = 180000;
 const zoneAreas = zi => REGIONS.filter(r => r.zone === zi).reverse();
 function areaStage(R) { const L = zoneAreas(R.zone); return { i: L.indexOf(R) + 1, n: L.length }; }
 function areaLabel(R) {
-  if (R.zone < 0) return R.town ? OUTPOST_TOWNS[R.town - 1].name : 'Hearthvale';
+  if (R.zone < 0) return R.town ? OUTPOST_TOWNS[R.town - 1].name : R.key === 'beach' ? 'Driftwood Shore' : 'Hearthvale';
   const s = areaStage(R);
   return `${ZONES[R.zone].name} · ${areaName(R)} (${s.i}/${s.n})`;
 }
@@ -1714,7 +1726,8 @@ const WEATHER = {   // by tileset: kind of ambient particles
 function journeyEnter(game, w, R, prevR) {
   const pr = game.profile;
   pr.seen = pr.seen || {};
-  if (R.zone < 0) { const O = R.town && OUTPOST_TOWNS[R.town - 1]; game.banner = { kind: 'area', title: O ? O.name : 'Hearthvale', sub: O ? O.sub : 'home, sweet home', t: 0, dur: 2600 }; return; }
+  // (Driftwood Shore, the beach just west of Hearthvale: beachmap.js)
+  if (R.zone < 0) { const O = R.town && OUTPOST_TOWNS[R.town - 1], sh = R.key === 'beach'; game.banner = { kind: 'area', title: O ? O.name : sh ? 'Driftwood Shore' : 'Hearthvale', sub: O ? O.sub : sh ? 'sand, sea and the road home' : 'home, sweet home', t: 0, dur: 2600 }; return; }
   const s = areaStage(R), Z = ZONES[R.zone];
   if (s.i >= s.n - 1) tipEvent(game, 'guardian');
   if (!prevR || prevR.zone !== R.zone) {

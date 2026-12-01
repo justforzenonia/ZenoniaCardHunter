@@ -123,7 +123,8 @@ function hlBake(slot, key, x, y, w, h, pad, draw) {
   // (text or the card pictures swapped for the moment: photo.js, touchwords.js, lvslot.js. A kept part that writes text or draws a
   // card is then drawn live; one that does neither is still stamped)
   const swT = !!HUDL.txt && text !== HUDL.txt, swM = !!HUDL.mp && monsterPreview !== HUDL.mp;
-  if (c0.globalAlpha !== 1 || c0.shadowBlur || c0.shadowOffsetX || c0.shadowOffsetY || c0.globalCompositeOperation !== 'source-over' || c0.filter !== 'none') { N.live++; return false; }
+  // (HUDL.alphaOk: the caller fades the stamp itself, hud.js side pills; the copy is still made at full strength, on its own canvas)
+  if ((c0.globalAlpha !== 1 && !HUDL.alphaOk) || c0.shadowBlur || c0.shadowOffsetX || c0.shadowOffsetY || c0.globalCompositeOperation !== 'source-over' || c0.filter !== 'none') { N.live++; return false; }
   const t = c0.getTransform(), S = t.a;
   if (t.b || t.c || S !== t.d || !(S > 0) || !(w > 0 && h > 0)) { N.live++; return false; }
   const dx = S * x + t.e, dy = S * y + t.f, ix = Math.floor(dx), iy = Math.floor(dy), fx = dx - ix, fy = dy - iy, P = Math.ceil(pad * S) + 1;

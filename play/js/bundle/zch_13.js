@@ -879,7 +879,33 @@ function drawCannonShout(s, now) {
 const SOUL_PIX = ['...ooo...', '..oLLLo..', '.oLWWLLo.', '.oLWLLLo.', '.oLLLLGo.', '..oLLGo..', '...oGGo..', '....oGo..', '...oGo...', '...oo....'];
 const SOUL_COL = { o: '#0a3a24', L: '#5ae0a8', W: '#ffffff', G: '#2a9a6a' };
 function drawSoulWisp(x, y) { ctx.save(); SOUL_PIX.forEach((row, j) => { for (let i = 0; i < row.length; i++) { const c = SOUL_COL[row[i]]; if (!c) continue; ctx.fillStyle = c; ctx.fillRect(x + i, y + j, 1, 1); } }); ctx.restore(); }
+// SIDE PILLS FADE IN A FIGHT (2026-12-01, the user: the left buttons "block the view"; they picked "fade in fights"). While you
+// move, attack, cast, dash, block or have a monster close by, the pills on the left fade to SIDE_FADE.low; standing still for
+// SIDE_FADE.idle ms, or the pointer over them, brings them back. Their keys and taps work the whole time.
+const SIDE_FADE = { low: 0.22, idle: 900, near: 170, ease: 160, x: 160, a: 1, busyAt: -1e9, f: -1, t: 0 };
+function sideFadeAlpha() {
+  const now = performance.now(), fr = typeof PMEMO !== 'undefined' ? PMEMO.f : Math.floor(now / 16);
+  if (SIDE_FADE.f === fr) return SIDE_FADE.a;
+  const dt = Math.min(100, now - (SIDE_FADE.t || now)); SIDE_FADE.f = fr; SIDE_FADE.t = now;
+  const G = window.GAME, w = G && G.world, p = w && w.player;
+  let busy = false;
+  if (G && G.scene === 'world' && !G.menu && p && !p.dead) {
+    busy = Math.hypot(p.vx || 0, p.vy || 0) > 4 || ['attack', 'cast', 'dashing', 'block', 'hurt', 'air'].includes(p.state) || p.transcend > 0;
+    if (!busy && !w.peaceful) for (const a of w.actors) if (a.kind === 'monster' && !a.dead && !a.ally && !a.pet && Math.abs(a.x - p.x) < SIDE_FADE.near && Math.hypot(a.x - p.x, a.y - p.y) < SIDE_FADE.near) { busy = true; break; }
+  }
+  if (busy) SIDE_FADE.busyAt = now;
+  const over = !(typeof TOUCH !== 'undefined' && TOUCH.on) && mouse.x >= 0 && mouse.x < SIDE_FADE.x && mouse.y > 40;
+  const want = over || now - SIDE_FADE.busyAt > SIDE_FADE.idle ? 1 : SIDE_FADE.low;
+  SIDE_FADE.a += (want - SIDE_FADE.a) * Math.min(1, dt / SIDE_FADE.ease);
+  if (Math.abs(want - SIDE_FADE.a) < 0.01) SIDE_FADE.a = want;
+  return SIDE_FADE.a;
+}
 function hudPill(P, col, label, tc = '#f0ecff', ty = P.y + P.h / 2 + 0.4) {
+  const fa = P.x < SIDE_FADE.x ? sideFadeAlpha() : 1;   // (only the left column: the mail pill and the others on the right stay)
+  if (fa < 0.995) { ctx.save(); ctx.globalAlpha *= fa; if (typeof HUDL !== 'undefined') HUDL.alphaOk = true; try { hudPill1(P, col, label, tc, ty); } finally { if (typeof HUDL !== 'undefined') HUDL.alphaOk = false; ctx.restore(); } return; }
+  hudPill1(P, col, label, tc, ty);
+}
+function hudPill1(P, col, label, tc, ty) {
   const hov = mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h;
   // HUD LAYER (2026-11-29): the whole pill, its words too, kept as one picture per size, colour, words and hover (hlBake)
   const pill = () => hudPill0(P, col, label, tc, ty, hov);

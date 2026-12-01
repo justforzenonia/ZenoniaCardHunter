@@ -20,7 +20,7 @@
 // An invader joins it like a co-op friend, flagged by the join; the host's game makes them an invader (team 1, a red marker,
 // never pulled along: net.js netGuestInputs) and runs the fight as a special duel (game.net.duel with inv: true), so the
 // snapshot carries it to the invader's screen. The rest of the duel code is untouched.
-const INV = { minLv: 10, time: 300000, cool: 180000, fall: 2600, fallZ: 135, goal: 100, rp: 15, gold: lv => 40 + lv * 6, end: 6500, minGap: 520, col: '#ff4a3a', dark: '#5a0c14' };
+const INV = { minLv: 10, time: 300000, cool: 180000, fall: 2600, fallZ: 100, goal: 100, rp: 15, gold: lv => 40 + lv * 6, end: 6500, minGap: 520, col: '#ff4a3a', dark: '#5a0c14' };
 const invPr = pr => pr.pact || (pr.pact = { survived: 0, wins: 0, fights: 0, seals: 0 });
 const invServer = () => !window.ZCH_STATIC || (typeof srvBase === 'function' && !!srvBase());
 const invLive = game => { const D = game && game.net && game.net.duel; return D && D.inv ? D : null; };
@@ -29,9 +29,11 @@ const invBlessed = pr => { const P = pr && pr.pact; return P ? (P.survived >= IN
 const BY4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 // ---------------------------------------------------------------- the server side of the pact (host)
+// not open to a new invader: mid-hunt, resting after one, or indoors (an invader can only land out in the world)
+const invBusy = game => { const w = game.world, I = game.inv; return !!invLive(game) || (I && performance.now() < I.coolUntil) || game.scene !== 'world' || !w || !w.overworld || !!w.interior; };
 function invAnnounce(game) {
   const N = game.net, I = game.inv; if (!N || N.role !== 'host' || !I) return;
-  const busy = !!invLive(game) || performance.now() < I.coolUntil;
+  const busy = invBusy(game);
   I.sentBusy = busy; I.sentAt = performance.now();
   netApi('invopen?room=' + N.room, { lv: game.profile.lv || 1, name: netName(game.profile), seed: WORLD_SEED, busy }).catch(() => {});
 }
@@ -164,6 +166,11 @@ function invTick(game, w, dt, D) {
 function invSeal(game, D) {
   const W = D.world, p = W && W.player; if (!W || !p) return;
   if (game.world !== W || game.scene !== 'world') {
+    // (the door or teleporter moved the hero and their pets and partner into the new place: all of them come back out)
+    const X = game.world, party = X && X !== W && X.actors ? X.actors.filter(a => a === p || (a.ally && a.owner === p) || a.heroPartner) : [];
+    if (X && X !== W && X.actors) X.actors = X.actors.filter(a => !party.includes(a));
+    for (const a of party) if (!W.actors.includes(a)) { W.actors.push(a); if (a !== p) { a.x = D.pos.x + rand(-18, 18); a.y = D.pos.y + rand(6, 14); a.vx = a.vy = 0; } }
+    if (!W.actors.includes(p)) W.actors.push(p);
     if (game.scene === 'world' || game.scene === 'hub') { game.world = W; game.outside = null; game.scene = 'world'; game.menu = null; }
     p.x = D.pos.x; p.y = D.pos.y; p.vx = p.vy = 0;
     invSealToast(game);
@@ -223,23 +230,24 @@ function invClear(game) {
 }
 // rewards: gold, ranked points and a seal (the winner only); the Gods' blessing at one hundred
 function invPay(game, pr, survived) {
-  const P = invPr(pr), g = INV.gold(pr.lv || 1), before = invBlessed(pr);
+  const P = invPr(pr), g = INV.gold(pr.lv || 1);
   pr.gold = (pr.gold || 0) + g; P.seals = (P.seals || 0) + 1;
   if (typeof pvpOf === 'function') { const V = pvpOf(pr); V.rp = (V.rp || 0) + INV.rp; }
   game.toast(survived ? `You survived! +${g} G · +${INV.rp} RP · an invasion seal (${P.survived} / ${INV.goal})` : `Victory claimed! +${g} G · +${INV.rp} RP · an invasion seal (${P.wins} / ${INV.goal})`, '#ffd27a');
   invSound('win');
-  const now = invBlessed(pr);
-  if (now > before) {
-    P.blessCard = P.blessCard || {}; const key = survived ? 's' : 'i';
-    if (!P.blessCard[key]) { P.blessCard[key] = Date.now(); try { const c = makeCard(invBlessSpecies(), RANKS.length - 1); c.godBless = key; game.pickup({ kind: 'card', item: c }); } catch (e) { console.warn('blessed card', e); } }
+  const key = survived ? 's' : 'i', reached = (survived ? P.survived : P.wins) >= INV.goal;
+  P.blessCard = P.blessCard || {};
+  if (reached && !P.blessCard[key]) {
+    { P.blessCard[key] = Date.now(); try { const c = makeCard(invBlessSpecies(key), RANKS.length - 1); c.godBless = key; game.pickup({ kind: 'card', item: c }); } catch (e) { console.warn('blessed card', e); } }
     game.toast('THE GODS HAVE BLESSED YOU: a gold halo, +5% to every stat and a blessed SSS+ card', '#ffe9a8');
     if (game.refreshPlayer) game.refreshPlayer();
   }
 }
-// the blessed card: the strongest guardian's kind (a Zone Guardian of the last land), else the strongest monster there is
-function invBlessSpecies() {
-  try { for (let z = ZONES.length - 1; z >= 0; z--) { const g = ZONES[z].guardian; const sp = g && (g.sp || g); if (sp && SPECIES[sp]) return sp; } } catch (e) {}
-  return Object.keys(SPECIES).sort((a, b) => (SPECIES[b].hp || 0) - (SPECIES[a].hp || 0))[0];
+// the blessed card: a survivor is given The Twilight Goddess, an invader The Fallen Seraph (SSS+), else the strongest kind there is
+function invBlessSpecies(key) {
+  const want = key === 'i' ? 'r036' : 'gdss';
+  if (SPECIES[want] && D.monsters[want]) return want;
+  return Object.keys(SPECIES).filter(k => D.monsters[k]).sort((a, b) => (SPECIES[b].hp || 0) - (SPECIES[a].hp || 0))[0];
 }
 
 // ---------------------------------------------------------------- the invader's side (guest)
@@ -252,7 +260,7 @@ function invBlessSpecies() {
   };
 }
 function invGuestResult(game, v) {
-  if (game.invRes) return;
+  if (game.invRes && !game.invRes.none) return;
   const pr = game.profile, P = invPr(pr); P.fights++;
   if (v.won) { P.wins++; invPay(game, pr, false); } else invSound('lose');
   game.invRes = { won: !!v.won, why: v.why || '', at: performance.now() };
@@ -264,7 +272,7 @@ function invGuestResult(game, v) {
     const N = game.net;
     if (game.invGuest && N && N.lost && !game.invRes) { if (N.seen) invGuestResult(game, { won: true, why: 'the host fled' }); else game.invRes = { won: false, why: '', at: performance.now() - INV.end + 2500, none: true }; }
     // (that world closed before the hunt began: back home, nothing won or lost)
-    if (game.invGuest && N && !N.seen && !game.invRes && (game.invJoinAt = game.invJoinAt || performance.now()) && performance.now() - game.invJoinAt > 15000) { game.toast('That world closed before you could cross. Back home', '#ffb07a'); game.invRes = { won: false, why: '', at: performance.now() - INV.end + 2500, none: true }; }
+    if (game.invGuest && N && !N.seen && !game.invRes && (game.invWait = (game.invWait || 0) + dt) > 25000) { game.toast('That world closed before you could cross. Back home', '#ffb07a'); game.invRes = { won: false, why: '', at: performance.now() - INV.end + 2500, none: true }; }
     if (game.invGuest && game.invRes && !game.invRes.left && performance.now() - game.invRes.at > INV.end) {
       game.invRes.left = true;
       if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {});
@@ -300,7 +308,7 @@ function invGuestResult(game, v) {
   netHostTick = (game, w, dt) => {
     const r = base(game, w, dt), I = game.inv;
     if (I && game.net && game.net.role === 'host') {
-      const busy = !!invLive(game) || performance.now() < I.coolUntil;
+      const busy = invBusy(game);
       if (busy !== I.sentBusy || performance.now() - (I.sentAt || 0) > 60000) invAnnounce(game);
       const D = invLive(game); if (D && !Object.keys(game.net.guests).length) invTick(game, w, dt, D);
     }
@@ -491,6 +499,9 @@ function drawInvPact(game, m, now) {
   text('Y: agree · N or Esc: not tonight', cx, P.y + P.h - 8, '#8a7a78', 7);
   ctx.restore();
 }
+// (joining by link, a co-op friend or an invader: the title's join check runs before anything else on the title, so no title
+// wrapper that returns early (the event banner's open window, the save slots) can keep a joining player waiting there)
+{ const ut = MAIN_MENU_UPDATE.title; MAIN_MENU_UPDATE.title = (g, m2, d) => { if (typeof netGuestBoot === 'function' && netParams().get('join') && netGuestBoot(g)) return; return ut(g, m2, d); }; }
 MAIN_MENU_UPDATE.invpact = (g, m2, d) => updateInvPact(g, m2, d);
 MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
 // the pact is asked every time you go into ADVENTURE (from Lv 10, with a game server, never as someone's guest)
@@ -595,7 +606,7 @@ function drawInvFind(game, m, now) {
   for (let a = 0; a < Math.PI * 2; a += 0.03) { ctx.fillStyle = 'rgba(176,20,30,0.8)'; ctx.fillRect(Math.round(cx + Math.cos(a - now / 3000) * 34), Math.round(cy + Math.sin(a - now / 3000) * 10), 1, 1); }
   ctx.restore();
   text('INVADE', cx, 64, '#ff4a3a', 16);
-  if (m.state === 'look') text('Searching for a world to cross into' + '.'.repeat(1 + Math.floor(now / 400) % 3), cx, cy + 40, '#e8d8d0', 9);
+  if (m.state === 'look') { text('Searching for a world to cross into', cx, cy + 40, '#e8d8d0', 9); for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, cy + 52, 2, 2); } }
   else if (m.state === 'found') { text(`A world has opened: ${m.found.name || 'a hunter'} (Lv ${m.found.lv || '?'})`, cx, cy + 40, '#ffe0d0', 9); text('Crossing over…', cx, cy + 56, '#ff8a7a', 8); }
   else { text('No world is open to invaders right now.', cx, cy + 40, '#e8d8d0', 9); text('Hunters open their worlds when they sign the Pact of the Gods.', cx, cy + 54, '#c9a8a0', 7.5); text('Enter: search again · Esc: back', cx, cy + 74, '#9a8a88', 7.5); }
   text('Win and claim gold, ranked points and an invasion seal · lose and you keep everything', cx, VH - 22, '#8a7a78', 7);
@@ -699,10 +710,12 @@ function invFoe(game) {
     const r = base(a, now, opts);
     if (a && a.invBless && a.kind === 'player' && !a.dead && !a.driving) {
       try {
-        const n = a.invBless, hx = Math.round(a.x), hy = Math.round(a.y - (a.z || 0) - (a.h || 30) - 7);
+        const n = a.invBless, hx = Math.round(a.x), hy = Math.round(a.y - (a.z || 0) - (a.h || 30) - 1);
         for (let i = 0; i < n; i++) {
-          const rx = 6 - i, ry = 2, oy = hy - i * 3;
-          for (let t = 0; t < 32; t++) { const ang = t / 32 * Math.PI * 2, sh = (Math.sin(ang * 2 + now / 700) + 1) / 2; ctx.fillStyle = sh > 0.75 ? '#fff3c0' : sh > 0.35 ? '#ffd23f' : '#c8961e'; ctx.fillRect(Math.round(hx + Math.cos(ang) * rx), Math.round(oy + Math.sin(ang) * ry), 1, 1); }
+          const rx = 7 - i, ry = 2.2, oy = hy - i * 4;
+          ctx.fillStyle = 'rgba(40,24,0,0.55)';
+          for (let t = 0; t < 40; t++) { const ang = t / 40 * Math.PI * 2; ctx.fillRect(Math.round(hx + Math.cos(ang) * rx), Math.round(oy + Math.sin(ang) * ry) + 1, 1, 1); }
+          for (let t = 0; t < 40; t++) { const ang = t / 40 * Math.PI * 2, sh = (Math.sin(ang * 2 + now / 700) + 1) / 2; ctx.fillStyle = sh > 0.75 ? '#fff3c0' : sh > 0.35 ? '#ffd23f' : '#c8961e'; ctx.fillRect(Math.round(hx + Math.cos(ang) * rx), Math.round(oy + Math.sin(ang) * ry), 1, 1); }
         }
       } catch (e) {}
     }

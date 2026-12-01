@@ -903,7 +903,7 @@ function drawPicker(game, m, now) {
     const main = b.act !== 'close';
     popupButton({ label: b.label, act: b.act === 'remove' ? 'undeck' : b.act === 'close' ? 'close' : 'deck', col: main ? '#ffd860' : '#c8d0de', x: b.x, y: P.btn.y, w: b.w, h: P.btn.h, primary: b.act === 'select', danger: b.act === 'remove' }, now);
   }
-  text('←/→ or wheel: scroll · tap a side card to bring it in · Enter / tap the middle card: choose · Q/E/R: set on a key · Esc: close', VW / 2, 350, '#c9c1a8', 7);
+  text('←/→ or wheel: scroll · Enter / tap the middle card: choose · Q/E/R: set on a key · O: sort · F: element · Esc: close', VW / 2, 350, '#c9c1a8', 7);   // (O / F: deckplus.js, 2026-12-01)
 }
 // The hero stands in the gap between the top row of cards and the name plate; at this size his head clears the cards.
 const DECK_HERO_SCALE = 1.6;
@@ -2129,6 +2129,52 @@ function bestDeck(game) {
     const L = tl(pr, m), k = m.tfSort || 0; if (!k) return L;
     const by = k === 1 ? (a, b) => (b.c.tier || 0) - (a.c.tier || 0) : k === 2 ? (a, b) => String(cardElement(a.c)).localeCompare(cardElement(b.c)) : (a, b) => ((cardSpell(b.c) || {}).power || 0) - ((cardSpell(a.c) || {}).power || 0);
     return L.slice().sort(by);
+  };
+}
+// CHOOSE A SPELL, EASIER TO FIND (2026-12-01, the user: "Choose a spell should be easier to find spells, let's add a sort option"):
+// the picker's header gets a SORT chip (O, or a tap: newest, rank, element, power; the same order the Spell Deck page uses, m.tfSort)
+// and the element chips (F, or a tap: all, or one element; m.elFilter, as on the deck page). The card you were on stays chosen.
+const PICK_SORT = () => ({ x: PICK.x + 12, y: PICK.y + 26, w: 96, h: 14 });
+function pickChips(pr) {
+  const els = [...new Set(cardStacks(pr).filter(x => !x.c.fusion).map(x => cardElement(x.c)))].sort();
+  const out = [{ id: null, label: 'ALL', w: 24 }, ...els.map(e => ({ id: e, label: EL_GLYPH[e] || '•', w: 16, col: TF_RING[e] }))];
+  let x = PICK.x + PICK.w - 12; for (let i = out.length - 1; i >= 0; i--) { x -= out[i].w; out[i].x = x; out[i].y = PICK.y + 26; out[i].h = 14; x -= 2; }
+  return out;
+}
+function pickReorder(pr, m, change) {
+  const p = m.picker, before = pickerList(pr, m)[p.idx], uid = before && before.cards[0].uid;
+  change();
+  const L = pickerList(pr, m), i = uid ? L.findIndex(st => st.cards.some(c => c.uid === uid)) : -1;
+  p.idx = Math.max(0, i); p.pos = p.idx;
+}
+{
+  const up = updatePicker;
+  updatePicker = (game, m) => {
+    const pr = game.profile, p = m.picker;
+    if (p) {
+      const sortNext = () => pickReorder(pr, m, () => { m.tfSort = ((m.tfSort || 0) + 1) % DECK_SORTS.length; m.sx = 0; });
+      const S = PICK_SORT();
+      if (hit('KeyO') || clicked(S.x, S.y, S.w, S.h)) { consume('KeyO'); mouse.click = false; sortNext(); return; }
+      const chips = pickChips(pr);
+      if (hit('KeyF')) { consume('KeyF'); const i = chips.findIndex(c => c.id === (m.elFilter || null)); pickReorder(pr, m, () => { m.elFilter = chips[(i + 1) % chips.length].id; m.sx = 0; }); return; }
+      for (const c of chips) if (clicked(c.x, c.y, c.w, c.h)) { mouse.click = false; pickReorder(pr, m, () => { m.elFilter = c.id; m.sx = 0; }); return; }
+    }
+    return up(game, m);
+  };
+  const dp = drawPicker;
+  drawPicker = (game, m, now) => {
+    dp(game, m, now);
+    const pr = game.profile, S = PICK_SORT(), hov = hovered(S.x, S.y, S.w, S.h);
+    ctx.fillStyle = hov ? '#5a3e26' : '#2c1d12'; rrect(ctx, S.x, S.y, S.w, S.h, 3); ctx.fill();
+    ctx.strokeStyle = hov ? '#ffd860' : '#6a5440'; ctx.lineWidth = 0.9; rrect(ctx, S.x + 0.4, S.y + 0.4, S.w - 0.8, S.h - 0.8, 3); ctx.stroke();
+    text(`SORT (O): ${DECK_SORTS[m.tfSort || 0].toUpperCase()}`, S.x + S.w / 2, S.y + 7.4, '#ffe9a8', 7);
+    for (const c of pickChips(pr)) {
+      const on = (m.elFilter || null) === c.id;
+      ctx.fillStyle = on ? (c.col ? hexA(c.col, 0.35) : '#5a3e26') : '#2c1d12'; rrect(ctx, c.x, c.y, c.w, c.h, 3); ctx.fill();
+      ctx.strokeStyle = on ? (c.col || '#ffd860') : '#5a4636'; ctx.lineWidth = 0.9; rrect(ctx, c.x + 0.4, c.y + 0.4, c.w - 0.8, c.h - 0.8, 3); ctx.stroke();
+      text(c.label, c.x + c.w / 2, c.y + 7.4, c.col || (on ? '#ffe9a8' : '#c8d0de'), c.id ? 8 : 7);
+    }
+    const ch = pickChips(pr)[0]; text('F', ch.x - 6, ch.y + 7.4, '#c9c1a8', 7, 'right');
   };
 }
 // DRAW PILE (optional: K on the Spell Deck page, pr.drawPile): your Q / E / R start as set, the rest of the deck is shuffled into a

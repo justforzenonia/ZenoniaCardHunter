@@ -5,7 +5,9 @@
 // (it shakes and gapes, red light in its mouth) and takes 30% OF YOUR MAX HP — block, parry or dash away. Beat it for
 // the chest's treasure and more.
 
-const MIMIC = { chance: 0.18, hp: 70, windup: 600, rest: 400, bite: 0.3, reach: 30, lunge: 80, hop: 62, sight: 220, scale: 1.6 };
+// (2026-12-01, the user: "Mimics attack really slow, should be fast": windup 600 -> 380 ms, rest 400 -> 180, waking 600 -> 300,
+// hops 62 -> 110 px/s on a quicker 170 ms beat (was 260), and it starts its bite from further off (reach + 24, was + 14))
+const MIMIC = { chance: 0.18, hp: 70, windup: 380, rest: 180, wake: 300, bite: 0.3, reach: 30, lunge: 96, hop: 110, beat: 170, sight: 240, scale: 1.6, near: 24 };
 
 // a chest placed in the Wilds may be a mimic
 function maybeMimic(o) { if (o && o.chest && Math.random() < MIMIC.chance) o.mimic = true; return o; }
@@ -30,7 +32,7 @@ function wakeMimic(world, o) {
   Object.assign(m, {
     sp, tier, mimic: true, label: 'Mimic', plist: [], passives: {}, heavy: true, h: 22, pal: 0, scale: 1,
     maxHp: Math.round(MIMIC.hp * HP_MULT[tier] * MOB_BASE.hp), atk: 1, def: tier * 2, crit: 0, spd: MIMIC.hop, region: z,
-    mm: { st: 'wake', t: 600 }, ai: { mode: 'hunt', t: 0, tx: o.x, ty: o.bottom, cast: 1e9 }, spell: null, home: { x: o.x, y: o.bottom },
+    mm: { st: 'wake', t: MIMIC.wake }, ai: { mode: 'hunt', t: 0, tx: o.x, ty: o.bottom, cast: 1e9 }, spell: null, home: { x: o.x, y: o.bottom },
   });
   m.hp = m.maxHp;
   world.actors.push(m);
@@ -49,8 +51,8 @@ function mimicAI(world, m, dt) {
   if (S.st === 'wake') { if (S.t <= 0) { S.st = 'chase'; S.t = 0; } return; }
   if (S.st === 'chase') {
     if (p.dead || d > MIMIC.sight) return;
-    if (d < MIMIC.reach + 14) { S.st = 'windup'; S.t = MIMIC.windup; m.windupT = MIMIC.windup; return; }
-    const hop = (performance.now() / 260) % 1 < 0.5;   // it moves in hops
+    if (d < MIMIC.reach + MIMIC.near) { S.st = 'windup'; S.t = MIMIC.windup; m.windupT = MIMIC.windup; return; }
+    const hop = (performance.now() / MIMIC.beat) % 1 < 0.5;   // it moves in hops
     if (hop) moveBy(world, m, dx / d * MIMIC.hop * dt / 1000 * 2, dy / d * MIMIC.hop * dt / 1000 * 2);
     return;
   }
@@ -65,6 +67,7 @@ function mimicAI(world, m, dt) {
       S.hit = true;
       dealDamage(world, m, p, { base: p.maxHp * MIMIC.bite, pctMax: MIMIC.bite, melee: true, push: 70, launch: 0, pop: 0 });
       world.shake = Math.max(world.shake, 5);
+      if (p === world.player && !p.dead) mimicCurse(world, p);
     }
     if (S.t <= 0) { S.st = 'rest'; S.t = MIMIC.rest; }
     return;
@@ -76,7 +79,7 @@ function mimicAI(world, m, dt) {
 // teeth and a tongue when it bites
 function drawMimic(a, y, now) {
   const S = a.mm || {}, k = MIMIC.scale;
-  const fi = S.st === 'bite' ? 4 : S.st === 'windup' ? (S.t < MIMIC.windup * 0.5 ? 3 : 2) : S.st === 'wake' ? 1 : ((now / 260) % 1 < 0.5 ? 1 : 0);
+  const fi = S.st === 'bite' ? 4 : S.st === 'windup' ? (S.t < MIMIC.windup * 0.5 ? 3 : 2) : S.st === 'wake' ? 1 : ((now / MIMIC.beat) % 1 < 0.5 ? 1 : 0);
   const rec = objRec('003', fi); if (!rec) return;
   const shake = S.st === 'windup' ? Math.sin(now / 25) * 1.2 : 0;
   const hopY = S.st === 'chase' && (now / 260) % 1 < 0.5 ? -Math.sin(((now / 260) % 0.5) * 2 * Math.PI) * 4 : 0;
@@ -108,4 +111,64 @@ function mimicLoot(game, w, m) {
   w.drops.push({ kind: 'coin', item: { tier: 9 }, x: m.x + 10, y: m.y + 4 });
   const g = 40 + m.tier * 60; game.profile.gold = (game.profile.gold || 0) + g;
   floatText(w, m.x, m.y - 40, `+${g} G`, '#ffd23f', 10);
+}
+
+// MIMIC'S CURSE (2026-12-01, the user: a mimic "gives a debuff only a goddess can fix or a heal card of any kind but must heal").
+// A bite curses you: you deal 25% less damage. It has no clock and outlasts a trip to the hub or a reload (pr.mimicCurse). It lifts
+// only near a goddess (her sanctuary, a goddess's daily blessing, the shore shrine's prayer) or when a card you cast really heals
+// you (HP below full before the cast, higher after).
+const MCURSE = { dmg: 0.75, col: '#c04aff' };
+const mcursePr = () => window.GAME && GAME.profile;
+const mcursed = a => { const pr = mcursePr(); return !!(pr && pr.mimicCurse && a && GAME.world && a === GAME.world.player); };
+function mimicCurse(world, p) {
+  const pr = mcursePr(); if (!pr || pr.mimicCurse) return;
+  pr.mimicCurse = true;
+  floatText(world, p.x, p.y - 58, "MIMIC'S CURSE", MCURSE.col, 9);
+  if (typeof GAME.toast === 'function') GAME.toast("Mimic's Curse: -25% damage until a goddess or a healing card lifts it", MCURSE.col);
+}
+function mimicCurseLift(world, p, why) {
+  const pr = mcursePr(); if (!pr || !pr.mimicCurse) return;
+  delete pr.mimicCurse;
+  if (world && p) { floatText(world, p.x, p.y - 58, 'CURSE LIFTED', '#ffe9a8', 9); world.rings.push({ x: p.x, y: p.y - 10, r: 24, t: 0, col: '#ffe9a8' }); }
+  if (typeof GAME.toast === 'function') GAME.toast("Mimic's Curse lifted" + (why ? ' · ' + why : ''), '#ffe9a8');
+}
+// its bite on your blows
+{
+  const dd = dealDamage;
+  dealDamage = function (world, att, def, opts) {
+    if (opts && opts.base > 0 && att !== def && mcursed(att)) opts = Object.assign({}, opts, { base: opts.base * MCURSE.dmg });
+    return dd.call(this, world, att, def, opts);
+  };
+}
+// a card that really heals you lifts it (any card cast: a support card, a spell, a Layer or a Fusion)
+let mcurseCasting = 0;
+{
+  const hl = heal;
+  heal = function (world, a, amt, quiet) {
+    const before = a && a.hp;
+    const r = hl.call(this, world, a, amt, quiet);
+    if (mcurseCasting && a && a.hp > before && before < a.maxHp && mcursed(a)) mimicCurseLift(world, a, 'healed by a card');
+    return r;
+  };
+  for (const n of ['supportCast', 'castSpell', 'castLayered', 'castFusion']) {
+    if (typeof window[n] !== 'function') continue;
+    const f = window[n];
+    window[n] = function (...A) { mcurseCasting++; try { return f.apply(this, A); } finally { mcurseCasting--; } };
+  }
+}
+// near a goddess: her sanctuary, her daily blessing and the shore shrine (goddess.js, goddessvisit.js and beachstart.js load later,
+// so this looks for them at the first frame)
+{
+  let hooked = false;
+  const ua = updateActor;
+  updateActor = function (world, a, dt, input) {
+    if (!hooked) {
+      hooked = true;
+      if (typeof bsPray === 'function') { const bp = bsPray; bsPray = function (game) { const r = bp.apply(this, arguments); const w = game && game.world; mimicCurseLift(w, w && w.player, 'the goddess heard your prayer'); return r; }; }
+    }
+    if (a && a.kind === 'player' && mcursed(a) && !a.dead && typeof midStones === 'function' && typeof SANCT === 'object') {
+      for (const S of midStones(world)) if (Math.abs(S.gx - a.x) <= SANCT.r && Math.hypot(S.gx - a.x, S.gy - a.y) <= SANCT.r) { mimicCurseLift(world, a, 'the goddess lifted it'); break; }
+    }
+    return ua.apply(this, arguments);
+  };
 }

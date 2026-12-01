@@ -231,6 +231,9 @@ function netGuestInputs(game, w, safe, dt) {
       if (a.coopDown >= COOP.revive) { const q = findOpen(w, p.x + 20, p.y + 8); Object.assign(a, { x: q.x, y: q.y, dead: false, dying: false, hp: a.maxHp, mp: a.maxMp, state: 'free', coopDown: 0, invuln: 1500 }); setAnim(a, 'idle', true); game.toast(`${a.label} is back on their feet`, a.marker); }
       out[G.gid] = NO_INPUT; continue;
     }
+    // an INVADER (invasion.js) roams the whole map on their own (never pulled along or leashed), stands still while they
+    // fall from the sky (invArrive) and once their invasion is over (invDone)
+    if (a.invader) { if (a.invDone || a.invArrive > 0) { out[G.gid] = NO_INPUT; continue; } const i = G.inp || {}, e = G.edges; G.edges = {}; out[G.gid] = { mx: i.mx || 0, my: i.my || 0, block: !!i.block, atk: !!e.atk, dash: !!e.dash, layer: !!e.layer, fsel: !!e.fsel, veh: false, fusion: false, spell: [!!e.s0, !!e.s1, !!e.s2] }; continue; }
     const d = Math.hypot(a.x - p.x, a.y - p.y);
     if (d > COOP.pull) { const q = findOpen(w, p.x + 20, p.y + 8); a.x = q.x; a.y = q.y; a.vx = a.vy = 0; }   // left far behind: pulled along
     const i = G.inp || {}, e = G.edges; G.edges = {};   // (held keys as last sent; each press used once)
@@ -361,8 +364,17 @@ function netJoin(game, m) {
 }
 // on the title screen, after a reload into the host's world (?join=CODE&seed=N): join and start
 function netGuestBoot(game) {
-  if (game.netBoot) return false; const room = netParams().get('join'); if (!room) return false; game.netBoot = true;
+  // (2026-12-01: joined, but the end of loading put the title back up: straight back into the host's world)
+  if (game.net && game.net.role === 'guest' && game.net.wObj) { game.world = game.net.wObj; game.scene = 'world'; game.menu = null; return true; }
+  if (game.netBoot) return false; const room = netParams().get('join'); if (!room) return false;
+  // (2026-12-01: not until every script has run, so all the game's parts, the invasion's too, are there when the join comes back)
+  // (and not until the start-up has built the title's town: main.js puts the title up when it is done, which would undo a join made sooner)
+  if (window.zchAllRun && !window.zchAllRunDone) { if (!window.zchAllRunHook) window.zchAllRunHook = window.zchAllRun.then(() => { window.zchAllRunDone = true; }); return true; }
+  if (!game.world || game.scene !== 'title') return true;
+  game.netBoot = true;
   const pr = game.saved || newProfile(0); game.profile = JSON.parse(JSON.stringify(pr));
+  // an INVADER (invasion.js, ?inv=1): the join says so, and the host's game makes them one
+  if (netParams().get('inv') === '1') { game.invGuest = true; game.profile.invasion = 1; }
   netDataPaths(); game.refreshPlayer = () => {};   // (a guest's hero on screen is the host's copy: nothing to rebuild here)
   game.save = () => { if (game.net) { saveGame(netMine(game)); game.net.profDirty = true; } };   // (only the guest's own profile, with their own clock; the host rebuilds Player 2 from it)
   { const cm = game.closeMenu.bind(game); game.closeMenu = () => { cm(); game.save(); }; }   // (gear or cards changed in a menu: saved and sent)
@@ -377,6 +389,7 @@ function netGuestBoot(game) {
     addEventListener('pagehide', () => { if (!game.net.lost) navigator.sendBeacon(srvUrl(`net/leave?who=guest&gid=${gid}&room=${room}`)); });   // (closing the tab steps out of the room at once)
     setInterval(() => { const M = game.net; if (M && !M.lost && performance.now() - (M.sentAt || 0) > 900) { M.sentAt = performance.now(); netApi(IN, { mx: 0, my: 0, ack: M.ack }).catch(() => {}); } }, 1000);   // (a heartbeat while this tab is in the background and draws no frames, so the host doesn't think you left)
   }).catch(e => { game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : `Room ${room} is gone`, '#ff9a8a'); history.replaceState(null, '', 'index.html'); });
+  delete game.profile.invasion;
   return true;
 }
 // each guest frame (main.js, in place of the world's own update): send keys, fetch the newest snapshot, move toward it

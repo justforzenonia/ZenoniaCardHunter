@@ -860,6 +860,8 @@ const BUFFS = [
   { key: 'crack',  name: 'Armour Cracked', mark: '✕', col: '#d8a060', bad: true, get: a => a.status && a.status.crack > 0 ? a.status.crack : 0 },
   { key: 'slow',   name: 'Slowed',         mark: '↓', col: '#7ab0ff', bad: true, get: a => a.status && a.status.slow > 0 ? a.status.slow : 0 },
   { key: 'exhaust', name: 'Exhausted',     mark: '!', col: '#ff8a8a', bad: true, get: a => a.exhausted > 0 ? a.exhausted : 0 },
+  // (2026-12-01: a mimic's bite, mimic.js MCURSE; no clock: it lasts until a goddess or a healing card lifts it)
+  { key: 'mcurse', name: "Mimic's Curse",  mark: '☾', col: '#c04aff', bad: true, get: (a, pr) => pr && pr.mimicCurse && window.GAME && GAME.world && a === GAME.world.player ? Infinity : 0 },
   { key: 'taunt',  name: 'Taunted',        mark: '✶', col: '#ff9a5a', bad: true, get: a => a.tauntT > 0 ? a.tauntT : 0 },
 ];
 const BUFF_LIST = { x: 6, row: 13, w: 104, maxRows: 7 };
@@ -2417,6 +2419,39 @@ function spawnShadow(game, w, x, y) {
 {
   const af = actorFilter;
   actorFilter = a => a.shadowSelf ? SHADOW.filter : af(a);
+}
+// UMBRA LAG FIX (2026-12-01, lag report 3JHGGV: "it lagged every time I fought it"). SHADOW.filter has two drop-shadows. The
+// hero's sprite frames go through drawFiltered's cache, but the Layer aura, the Ki aura, the sigil, the guard and the other
+// drawn pieces were drawn live through that filter every frame: 30 ms to 2 s a frame on a PC once Umbra transcended
+// (3 ms without). Now those pieces are drawn with no filter, in a shadow-violet palette of their own (LAYER_ELS.umbra), so
+// they still look cast in shadow.
+LAYER_ELS.umbra = Object.assign({}, LAYER_ELS.holy, { name: 'Umbral', halo: '#12001f', body: '#5a1aa8', bloom: '#8a3aff', inner: '#d8b8ff', mote: '#b07aff', edge: '#7a2aff', glow: '138,58,255' });
+let umbraDrawing = null;
+function umbraUnfiltered(fn, auraCol) {
+  return function (...A) {
+    const a = umbraDrawing;
+    if (!a || ctx.filter !== SHADOW.filter) return fn.apply(this, A);
+    const el = a.layerEl;
+    ctx.save(); ctx.filter = 'none'; a.layerEl = 'umbra';
+    if (auraCol) A[2] = '#8a3aff';
+    try { return fn.apply(this, A); } finally { a.layerEl = el; ctx.restore(); }
+  };
+}
+{
+  let wrapped = false;
+  const da = drawActor;
+  drawActor = function (a, ...rest) {
+    if (!a || !a.shadowSelf) return da.call(this, a, ...rest);
+    if (!wrapped) {
+      wrapped = true;
+      // (wrapped at the first draw, after every script has loaded and added its own wrappers)
+      for (const n of ['transcendAura', 'kiAura', 'drawLayerSigil', 'drawGuardianHalo', 'shineMotes', 'drawGuard', 'drawGuardBar', 'drawCounterCue', 'drawFists', 'drawFocus'])
+        if (typeof window[n] === 'function') window[n] = umbraUnfiltered(window[n]);
+      if (typeof drawAura === 'function') drawAura = umbraUnfiltered(drawAura, true);
+    }
+    umbraDrawing = a;
+    try { return da.call(this, a, ...rest); } finally { umbraDrawing = null; }
+  };
 }
 // its bar at the foot of the screen, as a boss's
 {

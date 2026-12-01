@@ -99,6 +99,15 @@ function updateMonsterBook(game, m, dt) {
   const L = mbookView(game, m), n = Math.max(1, L.length); m.cur = Math.min(m.cur, n - 1);
   if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
   if (k.u) m.cur = (m.cur - MBOOK.cols + n) % n; if (k.d) m.cur = (m.cur + MBOOK.cols) % n;
+  // (2026-12-01, the user: "Able to just scroll in monster book": the mouse wheel, and a finger dragged up or down on a phone
+  // (touch.js TDRAG turns it into wheel steps), scroll the pages a row at a time; the chosen page comes along, in its column)
+  if (!m.wheelOn) { m.wheelOn = true; mouse.wheel = 0; }   // (scrolls from before the book opened don't count)
+  if (mouse.wheel) {
+    const rows = Math.ceil(n / MBOOK.cols), top = Math.max(0, Math.min(Math.max(0, rows - MBOOK.rows), (m.scroll || 0) + Math.sign(mouse.wheel)));
+    mouse.wheel = 0; m.scroll = top;
+    const row = Math.floor(m.cur / MBOOK.cols), col = m.cur % MBOOK.cols, want = Math.max(top, Math.min(top + MBOOK.rows - 1, row));
+    if (want !== row) m.cur = Math.min(n - 1, want * MBOOK.cols + col);
+  }
   const s0 = mbookScroll(m);
   for (let i = s0 * MBOOK.cols; i < Math.min(n, (s0 + MBOOK.rows) * MBOOK.cols); i++) { const x = R.x + (i % MBOOK.cols) * C.w, y = R.y + (Math.floor(i / MBOOK.cols) - s0) * C.h; if (clicked(x, y, C.w - 2, C.h - 2)) m.cur = i; }
   mbookScroll(m);

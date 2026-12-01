@@ -900,7 +900,7 @@ function drawPicker(game, m, now) {
     const main = b.act !== 'close';
     popupButton({ label: b.label, act: b.act === 'remove' ? 'undeck' : b.act === 'close' ? 'close' : 'deck', col: main ? '#ffd860' : '#c8d0de', x: b.x, y: P.btn.y, w: b.w, h: P.btn.h, primary: b.act === 'select', danger: b.act === 'remove' }, now);
   }
-  text('←/→ or wheel: scroll · tap a side card to bring it in · Enter / tap the middle card: choose · Q/E/R: set on a key · Esc: close', VW / 2, 350, '#c9c1a8', 7);
+  text('←/→ or wheel: scroll · Enter / tap the middle card: choose · Q/E/R: set on a key · O: sort · F: element · Esc: close', VW / 2, 350, '#c9c1a8', 7);   // (O / F: deckplus.js, 2026-12-01)
 }
 // The hero stands in the gap between the top row of cards and the name plate; at this size his head clears the cards.
 const DECK_HERO_SCALE = 1.6;

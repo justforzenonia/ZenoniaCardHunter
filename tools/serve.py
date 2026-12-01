@@ -96,7 +96,27 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 while code in ROOMS: code = ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(4))
                 ROOMS[code] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': time.time() }
                 return out({ 'room': code })
+            # INVASIONS (js/invasion.js, 2026-12-01): a host who signed the Pact of the Gods marks their room open to invaders
+            #   GET /net/invfind?lv=L[&not=ROOM] -> {room, seed, name, lv} a random open world for an invader of level L (404: none)
+            #   POST /net/invopen?room=R {lv, name, seed, busy} -> {ok}   ·   POST /net/invclose?room=R -> {ok}
+            # Level range: an invader of level L reaches hosts from L x 0.9 to L x 1.1 + 20 (never much weaker players).
+            if u.path == '/net/invfind':
+                try: lv = int((q.get('lv') or ['1'])[0])
+                except ValueError: lv = 1
+                skip = (q.get('not') or [''])[0].upper(); now = time.time()
+                open_ = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and not v['inv'].get('busy') and k != skip and now - v['seen'] < 30
+                         and lv * 0.9 <= v['inv'].get('lv', 1) <= lv * 1.1 + 20
+                         and not any(now - g['seen'] < 5 and g.get('inv') for g in v['guests'].values())]
+                if not open_: return out({ 'error': 'no open world' }, code=404)
+                k, I = random.choice(open_)
+                return out({ 'room': k, 'seed': I.get('seed'), 'name': I.get('name'), 'lv': I.get('lv') })
             if not R: return out({ 'error': 'no such room' }, code=404)
+            if u.path == '/net/invopen' and method == 'POST':
+                try: I = json.loads(body or b'{}')
+                except ValueError: I = {}
+                R['inv'] = { 'lv': int(I.get('lv') or 1), 'name': str(I.get('name') or '')[:24], 'seed': I.get('seed'), 'busy': bool(I.get('busy')) }
+                R['seen'] = time.time(); return out({ 'ok': True })
+            if u.path == '/net/invclose' and method == 'POST': R.pop('inv', None); R['seen'] = time.time(); return out({ 'ok': True })
             R['seen'] = time.time(); G = R['guests']
             live = { k: g for k, g in G.items() if time.time() - g['seen'] < 5 }   # (a guest counts as there while their keys keep coming)
             full = len(live) >= NET_GUESTS
@@ -105,7 +125,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 for k in [k for k in G if k not in live]: del G[k]   # (guests who vanished without a word make room)
                 if full: return out({ 'error': 'room full' }, code=409)
                 R['next'] += 1; new = 'g%d' % R['next']
-                G[new] = { 'hello': body, 'inq': [], 'seen': time.time() }; return out({ 'ok': True, 'gid': new })
+                G[new] = { 'hello': body, 'inq': [], 'seen': time.time(), 'inv': b'"invasion":1' in body }; return out({ 'ok': True, 'gid': new })   # (inv: an invader, js/invasion.js)
             if u.path == '/net/hello': return out(None, b'[' + b','.join(b'{"gid":"' + k.encode() + b'","hello":' + g['hello'] + b'}' for k, g in live.items()) + b']')
             if u.path == '/net/in' and method == 'POST':
                 g = G.get(gid)

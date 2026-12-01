@@ -383,7 +383,10 @@ function touchOn() {
   }
   // (E13: every bottom edge sits above the phone's bottom safe inset, --sb, set by fit(); the lowest controls keep 18-20 px from the
   // edge, out of the swipe-up gesture zone. The stick was 14 px up, DASH 18)
-  const R = (v, b, w) => ({ right: `max(${v}px, env(safe-area-inset-right))`, bottom: `calc(${b}px + var(--sb, 0px))`, width: w + 'px', height: w + 'px' });
+  // (2026-12-01, the user: "Back and ok button are over lapping in hub and other areas": right was max(v, the safe inset), so on a
+  // phone with a camera cut-out on the right every button nearer the edge than the cut-out was pushed to the same line and they
+  // stacked. Now each keeps its own distance from the safe edge: v + the inset.)
+  const R = (v, b, w) => ({ right: `calc(${v}px + env(safe-area-inset-right, 0px))`, bottom: `calc(${b}px + var(--sb, 0px))`, width: w + 'px', height: w + 'px' });
   const L = (top, w = 62) => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: w + 'px', height: '30px' });   // (a column down the left edge, clear of the HUD panels)
   const ui = {
     atk: btn('atk', 'ATTACK', R(22, 24, 84)),
@@ -393,7 +396,7 @@ function touchOn() {
     s0: btn('s0', '', R(186, 22, 46)), s1: btn('s1', '', R(184, 76, 46)), s2: btn('s2', '', R(176, 130, 46)),   // (LIST2 item 14: the card's own picture, below)
     fuse: btn('fuse', 'FUSE', Object.assign(R(240, 48, 46), { fontSize: '10px' }), { tap: true }),   // FUSION (C), 2026-11-08: the phone had no way to press it
     talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
-    ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(104, 24, 58), { tap: true, pass: tPassOK }),
+    ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(108, 24, 58), { tap: true, pass: tPassOK }),
     // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
     potion: btn('potion', 'POTION', Object.assign(R(240, 158, 42), { fontSize: '9px' }), { tap: true }),
     menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: '36px', height: '30px' }, { sq: true, tap: true }),
@@ -514,7 +517,7 @@ function touchOn() {
     // a menu is open (they sat over the bag's grid, ALL STATS and the Season claim); taps on a menu button go through them (tPassOK)
     { const inMenu = !!(G && G.menu);
       if (tc._menuLay !== inMenu) { tc._menuLay = inMenu;
-        Object.assign(ui.ok.style, inMenu ? R(6, 18, 46) : R(22, 40, 70)); Object.assign(ui.back.style, inMenu ? R(58, 21, 40) : R(104, 24, 58));   // (18 px up, was 6: E13)
+        Object.assign(ui.ok.style, inMenu ? R(6, 18, 46) : R(22, 40, 70)); Object.assign(ui.back.style, inMenu ? R(68, 21, 40) : R(108, 24, 58));   // (BACK 68 / 108 from the edge, was 58 / 104: 2 px from OK in menus, 2026-12-01)   // (18 px up, was 6: E13)
         ui.ok.style.opacity = ui.back.style.opacity = inMenu ? '0.8' : ''; ui.ok.style.fontSize = ui.back.style.fontSize = inMenu ? '11px' : ''; } }
     // ☰ and ⛶ sat on top of the bag's tabs, the hub's title and the title logo (2026-11-20, the user: "full screen and setting tab
     // sits ontop of the bag menu"). Outside play in the world they move to the screen's top-left corner, off the game, stacked
@@ -793,6 +796,15 @@ function updateMonsterBook(game, m, dt) {
   const L = mbookView(game, m), n = Math.max(1, L.length); m.cur = Math.min(m.cur, n - 1);
   if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
   if (k.u) m.cur = (m.cur - MBOOK.cols + n) % n; if (k.d) m.cur = (m.cur + MBOOK.cols) % n;
+  // (2026-12-01, the user: "Able to just scroll in monster book": the mouse wheel, and a finger dragged up or down on a phone
+  // (touch.js TDRAG turns it into wheel steps), scroll the pages a row at a time; the chosen page comes along, in its column)
+  if (!m.wheelOn) { m.wheelOn = true; mouse.wheel = 0; }   // (scrolls from before the book opened don't count)
+  if (mouse.wheel) {
+    const rows = Math.ceil(n / MBOOK.cols), top = Math.max(0, Math.min(Math.max(0, rows - MBOOK.rows), (m.scroll || 0) + Math.sign(mouse.wheel)));
+    mouse.wheel = 0; m.scroll = top;
+    const row = Math.floor(m.cur / MBOOK.cols), col = m.cur % MBOOK.cols, want = Math.max(top, Math.min(top + MBOOK.rows - 1, row));
+    if (want !== row) m.cur = Math.min(n - 1, want * MBOOK.cols + col);
+  }
   const s0 = mbookScroll(m);
   for (let i = s0 * MBOOK.cols; i < Math.min(n, (s0 + MBOOK.rows) * MBOOK.cols); i++) { const x = R.x + (i % MBOOK.cols) * C.w, y = R.y + (Math.floor(i / MBOOK.cols) - s0) * C.h; if (clicked(x, y, C.w - 2, C.h - 2)) m.cur = i; }
   mbookScroll(m);

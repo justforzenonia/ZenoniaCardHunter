@@ -13,7 +13,7 @@
 const RCAVE = {
   ts: 2, learnFrom: ['z2f', 'z2g'], BW: 18, BH: 14, B: 2, rooms: [6, 8],
   floor: 29, floorVar: [30, 9, 10, 19, 20, 89], varChance: 0.1,   // (ground values: tile + 1; 39/40 are a ribcage and a bone, 130 a hole)
-  dark: 0.6, light: 130,   // the darkness, and the radius of the light round the hero (screen px)
+  dark: 0.5, light: 150,   // the darkness, and the radius of the light round the hero (screen px; 0.6 and 130 until 2026-12-01: "hard to see")
 };
 let RCAVE_TAB = null;
 function rcLearn() {
@@ -65,7 +65,8 @@ function buildRockCave(seed, opt = {}) {
 }
 // the darkness: drawn over the cave, with a soft hole of light round the hero and any glowing thing (w.rockCave.lights)
 const RCAVE_DARK = document.createElement('canvas');
-const RC_DAY = { r: 84, a: 0.9, dy: 16, tint: 0.32 };   // the daylight at the way out: its reach, how much dark it lifts, how far below the exit spot it centres, its glow
+const RC_DAY = { r: 84, a: 0.9, dy: 16, tint: 0.32 };
+const RC_OUT = { top: 40, foot: 64 };   // the way-out sign's room on screen (2026-12-01): below the top HUD, above the spell bar   // the daylight at the way out: its reach, how much dark it lifts, how far below the exit spot it centres, its glow
 function drawRockCaveDark(w) {
   const C = w.rockCave, cam = w.cam; if (!C || !cam) return;
   if (RCAVE_DARK.width !== VW * RES) { RCAVE_DARK.width = VW * RES; RCAVE_DARK.height = VH * RES; }
@@ -82,10 +83,12 @@ function drawRockCaveDark(w) {
   for (const L of C.lights || []) hole(L.x, L.y, L.r || 40, L.a || 0.8);
   // DAYLIGHT AT THE WAY OUT (2026-11-07): on the first floor, light from outside spills in through the opening you came in by,
   // warm by day and a soft moonlit blue at night, so the way out is easy to find in the dark
-  const out = C.floor === 0 && w.entry, nk = out && window.GAME && GAME.profile && typeof nightK === 'function' ? nightK(GAME.profile) : 0;
-  if (out) hole(out.x, out.y + RC_DAY.dy, RC_DAY.r, RC_DAY.a * (1 - 0.45 * nk));
+  // (2026-12-01, the user: "When entering Cave hard to see or know where the exits are": the way out is lit on every floor now,
+  // a softer lantern glow below the first, and drawRcFront signs it)
+  const out = w.entry, day = out && C.floor === 0, nk = day && window.GAME && GAME.profile && typeof nightK === 'function' ? nightK(GAME.profile) : 0;
+  if (out) hole(out.x, out.y + RC_DAY.dy, day ? RC_DAY.r : RC_DAY.r * 0.75, day ? RC_DAY.a * (1 - 0.45 * nk) : RC_DAY.a * 0.8);
   resetView(); ctx.drawImage(RCAVE_DARK, 0, 0, VW, VH);
-  if (out) { const x = (out.x - cam.x) * Z, y = (out.y + RC_DAY.dy - cam.y) * Z, rg = ctx.createRadialGradient(x, y, 0, x, y, RC_DAY.r * Z);
+  if (day) { const x = (out.x - cam.x) * Z, y = (out.y + RC_DAY.dy - cam.y) * Z, rg = ctx.createRadialGradient(x, y, 0, x, y, RC_DAY.r * Z);
     const col = nk > 0.5 ? '150,175,255' : '255,238,196';
     rg.addColorStop(0, `rgba(${col},${RC_DAY.tint * (1 - 0.4 * nk)})`); rg.addColorStop(1, `rgba(${col},0)`);
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = rg; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
@@ -322,6 +325,25 @@ function drawRcFront(w, now) {
     // the stairs down: a small sign over them, bobbing, on a dark backing, whenever they are on screen
     if (M.rcStairs) { const [x, y] = S(M.rcStairs.x, M.rcStairs.y - 26 + Math.sin(now / 420) * 1.5);
       if (x > -30 && y > -20 && x < VW + 30 && y < VH + 20) { const s = '▼ STAIRS DOWN', tw = textW(s, 7) + 10; ctx.fillStyle = 'rgba(10,8,20,0.8)'; rrect(ctx, x - tw / 2, y - 6, tw, 12, 4); ctx.fill(); ctx.strokeStyle = 'rgba(159,200,255,0.8)'; ctx.lineWidth = 0.7; rrect(ctx, x - tw / 2 + 0.4, y - 5.6, tw - 0.8, 11.2, 4); ctx.stroke(); text(s, x, y + 0.3, '#d8e8ff', 7); } }
+    // THE WAY OUT (2026-12-01): a sign like the stairs' one over the way you came in, on every floor, and while it is off screen a
+    // small marker on the screen's edge pointing to it. Close to it, how to leave.
+    if (w.entry) {
+      const E = w.entry, [ex, ey] = S(E.x, E.y - 22 + Math.sin(now / 420 + 1) * 1.5), lbl = '▲ WAY OUT', tw = textW(lbl, 7) + 10;
+      const sign = (x, y, s) => { const t = textW(s, 7) + 10; ctx.fillStyle = 'rgba(10,8,20,0.8)'; rrect(ctx, x - t / 2, y - 6, t, 12, 4); ctx.fill(); ctx.strokeStyle = 'rgba(150,230,150,0.85)'; ctx.lineWidth = 0.7; rrect(ctx, x - t / 2 + 0.4, y - 5.6, t - 0.8, 11.2, 4); ctx.stroke(); text(s, x, y + 0.3, '#d8ffd8', 7); };
+      // (the signs keep above the spell bar at the foot of the screen, RC_OUT.foot, and clear of the top HUD, RC_OUT.top)
+      const top = RC_OUT.top, foot = VH - RC_OUT.foot;
+      if (ex > -30 && ey > top && ex < VW + 30 && ey < foot) {
+        sign(ex, ey, lbl);
+        if (Math.hypot(p.x - E.x, p.y - E.y) < 44) sign(ex, Math.min(foot, ey + 13), 'walk down to leave');
+      } else if (ex > -30 && ex < VW + 30 && ey >= foot && ey < VH + 40) {
+        sign(ex, foot, '▼ WAY OUT');   // (just under the bar: the sign sits on the bar's top edge, pointing down)
+      } else {
+        const cx = VW / 2, cy = VH / 2, dx = ex - cx, dy = ey - cy, x0 = tw / 2 + 8, x1 = VW - tw / 2 - 8;
+        const kx = dx > 0 ? (x1 - cx) / dx : dx < 0 ? (x0 - cx) / dx : Infinity, ky = dy > 0 ? (foot - cy) / dy : dy < 0 ? (top - cy) / dy : Infinity, k = Math.min(kx, ky);
+        const ar = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? '▶' : '◀') : (dy > 0 ? '▼' : '▲');
+        sign(cx + dx * k, cy + dy * k, ar + ' WAY OUT');
+      }
+    }
   }
 }
 {

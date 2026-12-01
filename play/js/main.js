@@ -221,6 +221,13 @@ const game = {
   },
   // the PvP hub is the main screen; everything else comes and goes from it
   goHub() {
+    // (2026-12-01, the user: going to the hub and back to adventure "should remember players last position": out in the world, or
+    // just inside a house or shop (then its door), the spot is kept in pr.lastPos and ADVENTURE puts you back there)
+    try {
+      const w = this.world, pr = this.profile, ow = w && w.overworld && !w.interior ? w : null;
+      const at = ow && ow.player ? { x: ow.player.x, y: ow.player.y } : w && w.door && this.outside && this.outside.overworld ? { x: w.door.x, y: w.door.y + 16 } : null;
+      if (pr && !this.net) { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
+    } catch (e) {}
     this.outside = null; this.arena = null; this.world = null;
     grantCoins(this);
     this.scene = 'hub'; this.menu = hubMenu();
@@ -236,6 +243,20 @@ const game = {
   // Adventure always begins in Hearthvale: the road west out of town leads into the Wilds (no jumping ahead to a zone)
   // an adventure starts inside your home in Hearthvale; out the door, the road west leads into the Wilds
   goAdventure() {
+    const L = this.profile && this.profile.lastPos;
+    if (L && !this.net && isFinite(L.x) && isFinite(L.y)) {   // back where you left off (goHub)
+      delete this.profile.lastPos;
+      this.goTown('home');
+      const w = this.world, p = w && w.player;
+      if (p) {
+        const at = typeof findOpen === 'function' ? findOpen(w, L.x, L.y) : L; p.x = at.x; p.y = at.y; p.vx = p.vy = 0; p.dir = 2;
+        for (const a of w.actors) if (a.ally && a.owner === p) { a.x = p.x + rand(-18, 18); a.y = p.y + rand(6, 14); a.vx = a.vy = 0; }
+        if (typeof regionIndexAt === 'function') { w.region = regionIndexAt(p.x); if (typeof regionName === 'function') w.name = regionName(w.region); }
+        if (w.cam) { w.cam.x = p.x - VW / 2 / (w.zoom || ZOOM); w.cam.y = p.y - VH / 2 / (w.zoom || ZOOM); }
+        this.toast(w.name ? `Back where you left off · ${w.name}` : 'Back where you left off', '#ffe9a8');
+        return;
+      }
+    }
     this.goTown('home'); enterHome(this, typeof homePointDoor === 'function' ? homePointDoor(this.profile) : null);   // (your home point: towns.js)
     this.toast(typeof homePointOf === 'function' && homePointOf(this.profile) != null ? `Home sweet home in ${homePlace(this.profile)}` : 'Home sweet home — step outside and take the road west into the Wilds', '#ffe9a8');
   },

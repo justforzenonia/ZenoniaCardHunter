@@ -1823,9 +1823,12 @@ function lagAfter(now, work) {
     const S = LAG.sec; S.n++; if (now - S.t >= 1000) { S.fps = Math.round(S.n * 1000 / (now - S.t)); S.t = now; S.n = 0; }
   }
   if (now - LAG.keyAt > 500) { LAG.keyAt = now; lagKeyNow(); }
-  const B = LAG.by[LAG.key] || (LAG.by[LAG.key] = { f: 0, ms: 0, h: 0, h60: 0, worst: 0 });
-  const Z = LAG.zones[LAG.zone] || (LAG.zones[LAG.zone] = { f: 0, ms: 0, h: 0, h60: 0, worst: 0 });
-  for (const C of [B, Z]) { C.ms += gap; if (LAG.drew) C.f++; }
+  const B = LAG.by[LAG.key] || (LAG.by[LAG.key] = { f: 0, ms: 0, h: 0, h60: 0, worst: 0, wk: 0, holes: 0 });
+  const Z = LAG.zones[LAG.zone] || (LAG.zones[LAG.zone] = { f: 0, ms: 0, h: 0, h60: 0, worst: 0, wk: 0, holes: 0 });
+  // (2026-12-02, after report HF5FUT: the game's own frame() work and the black holes drawn, per place, so a report tells whether a
+  // slow place is the game's work or the phone's drawing)
+  const hd = typeof CAVE_DRAWN === 'object' ? CAVE_DRAWN.n : 0;
+  for (const C of [B, Z]) { C.ms += gap; if (LAG.drew) { C.f++; C.wk = (C.wk || 0) + work; C.holes = (C.holes || 0) + hd; } }
   if (work > LAG.workMax) LAG.workMax = work;
   if (gap > LAG.hitchMs || work > LAG.hitchMs) {
     LAG.hitches++; if (gap > 60) LAG.h60++; if (gap > 100) LAG.h100++; if (gap > LAG.worst) LAG.worst = gap;
@@ -1964,7 +1967,7 @@ function lagRestore() {
 // ---------------------------------------------------------------- the report
 function lagReport() {
   const G = window.GAME, pr = G && G.profile, n = navigator;
-  const fps = C => (C.ms ? +(C.f * 1000 / C.ms).toFixed(1) : 0), round = O => { const o = {}; for (const k in O) { const C = O[k]; o[k] = { f: C.f, ms: Math.round(C.ms), h: C.h, h60: C.h60, worst: C.worst, fps: fps(C) }; } return o; };
+  const fps = C => (C.ms ? +(C.f * 1000 / C.ms).toFixed(1) : 0), round = O => { const o = {}; for (const k in O) { const C = O[k]; o[k] = { f: C.f, ms: Math.round(C.ms), h: C.h, h60: C.h60, wk: C.f ? +((C.wk || 0) / C.f).toFixed(1) : 0, holes: C.f ? +((C.holes || 0) / C.f).toFixed(1) : 0, worst: C.worst, fps: fps(C) }; } return o; };
   let cls = ''; try { cls = pr && CLASSES[pr.cls] ? CLASSES[pr.cls].name : ''; } catch (e) {}
   const rep = {
     v: 1, build: window.ZCH_BUILD || 'dev', live: window.ZCH_LIVE || '', apk: window.ZCH_APK_BUILD || '', at: new Date().toISOString(), recMs: Math.round(LAG.recMs), runs: LAG.runs,

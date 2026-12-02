@@ -1934,7 +1934,10 @@ function pwarmWatch() {
   const G = window.GAME, w = G && G.world, p = w && w.player;
   if (!G || G.scene !== 'world' || !p || !G.profile) return;
   if (G.menu && G.menu.type === 'gacha') { if (!G.menu.results) pwarmShrine(true); return; }
-  if (w.overworld && !w.interior && typeof inTown === 'function' && inTown(p.x)) pwarmShrine(false);
+  // (2026-12-02, the user's lag report HF5FUT: on a phone each cabinet bake is one 100-135 ms job, and it ran anywhere in town, even
+  // behind other menus. On touch it now waits until the hero is near the Card Hall, on the way to the summons, with no menu open)
+  const nearHall = () => { const H = VILLAGE.shops.find(q => q.id === 'cards'); return !H || Math.hypot(p.x - (H.bx * T + 8 + TOWN_OX), p.y - (H.by * T + TOWN_OY)) < 220; };
+  if (w.overworld && !w.interior && typeof inTown === 'function' && inTown(p.x)) { if (!(typeof TOUCH !== 'undefined' && TOUCH.on) || (!G.menu && nearHall())) pwarmShrine(false); }
   else if (w.overworld && !w.interior) pwarmWilds(w);
   pwarmSkills(p);
   if (w.caves) for (const c of w.caves) if (c.open) pwarmHole(c);
@@ -2166,7 +2169,28 @@ function hlBake(slot, key, x, y, w, h, pad, draw) {
 const INV = { minLv: 10, time: 300000, cool: 180000, fall: 2600, fallZ: 100, goal: 100, rp: 15, gold: lv => 40 + lv * 6, end: 6500, minGap: 520, col: '#ff4a3a', dark: '#5a0c14' };
 const invPr = pr => pr.pact || (pr.pact = { survived: 0, wins: 0, fights: 0, seals: 0 });
 const invServer = () => !window.ZCH_STATIC || (typeof srvBase === 'function' && !!srvBase());
-const invLive = game => { const D = game && game.net && game.net.duel; return D && D.inv ? D : null; };
+// the hunt on now: an online invader's (game.net.duel) or a Fallen Champion's (game.invChamp, no network needed)
+const invLive = game => { if (!game) return null; const D = game.net && game.net.duel; if (D && D.inv) return D; const C = game.invChamp; return C && C.inv ? C : null; };
+// FALLEN CHAMPIONS (2026-12-02, the user: "The God of War is sending Fallin Champions"): while your pact is open, out in the
+// wilds (not a town), not resting, the game rolls once a minute (1 in 6, never in the first 2 minutes of the pact). A computer
+// hero built like you (your level +-2, your cards' rank, your league's arena skill) drops from the sky circle and hunts you under
+// the same rules. Smaller pay than a real player; it counts toward the 100 survived. Works offline too (no game server).
+INV.champ = { roll: 60000, chance: 1 / 6, grace: 120000, gold: lv => 20 + lv * 3, rp: 5, near: 110, far: 1400, lost: 20000, stuck: 1600, sharper: 0.4 };
+// (sharper: a champion fights 0.4 better than an arena rival of your league; at the Rookie league's 0.6 it barely struck back)
+const INV_CHAMP_FIRST = ['Aldric', 'Garrow', 'Kaedra', 'Sevrin', 'Morwen', 'Talos', 'Ysolde', 'Brannoch', 'Veyla', 'Corvin', 'Ilsabet', 'Dagran', 'Ruthe', 'Osric', 'Maelis', 'Thorne'];
+const INV_CHAMP_EPI = ['the Oathless', 'the Unburied', 'Ashborn', 'Coldmarch', 'of the Last Siege', 'the Hollow Crown', 'Emberfall', 'the Ninefold', 'the Broken Banner', 'Gravewalker', 'the Red Vow', 'of the Ashen Field'];
+// THE GOD OF WAR speaks: a short strip above the hunt timer (5 s), a different line for a champion and for a living player
+const INV_GOD = {
+  champ: '"Rise, fallen one. Bring me this hunter\'s strength."',
+  player: '"A living hunter walks into your world. Show me who is worthy."',
+  champLost: '"Enough. Return to the dust, champion."',
+  champWon: '"You fell. Rest, hunter. I will send another."',
+  playerLost: '"You held your ground. I am watching you."',
+  playerWon: '"The living took this one. Rise, and be ready."',
+};
+// the Fallen Champion's look (the user picked A, "Ember"): the hero sprite burnt to embers, a thin red rim (one drop-shadow only:
+// the frames go through drawFiltered's cache, see Umbra's lag fix in shadowself.js)
+const INV_CHAMP_FILTER = 'sepia(1) hue-rotate(-38deg) saturate(3.2) brightness(0.85) contrast(1.2) drop-shadow(0 0 1px #ff3a2a)';
 // how blessed a hero is: 1 for one hundred (survived or won), 2 for both
 const invBlessed = pr => { const P = pr && pr.pact; return P ? (P.survived >= INV.goal ? 1 : 0) + (P.wins >= INV.goal ? 1 : 0) : 0; };
 const BY4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -2183,8 +2207,11 @@ function invAnnounce(game) {
 function invOpen(game) {
   const pr = game.profile; game.inv = { open: true, mine: false, coolUntil: 0, done: new Set() };
   const sealed = () => { invAnnounce(game); invSound('seal'); game.toast('The pact is sealed. Rival hunters may cross into your world', INV.col); };
+  // (no game server: only the God of War's Fallen Champions can come, 2026-12-02)
+  const alone = msg => { game.inv.offline = true; invSound('seal'); game.toast(msg, INV.col); };
   if (game.net && game.net.role === 'host') { sealed(); return; }
   if (game.net) { game.inv = null; return; }
+  if (!invServer()) { alone("The pact is sealed. Offline, only the God of War's Fallen Champions can come"); return; }
   netDataPaths();
   netApi('host', { seed: WORLD_SEED, profile: pr }).then(r => {
     if (!game.inv) { netApi('leave?room=' + r.room, {}).catch(() => {}); return; }
@@ -2192,7 +2219,7 @@ function invOpen(game) {
     game.inv.mine = true;
     addEventListener('pagehide', () => { if (game.net && game.net.room === r.room) navigator.sendBeacon(srvUrl('net/leave?room=' + r.room)); });
     sealed();
-  }).catch(() => { game.inv = null; game.toast('The pact could not be sealed: the game server did not answer', '#ff9a8a'); });
+  }).catch(() => { if (game.inv) alone("The game server did not answer: only the God of War's Fallen Champions can come"); });
 }
 // the trip is over (the hub, the title): the world is closed to invaders, and the room too if the pact opened it and no friend is in
 function invShut(game) {
@@ -2218,7 +2245,7 @@ function invLanding(w, p) {
   return findOpen(w, p.x - 700, p.y);
 }
 function invFlags(a, D) {
-  Object.assign(a, { invader: true, team: 1, coop2: true, pvp: 1, marker: INV.col, label: 'Invader', driving: null });
+  Object.assign(a, { invader: true, team: 1, coop2: true, pvp: 1, marker: INV.col, label: D && D.champ ? D.name : 'Invader', driving: null });
   if (D) { a.duelId = D.id; a.duelLive = D.phase === 'fight'; }
 }
 function invStart(game, G) {
@@ -2237,8 +2264,143 @@ function invStart(game, G) {
   invAnnounce(game);
   invSound('arrive');
   netDuelNews(game, `A rival has crossed into your world: ${N.duel.name} (Lv ${N.duel.ilv})`);
+  invGod(game, 'player');
   return true;
 }
+// news of the hunt: shared with online friends when there are any, else a toast
+function invNews(game, s) { if (game.net && typeof netDuelNews === 'function') netDuelNews(game, s); else game.toast(s, '#ffd27a'); }
+// the opponent's body in the host's world: the champion, or the invader's actor
+function invFoeActor(game, D) {
+  const W = D.world || game.world; if (!W || !W.actors) return null;
+  return D.champ ? W.actors.find(a => a.invChampId === D.id && !a.remove) || null : netGuestActor(W, D.b);
+}
+
+// ---------------------------------------------------------------- FALLEN CHAMPIONS (host, online or not)
+let INV_CHAMP_SEQ = 0;
+// a champion built like you: your level +-2, your deck's card rank, every stat point spent evenly
+function invChampProfile(pr) {
+  const cls = pick(CLASS_PICKS()), deck = new Set(pr.deck || []), tiers = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0);
+  const tier = clamp(tiers.length ? Math.round(tiers.reduce((s, t) => s + t, 0) / tiers.length) : Math.floor((pr.lv || 1) / 10), 0, 9);
+  const P = randomProfile(cls, tier); P.lv = clamp((pr.lv || 1) + randi(-2, 2), 1, MAX_LV);
+  const total = (P.lv - 1) * POINTS_PER_LV; P.attr = {}; let left = total;
+  ATTRS.forEach((A, i) => { const n = i === ATTRS.length - 1 ? left : Math.floor(total / ATTRS.length); P.attr[A.id] = n; left -= n; });
+  const first = pick(INV_CHAMP_FIRST);
+  P.look = Object.assign({}, P.look, { name: first });
+  return { P, name: `${first} ${pick(INV_CHAMP_EPI)}` };
+}
+function invChampStart(game) {
+  const w = game.world, p = w && w.player;
+  if (!p || p.dead || !w.overworld || w.interior || w.cave || w.rift || invLive(game) || (game.net && game.net.duel)) return false;
+  const pr = game.profile, C = invChampProfile(pr), at = invLanding(w, p), a = makePlayerActor(C.P, 1, at.x, at.y);
+  const id = 1e6 + (++INV_CHAMP_SEQ), L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(pr).rp || 0) : 0;
+  const D = { id, inv: true, champ: true, a: 'h', b: 'champ', phase: 'fall', t: INV.time, fallT: 0, land: { x: Math.round(at.x), y: Math.round(at.y) }, dmg: { h: 0, i: 0 }, name: C.name, host: netName(pr), ilv: C.P.lv, hlv: pr.lv || 1, skill: Math.min(2, (typeof cpuSkillFor === 'function' ? cpuSkillFor(L) : 0.6) + INV.champ.sharper) };
+  for (const [k, v] of [['world', w], ['pos', { x: p.x, y: p.y }], ['hp', {}]]) Object.defineProperty(D, k, { value: v, writable: true, enumerable: false });
+  game.invChamp = D;
+  invFlags(a, D); Object.assign(a, { invChampId: id, invCpu: true, z: INV.fallZ, vz: 0, invArrive: INV.fall, invuln: INV.fall + 1500, dir: 2 });
+  w.actors.push(a);
+  p.duelId = id; p.duelLive = false;
+  if (game.inv) invAnnounce(game);
+  invSound('arrive');
+  invNews(game, `The God of War sends a Fallen Champion: ${D.name} (Lv ${D.ilv})`);
+  invGod(game, 'champ');
+  return true;
+}
+// once a minute, out in the wilds with the pact open and nothing else going on: 1 in 6
+function invChampFrame(game, dt) {
+  if (!game || game.scene !== 'world') return;
+  const D = game.invChamp;
+  if (D) { if (!(game.net && game.net.duel && game.net.duel.inv)) invTick(game, game.world, dt, D); return; }
+  const I = game.inv, w = game.world, p = w && w.player, now = performance.now();
+  if (!I || !I.open || !p || game.menu || (game.net && (game.net.role === 'guest' || game.net.duel))) return;
+  if (I.champAt == null) I.champAt = now + INV.champ.grace;
+  if (now < I.champAt || now < (I.coolUntil || 0) || p.dead || !w.overworld || w.interior || w.cave || w.rift || inTown(p.x)) return;
+  if ((I.rollT = (I.rollT || 0) + dt) < INV.champ.roll) return;
+  I.rollT = 0;
+  if (Math.random() < INV.champ.chance) invChampStart(game);
+}
+// the champion's moves: the arena's computer player up close (your league's skill), a path round trees and cliffs from afar
+function invCpuInput(w, a, dt) {
+  const game = window.GAME, D = game && game.invChamp, p = w.player;
+  if (!D || D.id !== a.invChampId || D.phase !== 'fight' || a.invDone || !p || p.dead) return NO_INPUT;
+  const d = Math.hypot(p.x - a.x, p.y - a.y);
+  // (lost or stuck: the champion steps through the shadows to somewhere near you, never on top of you)
+  const moved = Math.hypot(a.x - (a.invLastX ?? a.x), a.y - (a.invLastY ?? a.y)); a.invLastX = a.x; a.invLastY = a.y;
+  const still = moved < 0.05 * dt / 16 && a.state === 'free';
+  a.invStuckT = d > INV.champ.near && still ? (a.invStuckT || 0) + dt : 0;
+  a.invFarT = d > INV.champ.far ? (a.invFarT || 0) + dt : 0;
+  if (a.invStuckT > INV.champ.stuck || a.invFarT > INV.champ.lost) { invChampStep(w, a, p); return NO_INPUT; }
+  // (close by but held up by a tree or a rock: it walks the path round for a moment)
+  a.invNearStuck = d > 40 && d <= INV.champ.near && still ? (a.invNearStuck || 0) + dt : 0;
+  if (a.invNearStuck > 600) a.invRoundT = 900;
+  if (a.invRoundT > 0) { a.invRoundT -= dt; const s = invPathDir(w, a, p, D); return { mx: s.x, my: s.y, atk: false, spell: [false, false, false], fusion: false }; }
+  if (d <= INV.champ.near) {
+    const keep = game.arena; game.arena = { cpuSkill: D.skill || 1 };
+    try { return cpuInput(w, a, p, dt); } finally { game.arena = keep; }
+  }
+  const s = invPathDir(w, a, p, D);
+  return { mx: s.x, my: s.y, atk: false, spell: [false, false, false], fusion: false, dash: d > 220 && Math.random() < 0.004 };
+}
+function invChampStep(w, a, p) {
+  w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: INV.col });
+  let q = null;
+  for (let i = 0; i < 8 && !q; i++) { const ang = Math.random() * Math.PI * 2, c = findOpen(w, p.x + Math.cos(ang) * 150, p.y + Math.sin(ang) * 90); if (Math.hypot(c.x - p.x, c.y - p.y) >= 100 && !w.blocked(c.x, c.y)) q = c; }
+  q = q || findOpen(w, p.x + 140, p.y);
+  a.x = q.x; a.y = q.y; a.vx = a.vy = 0; a.invStuckT = a.invFarT = 0; a.invLastX = a.x; a.invLastY = a.y;
+  w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: INV.col });
+}
+// a walking map toward the host (tiles, breadth first, redrawn every 0.7 s), kept small: the box round you both, 24 tiles spare
+function invPathDir(w, a, p, D) {
+  const now = performance.now(), ptx = Math.floor(p.x / T), pty = Math.floor(p.y / T);
+  let F = D.flow;
+  if (!F || now - F.at > 700 || Math.abs(F.tx - ptx) + Math.abs(F.ty - pty) > 2 || a.x < F.x0 * T || a.x >= (F.x0 + F.W) * T || a.y < F.y0 * T || a.y >= (F.y0 + F.H) * T) {
+    F = null;
+    const B = w.bounds || { x0: 0, y0: 0, x1: 1e9, y1: 1e9 };
+    const x0 = Math.max(Math.floor(B.x0 / T), Math.floor(Math.min(a.x, p.x) / T) - 24), x1 = Math.min(Math.ceil(B.x1 / T), Math.ceil(Math.max(a.x, p.x) / T) + 24);
+    const y0 = Math.max(Math.floor(B.y0 / T), Math.floor(Math.min(a.y, p.y) / T) - 24), y1 = Math.min(Math.ceil(B.y1 / T), Math.ceil(Math.max(a.y, p.y) / T) + 24);
+    const W = x1 - x0, H = y1 - y0;
+    if (W > 0 && H > 0 && W * H <= 36000) {
+      const pass = new Uint8Array(W * H), dist = new Int16Array(W * H).fill(-1), q = new Int32Array(W * H);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) pass[y * W + x] = w.blocked((x0 + x) * T + T / 2, (y0 + y) * T + T / 2) ? 0 : 1;
+      const sx = ptx - x0, sy = pty - y0;
+      if (sx >= 0 && sy >= 0 && sx < W && sy < H) {
+        let h = 0, t = 0; dist[sy * W + sx] = 0; q[t++] = sy * W + sx;
+        while (h < t) {
+          const i = q[h++], x = i % W, y = (i - x) / W, nd = dist[i] + 1;
+          if (x > 0 && pass[i - 1] && dist[i - 1] < 0) { dist[i - 1] = nd; q[t++] = i - 1; }
+          if (x < W - 1 && pass[i + 1] && dist[i + 1] < 0) { dist[i + 1] = nd; q[t++] = i + 1; }
+          if (y > 0 && pass[i - W] && dist[i - W] < 0) { dist[i - W] = nd; q[t++] = i - W; }
+          if (y < H - 1 && pass[i + W] && dist[i + W] < 0) { dist[i + W] = nd; q[t++] = i + W; }
+        }
+      }
+      F = { at: now, tx: ptx, ty: pty, x0, y0, W, H, pass, dist };
+    }
+    D.flow = F || { at: now, tx: ptx, ty: pty, x0: 0, y0: 0, W: 0, H: 0, none: true };
+  }
+  const straight = () => ({ x: Math.abs(p.x - a.x) > 3 ? Math.sign(p.x - a.x) : 0, y: Math.abs(p.y - a.y) > 3 ? Math.sign(p.y - a.y) : 0 });
+  if (!F || F.none) return straight();
+  const cx = Math.floor(a.x / T) - F.x0, cy = Math.floor(a.y / T) - F.y0, W = F.W, H = F.H, at = (x, y) => x >= 0 && y >= 0 && x < W && y < H ? F.dist[y * W + x] : -1;
+  const here = at(cx, cy); if (here < 0) return straight();
+  let best = null, bd = here;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    // (a corner is cut only when both sides of it are open)
+    if (dx && dy && (at(cx + dx, cy) < 0 || at(cx, cy + dy) < 0)) continue;
+    const v = at(cx + dx, cy + dy); if (v >= 0 && v < bd) { bd = v; best = [dx, dy]; }
+  }
+  if (!best) return straight();
+  const gx = (F.x0 + cx + best[0]) * T + T / 2, gy = (F.y0 + cy + best[1]) * T + T / 2;
+  return { x: Math.abs(gx - a.x) > 2 ? Math.sign(gx - a.x) : 0, y: Math.abs(gy - a.y) > 2 ? Math.sign(gy - a.y) : 0 };
+}
+{
+  const base = stepWorld;
+  stepWorld = (w, dt, inputFor) => base(w, dt, a => a && a.invCpu ? invCpuInput(w, a, dt) : inputFor(a));
+}
+// the champion looks burnt to embers, with a thin red rim
+{
+  const af = actorFilter;
+  actorFilter = a => a && a.invChampId ? INV_CHAMP_FILTER : af(a);
+}
+// the God of War's line: what it says, shown for 5 s
+function invGod(game, key) { if (INV_GOD[key]) game.invGodLine = { s: INV_GOD[key], at: performance.now() }; }
 {
   const base = netGuestJoined;
   netGuestJoined = (game, gid, prof) => {
@@ -2272,17 +2434,26 @@ NET_SLOT_COL[5] = INV.col;
 // ---------------------------------------------------------------- the fight (host): the fall, the hunt, the end
 {
   const base = netDuelTick;
-  netDuelTick = (game, w, dt) => { const D = invLive(game); if (D) return invTick(game, w, dt, D); return base(game, w, dt); };
+  // (a champion's hunt is ticked by invChampFrame, so an online friend's duel code never sees it)
+  netDuelTick = (game, w, dt) => { const D = invLive(game); if (D && !D.champ) return invTick(game, w, dt, D); return base(game, w, dt); };
 }
 function invTick(game, w, dt, D) {
-  const N = game.net, p = w.player, a = netGuestActor(D.world || w, D.b);
-  if (D.phase === 'over') { D.overT = (D.overT || 0) + dt; if (D.overT > INV.end) invClear(game); return; }
+  const N = game.net, p = (D.world || w).player, a = invFoeActor(game, D);
+  if (D.phase === 'over') {
+    D.overT = (D.overT || 0) + dt;
+    // (a beaten or victorious champion goes back to the dust: it fades out)
+    if (D.champ && a) a.alpha = Math.max(0, 1 - D.overT / (INV.end - 800));
+    if (D.overT > INV.end) invClear(game);
+    return;
+  }
+  // (the champion's body went missing: the hunt is called off, nothing won or lost)
+  if (D.champ && !a) { invClear(game); return; }
   if (!a || !p) return;
   invFlags(a, D);
   if (D.phase === 'fall') {
     invSeal(game, D);
     // (the fall waits for the invader's game to be in the world, sending keys, so they see their own arrival; 12 s at most)
-    const G = N.guests[D.b];
+    const G = !D.champ && N && N.guests[D.b];
     if (G && G.inp === G.inp0 && (D.waitT = (D.waitT || 0) + dt) < 12000) { a.z = INV.fallZ; a.x = D.land.x; a.y = D.land.y; a.vx = a.vy = 0; a.invArrive = INV.fall; return; }
     D.fallT += dt; const k = Math.min(1, D.fallT / INV.fall), e = 1 - Math.pow(1 - k, 2);
     a.z = Math.round(INV.fallZ * (1 - e)); a.vz = 0; a.x = D.land.x; a.y = D.land.y; a.vx = a.vy = 0; a.invArrive = Math.max(1, INV.fall - D.fallT);
@@ -2291,19 +2462,24 @@ function invTick(game, w, dt, D) {
       p.duelId = a.duelId = D.id; p.duelLive = a.duelLive = true; D.hp = { h: p.hp, i: a.hp };
       w.shake = Math.max(w.shake || 0, 2);
       invSound('land');
-      netDuelNews(game, `${D.name} has landed. The hunt is on!`);
+      invNews(game, `${D.name} has landed. The hunt is on!`);
     }
     return;
   }
   D.t -= dt;
   p.duelId = a.duelId = D.id; p.duelLive = a.duelLive = true;
+  invTally(D, p, a);
+  invSeal(game, D);
+  if (D.t <= 0) invEnd(game, D.dmg.h >= D.dmg.i ? 'h' : D.b, 'time ran out');
+}
+// the damage each side has dealt, from how far each one's HP fell since the last look
+function invTally(D, p, a) {
+  if (!p || !a) return;
   if (D.hp.h == null) D.hp = { h: p.hp, i: a.hp };
   if (p.hp < D.hp.h) D.dmg.i += D.hp.h - p.hp;
   if (a.hp < D.hp.i) D.dmg.h += D.hp.i - a.hp;
   D.hp.h = p.hp; D.hp.i = a.hp;
   D.dmg.h = Math.round(D.dmg.h); D.dmg.i = Math.round(D.dmg.i);
-  invSeal(game, D);
-  if (D.t <= 0) invEnd(game, D.dmg.h >= D.dmg.i ? 'h' : D.b, 'time ran out');
 }
 // no running: the host stays in the world the hunt began in, and can't jump across it (travel points, teleporters)
 function invSeal(game, D) {
@@ -2329,8 +2505,10 @@ function invSealToast(game) { const t = performance.now(); if (t - (game.invSeal
   netDuelDown = def => {
     const game = window.GAME, D = invLive(game);
     if (!D) return base(def);
-    if (D.phase !== 'fight' || game.net.role !== 'host') return;
-    const W = D.world || game.world, a = netGuestActor(W, D.b);
+    if (D.phase !== 'fight' || (!D.champ && game.net.role !== 'host')) return;
+    const W = D.world || game.world, a = invFoeActor(game, D);
+    // (the blow that ends it counts too: it lands before the next tally)
+    invTally(D, W.player, a);
     if (def === W.player) invEnd(game, D.b, `${D.host} fell`);
     else if (def === a) invEnd(game, 'h', `${D.name} fell`);
   };
@@ -2352,31 +2530,44 @@ function invSealToast(game) { const t = performance.now(); if (t - (game.invSeal
 }
 function invEnd(game, winner, why) {
   const N = game.net, D = invLive(game); if (!D || D.phase === 'over') return;
-  const W = D.world || game.world, p = W.player, a = netGuestActor(W, D.b), hostWon = winner === 'h';
+  const W = D.world || game.world, p = W.player, a = invFoeActor(game, D), hostWon = winner === 'h';
   D.phase = 'over'; D.winner = hostWon ? 'h' : 'i'; D.why = why; D.overT = 0;
   for (const x of [p, a]) if (x) Object.assign(x, { duelLive: false, duelId: null, hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free' });
+  // (no poison or burn ticking on after the hunt, and a moment's grace from a blow already on its way)
+  for (const x of [p, a]) if (x && x.status) { delete x.status.poison; delete x.status.burn; }
+  if (p) p.invuln = Math.max(p.invuln || 0, 2500);
   if (a) { a.invDone = true; a.invuln = 1e9; }
   const pr = game.profile, P = invPr(pr); P.fights++;
-  if (hostWon) { P.survived++; invPay(game, pr, true); } else invSound('lose');
-  const G = N.guests[D.b];
-  if (G) { G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'inv', v: { won: !hostWon, why, host: D.host, dmg: [D.dmg.h, D.dmg.i] } }); }
+  if (hostWon) { P.survived++; invLog(pr, { k: 's', who: D.name, lv: D.ilv, champ: !!D.champ, dmg: D.dmg.h }); invPay(game, pr, true, !!D.champ); } else invSound('lose');
+  const G = !D.champ && N && N.guests[D.b];
+  if (G) { G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'inv', v: { won: !hostWon, why, host: D.host, hlv: D.hlv, dmg: [D.dmg.h, D.dmg.i] } }); }
   if (game.inv) { game.inv.coolUntil = performance.now() + INV.cool; game.inv.done.add(D.b); invAnnounce(game); }
-  netDuelNews(game, hostWon ? `${D.host} SURVIVED THE INVASION! (${why})` : `${D.name} CLAIMS VICTORY! (${why})`);
+  invNews(game, hostWon ? `${D.host} SURVIVED THE INVASION! (${why})` : `${D.name} CLAIMS VICTORY! (${why})`);
+  invGod(game, D.champ ? (hostWon ? 'champLost' : 'champWon') : (hostWon ? 'playerLost' : 'playerWon'));
   game.save();
 }
 // the result has been shown: the duel is cleared and the invader (who goes home by themselves) is let go
 function invClear(game) {
-  const N = game.net, D = invLive(game); if (!D) return; N.duel = null;
+  const N = game.net, D = invLive(game); if (!D) return;
   const W = D.world; if (W && W.player) Object.assign(W.player, { duelLive: false, duelId: null });
+  if (D.champ) {
+    game.invChamp = null;
+    for (const X of [game.world, W]) if (X && X.actors) X.actors = X.actors.filter(a => a.invChampId !== D.id);
+    if (game.inv) invAnnounce(game);
+    return;
+  }
+  N.duel = null;
   const G = N.guests[D.b]; if (G && G.inv) { for (const X of [game.world, W]) if (X && X.actors) X.actors = X.actors.filter(a => a.netGid !== D.b); delete N.guests[D.b]; }
   if (game.inv) invAnnounce(game);
 }
 // rewards: gold, ranked points and a seal (the winner only); the Gods' blessing at one hundred
-function invPay(game, pr, survived) {
-  const P = invPr(pr), g = INV.gold(pr.lv || 1);
+// (a Fallen Champion pays less than a living player: 20 + level x 3 gold and 5 ranked points, still a seal)
+function invPay(game, pr, survived, champ) {
+  const P = invPr(pr), g = (champ ? INV.champ.gold : INV.gold)(pr.lv || 1), rp = champ ? INV.champ.rp : INV.rp;
   pr.gold = (pr.gold || 0) + g; P.seals = (P.seals || 0) + 1;
-  if (typeof pvpOf === 'function') { const V = pvpOf(pr); V.rp = (V.rp || 0) + INV.rp; }
-  game.toast(survived ? `You survived! +${g} G · +${INV.rp} RP · an invasion seal (${P.survived} / ${INV.goal})` : `Victory claimed! +${g} G · +${INV.rp} RP · an invasion seal (${P.wins} / ${INV.goal})`, '#ffd27a');
+  if (typeof pvpOf === 'function') { const V = pvpOf(pr); V.rp = (V.rp || 0) + rp; }
+  game.toast(survived ? `You survived! +${g} G · +${rp} RP · an invasion seal (${P.survived} / ${INV.goal})` : `Victory claimed! +${g} G · +${rp} RP · an invasion seal (${P.wins} / ${INV.goal})`, '#ffd27a');
+  invBoardPost(game);
   invSound('win');
   const key = survived ? 's' : 'i', reached = (survived ? P.survived : P.wins) >= INV.goal;
   P.blessCard = P.blessCard || {};
@@ -2405,7 +2596,7 @@ function invBlessSpecies(key) {
 function invGuestResult(game, v) {
   if (game.invRes && !game.invRes.none) return;
   const pr = game.profile, P = invPr(pr); P.fights++;
-  if (v.won) { P.wins++; invPay(game, pr, false); } else invSound('lose');
+  if (v.won) { P.wins++; invLog(pr, { k: 'c', who: v.host || 'a hunter', lv: v.hlv || 0, champ: false, dmg: (v.dmg && v.dmg[1]) || 0 }); invPay(game, pr, false, false); } else invSound('lose');
   game.invRes = { won: !!v.won, why: v.why || '', at: performance.now() };
   try { saveGame(netMine(game)); } catch (e) {}
 }
@@ -2432,7 +2623,7 @@ function invGuestResult(game, v) {
     const base = g[k]; if (typeof base !== 'function') continue;
     g[k] = function (...a) {
       const D = invLive(this);
-      if (D && this.net.role === 'host' && D.phase !== 'over') { invSealToast(this); return; }
+      if (D && (D.champ || this.net.role === 'host') && D.phase !== 'over') { invSealToast(this); return; }
       if (k === 'goHub') { this.invPactDue = 0; invShut(this); }
       return base.apply(this, a);
     };
@@ -2440,7 +2631,8 @@ function invGuestResult(game, v) {
   const bt = g.backToTitle;
   g.backToTitle = function (...a) {
     const D = invLive(this);
-    if (D && this.net && this.net.role === 'host' && D.phase !== 'over') invEnd(this, D.b, `${D.host} fled`);
+    if (D && (D.champ || (this.net && this.net.role === 'host')) && D.phase !== 'over') invEnd(this, D.b, `${D.host} fled`);
+    if (this.invChamp) invClear(this);
     invShut(this);
     return bt.apply(this, a);
   };
@@ -2453,7 +2645,7 @@ function invGuestResult(game, v) {
     if (I && game.net && game.net.role === 'host') {
       const busy = invBusy(game);
       if (busy !== I.sentBusy || performance.now() - (I.sentAt || 0) > 60000) invAnnounce(game);
-      const D = invLive(game); if (D && !Object.keys(game.net.guests).length) invTick(game, w, dt, D);
+      const D = invLive(game); if (D && !D.champ && !Object.keys(game.net.guests).length) invTick(game, w, dt, D);
     }
     return r;
   };
@@ -2471,6 +2663,11 @@ function invPactBtns() { const P = INVP.panel, y = P.y + P.h - 40, w = 118; retu
 function updateInvPact(game, m, dt) {
   m.t += dt;
   if (m.t < 500) { mouse.click = false; return; }
+  if (m.rec) { updateInvRecords(game, m, INVP.panel); return; }
+  if (m.t > INVP.panelIn) {
+    const B = invRecRect(INVP.panel); m.recHot = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
+    if (hit('KeyR') || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; invRecOpen(game, m); return; }
+  }
   if (m.t < INVP.land && hit('Enter', 'Space', 'KeyJ', 'Escape')) { m.t = INVP.land + 400; return; }
   if (hit('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyS')) m.cur = 1 - m.cur;
   if (hit('KeyY')) { invPactChoose(game, m, true); return; }
@@ -2479,6 +2676,135 @@ function updateInvPact(game, m, dt) {
   for (const B of invPactBtns()) if (clicked(B.x, B.y, B.w, B.h)) { invPactChoose(game, m, B.yes); return; }
   for (const [i, B] of invPactBtns().entries()) if (mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h) m.cur = i;
 }
+// ---------------------------------------------------------------- RECORDS (2026-12-02, the user: "dont show losses just invades and
+// wins"): every invasion you were in and every win, your last 10 wins, and the HUNTERS board (most wins; sharing is your choice).
+// Opened with R (or the RECORDS button) on the pact page and on the INVADE screen. pr.pact.log keeps the last 10 wins.
+const INV_LOG_MAX = 10;
+function invLog(pr, e) { const P = invPr(pr); P.log = [Object.assign({ at: Date.now() }, e), ...(P.log || [])].slice(0, INV_LOG_MAX); }
+const invWinsAll = P => (P.survived || 0) + (P.wins || 0);
+const invRecRect = P => ({ x: P.x + P.w - 66, y: P.y + 9, w: 56, h: 15 });
+function invRecBtn(P, hot, k) {
+  const B = invRecRect(P);
+  ctx.save(); ctx.globalAlpha = k;
+  ctx.fillStyle = hot ? '#6a0e12' : '#3a080a'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
+  ctx.strokeStyle = hot ? '#ff5a4a' : '#a0242a'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
+  text('RECORDS', B.x + B.w / 2, B.y + 7.5, hot ? '#ffe0d8' : '#ffb0a8', 7.5);
+  text('R: records', P.x + P.w - 30, P.y + P.h - 8, '#8a7a78', 7);
+  ctx.restore();
+}
+function invRecOpen(game, m) { m.rec = true; m.recTab = m.recTab || 'wins'; invSound('seal'); }
+const invRecTabs = P => [['wins', 'RECENT WINS'], ['board', 'HUNTERS']].map(([id, nm], i) => ({ id, nm, x: P.x + 18 + i * 126, y: P.y + 74, w: 124, h: 15 }));
+function invRecTab(game, m, id) { m.recTab = id; if (id === 'board' && !m.board) invBoardLoad(game, m); }
+function updateInvRecords(game, m, P) {
+  if (hit('Escape', 'KeyR', 'Backspace')) { m.rec = false; return; }
+  if (hit('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Tab')) { invRecTab(game, m, m.recTab === 'wins' ? 'board' : 'wins'); return; }
+  for (const B of invRecTabs(P)) if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; invRecTab(game, m, B.id); return; }
+  if (m.recTab === 'board') {
+    const S = invShareRect(P);
+    if (hit('KeyS') || clicked(S.x, S.y, S.w, S.h)) { mouse.click = false; invShareToggle(game, m); return; }
+    if (m.board && m.board.state === 'err' && hit('Enter', 'Space', 'KeyJ')) { invBoardLoad(game, m); return; }
+  }
+  // (a click outside the panel goes back)
+  if (mouse.click && !(mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h)) { mouse.click = false; m.rec = false; }
+}
+function invAgo(at) {
+  const s = Math.max(0, (Date.now() - (at || 0)) / 1000);
+  if (s < 3600) return s < 120 ? 'just now' : `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 172800) return 'yesterday';
+  return `${Math.floor(s / 86400)} days ago`;
+}
+const invShareRect = P => ({ x: P.x + 18, y: P.y + P.h - 40, w: P.w - 36, h: 14 });
+function drawInvRecords(game, m, now, P) {
+  const cx = P.x + P.w / 2, pr = game.profile, PP = invPr(pr);
+  ctx.fillStyle = '#080306'; rrect(ctx, P.x, P.y, P.w, P.h, 4); ctx.fill();
+  ctx.strokeStyle = '#6e0f12'; ctx.lineWidth = 1.5; rrect(ctx, P.x + 0.75, P.y + 0.75, P.w - 1.5, P.h - 1.5, 4); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,74,58,0.35)'; ctx.lineWidth = 0.6; rrect(ctx, P.x + 3, P.y + 3, P.w - 6, P.h - 6, 3); ctx.stroke();
+  text('HUNTER RECORDS', cx, P.y + 18, '#ff4a3a', 13);
+  // (the two totals: every invasion you were in, either side, and every win; losses are never shown)
+  const box = (x, label, n, col) => {
+    ctx.fillStyle = 'rgba(40,8,12,0.9)'; rrect(ctx, x, P.y + 32, 118, 34, 3); ctx.fill();
+    ctx.strokeStyle = 'rgba(176,36,42,0.7)'; ctx.lineWidth = 0.7; rrect(ctx, x + 0.5, P.y + 32.5, 117, 33, 3); ctx.stroke();
+    text(String(n), x + 59, P.y + 45, col, 13); text(label, x + 59, P.y + 59, '#d8c8c0', 7.5);
+  };
+  box(P.x + 18, 'INVASIONS', PP.fights || 0, '#ff8a7a'); box(P.x + P.w - 136, 'WINS', invWinsAll(PP), '#ffd76a');
+  for (const B of invRecTabs(P)) {
+    const on = m.recTab === B.id;
+    ctx.fillStyle = on ? '#4a0a0e' : '#1a0608'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
+    ctx.strokeStyle = on ? '#ff5a4a' : '#5a1a1e'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
+    text(B.nm, B.x + B.w / 2, B.y + 8, on ? '#ffe0d8' : '#a08a88', 7.5);
+  }
+  const y0 = P.y + 100;
+  if (m.recTab !== 'board') {
+    const rows = PP.log || [];
+    if (!rows.length) { text('No wins yet.', cx, y0 + 30, '#e8d8d0', 8); text('Each win will be written here.', cx, y0 + 44, '#a08a88', 7.5); }
+    rows.slice(0, INV_LOG_MAX).forEach((r, i) => {
+      const y = y0 + i * 12.5;
+      if (i % 2 === 0) { ctx.fillStyle = 'rgba(60,10,14,0.35)'; ctx.fillRect(P.x + 14, y - 6, P.w - 28, 12); }
+      text(r.k === 's' ? 'Survived' : 'Claimed', P.x + 18, y, r.k === 's' ? '#ffd76a' : '#ff8a7a', 7.5, 'left');
+      text(r.champ ? r.who : r.lv ? `${r.who} (Lv ${r.lv})` : r.who, P.x + 66, y, r.champ ? '#e0b0ff' : '#ffe9d8', 7.5, 'left');
+      text(invAgo(r.at), P.x + 172, y, '#9a8a88', 7, 'left');
+      text(`${r.dmg || 0} dmg`, P.x + P.w - 18, y, '#c9b0a8', 7, 'right');
+    });
+    if (rows.some(r => r.champ)) text('violet: a Fallen Champion of the God of War', cx, P.y + P.h - 24, '#b89ac8', 7);
+  } else {
+    const B = m.board || { state: 'load' };
+    if (B.state === 'off') text('The hunters board needs a game server (SETTINGS > GAME SERVER).', cx, y0 + 30, '#e8d8d0', 7.5);
+    else if (B.state === 'load') { text('Reading the board', cx, y0 + 30, '#e8d8d0', 8); for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, y0 + 40, 2, 2); } }
+    else if (B.state === 'err') { text(B.msg || 'The board could not be reached.', cx, y0 + 30, '#e8d8d0', 7.5); text('Enter: try again', cx, y0 + 44, '#a08a88', 7.5); }
+    else {
+      text('RANK', P.x + 22, y0 - 2, '#8a7a78', 7, 'left'); text('HUNTER', P.x + 54, y0 - 2, '#8a7a78', 7, 'left'); text('WINS', P.x + P.w - 22, y0 - 2, '#8a7a78', 7, 'right');
+      if (!B.top.length) text('Nobody has shared yet. Be the first.', cx, y0 + 26, '#e8d8d0', 7.5);
+      B.top.slice(0, 7).forEach((r, i) => {
+        const y = y0 + 12 + i * 13;
+        if (i % 2 === 0) { ctx.fillStyle = 'rgba(60,10,14,0.35)'; ctx.fillRect(P.x + 14, y - 6, P.w - 28, 12); }
+        text(String(i + 1), P.x + 26, y, i === 0 ? '#ffd76a' : '#d8c8c0', 7.5, 'center');
+        text(`${r.name}  (Lv ${r.lv})`, P.x + 54, y, '#ffe9d8', 7.5, 'left');
+        text(String(r.wins), P.x + P.w - 22, y, i < 3 ? '#ffd76a' : '#ff8a7a', 7.5, 'right');
+      });
+    }
+    const S = invShareRect(P), on = !!PP.share;
+    ctx.fillStyle = on ? 'rgba(90,12,20,0.6)' : 'rgba(40,8,12,0.9)'; rrect(ctx, S.x, S.y, S.w, S.h, 3); ctx.fill();
+    ctx.strokeStyle = on ? 'rgba(255,90,74,0.6)' : 'rgba(176,36,42,0.5)'; ctx.lineWidth = 0.7; rrect(ctx, S.x + 0.5, S.y + 0.5, S.w - 1, S.h - 1, 3); ctx.stroke();
+    const me = `${(pr.look && pr.look.name) || 'Hero'} (Lv ${pr.lv || 1})`;
+    text(on ? (B.place ? `You: #${B.place}  ·  ${me}  ·  ${invWinsAll(PP)} wins  ·  S: stop sharing` : `Shared: ${me}  ·  ${invWinsAll(PP)} wins  ·  S: stop sharing`) : 'S: share my hero\'s name and wins on the board', cx, S.y + 7.5, on ? '#ffe0d8' : '#c9a8a0', 7.5);
+  }
+  text('Left / Right: switch · R or Esc: back', cx, P.y + P.h - 8, '#8a7a78', 7);
+}
+// THE HUNTERS BOARD (tools/serve.py /invboard/list, /invboard/post): only heroes who chose to share, by wins
+async function invBoardCall(path, body) {
+  const r = await fetch(srvUrl(path), body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  let j = null; try { j = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((j && j.err) || 'The board could not be reached.');
+  return j || {};
+}
+const invRid = () => typeof rankRid === 'function' ? rankRid() : 'r' + Math.random().toString(36).slice(2);
+function invBoardLoad(game, m) {
+  if (!invServer()) { m.board = { state: 'off', top: [] }; return; }
+  const B = m.board = { state: 'load', top: [] };
+  invBoardCall('invboard/list?rid=' + encodeURIComponent(invRid())).then(r => { if (m.board !== B) return; Object.assign(B, { state: 'ok', top: r.top || [], place: r.place || 0, n: r.n || 0 }); })
+    .catch(e => { if (m.board === B) Object.assign(B, { state: 'err', msg: String(e.message || e) }); });
+}
+function invShareToggle(game, m) {
+  const pr = game.profile, P = invPr(pr);
+  if (!invServer()) { game.toast('The hunters board needs a game server', '#ffd27a'); return; }
+  if (P.share) {
+    P.share = false; game.save();
+    invBoardCall('invboard/post', { rid: invRid(), off: true }).then(() => invBoardLoad(game, m)).catch(() => {});
+    game.toast('Your hero is off the hunters board', '#c9b89a');
+    return;
+  }
+  P.share = true; game.save();
+  invBoardPost(game, () => invBoardLoad(game, m));
+}
+// after each win (and when sharing is switched on): your hero's name, level and wins
+function invBoardPost(game, then) {
+  const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
+  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P) })
+    .then(() => { if (then) then(); })
+    .catch(e => { if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
+}
+
 // the pieces of the picture, made once: the night forest (the real Wilds, drawn by the game at night with nobody about), the
 // sky circle, the beam, the ground circle and the falling hunter (your own hero's shape, black, rimmed red, red-eyed)
 let INV_ART = null;
@@ -2615,6 +2941,7 @@ function drawInvPact(game, m, now) {
   g.restore();
   // the pact itself
   const k = Math.max(0, Math.min(1, (t - INVP.panelIn) / 600)); if (k <= 0) return;
+  if (m.rec) { ctx.save(); ctx.globalAlpha = k; drawInvRecords(game, m, now, INVP.panel); ctx.restore(); return; }
   const P = INVP.panel, pr = game.profile, PP = invPr(pr);
   ctx.save(); ctx.globalAlpha = k;
   ctx.fillStyle = 'rgba(8,3,6,0.9)'; rrect(ctx, P.x, P.y, P.w, P.h, 4); ctx.fill();
@@ -2640,6 +2967,8 @@ function drawInvPact(game, m, now) {
     text(B.yes ? 'I AGREE' : 'NOT TONIGHT', B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.yes ? (on ? '#ffe0d8' : '#ffb0a8') : (on ? '#ffffff' : '#bdbdbd'), 9);
   });
   text('Y: agree · N or Esc: not tonight', cx, P.y + P.h - 8, '#8a7a78', 7);
+  text(invServer() ? 'The God of War sends his Fallen Champions now and then.' : 'Offline: only the God of War\'s Fallen Champions can come.', cx, P.y + 211, '#e0a0ff', 7);
+  invRecBtn(P, m.recHot, k);
   ctx.restore();
 }
 // (joining by link, a co-op friend or an invader: the title's join check runs before anything else on the title, so no title
@@ -2647,14 +2976,14 @@ function drawInvPact(game, m, now) {
 { const ut = MAIN_MENU_UPDATE.title; MAIN_MENU_UPDATE.title = (g, m2, d) => { if (typeof netGuestBoot === 'function' && netParams().get('join') && netGuestBoot(g)) return; return ut(g, m2, d); }; }
 MAIN_MENU_UPDATE.invpact = (g, m2, d) => updateInvPact(g, m2, d);
 MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
-// the pact is asked every time you go into ADVENTURE (from Lv 10, with a game server, never as someone's guest)
+// the pact is asked every time you go into ADVENTURE (from Lv 10, never as someone's guest; offline only champions come)
 {
   const ga = GAME.goAdventure;
   GAME.goAdventure = function (...a) {
     const r = ga.apply(this, a);
     try {
       const pr = this.profile, N = this.net;
-      if (pr && (pr.lv || 1) >= INV.minLv && invServer() && !(N && N.role === 'guest') && !this.inv) this.invPactDue = performance.now();
+      if (pr && (pr.lv || 1) >= INV.minLv && !(N && N.role === 'guest') && !this.inv) this.invPactDue = performance.now();
     } catch (e) { console.warn('pact', e); }
     return r;
   };
@@ -2670,7 +2999,9 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
         else { G.invPactDue = 0; INV_ART = null; if (G.toasts) G.toasts.length = 0; G.openMenu(invPactMenu()); invSound('drone'); return; }
       }
     } catch (e) { console.warn('pact', e); }
-    return uw(dt);
+    const r = uw(dt);
+    try { invChampFrame(G, dt); } catch (e) { console.warn('champion', e); }
+    return r;
   };
 }
 
@@ -2718,7 +3049,7 @@ const INV_STRIP = () => ({ x: HUB_L.right.x, y: HUB_L.util.y + HUB_L.util.h + 7,
   hubChoose = (game, id) => {
     if (id !== 'invade') return hc(game, id);
     if ((game.profile.lv || 1) < INV.minLv) { game.toast(`Invasions open at Lv ${INV.minLv}`, '#ffb07a'); return; }
-    if (!invServer()) { game.toast('Invading needs a game server (SETTINGS > GAME SERVER)', '#ffd27a'); return; }
+    if (!invServer()) { game.openMenu({ type: 'invfind', t: 0, msg: '', state: 'offline' }); return; }
     game.openMenu(invFindMenu(game));
   };
 }
@@ -2731,8 +3062,13 @@ function invSearch(game, m) {
     invSound('arrive');
   }).catch(() => { if (game.menu !== m) return; m.state = 'none'; m.t = 0; });
 }
+// (the records sit in the middle of the INVADE screen)
+const INV_FIND_PANEL = () => ({ x: Math.round(VW / 2 - 143), y: 46, w: 286, h: 262 });
 function updateInvFind(game, m, dt) {
   m.t += dt;
+  if (m.rec) { updateInvRecords(game, m, INV_FIND_PANEL()); return; }
+  if (m.state !== 'found' && hit('KeyR')) { invRecOpen(game, m); return; }
+  if (m.state === 'offline') { if (hit('Escape', 'Enter', 'Space', 'KeyJ') || mouse.click) { mouse.click = false; game.closeMenu(); } return; }
   if (m.state === 'found') {
     if (m.t > 1600 && !m.gone) { m.gone = true; game.save(); location.href = `index.html?join=${m.found.room}&seed=${m.found.seed}&inv=1`; }
     return;
@@ -2742,6 +3078,7 @@ function updateInvFind(game, m, dt) {
 }
 function drawInvFind(game, m, now) {
   ctx.fillStyle = 'rgba(4,1,4,0.94)'; ctx.fillRect(0, 0, VW, VH);
+  if (m.rec) { drawInvRecords(game, m, now, INV_FIND_PANEL()); return; }
   const cx = VW / 2, cy = VH / 2 - 20;
   ctx.save(); ctx.imageSmoothingEnabled = false;
   const pulse = 0.55 + 0.25 * Math.sin(now / 700);
@@ -2751,7 +3088,8 @@ function drawInvFind(game, m, now) {
   text('INVADE', cx, 64, '#ff4a3a', 16);
   if (m.state === 'look') { text('Searching for a world to cross into', cx, cy + 40, '#e8d8d0', 9); for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, cy + 52, 2, 2); } }
   else if (m.state === 'found') { text(`A world has opened: ${m.found.name || 'a hunter'} (Lv ${m.found.lv || '?'})`, cx, cy + 40, '#ffe0d0', 9); text('Crossing over…', cx, cy + 56, '#ff8a7a', 8); }
-  else { text('No world is open to invaders right now.', cx, cy + 40, '#e8d8d0', 9); text('Hunters open their worlds when they sign the Pact of the Gods.', cx, cy + 54, '#c9a8a0', 7.5); text('Enter: search again · Esc: back', cx, cy + 74, '#9a8a88', 7.5); }
+  else if (m.state === 'offline') { text('Invading needs a game server (SETTINGS > GAME SERVER).', cx, cy + 40, '#e8d8d0', 9); text("Your own world can still be hunted by the God of War's Fallen Champions.", cx, cy + 54, '#e0a0ff', 7.5); text('R: records · Esc: back', cx, cy + 74, '#9a8a88', 7.5); }
+  else { text('No world is open to invaders right now.', cx, cy + 40, '#e8d8d0', 9); text('Hunters open their worlds when they sign the Pact of the Gods.', cx, cy + 54, '#c9a8a0', 7.5); text('Enter: search again · R: records · Esc: back', cx, cy + 74, '#9a8a88', 7.5); }
   text('Win and claim gold, ranked points and an invasion seal · lose and you keep everything', cx, VH - 22, '#8a7a78', 7);
 }
 MAIN_MENU_UPDATE.invfind = (g, m2, d) => updateInvFind(g, m2, d);
@@ -2776,14 +3114,14 @@ MAIN_MENU_DRAW.invfind = (g, m2, t) => drawInvFind(g, m2, t);
 // the opponent: who they are on this screen
 function invFoe(game) {
   const D = invLive(game), w = game.world; if (!D || !w) return null;
-  if (game.net.role === 'host') return netGuestActor(w, D.b);
+  if (D.champ || game.net.role === 'host') return invFoeActor(game, D);
   return w.actors.find(a => a.netWho === 'h' && !a.remove) || null;
 }
 {
   const base = drawNetDuelHud;
   drawNetDuelHud = (game, now) => {
     const D = invLive(game); if (!D) return base(game, now);
-    const me = game.net.role === 'host' ? 'h' : 'i', mm = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const me = D.champ || game.net.role === 'host' ? 'h' : 'i', mm = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     const x = VW / 2, y = VH - 92, w = 220;
     ctx.fillStyle = 'rgba(10,3,6,0.82)'; rrect(ctx, x - w / 2, y - 9, w, 28, 4); ctx.fill();
     ctx.strokeStyle = 'rgba(255,74,58,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - w / 2 + 0.4, y - 8.6, w - 0.8, 27.2, 4); ctx.stroke();
@@ -2802,6 +3140,79 @@ function invFoe(game) {
     text(`damage ${D.dmg.h}`, x - w / 2 + 8, y + 16, '#d8c8b0', 7, 'left'); text(`${D.dmg.i} damage`, x + w / 2 - 8, y + 16, '#d8b0a8', 7, 'right');
   };
 }
+// with no network (main.js draws the duel ring and panel only online), a champion's hunt is drawn from these two
+{
+  const base = drawDoorHints;
+  drawDoorHints = (w, now) => { const r = base(w, now), G = window.GAME; try { if (G && !G.net && G.invChamp && G.world === w) drawNetDuelRing(G, now); } catch (e) {} return r; };
+}
+{
+  const base = drawZoneEventHud;
+  drawZoneEventHud = (game, now) => {
+    const r = base(game, now);
+    try {
+      if (game && game.scene === 'world') {
+        const D = invLive(game);
+        if (D && D.champ && !game.net) drawNetDuelHud(game, now);
+        if (D && D.champ && !game.menu) invChampArrow(game, D, now);
+        invGodDraw(game, now);
+      }
+    } catch (e) {}
+    return r;
+  };
+}
+// an arrow at the screen's edge pointing at a champion out of sight, with the distance
+function invChampArrow(game, D, now) {
+  const w = game.world, p = w && w.player, f = invFoe(game); if (!f || !p || D.phase === 'over' || w !== D.world) return;
+  const z = w.zoom || ZOOM, dx = (f.x - p.x) * z, dy = (f.y - (f.z || 0) - p.y) * z;
+  if (Math.abs(dx) < VW / 2 - 16 && Math.abs(dy) < VH / 2 - 16) return;
+  const k = Math.min((VW / 2 - 22) / Math.max(1, Math.abs(dx)), (VH / 2 - 40) / Math.max(1, Math.abs(dy))), x = VW / 2 + dx * k, y = VH / 2 + dy * k, ang = Math.atan2(dy, dx);
+  resetView(); ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(ang);
+  const pulse = Math.sin(now / 300) > 0 ? 1 : 0;
+  ctx.fillStyle = '#1a0204'; ctx.beginPath(); ctx.moveTo(9 + pulse, 0); ctx.lineTo(-6, -7); ctx.lineTo(-3, 0); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = INV.col; ctx.beginPath(); ctx.moveTo(7 + pulse, 0); ctx.lineTo(-4, -5); ctx.lineTo(-2, 0); ctx.lineTo(-4, 5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  const m = Math.round(Math.hypot(f.x - p.x, f.y - p.y) / T);
+  text(`${m} m`, Math.round(x - Math.cos(ang) * 16), Math.round(y - Math.sin(ang) * 12), '#ffb0a0', 7);
+}
+// THE GOD OF WAR's strip: above the hunt timer, fading in and out over 5 s
+function invGodDraw(game, now) {
+  const L = game.invGodLine; if (!L) return;
+  // (its 5 s count only while it can be seen: a page opened over the world holds it back)
+  const step = Math.max(0, Math.min(100, now - (L.last ?? now))); L.last = now;
+  if (game.menu) return;
+  const t = L.t = (L.t || 0) + step; if (t > 5000) { game.invGodLine = null; return; }
+  const a = Math.min(1, t / 400, (5000 - t) / 500), x = VW / 2, y = VH - 130, wd = Math.max(240, Math.min(VW - 40, textW(L.s, 7.5) + 70));
+  resetView(); ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(10,2,4,0.92)'; rrect(ctx, x - wd / 2, y - 12, wd, 32, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,74,58,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, x - wd / 2 + 0.5, y - 11.5, wd - 1, 31, 4); ctx.stroke();
+  // (two crossed blades, the God of War's mark)
+  const ix = Math.round(x - wd / 2 + 16), iy = Math.round(y + 4);
+  ctx.fillStyle = INV.col; for (let i = -5; i <= 5; i++) { ctx.fillRect(ix + i, iy + i, 1, 1); ctx.fillRect(ix - i, iy + i, 1, 1); }
+  ctx.fillStyle = '#ffd76a'; ctx.fillRect(ix - 6, iy - 6, 2, 2); ctx.fillRect(ix + 5, iy - 6, 2, 2);
+  goldText('THE GOD OF WAR', x + 8, y - 2, 9, { spacing: 1, glow: 'rgba(255,74,58,0.7)' });
+  text(L.s, x + 8, y + 11, '#ffe9d8', 7.5);
+  ctx.restore();
+}
+// the champion's red eyes (looking down or to the side; none from behind)
+{
+  const base = drawActor;
+  drawActor = (a, now, opts) => {
+    const r = base(a, now, opts);
+    if (a && a.invChampId && !a.dead && (a.alpha == null || a.alpha > 0.3)) {
+      try {
+        const d = a.dir, hy = Math.round(a.y - (a.z || 0) - (a.h || 30) * INV_EYE.k), hx = Math.round(a.x), sx = d === 1 ? 1 : d === 3 ? -1 : 0;
+        if (d !== 0) {
+          // (each eye: two red pixels with a pale hot one at its heart, as the pact page's hunter has)
+          const eye = ex => { ctx.fillStyle = '#ff2a24'; ctx.fillRect(ex, hy, 2, 1); ctx.fillStyle = '#ffd0b0'; ctx.fillRect(ex + (ex < hx ? 1 : 0), hy, 1, 1); };
+          if (sx) eye(hx + sx * INV_EYE.side - (sx < 0 ? 1 : 0));
+          else { eye(hx - INV_EYE.gap - 1); eye(hx + INV_EYE.gap - 1); }
+        }
+      } catch (e) {}
+    }
+    return r;
+  };
+}
+const INV_EYE = { k: 0.55, gap: 3, side: 3 };
 // the pact's mark beside your health while your world is open
 {
   const base = drawHUD;

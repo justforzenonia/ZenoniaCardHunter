@@ -179,7 +179,10 @@ function pwarmWatch() {
   const G = window.GAME, w = G && G.world, p = w && w.player;
   if (!G || G.scene !== 'world' || !p || !G.profile) return;
   if (G.menu && G.menu.type === 'gacha') { if (!G.menu.results) pwarmShrine(true); return; }
-  if (w.overworld && !w.interior && typeof inTown === 'function' && inTown(p.x)) pwarmShrine(false);
+  // (2026-12-02, the user's lag report HF5FUT: on a phone each cabinet bake is one 100-135 ms job, and it ran anywhere in town, even
+  // behind other menus. On touch it now waits until the hero is near the Card Hall, on the way to the summons, with no menu open)
+  const nearHall = () => { const H = VILLAGE.shops.find(q => q.id === 'cards'); return !H || Math.hypot(p.x - (H.bx * T + 8 + TOWN_OX), p.y - (H.by * T + TOWN_OY)) < 220; };
+  if (w.overworld && !w.interior && typeof inTown === 'function' && inTown(p.x)) { if (!(typeof TOUCH !== 'undefined' && TOUCH.on) || (!G.menu && nearHall())) pwarmShrine(false); }
   else if (w.overworld && !w.interior) pwarmWilds(w);
   pwarmSkills(p);
   if (w.caves) for (const c of w.caves) if (c.open) pwarmHole(c);

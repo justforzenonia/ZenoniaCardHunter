@@ -179,11 +179,19 @@ function drawPhotonRing(cx, cy, R, rank, now, coreR = 0) {
   ctx.restore();
 }
 
+// (how many black holes the last frame drew: the lag recorder reads it, lagreport.js)
+const CAVE_DRAWN = { n: 0 };
 function drawCaves(w, now, items) {
   if (w.holeTexts && w.holeTexts.length) (w.lateDraw = w.lateDraw || []).push(() => drawHoleTexts(w, now));   // what the hole says as it feeds
   if (!w.caves) return;
+  // (2026-12-02, the user's lag report HF5FUT: every open black hole in the world was drawn every frame, even thousands of tiles off
+  // screen, each a galaxy of ~350 glowing fills; on a computer they took more than the rest of the outdoor picture together. Now a
+  // hole is drawn only when its picture (its pull ring, CAVE.pull 170 px growing with its rank, and the galaxy above it) can reach the screen)
+  const cam = w.cam, Z = w.zoom || ZOOM, vw = VW / Z, vh = VH / Z, M = 260; CAVE_DRAWN.n = 0;
   for (const c of w.caves) {
     if (!c.open) continue;
+    if (cam && (c.x < cam.x - M || c.x > cam.x + vw + M || c.y < cam.y - M || c.y > cam.y + vh + M)) continue;
+    CAVE_DRAWN.n++;
     const { x, y } = c, rank = caveRank(c), sc = 1 + rank * 0.05;   // (no dark pit on the ground under it any more)
     // the reach of its pull, marked on the ground
     const R = CAVE.pull * (1 + rank * 0.04);

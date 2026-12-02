@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p.startswith('/invboard/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -361,6 +361,72 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             mine = L[rid]; place = 1 + sum(1 for e in L.values() if (e['days'], e.get('playMs') or 0) < (mine['days'], mine.get('playMs') or 0))
             return out({ 'ok': True, 'place': place })
 
+    # THE HUNTERS BOARD (js/invasion.js RECORDS, 2026-12-02): invasion wins (survived + claimed), only for heroes whose player chose
+    # to share. One entry per device id (rid). Kept in saves/invboard_<port>.json (the hosted server: the Upstash key zch_invboard).
+    #   GET  /invboard/list[?rid=R]                    -> { top: [{ name, lv, wins }], n, place }  (place: that rid's, 0 if not on it)
+    #   POST /invboard/post { rid, name, lv, wins }    -> { ok, place }  ·  POST /invboard/post { rid, off: true } -> { ok } (taken off)
+    def _invboard(self, method):
+        import json, time, urllib.parse
+        u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 4 << 10: self.close_connection = True; return self.send_error(413)
+        body = self.rfile.read(n) if n else b''
+        def out(obj, code=200):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        try: req = json.loads(body, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))) if body else {}
+        except Exception: return out({ 'err': 'bad request' }, 400)
+        if not isinstance(req, dict): return out({ 'err': 'bad request' }, 400)
+        ip, now = market_ip(self), time.time()
+        if u.path == '/invboard/list' and not market_rate('inv_list', ip, now, 60, RANK_LIST_MIN): return out({ 'err': 'Slow down a little: try again in a minute' }, 400)
+        if u.path == '/invboard/post' and (not market_rate('inv_post', ip, now, 60, INVB_POST_MIN) or not market_rate('inv_postday', ip, now, 86400, INVB_POST_DAY)):
+            return out({ 'err': 'Slow down a little: try again later' }, 400)
+        port = self.server.server_address[1]; f = os.path.join(ROOT, 'saves', 'invboard_%d.json' % port)
+        def ok_rid(r): return isinstance(r, str) and 8 <= len(r) <= 40 and all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in r)
+        def place(L, rid):
+            if rid not in L: return 0
+            w = L[rid]['wins']; return 1 + sum(1 for e in L.values() if e['wins'] > w)
+        with MARKET_LOCK:
+            global INVB_MEM
+            if KV_URL:
+                if INVB_MEM is None:
+                    try: v = kv(['GET', 'zch_invboard'])
+                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
+                    INVB_MEM = json.loads(v) if v else {}
+                L = INVB_MEM
+            else:
+                try: L = json.loads(open(f, 'rb').read())
+                except Exception: L = {}
+            if u.path == '/invboard/list':
+                rows = sorted(L.values(), key=lambda e: (-e['wins'], e.get('at') or 0))[:50]
+                rid = (q.get('rid') or [''])[0]
+                return out({ 'top': [{ k: e.get(k) for k in ('name', 'lv', 'wins') } for e in rows], 'n': len(L), 'place': place(L, rid) if ok_rid(rid) else 0 })
+            if method != 'POST' or u.path != '/invboard/post': return out({ 'err': 'bad request' }, 400)
+            rid = req.get('rid')
+            if not ok_rid(rid): return out({ 'err': 'bad entry' }, 400)
+            if req.get('off'): L.pop(rid, None)
+            else:
+                wins, lv = req.get('wins'), req.get('lv')
+                if not isinstance(wins, int) or isinstance(wins, bool) or not (0 <= wins <= INVB_WINS_MAX): return out({ 'err': 'bad entry' }, 400)
+                if not isinstance(lv, int) or isinstance(lv, bool) or not (1 <= lv <= 999): return out({ 'err': 'bad entry' }, 400)
+                name = rank_name(req.get('name'))
+                if rank_rude(name): return out({ 'err': 'Please share with a kinder hero name' }, 400)
+                old = L.get(rid)
+                if not old and not market_rate('inv_new', ip, now, 86400, RANK_NEW_DAY): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
+                # (wins only go up, a few at a time: one win is one invasion of at least a few minutes)
+                if old and wins < old['wins']: wins = old['wins']
+                if old and wins > old['wins'] + INVB_STEP: wins = old['wins'] + INVB_STEP   # (catches up over later posts)
+                L[rid] = { 'name': name, 'lv': lv, 'wins': wins, 'at': int(now) }
+                if len(L) > INVB_KEEP:
+                    for k, _ in sorted(L.items(), key=lambda kv2: (-kv2[1]['wins'], kv2[1].get('at') or 0))[INVB_KEEP:]: L.pop(k, None)
+            if KV_URL:
+                try: kv(['SET', 'zch_invboard', json.dumps(L)])
+                except Exception as e: print('hunters board not saved to the database:', e, flush=True)
+            else:
+                os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as o: json.dump(L, o)
+                os.replace(tmp, f)
+            return out({ 'ok': True, 'place': place(L, rid) })
+
     # LAG REPORTS (2026-11-28, js/lagreport.js): a player who turned on SETTINGS > DISPLAY > LAG REPORT sends what it recorded
     # (frame times and what the game was doing, no names: the hero is only its level, class and zone) and gets a short code back.
     #   POST /lag/report {report, 200 KB at most} -> { ok, code } · GET /lag/get?code=CODE -> that report (404 when there is none)
@@ -407,6 +473,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path == '/health': b = b'ok'; self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b); return
         if self.path.startswith('/market/'): return self._market('GET')
         if self.path.startswith('/rank/'): return self._rank('GET')
+        if self.path.startswith('/invboard/'): return self._invboard('GET')
         if self.path.startswith('/net/'): return self._net('GET')
         if self.path.split('?')[0] == '/lag/get': return self._lag('GET')
         if self.path.split('?')[0] in ('/save', '/save/list', '/save/archive', '/save/share'): return self._save('GET')
@@ -430,6 +497,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self._too_big(): return
         if self.path.startswith('/market/'): return self._market('POST')
         if self.path.startswith('/rank/'): return self._rank('POST')
+        if self.path.startswith('/invboard/'): return self._invboard('POST')
         if self.path.startswith('/net/'): return self._net('POST')
         if self.path.split('?')[0] == '/lag/report': return self._lag('POST')
         if self.path.split('?')[0] in ('/save', '/save/share'): return self._save('POST')
@@ -656,6 +724,10 @@ def market_name(v, dflt='hero'):   # a hero's name on the board: printable, 24 l
 # LIST2 item 19 (2026-11-28): THE RANKING BOARD'S CHECKS. Per address (memory only): lists a minute, posts a minute and a day,
 # and new heroes a day. Each finish line keeps its best RANK_KEEP entries, so the board (one Upstash key) stops growing.
 RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 6, 30, 5, 300
+# the hunters board (2026-12-02): posts a minute and a day per address, the most heroes kept, wins at most, and how far one post
+# may jump past the last (a player sharing for the first time sends their whole count, so the first post may be any number)
+INVB_POST_MIN, INVB_POST_DAY, INVB_KEEP, INVB_WINS_MAX, INVB_STEP = 6, 200, 300, 100000, 20
+INVB_MEM = None
 RANK_DAYS_MAX = 3660   # (ten years: older than the game, but never absurd)
 RANK_PLAY_MIN = 15 * 60000   # (no finish line is reached in under a quarter of an hour of play)
 RANK_DAY_MS, RANK_DAY_SLACK = 86400000, 2 * 3600000   # (play time fits in its calendar days; two hours spare for clock changes)

@@ -13,7 +13,7 @@
 //   patterns  a template literal `Healed ${n} HP` is stored as "Healed {0} HP"; the drawn "Healed 25 HP" matches it, and the
 //             pieces that filled the gaps are translated too when they are known words (item names, places…)
 //   CAPS      a name the code shouted with toUpperCase() is looked up as written, then matched against the known names
-const LANGS = [['en', 'English'], ['auto', 'Auto'], ['es', 'Español'], ['pt', 'Português'], ['fr', 'Français'], ['de', 'Deutsch'], ['fil', 'Filipino'], ['ja', '日本語']];
+const LANGS = [['en', 'English'], ['auto', 'Auto'], ['es', 'Español'], ['pt', 'Português'], ['fr', 'Français'], ['de', 'Deutsch'], ['fil', 'Filipino'], ['ja', '日本語'], ['vi', 'Tiếng Việt']];   // (vi: Vietnamese, 2026-12-02; drawn in Lato, see langpick.js LPK_FONT)
 const I18N = { lang: 'en', want: 'en', dict: null, pats: null, caps: null, out: new Set(), lines: new Set(), memo: new Map(), loading: null };
 // AUTO: the first of the device's languages the game has, else English
 function langAuto() {
@@ -32,7 +32,7 @@ function langRedraw() { I18N.memo.clear(); try { PIX.clear(); TEXTW_MEMO.clear()
 function langSet(want) {
   I18N.want = want || 'en';
   const code = I18N.want === 'auto' ? langAuto() : I18N.want;
-  I18N.lang = code; I18N.noPlural = code === 'ja' || code === 'fil'; I18N.dict = I18N.pats = I18N.caps = null; I18N.out.clear(); I18N.lines.clear(); langRedraw();
+  I18N.lang = code; I18N.noPlural = code === 'ja' || code === 'fil' || code === 'vi'; I18N.dict = I18N.pats = I18N.caps = null; I18N.out.clear(); I18N.lines.clear(); langRedraw();
   if (code === 'en') return;
   const ask = I18N.loading = code;
   fetch(`assets/lang/${code}.json`).then(r => r.json()).then(d => {
@@ -491,8 +491,10 @@ const ICON_BOX = {};
 function iconBox(b, rec, key) {
   if (ICON_BOX[key]) return ICON_BOX[key];
   const im = img(b.img); if (!im || !im.complete || !im.naturalWidth) return [0, 0, rec[2], rec[3]];
+  // (LAG REPORT HF5FUT, 2026-12-03: a canvas kept on the CPU, willReadFrequently; one on the graphics card made each read wait for
+  // the graphics card's work, 5-18 ms an icon on this PC, and the inventory's first opening read dozens of them: 270 ms here)
   const c = document.createElement('canvas'); c.width = rec[2]; c.height = rec[3];
-  const g = c.getContext('2d'); g.drawImage(im, rec[0], rec[1], rec[2], rec[3], 0, 0, rec[2], rec[3]);
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, rec[0], rec[1], rec[2], rec[3], 0, 0, rec[2], rec[3]);
   let d; try { d = g.getImageData(0, 0, rec[2], rec[3]).data; } catch (e) { return (ICON_BOX[key] = [0, 0, rec[2], rec[3]]); }
   let x0 = rec[2], y0 = rec[3], x1 = -1, y1 = -1;
   for (let y = 0; y < rec[3]; y++) for (let x = 0; x < rec[2]; x++) if (d[(y * rec[2] + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }

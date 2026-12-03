@@ -1,2484 +1,1506 @@
 'use strict';
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_09.js'] = 1;
-// ==== js/rent.js ====
+// ==== js/daynight.js ====
 'use strict';
-// RENT: Grandpa warned you. It begins only once Chapter I is complete (rentStoryOk, LIST2 decision 1). Every RENT.days in-game days (counted by pr.day in daynight.js) the rent falls due:
-// 2500 G. While it is owed, the landlord waits at the first bridge out of Hearthvale, the next time you
-// head out. Pay him there and you are square for another month. Can't (or won't) pay? He sets his MERCENARIES on
-// you: while you are in the Wilds they keep finding you, a few at a time, scaled to your level and casting cards —
-// until you go back to the bridge and pay. If they kill you they take a tenth of your gold (G4, was all of it) and leave — and come back
-// RENT.back days later, again and again, until the rent is paid. Their sprite is a card too (species 'merc').
-// After you turn him away he leaves the bridge and comes back every in-game hour (RENT.lordEvery) until you pay;
-// once paid, the next rent is RENT.days days off as usual.
-// THE THIRD RENT IS THE LAST (2026-11-19, the user): pay him three times and he hands you the deed. The house is yours, no rent
-// ever again, and the landlord never comes back (pr.rent.owned).
-// Saved on the profile as pr.rent = { due (day number), owed, hunted, back (the day they return, while away),
-//   lordNext (in-game time, ms, when the landlord is back at the bridge), paid (times paid), owned }.
+// Day and night. A full day is 12 minutes of play (kept on the profile as pr.clock, so it carries on after saving):
+// day 06:00–19:12, dusk until 21:36, night until 04:05, then dawn. At night (nightK → 1) the Wilds turn dangerous and
+// rich: monsters hit 30% harder and take 25% less damage, they appear twice as fast and in twice the numbers, black
+// holes tear open twice as often, and drops (cards, gear, goods, meat) are 60% more likely, gold +30%. The world
+// darkens to a deep blue with lamp posts and the hero carrying their own small pool of light.
 
-const RENT = { rob: 0.1, buyout: 3, gold: 2500, days: 3, back: 3, lordEvery: () => DAY.len / 24, landlord: { npc: '113', name: 'The Landlord' }, every: 40000, first: 8000, max: 3, pack: 2 };
-const LANDLORD_PAY = [
-  'Ah, my favourite tenant. The rent is due — 2500 G, if you please.',
-  'Pleasure doing business. See you in three days… and not a day late.',
-];
-const LANDLORD_BROKE = [
-  'Ah, my favourite tenant. The rent is due — 2500 G, if you please.',
-  'What? You do not have it? Hmm. That is a shame.',
-  'My mercenaries will hunt you down out there until you pay. I will be back here every hour — bring the gold to call them off.',
-];
-
-// LIST2 decision 1 (gentle, 2026-11-28): no rent at all until Chapter I (The Road West) is complete: story.ch has moved past
-// it, or the story is over. Until then nothing is due, no landlord at the bridge and no mercenaries.
-const rentStoryOk = pr => !!(pr && pr.story && (pr.story.ch >= 1 || pr.story.step === -2));
-// a running rent from before (saved before Chapter I was done) is paused: nothing owed, no due day, the hunt and landlord called off.
-// R.paused marks it, so the first frame after Chapter I starts a fresh RENT.days countdown. Paid-so-far (R.paid) is kept.
-function rentPause(w, R) {
-  if (R.owned || R.paused) return;
-  Object.assign(R, { paused: true, owed: false, hunted: false, back: null, lordNext: null, due: null });
-  for (const a of w.actors) if ((a.hunter || a.landlord) && !a.dead) a.remove = true;
+const DAY = { len: 720000, dusk: 0.55, night: 0.65, dawn: 0.92, start: 0.08 };
+const NIGHT = { dmg: 0.3, guard: 0.25, spawn: 2, pop: 2, holes: 2, drops: 1.6, gold: 1.3 };
+function dayPhase(pr) { return ((pr && pr.clock != null ? pr.clock : DAY.start * DAY.len) / DAY.len) % 1; }
+// 0 by day, 1 at night, easing through dusk and dawn
+function nightK(pr) {
+  const f = dayPhase(pr);
+  if (f < DAY.dusk) return 0;
+  if (f < DAY.night) return (f - DAY.dusk) / (DAY.night - DAY.dusk);
+  if (f < DAY.dawn) return 1;
+  return 1 - (f - DAY.dawn) / (1 - DAY.dawn);
 }
-function rentTick(game, w, dt) {
-  const pr = game.profile; if (!pr || !pr.grandpa || game.scene !== 'world') return;   // the rent starts once Grandpa has told you
-  if (!rentStoryOk(pr)) { if (pr.rent) rentPause(w, pr.rent); return; }
-  const R = pr.rent || (pr.rent = { due: (pr.day || 0) + RENT.days, owed: false, hunted: false });
-  if (R.owned) return;
-  if (R.paused || R.due == null) { delete R.paused; R.due = (pr.day || 0) + RENT.days; game.save(); }
-  if (R.paid == null) R.paid = Math.min(RENT.buyout, (pr.stats && pr.stats.rentPaid) || 0);   // (older saves: what they have paid so far)
-  if (R.paid >= RENT.buyout && !R.owed) { rentOwned(game, w, R); return; }
-  const day = pr.day || 0;
-  if (!R.owed && R.due - day > RENT.days) R.due = day + RENT.days;   // (saves from when a month was 30 days)
-  if (!R.owed && day >= R.due) {
-    R.owed = true;
-    game.toast(`RENT IS DUE: ${RENT.gold} G. The landlord waits at the bridge out of town`, '#ffb84a'); game.save();
+const isNight = pr => nightK(pr) > 0.5;
+const nightNow = () => window.GAME && GAME.profile ? nightK(GAME.profile) : 0;
+// how much a night bonus applies right now: 1 by day, `full` at the dead of night
+// LIST2 decision 3 (gentle, 2026-11-28): below Lv NIGHT_CALM.lv the night only looks like night: no stronger foes, no extra
+// spawns or black holes (and so no night loot bonus either; every caller of nightMul is one of those boosts)
+const NIGHT_CALM = { lv: 5 };
+const nightCalm = pr => !!pr && (pr.lv || 1) < NIGHT_CALM.lv;
+const nightMul = full => (window.GAME && nightCalm(GAME.profile) ? 1 : 1 + (full - 1) * nightNow());
+function clockText(pr) {
+  const h = (dayPhase(pr) * 24 + 6) % 24, hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+function dayTick(game, w, dt) {
+  const pr = game.profile; if (!pr) return;
+  if (pr.clock == null) pr.clock = DAY.start * DAY.len;
+  const was = isNight(pr);
+  if (pr.clock + dt >= DAY.len) pr.day = (pr.day || 0) + 1;   // a new day (the rent counts these)
+  pr.clock = (pr.clock + dt) % DAY.len;
+  const now = isNight(pr);
+  if (now && !was) game.toast(nightCalm(pr) ? `Night falls — a calm one: the Wilds stay gentle for you until Lv ${NIGHT_CALM.lv}` : 'Night falls — monsters grow stronger and bolder, but they carry more loot', '#9fb8ff');
+  if (!now && was) game.toast('Dawn breaks — the Wilds grow calmer', '#ffe9a8');
+}
+// the darkness: a blue veil over the world with soft holes of light around the hero and every lit lamp; a warm
+// glow at dusk and dawn
+const DARK = document.createElement('canvas');
+function drawDayNight(w, cam, now) {
+  if (!w || w.interior || w.cave) return;
+  const pr = GAME.profile, k = nightK(pr), f = dayPhase(pr);
+  const warm = f > DAY.dusk - 0.04 && f < DAY.night + 0.02 ? 1 - Math.abs((f - (DAY.dusk + DAY.night) / 2) / 0.07) : f > DAY.dawn - 0.02 ? 1 - Math.abs((f - (DAY.dawn + 1) / 2) / 0.05) : 0;
+  if (warm > 0) { ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = `rgba(255,140,60,${0.45 * Math.min(1, warm)})`; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
+  if (k <= 0.01) return;
+  if (DARK.width !== VW * RES) { DARK.width = VW * RES; DARK.height = VH * RES; }
+  const g = DARK.getContext('2d'); g.setTransform(RES, 0, 0, RES, 0, 0);
+  g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, VW, VH);
+  g.fillStyle = `rgba(10,16,52,${0.62 * k})`; g.fillRect(0, 0, VW, VH);
+  g.globalCompositeOperation = 'destination-out';
+  const Z = w.zoom || ZOOM, hole = (wx, wy, r, a) => {
+    const x = (wx - cam.x) * Z, y = (wy - cam.y) * Z; if (x < -r || y < -r || x > VW + r || y > VH + r) return;
+    const rg = g.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, `rgba(0,0,0,${a})`); rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  };
+  const p = w.player; hole(p.x, p.y - 14, 70 * Z / 1.5, 0.85);
+  // (2026-11-27, improvement list B10) the lamp posts are found once per world, not by scanning every object every frame;
+  // looked for again when the object list is replaced or changes length, and every 2 s in case one was swapped in place
+  const OB = w.objects || [];
+  if (w._lampSrc !== OB || w._lampN !== OB.length || !(now - w._lampT < 2000)) { w._lampSrc = OB; w._lampN = OB.length; w._lampT = now; w._lampAll = OB.filter(o => o.bank === '006'); }
+  const lamps = w._lampAll.filter(o => o.fi !== 1);
+  for (const o of lamps) hole(o.x, o.bottom - 40, 55 * Z / 1.5, 0.9);
+  if (typeof campSpots === 'function') for (const S of campSpots()) hole(S.fire.x, S.fire.y - 6, 60 * Z / 1.5, 0.9);   // every town's campfire
+  ctx.drawImage(DARK, 0, 0, VW, VH);
+  // the lamps' own warm glow
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const o of lamps) {
+    const x = (o.x - cam.x) * Z, y = (o.bottom - 40 - cam.y) * Z; if (x < -40 || y < -40 || x > VW + 40 || y > VH + 40) continue;
+    const rg = ctx.createRadialGradient(x, y, 0, x, y, 26 * Z / 1.5); rg.addColorStop(0, `rgba(255,220,140,${0.45 * k})`); rg.addColorStop(1, 'rgba(255,200,120,0)');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(x, y, 26 * Z / 1.5, 0, Math.PI * 2); ctx.fill();
   }
-  // killed by the mercenaries: they take RENT.rob (10%) of your gold, rounded down, and go; back RENT.back days later (G4)
+  ctx.restore();
+}
+// the day/night sky under the area name, in pixel art: a wide window onto the sky of the hour — colours through dawn, day,
+// sunset and night; the sun arcing across with its glow (orange near the horizon), a crescent moon by night; clouds
+// drifting by day, stars twinkling and now and then a shooting star by night; two layers of hills with pines, and
+// fireflies at dusk. Since 2026-12-03 it sits inside the area banner (drawClock below), its ends fading with the plate
+const PHASES = [
+  { name: 'DAWN', from: DAY.dawn - 1, to: 0.06, col: '#ffc08a', sky: ['#6a7ad8', '#ffb07a'] },
+  { name: 'DAY', from: 0.06, to: DAY.dusk, col: '#ffe08a', sky: ['#4aa8f0', '#bfe8ff'] },
+  { name: 'DUSK', from: DAY.dusk, to: DAY.night, col: '#ff9a6a', sky: ['#5a3a8a', '#ff8a5a'] },
+  { name: 'NIGHT', from: DAY.night, to: DAY.dawn, col: '#a8b8ff', sky: ['#070b26', '#1e2a64'] },
+];
+function dayPhaseInfo(pr) {
+  const f = dayPhase(pr), ff = f >= DAY.dawn ? f - 1 : f;
+  const P = PHASES.find(p => ff >= p.from && ff < p.to) || PHASES[1];
+  return { P, f, ff, k: (ff - P.from) / (P.to - P.from) };
+}
+const SKY_KEYS = [   // [phase (from dawn's start), sky top, horizon]
+  [-0.08, '#1a1a4a', '#e07a6a'], [0.02, '#6aa0e8', '#ffd0a0'], [0.1, '#3a98f0', '#bfe8ff'], [0.5, '#3a98f0', '#bfe8ff'],
+  [0.57, '#4a3a8a', '#ff8a5a'], [0.64, '#141a4a', '#3a2a6a'], [0.7, '#060a24', '#16204a'], [0.88, '#060a24', '#16204a'], [0.92, '#1a1a4a', '#e07a6a'],
+];
+function skyAt(ff) {
+  for (let i = 1; i < SKY_KEYS.length; i++) { const [f1, t1, b1] = SKY_KEYS[i], [f0, t0, b0] = SKY_KEYS[i - 1];
+    if (ff <= f1) { const k = (ff - f0) / (f1 - f0); return [mixCol(t0, t1, k), mixCol(b0, b1, k)]; } }
+  return [SKY_KEYS[0][1], SKY_KEYS[0][2]];
+}
+// The sky is painted as pixel art: one canvas pixel per game pixel, square blocks only (no smooth gradients or soft
+// circles), then drawn up without smoothing so it sits with the game's sprites.
+const SKY = { W: 120, H: 24, hz: 16, repaint: 100 };
+const SKYC = document.createElement('canvas'); SKYC.width = SKY.W; SKYC.height = SKY.H;
+const CLOUD = ['  ####    ', ' ######## ', '##########', ' ######## '];
+const PINE = [1, 1, 3, 3, 5, 5, 7];
+const DISC = [[-1, 1], [-2, 2], [-3, 3], [-3, 3], [-3, 3], [-2, 2], [-1, 1]];   // a radius-3 pixel disc, row by row
+function paintSky(g, ff, nk, P, now) {
+  const { W, H, hz } = SKY, [top, bot] = skyAt(ff), dusky = P.name === 'DUSK' || P.name === 'DAWN';
+  const px = (x, y, c) => { g.fillStyle = c; g.fillRect(x | 0, y | 0, 1, 1); };
+  // banded sky, dithered where the bands meet
+  const bands = 6, bh = hz / bands;
+  for (let b = 0; b < bands; b++) {
+    const c = mixCol(top, bot, b / (bands - 1)); g.fillStyle = c; g.fillRect(0, Math.round(b * bh), W, Math.ceil(bh) + 1);
+    if (b < bands - 1) { const c2 = mixCol(top, bot, (b + 1) / (bands - 1)), y = Math.round((b + 1) * bh) - 1; g.fillStyle = c2; for (let x = (y & 1); x < W; x += 2) g.fillRect(x, y, 1, 1); }
+  }
+  // stars, one twinkling at a time, and now and then a shooting star
+  if (nk > 0.2) {
+    for (let i = 0; i < 22; i++) { const sx = (i * 37 + 5) % W, sy = (i * 11 + 2) % (hz - 3); if (Math.sin(now / (500 + i * 37) + i) < -0.6) continue;
+      px(sx, sy, i % 5 ? '#ffffff' : '#ffe8a0'); if (i % 7 === 0 && Math.sin(now / 300 + i) > 0.7) { px(sx - 1, sy, '#9fb0ff'); px(sx + 1, sy, '#9fb0ff'); px(sx, sy - 1, '#9fb0ff'); px(sx, sy + 1, '#9fb0ff'); } }
+    const sk = (now % 7000) / 7000; if (sk < 0.1) { const q = sk / 0.1, fx = 20 + q * 60, fy = 2 + q * 6; for (let t = 0; t < 4; t++) px(fx - t * 2, fy - t, t ? '#9fb0ff' : '#ffffff'); }
+  }
+  // the sun: a pixel disc with a dithered glow, gold by day and orange near the horizon
+  const su = (ff + 0.03) / 0.65;
+  if (su > -0.05 && su < 1.05) {
+    const arc = Math.sin(Math.max(0, Math.min(1, su)) * Math.PI), sx = Math.round(6 + su * (W - 12)), sy = Math.round(hz + 1 - arc * (hz - 5)), low = arc < 0.35;
+    const glow = mixCol(bot, '#fff6c0', 0.45); g.fillStyle = glow;
+    for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { const r = dx * dx + dy * dy; if (r > 16 && r <= 30 && ((dx + dy) & 1) === 0) g.fillRect(sx + dx, sy + dy, 1, 1); }
+    DISC.forEach(([a, b], i) => { g.fillStyle = low ? '#ff8a3a' : '#ffd040'; g.fillRect(sx + a, sy - 3 + i, b - a + 1, 1); });
+    DISC.slice(1, 5).forEach(([a, b], i) => { g.fillStyle = low ? '#ffc070' : '#fff6c0'; g.fillRect(sx + a + 1, sy - 2 + i, Math.max(1, b - a - 1), 1); });
+  }
+  // the moon: a pixel crescent
+  const mu = ((ff - 0.58 + 1) % 1) / 0.42;
+  if (mu >= 0 && mu <= 1) {
+    const mx = Math.round(6 + mu * (W - 12)), my = Math.round(hz + 1 - Math.sin(mu * Math.PI) * (hz - 5));
+    DISC.forEach(([a, b], i) => { g.fillStyle = '#eef0ff'; g.fillRect(mx + a, my - 3 + i, b - a + 1, 1); });
+    DISC.forEach(([a, b], i) => { g.fillStyle = mixCol(top, bot, 0.25); g.fillRect(mx + a + 2, my - 4 + i, b - a + 1, 1); });   // the shadow bite
+  }
+  // clouds drifting (warm at dusk and dawn, dim by night)
+  const cl = dusky ? '#ffd8c0' : mixCol('#ffffff', top, nk * 0.7), cs = mixCol(cl, top, 0.35);
+  for (let i = 0; i < 3; i++) {
+    const cx = Math.round(((now / (220 + i * 90) + i * 47) % (W + 24)) - 12), cy = 2 + i * 3;
+    CLOUD.forEach((row, ry) => { for (let rx = 0; rx < row.length; rx++) if (row[rx] === '#') px(cx + rx, cy + ry, ry === CLOUD.length - 1 ? cs : cl); });
+  }
+  // far hills: stepped, with a light rim
+  const far = nk > 0.5 ? '#1a2a5a' : dusky ? '#6a5a7a' : '#6ab06a', farHi = mixCol(far, '#ffffff', 0.25);
+  for (let x = 0; x < W; x++) { const h = Math.round(3 + Math.sin(x * 0.09 + 1) * 2 + Math.sin(x * 0.23) * 1); g.fillStyle = far; g.fillRect(x, hz - h, 1, h + 2); px(x, hz - h, farHi); }
+  // the near ground with pines
+  const near = nk > 0.5 ? '#0a1430' : dusky ? '#3a3a4a' : '#3a8a3a', nearHi = mixCol(near, '#ffffff', 0.18), trunk = mixCol(near, '#000000', 0.4);
+  g.fillStyle = near; g.fillRect(0, hz + 2, W, H - hz - 2); g.fillStyle = nearHi; g.fillRect(0, hz + 2, W, 1);
+  // (the right-hand pines keep to the right edge whatever the sky's width: 98, 106, 113 at the old 120)
+  for (const tx of [8, 14, W - 22, W - 14, W - 7]) {
+    PINE.forEach((w2, i) => { g.fillStyle = near; g.fillRect(tx - (w2 >> 1), hz - 5 + i, w2, 1); });
+    g.fillStyle = nearHi; g.fillRect(tx, hz - 5, 1, 2); g.fillStyle = trunk; g.fillRect(tx, hz + 2, 1, 2);
+  }
+  if (nk > 0.2 || dusky) for (let i = 0; i < 6; i++) { const q = (now / 2200 + i * 0.37) % 1; if (Math.sin(q * Math.PI) < 0.4) continue; px(10 + (i * 19) % (W - 20), hz - 1 - Math.floor(q * 5), '#e8ff8a'); }
+}
+// CLOCK IN THE AREA BANNER (2026-12-03, the user: "the night and day timer frame needs redesign", then "frames arnt what im
+// looking for", "the timer isnt blending with the banner", and chose option G "with out the diamond on the edges", BUILD IT).
+// The area banner grows to hold the clock: the area's name on top, the little sky across its middle (its two ends fading out
+// with the plate), and the time ◆ phase under it, all on the banner's own dark plate between its two gold hairlines (the
+// look of hud.js drawAreaRibbon, which is not drawn while this is). Pictures: tools/art/clock/mockups/optionG2_*.png.
+// Everything that used to sit at fixed heights under the clock (rent, the night's rules, the event strip, the event pill,
+// the message pills, the event banner) now follows HUD_TOP: the clock sets where its foot is, and each row is placed under
+// the last one, so nothing can overlap.
+const CLOCK_BN = { y: 4, h: 46, minW: 160, maxW: 260, skyH: 20, skyY: 14, rowY: 39.5, plate: 'rgba(26,17,11,0.88)', ink: '#f4ecd8', dia: '#e8be64', fade: 0.18 };
+const HUD_TOP = { y: 70, t: -1e9 };
+// the sky's spot this frame (rainyday.js draws its drizzle there)
+const CLOCK_SKY = { x: 0, y: 0, w: 0, h: 0 };
+const hudTopOn = () => performance.now() - HUD_TOP.t < 250;
+// one row under the clock: a small plate with square corners (dark outline, coloured edge, dark inside) and 7 px words
+function hudTopPlate(str, col, edge, alpha = 1) {
+  const size = 7, w = Math.round(textW(str, size) + 14), x = Math.round(VW / 2 - w / 2), y = Math.round(HUD_TOP.y);
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.fillStyle = '#1a0e06'; ctx.fillRect(x, y, w, 12);
+  ctx.fillStyle = edge; ctx.fillRect(x + 1, y + 1, w - 2, 10);
+  ctx.fillStyle = 'rgba(18,10,14,0.94)'; ctx.fillRect(x + 2, y + 2, w - 4, 8);
+  text(str, VW / 2, y + 6.2, col, size);
+  ctx.restore();
+  HUD_TOP.y = y + 14;
+  return y;
+}
+// the sky with its two ends faded the way the banner's plate fades (an alpha mask over the pixel sky; its pixels stay square)
+const SKYM = document.createElement('canvas');
+function clockSky(w, h, now, pr) {
+  const { P, ff } = dayPhaseInfo(pr), nk = nightK(pr);
+  if (SKYC.width !== w || SKYC.height !== h) { SKYC.width = w; SKYC.height = h; SKYM.width = w; SKYM.height = h; SKYC._at = -1e9; }
+  if (!(now - SKYC._at < SKY.repaint)) {
+    SKYC._at = now;
+    // (paintSky reads its size from SKY: set to this width for the moment)
+    const sw = SKY.W, sh = SKY.H, sz = SKY.hz; SKY.W = w; SKY.H = h; SKY.hz = Math.round(h * 2 / 3);
+    try { paintSky(SKYC.getContext('2d'), ff, nk, P, now); } finally { SKY.W = sw; SKY.H = sh; SKY.hz = sz; }
+    const g = SKYM.getContext('2d'); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, w, h); g.drawImage(SKYC, 0, 0);
+    const m = g.createLinearGradient(0, 0, w, 0), f = CLOCK_BN.fade;
+    m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(f, '#000'); m.addColorStop(1 - f, '#000'); m.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = m; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
+  }
+  return SKYM;
+}
+function drawClock(now) {
+  const pr = GAME.profile; if (!pr) return;
+  const B = CLOCK_BN, { P } = dayPhaseInfo(pr), nk = nightK(pr), ct = clockText(pr), name = (GAME.world && GAME.world.name) || '';
+  const w = Math.round(Math.max(B.minW, Math.min(B.maxW, textW(name, 7.5) + 34))), x = VW / 2 - w / 2, y = B.y, h = B.h;
+  const sw = w - 30, sx = Math.round(VW / 2 - sw / 2), sy = y + B.skyY;
+  // the banner: its plate (with the ribbon's soft shadow), the two gold hairlines, the name, and the time ◆ phase row
+  const banner = () => {
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3 * RES; ctx.shadowOffsetY = 1 * RES;
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, 'rgba(26,17,11,0)'); g.addColorStop(0.15, B.plate); g.addColorStop(0.85, B.plate); g.addColorStop(1, 'rgba(26,17,11,0)');
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h); ctx.restore();
+    const lg = ctx.createLinearGradient(x, 0, x + w, 0);
+    lg.addColorStop(0, 'rgba(232,190,100,0)'); lg.addColorStop(0.5, 'rgba(232,190,100,0.9)'); lg.addColorStop(1, 'rgba(232,190,100,0)');
+    ctx.fillStyle = lg; ctx.fillRect(x, y, w, 0.8); ctx.fillRect(x, y + h - 0.8, w, 0.8);
+    text(name, VW / 2, y + 7.4, B.ink, 7.5);
+    text(ct, VW / 2 - 16, y + B.rowY, B.ink, 8);
+    ctx.fillStyle = B.dia; ctx.save(); ctx.translate(VW / 2 + 4, y + B.rowY); ctx.rotate(Math.PI / 4); ctx.fillRect(-1.6, -1.6, 3.2, 3.2); ctx.restore();
+    text(P.name, VW / 2 + 24, y + B.rowY + 0.2, P.col, 7);
+  };
+  // HUD LAYER: the banner is kept as one picture per name, time and phase (hudbake.js hlBake) and the sky is drawn over it fresh
+  if (!(typeof hlBake === 'function' && hlBake('clock', 'clkG|' + name + '|' + w + '|' + ct + '|' + P.name + '|' + P.col, x - 4, y - 4, w + 8, h + 8, 4, banner))) banner();
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(clockSky(sw, B.skyH, now, pr), sx, sy); ctx.restore();
+  CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
+  // the rows under it start here
+  HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now();
+  // what night means
+  if (nk > 0.5) {
+    const nl = nightCalm(pr) ? `☾ NIGHT · calm until Lv ${NIGHT_CALM.lv}` : `☾ foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`;
+    hudTopPlate(nl, '#c8d4ff', '#5a6ab8', Math.min(1, (nk - 0.5) * 4));
+  }
+  // the rent: owed (red) or coming up within 5 days
+  const R = pr.rent;
+  if (R && !R.owned && !R.paused && (R.owed || (R.due != null && R.due - (pr.day || 0) <= 5))) {
+    const away = R.lordNext != null && typeof gameNow === 'function' ? Math.max(0, Math.ceil((R.lordNext - gameNow(pr)) / (DAY.len / 24) * 60)) : 0;
+    const s = R.hunted ? `⚔ HUNTED · RENT ${RENT.gold} G${away ? ` · landlord back in ${away} min` : ''}` : R.owed && R.back != null ? `RENT DUE · mercenaries back in ${Math.max(0, R.back - (pr.day || 0))} d` : R.owed ? `RENT DUE · ${RENT.gold} G` : `rent in ${R.due - (pr.day || 0)} day${R.due - (pr.day || 0) === 1 ? '' : 's'}`;
+    hudTopPlate(s, R.owed ? `rgba(255,${R.hunted ? 90 : 160},90,${0.75 + 0.25 * Math.sin(now / 250)})` : '#ffd8a0', R.owed ? '#a83a2a' : '#8a5210');
+  }
+}
+const rgbaOfClock = (col, a) => { const c = cssRgba(col); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
+
+;
+// ==== js/events.js ====
+'use strict';
+// Things happening in the Wilds, so no two trips feel the same.
+//  · Rare monsters: about 1 in 20 is SHINY (gold, drops a card for sure, triple gold), about 1 in 25 a GIANT
+//    (bigger, 2.5× HP, triple EXP).
+//  · Zone events, one every 1–2½ minutes while you are out in the Wilds (each announced with a banner, tracked on the
+//    HUD under the clock):
+//      MONSTER HORDE   a pack of one kind pours in nearby; clear it for a reward pile
+//      TREASURE RUNNER a golden creature that flees — catch it before it escapes (40 s) for a fortune
+//      WANDERING ELITE a much stronger roamer with a red aura; drops gear like a mini boss
+//      METEOR SHOWER   marked spots get hit for 20 s (anyone standing there is hurt); impacts leave loot
+//      HEALING SPRING  a glowing pool appears for 45 s: stand in it to heal and hit harder
+
+const EVT = { gapMin: 60000, gapMax: 150000 };
+const EVENT_KINDS = [
+  [1.2, 'horde', 'MONSTER HORDE', 'A pack pours in — clear it for a reward'],
+  [1.0, 'runner', 'TREASURE RUNNER', 'A golden creature flees with a fortune — catch it!'],
+  [1.0, 'elite', 'WANDERING ELITE', 'Something strong is roaming nearby'],
+  [0.8, 'meteor', 'METEOR SHOWER', 'Stars are falling — keep off the marks, pick up what they leave'],
+  [0.8, 'spring', 'HEALING SPRING', 'A spring wells up nearby — stand in it to heal and grow stronger'],
+];
+
+// a fresh monster rolls for a rare variant (called by spawnMonster)
+function rollVariant(m) {
+  const r = Math.random();
+  if (r < 0.05) { m.shiny = true; m.maxHp = m.hp = Math.round(m.maxHp * 1.5); }
+  else if (r < 0.09) { m.giant = true; m.scale = (m.scale || 1) * 1.45; m.maxHp = m.hp = Math.round(m.maxHp * 2.5); m.atk *= 1.3; m.heavy = true; }
+}
+const VARIANT_FILTER = { shiny: 'sepia(0.8) saturate(3) hue-rotate(-12deg) brightness(1.25) drop-shadow(0 0 2px #ffd23f)', elite: 'drop-shadow(0 0 2px #ff3a3a) drop-shadow(0 0 4px #ff3a3a)' };
+
+function wildsHere(w) { const p = w.player; return w.overworld && !w.interior && !inTown(p.x) && regionAt(p.x) && regionAt(p.x).zone >= 0; }
+// an open spot near the hero, out of sight but not far
+// room for the spring: not on a bridge or against a river
+const spotClear = (x, y) => { const tx = x / T, ty = y / T, P = SPRING; return !inRiverAt(x, y) && !inRiverAt(x - P.river, y) && !inRiverAt(x + P.river, y) && !WILDS.bridges.some(b => b && tx >= b.x0 - P.bridge && tx <= b.x1 + P.bridge && ty >= b.y - P.bridge && ty <= b.y + bridgeRows(b) + P.bridge); };
+function eventSpot(w, dmin, dmax) {
   const p = w.player;
-  if (p.hunterHitT > 0) p.hunterHitT -= dt;
-  if (R.hunted && p.dead && p.hunterHitT > 0 && !R.robbedNow) {
-    R.robbedNow = true;
-    const took = Math.floor((pr.gold || 0) * RENT.rob); pr.gold = (pr.gold || 0) - took; R.hunted = false; R.back = day + RENT.back;
-    for (const a of w.actors) if (a.hunter && !a.dead) a.remove = true;
-    game.toast(`The mercenaries beat you and took a tenth of your gold (−${took} G). They will be back in ${RENT.back} days unless the rent is paid`, '#ff6a6a'); game.save();
+  for (let k = 0; k < 60; k++) {
+    const a = Math.random() * Math.PI * 2, d = rand(dmin, dmax), x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7;
+    if (mapReach(w.map, x, y) && !w.blocked(x, y) && !w.blocked(x, y - 12) && !inTown(x) && spotClear(x, y) && SPRING.room.every(([dx, dy]) => !w.blocked(x + dx, y + dy))) return { x, y };
   }
-  if (!p.dead) R.robbedNow = false;
-  if (R.owed && R.back != null && day >= R.back) {
-    R.back = null; R.hunted = true; w.huntT = RENT.first;
-    game.toast("The landlord's mercenaries are back for the rent!", '#ff6a6a'); game.save();
-  }
-  if (R.owed && w.overworld && !w.interior) landlordTick(game, w);
-  if (R.hunted && w.overworld && !w.interior && !inTown(w.player.x)) huntTick(game, w, dt);
+  return null;
 }
-// in-game time in ms since day 0
-const gameNow = pr => (pr.day || 0) * DAY.len + (pr.clock || 0);
-// the landlord at the bridgehead, where Grandpa stood (away for an in-game hour after you turn him away)
-function landlordTick(game, w) {
-  const pr = game.profile, B = firstBridge(); if (!B || game.menu) return;
-  const R = pr.rent; if (!R || R.owned) return;   // (the house is yours: he never comes back)
-  if (R.lordNext != null) {
-    if (gameNow(pr) < R.lordNext) return;   // still away
-    R.lordNext = null;
-    game.toast(`The landlord is back at the bridge — he still wants his ${RENT.gold} G`, '#ffb84a'); game.save();
-  }
-  const p = w.player, bx = (B.x1 + 1) * T, by = B.y * T + 12;
-  let L = w.actors.find(a => a.landlord);
-  if (!L) {
-    if (Math.abs(p.x - bx) > 360 || Math.abs(p.y - by) > 280) return;
-    const at = findOpen(w, bx + 34, by);
-    L = baseActor('npc', 2, at.x, at.y);
-    Object.assign(L, { npc: RENT.landlord.npc, label: RENT.landlord.name, h: 26, home: { x: at.x, y: at.y }, ai: { t: 0, still: true }, landlord: true, marker: '#ffb84a' });
-    w.actors.push(L);
-  }
-  const d = dist(L, p);
-  if (d > 140) L.spoke = false;   // walk away and come back: he has his say again
-  if (d > 64 || L.spoke) return;
-  L.spoke = true; L.dir = dirTo(p.x - L.x, p.y - L.y);
-  const pay = (pr.gold || 0) >= RENT.gold, lines = pay ? LANDLORD_PAY : LANDLORD_BROKE;
-  const m = dialogMenu(RENT.landlord.name, lines[0], null); m.pages = lines.slice(1);
-  m.onDone = () => {
-    const R = pr.rent;
-    if ((pr.gold || 0) >= RENT.gold) {
-      pr.gold -= RENT.gold; R.owed = false; R.back = null; R.lordNext = null; R.due = (pr.day || 0) + RENT.days; bumpStat('rentPaid');
-      if (R.hunted) { R.hunted = false; for (const a of w.actors) if (a.hunter && !a.dead) { a.remove = true; w.rings.push({ x: a.x, y: a.y, r: 18, t: 0, col: '#c9c1a8' }); } }
-      L.leaveT = 1500; L.marker = null; R.paid = (R.paid || 0) + 1;
-      if (R.paid >= RENT.buyout) rentOwned(game, w, R);
-      else game.toast(`Rent paid: −${RENT.gold} G. Next rent in ${RENT.days} days${RENT.buyout - R.paid === 1 ? ' · one more and the house is yours' : ''}`, '#8fffb0');
-    } else {
-      if (!R.hunted && R.back == null) {   // (robbed already: they are coming back on their own)
-        R.hunted = true; w.huntT = RENT.first;
-        game.toast(`You could not pay ${RENT.gold} G — the landlord's MERCENARIES are hunting you! He will be back at the bridge in an hour`, '#ff6a6a');
-      } else game.toast('The landlord stalks off — he will be back at the bridge in an hour', '#ffb84a');
-      R.lordNext = gameNow(pr) + RENT.lordEvery();   // he leaves, and is back in an in-game hour
-      L.leaveT = 1500; L.marker = null;
+// the zone's monsters (an event remembers the area it started in, so walking into town mid-event is fine)
+function zoneMobs(w, R = (w.event && w.event.R) || regionAt(w.player.x)) { const Z = ZONES[R.zone]; return { R, Z, pool: Z.mobs.concat(Z.mobs2 || []).filter(id => D.monsters[id]), rank: areaRank(R) }; }
+
+function updateZoneEvents(game, w, dt) {
+  if (!w.overworld || w.interior) return;
+  const E = w.event;
+  if (E) { tickEvent(game, w, E, dt); return; }
+  w.eventT = (w.eventT == null ? rand(30000, 60000) : w.eventT) - dt;
+  if (w.eventT > 0 || !wildsHere(w)) return;
+  w.eventT = rand(EVT.gapMin, EVT.gapMax);
+  let r = Math.random() * EVENT_KINDS.reduce((t, k) => t + k[0], 0), K = EVENT_KINDS[0];
+  for (const k of EVENT_KINDS) { r -= k[0]; if (r <= 0) { K = k; break; } }
+  startEvent(game, w, K);
+}
+// a spring beside the hero, on demand (the Developer panel)
+function devSpring(game, w) {
+  const p = w.player, at = devOpenSpot(w, p.x + 76, p.y + 20);
+  w.event = { kind: 'spring', title: 'HEALING SPRING', t: 0, R: regionAt(p.x), x: at.x, y: at.y, dur: 45000, r: 34 };
+}
+function startEvent(game, w, K) {
+  const { R, pool, rank } = zoneMobs(w, regionAt(w.player.x)), E = { kind: K[1], title: K[2], t: 0, R };
+  const spot = eventSpot(w, 160, 260); if (!spot) return;
+  E.x = spot.x; E.y = spot.y;
+  if (E.kind === 'horde') {
+    const sp = pick(pool); E.left = 0; E.ids = [];
+    for (let i = 0; i < 12; i++) { const s = eventSpot(w, 140, 280); if (!s) continue; const m = makeMonster(sp, rank, s.x, s.y);
+      Object.assign(m, { region: R.zone, area: R.key, home: { x: s.x, y: s.y }, horde: true }); w.actors.push(m); E.left++; w.rings.push({ x: s.x, y: s.y, r: 14, t: -i * 50, col: '#ff8a5a' }); }
+    E.sub = `${E.left} ${SPECIES[sp].name} — clear them all`;
+  } else if (E.kind === 'runner') {
+    const fast = pool.slice().sort((a, b) => SPECIES[b].spd - SPECIES[a].spd)[0];
+    const m = makeMonster(fast, rank, spot.x, spot.y);
+    Object.assign(m, { region: R.zone, area: R.key, home: { ...spot }, runner: true, shiny: true, scale: (m.scale || 1) * 1.15 });
+    m.maxHp = m.hp = Math.round(m.maxHp * 3); w.actors.push(m); E.mon = m; E.dur = 40000;
+  } else if (E.kind === 'elite') {
+    const sp = pool.slice().sort((a, b) => SPECIES[b].hp - SPECIES[a].hp)[Math.floor(Math.random() * 3)] || pick(pool);
+    const m = makeMonster(sp, Math.min(9, rank + 2), spot.x, spot.y);
+    Object.assign(m, { region: R.zone, area: R.key, home: { ...spot }, eliteEvt: true, scale: (m.scale || 1) * 1.35, heavy: true });
+    m.maxHp = m.hp = Math.round(m.maxHp * 4); m.atk *= 1.4; w.actors.push(m); E.mon = m;
+  } else if (E.kind === 'meteor') { E.dur = 20000; E.next = 600; E.marks = []; }
+  else if (E.kind === 'spring') { E.dur = 45000; E.r = 34; }
+  w.event = E;
+  game.banner = { kind: 'event', title: `✦ ${E.title} ✦`, sub: E.sub || K[3], t: 0, dur: 3200 };
+  w.shake = Math.max(w.shake || 0, 3);
+}
+function endEvent(game, w, E, msg, col) { w.event = null; if (msg) game.toast(msg, col || '#ffe9a8'); }
+function tickEvent(game, w, E, dt) {
+  E.t += dt;
+  const p = w.player;
+  if (E.kind === 'horde') {
+    if (E.left <= 0) {   // cleared: a reward pile where the last one fell
+      const at = E.lastAt || p, { rank } = zoneMobs(w);
+      w.drops.push({ kind: 'card', item: makeCard(pick(zoneMobs(w).pool), rareGate(Math.min(9, rank + 1))), x: at.x - 10, y: at.y });
+      w.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, rank + 1)), game.profile.cls), x: at.x + 10, y: at.y });
+      w.drops.push({ kind: 'goods', item: makeGoods(rank), x: at.x, y: at.y + 8 });
+      game.gainExp(killExp(rank) * 8);
+      endEvent(game, w, E, 'HORDE CLEARED! A reward pile drops', '#ffd23f'); return;
     }
+    if (Math.hypot(E.x - p.x, E.y - p.y) > 1600) endEvent(game, w, E, 'The horde scatters…', '#c9c1a8');
+  } else if (E.kind === 'runner') {
+    const m = E.mon;
+    if (!m || m.dead || m.remove) { if (m && m.dead) {} endEvent(game, w, E); return; }
+    const dx = m.x - p.x, dy = m.y - p.y, d = Math.hypot(dx, dy) || 1;
+    if (d < 260 && m.state !== 'air' && m.state !== 'hurt') { m.vx = dx / d * 120; m.vy = dy / d * 120; m.dir = dirTo(dx, dy); }   // it flees
+    if (Math.random() < 0.04) w.particles.push({ x: m.x + rand(-6, 6), y: m.y - 10, vx: 0, vy: -20, t: 0, life: 500, col: '#ffd23f' });
+    if (E.t > E.dur) { m.remove = true; endEvent(game, w, E, 'The treasure runner got away…', '#c9c1a8'); }
+  } else if (E.kind === 'elite') {
+    const m = E.mon;
+    if (!m || m.dead || m.remove) { endEvent(game, w, E); return; }
+    if (Math.hypot(m.x - p.x, m.y - p.y) > 2000) { m.remove = true; endEvent(game, w, E); }
+  } else if (E.kind === 'meteor') {
+    E.next -= dt;
+    if (E.next <= 0 && E.t < E.dur) {
+      E.next = rand(500, 900);
+      const s = eventSpot(w, 20, 230); if (s) E.marks.push({ x: s.x, y: s.y, t: 0 });
+    }
+    for (const mk of E.marks) {
+      mk.t += dt;
+      if (!mk.hit && mk.t > 1200) {   // impact: hurts everyone standing on the mark, leaves something behind
+        mk.hit = true;
+        w.fx.push(fxAt(FX.METEOR, mk.x, mk.y, 1.1)); w.fx.push(fxAt(FX.EXPLODE + 2, mk.x, mk.y, 1.2, { delay: 120 }));
+        w.rings.push({ x: mk.x, y: mk.y, r: 34, t: 0, col: '#ff9a3a' }); w.shake = Math.max(w.shake || 0, 4);
+        for (const a of w.actors) if ((a.kind === 'monster' || a === p) && !a.dead && !a.ally && Math.hypot(a.x - mk.x, (a.y - mk.y) * 1.3) < 30) {
+          const dmg = Math.round(a.maxHp * (a === p ? 0.12 : 0.25)); a.hp = Math.max(a === p ? 1 : 0, a.hp - dmg); floatText(w, a.x, a.y - 36, String(dmg), '#ff9a3a', 9);
+          if (a.hp <= 0 && a.kind === 'monster') { a.hp = 0; a.dying = true; }
+        }
+        const r = Math.random();
+        if (r < 0.3) w.drops.push({ kind: 'goods', item: makeGoods(zoneMobs(w).rank), x: mk.x, y: mk.y });
+        else if (r < 0.4) w.drops.push({ kind: 'coin', item: { tier: 9 }, x: mk.x, y: mk.y });
+      }
+    }
+    E.marks = E.marks.filter(mk => mk.t < 1800);
+    if (E.t > E.dur && !E.marks.length) endEvent(game, w, E, 'The meteor shower passes', '#ffe9a8');
+  } else if (E.kind === 'spring') {
+    if (Math.hypot(p.x - E.x, (p.y - E.y) * 1.4) < E.r && !p.dead) {
+      p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.03 * dt / 1000); if (p.maxMp) p.mp = Math.min(p.maxMp, p.mp + p.maxMp * 0.03 * dt / 1000);
+      p.buffAtk = Math.max(p.buffAtk || 0, 1500);
+      if (Math.random() < 0.15) w.particles.push({ x: p.x + rand(-8, 8), y: p.y - rand(0, 20), vx: 0, vy: -30, t: 0, life: 600, col: '#8fffd0' });
+    }
+    if (E.t > E.dur) endEvent(game, w, E, 'The spring sinks back into the earth', '#9fd8ff');
+  }
+}
+// a kill: event bookkeeping and rare-variant loot (called from onMonsterKill)
+function eventKill(game, w, m) {
+  const E = w.event;
+  if (m.horde && E && E.kind === 'horde') { E.left--; E.lastAt = { x: m.x, y: m.y }; E.sub = `${Math.max(0, E.left)} left`; }
+  if (m.shiny) {
+    w.drops.push({ kind: 'card', item: makeCard(m.sp, rareGate(Math.min(9, m.tier + (m.runner ? 2 : 0)))), x: m.x, y: m.y });
+    gainGold(game, w, m, m.runner ? 12 : 3);
+    if (m.runner) { w.drops.push({ kind: 'coin', item: { tier: 9 }, x: m.x + 8, y: m.y }); w.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, m.tier + 1)), game.profile.cls), x: m.x - 8, y: m.y });
+      game.toast('TREASURE RUNNER CAUGHT! A fortune spills out', '#ffd23f'); }
+  }
+  if (m.giant) game.gainExp(killExp(m.tier) * 2);
+  if (m.eliteEvt) { miniBossLoot(game, w, m); game.toast('The wandering elite falls!', '#ffd23f'); }
+}
+// the healing spring: a real little pond, drawn pixel by pixel once and kept. A ring of stones, shallow water at its edge,
+// deep water and a bright well at its heart, lily pads, all in the art. Over it,
+// green crosses rising. It wells up out of the ground as the event starts and sinks back as it ends.
+const SPRING = { w: 120, h: 62, cy: 30, rx: 40, ry: 16, light: { h: 190, lean: 0.22, step: 3, top: 5, alpha: 0.27, col: [255, 246, 205], moon: [118, 166, 255], shafts: [[-20, 3, 22, 1], [6, -3, 28, 1.15], [28, 4, 15, 0.8]], motes: 10 }, shapes: [[0, 0, 50, 21], [-16, 4, 30, 15], [18, -3, 28, 14]], lily: 'assets/spring_lily.png', lw: 18, lh: 14, pads: [[-34, 7, 0], [-20, 11, 1], [22, -11, 2]], crosses: 12, river: 70, bridge: 7, room: [[46, 0], [-46, 0], [24, 14], [-24, 14], [24, -14], [-24, -14]] };
+// the pond itself is the game's own: Zenonia 2's bright water that every river and lake uses (waterRef, world.js), with the
+// zone's wet edge and foam line, in square pixels. The light at its heart and the lily pads are sprites on top.
+const springArt = (() => { const cache = {}; return z => {
+  if (cache[z]) return cache[z];
+  const P = SPRING, W = waterRef(); if (!W) return null;
+  const c = document.createElement('canvas'); c.width = P.w; c.height = P.h; const g = c.getContext('2d'), rim = (ZONE_THEMES[z] || ZONE_THEMES[0]).waterRim, pat = g.createPattern(W.tile, 'repeat');
+  const cx = P.w / 2, inside = (x, y, d) => P.shapes.some(([sx, sy, rx, ry]) => ((x + 0.5 - cx - sx) / (rx + d)) ** 2 + ((y + 0.5 - P.cy - sy) / (ry + d)) ** 2 <= 1);
+  for (let y = 0; y < P.h; y++) for (let x = 0; x < P.w; x++) {
+    if (!inside(x, y, 2)) continue;
+    if (!inside(x, y, 0)) { g.fillStyle = rim[0]; g.fillRect(x, y, 1, 1); continue; }
+    g.fillStyle = pat; g.fillRect(x, y, 1, 1);
+    if (!inside(x, y, -1.5)) { g.fillStyle = rim[1]; g.fillRect(x, y, 1, 1); }
+  }
+  return (cache[z] = c);
+}; })();
+function drawSpringPond(E, now) {
+  const P = SPRING, im = springArt(E.R && E.R.zone >= 0 ? E.R.zone : 0), lily = img(P.lily), k = Math.min(1, E.t / 600, (E.dur - E.t) / 800), sc = 0.72 + 0.28 * k, W = P.w * sc, H = P.h * sc, sm = ctx.imageSmoothingEnabled, x = Math.round(E.x), y = Math.round(E.y);
+  ctx.save(); ctx.globalAlpha = k; ctx.imageSmoothingEnabled = false; if (im) ctx.drawImage(im, Math.round(x - W / 2), Math.round(y - P.cy * sc), W, H);
+  if (lily && lily.complete && lily.naturalWidth) for (const [dx, dy, i] of P.pads) ctx.drawImage(lily, i * P.lw, 0, P.lw, P.lh, Math.round(x + dx * sc - P.lw / 2), Math.round(y + dy * sc - P.lh / 2), P.lw, P.lh);
+  ctx.imageSmoothingEnabled = sm;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < P.crosses; i++) { const q = ((now / 1700) + i / P.crosses) % 1, px = Math.round(x + Math.sin(i * 2.3) * P.rx * 0.7), py = Math.round(y + Math.cos(i * 1.7) * P.ry * 0.5 - q * 46); ctx.globalAlpha = k * Math.sin(q * Math.PI); ctx.fillStyle = i % 3 ? '#8fffc0' : '#ffffff'; ctx.fillRect(px - 2, py, 5, 1); ctx.fillRect(px, py - 2, 1, 5); }
+  ctx.restore();
+}
+// light falling on the spring from above: slanted shafts in stepped bands, widening as they come down and dissolving on the water,
+// a pool of light where they land, and motes drifting down through them. Drawn over the night's tint, so the spring glows in the dark.
+function drawSpringLight(E, now) {
+  const L = SPRING.light, k = Math.min(1, E.t / 900, (E.dur - E.t) / 800), x = Math.round(E.x), y = Math.round(E.y); if (k <= 0) return;
+  const n = nightK(GAME.profile), col = L.col.map((c, i) => Math.round(c + (L.moon[i] - c) * n)).join(), beam = 1 - 0.3 * n;   // sunlight by day, a thin blue moonbeam by night, when the pond itself glows
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const pool = ctx.createRadialGradient(x, y, 2, x, y, SPRING.rx * 1.1); pool.addColorStop(0, `rgba(${col},${(0.34 + 0.16 * n) * k})`); pool.addColorStop(1, `rgba(${col},0)`);
+  ctx.fillStyle = pool; ctx.beginPath(); ctx.ellipse(x, y, SPRING.rx * 1.1, SPRING.ry * 1.25, 0, 0, Math.PI * 2); ctx.fill();
+  L.shafts.forEach(([dx, dy, wide, power], i) => {
+    const shimmer = 0.8 + 0.2 * Math.sin(now / 800 + i * 2.1);
+    for (let s = 0; s < L.h; s += L.step) {
+      const t = s / L.h, up = L.h - s, half = Math.round((L.top + wide * t * (1 - 0.4 * n)) / 2) * 2, a = L.alpha * beam * power * shimmer * k * Math.min(1, t * 2.4) * Math.min(1, (1 - t) * 5);
+      ctx.fillStyle = `rgba(${col},${a.toFixed(3)})`; ctx.fillRect(Math.round(x + dx + up * L.lean - half / 2), y + dy - up, half, L.step);
+    }
+  });
+  for (let i = 0; i < L.motes; i++) { const q = (now / 2600 + i / L.motes) % 1, up = (1 - q) * L.h * 0.8, [dx, dy] = L.shafts[i % L.shafts.length]; ctx.globalAlpha = k * Math.sin(q * Math.PI) * 0.9; ctx.fillStyle = n > 0.5 ? '#bcd8ff' : '#fffbe0'; ctx.fillRect(Math.round(x + dx + up * L.lean + Math.sin(i * 3.3 + now / 700) * 8), Math.round(y + dy - up), 2, 2); }
+  ctx.restore();
+}
+// ground marks: the spring's pool, meteor warnings (drawn with the ground, under everyone)
+function drawZoneEvents(w, now) {
+  const E = w.event; if (!E) return;
+  if (E.kind === 'spring') {
+    drawSpringPond(E, now); (w.lateDraw = w.lateDraw || []).push(() => drawSpringLight(E, now));
+  }
+  if (E.kind === 'meteor') for (const mk of E.marks) {
+    if (mk.hit) continue;
+    const k = mk.t / 1200;
+    ctx.save(); ctx.strokeStyle = `rgba(255,90,40,${0.4 + 0.5 * k})`; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.lineDashOffset = -now / 30;
+    ctx.beginPath(); ctx.ellipse(mk.x, mk.y, 30, 12, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = `rgba(255,90,40,${0.25 * k})`; ctx.beginPath(); ctx.ellipse(mk.x, mk.y, 30 * k, 12 * k, 0, 0, Math.PI * 2); ctx.fill();
+    // the meteor itself, falling in from the top right
+    const fy = mk.y - 220 * (1 - k), fx = mk.x + 120 * (1 - k);
+    ctx.globalCompositeOperation = 'lighter'; const g = ctx.createLinearGradient(fx, fy, fx + 30, fy - 50); g.addColorStop(0, 'rgba(255,230,160,0.9)'); g.addColorStop(1, 'rgba(255,120,40,0)');
+    ctx.strokeStyle = g; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(fx + 30, fy - 50); ctx.stroke();
+    ctx.fillStyle = '#fff4d0'; ctx.beginPath(); ctx.arc(fx, fy, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+}
+// the HUD line under the clock while an event runs
+function drawZoneEventHud(game, now) {
+  const w = game.world, E = w && w.event; if (!E || w.interior) return;
+  let line = E.title;
+  if (E.kind === 'horde') line += ` · ${Math.max(0, E.left)} left`;
+  if (E.kind === 'runner' || E.kind === 'meteor' || E.kind === 'spring') line += ` · ${Math.max(0, Math.ceil(((E.dur || 0) - E.t) / 1000))}s`;
+  // (2026-12-03: placed in the row under the clock's banner, daynight.js HUD_TOP, so it never covers anything)
+  if (typeof hudTopOn === 'function' && hudTopOn()) { hudTopPlate(line, '#ffd8a0', '#c8642a'); return; }
+  const y = isNight(game.profile) ? 82 : 70, wd = textW(line, 6.5) + 16;
+  ctx.save(); ctx.fillStyle = 'rgba(30,8,8,0.7)'; rrect(ctx, VW / 2 - wd / 2, y - 6, wd, 12, 5); ctx.fill();
+  ctx.strokeStyle = `rgba(255,180,90,${0.6 + 0.3 * Math.sin(now / 250)})`; ctx.lineWidth = 0.8; rrect(ctx, VW / 2 - wd / 2 + 0.4, y - 5.6, wd - 0.8, 11.2, 5); ctx.stroke(); ctx.restore();
+  text(line, VW / 2, y, '#ffd8a0', 6.5);
+}
+// SKULL TOTEMS (object 285): the ground around one is cursed. While the hero stands on it their DEF counts for 20% less.
+const TOTEM = { bank: '285', reach: 120, def: 0.8, col: '#b070ff' };
+const totemsOf = w => w.totems || (w.totems = (w.objects || []).filter(o => o.bank === TOTEM.bank));
+const totemDef = a => (a.totemCurse ? TOTEM.def : 1);
+function totemTick(w) {
+  const p = w.player; if (!p) return;
+  const at = totemsOf(w).find(o => Math.hypot(o.x - p.x, (o.y - p.y) * 1.3) < TOTEM.reach), on = !!at;
+  if (on && !p.totemCurse) floatText(w, p.x, p.y - 46, 'CURSED GROUND · DEF -20%', TOTEM.col, 8);
+  p.totemCurse = on;
+  if (at && !p.dead) totemPack(w, at);
+}
+// THE TOTEM'S PACK: while you stand on its cursed ground, now and then a totem raises a pack of five (one kind, the area's rank)
+// out of the earth around it, and they come straight for you. One pack per totem at a time, and it rests a while after.
+const TOTEM_PACK = { n: 5, check: 3000, chance: 0.3, rest: 45000, r: [36, 70] };
+function totemPack(w, o) {
+  const now = performance.now(); if ((o.packCheck || 0) > now) return; o.packCheck = now + TOTEM_PACK.check;
+  if ((o.packRest || 0) > now || (o.pack && o.pack.some(m => !m.dead && !m.remove)) || Math.random() >= TOTEM_PACK.chance) return;
+  const R = regionAt(o.x); if (!R || R.zone < 0) return;
+  const { pool, rank } = zoneMobs(w, R); if (!pool.length) return;
+  const sp = pick(pool), out = [];
+  for (let i = 0; i < TOTEM_PACK.n; i++) {
+    const an = i / TOTEM_PACK.n * Math.PI * 2 + Math.random() * 0.6, d = rand(...TOTEM_PACK.r), s = findOpen(w, o.x + Math.cos(an) * d, o.y + Math.sin(an) * d * 0.7);
+    const m = makeMonster(sp, rank, s.x, s.y); Object.assign(m, { region: R.zone, area: R.key, home: { x: s.x, y: s.y }, aggro: true, totemPack: true });
+    w.actors.push(m); out.push(m); w.rings.push({ x: s.x, y: s.y, r: 14, t: -i * 70, col: TOTEM.col });
+  }
+  o.pack = out; o.packRest = now + TOTEM_PACK.rest;
+  floatText(w, o.x, o.y - 50, 'THE TOTEM STIRS — A PACK RISES', TOTEM.col, 8);
+}
+function drawTotems(w, now) {
+  const p = w.player, cam = w.cam, vw = VW / (w.zoom || ZOOM); if (!p || !cam) return;
+  for (const o of totemsOf(w)) {
+    if (o.x < cam.x - 90 || o.x > cam.x + vw + 90) continue;
+    const lit = p.totemCurse && Math.hypot(o.x - p.x, (o.y - p.y) * 1.3) < TOTEM.reach, R = TOTEM.reach;
+    ctx.save(); ctx.globalAlpha = lit ? 0.55 + 0.2 * Math.sin(now / 200) : 0.22; ctx.strokeStyle = TOTEM.col; ctx.lineWidth = lit ? 1.5 : 1; ctx.setLineDash([5, 4]); ctx.lineDashOffset = -now / 90;
+    ctx.beginPath(); ctx.ellipse(o.x, o.bottom - 2, R, R / 1.3, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = lit ? 0.14 : 0.05; ctx.fillStyle = TOTEM.col; ctx.fill(); ctx.restore();
+  }
+}
+
+;
+// ==== js/dining.js ====
+'use strict';
+// MEAL TIME: its own screen for eating (B, or click the hunger bar), so it is plain what you are about to eat.
+//  · left: a big hunger gauge with a ghost of where the selected food takes it, and the two buff slots (MEAL and
+//    SNACK) with what is running and how long is left — marked when the selected food would replace it
+//  · right: every food on its own plate card (big icon, name, ×count, MEAL / SNACK / FOOD tag, +hunger)
+//  · bottom: the selected food's effect as chips (+30% ATK, +15% max HP…), its duration, and an EAT button
+// Enter / click a selected plate / EAT: eat · arrows: choose · Esc / B: close
+
+const DINE = { x: 196, y: 58, cols: 5, rows: 2, cw: 82, ch: 74, gap: 4, eat: { x: 516, y: 300, w: 96, h: 20 } };
+function diningMenu() { return { type: 'dining', cur: 0, scroll: 0, t: 0 }; }
+const dineKind = id => { const F = MEAL_FX[id]; return F ? F.slot : ITEMS[id].kind === 'crop' ? 'crop' : 'food'; };
+const DINE_TAG = { meal: ['MEAL', '#ffc040'], snack: ['SNACK', '#8affb0'], crop: ['CROP', '#c8e8a0'], food: ['FOOD', '#e8d8b0'] };
+function updateDining(game, m, dt) {
+  m.t += dt;
+  const list = foodList(game.profile), D2 = DINE;
+  if (hit(...KEYS_BACK, 'KeyB')) { game.closeMenu(); return; }
+  let mouseEat = false;
+  for (let i = 0; i < D2.cols * D2.rows; i++) {
+    const idx = m.scroll * D2.cols + i; if (idx >= list.length) break;
+    const x = D2.x + (i % D2.cols) * (D2.cw + D2.gap), y = D2.y + Math.floor(i / D2.cols) * (D2.ch + D2.gap);
+    if (clicked(x, y, D2.cw, D2.ch)) { mouseEat = m.cur === idx; m.cur = idx; }
+  }
+  const k = gridNav(m, list.length, D2.cols); keepVisible(m, D2.cols, D2.rows);
+  const e = list[m.cur];
+  if (e && (k.ok || mouseEat || clicked(D2.eat.x, D2.eat.y, D2.eat.w, D2.eat.h))) {
+    if (useHomeItem(game, e.it.home)) { m.ate = { t: 0, id: e.it.home }; const n = foodList(game.profile).length; m.cur = Math.min(m.cur, Math.max(0, n - 1)); }
+  }
+  if (m.ate) { m.ate.t += dt; if (m.ate.t > 900) m.ate = null; }
+}
+function drawDining(game, m, now) {
+  const pr = game.profile, list = foodList(pr), D2 = DINE, e = list[m.cur], sel = e && e.it.home;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,6,4,0.72)'; ctx.fillRect(0, 0, VW, VH);
+  // the table: warm wood with a cloth runner
+  const tg = ctx.createLinearGradient(0, 30, 0, 340); tg.addColorStop(0, '#5a3a20'); tg.addColorStop(1, '#3a2412');
+  ctx.fillStyle = tg; rrect(ctx, 10, 30, VW - 20, 318, 10); ctx.fill();
+  ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 1.5; rrect(ctx, 10.75, 30.75, VW - 21.5, 316.5, 10); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 1; for (let y = 44; y < 340; y += 14) { ctx.beginPath(); ctx.moveTo(14, y); ctx.lineTo(VW - 14, y + Math.sin(y) * 2); ctx.stroke(); }   // grain
+  ctx.fillStyle = 'rgba(180,40,40,0.35)'; ctx.fillRect(186, 34, 436, 310);   // the runner
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; for (let x = 190; x < 618; x += 12) ctx.fillRect(x, 34, 6, 310);
+  goldTitle('MEAL TIME', VW / 2, 18, 15, now);
+  // ---- left: the hunger gauge
+  const hu = pr.hunger ?? 80, add = sel ? ITEMS[sel].hunger || 0 : 0, after = Math.min(100, hu + add), hs = hungerState(hu);
+  const lx = 22, ly = 46, lw = 158;
+  ctx.fillStyle = 'rgba(16,8,4,0.8)'; rrect(ctx, lx, ly, lw, 74, 6); ctx.fill(); ctx.strokeStyle = 'rgba(200,154,74,0.6)'; ctx.lineWidth = 1; rrect(ctx, lx + 0.5, ly + 0.5, lw - 1, 73, 6); ctx.stroke();
+  iconCentered('items', homeIcon(11), lx + 14, ly + 14, 14);
+  text('HUNGER', lx + 26, ly + 14, '#e8d8b0', 8, 'left');
+  const stCol = { starving: '#ff6a5a', hungry: '#ff9a5a', ok: '#ffd27a', full: '#8fffb0' }[hs];
+  text(hs.toUpperCase(), lx + lw - 10, ly + 14, stCol, 7.5, 'right');
+  const bx = lx + 10, by = ly + 28, bw = lw - 20, bh = 12;
+  ctx.fillStyle = '#05030a'; rrect(ctx, bx, by, bw, bh, 5); ctx.fill();
+  if (after > hu) { ctx.fillStyle = `rgba(143,255,176,${0.45 + 0.25 * Math.sin(now / 200)})`; rrect(ctx, bx, by, bw * after / 100, bh, 5); ctx.fill(); }   // the ghost: where this food takes you
+  const hg = ctx.createLinearGradient(bx, 0, bx + bw, 0); hg.addColorStop(0, '#ff6a3a'); hg.addColorStop(0.35, '#ffd27a'); hg.addColorStop(1, '#8fffb0');
+  ctx.fillStyle = hg; rrect(ctx, bx, by, Math.max(4, bw * hu / 100), bh, 5); ctx.fill();
+  for (const v of [HUNGER.hungry, HUNGER.full]) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(bx + bw * v / 100, by - 2, 1, bh + 4); }
+  text(`${Math.round(hu)}${after > hu ? `  →  ${Math.round(after)}` : ''} / 100`, lx + lw / 2, by + bh + 10, after > hu ? '#bfffd0' : '#e8d8b0', 7.5);
+  if (sel && hu >= 100 && !MEAL_FX[sel]) text('You are full', lx + lw / 2, by + bh + 22, '#ff9a8a', 7);
+  // ---- left: the two buff slots
+  for (const [i, slot] of [[0, 'meal'], [1, 'snack']]) {
+    const y = 128 + i * 62, cur = pr[slot] && pr[slot].ms > 0 && MEAL_FX[pr[slot].id] ? pr[slot] : null, F = cur && MEAL_FX[cur.id];
+    const willReplace = sel && MEAL_FX[sel] && MEAL_FX[sel].slot === slot, [tag, tc] = DINE_TAG[slot];
+    ctx.fillStyle = 'rgba(16,8,4,0.8)'; rrect(ctx, lx, y, lw, 56, 6); ctx.fill();
+    ctx.strokeStyle = willReplace ? `rgba(255,${cur ? 140 : 220},90,${0.7 + 0.3 * Math.sin(now / 180)})` : 'rgba(200,154,74,0.5)'; ctx.lineWidth = willReplace ? 1.5 : 1; rrect(ctx, lx + 0.5, y + 0.5, lw - 1, 55, 6); ctx.stroke();
+    text(`${tag} BUFF`, lx + 10, y + 10, tc, 7, 'left');
+    if (cur) {
+      iconCentered('items', itemIcon(cur.id), lx + 18, y + 31, 18);
+      text(F.name, lx + 32, y + 25, '#fff6e0', 8, 'left');
+      text(mmss(cur.ms) + ' left', lx + 32, y + 36, '#c8b890', 6.5, 'left');
+      ctx.fillStyle = '#05030a'; ctx.fillRect(lx + 32, y + 43, lw - 44, 2.5); ctx.fillStyle = tc; ctx.fillRect(lx + 32, y + 43, (lw - 44) * Math.min(1, cur.ms / F.dur), 2.5);
+    } else text('— empty —', lx + lw / 2, y + 30, '#8a7a60', 7.5);
+    if (willReplace) text(cur ? '⟳ will be replaced' : '✚ will fill this slot', lx + lw - 10, y + 10, cur ? '#ffb08a' : '#bfffd0', 6, 'right');
+  }
+  // ---- right: the plates
+  for (let i = 0; i < D2.cols * D2.rows; i++) {
+    const idx = m.scroll * D2.cols + i, x = D2.x + (i % D2.cols) * (D2.cw + D2.gap), y = D2.y + Math.floor(i / D2.cols) * (D2.ch + D2.gap);
+    if (idx >= list.length) { ctx.strokeStyle = 'rgba(255,230,180,0.12)'; ctx.setLineDash([3, 3]); rrect(ctx, x + 0.5, y + 0.5, D2.cw - 1, D2.ch - 1, 6); ctx.stroke(); ctx.setLineDash([]); continue; }
+    const f = list[idx], id = f.it.home, kind = dineKind(id), [tag, tc] = DINE_TAG[kind], on = idx === m.cur;
+    const lift = on ? -2 + Math.sin(now / 250) * 0.8 : 0;
+    ctx.save(); ctx.translate(0, lift);
+    ctx.fillStyle = on ? 'rgba(40,24,10,0.95)' : 'rgba(26,16,8,0.88)'; rrect(ctx, x, y, D2.cw, D2.ch, 6); ctx.fill();
+    ctx.strokeStyle = on ? '#ffe08a' : 'rgba(200,154,74,0.45)'; ctx.lineWidth = on ? 1.6 : 1; rrect(ctx, x + 0.5, y + 0.5, D2.cw - 1, D2.ch - 1, 6); ctx.stroke();
+    // the plate, with the food on it
+    const px = x + D2.cw / 2, py = y + 30;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(px, py + 9, 26, 7, 0, 0, Math.PI * 2); ctx.fill();
+    const pg = ctx.createRadialGradient(px - 6, py - 2, 2, px, py + 4, 26); pg.addColorStop(0, '#ffffff'); pg.addColorStop(0.7, '#e8e4dc'); pg.addColorStop(1, '#a8a098');
+    ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(px, py + 5, 24, 9, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(120,110,100,0.6)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.ellipse(px, py + 5, 17, 6, 0, 0, Math.PI * 2); ctx.stroke();
+    if (on) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = 'rgba(255,230,160,0.25)'; ctx.beginPath(); ctx.arc(px, py - 2, 16, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+    iconCentered('items', itemIcon(id), px, py - 1, on ? 28 : 24);
+    if (on && kind !== 'crop') for (let s = 0; s < 3; s++) { const k2 = ((now / 1200) + s / 3) % 1; ctx.strokeStyle = `rgba(255,255,255,${0.35 * Math.sin(k2 * Math.PI)})`; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(px - 6 + s * 6, py - 12 - k2 * 12); ctx.quadraticCurveTo(px - 3 + s * 6, py - 16 - k2 * 12, px - 6 + s * 6, py - 20 - k2 * 12); ctx.stroke(); }   // steam
+    // tag, name, count, hunger
+    const tw2 = textW(tag, 6) + 10;   // the tag: a dark pill edged in the kind's colour, the word in that colour
+    ctx.fillStyle = 'rgba(10,6,2,0.85)'; rrect(ctx, x + 4, y + 4, tw2, 11, 4); ctx.fill();
+    ctx.strokeStyle = tc; ctx.lineWidth = 0.9; rrect(ctx, x + 4.45, y + 4.45, tw2 - 0.9, 10.1, 4); ctx.stroke();
+    text(tag, x + 4 + tw2 / 2, y + 9.6, tc, 6);
+    if (f.n > 1) text('×' + f.n, x + D2.cw - 6, y + 8.6, '#ffffff', 7, 'right');
+    const nm = f.it.name, ns = textW(nm, 7) > D2.cw - 8 ? 6 : 7;
+    text(nm, px, y + D2.ch - 18, on ? '#fff6e0' : '#e8d8b0', ns);
+    text(`+${ITEMS[id].hunger || 0} hunger`, px, y + D2.ch - 8, '#9fe8b0', 6);
+    ctx.restore();
+  }
+  if (!list.length) { text('Nothing to eat.', D2.x + 210, 110, '#e8d8b0', 10); text('Farm crops, cook meals in your kitchen, or buy bread in town.', D2.x + 210, 126, '#c8b890', 7.5); }
+  const pages = Math.ceil(list.length / D2.cols) - D2.rows;
+  if (pages > 0) { if (m.scroll > 0) text('▲', D2.x + 210, D2.y - 6, '#ffe08a', 7); if (m.scroll < pages) text('▼', D2.x + 210, D2.y + D2.rows * (D2.ch + D2.gap) - 1, '#ffe08a', 7); }
+  // ---- bottom: what the selected food does
+  const dy = 222, dx = D2.x, dw = 420;
+  ctx.fillStyle = 'rgba(16,8,4,0.85)'; rrect(ctx, dx, dy, dw, 106, 6); ctx.fill(); ctx.strokeStyle = 'rgba(200,154,74,0.6)'; ctx.lineWidth = 1; rrect(ctx, dx + 0.5, dy + 0.5, dw - 1, 105, 6); ctx.stroke();
+  if (e) {
+    const id = sel, F = MEAL_FX[id], kind = dineKind(id), [tag, tc] = DINE_TAG[kind];
+    iconCentered('items', itemIcon(id), dx + 22, dy + 22, 26);
+    text(e.it.name, dx + 42, dy + 14, '#fff6e0', 10, 'left');
+    text(F ? `${tag} · ${F.name} · ${Math.round(F.dur / 60000)} min` : `${tag} · fills you up, no buff`, dx + 42, dy + 27, tc, 7, 'left');
+    text(`+${ITEMS[id].hunger || 0} hunger · heals ${F && F.slot === 'meal' ? 30 : 10}% HP`, dx + dw - 10, dy + 14, '#9fe8b0', 7, 'right');
+    // the effect as chips
+    const parts = F ? mealText(F).split(' · ') : [ITEMS[id].desc.split(' MEAL')[0].split(' SNACK')[0]];
+    let cx = dx + 10, cy = dy + 44;
+    for (const s of parts) {
+      const w = textW(s, 7) + 14;
+      if (cx + w > dx + dw - 10) { cx = dx + 10; cy += 16; }
+      ctx.fillStyle = F ? 'rgba(60,40,10,0.9)' : 'rgba(40,30,20,0.9)'; rrect(ctx, cx, cy, w, 13, 5); ctx.fill();
+      ctx.strokeStyle = F ? tc : 'rgba(200,180,140,0.5)'; ctx.lineWidth = 0.8; rrect(ctx, cx + 0.4, cy + 0.4, w - 0.8, 12.2, 5); ctx.stroke();
+      text(s, cx + w / 2, cy + 6.6, '#fff2c8', 7);
+      cx += w + 5;
+    }
+  } else text('Choose something to eat', dx + dw / 2, dy + 50, '#c8b890', 8);
+  // the EAT button
+  const B = D2.eat, ready = !!e && !(pr.hunger >= 100 && !MEAL_FX[sel]);
+  ctx.fillStyle = ready ? '#3a8a3a' : '#4a4038'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill();
+  ctx.strokeStyle = ready ? `rgba(190,255,190,${0.6 + 0.3 * Math.sin(now / 250)})` : 'rgba(160,150,130,0.5)'; ctx.lineWidth = 1.2; rrect(ctx, B.x + 0.6, B.y + 0.6, B.w - 1.2, B.h - 1.2, 6); ctx.stroke();
+  text('EAT  [Enter]', B.x + B.w / 2, B.y + B.h / 2 + 0.5, ready ? '#ffffff' : '#9a9080', 8);
+  // a bite: crumbs burst off the eaten plate
+  if (m.ate) { const k2 = m.ate.t / 900; ctx.save(); ctx.globalAlpha = 1 - k2; text('Yum!', D2.x + 210, D2.y + 70 - k2 * 20, '#ffe08a', 14); ctx.restore(); }
+  text('Arrows choose · Enter / click a selected plate: eat · Esc / B: close', VW / 2, 340, '#a89878', 6.5);
+  ctx.restore();
+}
+
+;
+// ==== js/pet.js ====
+'use strict';
+// THE DOG: a partner adopted with the Loyal Hound farm skill (Farm Board, one point). It follows you, fights with its
+// own AI and casts the card you give it. Monsters fight it like they fight you; it has its own HP and hunger bars,
+// and when it falls it stays down until you revive it with 20 food (PARTNER menu). It also sniffs out black holes.
+//  · its FOOD BAG (PARTNER ▸ FOOD): food you put there keeps it alive — while the bag has food its HP never drops
+//    below 1%, and every hit that would take it lower eats 1 food instead
+//  · it earns XP from every monster that falls while it is out, and each of its levels makes it tougher and stronger
+//    and gives a point for its own skills, which make it smarter:
+//      OPENER     chance to open every new fight with its spell
+//      FOCUS      casts its spell more often
+//      FANGS      harder bites (+ATK)
+//      THICK COAT more HP and less damage taken
+//  · N opens the PARTNER menu: its level and skills, the card it casts and its food bag
+//      TOUGH HIDE   takes less damage
+//      LIGHT EATER  its hunger drains more slowly
+//      QUICK MEND   it heals itself a little every second
+//      HEALING LICK heals you when you are hurt and it is beside you (more, and more often, each level)
+//      TRANSFORMATION  locked until you have used your Layer 100 times with it beside you; then, now and again in a
+//                   fight, it TRANSFORMS into the character of the card it carries — with your stats and its own
+//                   Layer, BEAST SOUL (an ember aura, paw motes, a howl that blasts foes) — for one in-game day,
+//                   then rests for 12 in-game hours
+// Saved on the profile as pr.pet = { lv, xp, pts, sk: { opener, focus, fangs, coat, hide, light, transform }, card,
+//   bowl: { itemId: n }, layerUses, formT (ms of the form left), formCd (ms until it can transform again) }.
+
+const DOG_SP = 'n100';
+const PET_SKILLS = {
+  opener: { name: 'Opener',     max: 5, desc: l => `${l * 18}% chance to open with its spell` },
+  focus:  { name: 'Focus',      max: 5, desc: l => `casts ${l * 12}% more often` },
+  fangs:  { name: 'Fangs',      max: 5, desc: l => `+${l * 12}% ATK` },
+  coat:   { name: 'Thick Coat', max: 5, desc: l => `+${l * 15}% HP, −${l * 5}% damage` },
+  hide:   { name: 'Tough Hide', max: 5, desc: l => `−${l * 6}% damage taken` },
+  light:  { name: 'Light Eater', max: 5, desc: l => `hunger drains ${l * 15}% slower` },
+  mend:   { name: 'Quick Mend', max: 5, desc: l => `heals itself ${petMendPct(l)}% HP every second` },
+  heal:   { name: 'Healing Lick', max: 5, desc: l => `heals you ${petHealPct(l)}% HP every ${petHealSec(l)} s when you are hurt` },
+  transform: { name: 'Transformation', max: 1, need: 100,
+    desc: (l, P) => l ? 'turns into its card\'s character: your stats + Beast Soul layer · 1 day, 12 h rest'
+      : `locked · use Layer ${PET_FORM.uses} times with it beside you (${Math.min(PET_FORM.uses, (P && P.layerUses) || 0)}/${PET_FORM.uses})` },
+};
+// the transformation: one in-game day (DAY.len) long, then 12 in-game hours to rest; in a fight there is a
+// PET_FORM.chance each second that it happens
+const PET_FORM = { uses: 100, chance: 0.05, dur: () => DAY.len, cd: () => DAY.len / 2, boost: 1.4, col: '#ff6a2a', glow: '255,110,50', mote: '#ffc07a' };
+const PET_KEYS = Object.keys(PET_SKILLS);
+// TWO PARTNERS: pr.pet (the hound) and pr.wolf (the Loyal Wolf, from the well quest, wellquest.js) are the same system
+// and both walk with you. An actor says which it is in petKind; the wolf is the hound's sprite in winter colours, leaner
+// and harder-biting.
+// where each follows you, in steps of 22 px to your side (combat.js): the partner left, the hound right, the wolf and the drake further out
+const PET_SLOT = { hero: -1.4, pet: 1.3, wolf: -3.4, drake: 2.9 }, PET_MAX = 3;
+const PET_KINDS = ['pet', 'wolf', 'drake'], WOLF_FILTER = 'saturate(0.2) brightness(0.8) contrast(1.3) hue-rotate(190deg)';
+const petWord = k => k === 'wolf' ? 'wolf' : k === 'drake' ? 'dog' : 'hound';
+// EVOLUTION: the hound and wolf grow up with their level, stronger and bigger, with a glow in the world. (The golden dog has its own stages.)
+const PET_EVO = [{ lv: 0, name: 'Loyal', mul: 1, scale: 1, glow: '' }, { lv: 30, name: 'Great', mul: 1.25, scale: 1.15, glow: 'drop-shadow(0 0 2px rgba(255,214,120,0.9))' }, { lv: 60, name: 'Dire', mul: 1.6, scale: 1.3, glow: 'drop-shadow(0 0 3px rgba(255,120,60,0.95))' }];
+const petEvo = P => P.kind === 'drake' ? PET_EVO[0] : PET_EVO.reduce((e, s) => (P.lv >= s.lv ? s : e), PET_EVO[0]);
+// THE GOLDEN DOG (pr.drake, its old name, kept for saves): a third partner that starts as an Old Bone at Season tier 5 (season.js). Rare crops bring it, not time:
+// each adds to P.grown, three of them call a dog to the bone, and it grows through two more stages. What it eats shapes it (P.diet):
+// ice crops more HP, fire crops more ATK, lightning and wind crops faster casting.
+const DOG_GOLD = 'sepia(0.55) saturate(2) hue-rotate(-10deg) brightness(1.12)';   // the hound's own sprite, in gold
+const DRAKE = { stages: [{ name: 'Old Bone', need: 0 }, { name: 'Pup', need: 3, scale: 0.85, h: 19, mul: 0.8, show: 2, glow: DOG_GOLD }, { name: 'Good Dog', need: 20, scale: 1.25, h: 19, mul: 1.2, show: 2.5, glow: DOG_GOLD }, { name: 'Great Dog', need: 60, scale: 1.7, h: 19, mul: 1.7, show: 3, glow: `${DOG_GOLD} drop-shadow(0 0 2px rgba(255,214,120,0.9))` }],
+  food: { frostberry: ['ice', 1], emberroot: ['fire', 1], stormcorn: ['storm', 1], galeleaf: ['storm', 1], moonflower: ['ice', 3], dragonfruit: ['fire', 8] }, per: 0.02, casts: 0.01, minCast: 0.5 };
+const drakeStage = P => DRAKE.stages.reduce((n, s, i) => ((P.grown || 0) >= s.need ? i : n), 0);
+const drakeHatched = P => drakeStage(P) > 0;
+const drakeDiet = (P, k) => (P.diet && P.diet[k]) || 0;
+function giveDrakeEgg(game) {
+  const pr = game.profile; if (pr.drake || !petRoom(game)) return; pr.drake = { lv: 1, xp: 0, pts: 1, sk: {}, card: null, grown: 0, diet: {} };
+  game.toast('AN OLD BONE! Press N and bring rare crops to call a dog to it', '#ffd25a');
+}
+// F on the golden dog's page: the smallest rare crop you carry. False when there is nothing to do here (it can eat ordinary food)
+function feedDrake(game) {
+  const pr = game.profile, P = petOf(pr, 'drake'), was = drakeStage(P), last = DRAKE.stages.length - 1; if (was >= last) return false;
+  const ids = Object.keys(DRAKE.food).filter(id => (pr.items || {})[id] > 0).sort((a, b) => DRAKE.food[a][1] - DRAKE.food[b][1]);
+  if (!ids.length) { if (was) return false; game.toast('It needs rare crops: Moonflower, Dragonfruit, or the week\'s crop', '#ff8a8a'); return true; }
+  const [id] = ids, [k, n] = DRAKE.food[id]; addItem(pr, id, -1); P.grown = (P.grown || 0) + n; P.diet = P.diet || {}; P.diet[k] = (P.diet[k] || 0) + n;
+  const now = drakeStage(P), w = game.world, S = DRAKE.stages[now];
+  if (now > was) { game.toast(was ? `Your dog has grown: ${S.name}!` : 'A dog comes for the bone! A Pup joins you', '#ffd25a'); respawnDog(game, 'drake'); const d = petActor(w, 'drake'); if (d) w.rings.push({ x: d.x, y: d.y, r: 40, t: 0, col: '#ffd25a' }, { x: d.x, y: d.y, r: 24, t: -120, col: '#ffffff' }); }
+  else game.toast(`Fed it ${ITEMS[id].name} · ${P.grown} / ${DRAKE.stages[now + 1].need} to ${DRAKE.stages[now + 1].name}`, '#ffd27a');
+  game.save(); return true;
+}
+// the Old Bone: the game's own bone icon; s = 1 is 28 px tall
+const drawDrakeEgg = (cx, cy, s) => iconCentered('items', ITEM2_BASE + M.bone, cx, cy, 28 * s);
+const petsOf = pr => PET_KINDS.filter(k => pr && pr[k]);
+const petActor = (w, k) => w && w.actors.find(a => a.pet && !a.dead && !a.netOf && (a.petKind || 'pet') === k);   // (not a co-op friend's: netpets.js)
+const petMendPct = l => 2 + l;   // Quick Mend: 3% of its HP a second at level 1 … 7% at 5
+const petHealPct = l => 3 + l * 3, petHealSec = l => 11 - l;   // Healing Lick: 6% every 10 s … 18% every 6 s
+const petXpNeed = lv => 12 + lv * 10;
+function petOf(pr, kind = 'pet') {
+  if (!pr || !pr[kind]) return null;   // (no profile yet on the title screen)
+  const P = pr[kind]; P.kind = kind; P.sk = P.sk || {}; for (const k of PET_KEYS) P.sk[k] = P.sk[k] || 0;
+  if (P.hunger == null) P.hunger = 100;
+  return P;
+}
+function adoptPet(game) {
+  const pr = game.profile;
+  if (!pr.pet) { if (!petRoom(game)) return; pr.pet = { lv: 1, xp: 0, pts: 1, sk: {}, card: null }; }
+  petOf(pr); spawnDog(game.world, game.world && game.world.player);
+  game.toast(pr.grandpa ? 'Grandpa brings your dog back! Press N to give it a card and train it' : 'A loyal hound joins you! Press N to give it a card and train it', '#ffd27a');
+  if (typeof tipEvent === 'function') tipEvent(game, 'dogpartner');
+  game.save();
+}
+// the dog's stats from its level and skills
+function petStats(P) {
+  const lv = P.lv, sk = P.sk;
+  const W = P.kind === 'wolf', Dr = P.kind === 'drake', St = Dr ? DRAKE.stages[drakeStage(P)] : null, m = St && St.mul || petEvo(P).mul;
+  return { hp: Math.round((120 + lv * 28) * (1 + sk.coat * 0.15) * (W ? 0.8 : 1) * m * (1 + (Dr ? drakeDiet(P, 'ice') * DRAKE.per : 0))), atk: (5 + lv * 1.3) * (1 + sk.fangs * 0.12) * (W ? 1.35 : 1) * m * (1 + (Dr ? drakeDiet(P, 'fire') * DRAKE.per : 0)), def: lv * 0.8, guard: Math.min(0.8, sk.coat * 0.05 + sk.hide * 0.06),
+    opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
+}
+// the dog's sprite has only idle and walk: its bite and its tumble reuse those frames (memoised on the bank)
+function fullAnims(bank) {
+  if (bank._full) return bank._full;
+  const A = bank.anims;
+  return (bank._full = { ...A, attack: A.attack || A.walk, hurt: A.hurt || A.idle, die: A.die || A.idle, knock: A.knock || A.idle });
+}
+function spawnDog(world, owner, kind) {
+  if (!kind) { let out = null; for (const k of PET_KINDS) out = spawnDog(world, owner, k) || out; return spawnPartner(world, owner) || out; }   // every partner you have
+  const pr = window.GAME && GAME.profile, P = pr && petOf(pr, kind), wolf = kind === 'wolf';
+  if (!world || !owner || !P || P.dead || !D.npcs['100'] || GAME.scene === 'arena' || (kind === 'drake' && !drakeHatched(P))) return null;
+  if (world.actors.some(a => a.pet && a.owner === owner && !a.dead && (a.petKind || 'pet') === kind)) return null;
+  const S = petStats(P), card = P.card && pr.cards.find(c => c.uid === P.card), St = kind === 'drake' ? DRAKE.stages[drakeStage(P)] : null;
+  const a = baseActor('monster', owner.team, owner.x + (St ? 30 : wolf ? 18 : -18), owner.y + 6);
+  Object.assign(a, {
+    sp: DOG_SP, evoGlow: St ? St.glow : petEvo(P).glow, tier: Math.min(9, Math.floor(P.lv / 5)), plist: [], passives: {}, pet: S, petLv: P.lv, petKind: kind, wolf,
+    maxHp: S.hp, atk: S.atk, def: S.def, crit: 5, spd: St ? 90 : wolf ? 86 : 78, h: St ? St.h : D.npcs['100'].h || 19, heavy: false, pal: 0, scale: St ? St.scale : (wolf ? 1.3 : 1.15) * petEvo(P).scale,
+    ai: { mode: 'wander', t: 0, tx: owner.x, ty: owner.y, cast: rand(2000, 4000) },
+    spell: card && !card.fusion ? cardSpell(card) : null,
+    ally: true, owner, slot: PET_SLOT[kind] ?? 1.2, home: { x: owner.x, y: owner.y },   // (each its own spot beside you: PET_SLOT)
+  });
+  a.hp = a.maxHp;
+  if (P.formT > 0) applyPetForm(a, P, owner);
+  world.actors.push(a);
+  return a;
+}
+// ---- the transformation
+const petFormSp = P => { const pr = GAME.profile, c = P.card && pr.cards.find(x => x.uid === P.card); return c && !c.fusion && charBank(c.sp) ? c.sp : null; };
+function applyPetForm(d, P, owner) {
+  const sp = petFormSp(P); if (!sp) return false;
+  const bank = charBank(sp), hp = d.hp / d.maxHp;
+  Object.assign(d, { sp, bank: null, form: true, h: bank.h > 48 ? 34 : bank.h || 26, scale: 1, pal: 0,
+    maxHp: Math.round(owner.maxHp || d.maxHp), atk: owner.atk || d.atk, def: owner.def || d.def, spd: Math.max(d.spd, owner.spd || 0), crit: owner.crit || 5 });
+  d.hp = Math.max(1, d.maxHp * hp);
+  return true;
+}
+function petTransform(game, w, d, P) {
+  if (!applyPetForm(d, P, w.player)) return;
+  P.formT = PET_FORM.dur(); d.howlT = 1500;
+  world_flashForm(w, d);
+  game.toast(`Your ${petWord(P.kind)} TRANSFORMS into ${SPECIES[d.sp] ? SPECIES[d.sp].name : 'its card'}! Beast Soul for one day`, PET_FORM.col); game.save();
+}
+function world_flashForm(w, d) {
+  w.rings.push({ x: d.x, y: d.y, r: 44, t: 0, col: PET_FORM.col }, { x: d.x, y: d.y, r: 26, t: -120, col: '#ffffff' });
+  for (let i = 0; i < 18; i++) { const an = i / 18 * Math.PI * 2; w.particles.push({ x: d.x, y: d.y - 12, vx: Math.cos(an) * 140, vy: Math.sin(an) * 90, t: 0, life: 520, col: i % 2 ? PET_FORM.col : PET_FORM.mote, size: 2, streak: true, drag: 0.92 }); }
+  w.spellName = { str: 'BEAST SOUL — YOUR PARTNER TRANSFORMS', col: PET_FORM.mote, t: 1800, team: d.team, big: true };
+}
+function petRevert(game, w, P) {
+  P.formT = 0; P.formCd = PET_FORM.cd();
+  const d = petActor(w, P.kind);
+  if (d) { w.rings.push({ x: d.x, y: d.y, r: 24, t: 0, col: PET_FORM.mote }); respawnDog(game, P.kind); }
+  game.toast(`Your ${petWord(P.kind)} returns to its own shape — it needs 12 hours before it can transform again`, '#ffd27a'); game.save();
+}
+// a monster fell while the dog was out: it learns from the fight
+function petKill(game, w, m) { for (const k of petsOf(game.profile)) petKillOne(game, w, m, k); partnerKill(game, w); }
+function petKillOne(game, w, m, kind) {
+  const pr = game.profile, P = petOf(pr, kind), d = petActor(w, kind); if (!P || !d) return;
+  P.xp += 1 + m.tier;
+  let up = false; const evo = petEvo(P);
+  while (P.xp >= petXpNeed(P.lv) && P.lv < 99) { P.xp -= petXpNeed(P.lv); P.lv++; P.pts++; up = true; }
+  if (up) {
+    game.toast(`Your ${petWord(kind)} reached Lv ${P.lv}! +1 partner point — press N`, '#ffd27a');
+    if (petEvo(P) !== evo) { const was = d; game.toast(`Your ${petWord(kind)} EVOLVED: ${petEvo(P).name} ${petWord(kind)}! Stronger and bigger`, '#ffd25a'); respawnDog(game, kind); const n = petActor(w, kind) || was; w.rings.push({ x: n.x, y: n.y, r: 40, t: 0, col: '#ffd25a' }, { x: n.x, y: n.y, r: 24, t: -120, col: '#ffffff' }); return; }
+    { const hp = d.hp / d.maxHp, S = petStats(P); Object.assign(d, { pet: S, petLv: P.lv, maxHp: S.hp, atk: S.atk, def: S.def }); d.hp = d.maxHp * hp; w.rings.push({ x: d.x, y: d.y, r: 18, t: 0, col: '#ffd27a' }); }
+  }
+}
+// rebuild the dog (after its card or skills change)
+function respawnDog(game, kind = 'pet') {
+  const w = game.world; if (!w || !w.player) return;
+  const mine = a => a.pet && a.owner === w.player && (a.petKind || 'pet') === kind, old = w.actors.find(mine);
+  const at = old && !old.dead ? { x: old.x, y: old.y } : null;
+  w.actors = w.actors.filter(a => !mine(a));
+  w.respawns = (w.respawns || []).filter(r => !r.pet);
+  const d = spawnDog(w, w.player, kind); if (d && at) { d.x = at.x; d.y = at.y; }
+}
+
+// ---- the dog's FOOD BAG (P.bowl): food you set aside for it. While it holds food the dog's HP never drops below 1%:
+// every hit that would take it lower eats 1 food (the cheapest) and leaves it at 1%.
+const PET_BOWL_MAX = 99;
+const isDogFood = id => ITEMS[id] && ['crop', 'food', 'meal'].includes(ITEMS[id].kind);
+const bowlCount = P => Object.values(P.bowl || {}).reduce((s, n) => s + n, 0);
+function petBowlGuard(world, d) {
+  const P = window.GAME && petOf(GAME.profile, d.petKind), floor = Math.ceil(d.maxHp * 0.01);
+  if (!P || d.hp >= floor || !bowlCount(P)) return;
+  const id = Object.keys(P.bowl).filter(k => P.bowl[k] > 0).sort((a, b) => ITEMS[a].sell - ITEMS[b].sell)[0];
+  if (--P.bowl[id] <= 0) delete P.bowl[id];
+  d.hp = floor;
+  floatText(world, d.x, d.y - 40, `−1 ${ITEMS[id].name}`, '#ffb040', 7);
+  if (!bowlCount(P)) GAME.toast(`Your ${petWord(P.kind)} ate the last of its food bag — refill it (N ▸ FOOD)`, '#ff9a8a');
+}
+// FOOD tab rows: the bag itself (Enter: take it all back), then every food you carry (Enter: put 1 in, X: the stack)
+function bowlRows(pr) { return Object.keys(ITEMS).filter(id => isDogFood(id) && (pr.items || {})[id] > 0); }
+function updateBowlTab(game, m, P) {
+  const pr = game.profile, ids = bowlRows(pr), id = ids[m.cur - 1];
+  P.bowl = P.bowl || {};
+  if (m.cur === 0) {   // take everything back out
+    let n = 0; for (const k of Object.keys(P.bowl)) { addItem(pr, k, P.bowl[k]); n += P.bowl[k]; } P.bowl = {};
+    game.toast(n ? `Took ${n} food back from your ${petWord(P.kind)}'s bag` : 'Its food bag is empty', '#ffd27a'); game.save(); return;
+  }
+  if (!id) return;
+  const room = PET_BOWL_MAX - bowlCount(P);
+  if (room <= 0) { game.toast(`The food bag is full (${PET_BOWL_MAX})`, '#ff8a8a'); return; }
+  const k = Math.min(room, m.stack ? pr.items[id] : 1);
+  addItem(pr, id, -k); P.bowl[id] = (P.bowl[id] || 0) + k;
+  game.toast(`${k} × ${ITEMS[id].name} → your ${petWord(P.kind)}'s food bag (${bowlCount(P)})`, '#ffd27a'); game.save();
+}
+function bowlTabRows(pr, P) {
+  const n = bowlCount(P);
+  return [{ icon: homeIcon(14), name: `FOOD BAG  ·  ${n}/${PET_BOWL_MAX}`, sub: n ? 'Keeps it at 1% HP: each hit after that eats 1 food' : 'Empty — put food in so your hound cannot fall',
+      right: n ? 'TAKE ALL' : '—', rightCol: n ? '#ffd27a' : '#9a917c' },
+    ...bowlRows(pr).map(id => ({ icon: itemIcon(id), name: ITEMS[id].name, sub: `in your bag ×${pr.items[id]} · in its bag ×${(P.bowl || {})[id] || 0}`, right: '+1', rightCol: '#8fffb0' }))];
+}
+
+// ---- the PARTNER screen (N): the inventory's iron frame with two slate pages. Left: the partner on a lit pedestal, how it
+// is doing (a mood line), HP / hunger / XP bars, its stats, the skill points to spend and a big FEED button. Right: three
+// tabs — SKILLS (a 3×3 grid of tiles and one panel saying what the chosen skill does, with LEARN), CARD and FOOD BAG.
+function petMenu(kind) { return { type: 'pet', cur: 0, scroll: 0, tab: 0, kind: kind || petsOf(GAME.profile)[0] || 'pet' }; }
+// its card list, in the order the SORT button chose (pr.petSort: 0 rank high to low, 1 rank low to high, 2 name A to Z)
+const PET_SORTS = ['RANK ▼', 'RANK ▲', 'NAME A–Z'];
+const petCards = pr => { const L = pr.cards.filter(c => !c.fusion), k = pr.petSort || 0;
+  return L.sort(k === 2 ? (a, b) => cardName(a).localeCompare(cardName(b)) || b.tier - a.tier : k === 1 ? (a, b) => a.tier - b.tier || cardSpell(a).power - cardSpell(b).power : (a, b) => b.tier - a.tier || cardSpell(b).power - cardSpell(a).power); };
+const PU = { x: 26, y: 42, w: 588, h: 298 }, PU_L = { x: 36, y: 50, w: 206, h: 282 }, PU_R = { x: 250, y: 50, w: 354, h: 282 };
+const PU_TABS = [{ col: '#ff9ab8' }, { col: '#9fd8ff' }, { col: '#ffc07a' }];
+const PU_TAB = i => ({ x: PU_R.x + 4 + i * 92, y: PU.y - 19, w: 88, h: 19 });
+const PU_FEED = { x: PU_L.x + 12, y: PU_L.y + 232, w: PU_L.w - 24, h: 22 };
+const PET_SK_ICON = { mend: ['❤', '#ff6a8a'], heal: ['✚', '#5ad88a'], opener: ['⚡', '#ffd23f'], focus: ['◎', '#8fd0ff'], fangs: ['⚔', '#ff8a8a'], coat: ['♥', '#ff9ab8'], hide: ['⛨', '#b8c8ff'], light: ['🍖', '#ffc07a'], transform: ['✪', '#ff6a2a'] };
+const PU_SWAP = { x: PU_L.x + 84, y: 23, w: 74, h: 15 };
+const PU_ROWH = 26, PU_VIS = { 0: 9, 1: 9, 2: 10 };
+const PU_SORT = { x: PU_R.x + PU_R.w - 92, y: PU_R.y + 6 + 9 * PU_ROWH + 1, w: 86, h: 17 };   // the card tab's SORT button, under its 9 rows
+const puRow = (m, i) => ({ x: PU_R.x + 6, y: PU_R.y + 6 + (i - m.scroll) * PU_ROWH, w: PU_R.w - 12, h: PU_ROWH - 2 });
+const PU_TILE = i => ({ x: PU_R.x + 10 + (i % 3) * 113, y: PU_R.y + 10 + Math.floor(i / 3) * 62, w: 107, h: 56 });
+const PU_DETAIL = { x: PU_R.x + 10, y: PU_R.y + 196, w: PU_R.w - 20, h: 76 };
+const PU_LEARN = { x: PU_DETAIL.x + PU_DETAIL.w - 72, y: PU_DETAIL.y + PU_DETAIL.h - 28, w: 64, h: 20 };
+const puCount = (pr, P, tab) => tab === 0 ? PET_KEYS.length : tab === 1 ? petCards(pr).length + 1 : bowlRows(pr).length + 1;
+function learnPetSkill(game, P, key) {
+  const S = PET_SKILLS[key];
+  if (P.dead) { game.toast(`Revive your ${petWord(P.kind)} first (${PET_REVIVE_FOOD} food)`, '#ff8a8a'); return; }
+  if (P.sk[key] >= S.max) { game.toast(`${S.name} is already maxed`, '#c9c1a8'); return; }
+  if (key === 'transform' && (P.layerUses || 0) < PET_FORM.uses) { game.toast(`Transformation is locked — use your Layer with your ${petWord(P.kind)} beside you ${PET_FORM.uses} times (${P.layerUses || 0}/${PET_FORM.uses})`, '#ff8a8a'); return; }
+  if (P.pts <= 0) { game.toast(`No skill points — your ${petWord(P.kind)} earns one each time it levels up (monsters falling near it)`, '#ff8a8a'); return; }
+  P.pts--; P.sk[key]++; game.toast(`${S.name} → Lv ${P.sk[key]} · ${S.desc(P.sk[key], P)}`, '#ffd27a');
+  game.save(); respawnDog(game, P.kind);
+}
+function petAct(game, m, P) {
+  const pr = game.profile;
+  if (m.tab === 0) learnPetSkill(game, P, PET_KEYS[m.cur]);
+  else if (m.tab === 1) {
+    if (P.dead) { game.toast(`Revive your ${petWord(P.kind)} first (${PET_REVIVE_FOOD} food)`, '#ff8a8a'); return; }
+    const c = m.cur === 0 ? null : petCards(pr)[m.cur - 1];
+    P.card = c ? c.uid : null;
+    game.toast(c ? `Your ${petWord(P.kind)} will cast ${cardSpell(c).name}` : `Your ${petWord(P.kind)} fights with bites only`, '#ffd27a');
+    game.save(); respawnDog(game, P.kind);
+  } else updateBowlTab(game, m, P);
+}
+function updatePetMenu(game, m) {
+  const pr = game.profile, P = petOf(pr, m.kind), both = petsOf(pr);
+  if (!P) { game.closeMenu(); return; }
+  const k = navInput();
+  if (k.back || hit('KeyN')) { game.closeMenu(); return; }
+  if (both.length > 1 && (hit('Tab') || clicked(PU_SWAP.x, PU_SWAP.y, PU_SWAP.w, PU_SWAP.h))) { m.kind = both[(both.indexOf(m.kind) + 1) % both.length]; m.cur = 0; m.scroll = 0; return; }
+  if (hit('KeyT') || clicked(PU_THEME.x, PU_THEME.y, PU_THEME.w, PU_THEME.h)) { cyclePetTheme(game, P); return; }
+  if (hit('KeyL')) {   // let it go: press L twice
+    if (!m.letGo) { m.letGo = performance.now(); game.toast(`Press L again to let your ${petWord(m.kind)} go for good`, '#ff9a7a'); return; }
+    m.letGo = 0; releasePet(game, m.kind); return;
+  }
+  if (m.letGo && performance.now() - m.letGo > 3000) m.letGo = 0;
+  const tabTo = t => { m.tab = t; m.cur = 0; m.scroll = 0; };
+  PU_TABS.forEach((_, i) => { const B = PU_TAB(i); if (clicked(B.x, B.y, B.w, B.h)) tabTo(i); });
+  const n = puCount(pr, P, m.tab);
+  if (m.tab === 0) {   // the grid: the arrows walk the tiles, and off either side to the next tab
+    const col = m.cur % 3;
+    if (k.l) { if (col) m.cur--; else tabTo(2); } else if (k.r) { if (col < 2) m.cur++; else tabTo(1); }
+    else if (k.u && m.cur >= 3) m.cur -= 3; else if (k.d && m.cur < 6) m.cur += 3;
+  } else {
+    if (k.l) tabTo((m.tab + 2) % 3); if (k.r) tabTo((m.tab + 1) % 3);
+    if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(n - 1, m.cur + 1);
+  }
+  const count = puCount(pr, P, m.tab);
+  if (m.tab === 1 && (hit('KeyO') || clicked(PU_SORT.x, PU_SORT.y, PU_SORT.w, PU_SORT.h))) { pr.petSort = ((pr.petSort || 0) + 1) % PET_SORTS.length; m.cur = 0; m.scroll = 0; game.save(); return; }
+  // the mouse wheel scrolls the list (2026-11-20, the user: "only 10 card shows up"): the chosen row follows into view
+  if (m.tab !== 0 && mouse.wheel) { m.scroll = clamp(m.scroll + Math.sign(mouse.wheel) * 3, 0, Math.max(0, count - PU_VIS[m.tab])); mouse.wheel = 0;
+    m.cur = clamp(m.cur, m.scroll, m.scroll + PU_VIS[m.tab] - 1); }
+  m.cur = clamp(m.cur, 0, Math.max(0, count - 1));
+  if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + PU_VIS[m.tab]) m.scroll = m.cur - PU_VIS[m.tab] + 1;
+  // feed / revive: the big button or F
+  if (hit('KeyF') || clicked(PU_FEED.x, PU_FEED.y, PU_FEED.w, PU_FEED.h)) { if (P.dead) revivePet(game, m.kind); else if (!(m.kind === 'drake' && feedDrake(game))) { feedPet(game, false, m.kind); game.save(); } return; }
+  m.stack = hit('KeyX');
+  if (m.tab === 0) {   // a click on a tile only chooses it: a point is spent with LEARN or Enter
+    for (let i = 0; i < PET_KEYS.length; i++) { const R = PU_TILE(i); if (clicked(R.x, R.y, R.w, R.h)) { m.cur = i; return; } }
+    if (clicked(PU_LEARN.x, PU_LEARN.y, PU_LEARN.w, PU_LEARN.h)) { petAct(game, m, P); return; }
+  } else for (let i = m.scroll; i < Math.min(count, m.scroll + PU_VIS[m.tab]); i++) {
+    const R = puRow(m, i);
+    if (clicked(R.x, R.y, R.w, R.h)) { m.cur = i; petAct(game, m, P); return; }
+  }
+  if (k.ok || (m.tab === 2 && m.stack)) petAct(game, m, P);
+}
+// little drawing helpers
+function pawPrint(x, y, s, fill, col) {
+  ctx.fillStyle = col; ctx.strokeStyle = col; ctx.lineWidth = 0.7;
+  const dot = (dx, dy, r) => { ctx.beginPath(); ctx.ellipse(x + dx * s, y + dy * s, r * s, r * s * 1.1, 0, 0, Math.PI * 2); fill ? ctx.fill() : ctx.stroke(); };
+  dot(0, 1.2, 1.5); dot(-1.6, -0.9, 0.7); dot(-0.55, -1.7, 0.7); dot(0.55, -1.7, 0.7); dot(1.6, -0.9, 0.7);
+}
+// plain crisp text in the true colour (ink() lifts dark colours; the page wants them exact)
+const petInk = (str, x, y, col = '#f0e6d2', size = 9, align = 'left', bold = true) => drawPix(pixText(String(str), fontPx(size), bold ? 700 : 400, [col, col, col], null), x, y, align);
+const puHover = R => mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h;
+function puBar(x, y, w, k, col, icon, label) {
+  text(icon, x + 5, y + 5, col, 9);
+  const bx = x + 14, bw = w - 14, h = 11; ctx.fillStyle = '#160f09'; rrect(ctx, bx, y, bw, h, 3); ctx.fill();
+  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#ffffff'); g.addColorStop(0.3, col); g.addColorStop(1, shadeOf(col));
+  ctx.fillStyle = g; if (k > 0) { rrect(ctx, bx + 1, y + 1, Math.max(5, (bw - 2) * Math.min(1, k)), h - 2, 2.2); ctx.fill(); }
+  ctx.strokeStyle = '#5a6478'; ctx.lineWidth = 1; rrect(ctx, bx + 0.5, y + 0.5, bw - 1, h - 1, 3); ctx.stroke();
+  drawPix(pixText(label, fontPx(7.5), 700, ['#ffffff', '#ffffff', '#ffffff'], '#14100c'), bx + bw / 2, y + h / 2 + 0.2, 'center');
+}
+// a skill's round socket: dark, ringed in its colour, lit when it has been learned
+function puSocket(x, y, r, ic, col, lit, locked) {
+  ctx.fillStyle = '#160f09'; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  if (lit) { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, hexA(col, 0.5)); g.addColorStop(1, hexA(col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
+  ctx.strokeStyle = locked ? '#5a6478' : lit ? col : hexA(col, 0.45); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, r - 0.6, 0, Math.PI * 2); ctx.stroke();
+  text(locked ? '🔒' : ic, x, y + 0.5, locked ? '#9aa4b8' : col, r * 0.95);
+}
+// THE PAGE'S THEME: each partner keeps its own (P.theme), cycled with T or the pill above the page. A theme tints the
+// iron plate and the slate pages; the gold, the steel rim and the text stay as they are, so every theme reads the same.
+const PET_THEMES = [
+  { name: 'Cozy', col: '#c8688a' }, { name: 'Forest', col: '#4a9a58' }, { name: 'Ocean', col: '#3a8ac8' }, { name: 'Lavender', col: '#9a78d8' },
+  { name: 'Sunset', col: '#d8843a' }, { name: 'Midnight', col: '#2a3060' }, { name: 'Ice Blue', col: '#58b8e8' }, { name: 'Neon', col: '#1a50e0' }, { name: 'Crimson', col: '#c8102e' },
+];
+const PU_THEME = { x: PU_L.x, y: 23, w: 80, h: 15 };
+const petTheme = P => PET_THEMES[(P.theme || 0) % PET_THEMES.length];
+const puShades = T => T.sh || (T.sh = { plate: [mixCol('#442d1d', T.col, 0.24), mixCol('#22160e', T.col, 0.1)], page: [mixCol('#3d281a', T.col, 0.18), mixCol('#251810', T.col, 0.07)] });
+function cyclePetTheme(game, P) { P.theme = ((P.theme || 0) + 1) % PET_THEMES.length; game.save(); }
+function drawPetMenu(game, m, now) {
+  if (!petOf(game.profile, m.kind)) return;
+  ctx.fillStyle = 'rgba(8,6,14,0.74)'; ctx.fillRect(0, 0, VW, VH);
+  drawPetPage(game, m, now);
+}
+// the partner stands on the pedestal: monsterPreview centres a sprite in its box, so the box is placed to put the feet at y
+const PU_FEET = 3;
+function puStand(sp, cx, y, now, max = 3) {
+  const bank = sp.frames ? sp : charBank(sp), rec = bank && bank.frames[seqFrame(bank.anims.idle[2], now, true)[0]]; if (!rec) return;
+  const W = Math.max(68, rec[2] * Math.min(max, 1)), H = Math.max(66, rec[3] * Math.min(max, 1));
+  monsterPreview(sp, cx - W / 2, y - H / 2 - rec[3] * Math.min(max, W / rec[2], H / rec[3]) / 2, W, H, 0, now, 'idle', max);
+}
+function drawPetPage(game, m, now) {
+  const pr = game.profile, P = petOf(pr, m.kind); if (!P) return;
+  const S = petStats(P), card = P.card && pr.cards.find(c => c.uid === P.card), w = game.world, d = petActor(w, m.kind), T = petTheme(P), sh = puShades(T);
+  const Dr = m.kind === 'drake', St = Dr ? drakeStage(P) : 0, Sn = DRAKE.stages[St], egg = Dr && !St, both = petsOf(pr), nxt = both[(both.indexOf(m.kind) + 1) % both.length];
+  goldTitle(Dr ? 'MY DOG' : m.kind === 'wolf' ? `${petEvo(P).name.toUpperCase()} WOLF` : 'MY PARTNER', VW / 2, 12, 15, now);
+  popupButton({ ...PU_THEME, label: `T: ${T.name}`, col: T.col }, now);
+  ctx.fillStyle = T.col; ctx.fillRect(PU_THEME.x + 6, PU_THEME.y + PU_THEME.h - 3, PU_THEME.w - 12, 1.2);
+  if (petsOf(pr).length > 1) popupButton({ ...PU_SWAP, label: `Tab: ${petWord(nxt)}`, col: '#9fd8ff' }, now);
+  // the tabs stand up from behind the frame, like the inventory's
+  PU_TABS.forEach((t, i) => {
+    const B = PU_TAB(i), on = m.tab === i, tl = i === 2 ? `FOOD BAG (${bowlCount(P)})` : i === 1 ? 'CARD' : 'SKILLS', ty = PU.y - (on ? 19 : 15);
+    ctx.save(); ctx.shadowColor = on ? hexA(t.col, 0.7) : 'rgba(0,0,0,0.55)'; ctx.shadowBlur = (on ? 6 : 3) * RES;
+    const tg = ctx.createLinearGradient(0, ty, 0, ty + 22); tg.addColorStop(0, on ? '#4a5670' : '#422c1c'); tg.addColorStop(1, on ? '#3a2618' : '#24180f');
+    ctx.fillStyle = tg; rrect(ctx, B.x, ty, B.w, 24, 4); ctx.fill(); ctx.restore();
+    ctx.fillStyle = on ? t.col : mixCol(t.col, '#000000', 0.45); ctx.fillRect(B.x + 3, ty + 2, B.w - 6, on ? 2.4 : 1.6);
+    ctx.strokeStyle = on ? '#ffd860' : '#5a6478'; ctx.lineWidth = on ? 1.2 : 0.9; rrect(ctx, B.x + 0.5, ty + 0.5, B.w - 1, 23, 4); ctx.stroke();
+    text(tl, B.x + B.w / 2, ty + 10, on ? '#ffffff' : '#9aa4b8', 8);
+  });
+  drawIronFrame(PU, sh.plate[0], sh.plate[1]);
+  drawSlatePage(PU_L, sh.page[0], sh.page[1]); drawSlatePage(PU_R, sh.page[0], sh.page[1]);
+  const hg = ctx.createLinearGradient(242, 0, 250, 0); hg.addColorStop(0, '#563924'); hg.addColorStop(0.5, '#9aa4b8'); hg.addColorStop(1, '#563924');
+  ctx.fillStyle = hg; ctx.fillRect(243, PU_L.y + 2, 6, PU_L.h - 4);
+  for (let y = PU_L.y + 14; y < PU_L.y + PU_L.h; y += 40) { ctx.fillStyle = '#2c1d12'; ctx.beginPath(); ctx.arc(246, y, 1.6, 0, Math.PI * 2); ctx.fill(); }
+  // ---- left page: the partner on a lit pedestal
+  const A = { x: PU_L.x + 8, y: PU_L.y + 8, w: PU_L.w - 16, h: 98 }, cx = PU_L.x + PU_L.w / 2, floor = A.y + 84;
+  ctx.save(); rrect(ctx, A.x, A.y, A.w, A.h, 5); ctx.clip();
+  const ag = ctx.createRadialGradient(cx, A.y + 52, 6, cx, A.y + 52, 104); ag.addColorStop(0, mixCol(T.col, '#422c1c', 0.45)); ag.addColorStop(1, '#0a0c12');
+  ctx.fillStyle = ag; ctx.fillRect(A.x, A.y, A.w, A.h);
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 16; i++) {   // motes rising past it
+    const k = (now / (3600 + (i % 4) * 700) + i * 0.37) % 1; ctx.globalAlpha = Math.sin(k * Math.PI) * 0.7; ctx.fillStyle = i % 2 ? '#ffd27a' : T.col;
+    ctx.fillRect(A.x + 8 + (i * 47) % (A.w - 16), floor - k * 80, 1.4, 1.4);
+  }
+  if (P.formT > 0) { ctx.globalAlpha = 1; const fg = ctx.createRadialGradient(cx, floor - 30, 4, cx, floor - 30, 56); fg.addColorStop(0, `rgba(${PET_FORM.glow},0.6)`); fg.addColorStop(1, `rgba(${PET_FORM.glow},0)`); ctx.fillStyle = fg; ctx.fillRect(A.x, A.y, A.w, A.h); }
+  ctx.restore();
+  const pg = ctx.createLinearGradient(0, floor - 9, 0, floor + 9); pg.addColorStop(0, '#5a6478'); pg.addColorStop(1, '#2c1d12');
+  ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(cx, floor, 50, 9, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = goldFrameGrad(floor - 9, 18); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(cx, floor, 50, 9, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.65)'; ctx.lineWidth = 1.4; rrect(ctx, A.x + 0.7, A.y + 0.7, A.w - 1.4, A.h - 1.4, 5); ctx.stroke();
+  ctx.save(); ctx.filter = P.dead ? 'grayscale(1) brightness(0.75)' : m.kind === 'wolf' ? WOLF_FILTER : Dr && !egg ? Sn.glow : 'none';
+  if (egg) drawDrakeEgg(cx, floor - 16 + Math.sin(now / 500), 1.6); else puStand(d && d.form ? d.sp : DOG_SP, cx, floor + PU_FEET, now, Dr && !(d && d.form) ? Sn.show : 3); ctx.restore();
+  // the level, on a gold-rimmed plate in the corner
+  ctx.fillStyle = 'rgba(22,15,9,0.9)'; rrect(ctx, A.x + 5, A.y + 5, 42, 16, 4); ctx.fill();
+  ctx.strokeStyle = goldFrameGrad(A.y + 5, 16); ctx.lineWidth = 1; rrect(ctx, A.x + 5.5, A.y + 5.5, 41, 15, 4); ctx.stroke();
+  text(`Lv ${P.lv}`, A.x + 26, A.y + 13.4, '#ffe9a8', 8.5);
+  goldTitle(Dr ? Sn.name.toUpperCase() : `${petEvo(P).name} ${petWord(m.kind)}`.toUpperCase(), cx, PU_L.y + 116, 11, now);
+  // the mood line: what is going on with it right now
+  const hp = d ? d.hp / d.maxHp : P.dead ? 0 : 1;
+  const mood = egg ? ['Waiting. Bring rare crops and a dog may come', '#ffd27a'] : P.dead ? ['😢 It has fallen — revive it below', '#ff8a8a'] : P.formT > 0 ? [`🔥 TRANSFORMED! ${Math.ceil(P.formT / 60000)} min left`, '#ffa060']
+    : P.hunger <= 0 ? ['😣 Starving! It is losing HP', '#ff8a8a'] : P.hunger < 30 ? ['🥺 Hungry — feed it!', '#ffb060'] : hp < 0.4 ? ['🤕 Hurt — keep it fed', '#ffb060']
+    : P.formCd > 0 ? [`😴 Resting after its transformation (${Math.ceil(P.formCd / 60000)} min)`, '#b8a8e8'] : ['😊 Happy and ready to fight!', '#8fffb0'];
+  petInk(mood[0], cx, PU_L.y + 128, mood[1], 7.5, 'center');
+  // bars
+  const bx = PU_L.x + 12, bw = PU_L.w - 24;
+  puBar(bx, PU_L.y + 137, bw, hp, '#ff5a6a', '♥', d ? `${Math.ceil(d.hp)} / ${d.maxHp} HP` : P.dead ? 'fallen' : `${S.hp} HP`);
+  puBar(bx, PU_L.y + 151, bw, P.hunger / 100, P.hunger < 30 ? '#ff7a3a' : '#f0a020', '🍖', `hunger ${Math.round(P.hunger)} / 100`);
+  puBar(bx, PU_L.y + 165, bw, P.xp / petXpNeed(P.lv), '#4aa8f0', '★', `XP ${P.xp} / ${petXpNeed(P.lv)}`);
+  // its numbers, on three small chips
+  [['⚔', S.atk.toFixed(1), '#ff9a8a'], ['⛨', S.def.toFixed(1), '#b8c8ff'], ['🍱', `${bowlCount(P)}/${PET_BOWL_MAX}`, '#ffc07a']].forEach(([ic, v, col], i) => {
+    const x = bx + i * 62; ctx.fillStyle = 'rgba(22,15,9,0.7)'; rrect(ctx, x, PU_L.y + 181, 58, 15, 3); ctx.fill();
+    text(ic, x + 10, PU_L.y + 188.5, col, 8); petInk(v, x + 34, PU_L.y + 188.5, '#f0e6d2', 7.5, 'center');
+  });
+  // points to spend
+  const pts = P.pts > 0, Q = { x: bx, y: PU_L.y + 201, w: bw, h: 26 };
+  ctx.fillStyle = pts ? 'rgba(90,60,10,0.55)' : 'rgba(22,15,9,0.55)'; rrect(ctx, Q.x, Q.y, Q.w, Q.h, 4); ctx.fill();
+  ctx.strokeStyle = pts ? goldFrameGrad(Q.y, Q.h) : '#563924'; ctx.lineWidth = 1; rrect(ctx, Q.x + 0.5, Q.y + 0.5, Q.w - 1, Q.h - 1, 4); ctx.stroke();
+  if (pts) { goldTitle(`${P.pts} SKILL POINT${P.pts === 1 ? '' : 'S'} TO SPEND`, cx, Q.y + 9, 8.5, now); petInk('Pick a skill and press LEARN', cx, Q.y + 19, '#f0e6d2', 7, 'center', false); }
+  else { petInk('No skill points right now', cx, Q.y + 9, '#c8d0e0', 8, 'center'); petInk('It earns one each level', cx, Q.y + 19, '#9aa4b8', 7, 'center', false); }
+  // the big feed / revive button
+  const canRevive = edibleCount(pr) >= PET_REVIVE_FOOD, growing = Dr && St < DRAKE.stages.length - 1 && Object.keys(DRAKE.food).some(id => (pr.items || {})[id] > 0);
+  popupButton({ ...PU_FEED, label: P.dead ? `REVIVE (${PET_REVIVE_FOOD} food · have ${edibleCount(pr)}) [F]` : growing ? 'FEED A RARE CROP [F]' : P.hunger >= 100 ? 'FULL: no snack needed [F]' : 'FEED A SNACK [F]', primary: P.dead ? canRevive : growing || P.hunger < 100, col: '#ffc07a' }, now);
+  petInk(card ? `casts ${cardSpell(card).name}` : 'no card: it just bites', cx, PU_L.y + 258, '#c8d0e0', 7.5, 'center');
+  if (Dr) petInk(St < DRAKE.stages.length - 1 ? `${P.grown || 0} / ${DRAKE.stages[St + 1].need} to ${DRAKE.stages[St + 1].name}` : `Fully grown · HP +${drakeDiet(P, 'ice') * 2}% · ATK +${drakeDiet(P, 'fire') * 2}%`, cx, PU_L.y + 267, '#ffd27a', 7, 'center', false);
+  // ---- right page
+  if (m.tab === 0) { PET_KEYS.forEach((_, i) => drawPetSkillTile(P, i, m, now)); drawPetSkillDetail(P, PET_KEYS[m.cur] || PET_KEYS[0], now); }
+  else {
+    const n = puCount(pr, P, m.tab);
+    for (let i = m.scroll; i < Math.min(n, m.scroll + PU_VIS[m.tab]); i++) {
+      const R = puRow(m, i), sel = m.cur === i, rg = ctx.createLinearGradient(0, R.y, 0, R.y + R.h);
+      rg.addColorStop(0, sel ? '#3a4460' : puHover(R) ? '#503522' : '#422c1c'); rg.addColorStop(1, '#24180f');
+      ctx.fillStyle = rg; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
+      ctx.strokeStyle = sel ? '#ffd860' : '#563924'; ctx.lineWidth = sel ? 1.2 : 0.8; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke();
+      const B = { x: R.x + R.w - 62, y: R.y + 4, w: 56, h: 16 };
+      if (m.tab === 1) {
+        const c = i === 0 ? null : petCards(pr)[i - 1], on = c ? P.card === c.uid : !card;
+        if (c) { drawCardArt(c, R.x + 6, R.y + 1, 15, R.h - 2, now, { small: true }); const sp = cardSpell(c);
+          petInk(cardName(c), R.x + 28, R.y + 8, '#f4ecd8', 7.5); petInk(`${sp.name} · ${rankLabel(c)} · ${sp.power} pow · ${ELEMENTS[sp.el].name}`, R.x + 28, R.y + 17, '#9aa4b8', 7, 'left', false); }
+        else { text('🦴', R.x + 13, R.y + R.h / 2, '#e8c8a0', 9); petInk('No card — it just bites', R.x + 28, R.y + R.h / 2, '#c8d0e0', 7.5); }
+        if (on) popupButton({ ...B, label: 'EQUIPPED', primary: true, col: '#ffd860' }, now);
+      } else {
+        const row = bowlTabRows(pr, P)[i];
+        if (row.icon != null) iconCentered('items', row.icon, R.x + 13, R.y + R.h / 2, 13);
+        petInk(row.name, R.x + 28, R.y + 8, '#f4ecd8', 7.5); petInk(row.sub, R.x + 28, R.y + 17, '#9aa4b8', 7, 'left', false);
+        popupButton({ ...B, label: row.right, primary: i > 0, col: '#ffc07a' }, now);
+      }
+    }
+    if (m.tab === 1) { popupButton({ ...PU_SORT, label: `SORT: ${PET_SORTS[pr.petSort || 0]} [O]`, primary: false, col: '#ffd27a' }, now);
+      petInk(`${pr.cards.filter(c => !c.fusion).length} cards · wheel or arrows to scroll`, PU_R.x + 10, PU_SORT.y + PU_SORT.h / 2, '#9aa4b8', 7, 'left', false); }
+    petInk(m.tab === 1 ? 'Its card is the spell it casts, and the shape it transforms into' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false);
+    if (n > PU_VIS[m.tab]) petInk(`${m.scroll + 1}–${Math.min(n, m.scroll + PU_VIS[m.tab])} of ${n}`, PU_R.x + PU_R.w - 10, PU_R.y + PU_R.h - 7, '#9aa4b8', 7, 'right', false);
+  }
+  text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);
+}
+// what a skill can do right now
+function petSkillState(P, key) {
+  const K = PET_SKILLS[key], l = P.sk[key], max = l >= K.max, locked = K.need && !l && (P.layerUses || 0) < K.need;
+  return { K, l, max, locked, can: !max && !locked && P.pts > 0 && !P.dead };
+}
+// one tile of the grid: its socket, name and paw prints for its level, a pulsing + when a point can go here
+function drawPetSkillTile(P, i, m, now) {
+  const key = PET_KEYS[i], R = PU_TILE(i), { K, l, max, locked, can } = petSkillState(P, key), [ic, col] = PET_SK_ICON[key], sel = m.cur === i;
+  ctx.save(); if (sel) { ctx.shadowColor = '#ffcc4a'; ctx.shadowBlur = 5 * RES; }
+  const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h); g.addColorStop(0, sel ? '#3a4460' : puHover(R) ? '#503522' : '#422c1c'); g.addColorStop(1, '#24180f');
+  ctx.fillStyle = g; rrect(ctx, R.x, R.y, R.w, R.h, 5); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = sel ? '#ffd860' : max ? goldFrameGrad(R.y, R.h) : '#4a5468'; ctx.lineWidth = sel ? 1.4 : 0.9; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke();
+  puSocket(R.x + 20, R.y + R.h / 2, 14, ic, col, l > 0, locked);
+  petInk(K.name, R.x + 37, R.y + 18, locked ? '#a0a8b8' : '#f4ecd8', K.name.length > 12 ? 7 : 8);
+  if (locked) {   // the unlock progress instead of paw prints
+    const k = Math.min(1, (P.layerUses || 0) / K.need); ctx.fillStyle = '#160f09'; rrect(ctx, R.x + 38, R.y + 31, 62, 4, 2); ctx.fill();
+    ctx.fillStyle = PET_FORM.col; if (k > 0) { rrect(ctx, R.x + 38, R.y + 31, Math.max(3, 62 * k), 4, 2); ctx.fill(); }
+  } else for (let p = 0; p < K.max; p++) pawPrint(R.x + 43 + p * 12, R.y + 34, 1.5, p < l, p < l ? '#ffd25a' : '#5a6478');
+  if (max) petInk('MAX', R.x + R.w - 7, R.y + R.h - 9, '#ffd25a', 7, 'right');
+  else if (can) {
+    const pk = 0.7 + 0.3 * Math.sin(now / 220); ctx.save(); ctx.globalAlpha = pk; ctx.fillStyle = '#ffd25a'; ctx.beginPath(); ctx.arc(R.x + R.w - 10, R.y + 10, 6, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    petInk('+', R.x + R.w - 10, R.y + 9.6, '#2a1404', 9, 'center');
+  }
+}
+// the panel under the grid: what the chosen skill does now, what the next level adds, and LEARN
+function drawPetSkillDetail(P, key, now) {
+  const D = PU_DETAIL, { K, l, max, locked, can } = petSkillState(P, key), [ic, col] = PET_SK_ICON[key];
+  ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, D.x, D.y, D.w, D.h, 5); ctx.fill();
+  ctx.strokeStyle = goldFrameGrad(D.y, D.h); ctx.lineWidth = 1; rrect(ctx, D.x + 0.5, D.y + 0.5, D.w - 1, D.h - 1, 5); ctx.stroke();
+  puSocket(D.x + 26, D.y + D.h / 2, 19, ic, col, l > 0, locked);
+  const x = D.x + 54, tw = D.w - 54 - 80;
+  drawPix(pixText(K.name, fontPx(11), 700, ['#fff6c8', '#ffd25a', '#d08a20'], '#2a1206'), x, D.y + 12, 'left');
+  petInk(`Lv ${l} / ${K.max}`, D.x + D.w - 10, D.y + 12, '#c8d0e0', 7.5, 'right');
+  const lines = [];
+  if (locked) lines.push([`Unlocks after ${K.need} Layers with it beside you: ${Math.min(K.need, P.layerUses || 0)} / ${K.need}`, '#c8d0e0']);
+  else if (key === 'transform' && l) { lines.push([K.desc(l, P), '#c8d0e0']); lines.push([P.formT > 0 ? `TRANSFORMED: ${Math.ceil(P.formT / 60000)} min left` : P.formCd > 0 ? `Resting: ready in ${Math.ceil(P.formCd / 60000)} min` : 'Ready: it may transform in any fight', '#ffa060']); }
+  else { if (l) lines.push([`Now: ${K.desc(l, P)}`, '#c8d0e0']); if (!max) lines.push([`${l ? 'Next' : 'Learn it'}: ${K.desc(l + 1, P)}`, '#8fffb0']); }
+  let y = D.y + 27;
+  for (const [s, c] of lines) for (const t of wrap(s, tw, 7.5)) { petInk(t, x, y, c, 7.5, 'left', false); y += 10; }
+  popupButton({ ...PU_LEARN, label: max ? 'MAXED' : locked ? 'LOCKED' : can ? 'LEARN' : P.dead ? 'REVIVE IT' : 'NO POINTS', primary: can, col: '#ffd860' }, now);
+}
+
+// ---- the dog's needs: hunger, a fallen dog, feeding and reviving
+// Hunger drains 1 point every 5 s while the dog is out; an empty bowl halves its bite and it slowly loses HP. Feed it
+// from the PARTNER menu (or let Auto Feast do it). When it falls it stays down until you spend 20 food on reviving it.
+const PET_HUNGER_MS = 5000, PET_REVIVE_FOOD = 20;
+const plainFoods = pr => Object.keys(pr.items || {}).filter(id => pr.items[id] > 0 && ITEMS[id] && (ITEMS[id].kind === 'crop' || ITEMS[id].kind === 'food'))
+  .sort((a, b) => ITEMS[a].sell - ITEMS[b].sell);
+const edibleCount = pr => Object.keys(pr.items || {}).filter(id => ITEMS[id] && ['crop', 'food', 'meal'].includes(ITEMS[id].kind)).reduce((t, id) => t + (pr.items[id] || 0), 0);
+function payFood(pr, n) {
+  if (edibleCount(pr) < n) return false;
+  const ids = Object.keys(pr.items || {}).filter(id => ITEMS[id] && ['crop', 'food', 'meal'].includes(ITEMS[id].kind)).sort((a, b) => ITEMS[a].sell - ITEMS[b].sell);
+  for (const id of ids) { const k = Math.min(n, pr.items[id]); addItem(pr, id, -k); n -= k; if (!n) break; }
+  return true;
+}
+function feedPet(game, auto, kind = 'pet') {
+  const pr = game.profile, P = petOf(pr, kind); if (!P || P.dead) return false;
+  if (P.hunger >= 100) { if (!auto) game.toast(`Your ${petWord(kind)} is full`, '#c9c1a8'); return false; }
+  const id = plainFoods(pr)[0];
+  if (!id) { if (!auto) game.toast('No food to give it — crops, bread or meat', '#ff8a8a'); return false; }
+  addItem(pr, id, -1); P.hunger = Math.min(100, P.hunger + (ITEMS[id].hunger || 10));
+  game.toast(`${auto ? 'Auto Feast: f' : 'F'}ed your ${petWord(kind)} ${ITEMS[id].name} · hunger ${Math.round(P.hunger)}/100`, '#ffd27a');
+  return true;
+}
+function revivePet(game, kind = 'pet') {
+  const pr = game.profile, P = petOf(pr, kind); if (!P || !P.dead) return;
+  const have = edibleCount(pr);
+  if (have < PET_REVIVE_FOOD) { game.toast(`Reviving your ${petWord(kind)} takes ${PET_REVIVE_FOOD} food — you have ${have}`, '#ff8a8a'); return; }
+  let need = PET_REVIVE_FOOD;   // the cheapest food goes first
+  const ids = Object.keys(pr.items).filter(id => ITEMS[id] && ['crop', 'food', 'meal'].includes(ITEMS[id].kind)).sort((a, b) => ITEMS[a].sell - ITEMS[b].sell);
+  for (const id of ids) { const k = Math.min(need, pr.items[id]); addItem(pr, id, -k); need -= k; if (!need) break; }
+  P.dead = false; P.hunger = 100;
+  game.toast(`Your ${petWord(kind)} is back on its feet!`, '#ffd27a'); game.save(); respawnDog(game, kind);
+}
+// once a second: hunger, starving, Auto Feast for the dog
+function petTick(game, w, dt) { for (const k of petsOf(game.profile)) petTickOne(game, w, dt, k); }
+function petTickOne(game, w, dt, kind) {
+  const pr = game.profile, P = petOf(pr, kind); if (!P || P.dead) return;
+  if (P.formCd > 0) P.formCd -= dt;
+  if (P.formT > 0 && (P.formT -= dt) <= 0) petRevert(game, w, P);
+  const d = petActor(w, kind); if (!d) return;
+  P.hungerAcc = (P.hungerAcc || 0) + dt;
+  const hungerMs = PET_HUNGER_MS / (1 - P.sk.light * 0.15);   // LIGHT EATER
+  while (P.hungerAcc >= hungerMs) { P.hungerAcc -= hungerMs; P.hunger = Math.max(0, P.hunger - 1); }
+  // TRANSFORMATION: now and again in a fight
+  P.formRoll = (P.formRoll || 0) + dt;
+  if (P.formRoll >= 1000) { P.formRoll = 0;
+    if (P.sk.transform && !(P.formT > 0) && !(P.formCd > 0) && !w.peaceful && nearestEnemy(w, d, 150) && Math.random() < PET_FORM.chance) petTransform(game, w, d, P); }
+  // QUICK MEND: it heals itself every second
+  if (P.sk.mend && d.hp < d.maxHp && !d.dying) d.hp = Math.min(d.maxHp, d.hp + d.maxHp * petMendPct(P.sk.mend) / 100 * dt / 1000);
+  // HEALING LICK: when you are hurt and it is beside you, it licks your wounds — more, and more often, each level
+  const hl = P.sk.heal, owner = w.player;
+  if (hl && (d.healT = (d.healT || 0) - dt) <= 0 && owner && !owner.dead && owner.hp < owner.maxHp * 0.9 && dist(d, owner) < 90) {
+    d.healT = petHealSec(hl) * 1000;
+    const amt = Math.round(owner.maxHp * petHealPct(hl) / 100);
+    heal(w, owner, amt, true);
+    floatText(w, owner.x, owner.y - 46, `+${amt} ♥`, '#8fffb0', 8);
+    for (let i = 0; i < 6; i++) w.particles.push({ x: d.x, y: d.y - 10, vx: (owner.x - d.x) * 2 + rand(-20, 20), vy: (owner.y - d.y) * 2 - 40 + rand(-20, 20), t: 0, life: 520, col: i % 2 ? '#ff9ab8' : '#8fffb0', size: 2, drag: 0.92 });
+    w.rings.push({ x: owner.x, y: owner.y, r: 18, t: 0, col: '#8fffb0' });
+  }
+  if (d.form && (d.howlT = (d.howlT || 0) - dt) <= 0) {   // Beast Soul: a howl that blasts the foes around it
+    d.howlT = 2200;
+    const foes = enemiesOf(w, d).filter(o => dist(o, d) < 60);
+    if (foes.length) {
+      w.rings.push({ x: d.x, y: d.y, r: 56, t: 0, col: PET_FORM.col }, { x: d.x, y: d.y, r: 34, t: -90, col: PET_FORM.mote });
+      floatText(w, d.x, d.y - 40, 'HOWL!', PET_FORM.mote, 8);
+      strike(w, d, d.x, d.y, 60, 60, { base: d.atk * 1.2, el: 'fire', spell: true, pop: 140, push: 70 });
+    }
+  }
+  d.hungerMul = P.hunger <= 0 ? 0.5 : 1;   // an empty bowl: half bite…
+  if (P.hunger <= 0 && !d.dying) d.hp = Math.max(1, d.hp - d.maxHp * 0.01 * dt / 1000);   // …and it slowly weakens
+  P.feedT = (P.feedT || 0) + dt;
+  if (P.feedT > 1000) { P.feedT = 0; const L = (pr.farmer && pr.farmer.sk && pr.farmer.sk.autoEat) || 0; if (L && P.hunger < autoEatAt(L)) feedPet(game, true, kind); }
+}
+// over the dog's head: just its HP as a small ring (green, red when low); hunger and level live on its HUD button
+function drawPetBars(a, y) {
+  if (a.netOf) { drawNetPetBars(a, y); return; }   // (a co-op friend's: netpets.js)
+  if (a.heroPartner) { drawPartnerBars(a, y); return; }
+  const P = window.GAME && petOf(GAME.profile, a.petKind); if (!P) return;
+  if (a.form) drawBeastSoul(a, y);
+  const cy = y - (a.h || 19) * (a.scale || 1) - 6, hp = Math.max(0, Math.min(1, a.hp / a.maxHp));
+  drawMiniCapsule(a.x, cy - 3, 16, hp);   // (a small capsule like the other companions': world.js)
+}
+// BEAST SOUL, the hound's own Layer: an ember-orange ground glow, flickering flame tongues round its feet and paw-print
+// motes drifting up
+function drawBeastSoul(a, y) {
+  const now = performance.now();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(a.x, a.y, 0, a.x, a.y, 22); g.addColorStop(0, `rgba(${PET_FORM.glow},0.5)`); g.addColorStop(1, `rgba(${PET_FORM.glow},0)`);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(a.x, a.y, 22, 8, 0, 0, Math.PI * 2); ctx.fill();
+  for (let i = 0; i < 6; i++) {   // flame tongues
+    const an = i / 6 * Math.PI * 2 + now / 600, fx = a.x + Math.cos(an) * 12, fy = a.y + Math.sin(an) * 4, hgt = 6 + 4 * Math.sin(now / 90 + i * 1.7);
+    ctx.fillStyle = i % 2 ? PET_FORM.col : PET_FORM.mote; ctx.globalAlpha = 0.65;
+    ctx.beginPath(); ctx.moveTo(fx - 2, fy); ctx.quadraticCurveTo(fx, fy - hgt * 1.3, fx + 2, fy); ctx.fill();
+  }
+  for (let i = 0; i < 4; i++) {   // paw motes
+    const k = ((now / 1600) + i / 4) % 1, px = Math.round(a.x - 10 + i * 7 + Math.sin(k * 6 + i) * 2), py = Math.round(a.y - 4 - k * 34);
+    ctx.globalAlpha = Math.sin(k * Math.PI) * 0.9; ctx.fillStyle = PET_FORM.mote;
+    ctx.fillRect(px, py, 2, 2); ctx.fillRect(px - 2, py - 2, 1, 1); ctx.fillRect(px, py - 3, 1, 1); ctx.fillRect(px + 2, py - 2, 1, 1);
+  }
+  ctx.restore();
+}
+// the dog sniffs out black holes: a violet paw arrow on the ground round the hero, pointing to the nearest open one
+const HOLE_SNIFF_M = 100;   // how far away the hound can smell a black hole
+function drawHoleCompass(w, now) {
+  const P = window.GAME && petOf(GAME.profile); if (!P || P.dead || !w.caves || !w.actors.some(a => a.pet && !a.dead)) return;
+  const p = w.player; let best = null, bd = Infinity;
+  for (const c of w.caves) if (c.open) { const d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
+  if (!best || bd < 170 || bd / T > HOLE_SNIFF_M) return;   // only within HOLE_SNIFF_M metres (and not once you are on top of it)
+  // a bold violet arrow on a ring well clear of the hero (drawn over everyone), its tip nudging toward the hole, with
+  // the distance on a dark pill beside it
+  const an = Math.atan2(best.y - p.y, best.x - p.x), r = 46 + Math.sin(now / 260) * 3, cx0 = p.x, cy0 = p.y - 12;
+  const ax = cx0 + Math.cos(an) * r, ay = cy0 + Math.sin(an) * r * 0.7, pulse = 0.8 + 0.2 * Math.sin(now / 200);
+  ctx.save(); ctx.translate(ax, ay); ctx.rotate(an);
+  ctx.shadowColor = '#b06bff'; ctx.shadowBlur = 6 * RES;
+  const arrow = s => { ctx.beginPath(); ctx.moveTo(12 * s, 0); ctx.lineTo(-6 * s, -8 * s); ctx.lineTo(-2 * s, 0); ctx.lineTo(-6 * s, 8 * s); ctx.closePath(); };
+  ctx.fillStyle = '#302014'; arrow(1.25); ctx.fill(); ctx.shadowBlur = 0;
+  ctx.fillStyle = `rgba(200,140,255,${pulse})`; arrow(1); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.moveTo(10, 0); ctx.lineTo(-3, -5); ctx.lineTo(-1, -1); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  const s = `🐾 black hole · ${Math.round(bd / T)} m`, tw = textW(s, 6) + 10, lx = ax, ly = ay + (Math.sin(an) > 0.3 ? 14 : -14);
+  ctx.fillStyle = 'rgba(40,26,17,0.85)'; rrect(ctx, lx - tw / 2, ly - 5.5, tw, 11, 5.5); ctx.fill();
+  ctx.strokeStyle = '#b06bff'; ctx.lineWidth = 0.8; rrect(ctx, lx - tw / 2 + 0.4, ly - 5.1, tw - 0.8, 10.2, 5.1); ctx.stroke();
+  text(s, lx, ly + 0.3, '#ecd8ff', 6);
+}
+
+// ---- the dog's own HUD button, left of the skill bar: a round gold socket with the hound in it, its HP as the outer
+// ring and its hunger as the inner one, its level, the N key; greyed with REVIVE when it has fallen. Click: PARTNER.
+const DOG_BTN = { x: 142, y: VH - 39, yUp: VH - 66, r: 14 };
+function drawDogButton(game, now) { petsOf(game.profile).forEach((k, i) => drawPetButton(game, now, k, i)); }
+function drawPetButton(game, now, kind, slot) {
+  const pr = game.profile, P = petOf(pr, kind), w = game.world; if (!P || !w || game.menu) return;
+  // (2026-11-27, the user: "pet and level card slot over lap": the level slot, lvslot.js, sits where this button was; with a level
+  // card set, the button moves up above it, its N key clear of the slot's top edge)
+  const r = DOG_BTN.r, y = typeof lvCard === 'function' && lvCard(pr) ? DOG_BTN.yUp : DOG_BTN.y, x = DOG_BTN.x - slot * 40, d = petActor(w, kind), hp = P.dead ? 0 : d ? d.hp / d.maxHp : 1;
+  const hov = Math.hypot(mouse.x - x, mouse.y - y) < r + 3;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 4 * RES; ctx.shadowOffsetY = 1.5 * RES;
+  const rim = ctx.createLinearGradient(0, y - r - 4, 0, y + r + 4); rim.addColorStop(0, '#fff2b8'); rim.addColorStop(0.5, '#e0a63a'); rim.addColorStop(1, '#8a5210');
+  ctx.fillStyle = rim; ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  const well = ctx.createRadialGradient(x, y - 4, 2, x, y, r + 2); well.addColorStop(0, P.dead ? '#3a3440' : '#3a2a18'); well.addColorStop(1, '#0e0806');
+  ctx.fillStyle = well; ctx.beginPath(); ctx.arc(x, y, r + 2, 0, Math.PI * 2); ctx.fill();
+  // HP (outer) and hunger (inner) rings
+  const ring = (rr, frac, col, wd) => { ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = wd; ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.stroke();
+    if (frac > 0) { ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(x, y, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, frac)); ctx.stroke(); } };
+  ring(r + 1, hp, hp > 0.3 ? '#5ad84a' : '#ff5a4a', 2.2); ring(r - 2.2, P.hunger / 100, P.hunger > 30 ? '#ffb040' : '#ff6a3a', 1.6);
+  // the hound
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 3.5, 0, Math.PI * 2); ctx.clip();
+  if (P.dead) ctx.filter = 'grayscale(1) brightness(0.6)'; else if (kind === 'wolf') ctx.filter = WOLF_FILTER; else if (kind === 'drake' && drakeHatched(P)) ctx.filter = DRAKE.stages[drakeStage(P)].glow;
+  if (kind === 'drake' && !drakeHatched(P)) drawDrakeEgg(x, y, 0.62); else monsterPreview(DOG_SP, x - 10, y - 11, 20, 20, 0, 0, 'idle'); ctx.restore();   // (a still portrait: it doesn't breathe)
+  if (P.dead) { text('REVIVE', x, y + 1, '#ff9a8a', 5.5); }
+  if (hov) { ctx.strokeStyle = `rgba(255,240,180,${0.6 + 0.3 * Math.sin(now / 200)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r + 4.5, 0, Math.PI * 2); ctx.stroke(); }
+  // level badge and key
+  ctx.fillStyle = '#302014'; ctx.beginPath(); ctx.arc(x + r - 1, y - r + 2, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.8; ctx.stroke();
+  text(String(P.lv), x + r - 1, y - r + 2.4, '#ffe9a8', 5);
+  if (P.pts > 0) { ctx.fillStyle = `rgba(143,255,176,${0.7 + 0.3 * Math.sin(now / 200)})`; ctx.beginPath(); ctx.arc(x - r + 1, y - r + 2, 2.5, 0, Math.PI * 2); ctx.fill(); }   // points to spend
+  if (!slot) keyGem('N', x - 4, y + r + 5);
+  if (clicked(x - r - 4, y - r - 4, (r + 4) * 2, (r + 4) * 2)) game.openMenu(petMenu(kind));
+}
+
+// let a pet go: it leaves for good (its card goes back to your collection), and its place is free for another
+function releasePet(game, kind) {
+  const pr = game.profile, P = pr[kind]; if (!P) return; const w = game.world;
+  if (w) for (const a of w.actors) if (a.pet && a.petKind === kind && a.owner === w.player) { a.remove = true; w.rings.push({ x: a.x, y: a.y, r: 20, t: 0, col: '#ffd27a' }); }
+  delete pr[kind]; game.toast(`Your ${petWord(kind)} runs off into the Wilds. Farewell!`, '#ffd27a'); game.save();
+  const left = petsOf(pr); game.closeMenu(); if (left.length) game.openMenu(petMenu(left[0]));
+}
+// a new pet only when there is room (three at most)
+function petRoom(game) { const pr = game.profile; if (petsOf(pr).length < PET_MAX) return true; game.toast(`You already have ${PET_MAX} pets. Let one go first (N, then L)`, '#ff9a7a'); return false; }
+
+;
+// ==== js/wanderers.js ====
+'use strict';
+// WANDERERS: each trip out, every zone gets two travellers — villagers far from home, marked with a gold "!" — in two
+// random areas of the zone, never next to each other. Walk up and press Enter for something random:
+//   BLESSING    a permanent boost (ATK, max HP, DEF or crit), bigger in the later zones          ~45%
+//   GEAR        a high-grade piece of gear (the zone's top rank +1), dropped at your feet         ~40%
+//   QUEST       now and then a BLACK HOLE QUEST, only done inside a black hole                    ~15%
+// Black hole quests: you carry up to three; they show in the quest tracker (violet), and the reward (gold, coins and
+// a card) comes the moment the boss falls.
+//   SLAY        defeat a black hole boss
+//   RANKED      defeat a black hole boss of rank X or higher (let the hole feed first)
+//   SWIFT       defeat a black hole boss within 60 s of stepping in
+//   UNSCATHED   defeat a black hole boss without dropping below half HP
+
+const WANDER_NPCS = ['101', '102', '103', '105', '106', '108', '109', '110', '112', '113', '114', '115', '117', '118', '119', '121', '124', '125', '126', 'z044', 'z048', 'z075', 'z079', 'z082', 'z084', 'z085', 'z113', 'z116', 'z117', '131'];
+const HOLE_QUESTS = {
+  slay:      { title: 'Into the Dark',    line: () => 'Defeat a black hole boss' },
+  ranked:    { title: 'Fed to the Brim',  line: q => `Defeat a rank ${RANKS[q.rank]}+ black hole boss` },
+  swift:     { title: 'In and Out',       line: () => 'Defeat a black hole boss within 60 s' },
+  unscathed: { title: 'Not a Scratch',    line: () => 'Defeat a black hole boss above half HP' },
+};
+const HOLE_QUEST_MAX = 3;
+// the permanent blessings a traveller can grant (pr.perm, added to your stats in profileStats); bigger in later zones
+const BLESSINGS = [
+  { k: 'atk', amt: z => 1 + z, fmt: v => `+${v} ATK` },
+  { k: 'hp', amt: z => 12 + z * 10, fmt: v => `+${v} max HP` },
+  { k: 'def', amt: z => 1 + z, fmt: v => `+${v} DEF` },
+  { k: 'crit', amt: z => 1, fmt: v => `+${v}% crit` },
+];
+function permStats(pr, st) { const P = pr.perm; if (!P) return; for (const k in P) st[k] = (st[k] || 0) + P[k]; }
+const WANDER_LINES = {
+  give: ['A black hole swallowed my caravan. Go in and {q} — please!', 'They say heroes are made inside black holes. Prove it: {q}.',
+         'I will pay well if you {q}. Only the brave come back out.'],
+  full: ['You already carry three such tasks — finish one first.'],
+  gear: ['I have no use for this any more. Take it — it is fine work.', 'Found this in a ruin. It will serve you better than me.'],
+  bless: ['Kneel, hunter… there. A blessing from the old ways — it will never leave you.', 'Let me share a little of my strength. Keep it always.'],
+  done: ['Safe travels, hunter.', 'Thank you again!', 'May the dark spit you back out.'],
+};
+const wanderName = id => { const c = NPC_CARDS && NPC_CARDS['n' + id]; return c ? c[1] : 'Traveller'; };
+
+function updateWanderers(game, w, dt) {
+  if (!w.overworld || w.interior) return;
+  w.wanderT = (w.wanderT || 0) - dt; if (w.wanderT > 0) return; w.wanderT = 500;
+  const p = w.player, R = regionAt(p.x);
+  w.wanderers = w.wanderers || {}; w.wanderPlan = w.wanderPlan || {};
+  if (inTown(p.x)) { w.wanderers = {}; w.wanderPlan = {}; return; }   // back home: a fresh set next trip
+  if (!R || R.zone < 0) return;
+  if (!w.wanderPlan[R.zone]) {   // this trip's two areas for the zone: random, at least one area apart
+    const keys = zoneRegions(R.zone).filter(q => !q.subOf).sort((a, b) => a.ox - b.ox).map(q => q.key);
+    const a = randi(0, keys.length - 1); let b = a;
+    for (let k = 0; k < 40 && Math.abs(b - a) < 2; k++) b = randi(0, keys.length - 1);
+    w.wanderPlan[R.zone] = Math.abs(b - a) >= 2 ? [keys[a], keys[b]] : [keys[a]];
+  }
+  if (!w.wanderPlan[R.zone].includes(R.key) || w.wanderers[R.key]) return;
+  for (let k = 0; k < 80; k++) {   // somewhere open in this area
+    const x = (R.ox + rand(3, R.w - 3)) * T, y = (R.oy + rand(3, R.h - 3)) * T;
+    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 10) || Math.hypot(x - p.x, y - p.y) < 90) continue;
+    const id = pick(WANDER_NPCS.filter(i => D.npcs[i])), a = baseActor('npc', 2, x, y);
+    Object.assign(a, { npc: id, label: wanderName(id), h: 26, home: { x, y }, ai: { t: rand(0, 2000), still: true },   // (they stand where you find them: some travellers' walking frames leave their gear floating)
+      wanderer: { done: false, zone: R.zone, key: R.key }, marker: '#ffd23f' });
+    w.actors.push(a); w.wanderers[R.key] = a;
+    return;
+  }
+  w.wanderers[R.key] = 'none';
+}
+function nearWanderer(w) {
+  const p = w.player; let best = null, bd = 34;
+  for (const a of w.actors) if (a.wanderer && !a.remove) { const d = dist(a, p); if (d < bd) { bd = d; best = a; } }
+  return best;
+}
+function makeHoleQuest(zone, from) {
+  const kind = pick(Object.keys(HOLE_QUESTS)), Z = ZONES[zone];
+  const q = { kind, from, zone, rank: Math.min(9, Z.ranks[0] + 2), gold: 120 + zone * 90, coins: 1 + zone, cardRank: Math.min(9, Z.ranks[0] + 1) };
+  q.title = HOLE_QUESTS[kind].title; q.line = HOLE_QUESTS[kind].line(q);
+  return q;
+}
+function wandererInteract(game, w) {
+  const a = nearWanderer(w); if (!a) return false;
+  const W = a.wanderer, pr = game.profile, p = w.player;
+  a.dir = dirTo(p.x - a.x, p.y - a.y);
+  if (W.done) { game.openDialog(a.label, pick(WANDER_LINES.done), null); return true; }
+  pr.holeQuests = pr.holeQuests || [];
+  const roll = Math.random(), z = W.zone;
+  W.done = true; a.marker = null;
+  if (roll < 0.15 && pr.holeQuests.length < HOLE_QUEST_MAX) {   // now and then: a black hole quest
+    const q = makeHoleQuest(z, a.label); pr.holeQuests.push(q);
+    game.openDialog(a.label, pick(WANDER_LINES.give).replace('{q}', q.line.charAt(0).toLowerCase() + q.line.slice(1)), null);
+    game.toast(`BLACK HOLE QUEST: ${q.line} · reward ${q.gold} G, ${q.coins} coin${q.coins > 1 ? 's' : ''} and a card`, '#c890ff');
+  } else if (roll < 0.55) {   // high-grade gear
+    const g = makeGear(pick(GEAR_SLOTS), Math.min(9, ZONES[z].ranks[1] + 1), pr.cls);
+    w.drops.push({ kind: 'gear', item: g, x: p.x, y: p.y + 8 });
+    game.openDialog(a.label, pick(WANDER_LINES.gear), null);
+    game.toast(`${a.label} gave you ${g.name} [${RANKS[g.tier]}]`, rankColor(g.tier));
+  } else {   // a permanent blessing
+    const B = pick(BLESSINGS), v = B.amt(z);
+    pr.perm = pr.perm || {}; pr.perm[B.k] = (pr.perm[B.k] || 0) + v; game.refreshPlayer();
+    w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#ffd23f' });
+    game.openDialog(a.label, pick(WANDER_LINES.bless), null);
+    game.toast(`Blessing: ${B.fmt(v)} — permanent!`, '#ffd23f');
+  }
+  game.save();
+  return true;
+}
+// a black hole boss fell (called from inside the hole): pay out every quest it satisfies
+function holeQuestBossKill(game, w, rank, m) {
+  const pr = game.profile; if (!pr.holeQuests || !pr.holeQuests.length) return;
+  const ok = q => q.kind === 'slay' || (q.kind === 'ranked' && rank >= q.rank) || (q.kind === 'swift' && (w.caveTime || 0) <= 60000) || (q.kind === 'unscathed' && (w.minHpFrac ?? 1) >= 0.5);
+  const done = pr.holeQuests.filter(ok);
+  pr.holeQuests = pr.holeQuests.filter(q => !ok(q));
+  done.forEach((q, i) => {
+    pr.gold = (pr.gold || 0) + q.gold; pr.coins = (pr.coins || 0) + q.coins;
+    const pool = ZONES[q.zone].mobs.filter(id => D.monsters[id]);
+    w.drops.push({ kind: 'card', item: makeCard(pick(pool), q.cardRank), x: m.x + (i - 1) * 14, y: m.y + 10 });
+    game.toast(`QUEST COMPLETE · ${q.title}: +${q.gold} G, +${q.coins} coin${q.coins > 1 ? 's' : ''} and a card (from ${q.from})`, '#ffd23f');
+  });
+}
+// world-space: the talk prompt over a traveller you are standing by
+function drawWandererPrompt(w) {
+  const a = nearWanderer(w); if (!a) return;
+  text(a.wanderer.done ? 'Enter: talk' : 'Enter: talk  !', a.x, a.y - 48, '#ffe9a8', 7);
+}
+
+;
+// ==== js/story.js ====
+'use strict';
+// GRANDPA: the first time you head out on an adventure, your grandfather is waiting just before the first bridge out
+// of Hearthvale. Rent is due, so he does what he swore he never would and unlocks your full potential (a talk, no
+// EXP), and he hands over 300 G for supplies (the rest of the rent is on you). Once per save (pr.grandpa).
+
+const GRANDPA = { npc: '107', name: 'Grandpa', gold: 300 };
+const GRANDPA_LINES = [
+  'There you are! Before you cross that bridge… sit down a moment, kid.',
+  'The landlord came by again. RENT IS DUE. And you, my dear grandchild, are going to pay it.',
+  'So I am doing what I swore I would never do. I am unlocking your full potential. Hold still!',
+  'Ha! Feel that? That is the power of our family. But power is nothing if you do not know how to use it — you will have to learn that yourself.',
+  'And listen: it is rough out there. Monsters, black holes, worse. Do not get cocky, and come home when you are hurt.',
+  'Here is 300 G for supplies — the rest of the rent is on you. Now get out there and hunt!',
+];
+// the first bridge out of town: the easternmost one (Hearthvale sits at the world's east end)
+function firstBridge() {
+  const B = (WILDS.bridges || []).filter(Boolean); if (!B.length) return null;
+  return B.reduce((a, b) => (b.x1 > a.x1 ? b : a));
+}
+function grandpaTick(game, w, dt) {
+  const pr = game.profile; if (!pr || pr.grandpa || !w.overworld || w.interior || game.menu) return;
+  // LIST2 item 1: a new hero on Grandpa's errand (firstday.js) meets him by the front door instead; his errand-done talk says
+  // the useful parts of this one and sets pr.grandpa, so this bridge Grandpa never comes for them
+  if (pr.firstDay && pr.firstDay.step !== 'done') return;
+  const B = firstBridge(); if (!B) return;
+  const p = w.player, bx = (B.x1 + 1) * T, by = B.y * T + 12;
+  if (p.x < bx - 40 || p.x > bx + 320 || Math.abs(p.y - by) > 260) return;   // only on the way to the bridge
+  let g = w.actors.find(a => a.grandpa);
+  if (!g) {   // he waits at the bridgehead
+    const at = findOpen(w, bx + 34, by);
+    g = baseActor('npc', 2, at.x, at.y);
+    Object.assign(g, { npc: GRANDPA.npc, label: GRANDPA.name, h: 26, home: { x: at.x, y: at.y }, ai: { t: 0, still: true }, grandpa: true, marker: '#ffd23f' });
+    w.actors.push(g);
+  }
+  if (dist(g, p) > 64) return;
+  g.dir = dirTo(p.x - g.x, p.y - g.y);
+  const m = dialogMenu(GRANDPA.name, GRANDPA_LINES[0], null);
+  m.pages = GRANDPA_LINES.slice(1);
+  m.onDone = () => {
+    pr.grandpa = true;
+    pr.gold = (pr.gold || 0) + GRANDPA.gold;
+    w.rings.push({ x: p.x, y: p.y, r: 40, t: 0, col: '#ffd23f' }, { x: p.x, y: p.y, r: 24, t: -120, col: '#ffffff' });
+    game.toast(`Grandpa unlocked your full potential! +${GRANDPA.gold} G — rent is due, hunter`, '#ffd23f');
+    g.marker = null; g.leaveT = 2500;
     game.save();
   };
   game.openMenu(m);
 }
-// the deed: no more rent, no more landlord, the mercenaries called off
-function rentOwned(game, w, R) {
-  R.owned = true; R.owed = false; R.hunted = false; R.back = null; R.lordNext = null; R.due = null;
-  for (const a of w.actors) if (a.hunter && !a.dead) a.remove = true;
-  game.toast('The landlord hands you the deed: the house is yours now. No more rent, ever!', '#ffd23f'); game.save();
-}
-// he goes on his way once paid
-function landlordFade(w, dt) {
-  const L = w.actors.find(a => a.landlord && a.leaveT != null); if (!L) return;
-  L.leaveT -= dt; L.alpha = Math.max(0, Math.min(1, L.leaveT / 1000)); if (L.leaveT <= 0) L.remove = true;
-}
-// the hunt: every so often a pack of mercenaries closes in from off-screen
-function huntTick(game, w, dt) {
-  w.huntT = (w.huntT ?? RENT.first) - dt;
-  if (w.huntT > 0) return;
-  w.huntT = RENT.every;
-  const alive = w.actors.filter(a => a.hunter && !a.dead).length, p = w.player;
-  const n = Math.min(RENT.pack, RENT.max - alive); if (n <= 0) return;
-  for (let i = 0; i < n; i++) {
-    const an = Math.random() * Math.PI * 2, at = findOpen(w, p.x + Math.cos(an) * 230, p.y + Math.sin(an) * 150);
-    w.actors.push(makeMercenary(game.profile, p, at.x, at.y));
-  }
-  game.toast(alive ? 'More mercenaries are coming for the rent!' : "The landlord's mercenaries found you — pay the rent at the bridge to call them off!", '#ff8a6a');
-}
-// a mercenary scaled to the hero: about your HP, a bit under half your attack, your speed, and one of the cards
-function makeMercenary(pr, p, x, y) {
-  const lv = pr.lv || 1, tier = Math.max(0, Math.min(9, Math.floor(lv / 8)));
-  const m = makeMonster('merc', tier, x, y);
-  const pool = SPECIES_IDS.concat(ARCANA_CARDS).filter(id => id !== 'merc');
-  Object.assign(m, {
-    hunter: true, lvl: lv, maxHp: Math.round((p.maxHp || 120) * 1.1), atk: (p.atk || 10) * 0.45 + lv * 0.3, def: (p.def || 0) * 0.5 + lv * 0.3,
-    spd: Math.max(70, (p.spd || 72) * 0.95), crit: 5, pal: 0, scale: 1,
-    spell: cardSpell({ sp: Math.random() < 0.4 ? 'merc' : pick(pool), tier }),   // mercenaries fight with cards
-    ai: { mode: 'hunt', t: rand(0, 600), tx: x, ty: y, cast: rand(1500, 3500) },
-    home: { x, y },
-  });
-  m.hp = m.maxHp;
-  return m;
-}
-
-;
-// ==== js/titles.js ====
-'use strict';
-// TITLES: earned by playing, worn over the hero's head. Six tiers — the harder a title is to earn, the grander it looks:
-//   COMMON     plain silver lettering
-//   UNCOMMON   green lettering on a dark pill
-//   RARE       a glowing sapphire plate with diamond studs
-//   EPIC       an amethyst plate with a light sweeping across it and star studs, gently pulsing
-//   LEGENDARY  a forged gold plate, gold lettering, golden wings and sparkles
-//   MYTHIC     a prism plate whose rim runs through every colour, rainbow lettering, cosmic wings, a crown and
-//              stars orbiting it
-// Progress comes from the profile (level, cards, the hound, Layer mastery) and a few counters kept in pr.stats
-// (bumpStat). pr.titles = { id: time earned }, pr.title = the one you wear. Y opens the TITLES screen. The title you wear
-// also gives its passives (TITLE_PASSIVES): one per tier step, stronger the higher the tier.
-
-const TITLE_TIERS = [
-  { name: 'COMMON', col: '#d8dce4' }, { name: 'UNCOMMON', col: '#7aea8a' }, { name: 'RARE', col: '#6ac8ff' },
-  { name: 'EPIC', col: '#c88aff' }, { name: 'LEGENDARY', col: '#ffd23f' }, { name: 'MYTHIC', col: '#ff8aff' },
+// after the talk he heads home (fades out), and calls back over his shoulder: he is keeping your dog until you farm
+const GRANDPA_DOG_LINES = [
+  'Oh! One more thing, kid — I am keeping your dog until you prove you can feed it.',
+  'Grow some crops on the farm beside the house. When you reach Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring the pup back to you.',
 ];
-const titleStat = (pr, k) => (pr.stats && pr.stats[k]) || 0;
-const maxCardTier = pr => pr.cards.reduce((m, c) => Math.max(m, c.tier || 0), -1);
-const cardsAtLeast = (pr, t) => pr.cards.filter(c => (c.tier || 0) >= t).length;
-const partnerDays = pr => { const P = pr.partner; return P ? (P.fellOn || dayNo()) - (P.since || dayNo()) : 0; };
-const layerMaxed = pr => Object.values(pr.layerM || {}).some(M => LAYER_SK_KEYS.every(k => (M.sk[k] || 0) >= LAYER_SKILLS[k].max));
-// [id, name, tier, what to do, progress (pr) → [have, need]]
-const TITLE_LIST = [
-  ['novice',      'Novice Hunter',        0, 'Reach level 12',                           pr => [pr.lv, 12]],
-  ['squasher',    'Slime Squasher',       0, 'Defeat 400 monsters',                      pr => [titleStat(pr, 'kills'), 400]],
-  ['greenthumb',  'Green Thumb',          0, 'Reach Farm Level 8',                       pr => [(pr.farmer && pr.farmer.lv) || 1, 8]],
-  ['petpal',      'Best Friend',          0, 'Raise your hound to level 10',             pr => [(pr.pet && pr.pet.lv) || 0, 10]],
-  ['hunter',      'Monster Hunter',       1, 'Defeat 3,000 monsters',                    pr => [titleStat(pr, 'kills'), 3000]],
-  ['collector',   'Card Collector',       1, 'Own 150 cards at once',                    pr => [pr.cards.length, 150]],
-  ['tenant',      'Good Tenant',          1, 'Pay the rent 3 times (the house is yours)', pr => [titleStat(pr, 'rentPaid'), 3]],
-  ['ironwall',    'Iron Wall',            1, 'Land 250 perfect parries',                 pr => [titleStat(pr, 'parries'), 250]],
-  ['veteran',     'Veteran',              2, 'Reach level 45',                           pr => [pr.lv, 45]],
-  ['voidwalker',  'Void Walker',          2, 'Defeat 25 black hole bosses',              pr => [titleStat(pr, 'holeBosses'), 25]],
-  ['alchemist',   'Alchemist',            2, 'Fuse cards successfully 150 times',        pr => [titleStat(pr, 'fusions'), 150]],
-  ['mercbane',    'Mercenary Bane',       2, "Defeat 200 of the landlord's mercenaries", pr => [titleStat(pr, 'mercs'), 200]],
-  ['champion',    'Champion of the Wilds', 3, 'Defeat 25,000 monsters',                  pr => [titleStat(pr, 'kills'), 25000]],
-  ['beastmaster', 'Beastmaster',          3, 'Raise your hound to level 60',             pr => [(pr.pet && pr.pet.lv) || 0, 60]],
-  ['transcend',   'Transcendent',         3, 'Use your Layer 2,000 times',               pr => [titleStat(pr, 'layers'), 2000]],
-  ['giantslayer', 'Giant Slayer',         3, 'Defeat 300 mini bosses',                   pr => [titleStat(pr, 'miniBosses'), 300]],
-  ['legend',      'Legend Bearer',        4, 'Own 8 cards of rank SSS or higher at once', pr => [cardsAtLeast(pr, 8), 8]],   // (one lucky summon was enough before)
-  ['abyss',       'Abyss Conqueror',      4, 'Defeat 150 black hole bosses',             pr => [titleStat(pr, 'holeBosses'), 150]],
-  ['layermaster', 'Layer Master',         4, 'Max every skill of one Layer',             pr => [layerMaxed(pr) ? 1 : 0, 1]],
-  ['living',      'Living Legend',        4, 'Reach level 85',                           pr => [pr.lv, 85]],
-  ['chosen',      "Zenonia's Chosen",     5, 'Own 6 SSS+ cards at once',                 pr => [cardsAtLeast(pr, 9), 6]],
-  ['godslayer',   'Godslayer',            5, 'Defeat 500 black hole bosses',             pr => [titleStat(pr, 'holeBosses'), 500]],
-  ['eternal',     'The Eternal',          5, `Reach level ${MAX_LV}`,                      pr => [pr.lv, MAX_LV]],   // (2026-11-26: was 99; the level limit is now 100)
-  ['trialmaster', 'Trial Master',         4, 'Clear 3 Trials of the Sun',                pr => [pr.trial ? pr.trial.tier - 1 : 0, 3]],
-  ['angler',      'Master Angler',        3, 'Fill every page of the Fish Book',         pr => [pr.town ? Object.keys(pr.town.fish).length : 0, FISH.flat().length]],
-  ['tablemaster', 'Master of the Table',  3, 'Beat all five at the Lantern Table',        pr => [pr.town ? Object.keys(pr.town.duels).length : 0, 5]],
-  ['townfriend',  'Friend of the Four Towns', 4, 'Reach Renown 5 in all four towns',      pr => [[0, 1, 2, 3].filter(i => tlLevel(pr, i) >= 5).length, 4]],
-  ['wakebreaker', 'Sleeper\'s Bane',      4, 'Finish The Purple Mitten',                  pr => [pr.frostCharm ? 1 : 0, 1]],
-  ['gatebreaker', 'Gatebreaker',          3, 'Beat 40 evil NPCs in the Dark Court',       pr => [titleStat(pr, 'evils'), 40]],
-  ['sworn',       'Sworn Companions',     2, 'Keep your partner alive for 10 days',       pr => [partnerDays(pr), 10]],
-  ['sunbearer',   'Sunbearer',            5, 'Buy it at the Sigil Exchange',             pr => [pr.trial && pr.trial.bought.title ? 1 : 0, 1]],
-].map(([id, name, tier, how, prog]) => ({ id, name, tier, how, prog }));
-const TITLE_BY = Object.fromEntries(TITLE_LIST.map(t => [t.id, t]));
-// Every title carries passives while you wear it: one per tier step (COMMON 1 … MYTHIC 6), and each at a strength
-// that climbs with the tier (rank tier × 2, so a MYTHIC passive is as strong as an SSS+ card's)
-const TITLE_PASSIVES = {
-  novice: ['swift'], squasher: ['brutal'], greenthumb: ['regen'], petpal: ['hide'],
-  hunter: ['brutal', 'crit'], collector: ['mana', 'evade'], tenant: ['barrier', 'regen'], ironwall: ['hide', 'thorns'],
-  veteran: ['brutal', 'hide', 'crit'], voidwalker: ['evade', 'vamp', 'mana'], alchemist: ['mana', 'burst', 'barrier'], mercbane: ['crit', 'unstop', 'vamp'],
-  champion: ['brutal', 'crit', 'frenzy', 'swift'], beastmaster: ['frenzy', 'hide', 'regen', 'thorns'], transcend: ['mana', 'barrier', 'last', 'swift'], giantslayer: ['brutal', 'unstop', 'last', 'crit'],
-  legend: ['brutal', 'crit', 'vamp', 'hide', 'frenzy'], abyss: ['last', 'vamp', 'unstop', 'barrier', 'brutal'], layermaster: ['mana', 'frenzy', 'swift', 'crit', 'burst'], living: ['hide', 'regen', 'brutal', 'evade', 'barrier'],
-  chosen: ['brutal', 'crit', 'vamp', 'hide', 'frenzy', 'swift'], godslayer: ['brutal', 'last', 'unstop', 'vamp', 'crit', 'barrier'], eternal: ['regen', 'hide', 'mana', 'evade', 'brutal', 'frenzy'],
-  angler: ['regen', 'mana', 'evade', 'hide'], tablemaster: ['crit', 'burst', 'mana', 'evade'], townfriend: ['regen', 'hide', 'barrier', 'brutal', 'swift'],
-  wakebreaker: ['hide', 'barrier', 'regen', 'brutal', 'crit'], sworn: ['hide', 'regen', 'barrier'], gatebreaker: ['brutal', 'evade', 'vamp', 'crit'],
-  trialmaster: ['brutal', 'hide', 'crit', 'barrier', 'last'], sunbearer: ['brutal', 'crit', 'hide', 'vamp', 'barrier', 'regen'],
-};
-const titlePassiveList = t => (TITLE_PASSIVES[t.id] || []).map(id => ({ id, tier: Math.min(9, t.tier * 2), mul: 1, trait: null }));
-// the worn title's passives (defs.js profileStats adds them to the hero's)
-function titlePassives(pr) { const t = TITLE_BY[pr && pr.title]; return t && pr.titles && pr.titles[t.id] ? titlePassiveList(t) : []; }
-const titlePassiveText = t => titlePassiveList(t).map(p => `${PASSIVES[p.id].name} ${PASSIVES[p.id].fmt(passiveValue(p.id, p.tier))}`);
-
-function bumpStat(key, n = 1) {
-  const pr = window.GAME && GAME.profile; if (!pr) return;
-  pr.stats = pr.stats || {}; pr.stats[key] = (pr.stats[key] || 0) + n;
-}
-// once a second: any title newly earned is awarded (and worn, if it outranks the one you wear)
-function titlesTick(game, dt) {
-  const pr = game.profile; if (!pr || game.scene !== 'world') return;
-  game.titleT = (game.titleT || 0) + dt; if (game.titleT < 1000) return; game.titleT = 0;
-  pr.titles = pr.titles || {};
-  for (const t of TITLE_LIST) {
-    if (pr.titles[t.id]) continue;
-    const [have, need] = t.prog(pr); if (have < need) continue;
-    pr.titles[t.id] = Date.now();
-    const cur = TITLE_BY[pr.title];
-    if (!cur || t.tier >= cur.tier) { pr.title = t.id; game.refreshPlayer(); }
-    (game.titleQ = game.titleQ || []).push(t.id);
-    game.toast(`New title: ${t.name} (${TITLE_TIERS[t.tier].name}) — press Y to see your titles`, TITLE_TIERS[t.tier].col);
-    game.save();
+function grandpaFade(game, w, dt) {
+  const g = w.actors.find(a => a.grandpa && a.leaveT != null); if (!g) return;
+  g.leaveT -= dt; g.alpha = Math.max(0, Math.min(1, g.leaveT / 1000));
+  if (g.leaveT <= 0 && !game.menu) {
+    g.remove = true;
+    const m = dialogMenu('Grandpa (calling from the road)', GRANDPA_DOG_LINES[0], null); m.pages = GRANDPA_DOG_LINES.slice(1);
+    game.openMenu(m);
   }
-}
-
-// ---- the badge itself, centred on (cx, cy); s scales it
-function drawTitleBadge(t, cx, cy, s, now) {
-  const tier = t.tier, size = (6 + tier * 0.35) * s, tw = textW(t.name, size, true), w = tw + (10 + tier * 4) * s, h = (9 + tier * 0.8) * s, x = cx - w / 2, y = cy - h / 2;
-  const hue = (now / 12) % 360, rain = k => `hsl(${(hue + k) % 360},100%,68%)`;
-  ctx.save();
-  if (tier >= 4) {   // wings behind the plate
-    const R = w * 0.92;   // (drawWingPair hangs the wings R * 0.3 above y and R * 0.55 out: level them with the plate's ends)
-    drawWingPair(cx, cy + R * 0.3 - h * 0.2, tier === 5 ? 'cosmic' : 'gold', h * (tier === 5 ? 2.4 : 2), R, now, 1, tier === 5);
-  }
-  if (tier === 0) { text(t.name, cx, cy, '#e8ecf4', size); ctx.restore(); return w; }
-  // the plate
-  const plate = [null, ['rgba(8,28,14,0.88)', 'rgba(8,28,14,0.88)'], ['#0c2a5a', '#2e1e13'], ['#3a1666', '#382518'], ['#3a2008', '#120802'], ['#2e1e13', '#08040e']][tier];
-  ctx.shadowColor = tier === 5 ? rain(0) : TITLE_TIERS[tier].col; ctx.shadowBlur = (tier >= 2 ? 3 + tier * 1.5 : 0) * RES * (tier === 3 ? 0.8 + 0.4 * Math.sin(now / 300) : 1);
-  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, plate[0]); g.addColorStop(1, plate[1]);
-  ctx.fillStyle = g; rrect(ctx, x, y, w, h, h / 2); ctx.fill(); ctx.shadowBlur = 0;
-  ctx.lineWidth = Math.max(0.6, (0.6 + tier * 0.15) * s);
-  if (tier === 5) { const rg = ctx.createLinearGradient(x, 0, x + w, 0); for (let i = 0; i <= 6; i++) rg.addColorStop(i / 6, rain(i * 60)); ctx.strokeStyle = rg; }
-  else ctx.strokeStyle = tier === 4 ? goldFrameGrad(y, h) : TITLE_TIERS[tier].col;
-  rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, h / 2 - 0.5); ctx.stroke();
-  if (tier === 3 || tier === 5) {   // a light sweeping across
-    ctx.save(); rrect(ctx, x, y, w, h, h / 2); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
-    const sx = x - 20 * s + ((now / 1600) % 1.4) * (w + 40 * s), sw = ctx.createLinearGradient(sx, 0, sx + 16 * s, 0);
-    sw.addColorStop(0, 'rgba(255,255,255,0)'); sw.addColorStop(0.5, 'rgba(255,255,255,0.45)'); sw.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sw; ctx.fillRect(sx, y, 16 * s, h); ctx.restore();
-  }
-  // studs at the ends
-  if (tier >= 2) {
-    const stud = tier === 2 ? '◆' : tier === 3 ? '✦' : tier === 4 ? '❖' : '✸', sc = tier === 5 ? rain(180) : tier === 4 ? '#fff2b8' : TITLE_TIERS[tier].col;
-    text(stud, x + 4 * s, cy + 0.2 * s, sc, size * 0.8); text(stud, x + w - 4 * s, cy + 0.2 * s, sc, size * 0.8);
-  }
-  // the lettering
-  if (tier === 4) goldText(t.name, cx, cy + 0.3 * s, size, { glow: 'rgba(255,200,80,0.6)' });
-  else if (tier === 5) drawPix(pixText(t.name, fontPx(size), 700, [rain(0), rain(120), rain(240)], '#1a0420'), cx, cy + 0.3 * s, 'center');
-  else text(t.name, cx, cy + 0.3 * s, ['#e8ecf4', '#9affa8', '#bfe8ff', '#f0d8ff'][tier], size);
-  // a crown and orbiting stars for MYTHIC, sparkles for LEGENDARY
-  if (tier === 5) {
-    text('♛', cx, y - 3.5 * s, '#ffe066', size * 1.2);
-    for (let i = 0; i < 3; i++) { const an = now / 700 + i * 2.094; text('✦', cx + Math.cos(an) * (w / 2 + 4 * s), cy + Math.sin(an) * (h / 2 + 3 * s), rain(i * 120), size * 0.7); }
-  }
-  if (tier >= 4) {
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 5; i++) { const k = ((now / 1300) + i / 5) % 1, sx = x + ((i * 37) % 100) / 100 * w, sy = y - 2 * s - k * 8 * s;
-      ctx.globalAlpha = Math.sin(k * Math.PI) * 0.9; ctx.fillStyle = tier === 5 ? rain(i * 72) : '#fff2b8'; ctx.fillRect(sx, sy, 1.2 * s, 1.2 * s); }
-  }
-  ctx.restore();
-  return w;
-}
-// over the hero's head (world.js), above the buff tile
-function drawHeroTitle(a, y, now) {
-  const pr = window.GAME && GAME.profile, t = pr && TITLE_BY[pr.title];
-  if (!t || !GAME.world || a !== GAME.world.player) return;
-  drawTitleBadge(t, a.x, y - (a.h || 28) * (a.scale || 1) - 24, 0.6, now);
-}
-// ---- a new title: it sweeps in big in the middle of the screen
-function drawTitleFx(game, now) {
-  if (!game.titleFx && game.titleQ && game.titleQ.length && !game.menu && !game.levelFx && !game.banner && !game.holeBanner) game.titleFx = { id: game.titleQ.shift(), t0: now };
-  const F = game.titleFx; if (!F) return;
-  const e = now - F.t0, D = 2600; if (e > D) { game.titleFx = null; return; }
-  const t = TITLE_BY[F.id], k = Math.min(1, e / 350), out = Math.min(1, (D - e) / 400), pop = 1 + 0.12 * Math.max(0, 1 - e / 350);
-  ctx.save(); ctx.globalAlpha = out;
-  ctx.fillStyle = `rgba(6,4,14,${0.16 * k})`; ctx.fillRect(0, 0, VW, VH);   // (only a light veil: the world stays in view)
-  goldText('NEW TITLE!', VW / 2, 120, 11 + t.tier, { glow: 'rgba(255,200,80,0.7)' });
-  ctx.translate(VW / 2, 160); ctx.scale(pop * k, pop * k);
-  drawTitleBadge(t, 0, 0, 1.6 + t.tier * 0.1, now);
-  ctx.restore();
-  ctx.save(); ctx.globalAlpha = out * k;
-  text(`${TITLE_TIERS[t.tier].name}  ·  ${t.how}`, VW / 2, 198, TITLE_TIERS[t.tier].col, 8);
-  titlePassiveText(t).forEach((s, i) => text('✦ ' + s, VW / 2, 212 + i * 10, '#e8f0ff', 6.8));
-  ctx.restore();
-}
-
-// ---- the inventory's TITLES tab: the list on the left page (tier colour, a mini badge, earned / progress), the
-// chosen title in full on the right (its badge, how to earn it, progress, its passives, WEAR)
-const TT_ROW = (m, i) => ({ x: PAGE_L.x + 12, y: 96 + (i - m.scroll) * 22, w: PAGE_L.w - 24, h: 20 }), TT_ROWS = 9;
-const TT_WEAR = () => ({ x: PAGE_R.x + PAGE_R.w / 2 - 40, y: 288, w: 80, h: 18 });   // (a function: titles.js loads before inventory.js defines PAGE_R)
-function wearTitle(game, t) {
-  const pr = game.profile;
-  if (!(pr.titles && pr.titles[t.id])) { game.toast(`Not earned yet — ${t.how}`, '#c9c1a8'); return; }
-  pr.title = pr.title === t.id ? null : t.id; game.save(); game.refreshPlayer();
-  game.toast(pr.title ? `Now wearing: ${t.name}` : 'Title taken off', TITLE_TIERS[t.tier].col);
-}
-function updateTitlesTab(game, m) {
-  const k = navInput(), n = TITLE_LIST.length;
-  if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(n - 1, m.cur + 1);
-  m.cur = clamp(m.cur, 0, n - 1);
-  if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + TT_ROWS) m.scroll = m.cur - TT_ROWS + 1;
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TT_ROWS); i++) { const R = TT_ROW(m, i); if (clicked(R.x, R.y, R.w, R.h)) m.cur = i; }
-  const W = TT_WEAR();
-  if (k.ok || clicked(W.x, W.y, W.w, W.h)) wearTitle(game, TITLE_LIST[m.cur]);
-  if (hit('KeyY')) game.openMenu(titlesMenu());
-}
-function drawTitlesPage(game, m, now) {
-  const pr = game.profile, got = pr.titles || {}, n = TITLE_LIST.length;
-  pageHeader('TITLES', PAGE_L);
-  ink(`${Object.keys(got).length} / ${n} earned`, PAGE_L.x + PAGE_L.w / 2, 89, INK_SOFT, 7, 'center', false);
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TT_ROWS); i++) {
-    const t = TITLE_LIST[i], R = TT_ROW(m, i), have = !!got[t.id], sel = m.cur === i, on = pr.title === t.id, col = TITLE_TIERS[t.tier].col;
-    ctx.fillStyle = sel ? 'rgba(255,240,200,0.6)' : on ? 'rgba(255,236,190,0.45)' : 'rgba(160,120,70,0.16)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
-    if (sel) { ctx.strokeStyle = 'rgba(120,70,20,0.7)'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke(); }
-    ctx.fillStyle = col; rrect(ctx, R.x + 3, R.y + 3, 3, R.h - 6, 1.5); ctx.fill();   // the tier's colour
-    ctx.save(); ctx.beginPath(); ctx.rect(R.x + 8, R.y, 150, R.h); ctx.clip(); if (!have) { ctx.globalAlpha = 0.5; ctx.filter = 'grayscale(1)'; }
-    drawTitleBadge(t, R.x + 80, R.y + R.h / 2, Math.min(0.8, 0.62 + t.tier * 0.03), have ? now : 0); ctx.restore();
-    if (have) ink(on ? '✔ wearing' : '✔ earned', R.x + R.w - 6, R.y + R.h / 2 + 0.3, on ? '#2a7a2a' : '#5a7a3a', 6.4, 'right');
-    else { const [hv, need] = t.prog(pr); ink(`${Math.floor(Math.min(1, hv / need) * 100)}%`, R.x + R.w - 6, R.y + R.h / 2 + 0.3, INK_SOFT, 6.4, 'right', false); }
-  }
-  if (n > TT_ROWS) ink(`↑↓ ${m.scroll + 1}–${Math.min(n, m.scroll + TT_ROWS)} of ${n}`, PAGE_L.x + PAGE_L.w / 2, 300, INK_SOFT, 6.4, 'center', false);
-}
-function drawTitleDetailPage(game, m, now) {
-  const pr = game.profile, t = TITLE_LIST[m.cur], have = !!(pr.titles && pr.titles[t.id]), on = pr.title === t.id, col = TITLE_TIERS[t.tier].col, P = PAGE_R, cx = P.x + P.w / 2;
-  pageHeader(TITLE_TIERS[t.tier].name, P);
-  ctx.save(); ctx.beginPath(); ctx.rect(P.x + 4, 86, P.w - 8, 60); ctx.clip(); if (!have) { ctx.globalAlpha = 0.55; ctx.filter = 'grayscale(1)'; }
-  drawTitleBadge(t, cx, 118, 1.35, now); ctx.restore();
-  ink(t.how, cx, 158, INK, 8, 'center');
-  const [hv, need] = t.prog(pr), k = have ? 1 : Math.min(1, hv / need);
-  ctx.fillStyle = 'rgba(120,80,30,0.25)'; rrect(ctx, P.x + 40, 168, P.w - 80, 8, 4); ctx.fill();
-  ctx.fillStyle = have ? '#5aa04a' : col; if (k > 0) { rrect(ctx, P.x + 40, 168, Math.max(8, (P.w - 80) * k), 8, 4); ctx.fill(); }
-  ink(have ? 'EARNED' : `${Math.min(hv, need).toLocaleString()} / ${need.toLocaleString()}`, cx, 184, have ? '#2a7a2a' : INK_SOFT, 7, 'center');
-  const pv = titlePassiveText(t);
-  ink(`${pv.length} passive${pv.length === 1 ? '' : 's'} while worn`, cx, 200, '#8a5a10', 7.5, 'center');
-  pv.forEach((s, i) => ink('◆ ' + s, P.x + 24, 214 + i * 11, INK, 6.8, 'left', false));
-  const B = TT_WEAR(), hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
-  ctx.fillStyle = !have ? 'rgba(120,100,80,0.4)' : on ? '#3a8a3a' : hov ? '#b07a2a' : '#8a5a1a'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill();
-  text(!have ? '🔒 LOCKED' : on ? 'TAKE OFF' : 'WEAR', B.x + B.w / 2, B.y + B.h / 2 + 0.4, '#ffffff', 7.5);
-}
-// ---- the TITLES screen (Y): every title, grandest at the bottom; Enter wears the chosen one (again takes it off)
-function titlesMenu() { return { type: 'titles', cur: 0, scroll: 0 }; }
-const TM = { x: 60, y: 24, w: 520, h: 318, rowH: 25, rows: 9 };
-const tmRow = (m, i) => ({ x: TM.x + 12, y: TM.y + 46 + (i - m.scroll) * TM.rowH, w: TM.w - 24, h: TM.rowH - 3 });
-function updateTitlesMenu(game, m) {
-  const pr = game.profile, k = navInput(), n = TITLE_LIST.length;
-  if (k.back || hit('KeyY')) { game.closeMenu(); return; }
-  if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(n - 1, m.cur + 1);
-  if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + TM.rows) m.scroll = m.cur - TM.rows + 1;
-  let act = k.ok;
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TM.rows); i++) { const R = tmRow(m, i); if (clicked(R.x, R.y, R.w, R.h)) { act = m.cur === i; m.cur = i; } }
-  if (!act) return;
-  const t = TITLE_LIST[m.cur];
-  if (!(pr.titles && pr.titles[t.id])) { game.toast(`Not earned yet — ${t.how}`, '#c9c1a8'); return; }
-  pr.title = pr.title === t.id ? null : t.id; game.save(); game.refreshPlayer();
-  game.toast(pr.title ? `Now wearing: ${t.name}` : 'Title taken off', TITLE_TIERS[t.tier].col);
-}
-function drawTitlesMenu(game, m, now) {
-  const pr = game.profile, got = pr.titles || {}, n = TITLE_LIST.length;
-  ctx.fillStyle = 'rgba(6,4,14,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(TM.x, TM.y, TM.w, TM.h);
-  goldText('TITLES', VW / 2, TM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
-  text(`${Object.keys(got).length} / ${n} earned  ·  the harder a title is to earn, the grander it looks`, VW / 2, TM.y + 32, '#c9c1a8', 6.5);
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TM.rows); i++) {
-    const t = TITLE_LIST[i], R = tmRow(m, i), have = !!got[t.id], sel = m.cur === i, on = pr.title === t.id, [hv, need] = t.prog(pr);
-    ctx.fillStyle = sel ? 'rgba(255,215,120,0.16)' : 'rgba(0,0,0,0.25)'; rrect(ctx, R.x, R.y, R.w, R.h, 6); ctx.fill();
-    ctx.strokeStyle = sel ? '#ffd23f' : hexA(TITLE_TIERS[t.tier].col, 0.35); ctx.lineWidth = sel ? 1.2 : 0.8; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 6); ctx.stroke();
-    // the badge (greyed while locked)
-    ctx.save(); if (!have) { ctx.globalAlpha = 0.45; ctx.filter = 'grayscale(1)'; }
-    ctx.beginPath(); ctx.rect(R.x + 2, R.y - 6, 176, R.h + 10); ctx.clip();
-    drawTitleBadge(t, R.x + 90, R.y + R.h / 2, 0.95, have ? now : 0); ctx.restore();
-    text(TITLE_TIERS[t.tier].name, R.x + 196, R.y + 7, TITLE_TIERS[t.tier].col, 5.8, 'left');
-    text(t.how, R.x + 196, R.y + 16, have ? '#e8e2cf' : '#9a917c', 6.4, 'left');
-    if (have) {
-      ctx.fillStyle = on ? '#3a8a3a' : 'rgba(90,70,40,0.8)'; rrect(ctx, R.x + R.w - 62, R.y + 4, 56, 14, 5); ctx.fill();
-      text(on ? '✔ WEARING' : 'WEAR', R.x + R.w - 34, R.y + 11.3, '#ffffff', 6.4);
-    } else {   // the progress
-      const k2 = Math.min(1, hv / need);
-      ctx.fillStyle = 'rgba(255,255,255,0.1)'; rrect(ctx, R.x + R.w - 92, R.y + 8, 86, 6, 3); ctx.fill();
-      ctx.fillStyle = TITLE_TIERS[t.tier].col; if (k2 > 0) { rrect(ctx, R.x + R.w - 92, R.y + 8, Math.max(6, 86 * k2), 6, 3); ctx.fill(); }
-      text(`${Math.min(hv, need).toLocaleString()} / ${need.toLocaleString()}`, R.x + R.w - 49, R.y + 18.5, '#9a917c', 5.4);
-    }
-  }
-  // the chosen title's passives
-  const ct = TITLE_LIST[m.cur], pv = titlePassiveText(ct), tc = TITLE_TIERS[ct.tier].col;
-  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, TM.x + 12, TM.y + TM.h - 34, TM.w - 24, 29, 5); ctx.fill();
-  ctx.strokeStyle = hexA(tc, 0.5); ctx.lineWidth = 0.8; rrect(ctx, TM.x + 12.5, TM.y + TM.h - 33.5, TM.w - 25, 28, 5); ctx.stroke();
-  text(`${ct.name} · ${pv.length} passive${pv.length === 1 ? '' : 's'} while worn:`, TM.x + 20, TM.y + TM.h - 28, tc, 5.8, 'left');
-  text(pv.slice(0, 3).join('  ·  '), TM.x + 20, TM.y + TM.h - 19.5, '#e8e2cf', 5.6, 'left');   // (two lines of three)
-  if (pv.length > 3) text(pv.slice(3).join('  ·  '), TM.x + 20, TM.y + TM.h - 11, '#e8e2cf', 5.6, 'left');
-  text('↑↓ choose · Enter / click: wear or take off · Y or Esc: close', VW / 2, TM.y + TM.h + 10, '#9a917c', 6.5);
-}
-
-;
-// ==== js/safepoints.js ====
-'use strict';
-// SAFE POINTS: a glowing waystone at the far (western) end of every zone — the deepest area before the next zone.
-// Touch one and it is yours (pr.safePts[zone]). Inside its ring you are safe: monsters are pushed out and you slowly
-// heal. Back home, the WAYSTONE beside your front door opens TRAVEL: pick any safe point you have found (or
-// Hearthvale) and you are there at once.
-
-const SAFE = { r: 58, touch: 24, heal: 0.03 };
-const SAFE_COLS = ['#7aea8a', '#9fb0ff', '#ff8a4a', '#9fe8ff', '#ffd27a', '#ff9ab8'];
-// where each zone's safe point stands (worked out once per world): a reachable open spot in the western half of
-// the zone's westernmost area
-function safePoints(w) {
-  if (w.safePts) return w.safePts;
-  w.safePts = ZONES.map((Z, z) => {
-    const regs = REGIONS.filter(r => r.zone === z); if (!regs.length) return null;
-    const R = regs.reduce((a, b) => (b.ox < a.ox ? b : a)), r = rng(WORLD_SEED * 7 + z * 131);
-    for (let i = 0; i < 400; i++) {
-      const x = (R.ox + 3 + r() * Math.max(2, R.w * 0.45)) * T, y = (R.oy + 3 + r() * Math.max(2, R.h - 6)) * T;
-      if (mapReach(w.map, x, y) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)) return { z, x, y };
-    }
-    const c = findOpen(w, (R.ox + R.w / 2) * T, (R.oy + R.h / 2) * T); return { z, x: c.x, y: c.y };
-  });
-  return w.safePts;
-}
-// the waystone by your front door
-const waystonePos = w => w.waystone || (w.waystone = findOpen(w, HOME_DOOR.x + TOWN_OX + 46, HOME_DOOR.y + TOWN_OY + 22));
-// every travel stone: Hearthvale's, then the one in front of each outpost house (town: its number)
-const homeStones = w => w.homeStones || (w.homeStones = [{ ...waystonePos(w), town: null }, ...OUTPOSTS.map(O => ({ ...findOpen(w, O.stone.x, O.stone.y), town: O.i }))]);
-const nearWaystone = w => w.overworld && !w.interior && homeStones(w).some(H => Math.hypot(w.player.x - H.x, w.player.y - H.y) < 26);
-
-// after a fall sends you home: once you have touched a safe point, say that the waystone by the door takes you back to it
-function wakeHint(game) {
-  const pr = game.profile, n = pr && pr.safePts ? Object.keys(pr.safePts).length : 0;
-  if (n) game.toast(`The waystone by your door (Enter) takes you back to ${n === 1 ? 'the safe point' : 'any safe point'} you have found`, '#9fe8ff');
-}
-function safeTick(game, w, dt) {
-  if (!w.overworld || w.interior) return;
-  const pr = game.profile, p = w.player; pr.safePts = pr.safePts || {}; pr.townStones = pr.townStones || {};
-  for (const H of homeStones(w)) if (H.town != null && !pr.townStones[H.town] && Math.hypot(p.x - H.x, p.y - H.y) < SAFE.touch) {   // an outpost's stone: found
-    pr.townStones[H.town] = true; game.save();
-    w.rings.push({ x: H.x, y: H.y, r: 50, t: 0, col: '#ffd27a' }, { x: H.x, y: H.y, r: 30, t: -120, col: '#ffffff' });
-    game.toast(`WAYSTONE found: ${OUTPOSTS[H.town].name} — travel here from any waystone`, '#ffd27a');
-  }
-  for (const S of safePoints(w)) {
-    if (!S || Math.abs(S.x - p.x) > 700) continue;
-    const d = Math.hypot(p.x - S.x, p.y - S.y);
-    if (d < SAFE.touch && !pr.safePts[S.z]) {   // found it
-      pr.safePts[S.z] = true; game.save();
-      w.rings.push({ x: S.x, y: S.y, r: 50, t: 0, col: SAFE_COLS[S.z % 6] }, { x: S.x, y: S.y, r: 30, t: -120, col: '#ffffff' });
-      game.toast(`SAFE POINT found: ${ZONES[S.z].name} — travel here any time from the Waystone by your front door`, SAFE_COLS[S.z % 6]);
-    }
-    // the ring keeps monsters out and mends you
-    for (const m of w.actors) {
-      if (m.kind !== 'monster' || m.ally || m.dead || m.boss) continue;
-      const dx = m.x - S.x, dy = m.y - S.y, md = Math.hypot(dx, dy * 1.4);
-      if (md < SAFE.r) { const k = (SAFE.r - md) * 0.25 + 1; m.x += dx / (md || 1) * k; m.y += dy / (md || 1) * k; }
-    }
-    if (d < SAFE.r && !p.dead) { p.hp = Math.min(p.maxHp, p.hp + p.maxHp * SAFE.heal * dt / 1000); if (p.maxMp) p.mp = Math.min(p.maxMp, p.mp + p.maxMp * SAFE.heal * dt / 1000); }
-  }
-}
-// a floating Z card (the card back) over a rune ring; found ones blaze in their zone's colour, unfound ones are grey. Shrines keep a crystal
-const SHRINE_SEAL = { r: 10, k: 0.27, cy: 0.485 };   // its size on the ground, and the emblem's circle on the card back (radius as a share of its width, centre height)
-// (2026-11-30: face, a picture for the card's front instead of the card back: a travel point shows its goddess's card, goddessvisit.js)
-function drawWaystone(x, y, col, lit, now, label, sub, face) {
-  const bob = Math.sin(now / 500) * 2;
-  ctx.save();
-  const card = label !== 'SHRINE', cy = y - 20 + bob;
-  // (the card waystones float on their own: no glow, ring or shadow under them, 2026-11-20, the user: "remove ring from bottom of card")
-  if (!card) {
-  ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(x, y, 2, x, y, SAFE.r); g.addColorStop(0, hexA(col, lit ? 0.35 : 0.12)); g.addColorStop(1, hexA(col, 0));
-  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, SAFE.r, SAFE.r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = hexA(col, lit ? 0.75 : 0.3); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.ellipse(x, y, SAFE.r * 0.6, SAFE.r * 0.27, 0, 0, Math.PI * 2); ctx.stroke();
-  for (let i = 0; i < 8; i++) { const an = i / 8 * Math.PI * 2 + now / 2400; ctx.fillStyle = hexA(col, lit ? 0.9 : 0.35); ctx.fillRect(x + Math.cos(an) * SAFE.r * 0.6 - 1, y + Math.sin(an) * SAFE.r * 0.27 - 1, 2, 2); }
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + 1, 7, 2.5, 0, 0, Math.PI * 2); ctx.fill();
-  }
-  if (card) {
-    const W = 28, H = 39, turn = 0.88 + 0.12 * Math.cos(now / 900), tilt = Math.sin(now / 1300) * 0.05, im = img(CARD_BACK);   // it sways gently and never turns its back
-    ctx.save(); ctx.translate(x, y - 28 + bob); ctx.rotate(tilt); ctx.scale(turn, 1); ctx.imageSmoothingEnabled = true;
-    if (lit) { ctx.shadowColor = col; ctx.shadowBlur = (5 + 2 * Math.sin(now / 400)) * RES; } else ctx.filter = 'grayscale(1) brightness(0.65)';
-    if (face) face(W, H); else if (im && im.complete) ctx.drawImage(im, -W / 2, -H / 2, W, H);
-    ctx.restore();
-  } else {
-  // the shrine is the cards' back emblem: the ringed Z from the middle of the card back, cut out as a round seal (2026-11-20, the user:
-  // "make the shrine into a circle with a Z in the middle", then "use the back cover of the cards for shrine circle")
-  const r = SHRINE_SEAL.r, zy = cy - 2, im = img(CARD_BACK);
-  if (im && im.complete && im.naturalWidth) {
-    const W0 = im.naturalWidth, H0 = im.naturalHeight, sr = W0 * SHRINE_SEAL.k, sx = W0 * 0.5 - sr, sy = H0 * SHRINE_SEAL.cy - sr;
-    ctx.save(); ctx.beginPath(); ctx.arc(x, zy, r, 0, Math.PI * 2); ctx.clip(); ctx.imageSmoothingEnabled = true;
-    if (lit) { ctx.shadowColor = col; ctx.shadowBlur = (5 + 2 * Math.sin(now / 400)) * RES; } else ctx.filter = 'grayscale(1) brightness(0.65)';
-    ctx.drawImage(im, sx, sy, sr * 2, sr * 2, x - r, zy - r, r * 2, r * 2); ctx.restore();
-    ctx.strokeStyle = lit ? 'rgba(255,240,200,0.9)' : '#9a9aa8'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(x, zy, r - 0.4, 0, Math.PI * 2); ctx.stroke();
-  }
-  }
-  if (lit) { ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const k = ((now / 1400) + i / 4) % 1; ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = col; ctx.fillRect(x - 6 + i * 4, cy + 8 - k * 26, 1.5, 1.5); } }
-  ctx.restore();
-  worldTag(sub ? [[label, lit ? '#ffffff' : '#c8c8d0', 7.5], [sub, lit ? col : '#c8c8d0', 7]] : [[label, lit ? '#ffffff' : '#c8c8d0', 7]], x, y - (card ? 61 : 48) + bob);   // (on a soft pill: hud.js worldTag)
-}
-function drawSafePoints(w, now, items) {
-  if (!w.overworld || w.interior) return;
-  const pr = window.GAME && GAME.profile, got = (pr && pr.safePts) || {}, p = w.player;
-  for (const S of safePoints(w)) {
-    if (!S || Math.abs(S.x - p.x) > 420 || Math.abs(S.y - p.y) > 300) continue;
-    const col = SAFE_COLS[S.z % 6], lit = !!got[S.z];
-    items.push({ y: S.y, draw: () => drawWaystone(S.x, S.y, col, lit, now, 'SAFE POINT', lit ? ZONES[S.z].name : 'touch it to unlock') });
-  }
-  const stones = (pr && pr.townStones) || {};
-  for (const H of homeStones(w)) {
-    if (Math.abs(H.x - p.x) > 420 || Math.abs(H.y - p.y) > 300) continue;
-    const lit = H.town == null || !!stones[H.town];
-    items.push({ y: H.y, draw: () => {
-      drawWaystone(H.x, H.y, '#ffd27a', lit, now, 'WAYSTONE', H.town == null ? 'travel to a safe point' : lit ? `${OUTPOSTS[H.town].name} · travel` : 'touch it to unlock');
-      if (Math.hypot(p.x - H.x, p.y - H.y) < 26) text('Enter: Travel', H.x, H.y + 12, '#ffe9a8', 7);
-    } });
-  }
-}
-
-// ---- TRAVEL (from the Waystone at home): Hearthvale, then every zone's safe point
-function travelMenu() { return { type: 'travel', cur: 0, scroll: 0 }; }
-function travelRows(game) {
-  const pr = game.profile, got = pr.safePts || {}, stones = pr.townStones || {};
-  return [{ draw: HOUSE_ROW, name: 'Hearthvale · your front door', sub: 'Home, the farm and the town', right: 'GO', rightCol: '#8fffb0', dest: null },
-    ...OUTPOSTS.map(O => stones[O.i] ? { icon: ITEM2_BASE + 941, name: `${O.name} · Waystone`, sub: ownsTownHome(pr, O.i) ? 'your house and its farm' : `house for sale · ${fmtG(O.price)}`, right: 'GO', rightCol: '#ffd27a', dest: { town: O.i } }
-      : { icon: ITEM2_BASE + 1042, name: `${O.name}`, sub: `${OUTPOST_TOWNS[O.i].where || `The town past the ${ZONES[O.i].name}`} — touch its waystone to unlock`, right: '—', rightCol: '#7a7468', dim: true, locked: 'Not found yet — reach that town and touch its waystone' }),
-    ...ZONES.map((Z, z) => got[z] ? { icon: ITEM2_BASE + 940, name: `${Z.name} · Safe Point`, sub: `${Z.desc} · at the far end of the zone`, right: 'GO', rightCol: SAFE_COLS[z % 6], dest: { z } }
-      : { icon: ITEM2_BASE + 1042, name: `${Z.name}`, sub: 'Find the safe point at the far west end of this zone to unlock it', right: '—', rightCol: '#7a7468', dim: true, locked: 'Not found yet — walk to the far west end of that zone' })];
-}
-function updateTravel(game, m) {
-  const rows = travelRows(game), nav = panelNav(m, rows.length, 0);
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok) return;
-  const r = rows[m.cur]; if (r.locked) { game.toast(r.locked, '#c9c1a8'); return; }
-  if (leadingBlocks(game)) return;
-  game.closeMenu(); travelTo(game, r.dest);
-}
-function drawTravel(game, m, now) {
-  panelMenu(m, { title: 'TRAVEL', rows: travelRows(game), info: 'Safe points glow at the far end of each zone — touch one to add it here', keys: '↑↓ choose · Enter: travel · Esc: close' }, now);
-}
-// dest: null (Hearthvale), { z } (a zone's safe point) or { town } (an outpost's waystone)
-function travelTo(game, dest) {
-  if (typeof dest === 'number') dest = { z: dest };   // (older callers)
-  game.goTown('home');
-  const w = game.world, p = w.player;
-  const at = !dest ? null : dest.town != null ? homeStones(w).find(H => H.town === dest.town) : safePoints(w)[dest.z];
-  if (dest && !at) return;
-  if (at) {
-    p.x = at.x; p.y = at.y + 14; p.vx = p.vy = 0;
-    for (const a of w.actors) if (a.ally && a.owner === p) { a.x = p.x + rand(-20, 20); a.y = p.y + 10; }
-    w.region = regionIndexAt(p.x); w.name = regionName(w.region);
-  }
-  const col = !dest ? '#ffd27a' : dest.town != null ? '#ffd27a' : SAFE_COLS[dest.z % 6];
-  w.rings.push({ x: p.x, y: p.y, r: 34, t: 0, col }, { x: p.x, y: p.y, r: 20, t: -120, col: '#ffffff' });
-  game.toast(!dest ? 'Travelled home to Hearthvale' : dest.town != null ? `Travelled to ${OUTPOSTS[dest.town].name}` : `Travelled to the ${ZONES[dest.z].name} safe point`, col);
-}
-
-;
-// ==== js/dojo.js ====
-'use strict';
-// THE DOJO: a hall on the north street of Hearthvale, between the General Store and the Card Hall. Inside, the
-// DOJO MASTER (the monk) takes on anyone who asks. Beat him in his own dojo and he teaches you his SPIRIT CANNON —
-// a card found nowhere else (pr.dojoWon). It is a sparring match: he never finishes you off (you are held at 1 HP),
-// and if you are beaten he sends you back to train. He scales to you, and fights with the Spirit Cannon himself.
-
-const DOJO = { npc: '115', label: 'Dojo Master', place: 'Dojo', card: 'spiritcannon', rematchGold: 300, ring: 74 };
-// FIVE DOJOS: Hearthvale's, then one in each town along the road, each only open once you have beaten the one before.
-// Every master past the first also fights with a Guardian's kit (bosses.js). The last teaches KI (chi.js). pr.dojos[i].
-const DOJOS = [
-  { ...DOJO, lv: 1, hp: 5, atk: 0.55, def: 0.6, minHp: 0, minAtk: 0, kit: null, gold: 0, town: 'Hearthvale' },
-  { npc: '106', label: 'Master Rowan', lv: 15, hp: 7, atk: 0.7, def: 0.7, minHp: 2000, minAtk: 30, kit: 'rootcaller', gold: 2000, town: 'Mossbrook', say: 'Roots first, hunter. Stand where I cannot move you.' },
-  { npc: '118', label: 'Mistress Yue', lv: 30, hp: 9, atk: 0.85, def: 0.8, minHp: 6000, minAtk: 60, kit: 'unseen', gold: 6000, town: 'Duskhollow', say: 'If you can see me, I have already decided to let you.' },
-  { npc: '121', label: 'Iron Sage Bo', lv: 45, hp: 12, atk: 1, def: 0.9, minHp: 14000, minAtk: 90, kit: 'molten', gold: 15000, town: 'Cloudhold', say: 'Stand in the fire or step out of it. Either way, you will learn.' },
-  { npc: '103', label: 'The Last Grandmaster', lv: 60, hp: 16, atk: 1.2, def: 1, minHp: 30000, minAtk: 130, kit: 'sovereign', gold: 40000, town: 'Frostmere', say: 'Four masters sent you. Show me what they left in you.' },
-  { npc: '110', label: 'Sand Sage Oro', lv: 70, hp: 19, atk: 1.3, def: 1.05, minHp: 42000, minAtk: 160, kit: 'molten', gold: 60000, town: 'Mirage Springs', say: 'The Grandmaster taught you Ki. The desert will teach you patience. Few want that lesson.' },   // (after the Grandmaster: a master beyond the five, in the desert's oasis town)
-];
-const DOJO_KI = 4;   // (the Last Grandmaster teaches Ki and closes the old road; the Sand Sage comes after)
-const dojoOf = w => DOJOS[(w.door && w.door.dojoI) || 0];
-const dojoBeaten = (pr, i) => i === 0 ? !!pr.dojoWon : !!(pr.dojos && pr.dojos[i]);
-// the hall itself, laid out like the user's dojo picture but built from the game's own interior tiles and furniture
-// (tileset 100, object bank 100): a plaster-and-stone back wall hung with shields and swords, a golden shrine with
-// candles in the middle of it, weapon racks and armour stands either side, warm plank floor, a straw sparring mat
-// in the middle (the ring sits on it), tall plants in the corners, lantern stands down the sides. 24 x 20 tiles;
-// you come in at the bottom middle.
-function buildDojoHall() {
-  const W = 24, H = 20, M = blankMap(W, H, 100, 25);
-  for (let i = 0; i < W * H; i++) { M.ground[i] = 0; M.solid[i] = 1; }   // all void (black, solid) to start
-  for (let x = 1; x < W - 1; x++) { setTile(M, x, 1, x % 2 ? 9 : 8, 1); setTile(M, x, 2, x % 2 ? 19 : 18, 1); }   // the back wall
-  for (let y = 3; y < H - 1; y++) for (let x = 1; x < W - 1; x++) setTile(M, x, y, 24, 0);                       // smooth plank floor
-  for (const x of [11, 12]) setTile(M, x, H - 1, 24, 0);                                                         // the doorway
-  const mx0 = 6, mx1 = 17, my0 = 7, my1 = 15;                                                                    // the straw mat (nine tiles)
-  for (let y = my0; y <= my1; y++) for (let x = mx0; x <= mx1; x++) {
-    const col = x === mx0 ? 0 : x === mx1 ? 2 : 1, row = y === my0 ? 0 : y === my1 ? 2 : 1;
-    setTile(M, x, y, 43 + row * 3 + col, 0);
-  }
-  // furniture: [frame, centre x, bottom y, solid] (bank 100); placed by its own size so it stands on that spot
-  const put = (fi, cx, by, solid = 1) => {
-    const r = objRec('100', fi); if (!r) return;
-    M.objB.push([100, fi, Math.round(cx - r[4] - r[2] / 2), Math.round(by - r[5] - r[3]), solid]);
-    if (solid) for (let x = Math.floor((cx - r[2] * 0.3) / T); x <= Math.floor((cx + r[2] * 0.3) / T); x++) {   // its footprint is solid
-      const ty = Math.floor((by - 4) / T); if (M.solid[ty * W + x] === 0) { M.solid[ty * W + x] = 1; M.ground[ty * W + x] |= 1 << 8; }
-    }
-  };
-  const C = W * T / 2, wallY = 3 * T;                    // the hall's middle, the foot of the back wall
-  put(55, C, wallY + 30);                                 // the golden shrine
-  put(40, C - 30, wallY + 18); put(41, C + 30, wallY + 18);   // its candles
-  for (const s of [-1, 1]) {
-    put(5, C + s * 70, wallY + 24);                       // weapon racks
-    put(4, C + s * 100, wallY + 24);                      // spear baskets
-    put(3, C + s * 128, wallY + 24);                      // armour stands
-    put(45, C + s * 166, wallY + 34);                     // tall plants in the back corners
-    put(45, C + s * 166, (H - 1) * T - 2);                // ... and the front ones
-    for (const y of [7, 11, 15]) put(38, C + s * 170, y * T + 10);   // lantern stands down the sides
-  }
-  // hung on the wall (not solid): shields and swords
-  for (const [fi, dx] of [[9, -150], [6, -112], [0, -40], [0, 40], [6, 112], [9, 150]]) {
-    const r = objRec('100', fi); if (r) M.objB.push([100, fi, Math.round(C + dx - r[4] - r[2] / 2), Math.round(30 - r[5] - r[3] / 2), 0]);
-  }
-  const entry = [C, (H - 1) * T + 8];
-  Object.assign(M, { name: 'Dojo', entry, spawn: entry, ring: [C, ((my0 + my1 + 1) / 2) * T] });
-  floodReach(M, Math.floor(entry[0] / T), Math.floor(entry[1] / T));
-  return M;
-}
-MAPS.dojo_hall = buildDojoHall();
-// walking in: the Dojo is its own instance — a sparring ring in the middle of the hall, the master waiting in it
-// (facing the door), and you can fight here (main.js: the Dojo is not a safe house)
-function setupDojoRoom(game, w, master) {
-  const M = MAPS[w.door.key], cx = M.w * T / 2, cy = M.h * T / 2;
-  let at = M.ring ? { x: M.ring[0], y: M.ring[1] } : { x: cx, y: cy }, bd = M.ring ? 0 : 1e9;   // the ring's spot, or the reachable floor tile nearest the hall's middle
-  for (let i = 0; i < M.w * M.h && bd > 0; i++) {
-    if (!M.reach[i]) continue;
-    const x = (i % M.w) * T + 8, y = Math.floor(i / M.w) * T + 12, d = Math.hypot(x - cx, y - cy);
-    if (d < bd) { bd = d; at = { x, y }; }
-  }
-  w.dojoRoom = true; w.name = 'Dojo'; w.dojoRing = at;
-  Object.assign(master, { x: at.x, y: at.y, dir: 2, home: { ...at }, marker: '#ffd27a' });
-  w.spellName = { str: `${w.door.place.toUpperCase()} — THE MASTER AWAITS`, col: '#ffd27a', t: 2200, team: 0, big: true };
-  const Dj = dojoOf(w), I = DOJOS.indexOf(Dj); master.line = Dj.say || master.line;
-  game.toast(I === 0 ? (game.profile.dojoWon ? 'The Dojo Master waits in the ring — spar again for gold (Enter to challenge)' : 'The Dojo Master waits in the ring — beat him to learn the SPIRIT CANNON (Enter to challenge)') : `${Dj.label} waits in the ring (Enter to challenge)`, '#ffd27a');
-}
-// the sparring ring on the floor: a gold circle with a taijitu-style split, brighter while you fight
-function drawDojoRing(w, now) {
-  if (!w.dojoRoom || !w.dojoRing) return;
-  drawBossFx(w, now);   // a master's hazards
-  const { x, y } = w.dojoRing, R = DOJO.ring, on = !!w.dojo, pulse = 0.6 + 0.4 * Math.sin(now / 400);
-  ctx.save();
-  ctx.fillStyle = on ? 'rgba(255,120,60,0.10)' : 'rgba(255,210,120,0.08)'; ctx.beginPath(); ctx.ellipse(x, y, R, R * 0.5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = on ? `rgba(255,140,80,${0.5 + 0.4 * pulse})` : 'rgba(255,210,120,0.65)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.ellipse(x, y, R, R * 0.5, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(x, y, R - 6, R * 0.5 - 3, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(x - R + 6, y); ctx.bezierCurveTo(x - R / 3, y - R * 0.3, x + R / 3, y + R * 0.3, x + R - 6, y); ctx.stroke();
-  ctx.restore();
-}
-function startDojoFight(game) {
-  const w = game.world; if (!w || !w.interior || w.dojo) return;
-  const p = w.player, pr = game.profile, keeper = w.actors.find(a => a.role === 'dojo'), Dj = dojoOf(w), I = DOJOS.indexOf(Dj);
-  if (I > 0 && !dojoBeaten(pr, I - 1)) { game.openDialog(Dj.label, `Not yet. The master in ${DOJOS[I - 1].town} has not sent you. Beat that dojo first.`, null); return; }
-  if ((pr.lv || 1) < Dj.lv) { game.openDialog(Dj.label, `You are not ready. Come back at level ${Dj.lv}.`, null); return; }
-  const at = keeper ? { x: keeper.x, y: keeper.y } : { x: p.x, y: p.y - 60 };
-  if (keeper) keeper.remove = true;
-  const lv = pr.lv || 1, tier = Math.min(9, Math.floor(lv / 10));
-  const m = baseActor('monster', 1, at.x, at.y);
-  Object.assign(m, {
-    sp: 'n' + Dj.npc, npcBody: true, dojoMaster: true, tier, plist: [], passives: {}, smart: true, label: Dj.label,
-    // scaled to the hero in front of them: enough HP to take a real fight's worth of your blows, and each landed hit a
-    // set share of your health, however strong you have grown
-    maxHp: Math.round(Math.max((p.maxHp || 150) * Dj.hp, (p.atk || 10) * (45 + I * 30), Dj.minHp)), atk: Math.max((p.atk || 10) * Dj.atk + lv * 0.5, Dj.minAtk, (p.maxHp || 150) * (0.05 + I * 0.015) * (1 + (p.def || 0) * 0.04)), def: (p.def || 0) * Dj.def + lv * 0.4, crit: 10,
-    spd: 96 + I * 8, h: 26, heavy: true, boss: true, pal: 0, scale: 1.2,
-    ai: { t: 500, cast: 3000, chain: 0, bow: DOJO_AI.bowMs },
-    spell: cardSpell({ sp: DOJO.card, tier }), home: { x: at.x, y: at.y },
-  });
-  m.hp = m.maxHp;
-  if (Dj.kit) { giveKit(m, Dj.kit); m.label = Dj.label; }
-  w.actors.push(m); w.peaceful = false; w.dojo = { master: m, at, stats: {} };
-  p.dojoGuard = true;   // a sparring match: you are never taken below 1 HP here
-  w.spellName = { str: `${Dj.label.toUpperCase()} — FIGHT!`, col: '#ffd27a', t: 1800, team: 0, big: true };
-  game.toast(`${Dj.label} bows… then attacks! Watch for the Spirit Cannon — block or parry it`, '#ffd27a');
-}
-function endDojoFight(game, w, won) {
-  const pr = game.profile, p = w.player, D2 = w.dojo, Dj = dojoOf(w), I = DOJOS.indexOf(Dj); if (!D2) return;
-  const m = D2.master; m.remove = true; m.hazards = [];
-  for (const a of w.actors) if (a.kitAdd === m.id) a.remove = true;   // his saplings go with him
-  w.dojo = null; w.peaceful = true; p.dojoGuard = false;
-  const k = baseActor('npc', 2, D2.at.x, D2.at.y);   // he stands back up, ready to talk
-  Object.assign(k, { npc: Dj.npc, label: Dj.label, role: 'dojo', line: Dj.say, h: 26, home: { ...D2.at }, ai: { t: 0, still: true } });
-  w.actors.push(k);
-  if (!won) {
-    p.hp = Math.max(p.hp, p.maxHp * 0.3); p.state = 'free';
-    const S = D2.stats || {}, top = ['counter', 'cannon', 'rush'].filter(k => S[k]).sort((a, b) => S[b] - S[a])[0];
-    const dm = dialogMenu(Dj.label, 'Hm. A good try. Rest, eat well, and come back when you are ready.', null);
-    if (top) dm.pages = [DOJO_HINTS[top]];
-    game.openMenu(dm);
-    return;
-  }
-  w.rings.push({ x: m.x, y: m.y, r: 50, t: 0, col: '#9fe8ff' }, { x: m.x, y: m.y, r: 30, t: -120, col: '#ffffff' });
-  if (I > 0) {
-    const first = !dojoBeaten(pr, I), gold = first ? Dj.gold : Math.round(Dj.gold * 0.15); (pr.dojos = pr.dojos || {})[I] = true;
-    pr.gold = (pr.gold || 0) + gold;
-    if (first) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[I - 1].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[I - 1].ranks[1] + 1)) });
-    if (first && I === DOJO_KI) {
-      chiUnlock(game);
-      const dm = dialogMenu(Dj.label, 'Every master before me taught your hands. I will teach what moves them.', null);
-      dm.pages = ['This is KI. Land your blows and it gathers in you. A perfect parry gathers it faster.', 'When the gauge passes the mark, press X. Everything you gathered leaves you at once, and your hits stay heavy for a while after.', 'There is nothing more I can teach. Go.'];
-      game.openMenu(dm);
-    } else game.openDialog(Dj.label, first ? `Well fought. ${gold} G, and a card from my own deck. The next dojo is yours to try.` : `Again! ${gold} G for the lesson.`, null);
-  } else if (!pr.dojoWon) {
-    pr.dojoWon = true;
-    const c = makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10))));
-    game.pickup({ kind: 'card', item: c, force: true });
-    game.openDialog(DOJO.label, 'Ha! You beat me fair and square. Take my SPIRIT CANNON: gather your spirit, then let it all go at once. Nobody else will ever teach you this.', null);
-  } else {
-    pr.gold = (pr.gold || 0) + DOJO.rematchGold;
-    game.openDialog(DOJO.label, `Again you win! Here, ${DOJO.rematchGold} G for the lesson. My cannon you already have.`, null);
-  }
-  if (typeof bumpStat === 'function') bumpStat('dojoWins');
-  game.save();
-}
-// HOW A MASTER FIGHTS: never idle. They always know where you are, close the distance in a burst when you back off,
-// strike in three-hit chains, and call the Spirit Cannon. Stand and hit them for too long and they COUNTER: they vanish
-// from your blows, reappear behind you and knock you away. Faster and shorter pauses at each dojo.
-const DOJO_AI = { rushFrom: 70, rushCd: 2200, rushSpd: 3.2, rushMs: 320, chain: 3, chainGap: 300, rest: 550, counterHits: 4, counterCd: 5000, cast: [5500, 7500], tellMs: 420, rushTellMs: 260, bowMs: 1100 };
-// after a lost match, the master tells you what beat you most (stats kept in dojoAI)
-const DOJO_HINTS = {
-  counter: 'You kept swinging into my counter. After three hits, watch for the gold "!": raise your guard (hold L) or step aside.',
-  cannon: 'My Spirit Cannon found you again and again. When I gather it, hold L to block, or dash through it at the last moment.',
-  rush: 'You backed away, and I closed the gap every time. Stay close, or dash aside when you see me crouch and kick up dust.',
-};
-function dojoAI(world, m, dt) {
-  const ai = m.ai, p = world.player, I = DOJOS.indexOf(dojoOf(world)); if (!p || p.dead) return;
-  const quick = 1 - I * 0.08;   // each dojo's master rests less
-  if (ai.bow > 0) {   // the opening bow: a calm beat before the match, facing you
-    if (!ai.bowed) { ai.bowed = true; floatText(world, m.x, m.y - 40, 'bows', '#e8dcc0', 8); }
-    ai.bow -= dt; m.vx = m.vy = 0; m.dir = dirTo(p.x - m.x, p.y - m.y); setAnim(m, 'idle', true); return;
-  }
-  ai.t -= dt; ai.cast -= dt; ai.rush = (ai.rush || 0) - dt; ai.counter = (ai.counter || 0) - dt; ai.hitT = (ai.hitT || 0) - dt;
-  if (ai.hp != null && m.hp < ai.hp) { ai.hits = (ai.hits || 0) + 1; ai.hitT = 1500; } ai.hp = m.hp; if (ai.hitT <= 0) ai.hits = 0;
-  const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy) || 1; m.dir = dirTo(dx, dy);
-  if (m.windup) { m.windup.t -= dt; m.vx = m.vy = 0; setAnim(m, 'idle', true); if (m.windup.t <= 0) { const sp = m.windup.sp; m.windup = null; m.parryEaseT = 1500; castSpell(world, m, sp, 0); } return; }
-  const St = (world.dojo && world.dojo.stats) || {};   // (what the master did to you, for the hint after a loss)
-  if (ai.tell > 0) {   // the counter's warning: the master stops, a gold "!" over them, gold motes rising; then gone and behind you
-    ai.tell -= dt; m.vx = m.vy = 0; setAnim(m, 'idle', true);
-    if (Math.random() < 0.4) world.particles.push({ x: m.x + rand(-8, 8), y: m.y - rand(6, 30), vx: 0, vy: -20, t: 0, life: 260, col: '#ffd27a', size: 1.5 });
-    if (ai.tell > 0) return;
-    const n = DV[p.dir] || [1, 0], at = findOpen(world, p.x - n[0] * 26, p.y - n[1] * 18); world.rings.push({ x: m.x, y: m.y, r: 26, t: 0, col: '#ffd27a' });
-    m.x = at.x; m.y = at.y; floatText(world, m.x, m.y - 40, 'COUNTER!', '#ffd27a', 10); world.shake = Math.max(world.shake || 0, 1.5);
-    St.counter = (St.counter || 0) + 1; dealDamage(world, m, p, { base: m.atk * 1.3, push: 170 }); ai.t = 260; return;
-  }
-  if ((ai.hits || 0) >= DOJO_AI.counterHits && ai.counter <= 0) {   // the counter: a fair warning first (block, or step aside)
-    ai.counter = DOJO_AI.counterCd * quick; ai.hits = 0; ai.tell = DOJO_AI.tellMs; m.invuln = DOJO_AI.tellMs + 500;
-    floatText(world, m.x, m.y - 40, '!', '#ffd27a', 12); world.rings.push({ x: m.x, y: m.y, r: 30, t: 0, col: '#ffd27a' }); return;
-  }
-  if (ai.rushTell > 0) {   // the rush's warning: a crouch and a puff of dust at their feet
-    ai.rushTell -= dt; m.vx = m.vy = 0; setAnim(m, 'idle', true);
-    if (Math.random() < 0.5) world.particles.push({ x: m.x + rand(-6, 6), y: m.y - 2, vx: rand(-25, 25), vy: rand(-12, -4), t: 0, life: 300, col: '#d8c8a0', size: 1.5 });
-    if (ai.rushTell <= 0) { ai.dash = DOJO_AI.rushMs; St.rush = (St.rush || 0) + 1; }
-    return;
-  }
-  if (ai.dash > 0) {   // the rush
-    ai.dash -= dt; const sp = speedOf(m) * DOJO_AI.rushSpd * dt / 1000; moveBy(world, m, dx / d * sp, dy / d * sp); setAnim(m, 'walk', true);
-    if (Math.random() < 0.5) world.particles.push({ x: m.x, y: m.y - 12, vx: 0, vy: 0, t: 0, life: 220, col: '#ffd27a', size: 2 });
-    if (d < 26) ai.dash = 0; return;
-  }
-  if (m.spell && ai.cast <= 0 && d > 40) { ai.cast = rand(...DOJO_AI.cast) * quick; St.cannon = (St.cannon || 0) + 1; monsterCast(world, m, m.spell); return; }
-  if (d > DOJO_AI.rushFrom && ai.rush <= 0) { ai.rush = DOJO_AI.rushCd * quick; ai.rushTell = DOJO_AI.rushTellMs; return; }
-  if (d < 30 && Math.abs(dy) < 20) {   // in reach: a chain of blows, then a short breath
-    if (ai.t <= 0) { m.state = 'attack'; setAnim(m, 'attack'); ai.chain = (ai.chain || 0) + 1; if (ai.chain >= DOJO_AI.chain) { ai.chain = 0; ai.t = DOJO_AI.rest * quick; } else ai.t = DOJO_AI.chainGap; }
-    else {   // between chains they circle you, looking for the next opening
-      ai.sideT = (ai.sideT || 0) - dt; if (ai.sideT <= 0) { ai.sideT = rand(500, 1000); ai.side = Math.random() < 0.5 ? 1 : -1; }
-      const sp = speedOf(m) * 0.7 * dt / 1000; moveBy(world, m, -dy / d * sp * ai.side, dx / d * sp * ai.side); setAnim(m, 'walk', true);
-    }
-    return;
-  }
-  const sp = speedOf(m) * dt / 1000; moveBy(world, m, dx / d * sp, dy / d * sp); setAnim(m, 'walk', true);
-}
-// every frame inside the dojo while a match is on
-function dojoTick(game, w, dt) {
-  if (w.actors.some(a => a.remove)) w.actors = w.actors.filter(a => !a.remove);   // (interiors have no clean-up of their own: the
-  const D2 = w.dojo; if (!D2) return;                                              //  waiting master and the beaten fighter must go)
-  const p = w.player, m = D2.master;
-  if (m.dead || m.hp <= 0) { endDojoFight(game, w, true); return; }
-  if (p.hp <= 1.5 || p.dead) { p.dead = false; endDojoFight(game, w, false); }
-}
-
-// heroes who won the Spirit Cannon while their collection was full never got it (the card was dropped): give it back, once
-function dojoCannonRepair(game) {
-  const pr = game.profile; if (!pr.dojoWon || pr.cannonOk) return; pr.cannonOk = 1;
-  const has = c => c.sp === DOJO.card; if (pr.cards.some(has) || ((pr.storage || {}).cards || []).some(has)) return;
-  game.pickup({ kind: 'card', item: makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10)))), force: true });
-  game.toast('The Dojo Master kept his word: SPIRIT CANNON added to your cards!', '#ffd27a'); game.save();
-}
-// the counter's warning: a steady gold "!" bubble just above the master's name plate (drawn with the plate, over everything)
-{
-  const dn = drawNameplate;
-  drawNameplate = (a, y, now) => {
-    const r = dn(a, y, now);
-    if (!a.dojoMaster || !a.ai || !(a.ai.tell > 0)) return r;
-    const B = a.plateBox, bx = Math.round(a.x), by = Math.round((B ? B.top - 14 : a.y - 60) - Math.sin(now / 80));
-    ctx.save(); ctx.fillStyle = 'rgba(40,24,8,0.88)'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 1.2; ctx.stroke(); text('!', bx, by + 0.5, '#ffe9a8', 10); ctx.restore();
-    return r;
-  };
-}
-
-;
-// ==== js/towns.js ====
-'use strict';
-// THE OUTPOST TOWNS (worldgen.js OUTPOST_TOWNS / buildOutpostMap, world.js OUTPOSTS): a village at the far end of
-// every zone. Each has a house for sale: buy it (pr.homes[i]) and its door leads into your home (the same home as in
-// Hearthvale: your chest, kitchen, wardrobe and Relic Hall), and its farm plots are yours to till. The waystone in
-// front of the house works from the start: touch it once (pr.townStones[i]) and the town is a TRAVEL destination.
-
-const ownsTownHome = (pr, i) => !!(pr && pr.homes && pr.homes[i]);
-const fmtG = n => n.toLocaleString('en-US') + ' G';
-
-// ---- buying a house
-function buyHomeMenu(i) { return { type: 'buyhome', town: i, cur: 0, scroll: 0 }; }
-function buyHomeRows(game, m) {
-  const O = OUTPOSTS[m.town], gold = game.profile.gold || 0, can = gold >= O.price;
-  return [
-    { draw: HOUSE_ROW, name: `Buy the house · ${fmtG(O.price)}`, sub: can ? 'Your home, your storage and the farm beside it — and a waystone at the door' : `You have ${fmtG(gold)} — not enough yet`, right: can ? 'BUY' : '—', rightCol: can ? '#8fffb0' : '#7a7468', dim: !can },
-    { name: 'Not now', sub: 'Leave the house for another day', right: '', rightCol: '#c9c1a8' },
-  ];
-}
-function updateBuyHome(game, m) {
-  const nav = panelNav(m, 2, 0);
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok) return;
-  if (m.cur === 1) { game.closeMenu(); return; }
-  const pr = game.profile, O = OUTPOSTS[m.town];
-  if ((pr.gold || 0) < O.price) { game.toast(`The house costs ${fmtG(O.price)} — you have ${fmtG(pr.gold || 0)}`, '#ff9a7a'); return; }
-  pr.gold -= O.price; pr.homes = pr.homes || {}; pr.homes[m.town] = true; pr.townStones = pr.townStones || {}; pr.townStones[m.town] = true;
-  game.save(); game.closeMenu();
-  const w = game.world; if (w && w.rings) w.rings.push({ x: O.door.x, y: O.door.y + 8, r: 40, t: 0, col: '#ffd27a' }, { x: O.door.x, y: O.door.y + 8, r: 24, t: -120, col: '#ffffff' });
-  game.toast(`The house in ${O.name} is yours! Walk in any time, farm the field beside it, and travel here from any waystone`, '#ffd27a');
-}
-function drawBuyHome(game, m, now) {
-  const O = OUTPOSTS[m.town];
-  panelMenu(m, { title: `HOUSE FOR SALE · ${O.name.toUpperCase()}`, rows: buyHomeRows(game, m), info: O.sub, keys: '↑↓ choose · Enter · Esc: close' }, now);
-}
-
-// ---- the home point: the house you wake in and teleport to (pr.homePoint = an outpost's index; none = Hearthvale)
-const homePointOf = pr => (pr && pr.homePoint != null && ownsTownHome(pr, pr.homePoint) && OUTPOSTS[pr.homePoint] ? pr.homePoint : null);
-const homePlace = pr => { const i = homePointOf(pr); return i == null ? 'Hearthvale' : OUTPOSTS[i].name; };
-// the door enterHome takes for the home point (null: the house in Hearthvale)
-function homePointDoor(pr) { const i = homePointOf(pr); if (i == null) return null; const O = OUTPOSTS[i]; return { key: 'home', town: i, x: O.door.x, y: O.door.y, place: O.name }; }
-// where you stand outside it (a fall sends you here)
-function homePointSpot(w, pr) { const D = homePointDoor(pr); if (!D) return null; return findOpen(w, D.x, D.y + 18); }
-// the HOME menu (T): teleport there, or pick which house is home
-function homeMenu() { return { type: 'homepoint', cur: 0, scroll: 0 }; }
-function homeMenuRows(game) {
-  const pr = game.profile, cur = homePointOf(pr), rows = [{ go: true, draw: HOUSE_ROW, name: `Teleport home · ${homePlace(pr)}`, sub: 'Into your home point', right: 'GO', rightCol: '#9fe8ff' }];
-  rows.push({ point: null, name: 'Hearthvale', sub: cur == null ? 'Your home point' : 'Make this your home point', right: cur == null ? '★ HOME' : 'SET', rightCol: cur == null ? '#ffd23f' : '#8fffb0' });
-  OUTPOSTS.forEach((O, i) => { if (ownsTownHome(pr, i)) rows.push({ point: i, name: `${O.name} house`, sub: cur === i ? 'Your home point' : 'Make this your home point', right: cur === i ? '★ HOME' : 'SET', rightCol: cur === i ? '#ffd23f' : '#8fffb0' }); });
-  if (rows.length === 2) rows.push({ none: true, name: 'Buy a house in an outpost town', sub: 'Each zone\'s far town sells one: then it can be your home point', right: '', rightCol: '#c9c1a8' });
-  // your car: which house it waits by (vehicles.js vehHouse), once you have a car and more than one house
-  const G = typeof garageOf === 'function' && garageOf(pr), V = G && G.cur && G.owned[G.cur] && vehModel(G.cur);
-  if (V && OUTPOSTS.some(O => ownsTownHome(pr, O.i))) {
-    const here = vehHouse(pr), car = (i, place) => ({ car: i == null ? 'hv' : i, name: `${V.name} · ${place}`, sub: here === i ? 'Your car waits by this house' : 'Send your car to this house', right: here === i ? 'HERE' : 'SEND', rightCol: here === i ? '#8fd8ff' : '#8fffb0' });
-    rows.push(car(null, 'Hearthvale'));
-    OUTPOSTS.forEach((O, i) => { if (ownsTownHome(pr, i)) rows.push(car(i, `${O.name} house`)); });
-  }
-  return rows;
-}
-function updateHomePoint(game, m) {
-  const rows = homeMenuRows(game), nav = panelNav(m, rows.length, 0); if (nav.back) { game.closeMenu(); return; } if (!nav.ok) return;
-  const r = rows[m.cur]; if (!r || r.none) return;
-  if (r.go) { teleportHome(game); return; }
-  const pr = game.profile;
-  if (r.car != null) {   // send the car to that house: it leaves wherever it was parked and waits by that door
-    const G = garageOf(pr); G.at = r.car; game.vehPark = null; if (game.world) game.world._vehHome = null;
-    const p = game.world && game.world.player; if (p && p.driving) { p.driving = game.vehOn = null; }   // (if you were at the wheel, you step out: it drives itself there)
-    game.toast(`Your ${vehModel(G.cur).name} is waiting by your ${r.car === 'hv' ? 'Hearthvale' : OUTPOSTS[r.car].name} house`, '#8fd8ff'); game.save(); return;
-  } if (r.point == null) delete pr.homePoint; else pr.homePoint = r.point;
-  game.toast(`Home point: ${homePlace(pr)}. You wake and teleport here from now on`, '#ffd27a'); game.save();
-}
-function drawHomePoint(game, m, now) {
-  panelMenu(m, { title: 'HOME', rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}`, keys: '↑↓ choose · Enter · Esc: close' }, now);
-}
-
-;
-// ==== js/mimic.js ====
-'use strict';
-// MIMICS: some treasure chests in the Wilds are monsters. A mimic chest looks almost like the real thing — but now
-// and then its lid twitches and two red eyes glint in the gap, and a faint purple shadow lies under it. Hit or open
-// it and it wakes: a chest with teeth that bounds after you. Each bite comes after a short, sharp wind-up
-// (it shakes and gapes, red light in its mouth) and takes 30% OF YOUR MAX HP — block, parry or dash away. Beat it for
-// the chest's treasure and more.
-
-// (2026-12-01, the user: "Mimics attack really slow, should be fast": windup 600 -> 380 ms, rest 400 -> 180, waking 600 -> 300,
-// hops 62 -> 110 px/s on a quicker 170 ms beat (was 260), and it starts its bite from further off (reach + 24, was + 14))
-const MIMIC = { chance: 0.18, hp: 70, windup: 380, rest: 180, wake: 300, bite: 0.3, reach: 30, lunge: 96, hop: 110, beat: 170, sight: 240, scale: 1.6, near: 24 };
-
-// a chest placed in the Wilds may be a mimic
-function maybeMimic(o) { if (o && o.chest && Math.random() < MIMIC.chance) o.mimic = true; return o; }
-
-// the tells on a sleeping mimic (drawn over the chest): a purple shadow; every few seconds a twitch and red eyes
-function drawMimicTell(o, rec, now) {
-  const x = Math.round(o.x + rec[4]), y = Math.round(o.y + rec[5]), k = (now + (o.x * 7) % 2600) % 2600;
-  ctx.save(); ctx.globalAlpha = 0.28; ctx.fillStyle = '#5a1a6a';
-  ctx.beginPath(); ctx.ellipse(o.x, o.bottom + 1, rec[2] * 0.6, 3, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  if (k < 380) {   // the twitch: the lid lifts a pixel, eyes in the gap
-    ctx.fillStyle = '#100810'; ctx.fillRect(x + 2, y + 6, rec[2] - 4, 2);
-    ctx.fillStyle = '#ff3a3a'; ctx.fillRect(x + 4, y + 6, 2, 1); ctx.fillRect(x + rec[2] - 6, y + 6, 2, 1);
-  }
-}
-
-// opened or struck: the chest becomes a monster
-function wakeMimic(world, o) {
-  o.remove = true; o.box = null;
-  const R = regionAt(o.x), z = R && R.zone >= 0 ? R.zone : 0, Z = ZONES[z], tier = Math.min(9, Z.ranks[1]);
-  const sp = Z.mobs.find(id => D.monsters[id]) || Object.keys(D.monsters)[0];   // (any monster's frames for the shared code; it draws itself)
-  const m = baseActor('monster', 1, o.x, o.bottom - 2);
-  Object.assign(m, {
-    sp, tier, mimic: true, label: 'Mimic', plist: [], passives: {}, heavy: true, h: 22, pal: 0, scale: 1,
-    maxHp: Math.round(MIMIC.hp * HP_MULT[tier] * MOB_BASE.hp), atk: 1, def: tier * 2, crit: 0, spd: MIMIC.hop, region: z,
-    mm: { st: 'wake', t: MIMIC.wake }, ai: { mode: 'hunt', t: 0, tx: o.x, ty: o.bottom, cast: 1e9 }, spell: null, home: { x: o.x, y: o.bottom },
-  });
-  m.hp = m.maxHp;
-  world.actors.push(m);
-  world.shake = Math.max(world.shake, 4);
-  world.rings.push({ x: o.x, y: o.bottom - 6, r: 26, t: 0, col: '#c04aff' }, { x: o.x, y: o.bottom - 6, r: 14, t: -100, col: '#ff3a3a' });
-  floatText(world, o.x, o.bottom - 34, 'IT\'S A MIMIC!', '#ff6a8a', 11);
-  if (typeof SFX !== 'undefined') SFX.hit({ big: true });
-}
-
-// quick hops toward you, a short wind-up, one lunging bite, a brief rest; repeat
-function mimicAI(world, m, dt) {
-  const p = world.player, S = m.mm; if (!p) return;
-  const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
-  S.t -= dt; m.vx = m.vy = 0;
-  if (Math.abs(dx) > 2) m.dir = dx > 0 ? 1 : 3;
-  if (S.st === 'wake') { if (S.t <= 0) { S.st = 'chase'; S.t = 0; } return; }
-  if (S.st === 'chase') {
-    if (p.dead || d > MIMIC.sight) return;
-    if (d < MIMIC.reach + MIMIC.near) { S.st = 'windup'; S.t = MIMIC.windup; m.windupT = MIMIC.windup; return; }
-    const hop = (performance.now() / MIMIC.beat) % 1 < 0.5;   // it moves in hops
-    if (hop) moveBy(world, m, dx / d * MIMIC.hop * dt / 1000 * 2, dy / d * MIMIC.hop * dt / 1000 * 2);
-    return;
-  }
-  if (S.st === 'windup') {
-    m.windupT = S.t;
-    if (S.t <= 0) { S.st = 'bite'; S.t = 220; S.dx = dx / (d || 1); S.dy = dy / (d || 1); S.hit = false; }
-    return;
-  }
-  if (S.st === 'bite') {   // the lunge: it covers ground fast and snaps once
-    moveBy(world, m, S.dx * MIMIC.lunge * dt / 220, S.dy * MIMIC.lunge * dt / 220);
-    if (!S.hit && Math.hypot(p.x - m.x, p.y - m.y) < MIMIC.reach && !p.dead) {
-      S.hit = true;
-      dealDamage(world, m, p, { base: p.maxHp * MIMIC.bite, pctMax: MIMIC.bite, melee: true, push: 70, launch: 0, pop: 0 });
-      world.shake = Math.max(world.shake, 5);
-      if (p === world.player && !p.dead) mimicCurse(world, p);
-    }
-    if (S.t <= 0) { S.st = 'rest'; S.t = MIMIC.rest; }
-    return;
-  }
-  if (S.st === 'rest' && S.t <= 0) { S.st = 'chase'; S.t = 0; }
-}
-
-// the awake mimic: the chest, bigger, its lid flapping as it hops; gaping with a red glow while it winds up;
-// teeth and a tongue when it bites
-function drawMimic(a, y, now) {
-  const S = a.mm || {}, k = MIMIC.scale;
-  const fi = S.st === 'bite' ? 4 : S.st === 'windup' ? (S.t < MIMIC.windup * 0.5 ? 3 : 2) : S.st === 'wake' ? 1 : ((now / MIMIC.beat) % 1 < 0.5 ? 1 : 0);
-  const rec = objRec('003', fi); if (!rec) return;
-  const shake = S.st === 'windup' ? Math.sin(now / 25) * 1.2 : 0;
-  const hopY = S.st === 'chase' && (now / 260) % 1 < 0.5 ? -Math.sin(((now / 260) % 0.5) * 2 * Math.PI) * 4 : 0;
-  const w = rec[2] * k, h = rec[3] * k, x = a.x - w / 2 + shake, top = y - h + hopY;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(a.x, y, w * 0.45, 3, 0, 0, Math.PI * 2); ctx.fill();
-  if (a.flashT > 0) ctx.filter = 'brightness(2.2)';
-  else if (S.st === 'windup') ctx.filter = `drop-shadow(0 0 ${2 + (1 - S.t / MIMIC.windup) * 4}px #ff2a2a)`;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img(D.objects.img), rec[0], rec[1], rec[2], rec[3], Math.round(x), Math.round(top), w, h);
-  ctx.filter = 'none';
-  // inside the mouth: red glow, eyes, teeth, a tongue on the bite
-  if (fi >= 2) {
-    const mx = x + 3 * k, my = top + (fi === 4 ? 4 : 6) * k, mw = w - 6 * k, mh = (fi === 4 ? 7 : 4) * k;
-    ctx.fillStyle = S.st === 'windup' ? `rgba(255,40,40,${0.35 + 0.3 * Math.sin(now / 60)})` : 'rgba(120,10,20,0.6)'; ctx.fillRect(mx, my, mw, mh);
-    ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 4; i++) { ctx.fillRect(mx + 1 + i * mw / 4, my, 2, 2 + (fi === 4 ? 1 : 0)); ctx.fillRect(mx + 2 + i * mw / 4, my + mh - 2, 2, 2); }
-    if (fi === 4) { ctx.fillStyle = '#e0406a'; ctx.fillRect(a.x - 3 + shake, my + mh - 3, 6, 4); }
-  }
-  ctx.fillStyle = '#ff3a3a';   // the eyes, always watching
-  ctx.fillRect(Math.round(x + 4 * k), Math.round(top + 5 * k), 2, 2); ctx.fillRect(Math.round(x + w - 4 * k - 2), Math.round(top + 5 * k), 2, 2);
-  ctx.restore();
-  if (S.st === 'windup') text('!', a.x, top - 8 + Math.sin(now / 90) * 1.5, '#ff4a4a', 12);
-}
-
-// beaten: the treasure it was guarding, and then some
-function mimicLoot(game, w, m) {
-  propDrop(w, m.x, m.y + 6, true);
-  w.drops.push({ kind: 'coin', item: { tier: 9 }, x: m.x + 10, y: m.y + 4 });
-  const g = 40 + m.tier * 60; game.profile.gold = (game.profile.gold || 0) + g;
-  floatText(w, m.x, m.y - 40, `+${g} G`, '#ffd23f', 10);
-}
-
-// MIMIC'S CURSE (2026-12-01, the user: a mimic "gives a debuff only a goddess can fix or a heal card of any kind but must heal").
-// A bite curses you: you deal 25% less damage. It has no clock and outlasts a trip to the hub or a reload (pr.mimicCurse). It lifts
-// only near a goddess (her sanctuary, a goddess's daily blessing, the shore shrine's prayer) or when a card you cast really heals
-// you (HP below full before the cast, higher after).
-const MCURSE = { dmg: 0.75, col: '#c04aff' };
-const mcursePr = () => window.GAME && GAME.profile;
-const mcursed = a => { const pr = mcursePr(); return !!(pr && pr.mimicCurse && a && GAME.world && a === GAME.world.player); };
-function mimicCurse(world, p) {
-  const pr = mcursePr(); if (!pr || pr.mimicCurse) return;
-  pr.mimicCurse = true;
-  floatText(world, p.x, p.y - 58, "MIMIC'S CURSE", MCURSE.col, 9);
-  if (typeof GAME.toast === 'function') GAME.toast("Mimic's Curse: -25% damage until a goddess or a healing card lifts it", MCURSE.col);
-}
-function mimicCurseLift(world, p, why) {
-  const pr = mcursePr(); if (!pr || !pr.mimicCurse) return;
-  delete pr.mimicCurse;
-  if (world && p) { floatText(world, p.x, p.y - 58, 'CURSE LIFTED', '#ffe9a8', 9); world.rings.push({ x: p.x, y: p.y - 10, r: 24, t: 0, col: '#ffe9a8' }); }
-  if (typeof GAME.toast === 'function') GAME.toast("Mimic's Curse lifted" + (why ? ' · ' + why : ''), '#ffe9a8');
-}
-// its bite on your blows
-{
-  const dd = dealDamage;
-  dealDamage = function (world, att, def, opts) {
-    if (opts && opts.base > 0 && att !== def && mcursed(att)) opts = Object.assign({}, opts, { base: opts.base * MCURSE.dmg });
-    return dd.call(this, world, att, def, opts);
-  };
-}
-// a card that really heals you lifts it (any card cast: a support card, a spell, a Layer or a Fusion)
-let mcurseCasting = 0;
-{
-  const hl = heal;
-  heal = function (world, a, amt, quiet) {
-    const before = a && a.hp;
-    const r = hl.call(this, world, a, amt, quiet);
-    if (mcurseCasting && a && a.hp > before && before < a.maxHp && mcursed(a)) mimicCurseLift(world, a, 'healed by a card');
-    return r;
-  };
-  for (const n of ['supportCast', 'castSpell', 'castLayered', 'castFusion']) {
-    if (typeof window[n] !== 'function') continue;
-    const f = window[n];
-    window[n] = function (...A) { mcurseCasting++; try { return f.apply(this, A); } finally { mcurseCasting--; } };
-  }
-}
-// near a goddess: her sanctuary, her daily blessing and the shore shrine (goddess.js, goddessvisit.js and beachstart.js load later,
-// so this looks for them at the first frame)
-{
-  let hooked = false;
-  const ua = updateActor;
-  updateActor = function (world, a, dt, input) {
-    if (!hooked) {
-      hooked = true;
-      if (typeof bsPray === 'function') { const bp = bsPray; bsPray = function (game) { const r = bp.apply(this, arguments); const w = game && game.world; mimicCurseLift(w, w && w.player, 'the goddess heard your prayer'); return r; }; }
-    }
-    if (a && a.kind === 'player' && mcursed(a) && !a.dead && typeof midStones === 'function' && typeof SANCT === 'object') {
-      for (const S of midStones(world)) if (Math.abs(S.gx - a.x) <= SANCT.r && Math.hypot(S.gx - a.x, S.gy - a.y) <= SANCT.r) { mimicCurseLift(world, a, 'the goddess lifted it'); break; }
-    }
-    return ua.apply(this, arguments);
-  };
-}
-
-;
-// ==== js/sideareas.js ====
-'use strict';
-// WHY GO OFF THE ROAD: every road area has at least one side area (worldgen.js SIDE), and every side area holds a
-// TREASURE CACHE — a chest under a pillar of light, refilled every in-game day (pr.sideCache[key] = the day it was
-// last opened) — plus one feature of its own, picked at random for each side area (the same every visit):
-//   THE HEIGHTS (above the road, gentler monsters): a supply cache (food, seeds, a potion, gold, gear), and either
-//     FORAGE — wild crops and seeds growing about (once a day, pr.sideForage) — or a SHRINE: touch it once a day
-//     (pr.sideShrine) to be healed in full and blessed with +25% attack for 3 minutes.
-//   THE DEPTHS (below, deadlier monsters): a rich cache (a card a rank above, strong gear, often a relic, lots of
-//     gold) that will not open while its guard lives — either a DEPTHS WARDEN (one big elite) or a MONSTER DEN (a
-//     pack of four elites).
-// ALPHAS: on some days a side area, Heights or Depths, holds an Alpha: a rank up, big, with ×4 defence and ×2 damage. It pays far
-// better than anything else out there, and it stays dead until the next in-game day (pr.sideAlpha[key] = the day it fell).
-
-const SIDE_LOOT = { forage: [4, 7], wardenHp: 3, den: 4, denHp: 1.6, relic: 0.35, blessMs: 180000 };
-const ALPHA = { chance: 0.35, guard: 4, hit: 2, hp: 2, scale: 1.6, rank: 1, gold: 8, exp: 8, coins: 15, col: '#ff3a3a' };
-const sideKey = (R, u) => R.key + (u.below ? ':D' : ':U');
-const sideToday = pr => pr.day || 0;
-const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
-// the side area's feature: heights 'forage' or 'shrine', depths 'warden' or 'den'
-const sideFeature = (R, u) => (u.below ? ['warden', 'den'] : ['forage', 'shrine'])[(hashStr(sideKey(R, u)) >>> 3) % 2];
-
-// a spot in the side area: open ground, as far from the boardwalk as can be found (`near`: close to the middle
-// instead) — the same every visit
-function sideSpot(w, R, u, near = false) {
-  w.sideSpots = w.sideSpots || {};
-  const key = sideKey(R, u) + (near ? ':m' : ''); if (w.sideSpots[key]) return w.sideSpots[key];
-  const r = rng(hashStr(key)), [ex, ey] = near ? [u.ox + u.w / 2, u.oy + u.h / 2] : u.path && u.path.length ? u.path[u.below ? u.path.length - 1 : 0] : [u.ox + u.w / 2, u.oy + u.h / 2];
-  let best = null, bd = near ? 1e9 : -1;
-  for (let k = 0; k < 160; k++) {
-    const x = (u.ox + 3 + r() * (u.w - 6)) * T, y = (u.oy + 3 + r() * (u.h - 6)) * T;
-    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 12) || w.blocked(x + 12, y) || w.blocked(x - 12, y)) continue;
-    const d = Math.hypot(x - ex * T, y - ey * T); if (near ? d < bd : d > bd) { bd = d; best = { x, y }; }
-  }
-  return (w.sideSpots[key] = best || findOpen(w, (u.ox + u.w / 2) * T, (u.oy + u.h / 2) * T));
-}
-// the side area's rank: the road area's own (it climbs the further into the zone you are, journey.js areaRank),
-// shifted down above the road and up below it
-function sideAreaRank(R, u) {
-  const [a, b] = ZONES[R.zone].ranks, st = areaStage(R), f = st.n > 1 ? (st.i - 1) / (st.n - 1) : 0, base = a + Math.round(f * (b - a) * 0.7);
-  return Math.max(0, Math.min(9, base + (u.below ? SIDE.rankDown : SIDE.rankUp)));
-}
-
-// stock the side areas of the area you are in: the cache (if not opened today) and its guards, the forage, the
-// shrine's blessing (and take it when you touch the shrine)
-function sideTick(game, w, dt) {
-  if (!w.overworld || w.interior) return;
-  const pr = game.profile, p = w.player, R = REGIONS[w.region]; if (!R || !R.subs || !R.subs.length) return;
-  if (typeof isGoddessTown === 'function' && isGoddessTown(R)) return;   // (a goddess town's side areas are part of her sanctuary: no Alpha, no guards, 2026-11-19)
-  pr.sideCache = pr.sideCache || {}; pr.sideForage = pr.sideForage || {}; pr.sideShrine = pr.sideShrine || {};
-  for (const u of R.subs) {
-    const key = sideKey(R, u), day = sideToday(pr), F = sideFeature(R, u);
-    if (Math.abs(p.x - (u.ox + u.w / 2) * T) > u.w * T) continue;
-    if (pr.sideCache[key] !== day && !objSpecial(w).some(o => o.sideCache && o.sideCache.key === key)) {
-      const s = sideSpot(w, R, u), o = makeMapObject([3, 0, Math.round(s.x), Math.round(s.y)]);
-      if (o) { o.sideCache = { key, below: u.below, zone: R.zone, rank: sideAreaRank(R, u), feat: F }; w.objects.push(o); }
-      if (u.below && !guardsLeft(w, key)) spawnGuards(w, R, u, s, key, F);
-    }
-    if (alphaDue(R, u, day) && (pr.sideAlpha || {})[key] !== day && !w.actors.some(a => a.alphaKey === key && !a.dead)) spawnAlpha(game, w, R, u, key);
-    if (F === 'forage' && pr.sideForage[key] !== day) {
-      pr.sideForage[key] = day;
-      const r = rng(hashStr(key + day)), n = SIDE_LOOT.forage[0] + Math.floor(r() * (SIDE_LOOT.forage[1] - SIDE_LOOT.forage[0] + 1));
-      for (let k = 0, tries = 0; k < n && tries < 200; tries++) {
-        const x = (u.ox + 2 + r() * (u.w - 4)) * T, y = (u.oy + 2 + r() * (u.h - 4)) * T;
-        if (!mapReach(w.map, x, y) || w.blocked(x, y)) continue;
-        const id = r() < 0.35 ? dropSeed(sideAreaRank(R, u)) : ['berry', 'carrot', 'wheat', 'tomato', 'berry'][Math.floor(r() * 5)];
-        w.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, x, y, forage: true }); k++;
-      }
-    }
-    if (F === 'shrine' && pr.sideShrine[key] !== day && !p.dead) {
-      const s = sideSpot(w, R, u, true);
-      if (Math.hypot(p.x - s.x, p.y - s.y) < 22) {
-        pr.sideShrine[key] = day;
-        p.hp = p.maxHp; if (p.maxMp) p.mp = p.maxMp; p.buffAtk = Math.max(p.buffAtk || 0, SIDE_LOOT.blessMs);
-        w.rings.push({ x: s.x, y: s.y, r: 50, t: 0, col: '#9fffd0' }, { x: s.x, y: s.y, r: 30, t: -120, col: '#ffffff' });
-        floatText(w, p.x, p.y - 44, 'BLESSED', '#9fffd0', 11);
-        game.toast('SHRINE BLESSING — healed in full, +25% attack for 3 minutes (the shrine wakes again tomorrow)', '#9fffd0');
-        game.save();
-      }
-    }
-  }
-}
-const alphaDue = (R, u, day) => hashStr(`${sideKey(R, u)}:alpha${day}`) % 100 < ALPHA.chance * 100;
-function spawnAlpha(game, w, R, u, key) {
-  const Z = ZONES[R.zone], s = sideSpot(w, R, u, true), at = findOpen(w, s.x + 44, s.y + 10), sp = pick(Z.mobs.filter(id => D.monsters[id])), m = makeMonster(sp, Math.min(9, sideAreaRank(R, u) + ALPHA.rank), at.x, at.y);
-  m.maxHp = m.hp = Math.round(m.maxHp * ALPHA.hp); m.scale *= ALPHA.scale; m.smart = true;
-  Object.assign(m, { alphaKey: key, label: `Alpha ${SPECIES[sp].name}`, boss: true, heavy: true, home: { x: at.x, y: at.y }, region: R.zone, area: R.key }); giveWildKit(m);
-  w.actors.push(m); game.toast(`An ALPHA prowls the ${u.below ? 'Depths' : 'Heights'}! ×${ALPHA.guard} defence, ×${ALPHA.hit} damage, great rewards`, ALPHA.col);
-  return m;
-}
-function alphaLoot(game, w, m) {
-  const pr = game.profile, Z = ALPHA; pr.sideAlpha = pr.sideAlpha || {}; pr.sideAlpha[m.alphaKey] = sideToday(pr);
-  w.drops.push({ kind: 'card', item: makeCard(typeof variantCardOf === 'function' ? variantCardOf(m.sp, 'giant') : m.sp, m.tier), x: m.x - 14, y: m.y }, { kind: 'gear', item: makeGear(pick(GEAR_SLOTS), m.tier, pr.cls), x: m.x + 14, y: m.y }, { kind: 'relic', item: makeRelic(m.sp, m.tier, 'mini'), x: m.x, y: m.y - 10 }, { kind: 'goods', item: makeGoods(m.tier), x: m.x, y: m.y + 10 });
-  gainGold(game, w, m, Z.gold); game.gainExp(killExp(m.tier) * Z.exp); pr.coins = (pr.coins || 0) + Z.coins;
-  floatText(w, m.x, m.y - 40, `+${Z.coins} coins`, '#ffd23f', 10); w.rings.push({ x: m.x, y: m.y, r: 44, t: 0, col: Z.col }, { x: m.x, y: m.y, r: 26, t: -120, col: '#ffffff' });
-  game.toast(`ALPHA DEFEATED — ${SPECIES[m.sp].name}! A card, gear, a relic, gold and coins`, Z.col); game.save();
-}
-// the Depths' guard: one Warden (the zone's toughest species, a rank up, ×3 HP, big) or a den of four elites
-function spawnGuards(w, R, u, s, key, F) {
-  const Z = ZONES[R.zone], mobs = Z.mobs.filter(id => D.monsters[id]), rank = sideAreaRank(R, u);
-  const add = (sp, tier, hpMul, scale, label, dx, dy) => {
-    const at = findOpen(w, s.x + dx, s.y + dy), m = makeMonster(sp, Math.min(9, tier), at.x, at.y);
-    m.maxHp = m.hp = Math.round(m.maxHp * hpMul); m.scale *= scale; m.smart = true;
-    Object.assign(m, { sideWarden: key, label, home: { x: at.x, y: at.y }, region: R.zone, area: R.key, boss: false });
-    w.actors.push(m);
-  };
-  if (F === 'den') for (let k = 0; k < SIDE_LOOT.den; k++) { const an = k / SIDE_LOOT.den * Math.PI * 2; add(pick(mobs), rank, SIDE_LOOT.denHp, 1.1, 'Den Brute', Math.cos(an) * 34, Math.sin(an) * 22); }
-  else add(mobs.slice().sort((a, b) => SPECIES[b].hp - SPECIES[a].hp)[0], rank + 1, SIDE_LOOT.wardenHp, 1.3, 'Depths Warden', 26, 6);
-}
-const guardsLeft = (w, key) => w.actors.filter(a => a.sideWarden === key && !a.dead).length;
-
-// opening a cache (props.js openChest): the Depths' stays shut while any of its guards lives
-function sideCacheBlocked(world, o) {
-  const n = o.sideCache && o.sideCache.below ? guardsLeft(world, o.sideCache.key) : 0; if (!n) return false;
-  if (!o.toldT || performance.now() - o.toldT > 2000) { o.toldT = performance.now(); floatText(world, o.x, o.bottom - 30, o.sideCache.feat === 'den' ? `THE DEN GUARDS IT · ${n} LEFT` : 'THE WARDEN GUARDS IT', '#ff6a5a', 9); }
-  return true;
-}
-function sideCacheLoot(world, o) {
-  const game = window.GAME, pr = game.profile, C = o.sideCache, x = o.x, y = o.bottom + 6, Z = ZONES[C.zone];
-  pr.sideCache = pr.sideCache || {}; pr.sideCache[C.key] = sideToday(pr);
-  if (C.below) {
-    world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(Math.min(9, C.rank + 1))), x: x - 14, y });
-    world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), pr.cls), x: x + 14, y });
-    if (Math.random() < SIDE_LOOT.relic) world.drops.push({ kind: 'relic', item: makeRelic(pick(Z.mobs.filter(id => D.monsters[id])), C.rank, 'mini'), x, y: y + 10 });
-  } else {
-    for (const id of ['bread', 'berry', dropSeed(C.rank)]) world.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, x: x + rand(-14, 14), y: y + rand(0, 10) });
-    world.drops.push({ kind: 'potion', item: { tier: 0 }, x: x + 16, y });
-  }
-  const g = (C.below ? 300 + C.rank * 120 : 100 + C.rank * 50); pr.gold = (pr.gold || 0) + g;
-  floatText(world, x, o.bottom - 40, `+${g} G`, '#ffd23f', 10);
-  game.toast(C.below ? 'DEPTHS CACHE opened — a rare card, strong gear and gold! (refills tomorrow)' : 'Supply cache opened — food, seeds, a potion and gold (refills tomorrow)', C.below ? '#ff9a7a' : '#ffd27a');
-  game.save();
-}
-// the shrines, drawn with everyone (depth-sorted): bright while today's blessing waits, dim once taken
-function drawSideShrines(w, now, items) {
-  if (!w.overworld || w.interior) return;
-  const pr = window.GAME && GAME.profile, R = REGIONS[w.region], p = w.player; if (!pr || !R || !R.subs) return;
-  for (const u of R.subs) {
-    if (sideFeature(R, u) !== 'shrine') continue;
-    const s = sideSpot(w, R, u, true); if (Math.abs(s.x - p.x) > 420 || Math.abs(s.y - p.y) > 300) continue;
-    const lit = (pr.sideShrine || {})[sideKey(R, u)] !== sideToday(pr);
-    items.push({ y: s.y, draw: () => drawWaystone(s.x, s.y, '#9fffd0', lit, now, 'SHRINE', lit ? 'touch: heal + blessing' : 'wakes again tomorrow') });
-  }
-}
-// the banner's second line for a side area
-function sideBannerSub(game, R, u) {
-  const pr = game.profile, F = sideFeature(R, u), done = pr.sideCache && pr.sideCache[sideKey(R, u)] === sideToday(pr);
-  const cache = done ? 'its cache is empty until tomorrow' : u.below ? (F === 'den' ? 'a monster den guards a rich cache' : 'a Warden guards a rich cache') : 'a supply cache';
-  const extra = F === 'forage' ? ' · wild crops to forage' : F === 'shrine' ? ' · a blessing shrine' : '';
-  return `${u.below ? 'deadlier' : 'gentler'} monsters · ${cache}${extra}`;
-}
-
-;
-// ==== js/ki.js ====
-'use strict';
-// KI: a card class of its own (the Spirit Cannon). A Ki card is never fused into a new card: at the Fusion Altar it
-// is ENHANCED instead — put the Ki card with one or two other cards in the MERGE slots and it absorbs them as Ki.
-// Each card fed gives (its rank + 1) × 10 Ki (×2 for a fused card); a full Ki bar (20 × (rank + 1) × (rank + 2), so each rank costs far more than the last) raises the Ki
-// card one rank, up to SSS+. Enhancing never fails and the Ki card keeps its place in your deck and spell slots.
-// Saved on the card as c.kiXp.
-
-const KI = { gain: c => (c.tier + 1) * 10 * (c.fusion ? 2 : 1), need: t => 20 * (t + 1) * (t + 2), col: '#9fe8ff' };
-const isKi = c => !!(c && !c.fusion && SPECIES[c.sp] && SPECIES[c.sp].ki);
-// what feeding these cards would do: the Ki card, how much Ki, its rank and Ki after
-function kiPlan(cards) {
-  const kis = cards.filter(isKi); if (!kis.length) return null;
-  if (kis.length > 1) return { error: 'Only one Ki card at a time — the others would be fed to it' };
-  const base = kis[0], feed = cards.filter(c => c !== base);
-  if (base.tier >= 9) return { base, feed, error: 'Already SSS+: nothing left to feed' };
-  if (!feed.length) return { base, feed, error: 'Add 1 or 2 cards to feed its Ki' };
-  let gain = feed.reduce((s, c) => s + KI.gain(c), 0), tier = base.tier, xp = (base.kiXp || 0) + gain;
-  while (tier < 9 && xp >= KI.need(tier)) { xp -= KI.need(tier); tier++; }
-  if (tier >= 9) xp = Math.min(xp, KI.need(9));
-  return { base, feed, gain, tier, xp, up: tier - base.tier };
-}
-function kiEnhance(game, m, plan) {
-  const pr = game.profile, eat = new Set(plan.feed.map(c => c.uid));
-  pr.cards = pr.cards.filter(c => !eat.has(c.uid));
-  pr.deck = pr.deck.filter(u => !eat.has(u));
-  pr.spells = pr.spells.map(u => eat.has(u) ? null : u);
-  if (eat.has(pr.fusion)) pr.fusion = null;
-  plan.base.tier = plan.tier; plan.base.kiXp = plan.xp;
-  m.fromCards = [plan.base, ...plan.feed];
-  m.sel = []; m.confirm = false; m.result = plan.base; m.kiResult = plan; m.anim = 1500; m.animStart = performance.now();
-  game.toast(plan.up ? `KI SURGES! ${cardName(plan.base)} rises to RANK ${RANKS[plan.tier]} (+${plan.gain} Ki)` : `${cardName(plan.base)} absorbs +${plan.gain} Ki (${Math.floor(plan.xp)}/${KI.need(plan.tier)})`, KI.col);
-  game.save(); if (game.refreshPlayer) game.refreshPlayer();
-}
-// the altar's lines while a Ki card is in the slots
-function drawKiPlan(plan, now) {
-  if (plan.error) { text(plan.error, 300, 236, '#ffd27a', 8); return; }
-  text(`KI ENHANCE · ${cardName(plan.base)}  ·  +${plan.gain} Ki  ·  ${plan.up ? `RANK ${RANKS[plan.base.tier]} → ${RANKS[plan.tier]}` : `RANK ${RANKS[plan.tier]}`}`, 300, 236, KI.col, 8);
-  // the Ki bar after feeding
-  const k = Math.min(1, plan.xp / KI.need(plan.tier)), x = 122, y = 244, w = 120;
-  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(ctx, x, y - 3, w, 6, 3); ctx.fill();
-  ctx.fillStyle = KI.col; if (k > 0) { rrect(ctx, x, y - 3, Math.max(6, w * k), 6, 3); ctx.fill(); }
-  text(plan.tier >= 9 ? 'MAX RANK · never fails' : `Ki ${Math.floor(plan.xp)} / ${KI.need(plan.tier)} · never fails`, x + w / 2, y + 7.5, '#bfefff', 5.5);
-}
-
-;
-// ==== js/houses.js ====
-'use strict';
-// Doors. In Hearthvale the merchants trade from their doorsteps, so the only door you walk through is your own home
-// (home.js). The interior helpers below (enterHouse / exitHouse / updateInterior) also serve the home.
-
-const SHOPS = {
-  '13:0':  { key: 'int_inn',    role: 'inn',   npc: '107', label: 'Innkeeper',    place: 'The Wanderer\'s Inn', sym: 'INN' },
-  '13:10': { key: 'int_forge',  role: 'gear',  npc: '104', label: 'Smith',        place: 'Forge',               sym: '⚒' },
-  '13:9':  { key: 'int_battle', role: 'arena', npc: '119', label: 'Arena Master', place: 'Battle Hall',         sym: '⚔' },
-  '13:14': { key: 'int_apoth',  role: 'heal',  npc: '116', label: 'Apothecary',   place: 'Apothecary',          sym: '⚗' },
-  '7:0':   { key: 'int_card',   role: 'cards', npc: '113', label: 'Card Master',  place: 'Card Hall',           sym: '🂠' },
-};
-const HOMES = ['int_home1', 'int_home2', 'int_home3', 'int_home4', 'int_home5', 'int_home6'];
-const HOME_FOLK = [
-  { npc: '122', label: 'Stylist', role: 'style' },
-  { npc: '100', label: 'Old Man', role: 'home', line: 'In my day the monsters out west were F rank at worst. Now look at them!' },
-  { npc: '109', label: 'Mother', role: 'home', line: 'Bring your cards to the fountain — fusing three gives you a stronger rank.' },
-  { npc: '102', label: 'Farmer', role: 'home', line: 'Skyreach Isles? Only fools and SS-rank hunters go that far west.' },
-  { npc: '110', label: 'Scholar', role: 'home', line: 'Cast a spell right after a hit lands — a COMBO LINK makes it far stronger.' },
-  { npc: '115', label: 'Child', role: 'home', line: 'I saw a rainbow card once! The man said it was SSS+ and it had shards flying off it!' },
-  { npc: '106', label: 'Retired Hunter', role: 'home', line: 'Dash through an attack — for a heartbeat nothing can touch you. Saved my life a hundred times.' },
-  { npc: '108', label: 'Merchant', role: 'home', line: 'Gear with a green arrow beats what you wear. The good stuff equips itself, too.' },
-  { npc: '117', label: 'Bard', role: 'home', line: 'They sing of a Summoner whose familiars came from her own deck… choose your first two cards well!' },
-];
-const HOUSE_LINES = {
-  inn: 'Rest a while, traveller. Your strength returns and your journey is recorded.',
-  heal: 'A tonic for the road? Drink up — wounds close and your blade bites harder for a while.',
-};
-
-// Doors of the town, in overworld coordinates
-let DOORS = null;
-function townDoors() {
-  if (DOORS) return DOORS;
-  // Hearthvale: the merchants trade from their doorsteps; the only door you walk through is your own
-  DOORS = [{ key: 'home', role: 'home', place: 'Your Home', sym: '⌂', x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY },
-    { key: MAPS.dojo_hall ? 'dojo_hall' : 'int_battle', role: 'dojo', dojoI: 0, npc: DOJO.npc, label: DOJO.label, place: 'Dojo', sym: '☯', x: VILLAGE.dojo.bx * T + 8 + TOWN_OX, y: VILLAGE.dojo.by * T + TOWN_OY },
-    ...OUTPOSTS.map(O => ({ key: 'home', role: 'home', town: O.i, place: O.name, sym: '⌂', x: O.door.x, y: O.door.y })),
-    ...OUTPOSTS.filter(O => DOJOS[O.i + 1]).map(O => ({ key: 'dojo_hall', role: 'dojo', dojoI: O.i + 1, npc: DOJOS[O.i + 1].npc, label: DOJOS[O.i + 1].label, place: `${O.name} Dojo`, sym: '☯', x: O.dojo.x, y: O.dojo.y })), ...eastDoors(), ...outpostDoors()];   // the outpost houses (towns.js), the East End (folkday.js)
-  return DOORS;
-}
-function doorNear(p) {
-  for (const d of townDoors()) if (Math.abs(p.x - d.x) < 13 && p.y - d.y > -6 && p.y - d.y < 24) return d;
-  return null;
-}
-
-function enterHouse(game, door) {
-  const outside = game.world, p = outside.player;
-  const w = mapWorld(door.key);
-  w.interior = true; w.peaceful = true; w.name = door.place;
-  const M = MAPS[door.key];
-  // keeper stands in the open room ~5 tiles in front of the entrance, on a reachable floor tile
-  const [ex0, ey0] = M.entry;
-  let at = { x: ex0, y: ey0 - 5 * T }, bd = 1e9;
-  for (let i = 0; i < M.w * M.h; i++) {
-    if (!M.reach[i]) continue;
-    const x = (i % M.w) * T + 8, y = Math.floor(i / M.w) * T + 12;
-    if (y > ey0 - 2 * T) continue;
-    const d = Math.hypot(x - ex0, (y - (ey0 - 5 * T)) * 1.2);
-    if (d < bd) { bd = d; at = { x, y }; }
-  }
-  const k = baseActor('npc', 2, at.x, at.y);
-  Object.assign(k, { npc: door.npc, label: door.label, role: door.role, line: door.line, favour: door.favour, town: door.folkTown, h: 26, home: { x: at.x, y: at.y }, ai: { t: 0, still: true } });
-  w.actors.push(k);
-  if (door.guest) { const G = door.guest, q = findOpen(w, at.x + 34, at.y), a = baseActor('npc', 2, q.x, q.y); Object.assign(a, { npc: G.npc, label: G.label, role: 'folk', line: G.line, favour: true, town: door.folkTown, h: 26, home: { x: q.x, y: q.y }, ai: { t: 0, still: true } }); w.actors.push(a); }   // someone else home today
-  // move the hero (and familiars) inside
-  const party = outside.actors.filter(a => a === p || (a.ally && a.owner === p));
-  outside.actors = outside.actors.filter(a => !party.includes(a));
-  const [ex, ey] = M.entry;
-  for (const a of party) {
-    a.x = ex + (a === p ? 0 : rand(-14, 14)); a.y = ey - (a === p ? 2 : 10); a.vx = a.vy = 0; a.dir = 0;
-    a.state = 'free'; setAnim(a, 'idle', true);
-    w.actors.push(a);
-  }
-  w.player = p; w.entry = { x: ex, y: ey }; w.door = door;
-  game.outside = outside; game.world = w;
-  if (door.role === 'dojo') { setupDojoRoom(game, w, k); return; }   // its own fighting instance (dojo.js)
-  game.toast(door.place, '#ffe9a8');
-}
-function exitHouse(game) {
-  const w = game.world, out = game.outside, d = w.door, p = w.player;
-  const party = w.actors.filter(a => a === p || (a.ally && a.owner === p));
-  for (const a of party) {
-    a.x = d.x + (a === p ? 0 : rand(-14, 14)); a.y = d.y + (a === p ? 16 : 26); a.dir = 2; a.vx = a.vy = 0;
-    a.state = 'free'; setAnim(a, 'idle', true);
-    out.actors.push(a);
-  }
-  out.player = p;
-  game.world = out; game.outside = null;
-}
-
-// Interior frame: talk, leave by walking back down onto the entrance carpet
-function updateInterior(game, w, dt, inp) {
-  const p = w.player;
-  // on the carpet or anywhere below it (a fast walker, or double speed, used to slip past the carpet to the wall and
-  // could never leave)
-  if (Math.abs(p.x - w.entry.x) < 16 && p.y > w.entry.y - 12 && inp.my > 0) {
-    w.leaveHold = (w.leaveHold || 0) + dt;
-    if (w.leaveHold > 120) { if (w.hall) leaveHall(game); else exitHouse(game); return; }
-  } else w.leaveHold = 0;
-}
-
-// Overworld: walk up into a door to enter
-function checkDoors(game, w, dt, inp) {
-  const p = w.player, d = doorNear(p);
-  if (d && inp.my < 0) {
-    w.enterHold = (w.enterHold || 0) + dt;
-    if (w.enterHold > 120) {
-      w.enterHold = 0;
-      if (d.empty) { game.toast('Locked. Everyone is out today', '#c9c1a8'); return false; }
-      if (d.key === 'home' && d.town != null && !ownsTownHome(game.profile, d.town)) { game.openMenu(buyHomeMenu(d.town)); return true; }   // for sale
-      if (d.key === 'home') enterHome(game, d); else enterHouse(game, d); return true;
-    }
-  } else w.enterHold = 0;
-  return false;
-}
-
-// Enter at a house for sale opens the sale too (2026-11-20, the user: "cant buy house": the sign says Enter, and only walking up into
-// the door worked). Only the for-sale door: at other doors Enter still talks to whoever stands there.
-function saleDoorEnter(game, w) {
-  const d = doorNear(w.player); if (!d || d.key !== 'home' || d.town == null || ownsTownHome(game.profile, d.town)) return false;
-  game.openMenu(buyHomeMenu(d.town)); return true;
-}
-// Floating sign over shop doors near the player; "↑ Enter" hint at the closest
-function drawDoorHints(w, now) {
-  const p = w.player;
-  for (const d of townDoors()) {
-    const dist = Math.hypot(p.x - d.x, p.y - d.y);
-    if (dist > 90) continue;
-    const a = Math.min(1, (90 - dist) / 40);
-    const y = d.y - 8 + Math.sin(now / 300 + d.x) * 1.5;
-    ctx.save(); ctx.globalAlpha = a;
-    const forSale = d.town != null && !ownsTownHome(GAME.profile, d.town);
-    if (d.role !== 'home' || forSale) {
-      const label = forSale ? `⌂  For sale · ${fmtG(OUTPOSTS[d.town].price)}` : `${d.sym ? d.sym + '  ' : ''}${d.place}`;
-      const tw = textW(label, 8) + 12;
-      ctx.fillStyle = 'rgba(20,12,6,0.8)'; ctx.fillRect(d.x - tw / 2, y - 7, tw, 13);
-      ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 0.8; ctx.strokeRect(d.x - tw / 2 + 0.5, y - 6.5, tw - 1, 12);
-      text(label, d.x, y, '#ffe9a8', 8);
-      if (favourMark(GAME.profile, d)) drawQuestMark(d.x, y - 16, now);   // someone inside wants a favour
-    }
-    if (doorNear(p) === d) text('▲ Enter', d.x, y + 14, `rgba(255,255,255,${0.6 + 0.4 * Math.sin(now / 200)})`, 7);
-    ctx.restore();
-  }
-}
-
-;
-// ==== js/ui.js ====
-'use strict';
-// HUD and menus (inventory/loadout, fusion altar, zone select, arena setup, dialogs, title, class select).
-
-const KEYS_OK = ['Enter', 'KeyJ', 'KeyF', 'NumpadEnter'];
-const KEYS_BACK = ['Escape', 'Backspace'];
-const navInput = () => ({
-  l: hit('ArrowLeft', 'KeyA'), r: hit('ArrowRight', 'KeyD'), u: hit('ArrowUp', 'KeyW'), d: hit('ArrowDown', 'KeyS'),
-  ok: hit(...KEYS_OK), back: hit(...KEYS_BACK),
-});
-
-// ---------------------------------------------------------------- shared drawing
-function monsterPreview(sp, x, y, maxW, maxH, tier = 0, now = 0, anim = 'idle', maxScale = 1.5) {
-  if (SPECIES[sp] && SPECIES[sp].chef) return skillArt(sp, x, y, maxW, maxH);
-  if (SPECIES[sp] && SPECIES[sp].arcana) return arcanaArt(sp, x, y, maxW, maxH);
-  const bank = sp.frames ? sp : charBank(sp);   // a monster, or a villager (NPC cards), or a bank handed in
-  if (!bank) return;
-  const seq = bank.anims[anim] ? bank.anims[anim][2] : bank.anims.idle[2];
-  const e = seqFrame(seq, now, true);
-  const rec = e && bank.frames[e[0]];
-  if (!rec) return;
-  const s = Math.min(maxScale, maxW / rec[2], maxH / rec[3]);
-  // centre the frame inside the box
-  const cx = x + maxW / 2 - (rec[4] + rec[2] / 2) * s, cy = y + maxH / 2 - (rec[5] + rec[3] / 2) * s;
-  drawRec(img(bank.imgs[Math.min(bank.imgs.length - 1, tier >= 8 ? 3 : tier >= 6 ? 2 : tier >= 4 ? 1 : 0)]), rec, cx, cy, false, s);
-}
-function drawCardTile(c, x, y, w, h, now, opt = {}) {
-  now = CARD_STILL;   // every card is a still image: glow, sheen, sprite and rainbow rank held at one moment
-  const col = rankColor(c.tier, now);
-  ctx.fillStyle = c.fusion ? '#402a1b' : '#302014'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fillRect(x + 2, y + 2, w - 4, h * 0.55);
-  ctx.strokeStyle = col; ctx.lineWidth = opt.sel ? 2 : 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  if (c.fusion) { ctx.strokeStyle = '#ffd23f'; ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5); }
-  if (c.fusion) {
-    const parts = c.fusion.slice(0, 3);
-    parts.forEach((p, i) => monsterPreview(cardIconSpecies(p), x + 2 + i * (w - 4) / parts.length - 2, y + 9, (w - 4) / parts.length + 4, h - 20, p.tier, now));
-  } else monsterPreview(c.sp, x + 3, y + 9, w - 6, h - 20, c.tier, now);
-  text(rankStr(c), x + 3, y + 6, col, 8, 'left');
-  if (opt.badge) text(opt.badge, x + w - 3, y + 6, '#ffd23f', 8, 'right');
-  if (opt.label) text(opt.label, x + w / 2, y + h - 6, '#e8e2cf', 7);
-  if (opt.dim) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x, y, w, h); }
-}
-// C9 (2026-11-27): drawGearTile() removed here, it was never called.
-// C9 (2026-11-27): detailLines() removed here, it was never called.
-// C9 (2026-11-27): cardDetail() removed here, it was never called.
-
-// ---------------------------------------------------------------- HUD
-function drawHUD(a, side, now, label) {
-  const left = side === 0;
-  const x = left ? 8 : VW - 8 - 170;
-  panel(x - 4, 4, 178, 54, 'rgba(201,168,90,0.6)', 'rgba(22,15,9,0.7)');
-  text(label, left ? x : x + 170, 12, left ? '#ff8a7a' : '#7fc0ff', 9, left ? 'left' : 'right');
-  bar(x, 20, 170, 7, a.hp / a.maxHp, a.hp / a.maxHp > 0.3 ? '#5bd86b' : '#ff5a4e');
-  text(`${Math.ceil(a.hp)}/${a.maxHp}`, x + 85, 23.5, '#fff', 7);
-  if (a.shield > 0) bar(x, 28, Math.min(170, 170 * a.shield / a.maxHp), 2, 1, '#9fd3ff');
-  bar(x, 32, 170, 4, a.mp / a.maxMp, '#4ea8ff');
-  const ready = a.fusion && a.fgauge >= 100;
-  bar(x, 40, 170, 4, (a.fgauge || 0) / 100, ready ? `hsl(${(now / 4) % 360},90%,60%)` : '#c9a85a');
-  text(a.fusion ? (ready ? 'FUSION READY' : 'Fusion') + ` · ${a.fusion.name}` : 'No fusion card equipped', left ? x : x + 170, 51, ready ? '#ffd23f' : '#9a917c', 7, left ? 'left' : 'right');
-  if (a.combo >= 2) {
-    const pulse = 1 + Math.max(0, a.comboT - 1100) / 300;
-    text(a.combo + ' HITS', left ? 12 : VW - 12, 74, '#ffd23f', Math.round(15 * pulse), left ? 'left' : 'right');
-  }
-}
-function drawSpellBar(a, keysLbl, x, y, now) {
-  for (let i = 0; i < 3; i++) {
-    const sp = a.spells[i], bx = x + i * 30;
-    ctx.fillStyle = 'rgba(22,15,9,0.8)'; ctx.fillRect(bx, y, 26, 26);
-    ctx.strokeStyle = sp ? rankColor(sp.tier, now) : '#555'; ctx.strokeRect(bx + 0.5, y + 0.5, 25, 25);
-    if (sp) {
-      icon('skills', sp.icon, bx + 1, y + 1);
-      if (a.cds[i] > 0) { ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(bx + 1, y + 1, 24, 24 * a.cds[i] / sp.cd); }
-      if (a.mp < sp.mp) { ctx.fillStyle = 'rgba(20,40,120,0.45)'; ctx.fillRect(bx + 1, y + 1, 24, 24); }
-    }
-    text(keysLbl[i], bx + 3, y + 4, '#fff', 7, 'left');
-  }
-  const fx = x + 92;
-  ctx.fillStyle = 'rgba(22,15,9,0.8)'; ctx.fillRect(fx, y, 26, 26);
-  ctx.strokeStyle = a.fusion && a.fgauge >= 100 ? `hsl(${(now / 4) % 360},90%,60%)` : '#7a6a3a'; ctx.strokeRect(fx + 0.5, y + 0.5, 25, 25);
-  if (a.fusion) monsterPreview(cardIconSpecies(a.fusion), fx + 2, y + 2, 22, 22, a.fusion.tier, now);
-  text(keysLbl[3], fx + 3, y + 4, '#fff', 7, 'left');
-  // dash cooldown
-  const dx = fx + 30, cd = (a.dashCd || 0) / 1000;
-  ctx.fillStyle = 'rgba(22,15,9,0.8)'; ctx.fillRect(dx, y, 26, 26);
-  ctx.strokeStyle = cd > 0 ? '#3a5a6a' : '#9fe8ff'; ctx.strokeRect(dx + 0.5, y + 0.5, 25, 25);
-  text('»', dx + 13, y + 14, cd > 0 ? '#4a6a7a' : '#9fe8ff', 14);
-  if (cd > 0) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(dx + 1, y + 1, 24, 24 * cd); }
-  text(keysLbl[4] || 'Dash', dx + 13, y + 31, '#c9c1a8', 6);
-}
-
-// ---------------------------------------------------------------- generic list grid
-function gridNav(st, n, cols) {
-  const k = navInput();
-  if (k.l) st.cur = Math.max(0, st.cur - 1);
-  if (k.r) st.cur = Math.min(n - 1, st.cur + 1);
-  if (k.u) st.cur = Math.max(0, st.cur - cols);
-  if (k.d) st.cur = Math.min(n - 1, st.cur + cols);
-  st.cur = clamp(st.cur, 0, Math.max(0, n - 1));
-  return k;
-}
-
-// ---------------------------------------------------------------- zone select / arena / dialog
-function arenaMenu() { return { type: 'arena', cur: 0, rank: 3 }; }
-const ARENA_OPTS = ['Vs CPU champion', '2 Players — P2 gets a random build', '2 Players — P2 mirrors your build'];
-function updateArena(game, m) {
-  const k = navInput();
-  if (k.u) m.cur = (m.cur + 2) % 3;
-  if (k.d) m.cur = (m.cur + 1) % 3;
-  if (m.cur !== 2) { if (k.l) m.rank = Math.max(0, m.rank - 1); if (k.r) m.rank = Math.min(9, m.rank + 1); }
-  ARENA_OPTS.forEach((o, i) => { if (clicked(120, 100 + i * 50, 400, 40)) { k.ok = true; m.cur = i; } });
-  if (k.back) { game.closeMenu(); return; }
-  if (k.ok) {
-    const pr = game.profile;
-    const p2 = m.cur === 2 ? JSON.parse(JSON.stringify(pr)) : randomProfile(CLASS_PICKS()[randi(0, CLASS_PICKS().length - 1)], m.rank);
-    game.closeMenu(); game.goArena(p2, m.cur === 0);
-  }
-}
-function drawArenaMenu(game, m, now) {
-  ctx.fillStyle = 'rgba(8,8,16,0.85)'; ctx.fillRect(0, 0, VW, VH);
-  goldText('VERSUS', VW / 2, 40, 18, { spacing: 3, glow: 'rgba(255,200,80,0.6)' });
-  text('Your deck, spells, fusion card and gear come with you. Best of 3 rounds.', VW / 2, 64, '#c9c1a8', 9);
-  ARENA_OPTS.forEach((o, i) => {
-    const y = 100 + i * 50, on = i === m.cur;
-    panel(120, y, 400, 40, on ? '#ffd23f' : '#5a5040', on ? 'rgba(50,40,20,0.95)' : 'rgba(30,20,13,0.92)');
-    text(o, 140, y + 14, on ? '#ffd23f' : '#e8e2cf', 11, 'left');
-    if (i !== 2) text(`Opponent rank: ◀ ${RANKS[m.rank]} ▶`, 140, y + 29, rankColor(m.rank, now), 9, 'left');
-    else text('Same cards, gear and fusion as you', 140, y + 29, '#9a917c', 9, 'left');
-  });
-  text('P1: WASD · F attack · Q/E/R spells · G fusion · L-Shift dash      P2: Arrows · K attack · I/O/P spells · L fusion · R-Shift dash', VW / 2, 290, '#e8e2cf', 7);
-  text('↑↓ choose · ←→ rank · Enter fight · Esc back', VW / 2, 320, '#c9c1a8', 9);
-}
-
-function dialogMenu(name, line, role) { return { type: 'dialog', name, line, role, t: 0, who: dialogSpeaker(name, role) }; }
-// the townsfolk you are talking to (the nearest one with that name or role), for the talk box's portrait
-function dialogSpeaker(name, role) {
-  const w = window.GAME && GAME.world, p = w && w.player; if (!w || !p) return null;
-  let best = null, bd = 90;
-  for (const a of w.actors) if (a.npc != null && D.npcs[a.npc] && (a.label === name || (role && a.role === role))) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
-  return best;
-}
-// TALK PORTRAIT: the speaker in a little framed window at the left of the talk box, facing you, idling, softly lit
-function drawDialogPortrait(a, x, y, s, now) {
-  const g = ctx.createLinearGradient(0, y, 0, y + s); g.addColorStop(0, '#402a1b'); g.addColorStop(1, '#1a110b');
-  ctx.fillStyle = g; rrect(ctx, x, y, s, s, 5); ctx.fill();
-  const rg = ctx.createRadialGradient(x + s / 2, y + s * 0.55, 2, x + s / 2, y + s * 0.55, s * 0.6); rg.addColorStop(0, 'rgba(255,226,160,0.28)'); rg.addColorStop(1, 'rgba(255,226,160,0)');
-  ctx.fillStyle = rg; ctx.fillRect(x, y, s, s);
-  ctx.save(); rrect(ctx, x + 1, y + 1, s - 2, s - 2, 4); ctx.clip();
-  try {
-    const f = Object.assign(Object.create(Object.getPrototypeOf(a)), a, { dir: 2, anim: 'idle' }), seq = animSeq(f, 'idle'), e = seqFrame(seq, now, true, 1);
-    const k = 2.2; ctx.translate(Math.round(x + s / 2), Math.round(y + s - 6)); ctx.scale(k, k); ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, 0, 8, 2.5, 0, 0, Math.PI * 2); ctx.fill();
-    drawBankFrame(D.npcs[a.npc], e, 0, 0);
-  } catch (err) {}
-  ctx.restore();
-  ctx.strokeStyle = '#e0b860'; ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, s - 1, s - 1, 5); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,240,200,0.25)'; ctx.lineWidth = 0.6; rrect(ctx, x + 2.5, y + 2.5, s - 5, s - 5, 4); ctx.stroke();
-}
-// THE WORDS ARRIVE GENTLY: a talk line appears letter by letter (DIALOG_CPS a second); the first Enter shows the rest at once
-const DIALOG_CPS = 55, dialogShown = m => Math.floor(m.t * DIALOG_CPS / 1000);
-function updateDialog(game, m, dt) {
-  m.t += dt;
-  if (dialogShown(m) < (m.line || '').length && m.t > 120 && hit(...KEYS_OK, 'Space')) { m.t = ((m.line || '').length + 1) * 1000 / DIALOG_CPS + 160; return; }   // (finish the line first)
-  if (m.t > 150 && hit(...KEYS_OK, 'Space')) {
-    if (m.pages && m.pages.length) { m.line = m.pages.shift(); m.t = 0; return; }   // more to say
-    game.closeMenu();
-    if (m.onDone) { m.onDone(); return; }
-    if (m.role === 'shop_gear' || m.role === 'shop_item' || m.role === 'shop_weapon' || m.role === 'shop_armor') game.openMenu(shopMenu(m.role));
-    else if (m.role === 'cards' || m.role === 'gear') { game.openMenu(inventoryMenu(game)); game.menu.tab = m.role === 'gear' ? 'bag' : 'cards'; }
-    else if (m.role === 'altar') game.openMenu(mergeMenu());
-    else if (m.role === 'arena') game.openMenu(arenaMenu());
-    else if (m.role === 'dojo') startDojoFight(game);
-    else if (m.role === 'style') game.openMenu(customMenu(game.profile.cls, game.profile));
-    else if (m.role === 'gacha') game.openMenu(gachaMenu());
-    else if (m.role === 'quest') game.openMenu(questMenu());
-    else if (m.role === 'inn' || m.role === 'heal') {
-      const p = game.world.player;
-      p.hp = p.maxHp; p.mp = p.maxMp; p.status = {}; const fed = healFeeds(game, 1);
-      if (m.role === 'heal') { p.buffAtk = 60000; game.toast(`Healed! +25% attack for 60 s${fedNote(fed)}`, '#8fffd0'); }
-      else { game.save(); game.toast(`Fully rested${fedNote(fed)} — progress saved`, '#ffe9a8'); }
-      game.world.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: m.role === 'heal' ? '#8fffd0' : '#ffe9a8' });
-    }
-  }
-  if (hit('Escape')) game.closeMenu();
-}
-// Zenonia 2's message window (assets/ui_dialog.png: stone panel, silver frame, filigree corners) drawn as a 9-slice
-const UI_DIALOG = img('assets/ui_dialog.png'), UI_TAB = img('assets/ui_tab.png');
-function nineSlice(im, sc, x, y, w, h, dst) {   // sc = source corner px, dst = corner size on screen
-  if (!im || !im.complete || !im.naturalWidth) { ctx.fillStyle = 'rgba(20,20,24,0.95)'; ctx.fillRect(x, y, w, h); return; }
-  const W = im.naturalWidth, H = im.naturalHeight, mw = W - 2 * sc, mh = H - 2 * sc;
-  const sx = [0, sc, W - sc], sw = [sc, mw, sc], dx = [x, x + dst, x + w - dst], dw = [dst, w - 2 * dst, dst];
-  const sy = [0, sc, H - sc], sh = [sc, mh, sc], dy = [y, y + dst, y + h - dst], dh = [dst, h - 2 * dst, dst];
-  ctx.save(); ctx.imageSmoothingEnabled = true;
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) ctx.drawImage(im, sx[c], sy[r], sw[c], sh[r], dx[c], dy[r], dw[c], dh[r]);
-  ctx.restore();
-}
-// KENNEY'S FANTASY BORDERS (CC0): a white 48x48 frame cut 3x3 (16px cells) and tinted per screen, its fine blocky lines
-// drawn at a whole-pixel scale so they sit on the game's pixel grid. opt: { top, bot } the tint, fill the window's colour.
-const KFRAME = { src: 'assets/ui_border_006.png', div: 'assets/ui_divider.png', cell: 16, scale: 1.5 }, KTINT = {};
-function kTint(src, top, bot) {
-  const key = `${src}|${top}|${bot}`; if (KTINT[key]) return KTINT[key];
-  const im = img(src); if (!im || !im.complete || !im.naturalWidth) return null;
-  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d');
-  g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-in'; const G = g.createLinearGradient(0, 0, 0, c.height); G.addColorStop(0, top); G.addColorStop(1, bot); g.fillStyle = G; g.fillRect(0, 0, c.width, c.height);
-  return (KTINT[key] = c);
-}
-// the inside of every game window (a screen can still ask for its own fill)
-let WIN_FILL = '#22160f';   // dark cocoa (the user's pick, 2026-11-06; it was purple-navy #141020)
-function kFrame(x, y, w, h, opt = {}) {
-  const top = opt.top || '#fff0b0', bot = opt.bot || '#c08a30', im = kTint(KFRAME.src, top, bot), dark = kTint(KFRAME.src, '#0a0810', '#0a0810');
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 8 * RES; ctx.shadowOffsetY = 2 * RES; ctx.fillStyle = opt.fill || WIN_FILL; ctx.fillRect(x + 4, y + 4, w - 8, h - 8); ctx.restore();
-  if (!im) return; const C = KFRAME.cell, D = C * KFRAME.scale, midW = w - D * 2, midH = h - D * 2;
-  const piece = (I, ox, oy) => {
-    const X = [x + ox, x + D + ox, x + w - D + ox], Y = [y + oy, y + D + oy, y + h - D + oy], DW = [D, midW, D], DH = [D, midH, D];
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) if (r !== 1 || c !== 1) ctx.drawImage(I, c * C, r * C, C, C, X[c], Y[r], DW[c], DH[r]);
-  };
-  ctx.save(); ctx.imageSmoothingEnabled = false; piece(dark, 1, 1); piece(im, 0, 0); ctx.restore();
-}
-function kDivider(cx, y, half, top, bot) {   // a pair of fading ornaments reaching out from a title
-  const im = kTint(KFRAME.div, top, bot); if (!im) return; const H = im.height * 1.5, W = im.width * 1.5 * 0.6;
-  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, cx - half - W, y - H / 2, W, H); ctx.translate(cx + half + W, 0); ctx.scale(-1, 1); ctx.drawImage(im, 0, y - H / 2, W, H); ctx.restore();
-}
-// every game window: the Kenney frame, gold unless a screen asks for its own colours
-function zWindow(x, y, w, h, opt) { kFrame(x, y, w, h, opt); }
-// the HUD's art: 'Tiny RPG - Mana Soul GUI' by tiopalada (CC0). hudNine: a 96x96 sheet cut 3x3 at scale k; hudBar: a bar
-// frame stretched sideways, its ends kept whole.
-function hudNine(src, x, y, w, h, k) {
-  const im = img(src); if (!im || !im.complete || !im.naturalWidth) return false;
-  const C = 32, D = C * k, X = [x, x + D, x + w - D], Y = [y, y + D, y + h - D], W = [D, w - D * 2, D], H = [D, h - D * 2, D];
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) ctx.drawImage(im, c * C, r * C, C, C, X[c], Y[r], W[c], H[r]);
-  ctx.restore(); return true;
-}
-function hudBar(src, x, y, w, edge = 14) {
-  const im = img(src); if (!im || !im.complete || !im.naturalWidth) return;
-  const iw = im.naturalWidth, ih = im.naturalHeight;
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(im, 0, 0, edge, ih, x, y, edge, ih); ctx.drawImage(im, edge, 0, iw - edge * 2, ih, x + edge, y, w - edge * 2, ih); ctx.drawImage(im, iw - edge, 0, edge, ih, x + w - edge, y, edge, ih);
-  ctx.restore();
-}
-function zTab(x, y, w, h) { nineSlice(UI_TAB, 24, x, y, w, h, 12); }
-function drawDialog(game, m, now) {
-  zWindow(48, 250, 544, 96);
-  zTab(62, 238, Math.max(90, textW(m.name, 10) + 30), 22);
-  text(m.name, 77, 249.5, '#e8eef8', 10, 'left');
-  const pic = m.who && !m.who.away ? 72 : 0;   // (with the speaker's portrait, the words move over to make room)
-  if (pic) drawDialogPortrait(m.who, 62, 264, pic, now);
-  let left = dialogShown(m);   // (the lines are laid out whole, so words never jump from one row to the next as they appear)
-  wrap(m.line, 500 - pic, 10).forEach((ln, i) => { if (left <= 0) return; text(ln.slice(0, left), 70 + pic, 280 + i * 15, '#f0ece2', 10, 'left', false); left -= ln.length + 1; });
-  if (dialogShown(m) >= (m.line || '').length) text('▼', 572, 332 + Math.sin(now / 150) * 1.5, '#d8e0ee', 9);
-}
-
-// ---------------------------------------------------------------- title & class select
-function updateTitle(game, m) {
-  if (typeof netGuestBoot === 'function' && netGuestBoot(game)) return;   // reloaded into a host's world to join (net.js)
-  const k = navInput();
-  const has = !!game.saved;
-  // J4: the choices in order: NEW GAME, CONTINUE (with a hero), and the HEROES pill (2: the save slots, saveslots.js)
-  // (the great magic circle, titlecircle.js: SETTINGS, GUIDE and RANKING are 10, 11 and 12 in the list, and the buttons sit in new places)
-  const TCB = typeof TC === 'object' ? TC : null;
-  const L = [0].concat(has ? [1] : [], typeof slotsOpen === 'function' ? [2] : [], TCB ? [10, 11, 12] : []);
-  if (k.u || k.d) { const i = Math.max(0, L.indexOf(m.cur)); m.cur = L[(i + (k.d ? 1 : L.length - 1)) % L.length]; }
-  if (TCB && (k.l || k.r) && m.cur >= 10) m.cur = 10 + (m.cur - 10 + (k.r ? 1 : 2)) % 3;
-  else if (TCB && (k.l || k.r) && has && m.cur < 2) m.cur = 1 - m.cur;
-  if (!L.includes(m.cur)) m.cur = 0;
-  if (TCB) {
-    const B0 = tcBtnRect(game, 0); if (clicked(B0.x, B0.y, B0.w, B0.h)) { m.cur = 0; k.ok = true; }
-    if (has && clicked(TCB.btn[1].x, TCB.btn[1].y, TCB.btn[1].w, TCB.btn[1].h)) { m.cur = 1; k.ok = true; }
-    TCB.small.forEach((B, i) => { if (clicked(B.x, B.y, B.w, B.h)) { m.cur = 10 + i; k.ok = true; } });
-  } else {
-    if (clicked(240, 214, 160, 24)) { m.cur = 0; k.ok = true; }
-    if (has && clicked(240, 246, 160, 24)) { m.cur = 1; k.ok = true; }
-  }
-  if (k.ok && m.cur >= 10 && TCB) { tcSmall(game, m.cur - 10); return; }
-  if (k.ok) {
-    if (m.cur === 2) { slotsOpen(game, m); return; }
-    // LIST2 item 11: CONTINUE takes a hero under a week old straight into the world (main.js goContinue), everyone else to the lobby
-    if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); if (typeof game.goContinue === 'function') game.goContinue(); else game.goHub(); }
-    else game.menu = { type: 'class', cur: 0 };
-  }
-}
-const TITLE_LOGO = { src: 'assets/title_logo.png', w: 336, h: 183, y: 4 };
-const TITLE_FAN = { x: 352, y: 332, r: 200, w: 64, h: 92, tilt: 0.29, n: 5 };   // one fan, all cards turning about the same point below the name (in the logo image's pixels), each laid over the one to its left
-// The title: the town behind a dusky vignette, slow light rays from above, a fan of cards behind a gold logo that
-// catches a sweep of light, motes drifting up, the saved hero on a glowing stone, and ornate buttons.
-function drawTitle(game, m, now) {
-  // (the great magic circle, js/titlecircle.js, 2026-11-27: when it's loaded it draws the whole title screen; below is the old one)
-  if (typeof tcDraw === 'function') return tcDraw(game, m, now);
-  // vignette and a deep blue-violet wash, darker at the edges and the foot
-  const vg = ctx.createRadialGradient(VW / 2, VH * 0.42, 60, VW / 2, VH * 0.45, VW * 0.7);
-  vg.addColorStop(0, 'rgba(30,20,13,0.5)'); vg.addColorStop(1, 'rgba(4,2,12,0.92)');
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH); ctx.fillStyle = 'rgba(6,3,14,0.82)'; ctx.fillRect(0, 0, VW, VH);   // nearly black, so the logo stands out as in its design
-  const fg = ctx.createLinearGradient(0, VH * 0.55, 0, VH); fg.addColorStop(0, 'rgba(4,2,12,0)'); fg.addColorStop(1, 'rgba(4,2,12,0.8)');
-  ctx.fillStyle = fg; ctx.fillRect(0, VH * 0.55, VW, VH * 0.45);
-  // light rays from above
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 7; i++) {
-    const x = VW * (0.12 + i * 0.13) + Math.sin(now / 3000 + i) * 18, w = 26 + 14 * Math.sin(now / 1700 + i * 2);
-    const g = ctx.createLinearGradient(0, 0, 0, VH * 0.8); g.addColorStop(0, `rgba(255,220,150,${0.12 + 0.05 * Math.sin(now / 900 + i)})`); g.addColorStop(1, 'rgba(255,220,150,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - w / 2, 0); ctx.lineTo(x + w / 2, 0); ctx.lineTo(x + w * 1.6 + 30, VH * 0.8); ctx.lineTo(x - w * 0.4 + 30, VH * 0.8); ctx.fill();
-  }
-  // motes drifting up
-  for (let i = 0; i < 46; i++) { const k = ((now / (5000 + (i % 7) * 900)) + i * 0.137) % 1, x = (i * 131.7 + Math.sin(now / 1400 + i) * 14) % VW, y = VH - k * (VH + 20);
-    ctx.globalAlpha = Math.sin(k * Math.PI) * 0.8; ctx.fillStyle = i % 4 ? '#ffe9a8' : '#bfe0ff'; ctx.fillRect(x, y, i % 5 ? 1.5 : 2.5, i % 5 ? 1.5 : 2.5); }
-  ctx.restore();
-  // the logo (assets/title_logo.png, the player's own Gemini design): golden wings and a fan of cards behind ZENONIA in gold, ゼノニア slashed across it in red,
-  // CARD HUNTERS beneath; a warm glow breathing behind it and a light sweeping over it now and then
-  const cx = VW / 2, LG = TITLE_LOGO, li = img(LG.src);
-  ctx.save(); ctx.globalCompositeOperation = 'lighter'; const lg = ctx.createRadialGradient(cx, LG.y + LG.h * 0.55, 10, cx, LG.y + LG.h * 0.55, 190); lg.addColorStop(0, `rgba(255,190,90,${0.22 + 0.06 * Math.sin(now / 700)})`); lg.addColorStop(1, 'rgba(255,120,40,0)'); ctx.fillStyle = lg; ctx.fillRect(cx - 200, LG.y, 400, LG.h); ctx.restore();
-  // the fan of cards behind the name: the game's own card backs, the Z card, where the design drew its cards
-  LG.cards = () => { if (typeof drawCardBack === 'function') { const F = TITLE_FAN, k = LG.w / 707, w = F.w * k, h = F.h * k; for (let i = 0; i < F.n; i++) { const t = (i - (F.n - 1) / 2) * F.tilt; ctx.save(); ctx.translate(cx - LG.w / 2 + F.x * k, LG.y + F.y * k); ctx.rotate(t); ctx.translate(0, -F.r * k); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 5 * RES; drawCardBack(-w / 2, -h / 2, w, h, now); ctx.restore(); } } };
-  if (li && li.complete && li.naturalWidth) {
-    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; LG.cards(); ctx.drawImage(li, cx - LG.w / 2, LG.y, LG.w, LG.h);   // the cards first, so the wings and the name lie over them
-    const k2 = (now % 5200) / 1600; if (k2 < 1) {   // the sweep of light, masked to the logo's own shape (filled as a plain rectangle it showed as a glowing box)
-      const S = 2, oc = TITLE_LOGO.sweep || (TITLE_LOGO.sweep = document.createElement('canvas')), g = oc.getContext('2d'); oc.width = LG.w * S; oc.height = LG.h * S;
-      const bx = (k2 * 1.5 - 0.25) * LG.w * S, band = g.createLinearGradient(bx - 40 * S, 0, bx + 40 * S, 0);
-      band.addColorStop(0, 'rgba(255,240,200,0)'); band.addColorStop(0.5, 'rgba(255,240,200,0.3)'); band.addColorStop(1, 'rgba(255,240,200,0)');
-      g.fillStyle = band; g.fillRect(0, 0, oc.width, oc.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(li, 0, 0, oc.width, oc.height);
-      ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(oc, cx - LG.w / 2, LG.y, LG.w, LG.h);
-    }
-    ctx.restore();
-  }
-  // the saved hero, on a glowing stone at the left
-  if (game.saved) {
-    const hx = 112, hy = 268;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; const hg = ctx.createRadialGradient(hx, hy, 2, hx, hy, 46); hg.addColorStop(0, 'rgba(255,214,120,0.5)'); hg.addColorStop(1, 'rgba(255,180,80,0)');
-    ctx.fillStyle = hg; ctx.beginPath(); ctx.ellipse(hx, hy, 46, 16, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    ctx.fillStyle = '#48301e'; ctx.beginPath(); ctx.ellipse(hx, hy + 2, 26, 8, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#7a7490'; ctx.beginPath(); ctx.ellipse(hx, hy, 24, 6.5, 0, 0, Math.PI * 2); ctx.fill();
-    try { drawPlayerPreview(game.saved.cls, game.saved.look || {}, 3, 'idle', 2, hx, hy, 2.4, now); } catch (e) {}
-    text(`${(game.saved.look && game.saved.look.name) || 'Hero'}${game.saved.look && game.saved.look.title ? ' ' + game.saved.look.title : ''}`, hx, hy + 18, '#fff4e0', 8);
-    text(`Lv ${game.saved.lv || 1} ${className(game.saved.cls)}`, hx, hy + 29, '#e8be64', 7);
-  }
-  // ornate buttons
-  const opts = game.saved ? ['New Game', 'Continue'] : ['New Game'];
-  opts.forEach((o, i) => {
-    const on = m.cur === i, bx = cx - 80, by = 214 + i * 32, bw = 160, bh = 24;
-    ctx.save(); ctx.shadowColor = on ? '#ffd25a' : 'rgba(0,0,0,0.7)'; ctx.shadowBlur = (on ? 10 : 4) * RES;
-    const g = ctx.createLinearGradient(0, by, 0, by + bh); g.addColorStop(0, on ? '#6a4a1a' : '#402a1b'); g.addColorStop(0.55, on ? '#3a2408' : '#281a11'); g.addColorStop(1, '#0c0814');
-    ctx.fillStyle = g; rrect(ctx, bx, by, bw, bh, 6); ctx.fill(); ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(bx + 6, by + 1.8); ctx.lineTo(bx + bw - 6, by + 1.8); ctx.stroke();
-    ctx.strokeStyle = goldFrameGrad(by, bh); ctx.lineWidth = 1.3; rrect(ctx, bx + 0.6, by + 0.6, bw - 1.2, bh - 1.2, 6); ctx.stroke();
-    if (on) for (const dx of [-12, bw + 12]) { ctx.fillStyle = '#ffd25a'; const ax = bx + dx, ay = by + bh / 2, s = dx < 0 ? 1 : -1; ctx.beginPath(); ctx.moveTo(ax, ay - 4); ctx.lineTo(ax + 6 * s, ay); ctx.lineTo(ax, ay + 4); ctx.fill(); }
-    text(o.toUpperCase(), cx, by + bh / 2 + 0.4, on ? '#ffe9a8' : '#d8d0c0', 10);
-  });
-  if (game.saved) text(`${game.saved.cards.length} cards · ${game.saved.stats.kills} kills`, cx, 286, '#9a917c', 7.5);
-  text('Built from the original Zenonia sprites (Gamevil, 2009) — fan project, not for distribution', VW / 2, 346, '#6a6352', 7);
-  if (typeof GAME_VERSION !== 'undefined') text(`v${GAME_VERSION}`, VW - 8, 346, '#8a7a5a', 7, 'right');   // (credits.js)
-}
-// Draw a player preview (body + glowing weapon + fx) for class/look at (x, y) feet position.
-function drawPlayerPreview(cls, look, wlook, anim, dir, x, y, scale, now, center = false) {
-  const B = playerBanks(cls, look, wlook);
-  const seq = (B.anims[anim] || B.anims.idle)[dir];
-  const e = seqFrame(seq, now, true);
-  if (center && e) { const r = B.body.frames[e[0]]; if (r) x -= (e[2] + r[4] + r[2] / 2) * scale; }   // centre the body (not its weapon) on x
-  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
-  if (B.aura) drawAura(0, 0, B.aura, now);
-  if (B.focus && dir === 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // (facing away: behind him)
-  const order = (weaponBehind(cls, dir, anim) ? [B.weapon, B.body, B.fx] : [B.body, B.weapon, B.fx]).filter(Boolean);
-  for (const b of order) {
-    if (b === B.weapon && B.glow) { ctx.save(); ctx.filter = B.glow; drawBankFrame(b, e, 0, 0); ctx.restore(); }
-    else drawBankFrame(b, e, 0, 0);
-  }
-  if (B.focus && dir !== 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // the orb / tome held in the hand
-  ctx.restore();
-}
-
-// Choose your hero: the chosen hero stands large in a spotlight on the left (turning through its facings, on a
-// glowing stone, with its name in gold, its blurb and stat bars), the roster of portrait cards on the right.
-const CLS_COLS = 4, CLS_CW = 76, CLS_CH = 68, CLS_X0 = 316, CLS_Y0 = 52;   // (four rows of four fit above the hint line)
-const clsCell = i => ({ x: CLS_X0 + (i % CLS_COLS) * (CLS_CW + 4), y: CLS_Y0 + Math.floor(i / CLS_COLS) * (CLS_CH + 4), w: CLS_CW, h: CLS_CH });
-function updateClass(game, m) {
-  // (the roster lists only the heroes still offered, CLASS_PICKS; m.cur stays a class index)
-  const k = navInput(), L = CLASS_PICKS(), n = L.length; let pos = Math.max(0, L.indexOf(m.cur));
-  if (k.l) pos = (pos + n - 1) % n;
-  if (k.r) pos = (pos + 1) % n;
-  if (k.u) pos = (pos + n - CLS_COLS) % n;
-  if (k.d) pos = (pos + CLS_COLS) % n;
-  m.cur = L[pos];
-  for (let j = 0; j < n; j++) { const C = clsCell(j); if (clicked(C.x, C.y, C.w, C.h)) { if (m.cur === L[j]) k.ok = true; m.cur = L[j]; } }
-  if (clicked(70, 300, 160, 24)) k.ok = true;
-  if (k.back) game.menu = { type: 'title', cur: game.saved ? 1 : 0 };   // (back to the title with CONTINUE picked)
-  if (k.ok) {
-    if (game.saved && !m.sure) { m.sure = true; return; }   // (the warning box in drawClass asks first)
-    // ONBOARDING 5: a short name-and-START step first (firstday.js); "Customize look" there opens this full editor
-    game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
-  }
-}
-function drawClass(game, m, now) {
-  // backdrop: dark wash, slow light rays, motes
-  const vg = ctx.createRadialGradient(VW * 0.25, VH * 0.55, 30, VW / 2, VH / 2, VW * 0.75);
-  vg.addColorStop(0, 'rgba(48,32,20,0.78)'); vg.addColorStop(1, 'rgba(4,2,12,0.96)');
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 4; i++) { const x = 60 + i * 50 + Math.sin(now / 2500 + i) * 10, g = ctx.createLinearGradient(0, 0, 0, VH);
-    g.addColorStop(0, `rgba(255,214,140,${0.1 + 0.04 * Math.sin(now / 800 + i)})`); g.addColorStop(1, 'rgba(255,214,140,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 26, 0); ctx.lineTo(x + 70, VH); ctx.lineTo(x + 30, VH); ctx.fill(); }
-  for (let i = 0; i < 30; i++) { const k = ((now / (6000 + (i % 5) * 900)) + i * 0.21) % 1; ctx.globalAlpha = Math.sin(k * Math.PI) * 0.7; ctx.fillStyle = '#ffe9a8'; ctx.fillRect((i * 97) % VW, VH - k * VH, 1.5, 1.5); }
-  ctx.restore();
-  goldTitle('CHOOSE YOUR HERO', VW / 2, 24, 16, now);
-  const C = CLASSES[m.cur], cx = 150, cy = 214;
-  // the spotlight
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  const sg = ctx.createRadialGradient(cx, cy - 40, 10, cx, cy, 120); sg.addColorStop(0, 'rgba(255,220,150,0.28)'); sg.addColorStop(1, 'rgba(255,200,120,0)');
-  ctx.fillStyle = sg; ctx.fillRect(cx - 130, cy - 160, 260, 200);
-  const pg = ctx.createRadialGradient(cx, cy, 2, cx, cy, 60); pg.addColorStop(0, C.z2 ? 'rgba(140,200,255,0.55)' : 'rgba(255,214,120,0.55)'); pg.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(cx, cy, 60, 18, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  ctx.fillStyle = '#382518'; ctx.beginPath(); ctx.ellipse(cx, cy + 3, 40, 11, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#6a6488'; ctx.beginPath(); ctx.ellipse(cx, cy, 38, 9, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#d8a850'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx, cy, 38, 9, 0, 0, Math.PI * 2); ctx.stroke();
-  const dir = [2, 1, 0, 3][Math.floor(now / 1500) % 4];
-  drawPlayerPreview(m.cur, null, 3, 'idle', dir, cx, cy, 4.2, now, true);
-  goldTitle(C.name.toUpperCase(), cx, 52, 15, now);
-  text(C.title || ({ melee: 'Warrior', mage: 'Caster', summoner: 'Summoner', fist: 'Brawler' }[C.style] || ''), cx, 68, '#8fd0ff', 8);
-  // blurb and stat bars under the stone
-  wrap(C.blurb, 230, 7).slice(0, 2).forEach((ln, j) => text(ln, cx, 236 + j * 10, '#d8d0c0', 7, 'center', false));
-  // living stat bars: they slide to the new hero's values (numbers counting along), a light runs along them, and the
-  // part a switch gained flashes green, the part it lost red
-  const bars = [['hp', 'HP', C.hp, 170, '#ff6a6a'], ['mp', 'MP', C.mp, 170, '#6aa8ff'], ['atk', 'ATK', C.atk, 12, '#ffb84a'], ['spd', 'SPD', C.spd, 90, '#8fff8a']];
-  m.bv = m.bv || {}; m.bprev = m.bprev || {};
-  if (m.lastCur !== m.cur) { for (const [k] of bars) m.bprev[k] = m.bv[k] != null ? m.bv[k] : 0; m.lastCur = m.cur; m.bt = now; }
-  bars.forEach(([k, lbl, v, mx, col], j) => { const y = 262 + j * 9, bx = 66, W2 = 140;
-    const cur = m.bv[k] = m.bv[k] == null ? 0 : m.bv[k] + (v - m.bv[k]) * 0.14, f = Math.min(1, cur / mx), from = Math.min(1, (m.bprev[k] || 0) / mx), tgt = Math.min(1, v / mx);
-    text(lbl, bx, y, '#c9c1a8', 6.5, 'left');
-    ctx.fillStyle = 'rgba(0,0,0,0.55)'; rrect(ctx, bx + 26, y - 3.5, W2, 7, 3); ctx.fill();
-    const flashK = Math.max(0, 1 - (now - (m.bt || 0)) / 900);
-    if (flashK > 0 && Math.abs(tgt - from) > 0.01) { ctx.fillStyle = tgt > from ? `rgba(120,255,140,${0.6 * flashK})` : `rgba(255,90,90,${0.6 * flashK})`; ctx.fillRect(bx + 26 + W2 * Math.min(from, tgt), y - 3.5, W2 * Math.abs(tgt - from), 7); }
-    const g = ctx.createLinearGradient(bx + 26, 0, bx + 26 + W2, 0); g.addColorStop(0, col); g.addColorStop(1, '#ffffff');
-    ctx.fillStyle = g; rrect(ctx, bx + 26, y - 3.5, Math.max(2, W2 * f), 7, 3); ctx.fill();
-    ctx.save(); ctx.beginPath(); rrect(ctx, bx + 26, y - 3.5, Math.max(2, W2 * f), 7, 3); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
-    const sx = bx + 26 + ((now / 1400 + j * 0.2) % 1.3) * W2 - 20, sh = ctx.createLinearGradient(sx, 0, sx + 20, 0);
-    sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(0.5, 'rgba(255,255,255,0.55)'); sh.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = sh; ctx.fillRect(sx, y - 3.5, 20, 7); ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(bx + 28, y - 3, Math.max(0, W2 * f - 4), 1);
-    text(String(Math.round(cur)), bx + 174, y, '#fff4e0', 6.5, 'left'); });
-  // the pick button
-  const B = { x: 70, y: 300, w: 160, h: 24 };
-  ctx.save(); ctx.shadowColor = '#ffd25a'; ctx.shadowBlur = (6 + 3 * Math.sin(now / 300)) * RES;
-  const bg = ctx.createLinearGradient(0, B.y, 0, B.y + B.h); bg.addColorStop(0, '#6a4a1a'); bg.addColorStop(0.55, '#3a2408'); bg.addColorStop(1, '#0c0814');
-  ctx.fillStyle = bg; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = goldFrameGrad(B.y, B.h); ctx.lineWidth = 1.3; rrect(ctx, B.x + 0.6, B.y + 0.6, B.w - 1.2, B.h - 1.2, 6); ctx.stroke();
-  text(m.sure ? 'OVERWRITE SAVE? (Enter)' : 'CHOOSE  ▸', B.x + B.w / 2, B.y + B.h / 2 + 0.4, m.sure ? '#ff9a8a' : '#ffe9a8', 9);
-  // the roster
-  CLASS_PICKS().forEach((i, j) => {
-    const K = CLASSES[i], R = clsCell(j), on = m.cur === i, hx = R.x + R.w / 2;
-    ctx.save(); ctx.shadowColor = on ? '#ffd25a' : 'rgba(0,0,0,0.6)'; ctx.shadowBlur = (on ? 9 : 3) * RES;
-    const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h); g.addColorStop(0, on ? '#4a3418' : K.z2 ? '#3c2819' : '#382518'); g.addColorStop(1, '#0c0814');
-    ctx.fillStyle = g; rrect(ctx, R.x, R.y, R.w, R.h, 6); ctx.fill(); ctx.restore();
-    ctx.strokeStyle = on ? goldFrameGrad(R.y, R.h) : K.z2 ? '#4a6a8a' : '#5a5040'; ctx.lineWidth = on ? 1.6 : 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 6); ctx.stroke();
-    ctx.save(); ctx.beginPath(); rrect(ctx, R.x + 2, R.y + 2, R.w - 4, R.h - 22, 5); ctx.clip();
-    drawPlayerPreview(i, null, on ? 3 : 0, 'idle', 2, hx, R.y + R.h - 24, 1.5, on ? now : 0);
-    ctx.restore();
-    text(K.name, hx, R.y + R.h - 14, on ? '#ffe9a8' : '#e8e2cf', 7.5);
-    if (K.title) text(K.title, hx, R.y + R.h - 5, K.z2 ? '#8fd0ff' : '#c9b89a', 5.8);
-  });
-  text('Zenonia heroes, the Zenonia 2 heroes (blue) and more · ←→↑↓ choose · Enter pick · Esc back', VW / 2, 346, '#9a917c', 7);
-  if (m.sure && game.saved) {   // a new hero REPLACES the saved one: say so plainly, not just in a passing toast
-    const S = game.saved, who = (S.look && S.look.name) || 'your hero', x = VW / 2 - 170, y = 132;
-    ctx.fillStyle = 'rgba(40,8,10,0.95)'; rrect(ctx, x, y, 340, 70, 8); ctx.fill(); ctx.strokeStyle = '#ff6a5a'; ctx.lineWidth = 1.5; rrect(ctx, x + 0.75, y + 0.75, 338.5, 68.5, 8); ctx.stroke();
-    text('START A NEW GAME?', VW / 2, y + 14, '#ffb0a0', 11);
-    text(`This REPLACES ${who} (Lv ${S.lv || 1}, ${(S.gold || 0).toLocaleString()} G) for good.`, VW / 2, y + 34, '#ffe9a8', 8);
-    text('Enter: yes, replace them  ·  Esc: no, go back', VW / 2, y + 52, '#ff9a8a', 8);
-  }
-}
-
-// ---------------------------------------------------------------- customization (new game, or the town Stylist)
-// Name and title, who you look like (charmake.js), hair / outfit / skin colour or that character's head and colours, a weapon glow and
-// an aura; Randomize rolls a whole new look.
-function customMenu(cls, profile) {
-  const C = CLASSES[cls], lk = profile && profile.look || {};
-  const ch = lk.char || {}, out = { type: 'custom', cls, edit: !!profile, row: 0, dirT: 0, char: ch.id || null, head: ch.head || null,
-    name: lk.name || (C.chef ? 'Chef Daddy' : 'Hero'), title: lk.title || '', hair: lk.hair || C.hair, outfit: lk.outfit || C.outfit,
-    skin: lk.skin || 'orig', wglow: lk.wglow || 'none', aura: lk.aura || 'none', wart: lk.wart != null ? lk.wart : null };
-  charBins(out).forEach((b, i) => { out['c' + i] = (ch.paint || {})[b.bin] || 'orig'; });
-  // part colours (heroparts.js): saved ones, or for a look made before parts, its old hair / outfit / skin carried over
-  const P = ch.parts || (ch.id || C.sheet ? {} : { hair: lk.hair || C.hair, pants: lk.outfit || C.outfit, outfit: lk.outfit || C.outfit, skin: lk.skin });   // (Chef Daddy's own sheet never took those colours)
-  for (const p in HERO_PART_NAMES) out['p_' + p] = P[p] && heroPartSet(p)[P[p]] ? P[p] : 'orig';
-  out.startKey = customLookKey(lookOf(out));   // (the Now figure: what you wore when the Stylist opened)
-  return out;
-}
-// the colour rows: a hero body's parts (heroparts.js: its own and its head's), else the older rows (colours by hue for a
-// villager or monster costume, hair / outfit / skin for a class with no part table)
-const customBodyId = m => m.char || classBodyId(m.cls);
-function customPartRows(m) { const have = new Set([...heroPartsOf(customBodyId(m)), ...heroPartsOf(m.head)]); return Object.keys(HERO_PART_NAMES).filter(p => have.has(p)).map(p => 'p_' + p); }
-const customColourRows = m => { const P = customPartRows(m); return P.length ? P : m.char ? charBins(m).map((_, i) => 'c' + i) : ['hair', 'outfit', 'skin']; };
-// (2026-11-20, the user: "remove head and body from character create menu") a new hero wears the class's own body and head;
-// the Body and Head rows stay only at the Stylist (m.edit), so a saved hero keeps and can still change theirs
-const customRows = m => ['name', 'title', ...(m.edit ? ['char', 'head'] : []), ...customColourRows(m), 'wglow', 'aura', ...(m.edit && typeof weaponLookOk === 'function' && weaponLookOk(m.cls) ? ['wart'] : []), ...(m.edit ? ['wardrobe'] : []), 'done'];   // (Wardrobe: the Stylist only, three saved looks) (hero parts creator, charmake.js: a body and a head from the full heroes, then that body's own colours; the class look keeps hair / outfit / skin)
-const CUSTOM_LABEL = { wart: 'Weapon look', wardrobe: 'Wardrobe', name: 'Name', title: 'Title', char: 'Body', head: 'Head', hair: 'Hair', outfit: 'Outfit', skin: 'Skin', wglow: 'Weapon glow', aura: 'Aura' };
-const CUSTOM_SETS = m => ({ ...Object.fromEntries(charBins(m).map((_, i) => ['c' + i, [STYLE_IDS, STYLE_COLORS]])), ...Object.fromEntries(Object.keys(HERO_PART_NAMES).map(p => ['p_' + p, p === 'skin' ? [Object.keys(SKIN_TONES), SKIN_TONES] : [STYLE_IDS, STYLE_COLORS]])), hair: [STYLE_IDS, STYLE_COLORS], outfit: [STYLE_IDS, STYLE_COLORS], skin: [Object.keys(SKIN_TONES), SKIN_TONES],
-  wglow: [Object.keys(WEAPON_GLOWS), WEAPON_GLOWS], aura: [Object.keys(AURAS), AURAS] });
-// the glint: a hidden near-white colour (not one of the swatches) shown for CUSTOM_GLINT.ms out of every .every ms
-const CUSTOM_GLINT = { ms: 380, every: 1400 };
-STYLE_COLORS.glint = { name: 'Glint', swatch: null, hidden: true, h: 48, s: 0.3, l: 1.5 };
-// the preview: click a move label to hold it (again to let the moves cycle), click the hero or press Q / E (not while typing the name) to turn
-const CUSTOM_FACES = [2, 1, 0, 3];   // front, right, back, left: the order it turns through
-function customPreviewInput(m, row) {
-  CUSTOM_MOVES.list.forEach((_, i) => { if (clicked(160 + (i - 1.5) * 46 - 20, 65, 40, 14)) m.move = m.move === i ? null : i; });
-  const turn = k => { const cur = m.face != null ? m.face : CUSTOM_FACES[Math.floor(m.dirT / (CUSTOM_MOVES.ms * CUSTOM_MOVES.list.length)) % 4]; m.face = CUSTOM_FACES[(CUSTOM_FACES.indexOf(cur) + k + 4) % 4]; };
-  if (clicked(60, 110, 200, 150)) turn(1);
-  if (row !== 'name') { if (hit('KeyQ')) turn(-1); if (hit('KeyE')) turn(1); }
-}
-// the name dice (click the 🎲 at the end of the Name row): soft fantasy names, never the one you already have
-const HERO_NAMES = ['Aria', 'Bram', 'Cael', 'Dawn', 'Elio', 'Fern', 'Gale', 'Hazel', 'Ione', 'Juniper', 'Kai', 'Lumi', 'Mira', 'Nell', 'Orin', 'Pip',
-  'Quill', 'Rowan', 'Sable', 'Tamsin', 'Ulla', 'Vale', 'Wren', 'Yuki', 'Zephyr', 'Ash', 'Briar', 'Clove', 'Dusk', 'Ember', 'Finch', 'Ivy', 'Lark',
-  'Moss', 'Noa', 'Opal', 'Pell', 'Rune', 'Sage', 'Teo', 'Willow', 'Hollis', 'Marlo', 'Sorrel', 'Linden', 'Poppy', 'Cobalt', 'Nimbus'];
-function randomHeroName(cur) { const L = HERO_NAMES.filter(n => n !== cur); return L[Math.floor(Math.random() * L.length)]; }
-const customLookKey = L => JSON.stringify({ ...L, name: 0, title: 0 });
-const CUSTOM_MOVES = { ms: 1500, list: [['idle', 'Idle'], ['walk', 'Walk'], ['atk1', 'Attack'], ['cast', 'Cast']] };
-const CUS = { x: 316, lx: 316, sx: 388, sw: 19, y0: 54, dy: 20, done: { x: 330, y: 294, w: 130, h: 24 }, rnd: { x: 470, y: 294, w: 110, h: 24 } };
-const cusY = r => CUS.y0 + r * CUS.dy;
-// WARDROBE (the Stylist): three saved looks, pr.wardrobe = [look | null] x3. On its row ←→ picks a slot; Enter or a click wears a
-// saved look (name and title stay) or saves into an empty slot; V saves the current look into the chosen slot, over what is there.
-const WARDROBE = { n: 3, w: 62, gap: 4 };
-const wardSlot = (i, y) => ({ x: CUS.sx + i * (WARDROBE.w + WARDROBE.gap), y: y - 2, w: WARDROBE.w, h: 18 });
-function wardrobeOf(game) { const pr = game.profile; if (!pr) return null; pr.wardrobe = pr.wardrobe || []; while (pr.wardrobe.length < WARDROBE.n) pr.wardrobe.push(null); return pr.wardrobe; }
-function wardrobeWear(m, L) {
-  for (const k of ['hair', 'outfit', 'skin', 'wglow', 'aura']) if (L[k]) m[k] = L[k];
-  m.wart = L.wart != null && (typeof weaponLookMax !== 'function' || L.wart <= weaponLookMax(GAME.profile)) ? L.wart : null;
-  m.char = L.char ? L.char.id : null; m.head = L.char ? L.char.head || null : null;
-  const paint = (L.char && L.char.paint) || {}; for (let i = 0; i < CHAR_COLOURS; i++) m['c' + i] = 'orig';
-  charBins(m).forEach((b, i) => { m['c' + i] = paint[b.bin] || 'orig'; });
-}
-function wardrobeInput(game, m, onRow, d) {
-  const W = wardrobeOf(game); if (!W) return; m.wslot = m.wslot || 0;
-  if (onRow && d) m.wslot = (m.wslot + d + WARDROBE.n) % WARDROBE.n;
-  // (ppaint: the partner's colours go with the look)
-  const save = i => { const P = typeof partnerOf === 'function' && partnerOf(game.profile); W[i] = JSON.parse(JSON.stringify({ ...lookOf(m), name: undefined, title: undefined, ppaint: P && !P.dead ? P.paint || {} : undefined })); game.save(); game.toast(`Look saved to wardrobe slot ${i + 1}`, '#ffe9a8'); };
-  const use = i => { if (W[i]) { wardrobeWear(m, W[i]); m.ppaint = W[i].ppaint ? JSON.parse(JSON.stringify(W[i].ppaint)) : null; m.row = customRows(m).indexOf('wardrobe'); game.toast(`Wearing wardrobe look ${i + 1} · SAVE LOOK to keep it`, '#c9c1a8'); } else save(i); };
-  if (onRow && hit('KeyV')) { consume('KeyV'); save(m.wslot); }
-  if (onRow && hit('Enter')) { consume('Enter'); use(m.wslot); }
-  const y = cusY(customRows(m).indexOf('wardrobe'));
-  for (let i = 0; i < WARDROBE.n; i++) { const S = wardSlot(i, y); if (clicked(S.x, S.y, S.w, S.h)) { m.row = customRows(m).indexOf('wardrobe'); m.wslot = i; use(i); } }
-}
-function drawWardrobeRow(game, m, y, on) {
-  const W = wardrobeOf(game) || [];
-  for (let i = 0; i < WARDROBE.n; i++) {
-    const S = wardSlot(i, y), L = W[i], sel = on && (m.wslot || 0) === i;
-    panel(S.x, S.y, S.w, S.h, sel ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-    if (L && L.char) { ctx.save(); ctx.imageSmoothingEnabled = false; drawCharThumb(L.char.head || L.char.id, S.x + 10, S.y + S.h - 1, 12, 15, 0.6); ctx.restore(); }
-    text(L ? `Look ${i + 1}` : `${i + 1} · empty`, S.x + (L && L.char ? 36 : S.w / 2), S.y + S.h / 2, L ? '#ffffff' : '#a8a090', 7);
-  }
-}
-function lookOf(m) {
-  const parts = {}; for (const r of customPartRows(m)) if (m[r] && m[r] !== 'orig') parts[r.slice(2)] = m[r];   // (a part only this body has, or none: nothing saved)
-  const id = m.char || (Object.keys(parts).length ? classBodyId(m.cls) : null);   // (coloured parts need the body drawn by the character maker: the class's own)
-  return { name: m.name.trim() || 'Hero', title: m.title, hair: m.hair, outfit: m.outfit, skin: m.skin, wglow: m.wglow, aura: m.aura, wart: m.wart != null ? m.wart : null,
-    char: id ? { id, head: m.head || null, paint: customPartRows(m).length ? {} : charPaintOf(m), ...(Object.keys(parts).length ? { parts } : {}) } : null };   // (a hero body is coloured by its parts: an older by-hue paint, with no row left to show it, is dropped)
-}
-const cusFit = m => { CUS.dy = Math.min(20, Math.floor(218 / Math.max(1, customRows(m).length - 2))); };   // (a body with many parts: the rows close up to stay above Done)
-function updateCustom(game, m, dt) {
-  // ONBOARDING 5: the short name step is this same menu (firstday.js), until "Customize look" opens the rows
-  if (m.fdQuick && typeof fdQuickUpdate === 'function') { fdQuickUpdate(game, m, dt); return; }
-  m.dirT += dt; cusFit(m);
-  const up = hit('ArrowUp'), down = hit('ArrowDown'), left = hit('ArrowLeft'), right = hit('ArrowRight');
-  const Rows = customRows(m); m.row = Math.min(m.row, Rows.length - 1);
-  const row = Rows[m.row], SETS = CUSTOM_SETS(m);
-  const step = (field, d) => {   // ◀▶ steps through the full hero bodies (Enter opens the picker, with the costumes too)
-    const L = [null, ...charList('b').map(c => c.id)], i = L.indexOf(m[field] || null);
-    m[field] = L[((i < 0 ? 0 : i) + d + L.length) % L.length];
-    if (field === 'head' && m.head && !m.char) m.char = classBodyId(m.cls) || m.head;
-    if (!m.char) m.head = null;
-    for (let k = 0; k < CHAR_COLOURS; k++) m['c' + k] = 'orig';
-  };
-  // the name row takes typed letters, so only arrows/Enter navigate there
-  if (row === 'name') {
-    for (const ch of typed) if (/^[\w \-']$/.test(ch) && m.name.length < 12) m.name += ch;
-    if (hit('Backspace')) m.name = m.name.slice(0, -1);
-  } else {
-    if (hit('KeyW')) m.row = Math.max(0, m.row - 1);
-    if (hit('KeyS')) m.row = Math.min(Rows.length - 1, m.row + 1);
-  }
-  if (up) m.row = Math.max(0, m.row - 1);
-  if (down || (row === 'name' && hit('Enter', 'Tab'))) { m.row = Math.min(Rows.length - 1, m.row + 1); consume('Enter'); }
-  const d = left || (row !== 'name' && hit('KeyA')) ? -1 : right || (row !== 'name' && hit('KeyD')) ? 1 : 0;
-  if (d && row === 'title') m.title = TITLES[(TITLES.indexOf(m.title) + d + TITLES.length) % TITLES.length];
-  if (d && (row === 'char' || row === 'head')) step(row, d);
-  if (d && row === 'wart') weaponLookStep(game, m, d);
-  if ((row === 'char' || row === 'head') && hit('Enter')) { consume('Enter'); game.menu = charPick(m, row); return; }
-  if (d && SETS[row]) { const ids = SETS[row][0], i = ids.indexOf(m[row]); m[row] = ids[(i + d + ids.length) % ids.length]; }
-  // mouse: rows, swatches, title arrows and buttons
-  Rows.slice(0, -1).forEach((key, r) => {
-    const y = cusY(r);
-    if (key === 'char' || key === 'head') { if (clicked(CUS.sx, y - 2, 18, 20)) { m.row = r; step(key, -1); } else if (clicked(CUS.sx + 182, y - 2, 18, 20)) { m.row = r; step(key, 1); } else if (clicked(CUS.sx, y - 2, 200, 20)) { game.menu = charPick(m, key); return; } }
-    if (clicked(CUS.lx, y - 4, 70, 22)) m.row = r;
-    if (key === 'name' && clicked(CUS.sx + 204, y - 2, 20, 20)) { m.row = r; m.name = randomHeroName(m.name); }   // the dice: a name to start from
-    else if (key === 'name' && clicked(CUS.sx, y - 2, 200, 20)) m.row = r;
-    if (key === 'title') { if (clicked(CUS.sx, y - 2, 18, 20)) { m.row = r; m.title = TITLES[(TITLES.indexOf(m.title) + TITLES.length - 1) % TITLES.length]; }
-      if (clicked(CUS.sx + 182, y - 2, 18, 20)) { m.row = r; m.title = TITLES[(TITLES.indexOf(m.title) + 1) % TITLES.length]; } }
-    if (SETS[key]) SETS[key][0].forEach((id, i) => { if (clicked(CUS.sx + i * CUS.sw, y - 1, CUS.sw - 3, 18)) { m[key] = id; m.row = r; } });
-  });
-  if (hit('KeyR') && row !== 'name' || clicked(CUS.rnd.x, CUS.rnd.y, CUS.rnd.w, CUS.rnd.h)) {   // a whole new look at random
-    const ids = charList('b').map(c => c.id);   // a body and head from the full heroes (or the class look), then colours for that body
-    m.char = !m.edit || Math.random() < 0.25 ? null : pick(ids); m.head = m.char && Math.random() < 0.5 ? pick(ids) : null;   // (a new hero: the class's own body and head)
-    const S2 = CUSTOM_SETS(m); for (const k in S2) m[k] = pick(S2[k][0]);
-    m.title = pick(TITLES);
-  }
-  customPreviewInput(m, row);
-  if (m.edit) wardrobeInput(game, m, row === 'wardrobe', d);
-  if (game.menu !== m) return;
-  const go = (row === 'done' && hit('Enter', 'KeyJ', 'KeyF', 'Space')) || clicked(CUS.done.x, CUS.done.y, CUS.done.w, CUS.done.h);
-  // (ONBOARDING 5: opened from the name step, Esc goes back to it)
-  if (hit('Escape')) { if (m.fdFrom && !m.edit) { m.fdQuick = true; m.fdCur = 2; return; } game.menu = m.edit ? null : { type: 'class', cur: m.cls, sure: true }; return; }
-  if (go) customDone(game, m);
-}
-function customDone(game, m) {
-  const look = lookOf(m);
-  if (m.edit) { game.profile.look = look; game.save(); game.closeMenu(); game.refreshPlayer(); game.toast('Looking sharp!', '#ffe9a8'); return; }
-  // the hero is made: who stands beside them. ONBOARDING 3/4: six starters first (firstday.js), no warning; else the old way (heropartner.js)
-  if (!m.partner) { game.menu = typeof fdStarterMenu === 'function' ? fdStarterMenu(m) : partnerWarn(m); return; }
-  // the secret hero: an Assassin named OmegaKingX becomes OmegaKingX, in his own body and colours (the name, title and glow stay)
-  const sec = typeof secretHero === 'function' ? secretHero(m.cls, look.name) : -1;
-  if (sec >= 0) { m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
-  game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner);
-  if (typeof fdNewHero === 'function') fdNewHero(game.profile);   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
-  // ONBOARDING 1: in a slot with no hero yet the title's world was built from a spare seed nobody owns: the new hero takes that
-  // seed, so the next load builds this very world, and starts here with no reload. They go through the same save-and-load a
-  // reload gave them (a copy, migrateProfile), so they are exactly the hero the next load will read.
-  const here = typeof fdCanStartHere === 'function' && typeof fdStartHere === 'function' && fdCanStartHere(game);
-  if (here) { game.profile.worldSeed = WORLD_SEED; game.profile = migrateProfile(JSON.parse(JSON.stringify(game.profile))); }
-  game.save(); game.closeMenu();
-  if (here) { fdStartHere(game, { fresh: true, secret: sec >= 0 }); return; }
-  // replacing a saved hero: a new world, and the Wilds are generated at load, so reload once and carry on (main.js: into the world)
-  if (game.profile.worldSeed !== WORLD_SEED) { try { sessionStorage.setItem('zch_autostart', '1'); if (sec >= 0) sessionStorage.setItem('zch_secret', '1'); } catch (e) {} location.reload(); return; }
-  if (typeof fdStartHere === 'function') { fdStartHere(game, { secret: sec >= 0 }); return; }   // ONBOARDING 2: no lobby for a new hero
-  game.goHub();
-  if (sec >= 0) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
-}
-function drawCustom(game, m, now) {
-  if (m.fdQuick && typeof fdQuickDraw === 'function') { fdQuickDraw(game, m, now); return; }   // ONBOARDING 5: the name step (firstday.js)
-  ctx.fillStyle = 'rgba(14,9,6,0.86)'; ctx.fillRect(0, 0, VW, VH); cusFit(m);
-  const C = CLASSES[m.cls], SETS = CUSTOM_SETS(m);
-  text(m.edit ? 'STYLIST' : 'CREATE YOUR HERO', VW / 2, 30, '#ffd23f', 16);
-  // preview: turns through the four facings
-  panel(30, 56, 260, 270, '#c9a85a');
-  const look = lookOf(m);
-  // it shows off its moves (idle, walk, attack, cast), then turns to the next facing
-  const MV = CUSTOM_MOVES, mi = m.move != null ? m.move : Math.floor(m.dirT / MV.ms) % MV.list.length, dir = m.face != null ? m.face : [2, 1, 0, 3][Math.floor(m.dirT / (MV.ms * MV.list.length)) % 4];   // (a picked move or facing holds: customPreviewInput)
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(160, 236, 38, 10, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.save(); ctx.beginPath(); ctx.rect(32, 80, 256, 188); ctx.clip();   // (a lunge or a tall body stays inside the frame, clear of the name)
-  { const key = customRows(m)[m.row], bin = /^c\d$/.test(key) && charBins(m)[+key[1]];   // on a Colour row: what it paints glints softly now and then
-    const on = (now % CUSTOM_GLINT.every) < CUSTOM_GLINT.ms;
-    if (on && bin && look.char) look.char = { ...look.char, paint: { ...look.char.paint, [bin.bin]: 'glint' } };
-    if (on && !look.char && (key === 'hair' || key === 'outfit')) look[key] = 'glint';
-    if (on && /^p_/.test(key)) { const ch = look.char || { id: customBodyId(m), head: m.head || null, paint: {} }; if (ch.id) look.char = { ...ch, parts: { ...(ch.parts || {}), [key.slice(2)]: 'glint' } }; } }
-  drawPlayerPreview(m.cls, look, customWlook(game, m), MV.list[mi][0], dir, 160, 236, 5, now); ctx.restore();
-  { // NOW (the Stylist): once you change anything, the look you wear today stands small in the corner to compare with
-    const cur = customLookKey(lookOf(m));
-    if (m.edit && cur !== m.startKey && game.profile && game.profile.look) {
-      panel(226, 84, 56, 70, '#5a5040', 'rgba(20,13,8,0.9)');
-      ctx.save(); ctx.beginPath(); ctx.rect(227, 85, 54, 68); ctx.clip(); drawPlayerPreview(m.cls, game.profile.look, customWlook(game, { ...m, wart: game.profile.look.wart }), 'idle', dir, 254, 136, 1.8, now); ctx.restore();
-      text('Now', 254, 147, '#c9c1a8', 7);
-    }
-  }
-  MV.list.forEach(([, label], i) => { const on = i === mi, held = m.move === i, x = 160 + (i - 1.5) * 46;
-    if (held) { ctx.fillStyle = 'rgba(255,210,63,0.14)'; rrect(ctx, x - 20, 65, 40, 14, 3); ctx.fill(); }
-    text(label, x, 72, on ? '#ffd23f' : '#b8ae96', 7); });
-  text(m.move != null || m.face != null ? 'click the move again to let it play on · Q / E or click: turn' : 'click a move to hold it · Q / E or click the hero: turn', 160, 270, '#b8ae96', 7);
-  text(m.name || ' ', 160, 284, '#fff', 13);
-  if (m.title) text(m.title, 160, 298, '#e8be64', 9);
-  text(className(m.cls), 160, 312, '#c9c1a8', 8);
-  // options: a label column, then the control
-  const rowCol = r => (m.row === r ? '#ffd23f' : '#e8e2cf');
-  customRows(m).slice(0, -1).forEach((key, r) => {
-    const y = cusY(r), on = m.row === r;
-    if (on) { ctx.fillStyle = 'rgba(255,210,63,0.08)'; rrect(ctx, CUS.lx - 6, y - 4, VW - CUS.lx - 4, Math.min(22, CUS.dy + 2), 4); ctx.fill(); }
-    text(CUSTOM_LABEL[key] || `Colour ${+key[1] + 1}`, CUS.lx, y + 7, rowCol(r), 9, 'left');
-    if (!CUSTOM_LABEL[key]) { ctx.fillStyle = charBins(m)[+key[1]].col; rrect(ctx, CUS.sx - 14, y + 2, 10, 10, 2); ctx.fill(); }   // the colour this row changes
-    if (key === 'name') {
-      panel(CUS.sx, y - 2, 200, 20, on ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-      text(m.name + (on && Math.floor(now / 450) % 2 ? '|' : ''), CUS.sx + 8, y + 8, '#fff', 10, 'left');
-      panel(CUS.sx + 204, y - 2, 20, 20, '#8a6ad0', 'rgba(50,33,21,0.92)'); text('🎲', CUS.sx + 214, y + 8, '#d8c8ff', 9);
-    } else if (key === 'char' || key === 'head') {
-      panel(CUS.sx, y - 2, 200, 20, on ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-      text('◀', CUS.sx + 9, y + 8, '#ffd23f', 8); text('▶', CUS.sx + 191, y + 8, '#ffd23f', 8);
-      text(m[key] ? charName(m[key]) : key === 'head' ? '(own head)' : '(class look)', CUS.sx + 100, y + 8, m[key] ? '#ffffff' : '#7a7468', 9);
-      if (m[key] && m[key][0] !== 'h') text('costume', CUS.sx + 204, y + 8, '#c8b8ff', 7, 'left');
-      if (m[key]) { ctx.save(); ctx.imageSmoothingEnabled = false; drawCharThumb(m[key], CUS.sx + 30, y + 16, 14, 17, 0.7); ctx.restore(); }   // (a tiny picture of who it is)
-    } else if (key === 'wart') { drawWeaponLookRow(game, m, y, on);
-    } else if (key === 'wardrobe') { drawWardrobeRow(game, m, y, on);
-    } else if (key === 'title') {
-      panel(CUS.sx, y - 2, 200, 20, on ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-      text('◀', CUS.sx + 9, y + 8, '#ffd23f', 8); text('▶', CUS.sx + 191, y + 8, '#ffd23f', 8);
-      text(m.title || '(no title)', CUS.sx + 100, y + 8, m.title ? '#e8be64' : '#7a7468', 9);
-    } else {
-      const [ids, T2] = SETS[key];
-      ids.forEach((id, i) => {
-        const sx = CUS.sx + i * CUS.sw, S = T2[id], sel = (m[key] || 'orig') === id;
-        const sh = Math.min(18, CUS.dy - 3);   // (shorter swatches when the rows close up)
-        ctx.fillStyle = S.swatch || '#261910'; rrect(ctx, sx, y - 1, CUS.sw - 3, sh, 3); ctx.fill();
-        if (!S.swatch) text(key === 'hair' || key === 'outfit' || key === 'skin' || /^p_/.test(key) || !CUSTOM_LABEL[key] ? '◇' : '—', sx + (CUS.sw - 3) / 2, y - 1 + sh / 2, '#c9c1a8', 8);
-        if (key === 'aura' && S.swatch) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(sx + 5, y + 4, 2, 2); ctx.fillRect(sx + 11, y + 9, 2, 2); }
-        if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; rrect(ctx, sx - 1.5, y - 2.5, CUS.sw, sh + 3, 4); ctx.stroke(); ctx.lineWidth = 1; }
-      });
-      text(T2[m[key] || 'orig'].name, CUS.sx + ids.length * CUS.sw + 4, y + 8, '#c9c1a8', 7.5, 'left');
-    }
-  });
-  const D = CUS.done, R = CUS.rnd, onD = customRows(m)[m.row] === 'done';
-  panel(D.x, D.y, D.w, D.h, onD ? '#ffd23f' : '#5a5040', onD ? 'rgba(70,55,20,0.95)' : 'rgba(30,20,13,0.92)');
-  text(m.edit ? 'SAVE LOOK' : 'START ADVENTURE', D.x + D.w / 2, D.y + D.h / 2, onD ? '#ffd23f' : '#e8e2cf', 9);
-  panel(R.x, R.y, R.w, R.h, '#8a6ad0', 'rgba(50,33,21,0.92)');
-  text('🎲 RANDOMIZE (R)', R.x + R.w / 2, R.y + R.h / 2, '#d8c8ff', 8);
-  text(customRows(m)[m.row] === 'wardrobe' ? '←→ choose a slot · Enter or click: wear that look, or save into an empty slot · V: save over this slot · Esc back'
-    : m.edit ? '↑↓ choose row · ←→ change · Enter on Body or Head: pick a hero · type your name · R randomize · Esc back' : '↑↓ choose row · ←→ change · type your name · R randomize · Esc back', VW / 2, 340, '#c9c1a8', 8);
-}
-
-// art for skill cards that have no monster (Chef Daddy's kitchen): a 32x32 pixel icon from assets/chef_icons.png,
-// scaled up crisp on a soft spotlight; Gourmet Meal also wears its five stars
-const CHEF_ICONS = 'assets/chef_icons.png';
-// Arcana card art: a soft glow in the element's colour, a faint rune circle, and the spell's effect at its peak
-function arcanaArt(sp, x, y, w, h) {
-  const S = SPECIES[sp], s = Math.min(w, h) * 1.05, cx = x + w / 2, cy = y + h / 2, col = ELEMENTS[S.spell.el].col;
-  ctx.save();
-  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, s * 0.6); g.addColorStop(0, col + 'aa'); g.addColorStop(1, col + '00');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, s * 0.6, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = col + '66'; ctx.lineWidth = Math.max(0.5, s * 0.015); ctx.beginPath(); ctx.arc(cx, cy, s * 0.4, 0, Math.PI * 2); ctx.stroke();
-  if (S.spell.sheet) { const im = img(KIB.sheet), q = s * 1.2; ctx.imageSmoothingEnabled = false; ctx.drawImage(im, 0, KIB.cellH, KIB.cell, KIB.cellH, cx - q / 2, cy - q * KIB.cellH / KIB.cell / 2, q, q * KIB.cellH / KIB.cell); ctx.restore(); return; }   // the swirling sphere itself
-  const key = S.spell.art || S.spell.vfx, M = window.SPELL_FX[key] || {};
-  if (M.atlas) drawSpellFxFrame(key, M.peak, cx, cy, s * 0.95 / (Math.max(M.w, M.h) * M.k), true);   // Spellcraft art fills the card
-  else drawSpellFxFrame(key, M.peak || 0, cx, cy, s / 64);
-  ctx.restore();
-}
-function skillArt(sp, x, y, w, h) {
-  const S = SPECIES[sp], im = img(CHEF_ICONS), s = Math.min(w, h) * 0.9, cx = x + w / 2, cy = y + h / 2;
-  ctx.save();
-  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, s * 0.6); g.addColorStop(0, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, s * 0.6, 0, Math.PI * 2); ctx.fill();
-  if (im && im.complete) { ctx.imageSmoothingEnabled = false; ctx.drawImage(im, S.ico * 32, 0, 32, 32, cx - s / 2, cy - s / 2, s, s); }
-  if (S.gourmet) { ctx.font = `700 ${Math.max(4, s * 0.18)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#452e1d'; ctx.lineWidth = Math.max(0.6, s * 0.04); ctx.strokeText('★★★★★', cx, y + h - s * 0.04); ctx.fillText('★★★★★', cx, y + h - s * 0.04); }
-  ctx.restore();
-}
-
-;
-// ==== js/heroparts.js ====
-'use strict';
-// HERO PARTS: the customization screen colours a hero body part by part (hair, skin, top, pants, boots, outfit, accent, trim,
-// hat). Every hero body's sprite uses a small fixed palette (about 17 to 45 colours over all its frames), so each colour that
-// belongs to a part is listed here once, per body, from the standing and walking frames. Colours not listed (the outline,
-// eye whites, weapons painted into the frames, spell sparkles, flames) keep their own colour.
-// A part is repainted as a shade ramp: its shades keep their light-to-dark steps around the chosen colour, so any part
-// can take any colour (dark hair can go blond). A head borrowed from another body is painted by its own body's table.
-// pr.look.char.parts = { hair: STYLE_COLORS id, skin: SKIN_TONES id, ... }; charmake.js charBake paints the sprites first.
-const HERO_PART_NAMES = { hair: 'Hair', skin: 'Skin', top: 'Top', pants: 'Pants', boots: 'Boots', outfit: 'Outfit', accent: 'Accent', trim: 'Trim', hat: 'Hat' };
-const HERO_PART_MAPS = {
-  // the three Zenonia heroes (Berserker, Paladin, Assassin, and the classes that share them) share one palette
-  sprite0: { hair: ['fffb00', 'efae39', 'bd7118', 'a57939', 'fffbff'], skin: ['ffdfbd', 'ceae84', 'f7db8c'], top: ['182021', '423c39'],
-             pants: ['52a6bd', '8ce7ef', '5a7194'], boots: ['e7e3e7', '949aa5'] },
-  // Lu: dark blue hair, a brown tunic and bow, gold ornaments and a green sash
-  sprite3: { hair: ['525173', '31385a', '101c39', '8475a5'], skin: ['efc784', 'ceae84', 'ffdfbd'],
-             outfit: ['291c08', '5a3c18', '6b4518', '734918', '392810', '733c18', 'b5794a', '733000', 'ad4908', '945d21', '522400', '312408', 'ad7531', '422c10', '6b4521', '4a3000'],
-             accent: ['bd8a29', '392000', '5a3408', '845118', '298639'] },
-  // Ecne: sandy hair, a blue dress, red trim (her sword keeps its steel)
-  sprite4: { hair: ['ffcf8c', 'de926b', 'c65939', '522418', '8c385a', '5a2439'], skin: ['ffebde', 'ffaebd'],
-             outfit: ['3934b5', '5251de', '8496f7', '5a1ca5'], accent: ['422429', 'ce757b', '731c21', '842031'] },
-  // Morpice: blue-grey hair, a red coat, a brown shield and belt
-  sprite5: { hair: ['a5c7ff', '8496f7', '52618c', 'deefff', '5a1ca5', 'cec7de'], skin: ['ceae84', 'ffdfbd'],
-             outfit: ['ff5542', 'c61018', '6b1c00', '733831', 'b55531', '733c21', '944129', 'a5696b', '730000', 'e75939', 'ff614a', '941c29', '842831', 'ce2c52'],
-             accent: ['6b3818', '733c18'] },
-  // Daza: brown hair, grey armour, a silver mask, blue and pink trim (his flame gauntlets keep their fire)
-  sprite6: { hair: ['a57963', '734931', '421c39', '5a2852', 'e7a2d6'], skin: ['d6aa94'], outfit: ['6b6973', '9c9ead', '949aa5'],
-             accent: ['292c39', 'a5c7ff', '001c52', '0038d6', 'ad6d9c', 'd69ec6'], trim: ['c6c7c6', '9c9a9c', 'f7f7f7', 'fffbff'] },
-  // Chef Daddy: a white hat, a white jacket, dark trousers, a red neckerchief
-  chef: { hat: ['ffffff', 'eef0f6', 'cfd2d7', 'b8c0d0', 'd8dde8'], skin: ['ffcb94', 'de9673', 'ffdfbd', 'f7db8c', 'ceae84'], hair: ['bd7118', '733c18', '4a2410', 'efae39'],
-          top: ['b8bdc5', '949aa5', 'f6f7f8', 'e0e2e6', 'd6d9de', 'e7e3e7', 'd1d4da', 'fffbff'], pants: ['423c39', '182021', '181818'], accent: ['d8342a'] },
-};
-// which table a body id uses ('h' + class index; villagers, monsters and the Archer have none)
-function heroPartKey(id) {
-  if (!id || id[0] !== 'h') return null; const C = CLASSES[+id.slice(1)]; if (!C || C.mon || C.bank) return null;
-  const k = C.sheet ? 'chef' : (C.sprite || 0) <= 2 ? 'sprite0' : 'sprite' + C.sprite; return HERO_PART_MAPS[k] ? k : null;   // (sprites 0-2 share one palette)
-}
-const heroPartsOf = id => { const k = heroPartKey(id); return k ? Object.keys(HERO_PART_MAPS[k]) : []; };
-const heroPartSet = p => p === 'skin' ? SKIN_TONES : STYLE_COLORS;
-// the colour a choice aims for, as HSL (its swatch, or for a hidden look like the Glint its own hue and lightness)
-function heroPartTarget(p, id) {
-  const S = heroPartSet(p)[id] || STYLE_COLORS[id]; if (!S || id === 'orig') return null;   // (the preview's Glint is a STYLE_COLORS entry, skin rows too)
-  if (S.swatch) { const n = parseInt(S.swatch.slice(1), 16); return rgb2hsl(n >> 16, (n >> 8) & 255, n & 255); }
-  return S.h != null ? [S.h, Math.min(1, S.s), Math.min(0.95, 0.5 * S.l)] : null;
-}
-// colour → new colour for a body's table and a set of choices
-function heroPartRemap(key, parts) {
-  const M = HERO_PART_MAPS[key], out = new Map(); if (!M || !parts) return out;
-  for (const [p, list] of Object.entries(M)) {
-    const T = heroPartTarget(p, parts[p]); if (!T) continue;
-    const hs = list.map(h => { const n = parseInt(h, 16); return [n, rgb2hsl(n >> 16, (n >> 8) & 255, n & 255)]; });
-    const mL = hs.reduce((a, [, c]) => a + c[2], 0) / hs.length, mS = hs.reduce((a, [, c]) => a + c[1], 0) / hs.length || 1;
-    for (const [n, [, s, l]] of hs) {
-      const L = Math.max(0.04, Math.min(0.97, T[2] + (l - mL) * 0.9)), S = Math.max(0, Math.min(1, T[1] * Math.max(0.6, Math.min(1.4, s / mS))));
-      out.set(n, hsl2rgb(T[0], S, L).map(Math.round));
-    }
-  }
-  return out;
-}
-const HERO_PARTS_CACHE = new Map();
-// an image (or canvas) with a body's parts repainted; the same image back when nothing changes
-function heroPartsImage(image, key, parts) {
-  if (!image || !key || !parts || !Object.values(parts).some(v => v && v !== 'orig')) return image;
-  const ck = (image.src || image._hpId || (image._hpId = 'c' + Math.random())) + '|' + key + '|' + JSON.stringify(parts);
-  // (LIST2 small item, 2026-11-28: the cache keeps the 16 last used, so trying colours in the wardrobe can't pile up whole sheets)
-  if (HERO_PARTS_CACHE.has(ck)) { const v = HERO_PARTS_CACHE.get(ck); HERO_PARTS_CACHE.delete(ck); HERO_PARTS_CACHE.set(ck, v); return v; }
-  if (image.complete === false) return image;
-  const R = heroPartRemap(key, parts); if (!R.size) return image;
-  const c = document.createElement('canvas'); c.width = image.naturalWidth || image.width; c.height = image.naturalHeight || image.height;
-  const g = c.getContext('2d'); g.drawImage(image, 0, 0); let id;
-  try { id = g.getImageData(0, 0, c.width, c.height); } catch (e) { return image; }   // (pixels blocked, e.g. opened from file://)
-  const px = id.data;
-  for (let i = 0; i < px.length; i += 4) { if (!px[i + 3]) continue; const to = R.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]); if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; } }
-  g.putImageData(id, 0, 0); HERO_PARTS_CACHE.set(ck, c);
-  while (HERO_PARTS_CACHE.size > HERO_PARTS_KEEP) HERO_PARTS_CACHE.delete(HERO_PARTS_CACHE.keys().next().value);
-  return c;
-}
-const HERO_PARTS_KEEP = 16;
-
-// the customization screen's labels for the part rows (ui.js customRows: 'p_hair' and so on)
-Object.assign(CUSTOM_LABEL, Object.fromEntries(Object.entries(HERO_PART_NAMES).map(([p, n]) => ['p_' + p, n])));
-
-;
-// ==== js/charmake.js ====
-'use strict';
-// CHARACTER MAKER: after you choose a class (and at the Stylist) you choose who your hero looks like, from every villager, hero and
-// monster in the game, then edit them in the customization screen: another character's head on that body, and a new colour for each of
-// the sprite's own colours. The class keeps its stats, weapon and timing. pr.look.char = { id: 'nz044', head: 'm012' | null, paint: { hueBin: STYLE_COLORS id } }.
-// How it draws: a hero's animations number their frames, and the weapon layers share those numbers, so the chosen sprite is laid over
-// them. Every class frame takes a frame of the chosen character facing the same way (charBody): their own attack, hurt and cast art where they have it, otherwise their walk for walking and idle for the rest,
-// moved to suit what the hero is doing (charPose): a lunge on attacks, a rise on casts, a flinch when hit, lying down when knocked flat.
-const CHAR_TABS = [['n', 'Villagers'], ['h', 'Heroes'], ['m', 'Monsters']];
-const CHAR_PICK = { cols: 12, rows: 4, cw: 49, ch: 58, x: 26, y: 76 };
-const CHAR_HEAD = { cut: 0.52, neck: 2 };   // the share of a sprite that is its head, and how far a new head sits over the neck
-const CHAR_BIN = 30, CHAR_COLOURS = 4;      // a sprite's colours: one per 30° of hue, its four biggest
-function charSrc(id) {
-  if (!id) return null;
-  const t = id[0], k = id.slice(1), bank = B => B && { frames: B.frames, anims: B.anims, image: B.canvas || img(B.imgs ? B.imgs[0] : B.img) };
-  if (t === 'n') return bank(D.npcs[k]);
-  if (t === 'm') return bank(D.monsters[k]);
-  const C = CLASSES[+k]; if (!C || C.mon) return null;
-  const own = C.bank && window[C.bank], S = D.classes[C.sprite];
-  if (own) return bank(own);
-  if (C.sheet && window.CHEF_BODY) return { ...bank(CHEF_BODY), anims: S.anims };
-  return { frames: S.body.frames, anims: S.anims, image: img(C.bodySheet || S.body.img || S.body.imgs[0]) };
-}
-const charRec = (S, fi) => { const r = S.frames[fi]; return Array.isArray(r) && r[2] > 0 ? r : null; };
-function charSeq(S, name, d) {
-  const L = S.anims[name] || S.anims.idle || S.anims.walk; if (!L) return null;
-  const seq = L[d] && L[d].length ? L[d] : L.find(q => q && q.length); return seq ? seq.filter(e => charRec(S, e[0])) : null;
-}
-const CHAR_LISTS = {};
-function charList(tab) {
-  if (CHAR_LISTS[tab]) return CHAR_LISTS[tab];
-  const all = tab === 'n' ? Object.keys(D.npcs).map(k => ({ id: 'n' + k, name: (NPC_CARDS['n' + k] || [])[1] || 'Villager' }))
-    : tab === 'h' ? CLASSES.map((C, i) => ({ id: 'h' + i, name: C.name, mon: C.mon })).filter(c => !c.mon)
-    : Object.keys(D.monsters).map(k => ({ id: 'm' + k, name: (SPECIES[k] || {}).name || 'Monster' }));
-  if (tab === 'b' || tab === 'c') return (CHAR_LISTS[tab] = tab === 'b' ? heroBodies() : costumeList());
-  return (CHAR_LISTS[tab] = all.filter(c => charUsable(c.id)));
-}
-// HERO PARTS CREATOR: a hero's look is built from the game's own hero bodies, which have every move (idle, walk, three attacks, cast,
-// hurt, knock-down, win), so any body + head + colours animates properly. One entry per distinct sprite (the Assassin, Mage and
-// Martial Artist share one), leaving out the Archer, whose bow is painted into his frames. COSTUMES are the villagers and monsters
-// that also work as a hero: their own walk in four directions and their own attack art (the rest only ever slid about).
-// The partner picker keeps the old Villagers / Heroes / Monsters lists (a partner needn't swing a sword).
-const LOOK_TABS = [['b', 'Heroes']];   // (the villager and monster costumes left the hero picker: heroes only, coloured part by part. A look already wearing one keeps it.)
-const PARTNER_TABS = CHAR_TABS.filter(t => t[0] !== 'h');   // (partners come from the villagers and monsters: the heroes are for your own look. A partner already chosen from them stays.)
-const pickTabs = m => m.field === 'partner' ? PARTNER_TABS : LOOK_TABS;
-function heroBodies() {
-  const seen = new Set(), out = [];
-  CLASSES.forEach((C, i) => {
-    if (C.mon || C.bank) return;
-    const key = C.bodySheet || (C.sheet ? 'chef' : 'sprite' + C.sprite); if (seen.has(key)) return; seen.add(key);
-    if (charUsable('h' + i) && !out.some(b => charLooksSame(b.id, 'h' + i))) out.push({ id: 'h' + i, name: C.name, key });   // (OmegaKingX stands just like the Berserker: one entry)
-  });
-  return out;
-}
-// two sprites whose front and side idle frames are the same pixels
-// (each body's picture signature is worked out once and kept: making it reads pixels, and the hero picker asks many times a frame)
-const CHAR_SIGS = new Map();
-function charLooksSame(a, b) {
-  const sig = id => { if (CHAR_SIGS.has(id)) return CHAR_SIGS.get(id); const S = charSrc(id); if (!S || S.image.complete === false) return null; const v = [2, 1].map(d => { const q = charSeq(S, 'idle', d), r = q && q.length && charRec(S, q[0][0]); if (!r) return ''; const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; const g = c.getContext('2d'); g.drawImage(S.image, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); const px = g.getImageData(0, 0, r[2], r[3]).data; let h = 0; for (let i = 0; i < px.length; i++) h = (h * 31 + px[i]) | 0; return r[2] + 'x' + r[3] + ':' + h; }).join(); CHAR_SIGS.set(id, v); return v; };
-  const A = sig(a), B = sig(b); return !!A && A === B;
-}
-// the body a class wears by itself, as a hero body id (so a new head can go straight onto the class's own look)
-function classBodyId(cls) {
-  const C = CLASSES[cls]; if (!C || C.mon || C.bank) return null;
-  const key = C.bodySheet || (C.sheet ? 'chef' : 'sprite' + C.sprite), B = charList('b').find(b => b.key === key);   // (the kept list: heroBodies() builds it afresh, which is slow)
-  return B ? B.id : charUsable('h' + cls) ? 'h' + cls : null;   // (OmegaKingX is not in the list, but still wears his own body under a new head)
-}
-function costumeList() {
-  const ok = id => { const S = charSrc(id); if (!S || !(S.anims.attack || S.anims.atk1)) return false; const W = [0, 1, 2, 3].map(d => (charSeq(S, 'walk', d) || []).map(e => e[0]).join()); return new Set(W).size === 4; };
-  return [...charList('n'), ...charList('m')].filter(c => ok(c.id));
-}
-// who can stand in for a hero: someone who walks in at least three directions at a person's size. Sitters, animals, blobs and bosses too big to play as are left out;
-// a monster must also have attack art. (A hero already wearing one keeps it.)
-const CHAR_SIZE = { minH: 16, maxH: 56, maxW: 46 };
-const charAnimals = () => new Set(['n100', ...[...FOLK.hearthvale, ...FOLK.outposts.flat()].filter(F => F[4].includes('(')).map(F => 'n' + F[0])]);
-function charUsable(id) {
-  const S = charSrc(id), q = S && charSeq(S, 'idle', 2); if (!q || !q.length) return false; if (id[0] === 'h') return true;
-  if (charAnimals().has(id) || (id[0] === 'm' && !S.anims.attack)) return false;
-  const walks = [0, 1, 2, 3].map(d => charSeq(S, 'walk', d) || []), r = charRec(S, q[0][0]);
-  return !!S.anims.walk && new Set(walks.map(w => w.map(e => e[0]).join())).size >= 3 && walks.some(w => new Set(w.map(e => e[0])).size > 1) && r[3] >= CHAR_SIZE.minH && r[3] <= CHAR_SIZE.maxH && r[2] <= CHAR_SIZE.maxW;
-}
-// the chosen character's own animation for one of the hero's moves, if they have it
-function charOwn(S, name) { const k = S.anims[name] ? name : /down|knock|die/.test(name) ? null : MON_MAP[name]; return k && k !== 'idle' && S.anims[k] && S.anims[k].some(q => q && q.length) ? k : null;
-}
-function charName(id) { for (const [t] of [...LOOK_TABS, ...CHAR_TABS]) { const c = charList(t).find(q => q.id === id); if (c) return c.name; } return (id[0] === 'n' && (NPC_CARDS[id] || [])[1]) || (id[0] === 'm' && (SPECIES[id.slice(1)] || {}).name) || 'Villager'; }
-// the chosen sprite, with any new head, on a sheet of its own (one cell per frame), and the colours it is made of
-const CHAR_BAKED = {};
-function charBake(id, head, parts = null) {   // (parts: colours per body part, heroparts.js: each sprite is painted before it is cut and laid out)
-  const pk = parts && Object.values(parts).some(v => v && v !== 'orig') ? JSON.stringify(parts) : '';
-  // (LIST2 small item, 2026-11-28: the 16 last used bakes are kept, oldest out first, so new colour tries can't pile up sheets;
-  // a hero's body drawn from a dropped bake keeps its own copy, charBody)
-  const key = `${id}|${head || ''}${pk ? '|' + pk : ''}`; if (CHAR_BAKED[key]) { const v = CHAR_BAKED[key]; delete CHAR_BAKED[key]; CHAR_BAKED[key] = v; return v; }
-  const S0 = charSrc(id), H0 = head && charSrc(head); if (!S0 || S0.image.complete === false || (H0 && H0.image.complete === false)) return null;
-  const S = pk ? { ...S0, image: heroPartsImage(S0.image, heroPartKey(id), parts) } : S0, H = H0 && pk ? { ...H0, image: heroPartsImage(H0.image, heroPartKey(head), parts) } : H0;
-  const dirOf = new Map();
-  for (const name of ['idle', 'walk', ...Object.keys(S.anims)]) for (let d = 0; d < 4; d++) for (const e of charSeq(S, name, d) || []) if (!dirOf.has(e[0])) dirOf.set(e[0], d);
-  // THE ORIGINAL ATTACK FRAMES (2026-11-13, the user: "use original frame by frame attack animation from 1 and 2"): a new head was
-  // pasted on EVERY frame, centred on the frame's whole box and cut at a fixed share of its height. In an attack the box takes in the
-  // gun, sword or swing, so the head landed beside the body and part of the body was cut away. Now a head is only swapped on the
-  // standing and walking frames; attacks, skills and casts are Zenonia 1 / 2's own frames, untouched. A hero wearing their own head
-  // (the same sprite as the body) swaps nothing at all.
-  const HS = head && head !== id ? H : null, plain = new Set();
-  for (const name of ['idle', 'walk']) for (let d = 0; d < 4; d++) for (const e of charSeq(S, name, d) || []) plain.add(e[0]);
-  const cells = []; let W = 1, Ht = 1;
-  for (const [fi, d] of dirOf) {
-    const r = charRec(S, fi), hs = HS && plain.has(fi) && charSeq(HS, 'idle', d), hr = hs && hs.length && charRec(HS, hs[0][0]); let C;
-    if (hr) {
-      const cut = Math.round(r[3] * CHAR_HEAD.cut), hh = Math.round(hr[3] * CHAR_HEAD.cut), top = r[5] + cut, hx = Math.round(r[4] + r[2] / 2 - hr[2] / 2), hy = top - hh + CHAR_HEAD.neck;
-      const x0 = Math.min(r[4], hx), x1 = Math.max(r[4] + r[2], hx + hr[2]), y0 = Math.min(top, hy);
-      C = { fi, w: x1 - x0, h: r[5] + r[3] - y0, ox: x0, oy: y0, body: [r[0], r[1] + cut, r[2], r[3] - cut, r[4] - x0, top - y0], head: [hr[0], hr[1], hr[2], hh, hx - x0, hy - y0] };
-    } else C = { fi, w: r[2], h: r[3], ox: r[4], oy: r[5], body: [r[0], r[1], r[2], r[3], 0, 0] };
-    C.x = W; cells.push(C); W += C.w + 1; Ht = Math.max(Ht, C.h);
-  }
-  const lying = [0, 1, 2, 3].map(d => { const q = charSeq(S, 'idle', d), C = q && q.length && cells.find(e => e.fi === q[0][0]); if (!C) return null; const L = { d, C, x: W }; W += C.h + 1; Ht = Math.max(Ht, C.w); return L; });   // each facing, on its side
-  const c = document.createElement('canvas'); c.width = W; c.height = Ht + 2; const g = c.getContext('2d', { willReadFrequently: true }), frames = [];
-  for (const C of cells) {
-    const [bx, by, bw, bh, ax, ay] = C.body; g.drawImage(S.image, bx, by, bw, bh, C.x + ax, 1 + ay, bw, bh);
-    if (C.head) { const [hx, hy, hw, hh, tx, ty] = C.head; g.drawImage(H.image, hx, hy, hw, hh, C.x + tx, 1 + ty, hw, hh); }
-    frames[C.fi] = [C.x, 1, C.w, C.h, C.ox, C.oy];
-  }
-  const lies = [];
-  for (const L of lying) { if (!L) continue; const { C, x, d } = L; g.save(); g.translate(x + C.h, 1); g.rotate(Math.PI / 2); g.drawImage(c, C.x, 1, C.w, C.h, 0, 0, C.w, C.h); g.restore(); lies[d] = [x, 1, C.h, C.w, -Math.round(C.h / 2), 1 - C.w]; }
-  const px = g.getImageData(0, 0, c.width, c.height).data, bins = {};
-  for (let i = 0; i < px.length; i += 4) {
-    if (!px[i + 3]) continue; const [h, s, l] = rgb2hsl(px[i], px[i + 1], px[i + 2]); if (s < 0.18 || l < 0.12 || l > 0.94) continue;
-    const b = Math.floor(h / CHAR_BIN), B = bins[b] || (bins[b] = { bin: b, n: 0, r: 0, g: 0, b: 0 }); B.n++; B.r += px[i]; B.g += px[i + 1]; B.b += px[i + 2];
-  }
-  const pal = Object.values(bins).sort((a, b) => b.n - a.n).slice(0, CHAR_COLOURS).map(B => ({ bin: B.bin, col: `rgb(${Math.round(B.r / B.n)},${Math.round(B.g / B.n)},${Math.round(B.b / B.n)})` }));
-  CHAR_BAKED[key] = { canvas: c, frames, lies, pal, painted: {} };
-  for (const k of Object.keys(CHAR_BAKED)) { if (Object.keys(CHAR_BAKED).length <= CHAR_BAKED_KEEP) break; if (k !== key) delete CHAR_BAKED[k]; }
-  return CHAR_BAKED[key];
-}
-const CHAR_BAKED_KEEP = 16;
-const charBins = m => { const B = m.char && charBake(m.char, m.head); return B ? B.pal : []; };
-function charPaintOf(m) { const out = {}; charBins(m).forEach((b, i) => { const v = m['c' + i]; if (v && v !== 'orig') out[b.bin] = v; }); return out; }
-function charPainted(B, paint) {
-  const key = JSON.stringify(paint || {}); if (key === '{}') return B.canvas; if (B.painted[key]) return B.painted[key];
-  const c = document.createElement('canvas'); c.width = B.canvas.width; c.height = B.canvas.height; const g = c.getContext('2d'); g.drawImage(B.canvas, 0, 0);
-  const id = g.getImageData(0, 0, c.width, c.height), px = id.data;
-  for (let i = 0; i < px.length; i += 4) {
-    if (!px[i + 3]) continue; const [h, s, l] = rgb2hsl(px[i], px[i + 1], px[i + 2]); if (s < 0.18 || l < 0.12 || l > 0.94) continue;
-    const rgb = applyColor(h, s, l, STYLE_COLORS[paint[Math.floor(h / CHAR_BIN)]]); if (rgb) { px[i] = rgb[0]; px[i + 1] = rgb[1]; px[i + 2] = rgb[2]; }
-  }
-  g.putImageData(id, 0, 0); return (B.painted[key] = c);
-}
-// a frame moved to fit what the hero is doing; these characters have no fighting art of their own
-function charPose(B, rec, P) {
-  if (!P || !rec) return rec;
-  const { name, d, t } = P, [vx, vy] = DV[d], arc = Math.sin(t * Math.PI), move = (dx, dy) => [rec[0], rec[1], rec[2], rec[3], rec[4] + Math.round(dx), rec[5] + Math.round(dy)];
-  if (name === 'down' || name === 'die') return B.lies[d] || rec;
-  if (name === 'knock') return t > 0.5 && B.lies[d] ? B.lies[d] : move(-vx * 3, -vy * 3 - arc * 4);
-  if (name === 'hurt') return move(-vx * 2, -vy * 2);
-  if (name === 'cast' || name === 'charge') return move(0, -arc * 2);
-  if (name === 'win') return move(0, -Math.abs(Math.sin(t * Math.PI * 2)) * 3);
-  if (/^atk|^attack|^skill/.test(name)) { const r = t < CHAR_LUNGE.wind ? CHAR_LUNGE.back : Math.sin((t - CHAR_LUNGE.wind) / (1 - CHAR_LUNGE.wind) * Math.PI) * CHAR_LUNGE.reach; return move(vx * r, vy * r * 0.7 - (r > 0 ? 1 : 0)); }
-  return rec;
-}
-const CHAR_LUNGE = { wind: 0.2, back: -2, reach: 5 };
-// a body bank numbered like the class's frames, drawn with the chosen character
-const CHAR_BODIES = new WeakMap();
-function charBody(heroFrames, anims, ch) {
-  const S = charSrc(ch.id), B = S && charBake(ch.id, ch.head, ch.parts); if (!B) return null;
-  const key = JSON.stringify(ch), M = CHAR_BODIES.get(heroFrames) || new Map(); CHAR_BODIES.set(heroFrames, M); if (M.has(key)) return M.get(key);
-  const map = [], pose = [], lay = (name, from, real) => { for (let d = 0; d < 4; d++) { const seq = anims[name] && anims[name][d], s = charSeq(S, from, d); if (seq && s && s.length) seq.forEach((e, k) => { if (map[e[0]] == null) { map[e[0]] = s[Math.floor(k * s.length / seq.length)][0]; if (!real) pose[e[0]] = { name, d, t: seq.length > 1 ? k / (seq.length - 1) : 1 }; } }); } };
-  lay('idle', 'idle'); lay('walk', 'walk');
-  for (const name in anims) { const own = charOwn(S, name); lay(name, own || (/walk|run|dash/.test(name) ? 'walk' : 'idle'), !!own); }
-  const still = charSeq(S, 'idle', 2)[0][0], body = { img: `char:${key}`, canvas: charPainted(B, ch.paint), frames: heroFrames.map((_, i) => charPose(B, B.frames[map[i] ?? still] || B.frames[still], pose[i])) };
-  M.set(key, body); return body;
-}
-// ---------------------------------------------------------------- the list of everyone
-function charPick(back, field = 'char') {
-  const m = { type: 'charpick', back, field, tab: 0, cur: 0, scroll: 0 }, id = back[field];
-  if (id) { const T = pickTabs(m); m.tab = Math.max(0, T.findIndex(t => charList(t[0]).some(c => c.id === id))); m.cur = Math.max(0, charItems(m).findIndex(c => c.id === id)); charScroll(m); }
-  return m;
-}
-const charItems = m => m.field === 'partner' ? charList(pickTabs(m)[m.tab][0]) : [{ id: null, name: m.field === 'head' ? 'Own head' : 'Class look' }, ...charList(pickTabs(m)[m.tab][0])];
-function charScroll(m) { const P = CHAR_PICK, r = Math.floor(m.cur / P.cols); if (r < m.scroll) m.scroll = r; if (r >= m.scroll + P.rows) m.scroll = r - P.rows + 1; }
-function charChoose(game, m) {
-  if (m.field === 'partner') {
-    const id = charItems(m)[m.cur].id, B = m.back;
-    if (B.existing) { game.profile.partner = partnerNew(id); game.save(); game.menu = partnerMenu(); spawnPartner(game.world, game.world.player); return; }
-    B.partner = id; customDone(game, B); return;
-  }
-  const it = charItems(m)[m.cur], B = m.back; if (m.field === 'head' && it.id && !B.char) B.char = classBodyId(B.cls) || it.id;   // (a head needs a body: the class's own)
-  B[m.field] = it.id; if (!B.char) B.head = null;
-  for (let i = 0; i < CHAR_COLOURS; i++) B['c' + i] = 'orig';
-  B.row = customRows(B).indexOf(m.field); if (B.row < 0) B.row = Math.max(0, customRows(B).indexOf('char')); game.menu = B;
-}
-function updateCharPick(game, m) {
-  const k = navInput(), P = CHAR_PICK, n = charItems(m).length, tab = t => { const T = pickTabs(m); m.tab = (t + T.length) % T.length; m.cur = 0; m.scroll = 0; };
-  if (hit('Tab')) tab(m.tab + 1); if (hit('KeyQ')) tab(m.tab - 1); if (hit('KeyE')) tab(m.tab + 1);
-  pickTabs(m).forEach((t, i) => { if (clicked(P.x + i * 92, 46, 88, 20)) tab(i); });
-  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
-  if (k.u) m.cur = Math.max(0, m.cur - P.cols); if (k.d) m.cur = Math.min(n - 1, m.cur + P.cols);
-  if (mouse.wheel) { m.scroll = clamp(m.scroll + mouse.wheel, 0, Math.max(0, Math.ceil(n / P.cols) - P.rows)); m.cur = clamp(m.cur, m.scroll * P.cols, Math.min(n - 1, (m.scroll + P.rows) * P.cols - 1)); mouse.wheel = 0; }
-  else charScroll(m);
-  for (let i = m.scroll * P.cols; i < Math.min(n, (m.scroll + P.rows) * P.cols); i++) { const c = charCell(m, i); if (clicked(c.x, c.y, P.cw - 3, P.ch - 3)) { if (m.cur === i) k.ok = true; m.cur = i; } }
-  // (ONBOARDING 4: opened by See all from the starter partners, Esc goes back to them, firstday.js)
-  if (k.back) { game.menu = m.fdBack || m.back; return; }
-  if (k.ok) charChoose(game, m);
-}
-const charCell = (m, i) => ({ x: CHAR_PICK.x + (i % CHAR_PICK.cols) * CHAR_PICK.cw, y: CHAR_PICK.y + (Math.floor(i / CHAR_PICK.cols) - m.scroll) * CHAR_PICK.ch });
-// the highlighted cell: the same size and spot as its still picture, but walking, a facing every CHAR_WALK ms (front, right, back, left)
-const CHAR_WALK = 1200;
-function drawCharWalking(id, cx, by, maxW, maxH, cap = 1.5, now = performance.now()) {
-  const S = charSrc(id), q = S && charSeq(S, 'idle', 2), ri = q && q.length && charRec(S, q[0][0]); if (!ri) return;
-  const d = [2, 1, 0, 3][Math.floor(now / CHAR_WALK) % 4], w = charSeq(S, 'walk', d), e = w && w.length && seqFrame(w, now, true), f = e && charRec(S, e[0]);
-  if (!f) { drawCharThumb(id, cx, by, maxW, maxH, cap); return; }
-  const s = Math.min(cap, maxW / ri[2], maxH / ri[3]), ax = cx - (ri[4] + ri[2] / 2) * s, fy = by - (ri[5] + ri[3]) * s;
-  ctx.drawImage(S.image, f[0], f[1], f[2], f[3], Math.round(ax + (f[4] + (e[2] || 0)) * s), Math.round(fy + (f[5] + (e[3] || 0)) * s), f[2] * s, f[3] * s);
-}
-function drawCharThumb(id, cx, by, maxW, maxH, cap = 1.5) {
-  const S = charSrc(id), q = S && charSeq(S, 'idle', 2), r = q && q.length && charRec(S, q[0][0]); if (!r) return;
-  const s = Math.min(cap, maxW / r[2], maxH / r[3]); ctx.drawImage(S.image, r[0], r[1], r[2], r[3], cx - r[2] * s / 2, by - r[3] * s, r[2] * s, r[3] * s);
-}
-function drawCharPick(game, m, now) {
-  const P = CHAR_PICK, L = charItems(m), n = L.length;
-  ctx.fillStyle = 'rgba(6,6,14,0.92)'; ctx.fillRect(0, 0, VW, VH);
-  goldTitle(m.field === 'head' ? 'CHOOSE A HEAD' : m.field === 'partner' ? 'CHOOSE YOUR PARTNER' : 'CHOOSE YOUR CHARACTER', VW / 2, 24, 14, now);
-  pickTabs(m).forEach((t, i) => { const on = m.tab === i, x = P.x + i * 92; panel(x, 46, 88, 20, on ? '#ffd23f' : '#5a5040', on ? 'rgba(70,55,20,0.95)' : 'rgba(30,20,13,0.92)'); text(`${t[1]} ${charList(t[0]).length}`, x + 44, 56, on ? '#ffd23f' : '#c9c1a8', 8); });
-  text(L[m.cur].name, VW - 28, 56, '#fff', 10, 'right');
-  ctx.imageSmoothingEnabled = false;
-  for (let i = m.scroll * P.cols; i < Math.min(n, (m.scroll + P.rows) * P.cols); i++) {
-    const c = charCell(m, i), on = i === m.cur, it = L[i];
-    panel(c.x, c.y, P.cw - 3, P.ch - 3, on ? '#ffd23f' : '#48301e', on ? 'rgba(70,55,20,0.9)' : 'rgba(30,20,13,0.92)');
-    const named = pickTabs(m)[m.tab][0] === 'b';   // (the heroes look alike at this size: each wears its name)
-    if (it.id) (on ? drawCharWalking : drawCharThumb)(it.id, c.x + (P.cw - 3) / 2, c.y + P.ch - (named ? 16 : 8), P.cw - 9, P.ch - (named ? 21 : 12), 1.5, now);   // (the one you point at walks, turning through its facings)
-    if (it.id && named) { let nm = it.name; while (nm.length > 3 && textW(nm, 7) > P.cw - 7) nm = nm.slice(0, -2) + '…';   // (7 px, cut to fit the square)
-      text(nm, c.x + (P.cw - 3) / 2, c.y + P.ch - 8.5, on ? '#ffd23f' : '#d8d0b8', 7); }
-    else if (!it.id) text(m.field === 'head' ? 'OWN' : 'CLASS', c.x + (P.cw - 3) / 2, c.y + 26, '#c9c1a8', 7);   // (only the empty first square: a partner tile is someone)
-  }
-  const rows = Math.ceil(n / P.cols); if (rows > P.rows) { const h = P.rows * P.ch - 4, bh = h * P.rows / rows; ctx.fillStyle = 'rgba(255,255,255,0.12)'; rrect(ctx, VW - 16, P.y, 4, h, 2); ctx.fill(); ctx.fillStyle = '#ffd23f'; rrect(ctx, VW - 16, P.y + h * m.scroll / rows, 4, bh, 2); ctx.fill(); }
-  text('Arrows or click: choose · Enter or click again: pick · Tab: next list · wheel: scroll · Esc: back', VW / 2, 322, '#c9c1a8', 8);
-  // H7: a gentler, warm line about partners (LIST2 decision 2: until the first Guardian falls a fall is a short rest; after, a fallen partner does not come back)
-  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; after that, it is goodbye.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
 }
 
 ;

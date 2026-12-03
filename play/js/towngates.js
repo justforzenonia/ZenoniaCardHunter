@@ -96,9 +96,21 @@ function tgSign(x, y, label) {
       // signs: each bank names what lies over the water. A sign steps aside when a house, tree or rock stands where it would go
       // (Duskhollow's first house covered half its "Skyreach" board, 2026-11-20): above or below the road, then further out
       const leftName = tgName(REGIONS[C.i + 1]), rightName = tgName(REGIONS[C.i]);
+      // (2026-12-03, lag report HF5FUT: every spot tried used to look at all ~35,000 objects of the Wilds, ~2 million look-ups each time
+      // the Wilds were built; now only the boxes of the objects that reach the stretch of bank the signs can stand on, listed once per
+      // crossing after its lamps went in. The same test on the same boxes, so the same spots)
+      const twMax = Math.max(textW(leftName, 7), textW(rightName, 7)) + 14;
+      const xa = Math.min(Lb - TG.signIn - 120, Rb + TG.signIn) - twMax, xb = Math.max(Lb - TG.signIn, Rb + TG.signIn + 120) + twMax;
+      const near = [];
+      for (const o of w.objects) {
+        if (o.ground || o.tgSign || o.draw) continue;
+        const r = objRec(o.bank, o.fi); if (!r) continue;
+        const ox = o.x + r[4]; if (ox > xb || ox + r[2] < xa) continue;
+        near.push([ox, o.y + r[5], r[2], r[3]]);
+      }
       const clear = (x, y, label, strict) => { const tw = textW(label, 7) + 14, bx = x - tw / 2, by = y - 32;
-        return !w.objects.some(o => { if (o.ground || o.tgSign || o.draw) return false; const r = objRec(o.bank, o.fi); if (!r || (!strict && r[2] * r[3] < 1200)) return false;   // (first a spot clear of everything, lamps and fences too; failing that, bushes and stumps may stand by a sign, houses and trees may not)
-          const ox = o.x + r[4], oy = o.y + r[5]; return bx < ox + r[2] && bx + tw > ox && by < oy + r[3] && y + 2 > oy; }); };
+        return !near.some(([ox, oy, rw, rh]) => { if (!strict && rw * rh < 1200) return false;   // (first a spot clear of everything, lamps and fences too; failing that, bushes and stumps may stand by a sign, houses and trees may not)
+          return bx < ox + rw && bx + tw > ox && by < oy + rh && y + 2 > oy; }); };
       const spot = (x, y, other, side, label) => { for (const dx of [0, 24, 48, 72, 96, 120]) for (const yy of [y, other]) if (clear(x + side * dx, yy, label, true)) return [x + side * dx, yy]; return null; };   // (the lamps go in first, so a sign keeps off them: Skyreach Isles stood on Duskhollow's lamp and fence, 2026-11-20)
       const sl = spot(Lb - TG.signIn, below, above, -1, leftName), sr = spot(Rb + TG.signIn, above, below, 1, rightName);
       for (const [P, name] of [[sl, leftName], [sr, rightName]]) if (P) w.objects.push(tgSign(P[0], P[1], name));   // (no clear spot at all: no sign, rather than one standing in a fence)

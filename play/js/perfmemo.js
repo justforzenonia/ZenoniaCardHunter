@@ -84,9 +84,10 @@ function pmCardsSig(pr) {
 //   fn(deadline) may return 'step': one step of a longer job done (morecards.js tintStep); the job stays first in the queue
 //   (2026-11-28, DESIGN.md "Colouring in small steps"), so what was queued first (the monsters near the hero) is finished first.
 const PWARM = { q: [], keys: new Set(), done: new Set(), busy: false, f: 0, g: null, gl: undefined };
-function pwarmAdd(key, fn) {
+// (low: 2026-12-03, a job run only when no other is waiting: the label warm-up below)
+function pwarmAdd(key, fn, low = false) {
   if (PWARM.keys.has(key) || PWARM.done.has(key)) return;
-  PWARM.keys.add(key); PWARM.q.push({ key, fn, n: 0, s: 0 }); pwarmKick();
+  PWARM.keys.add(key); PWARM.q.push({ key, fn, n: 0, s: 0, low }); pwarmKick();
 }
 function pwarmKick() {
   if (PWARM.busy || !PWARM.q.length) return;
@@ -96,7 +97,9 @@ function pwarmKick() {
 }
 function pwarmRun(dl) {
   PWARM.busy = false;
-  const J = PWARM.q.shift(); if (!J) return;
+  // (the first job that is not low, else the first low one)
+  let i = PWARM.q.findIndex(q => !q.low); if (i < 0) i = 0;
+  const J = PWARM.q.splice(i, 1)[0]; if (!J) return;
   let r = true;
   try { r = J.fn(dl); } catch (e) { r = true; }
   const done = r !== false;
@@ -161,7 +164,9 @@ function pwarmWilds(w) {
 }
 function pwarmShrine(open) {
   if (typeof cabBake !== 'function') return;
-  for (const th of open ? ['dark', 'green', 'red', 'rainbow'] : ['violet', 'gold']) pwarmAdd('cab:' + th, () => { pwarmFlush(cabBake(th)); return true; });
+  // (2026-12-03, HF5FUT: the cabinet's lights are ready-made pictures now (cabinet.js cabPic): each is decoded ahead, off the main
+  // thread, instead of drawn here, 100-135 ms a light on the user's phone)
+  for (const th of open ? ['dark', 'green', 'red', 'rainbow'] : ['violet', 'gold']) pwarmImg(cabPic(th));
   if (open) return;
   for (const s of [CASINO.fx.sheet, CASINO.coin.sheet, CASINO.hall, 'assets/card_back.png', 'assets/ui_crown.png']) pwarmImg(s);
   const rows = typeof casinoWallCards === 'function' && casinoWallCards();
@@ -188,3 +193,35 @@ function pwarmWatch() {
   if (w.caves) for (const c of w.caves) if (c.open) pwarmHole(c);
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { if (++PWARM.f % 45 === 0) { try { pwarmWatch(); } catch (e) {} } return ef(...a); }; }
+// ---- LABEL WARM-UP (2026-12-03, lag report HF5FUT: the inventory froze 65-130 ms on its first opening on the user's phone, the hub
+// 145 ms, the login page 55 ms; on this PC the inventory's first frame was 35 ms against 2 ms after, much of it its text labels, each
+// drawn once and kept (core.js pixText), ~5 ms each on the phone). The labels made while a page is open are noted (without digits,
+// which change: counts, prices, timers; at most PLABEL.max, the latest kept) in localStorage 'zch_labels'; at the next start they
+// are made again in idle time, one per idle moment (PWARM), so a page opens with its labels ready. Through the outermost pixText,
+// so the text size, the language and its font give the same labels as the page would.
+const PLABEL = { key: 'zch_labels', max: 400, list: [], seen: new Set(), dirty: false, warming: false, saveT: 0 };
+{
+  try { const L = JSON.parse(localStorage.getItem(PLABEL.key) || '[]'); if (Array.isArray(L)) for (const a of L) if (Array.isArray(a) && a.length === 5) { const k = JSON.stringify(a); if (!PLABEL.seen.has(k)) { PLABEL.seen.add(k); PLABEL.list.push(a); } } } catch (e) {}
+  const base = pixText;
+  pixText = (str, px, weight, shades, outline) => {
+    const n = PIX.size, P = base(str, px, weight, shades, outline);
+    if (PIX.size > n && !PLABEL.warming && window.GAME && GAME.menu && typeof str === 'string' && str.length < 48 && !/\d/.test(str) && Array.isArray(shades)) plabelNote([str, px, weight, shades.slice(0, 3), outline === undefined ? null : outline]);
+    return P;
+  };
+}
+function plabelNote(a) {
+  const k = JSON.stringify(a);
+  if (PLABEL.seen.has(k)) return;
+  PLABEL.seen.add(k); PLABEL.list.push(a);
+  while (PLABEL.list.length > PLABEL.max) PLABEL.seen.delete(JSON.stringify(PLABEL.list.shift()));
+  PLABEL.dirty = true;
+  if (!PLABEL.saveT) PLABEL.saveT = setTimeout(() => { PLABEL.saveT = 0; if (!PLABEL.dirty) return; PLABEL.dirty = false; try { localStorage.setItem(PLABEL.key, JSON.stringify(PLABEL.list)); } catch (e) {} }, 8000);
+}
+// (a few seconds after the start, once the title is up: one label per idle job)
+setTimeout(() => {
+  PLABEL.list.slice().forEach((a, i) => pwarmAdd('lbl:' + i + ':' + a[0], () => {
+    PLABEL.warming = true;
+    try { pixText(a[0], a[1], a[2], a[3], a[4]); } finally { PLABEL.warming = false; }
+    return true;
+  }, true));
+}, 4000);

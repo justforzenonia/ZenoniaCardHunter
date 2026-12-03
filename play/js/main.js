@@ -627,7 +627,9 @@ function drawToasts(dt) {
     // one goes the rest glide up into place instead of jumping (a new one rises in from just below)
     const news = game.scene === 'hub' && game.menu && game.menu.type === 'hub' && typeof HUB_L !== 'undefined', j = i - Math.max(0, game.toasts.length - 2);   // on the hub: the newest two, in the news strip along the foot (pvp.js HUB_L)
     if (news && j < 0) return;
-    const a = Math.min(1, (TOAST_LOOK.life - t.t) / 400, t.t / 200), ty = news ? HUB_L.news + j * 13 : 70 + i * 13 + (game.scene === 'arena' ? 30 : 0);
+    // (2026-12-03: out in the world the pills start under the clock's banner and its rows, daynight.js HUD_TOP)
+    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? HUD_TOP.y + 5 : 70;
+    const a = Math.min(1, (TOAST_LOOK.life - t.t) / 400, t.t / 200), ty = news ? HUB_L.news + j * 13 : top + i * 13 + (game.scene === 'arena' ? 30 : 0);
     t.y = t.y == null ? ty + 6 : Math.abs(ty - t.y) > 60 ? ty : t.y + (ty - t.y) * Math.min(1, dt / 90);   // (a jump across the screen, into or out of the hub's strip, just snaps)
     ctx.globalAlpha = Math.max(0, a);
     const S = TOAST_LOOK, tw = textW(t.str, S.size) + 14; ctx.fillStyle = S.fill; rrect(ctx, VW / 2 - tw / 2, t.y - 5, tw, 10, 5); ctx.fill();   // a warm cocoa pill with a soft gold edge

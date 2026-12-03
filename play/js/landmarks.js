@@ -101,12 +101,20 @@ function landmarkSpot(w, R, L, r) {
   }
   return null;
 }
+// the ground a piece takes (its own tiles and LM_RING round them), and whether an object makes way for it there
+function lmRect(rx, ry, L) { const M = LM_RING; return [(rx - M) * T, (ry - M) * T, (rx + L.w + M + 1) * T, (ry + L.h + M + 1) * T]; }
+const lmGone = (o, r) => !o.chest && o.x >= r[0] && o.x < r[2] && o.bottom >= r[1] && o.bottom < r[3] && (!o.box || LM_CLEAR.has(o.bank));
 function landmarkPlace(w, R, rx, ry, L, z, site = false) {
-  const M = LM_RING, x0 = (rx - M) * T, y0 = (ry - M) * T, x1 = (rx + L.w + M + 1) * T, y1 = (ry + L.h + M + 1) * T;
+  const r = lmRect(rx, ry, L);
   // (2026-11-29: the same objects make way, in one pass; the list is only copied when something does)
   { const A = w.objects; let out = null;
-    for (let i = 0; i < A.length; i++) { const o = A[i], gone = !o.chest && o.x >= x0 && o.x < x1 && o.bottom >= y0 && o.bottom < y1 && (!o.box || LM_CLEAR.has(o.bank)); if (gone) { if (!out) out = A.slice(0, i); } else if (out) out.push(o); }
+    for (let i = 0; i < A.length; i++) { const o = A[i], gone = lmGone(o, r); if (gone) { if (!out) out = A.slice(0, i); } else if (out) out.push(o); }
     if (out) w.objects = out; }
+  landmarkAdd(w, R, rx, ry, L, z, site);
+}
+// (2026-12-03, lag report HF5FUT: the putting in, apart from the making way, so sites.js placeSites can clear the ground of all its
+// pieces in one pass)
+function landmarkAdd(w, R, rx, ry, L, z, site = false) {
   for (const it of L.items) {
     const S = z === 2 && SKY_SWAP[it[0]], bank = S ? S[0] : it[0], fi = S ? S[1] : it[1], [, , tx, ty, ground] = it;
     const f = objFrame(bank, fi); if (!f) continue;

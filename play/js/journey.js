@@ -771,7 +771,9 @@ function drawBanner(game, now, dt) {
     ctx.restore();
   } else {
     ctx.save(); ctx.globalAlpha = k;
-    const y = 104, w = Math.max(160, textW(B.sub, 7) + 40);   // (below the clock and the message pills, so nothing overlaps)
+    // (below the clock and the message pills, so nothing overlaps; 2026-12-03: lower still when the rows under the clock's
+    // banner, daynight.js HUD_TOP, reach down this far, leaving room for one message pill)
+    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 27 : 0), w = Math.max(160, textW(B.sub, 7) + 40);
     const g = ctx.createLinearGradient(VW / 2 - w / 2, 0, VW / 2 + w / 2, 0);
     g.addColorStop(0, 'rgba(46,28,18,0)'); g.addColorStop(0.2, 'rgba(46,28,18,0.7)'); g.addColorStop(0.8, 'rgba(46,28,18,0.7)'); g.addColorStop(1, 'rgba(46,28,18,0)');   // (warm cocoa, like the message pills)
     ctx.fillStyle = g; ctx.fillRect(VW / 2 - w / 2, y - 14, w, B.discovered ? 41 : 32);

@@ -47,12 +47,18 @@ function dryTick(game) {
   const dc = drawClock;
   drawClock = (now) => {
     const r = dc(now); if (!GAME.profile || !isRainDay()) return r;
-    const { W, H } = SKY, x0 = Math.round(VW / 2 - W / 2), y0 = 20;
-    ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, W, H); ctx.clip();
-    ctx.fillStyle = 'rgba(70,80,100,0.28)'; ctx.fillRect(x0, y0, W, H);
+    // (2026-12-03: the sky now sits in the area banner, its two ends fading out: daynight.js CLOCK_SKY says where it is this
+    // frame, the veil fades with it, and the drops keep to the part that is fully shown)
+    const C = typeof CLOCK_SKY !== 'undefined' && CLOCK_SKY.w ? CLOCK_SKY : null; if (!C) return r;
+    const f = typeof CLOCK_BN !== 'undefined' ? CLOCK_BN.fade : 0.18, x0 = C.x, y0 = C.y, H = C.h, W = Math.round(C.w * (1 - 2 * f)), xd = x0 + Math.round(C.w * f);
+    ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, C.w, H); ctx.clip();
+    const vg = ctx.createLinearGradient(x0, 0, x0 + C.w, 0);
+    vg.addColorStop(0, 'rgba(70,80,100,0)'); vg.addColorStop(f, 'rgba(70,80,100,0.28)'); vg.addColorStop(1 - f, 'rgba(70,80,100,0.28)'); vg.addColorStop(1, 'rgba(70,80,100,0)');
+    ctx.fillStyle = vg; ctx.fillRect(x0, y0, C.w, H);
     ctx.strokeStyle = 'rgba(200,220,255,0.55)'; ctx.lineWidth = 1;
-    for (let i = 0; i < 14; i++) {   // drops falling at a slant, each on its own loop
-      const sx = ((i * 37) % W), sp = 0.04 + (i % 3) * 0.008, yy = ((now * sp + i * 23) % (H + 8)) - 4, xx = x0 + ((sx - now * sp * 0.35) % W + W) % W;
+    // drops falling at a slant, each on its own loop
+    for (let i = 0; i < 14; i++) {
+      const sx = ((i * 37) % W), sp = 0.04 + (i % 3) * 0.008, yy = ((now * sp + i * 23) % (H + 8)) - 4, xx = xd + ((sx - now * sp * 0.35) % W + W) % W;
       ctx.beginPath(); ctx.moveTo(xx, y0 + yy); ctx.lineTo(xx - 1.5, y0 + yy + 4); ctx.stroke();
     }
     ctx.restore(); return r;

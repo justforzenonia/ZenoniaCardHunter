@@ -8,7 +8,7 @@
 // The music is driven through settings.js's own volume (SET_BASE.music, applied by setApplySound), so the campfire's softer
 // music (pats.js MUSIC_DUCK) still works on top. In the quiet (and with music OFF) a very soft bed of nature sounds plays
 // through the master volume: a breeze, birds in the green lands and towns, crackles in the ember lands, colder wind in the frost.
-const MREST = { play: [50, 80], quiet: [30, 60], tau: 1.6, tauIn: 3.2, base: BGM.vol * 0.8, menu: 0.6, amb: 0.05,
+const MREST = { play: [50, 80], quiet: [30, 60], tau: 1.6, tauIn: 3.2, base: BGM.vol * 0.55, menu: 0.6, amb: 0.05,
   styles: ['now', 'always', 'off'], names: { now: 'Now and then', always: 'Always', off: 'Off' } };
 if (!MREST.styles.includes(SET.musicStyle)) SET.musicStyle = 'now';
 { const at = SET_ROWS.findIndex(R => R.id === 'music');

@@ -31,6 +31,12 @@ const invLive = game => { if (!game) return null; const D = game.net && game.net
 // the same rules. Smaller pay than a real player; it counts toward the 100 survived. Works offline too (no game server).
 INV.champ = { roll: 60000, chance: 1 / 6, grace: 120000, gold: lv => 20 + lv * 3, rp: 5, near: 110, far: 1400, lost: 20000, stuck: 1600, sharper: 0.4 };
 // (sharper: a champion fights 0.4 better than an arena rival of your league; at the Rookie league's 0.6 it barely struck back)
+// (2026-12-02, BUILD IT: powMin / powMax, how far its strength follows your build's power; hpMin, no champion while you are
+// under 60% HP; bossGap, none with a boss or Guardian this near; omen, the 5 s warning before it falls)
+Object.assign(INV.champ, { powMin: 0.7, powMax: 1.35, hpMin: 0.6, bossGap: 600, miniGap: 220, omen: 5000 });
+// (grace, 2026-12-03: how long a silent player is waited for before the hunt counts them as gone; quiet: after this long
+// without the host's world, the invader's screen says it is reconnecting)
+INV.grace = 15000; INV.quiet = 3000;
 const INV_CHAMP_FIRST = ['Aldric', 'Garrow', 'Kaedra', 'Sevrin', 'Morwen', 'Talos', 'Ysolde', 'Brannoch', 'Veyla', 'Corvin', 'Ilsabet', 'Dagran', 'Ruthe', 'Osric', 'Maelis', 'Thorne'];
 const INV_CHAMP_EPI = ['the Oathless', 'the Unburied', 'Ashborn', 'Coldmarch', 'of the Last Siege', 'the Hollow Crown', 'Emberfall', 'the Ninefold', 'the Broken Banner', 'Gravewalker', 'the Red Vow', 'of the Ashen Field'];
 // THE GOD OF WAR speaks: a short strip above the hunt timer (5 s), a different line for a champion and for a living player
@@ -58,11 +64,12 @@ function invAnnounce(game) {
   I.sentBusy = busy; I.sentAt = performance.now();
   netApi('invopen?room=' + N.room, { lv: game.profile.lv || 1, name: netName(game.profile), seed: WORLD_SEED, busy }).catch(() => {});
 }
-function invOpen(game) {
+// (quiet: the saved choice put back at the start of an ADVENTURE, with no sound or toast)
+function invOpen(game, quiet) {
   const pr = game.profile; game.inv = { open: true, mine: false, coolUntil: 0, done: new Set() };
-  const sealed = () => { invAnnounce(game); invSound('seal'); game.toast('The pact is sealed. Rival hunters may cross into your world', INV.col); };
+  const sealed = () => { invAnnounce(game); if (quiet) return; invSound('seal'); game.toast('The pact is sealed. Rival hunters may cross into your world', INV.col); };
   // (no game server: only the God of War's Fallen Champions can come, 2026-12-02)
-  const alone = msg => { game.inv.offline = true; invSound('seal'); game.toast(msg, INV.col); };
+  const alone = msg => { game.inv.offline = true; if (quiet) return; invSound('seal'); game.toast(msg, INV.col); };
   if (game.net && game.net.role === 'host') { sealed(); return; }
   if (game.net) { game.inv = null; return; }
   if (!invServer()) { alone("The pact is sealed. Offline, only the God of War's Fallen Champions can come"); return; }
@@ -145,12 +152,21 @@ function invChampProfile(pr) {
 function invChampStart(game) {
   const w = game.world, p = w && w.player;
   if (!p || p.dead || !w.overworld || w.interior || w.cave || w.rift || invLive(game) || (game.net && game.net.duel)) return false;
-  const pr = game.profile, C = invChampProfile(pr), at = invLanding(w, p), a = makePlayerActor(C.P, 1, at.x, at.y);
+  const pr = game.profile, PP = invPr(pr), C = invChampProfile(pr), at = invLanding(w, p), a = makePlayerActor(C.P, 1, at.x, at.y);
   const id = 1e6 + (++INV_CHAMP_SEQ), L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(pr).rp || 0) : 0;
-  const D = { id, inv: true, champ: true, a: 'h', b: 'champ', phase: 'fall', t: INV.time, fallT: 0, land: { x: Math.round(at.x), y: Math.round(at.y) }, dmg: { h: 0, i: 0 }, name: C.name, host: netName(pr), ilv: C.P.lv, hlv: pr.lv || 1, skill: Math.min(2, (typeof cpuSkillFor === 'function' ? cpuSkillFor(L) : 0.6) + INV.champ.sharper) };
+  // (after two champions in a row beat you, the next is a little gentler: a hidden count, never shown)
+  const gentle = (PP.champLoss || 0) >= 2;
+  const D = { id, inv: true, champ: true, a: 'h', b: 'champ', phase: 'fall', t: INV.time, fallT: 0, land: { x: Math.round(at.x), y: Math.round(at.y) }, dmg: { h: 0, i: 0 }, name: C.name, host: netName(pr), ilv: C.P.lv, hlv: pr.lv || 1, skill: Math.max(0.6, Math.min(2, (typeof cpuSkillFor === 'function' ? cpuSkillFor(L) : 0.6) + INV.champ.sharper - (gentle ? 0.2 : 0))), practice: !!game.invPractice };
   for (const [k, v] of [['world', w], ['pos', { x: p.x, y: p.y }], ['hp', {}]]) Object.defineProperty(D, k, { value: v, writable: true, enumerable: false });
-  game.invChamp = D;
+  game.invChamp = D; game.invPractice = false;
   invFlags(a, D); Object.assign(a, { invChampId: id, invCpu: true, z: INV.fallZ, vz: 0, invArrive: INV.fall, invuln: INV.fall + 1500, dir: 2 });
+  // (as strong as you, not your league: its HP and attack follow the power of your build against its own, 0.7 to 1.35)
+  try {
+    if (typeof powerOf === 'function') {
+      let k = clamp(powerOf(pr) / Math.max(1, powerOf(C.P)), INV.champ.powMin, INV.champ.powMax); if (gentle) k *= 0.85;
+      const s = Math.sqrt(k); a.maxHp = a.hp = Math.max(1, Math.round(a.maxHp * s)); a.atk = Math.max(1, Math.round(a.atk * s)); D.pow = Math.round(k * 100) / 100;
+    }
+  } catch (e) {}
   w.actors.push(a);
   p.duelId = id; p.duelLive = false;
   if (game.inv) invAnnounce(game);
@@ -159,18 +175,48 @@ function invChampStart(game) {
   invGod(game, 'champ');
   return true;
 }
-// once a minute, out in the wilds with the pact open and nothing else going on: 1 in 6
+// a quiet moment only: no zone event on, no boss or Guardian near, and the hero not hurt
+function invChampCalm(game) {
+  const w = game.world, p = w && w.player; if (!p) return false;
+  if (w.event || p.hp < p.maxHp * INV.champ.hpMin) return false;
+  // (a wandering mini boss is in most areas: it only counts when close enough to be a fight)
+  return !w.actors.some(a => {
+    if (a === p || a.dead) return false;
+    const d = Math.hypot(a.x - p.x, a.y - p.y);
+    if (a.miniBoss && !a.guardian && !a.lord) return d < INV.champ.miniGap;
+    return (a.boss || a.guardian || a.lord || a.storyFinal || a.shadowSelf) && d < INV.champ.bossGap;
+  });
+}
+// once a minute, out in the wilds with the pact open and nothing else going on: 1 in 6. Then 5 s of warning (the omen) first.
+// A practice hunt (the INVADE screen, game.invPractice) needs no pact and no roll: the omen starts in the first quiet moment.
 function invChampFrame(game, dt) {
   if (!game || game.scene !== 'world') return;
   const D = game.invChamp;
   if (D) { if (!(game.net && game.net.duel && game.net.duel.inv)) invTick(game, game.world, dt, D); return; }
-  const I = game.inv, w = game.world, p = w && w.player, now = performance.now();
-  if (!I || !I.open || !p || game.menu || (game.net && (game.net.role === 'guest' || game.net.duel))) return;
-  if (I.champAt == null) I.champAt = now + INV.champ.grace;
-  if (now < I.champAt || now < (I.coolUntil || 0) || p.dead || !w.overworld || w.interior || w.cave || w.rift || inTown(p.x)) return;
+  const I = game.inv, w = game.world, p = w && w.player, now = performance.now(), practice = !!game.invPractice;
+  if (game.invOmen) { invOmenTick(game, dt); return; }
+  if (!((I && I.open) || practice) || !p || game.menu || (game.net && (game.net.role === 'guest' || game.net.duel))) return;
+  if (I && I.champAt == null) I.champAt = now + INV.champ.grace;
+  if (!practice && (now < I.champAt || now < (I.coolUntil || 0))) return;
+  if (p.dead || !w.overworld || w.interior || w.cave || w.rift || inTown(p.x) || !invChampCalm(game)) return;
+  if (practice) { invOmenStart(game); return; }
   if ((I.rollT = (I.rollT || 0) + dt) < INV.champ.roll) return;
   I.rollT = 0;
-  if (Math.random() < INV.champ.chance) invChampStart(game);
+  if (Math.random() < INV.champ.chance) invOmenStart(game);
+}
+// THE OMEN (2026-12-02, the user said BUILD IT to "a warning before a champion drops in"): for 5 s the world darkens a little
+// and a heartbeat sounds ("The sky darkens... something is coming"). If the moment stops being quiet (a town, an event, a boss
+// near, the hero hurt) it lifts and the champion waits for another roll.
+function invOmenStart(game) {
+  game.invOmen = { t: 0 };
+  invSound('drone');
+  game.toast('The sky darkens... something is coming', '#ff8a7a');
+}
+function invOmenTick(game, dt) {
+  const O = game.invOmen, w = game.world, p = w && w.player;
+  if (!p || p.dead || !w.overworld || w.interior || w.cave || w.rift || inTown(p.x) || !invChampCalm(game)) { game.invOmen = null; return; }
+  O.t += dt;
+  if (O.t >= INV.champ.omen) { game.invOmen = null; invChampStart(game); }
 }
 // the champion's moves: the arena's computer player up close (your league's skill), a path round trees and cliffs from afar
 function invCpuInput(w, a, dt) {
@@ -320,6 +366,16 @@ function invTick(game, w, dt, D) {
     }
     return;
   }
+  // (the invader went silent: the hunt holds still, the timer stopped and nobody hurt, until they are back or INV.grace runs
+  // out; D.pause, the seconds left, rides in the snapshot so both screens can say so)
+  const G = !D.champ && N && N.guests[D.b], silent = G ? performance.now() - (G.lastIn || 0) : 0;
+  D.pause = G && silent >= NET.gone ? Math.max(1, Math.ceil((INV.grace - silent) / 1000)) : 0;
+  if (D.pause) {
+    p.invuln = Math.max(p.invuln || 0, 400); a.invuln = Math.max(a.invuln || 0, 400); a.vx = a.vy = 0;
+    p.duelId = a.duelId = D.id; p.duelLive = a.duelLive = true;
+    invTally(D, p, a); invSeal(game, D);
+    return;
+  }
   D.t -= dt;
   p.duelId = a.duelId = D.id; p.duelLive = a.duelLive = true;
   invTally(D, p, a);
@@ -371,7 +427,16 @@ function invSealToast(game) { const t = performance.now(); if (t - (game.invSeal
 {
   const base = netGuestGone;
   netGuestGone = (game, gid) => {
-    const D = invLive(game);
+    const D = invLive(game), G0 = game.net && game.net.guests[gid];
+    // RECONNECT GRACE (2026-12-03): an invader who went silent (a phone losing signal) is waited for INV.grace (15 s) before it
+    // counts as fleeing; meanwhile invTick holds the hunt still. One who said goodbye (Esc, closed the game) while still sending
+    // keys is gone at once, as before.
+    if (D && !D.champ && D.b === gid && D.phase !== 'over' && G0 && G0.inv) {
+      const silent = performance.now() - (G0.lastIn || 0);
+      if (silent >= NET.gone && silent < INV.grace) return;
+      // (past the grace: if it was the host's own connection that failed, the invader has it)
+      if (silent >= INV.grace && !invNetFine()) { invEnd(game, D.b, `${D.host} lost the connection`); return; }
+    }
     if (D && D.b === gid && D.phase !== 'over') invEnd(game, 'h', `${D.name} fled`);
     if (game.inv && game.net && game.net.guests[gid] && game.net.guests[gid].inv) {
       game.inv.done.add(gid);
@@ -392,7 +457,10 @@ function invEnd(game, winner, why) {
   if (p) p.invuln = Math.max(p.invuln || 0, 2500);
   if (a) { a.invDone = true; a.invuln = 1e9; }
   const pr = game.profile, P = invPr(pr); P.fights++;
-  if (hostWon) { P.survived++; invLog(pr, { k: 's', who: D.name, lv: D.ilv, champ: !!D.champ, dmg: D.dmg.h }); invPay(game, pr, true, !!D.champ); } else invSound('lose');
+  if (hostWon) { P.survived++; invLog(pr, { k: 's', who: D.name, lv: D.ilv, champ: !!D.champ, dmg: D.dmg.h }); invPay(game, pr, true, !!D.champ); } else invLoserSeal(game, pr);
+  // (two champions in a row beating you make the next one gentler: invChampStart)
+  if (D.champ) P.champLoss = hostWon ? 0 : (P.champLoss || 0) + 1;
+  invTune(game, { side: 'h', champ: !!D.champ, practice: !!D.practice, won: hostWon, why, dur: INV.time - D.t, dealt: D.dmg.h, taken: D.dmg.i, foeLv: D.ilv, pow: D.pow, skill: D.skill });
   const G = !D.champ && N && N.guests[D.b];
   if (G) { G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'inv', v: { won: !hostWon, why, host: D.host, hlv: D.hlv, dmg: [D.dmg.h, D.dmg.i] } }); }
   if (game.inv) { game.inv.coolUntil = performance.now() + INV.cool; game.inv.done.add(D.b); invAnnounce(game); }
@@ -415,21 +483,63 @@ function invClear(game) {
   if (game.inv) invAnnounce(game);
 }
 // rewards: gold, ranked points and a seal (the winner only); the Gods' blessing at one hundred
-// (a Fallen Champion pays less than a living player: 20 + level x 3 gold and 5 ranked points, still a seal)
+// REWARDS (2026-12-02, the user said BUILD IT). Given, never taken:
+//   a living player won against: 40 + lv x 6 gold, 15 RP, 3 seals · a Fallen Champion: 20 + lv x 3 gold, 5 RP, 1 seal, and
+//   1 in 4 a piece of gear of the zone's best rank · the loser: 1 seal for standing up to them.
+//   The first win of each day doubles its seals. Milestones at 10 / 25 / 50 / 75 survived or claimed: a title and 5 / 10 /
+//   20 / 30 seals. What was won shows in the spoils panel at the hunt's end (game.invSpoils), not as a toast.
+const INV_SEALS = { player: 3, champ: 1, lose: 1, gearOdds: 0.25 };
+const INV_MILES = [{ n: 10, seals: 5, tier: 1 }, { n: 25, seals: 10, tier: 2 }, { n: 50, seals: 20, tier: 3 }, { n: 75, seals: 30, tier: 4 }];
+const INV_MILE_NAMES = { s: ['Stands Fast', 'Unbowed', 'Iron Hearth', 'Last Light'], i: ['Trespasser', 'Red Hand', 'Worldbreaker', 'Herald of War'] };
+const invToday = () => typeof dayNo === 'function' ? dayNo() : Math.floor(Date.now() / 864e5);
 function invPay(game, pr, survived, champ) {
   const P = invPr(pr), g = (champ ? INV.champ.gold : INV.gold)(pr.lv || 1), rp = champ ? INV.champ.rp : INV.rp;
-  pr.gold = (pr.gold || 0) + g; P.seals = (P.seals || 0) + 1;
+  const first = P.sealDay !== invToday(); P.sealDay = invToday();
+  let seals = (champ ? INV_SEALS.champ : INV_SEALS.player) * (first ? 2 : 1);
+  pr.gold = (pr.gold || 0) + g;
   if (typeof pvpOf === 'function') { const V = pvpOf(pr); V.rp = (V.rp || 0) + rp; }
-  game.toast(survived ? `You survived! +${g} G · +${rp} RP · an invasion seal (${P.survived} / ${INV.goal})` : `Victory claimed! +${g} G · +${rp} RP · an invasion seal (${P.wins} / ${INV.goal})`, '#ffd27a');
+  const S = { won: true, gold: g, rp, first, at: performance.now() };
+  // (a champion beaten: 1 in 4, a piece of gear of the best rank the zone it fell in gives)
+  if (champ && (game.invGearRoll != null ? game.invGearRoll : Math.random()) < INV_SEALS.gearOdds) {
+    game.invGearRoll = null;
+    try {
+      const w = game.world, p = w && w.player, R = p && REGIONS[regionIndexAt(p.x)], Z = R && ZONES[Math.max(0, R.zone)], tier = clamp(Z ? Z.ranks[1] : Math.floor((pr.lv || 1) / 10), 0, 9);
+      const item = makeGear(pick(GEAR_SLOTS), tier, pr.cls); game.pickup({ kind: 'gear', item }); S.gear = item.name || 'a piece of gear';
+    } catch (e) { console.warn('champion gear', e); }
+  }
+  // (a milestone just reached: its title comes by the titles' own check, its seals here)
+  const key = survived ? 's' : 'i', n = survived ? P.survived : P.wins, M = INV_MILES.find(x => x.n === n);
+  if (M) { seals += M.seals; S.mile = `${n} ${survived ? 'survived' : 'victories'}: the title ${INV_MILE_NAMES[key][INV_MILES.indexOf(M)]}`; }
+  P.seals = (P.seals || 0) + seals; S.seals = seals;
+  game.invSpoils = S;
   invBoardPost(game);
   invSound('win');
-  const key = survived ? 's' : 'i', reached = (survived ? P.survived : P.wins) >= INV.goal;
+  const reached = n >= INV.goal;
   P.blessCard = P.blessCard || {};
   if (reached && !P.blessCard[key]) {
     { P.blessCard[key] = Date.now(); try { const c = makeCard(invBlessSpecies(key), RANKS.length - 1); c.godBless = key; game.pickup({ kind: 'card', item: c }); } catch (e) { console.warn('blessed card', e); } }
     game.toast('THE GODS HAVE BLESSED YOU: a gold halo, +5% to every stat and a blessed SSS+ card', '#ffe9a8');
     if (game.refreshPlayer) game.refreshPlayer();
   }
+}
+// TUNING NOTES (2026-12-03, the user said BUILD IT to "tuning from your real play"): every hunt, won or lost, is noted in
+// pr.pact.tune (the last 30, never shown anywhere: losses stay hidden). Read from the save afterwards to tune champion strength,
+// the timer and potions: how long it lasted, damage both ways, potions used (game.invPots), the champion's power and skill, how it
+// ended. Nothing in the game reads it.
+function invTune(game, e) {
+  const P = invPr(game.profile);
+  P.tune = [...(P.tune || []), Object.assign({ at: Date.now(), lv: game.profile.lv || 1, pots: game.invPots || 0 }, e)].slice(-30);
+  game.invPots = 0;
+}
+{
+  const base = useBeltEntry;
+  useBeltEntry = (game, e) => { const D = invLive(game); if (D && D.phase === 'fight') game.invPots = (game.invPots || 0) + 1; return base(game, e); };
+}
+// the loser keeps everything and is given a seal for standing up to them
+function invLoserSeal(game, pr) {
+  const P = invPr(pr); P.seals = (P.seals || 0) + INV_SEALS.lose;
+  game.invSpoils = { won: false, seals: INV_SEALS.lose, at: performance.now() };
+  invSound('lose');
 }
 // the blessed card: a survivor is given The Twilight Goddess, an invader The Fallen Seraph (SSS+), else the strongest kind there is
 function invBlessSpecies(key) {
@@ -450,7 +560,8 @@ function invBlessSpecies(key) {
 function invGuestResult(game, v) {
   if (game.invRes && !game.invRes.none) return;
   const pr = game.profile, P = invPr(pr); P.fights++;
-  if (v.won) { P.wins++; invLog(pr, { k: 'c', who: v.host || 'a hunter', lv: v.hlv || 0, champ: false, dmg: (v.dmg && v.dmg[1]) || 0 }); invPay(game, pr, false, false); } else invSound('lose');
+  { const Dn = game.net && game.net.duel; invTune(game, { side: 'i', champ: false, won: !!v.won, why: v.why || '', dur: Dn && Dn.t != null ? INV.time - Dn.t : 0, dealt: v.dmg ? v.dmg[1] : Dn && Dn.dmg ? Dn.dmg.i : 0, taken: v.dmg ? v.dmg[0] : Dn && Dn.dmg ? Dn.dmg.h : 0, foeLv: v.hlv || (Dn && Dn.hlv) || 0 }); }
+  if (v.won) { P.wins++; invLog(pr, { k: 'c', who: v.host || 'a hunter', lv: v.hlv || 0, champ: false, dmg: (v.dmg && v.dmg[1]) || 0 }); invPay(game, pr, false, false); } else invLoserSeal(game, pr);
   game.invRes = { won: !!v.won, why: v.why || '', at: performance.now() };
   try { saveGame(netMine(game)); } catch (e) {}
 }
@@ -461,6 +572,13 @@ function invGuestResult(game, v) {
     if (game.invGuest && N && N.lost && !game.invRes) { if (N.seen) invGuestResult(game, { won: true, why: 'the host fled' }); else game.invRes = { won: false, why: '', at: performance.now() - INV.end + 2500, none: true }; }
     // (that world closed before the hunt began: back home, nothing won or lost)
     if (game.invGuest && N && !N.seen && !game.invRes && (game.invWait = (game.invWait || 0) + dt) > 25000) { game.toast('That world closed before you could cross. Back home', '#ffb07a'); game.invRes = { won: false, why: '', at: performance.now() - INV.end + 2500, none: true }; }
+    // (the host's world went quiet mid-hunt: "reconnecting" with a countdown; past INV.grace the host counts as gone)
+    const Dq = N && N.duel && N.duel.inv ? N.duel : null;
+    if (game.invGuest && Dq && Dq.phase === 'fight' && !game.invRes && N.heard) {
+      const quiet = performance.now() - N.heard;
+      game.invQuiet = quiet >= INV.quiet ? Math.max(1, Math.ceil((INV.grace - quiet) / 1000)) : 0;
+      if (quiet >= INV.grace) { game.invQuiet = 0; invGuestResult(game, invNetFine() ? { won: true, why: 'the host was gone too long' } : { won: false, why: 'your connection was lost' }); }
+    } else game.invQuiet = 0;
     if (game.invGuest && game.invRes && !game.invRes.left && performance.now() - game.invRes.at > INV.end) {
       game.invRes.left = true;
       if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {});
@@ -470,6 +588,33 @@ function invGuestResult(game, v) {
   };
 }
 
+// WHOSE CONNECTION FAILED (2026-12-03): each game notes when its own calls to the game server last got an answer (INV_NET.ok).
+// When the other side goes quiet past the grace, a game whose own calls kept working gives the hunt to itself (the other one
+// left), and a game whose own calls were failing gives it to the other side: the one who lost their connection never wins by it.
+const INV_NET = { ok: performance.now() };
+{
+  const f0 = window.fetch;
+  window.fetch = function (u, ...a) {
+    const pr = f0.call(this, u, ...a);
+    try { if (/(^|\/)net\//.test(String((u && u.url) || u))) pr.then(r => { if (r && r.status < 500) INV_NET.ok = performance.now(); }, () => {}); } catch (e) {}
+    return pr;
+  };
+}
+const invNetFine = () => performance.now() - INV_NET.ok < NET.gone;
+// AWAY TOO LONG (2026-12-03): a phone put to sleep (or the game hidden) stops the game itself, so neither side's countdown runs
+// on that screen. On coming back after more than INV.grace, the hunt is settled the way the other side already settled it: a host
+// who was away has lost it (the invader's screen claimed it), an invader who was away goes home with a loser's seal.
+document.addEventListener('visibilitychange', () => {
+  const G = window.GAME; if (!G) return; const now = performance.now();
+  if (document.hidden) { G.invHiddenAt = now; return; }
+  const away = G.invHiddenAt ? now - G.invHiddenAt : 0; G.invHiddenAt = 0;
+  if (away < INV.grace) return;
+  try {
+    const D = invLive(G); if (!D || D.champ || D.phase !== 'fight') return;
+    if (G.net && G.net.role === 'host') invEnd(G, D.b, `${D.host} was away`);
+    else if (G.invGuest && !G.invRes) invGuestResult(G, { won: false, why: 'you were away too long' });
+  } catch (e) { console.warn('invasion away', e); }
+});
 // ---------------------------------------------------------------- the host can't slip away
 {
   const g = GAME;
@@ -506,14 +651,81 @@ function invGuestResult(game, v) {
 }
 
 // ---------------------------------------------------------------- THE PACT page (menu type 'invpact')
+// THE PACT'S TIMING (2026-12-02, the user: "option to make it online offline or not today comes up every 3-5 adventure days",
+// then "between 18-30 min" of adventuring): the page asks ONLINE (living hunters and champions), OFFLINE (champions only, no
+// room opened) or NOT TODAY, and the choice stays (pr.pact.mode: 'on' / 'off' / 'none') until the page comes back after a
+// random 18-30 minutes spent out in the world (pr.pact.advMs counts up to pr.pact.nextMs; hub, menus and hunts don't count).
+// The first ADVENTURE from Lv 10 asks; after that each ADVENTURE puts the saved choice back without asking.
+INV.ask = { min: 18 * 60000, max: 30 * 60000 };
+const INV_MODES = [
+  { id: 'on', name: 'ONLINE', key: 'KeyY', fill: '#6a0e12', edge: '#ff5a4a', ink: '#ffe0d8', col: '#ffb0a0', say: 'Living hunters and the Fallen Champions may come.' },
+  { id: 'off', name: 'OFFLINE', key: 'KeyO', fill: '#2a1040', edge: '#c08aff', ink: '#f0e0ff', col: '#e0a0ff', say: 'Only the God of War\'s Fallen Champions may come.' },
+  { id: 'none', name: 'NOT TODAY', key: 'KeyN', fill: '#2a2a2a', edge: '#bdbdbd', ink: '#ffffff', col: '#c9b8a8', say: 'Your world stays your own until the pact returns.' },
+];
 function invPactMenu() { return { type: 'invpact', t: 0, cur: 0 }; }
-function invPactChoose(game, m, yes) {
+const invNextAsk = () => Math.round(INV.ask.min + Math.random() * (INV.ask.max - INV.ask.min));
+function invPactChoose(game, m, mode) {
   if (m.done) return; m.done = true;
   game.closeMenu();
-  if (yes) invOpen(game); else game.toast('Not tonight. Your world stays your own', '#c9b89a');
+  const P = invPr(game.profile); P.advMs = 0; P.nextMs = invNextAsk();
+  invSetMode(game, mode);
+  game.save();
+}
+// put a choice in place: ONLINE opens a room (as before), OFFLINE opens the world to champions only, NOT TODAY closes it
+function invSetMode(game, mode, quiet) {
+  const P = invPr(game.profile); P.mode = mode;
+  if (invLive(game)) return;
+  if (mode === 'on') { if (game.inv && !game.inv.offline) return; invShut(game); invOpen(game, quiet); return; }
+  invShut(game);
+  if (mode === 'off') {
+    game.inv = { open: true, mine: false, offline: true, coolUntil: 0, done: new Set() };
+    if (!quiet) { invSound('seal'); game.toast("The pact is sealed offline: only the God of War's Fallen Champions may come", '#e0a0ff'); }
+    return;
+  }
+  if (!quiet) game.toast('Not today. Your world stays your own until the pact returns', '#c9b89a');
+}
+// THE PACT row in the pause menu (2026-12-02, the user said BUILD IT to "a way to close your world mid-trip"): it shows your
+// choice and Enter (or a click on the chosen row) steps ONLINE -> OFFLINE -> NOT TODAY. Never while a rival hunts you.
+// Only from Lv 10, out in the world, never as someone's guest. The row is put in or taken out of endgaterows.js's full list
+// (ROW_FULL.pause) on world frames, so the menu has it the moment it opens.
+const INV_PAUSE_ROW = { id: 'pact', title: 'THE PACT', sub: '', col: '#ff8a7a' };
+if (typeof PAUSE_ICONS === 'object') PAUSE_ICONS.pact = '✦';
+function invPauseRowSync(game) {
+  const L = typeof ROW_FULL === 'object' ? ROW_FULL.pause : null; if (!L) return;
+  const pr = game.profile, P = pr && invPr(pr), want = !!(pr && (pr.lv || 1) >= INV.minLv && P.mode && !(game.net && game.net.role === 'guest'));
+  const i = L.indexOf(INV_PAUSE_ROW);
+  if (want && i < 0) { const at = L.findIndex(o => o.id === 'inv'); L.splice(at >= 0 ? at + 1 : 1, 0, INV_PAUSE_ROW); }
+  else if (!want && i >= 0) L.splice(i, 1);
+  if (want) { const M = INV_MODES.find(x => x.id === P.mode) || INV_MODES[2]; INV_PAUSE_ROW.title = `THE PACT: ${M.name}`; INV_PAUSE_ROW.sub = 'Enter: online, offline or not today'; INV_PAUSE_ROW.col = M.col; }
+}
+{
+  const base = updatePause;
+  updatePause = (game, m, dt) => {
+    const i = PAUSE_OPTS.indexOf(INV_PAUSE_ROW);
+    if (i >= 0 && !m.view) {
+      const B = PAUSE_BTN(i), onIt = m.cur === i, go = (onIt && hit(...KEYS_OK)) || (onIt && clicked(B.x, B.y, B.w, B.h));
+      if (go) {
+        consume(...KEYS_OK); mouse.click = false;
+        if (invLive(game)) { invSealToast(game); return; }
+        const P = invPr(game.profile), order = ['on', 'off', 'none'], next = order[(order.indexOf(P.mode) + 1) % 3];
+        invSetMode(game, next); invPauseRowSync(game); game.save();
+        return;
+      }
+    }
+    return base(game, m, dt);
+  };
+}
+// the adventure clock: time out in the world (not the hub, not under a page, not mid-hunt) counts toward the page's return
+function invAskTick(game, dt) {
+  const pr = game && game.profile; if (!pr || game.scene !== 'world' || game.menu || game.invPactDue) return;
+  if ((pr.lv || 1) < INV.minLv || (game.net && game.net.role === 'guest') || invLive(game)) return;
+  const P = invPr(pr); if (!P.mode) return;
+  if (P.nextMs == null) P.nextMs = invNextAsk();
+  P.advMs = (P.advMs || 0) + Math.min(dt, 250);
+  if (P.advMs >= P.nextMs) game.invPactDue = performance.now();
 }
 const INVP = { panel: { x: 18, y: 46, w: 286, h: 262 }, sky: { x: 0.74, y: 40 }, ground: 236, hero: { x: 0.53, y: 272 }, show: 600, open: 1500, fall: 3900, land: 4300, panelIn: 2800 };
-function invPactBtns() { const P = INVP.panel, y = P.y + P.h - 40, w = 118; return [{ x: P.x + 18, y, w, h: 22, yes: true }, { x: P.x + P.w - 18 - w, y, w, h: 22, yes: false }]; }
+function invPactBtns() { const P = INVP.panel, y = P.y + P.h - 40, w = 80, gap = 7, x0 = P.x + P.w / 2 - (w * 3 + gap * 2) / 2; return INV_MODES.map((M, i) => ({ x: x0 + i * (w + gap), y, w, h: 22, M })); }
 function updateInvPact(game, m, dt) {
   m.t += dt;
   if (m.t < 500) { mouse.click = false; return; }
@@ -523,11 +735,13 @@ function updateInvPact(game, m, dt) {
     if (hit('KeyR') || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; invRecOpen(game, m); return; }
   }
   if (m.t < INVP.land && hit('Enter', 'Space', 'KeyJ', 'Escape')) { m.t = INVP.land + 400; return; }
-  if (hit('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'KeyW', 'KeyS')) m.cur = 1 - m.cur;
-  if (hit('KeyY')) { invPactChoose(game, m, true); return; }
-  if (hit('KeyN', 'Escape')) { invPactChoose(game, m, false); return; }
-  if (hit('Enter', 'Space', 'KeyJ')) { invPactChoose(game, m, m.cur === 0); return; }
-  for (const B of invPactBtns()) if (clicked(B.x, B.y, B.w, B.h)) { invPactChoose(game, m, B.yes); return; }
+  if (hit('ArrowLeft', 'KeyA', 'ArrowUp', 'KeyW')) m.cur = (m.cur + 2) % 3;
+  if (hit('ArrowRight', 'KeyD', 'ArrowDown', 'KeyS')) m.cur = (m.cur + 1) % 3;
+  if (hit('KeyY')) { invPactChoose(game, m, 'on'); return; }
+  if (hit('KeyO')) { invPactChoose(game, m, 'off'); return; }
+  if (hit('KeyN', 'Escape')) { invPactChoose(game, m, 'none'); return; }
+  if (hit('Enter', 'Space', 'KeyJ')) { invPactChoose(game, m, INV_MODES[m.cur].id); return; }
+  for (const B of invPactBtns()) if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; invPactChoose(game, m, B.M.id); return; }
   for (const [i, B] of invPactBtns().entries()) if (mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h) m.cur = i;
 }
 // ---------------------------------------------------------------- RECORDS (2026-12-02, the user: "dont show losses just invades and
@@ -547,12 +761,18 @@ function invRecBtn(P, hot, k) {
   ctx.restore();
 }
 function invRecOpen(game, m) { m.rec = true; m.recTab = m.recTab || 'wins'; invSound('seal'); }
-const invRecTabs = P => [['wins', 'RECENT WINS'], ['board', 'HUNTERS']].map(([id, nm], i) => ({ id, nm, x: P.x + 18 + i * 126, y: P.y + 74, w: 124, h: 15 }));
+const INV_REC_TABS = [['wins', 'WINS'], ['board', 'HUNTERS'], ['shrine', 'SEAL SHRINE']];
+const invRecTabs = P => INV_REC_TABS.map(([id, nm], i) => ({ id, nm, x: P.x + 18 + i * 84, y: P.y + 74, w: 82, h: 15 }));
 function invRecTab(game, m, id) { m.recTab = id; if (id === 'board' && !m.board) invBoardLoad(game, m); }
 function updateInvRecords(game, m, P) {
   if (hit('Escape', 'KeyR', 'Backspace')) { m.rec = false; return; }
-  if (hit('ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD', 'Tab')) { invRecTab(game, m, m.recTab === 'wins' ? 'board' : 'wins'); return; }
+  { const ti = Math.max(0, INV_REC_TABS.findIndex(T => T[0] === m.recTab)), n = INV_REC_TABS.length;
+    if (hit('ArrowLeft', 'KeyA')) { invRecTab(game, m, INV_REC_TABS[(ti + n - 1) % n][0]); return; }
+    if (hit('ArrowRight', 'KeyD', 'Tab')) { invRecTab(game, m, INV_REC_TABS[(ti + 1) % n][0]); return; } }
   for (const B of invRecTabs(P)) if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; invRecTab(game, m, B.id); return; }
+  // (a BACK button for touch, bottom left)
+  { const B = invRecBack(P); if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; m.rec = false; return; } }
+  if (m.recTab === 'shrine') { if (updateInvShrine(game, m, P)) return; }
   if (m.recTab === 'board') {
     const S = invShareRect(P);
     if (hit('KeyS') || clicked(S.x, S.y, S.w, S.h)) { mouse.click = false; invShareToggle(game, m); return; }
@@ -589,7 +809,8 @@ function drawInvRecords(game, m, now, P) {
     text(B.nm, B.x + B.w / 2, B.y + 8, on ? '#ffe0d8' : '#a08a88', 7.5);
   }
   const y0 = P.y + 100;
-  if (m.recTab !== 'board') {
+  if (m.recTab === 'shrine') drawInvShrine(game, m, now, P);
+  else if (m.recTab !== 'board') {
     const rows = PP.log || [];
     if (!rows.length) { text('No wins yet.', cx, y0 + 30, '#e8d8d0', 8); text('Each win will be written here.', cx, y0 + 44, '#a08a88', 7.5); }
     rows.slice(0, INV_LOG_MAX).forEach((r, i) => {
@@ -618,12 +839,14 @@ function drawInvRecords(game, m, now, P) {
       });
     }
     const S = invShareRect(P), on = !!PP.share;
+    // (no server, nothing to share with)
+    if (B.state === 'off') { invRecFooter(m, P); return; }
     ctx.fillStyle = on ? 'rgba(90,12,20,0.6)' : 'rgba(40,8,12,0.9)'; rrect(ctx, S.x, S.y, S.w, S.h, 3); ctx.fill();
     ctx.strokeStyle = on ? 'rgba(255,90,74,0.6)' : 'rgba(176,36,42,0.5)'; ctx.lineWidth = 0.7; rrect(ctx, S.x + 0.5, S.y + 0.5, S.w - 1, S.h - 1, 3); ctx.stroke();
     const me = `${(pr.look && pr.look.name) || 'Hero'} (Lv ${pr.lv || 1})`;
     text(on ? (B.place ? `You: #${B.place}  ·  ${me}  ·  ${invWinsAll(PP)} wins  ·  S: stop sharing` : `Shared: ${me}  ·  ${invWinsAll(PP)} wins  ·  S: stop sharing`) : 'S: share my hero\'s name and wins on the board', cx, S.y + 7.5, on ? '#ffe0d8' : '#c9a8a0', 7.5);
   }
-  text('Left / Right: switch · R or Esc: back', cx, P.y + P.h - 8, '#8a7a78', 7);
+  invRecFooter(m, P);
 }
 // THE HUNTERS BOARD (tools/serve.py /invboard/list, /invboard/post): only heroes who chose to share, by wins
 async function invBoardCall(path, body) {
@@ -658,10 +881,112 @@ function invBoardPost(game, then) {
     .then(() => { if (then) then(); })
     .catch(e => { if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
 }
+// the records' foot: a BACK button (for touch) and the keys
+const invRecBack = P => ({ x: P.x + 10, y: P.y + P.h - 17, w: 46, h: 13 });
+function invRecFooter(m, P) {
+  const B = invRecBack(P), hot = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
+  ctx.fillStyle = hot ? '#4a0a0e' : '#1a0608'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
+  ctx.strokeStyle = hot ? '#ff5a4a' : '#5a1a1e'; ctx.lineWidth = 0.7; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
+  text('◀ BACK', B.x + B.w / 2, B.y + 7, hot ? '#ffe0d8' : '#c9a8a0', 7);
+  text(m.recTab === 'shrine' ? 'Enter: buy · Left / Right: switch · R or Esc: back' : 'Left / Right: switch · R or Esc: back', P.x + P.w / 2 + 24, P.y + P.h - 10, '#8a7a78', 7);
+}
+
+// ---------------------------------------------------------------- THE SEAL SHRINE (2026-12-02, the user said BUILD IT)
+// Invasion seals were counted but bought nothing. The Shrine (the third tab of the records) sells, for seals only:
+//   Ember Frame (12)      a token: the Ember colour, put on a card at its FRAME page (K, soulframes.js), where Ember can also be
+//                         bought straight away for 12 seals. A card keeps it like any frame colour.
+//   Ember Card Back (20)  every card back, once (pr.backOwn, as the Souls colours)
+//   Blood Moon Wallpaper (15)  the house's back wall, once (pr.wallpapers, hatgifts.js)
+//   Soul Shard (6)        +100 kills on the level card in your level slot (as the Raid Shop's)
+//   3 Summon Coins (4) · 2,000 gold (3)
+// All three Ember pieces are the game's own art recoloured (no new pictures). pr.pact.emberTok = Ember Frame tokens.
+const INV_EMBER = { id: 'ember', name: 'Ember', col: '#ff8a5a', cost: 12, back: 20, seal: true, f: 'sepia(1) hue-rotate(-30deg) saturate(2.6) brightness(0.95)', b: 'sepia(1) hue-rotate(-35deg) saturate(3) brightness(0.8)' };
+const INV_WALL = { id: 'wp_bloodmoon', name: 'Blood Moon', from: 'the Seal Shrine', col: '#8a1a20', f: 'sepia(0.75) hue-rotate(-35deg) saturate(2.2) brightness(0.62)' };
+const INV_SHRINE = [
+  { id: 'frame', name: 'Ember Frame', d: 'a card frame colour: put it on at a card\'s FRAME page (K)', cost: 12, ember: true },
+  { id: 'back', name: 'Ember Card Back', d: 'every card back, the whole game', cost: 20, ember: true, once: pr => (pr.backOwn || []).includes('ember') },
+  { id: 'wall', name: 'Blood Moon Wallpaper', d: 'your house\'s back wall', cost: 15, ember: true, once: pr => Array.isArray(pr.wallpapers) && pr.wallpapers.includes(INV_WALL.id) },
+  { id: 'shard', name: 'Soul Shard', d: '+100 kills on your level card', cost: 6 },
+  { id: 'coins', name: '3 Summon Coins', d: '', cost: 4 },
+  { id: 'gold', name: '2,000 gold', d: '', cost: 3 },
+];
+if (typeof SKIN === 'object' && !SKIN.list.some(s => s.id === 'ember')) SKIN.list.push(INV_EMBER);
+// (hatgifts.js loads after this file: the wallpaper joins its list the first time it is needed)
+function invWallJoin() { if (typeof HATG === 'object' && HATG.walls && !HATG.walls[INV_WALL.id]) HATG.walls[INV_WALL.id] = { name: INV_WALL.name, from: INV_WALL.from, col: INV_WALL.col, f: INV_WALL.f }; }
+const invShrineRow = (P, i) => ({ x: P.x + 14, y: P.y + 117 + i * 19 - 8, w: P.w - 28, h: 17 });
+function drawInvShrine(game, m, now, P) {
+  invWallJoin();
+  const pr = game.profile, PP = invPr(pr), y0 = P.y + 100, cur = m.shrineCur || 0;
+  invSealIcon(P.x + 24, y0 - 1); text(`${PP.seals || 0} invasion seal${(PP.seals || 0) === 1 ? '' : 's'}`, P.x + 32, y0 - 1, '#ffb0a0', 7.5, 'left');
+  text(PP.emberTok ? `${PP.emberTok} Ember Frame${PP.emberTok > 1 ? 's' : ''} to put on` : 'only the Shrine sells these', P.x + P.w - 18, y0 - 1, PP.emberTok ? '#ff8a5a' : '#8a7a78', 7, 'right');
+  INV_SHRINE.forEach((I, i) => {
+    const R = invShrineRow(P, i), y = R.y + 8, on = i === cur, owned = I.once && I.once(pr);
+    ctx.fillStyle = on ? 'rgba(90,12,20,0.75)' : i % 2 ? 'rgba(40,8,12,0.5)' : 'rgba(60,10,14,0.35)'; rrect(ctx, R.x, R.y, R.w, R.h, 2); ctx.fill();
+    if (on) { ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 0.7; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 2); ctx.stroke(); }
+    const col = I.ember ? '#ff8a5a' : '#f4ecd8';
+    text(I.name, P.x + 20, I.d ? y - 3 : y, col, 7.5, 'left'); if (I.d) text(I.d, P.x + 20, y + 4.5, '#a89a98', 7, 'left');
+    if (owned) text('OWNED', P.x + P.w - 20, y, '#9ad88a', 7.5, 'right');
+    else { invSealIcon(P.x + P.w - 30, y); text(String(I.cost), P.x + P.w - 22, y, (PP.seals || 0) >= I.cost ? '#ffd76a' : '#7a7080', 8, 'left'); }
+  });
+}
+// up and down choose, Enter (or a second tap on the chosen row) buys. Returns true when it used the key or the tap.
+function updateInvShrine(game, m, P) {
+  const n = INV_SHRINE.length; m.shrineCur = m.shrineCur || 0;
+  if (hit('ArrowUp', 'KeyW')) { m.shrineCur = (m.shrineCur + n - 1) % n; return true; }
+  if (hit('ArrowDown', 'KeyS')) { m.shrineCur = (m.shrineCur + 1) % n; return true; }
+  for (let i = 0; i < n; i++) { const R = invShrineRow(P, i); if (clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; if (m.shrineCur === i) invShrineBuy(game, INV_SHRINE[i]); else m.shrineCur = i; return true; } }
+  if (hit('Enter', 'Space', 'KeyJ')) { invShrineBuy(game, INV_SHRINE[m.shrineCur]); return true; }
+  return false;
+}
+function invShrineBuy(game, I) {
+  const pr = game.profile, PP = invPr(pr), have = PP.seals || 0;
+  if (I.once && I.once(pr)) { game.toast(`You already have the ${I.name}`, '#c9c1a8'); return; }
+  if (have < I.cost) { game.toast(`${I.name} costs ${I.cost} seals: you have ${have}`, '#ff9a7a'); return; }
+  let said = `Bought ${I.name}`;
+  if (I.id === 'frame') { PP.emberTok = (PP.emberTok || 0) + 1; said = 'An Ember Frame: put it on a card at its FRAME page (K)'; }
+  else if (I.id === 'back') { pr.backOwn = [...(pr.backOwn || []), 'ember']; pr.backSkin = 'ember'; said = 'Every card back now wears Ember'; }
+  else if (I.id === 'wall') { invWallJoin(); if (!Array.isArray(pr.wallpapers)) pr.wallpapers = []; pr.wallpapers.push(INV_WALL.id); said = 'Blood Moon Wallpaper: choose it at your house\'s wardrobe'; }
+  else if (I.id === 'shard') {
+    const c = typeof lvCard === 'function' && lvCard(pr); if (!c || !c.hl) { game.toast('Put a level card in your level slot first', '#ff9a7a'); return; }
+    const H = c.hl; H.k = (H.k || 0) + 100; while (H.k >= HSOUL.need(H.lv || 1)) { H.k -= HSOUL.need(H.lv || 1); H.lv = (H.lv || 1) + 1; c.tier = hsoulTier(H.lv); if (typeof hsoulLevelUp === 'function') hsoulLevelUp(game, game.world, c); }
+  }
+  else if (I.id === 'coins') { for (let k = 0; k < 3; k++) pickCoin(game); }
+  else if (I.id === 'gold') pr.gold = (pr.gold || 0) + 2000;
+  PP.seals = have - I.cost;
+  invSound('seal'); game.toast(`${said} (${PP.seals} seals left)`, '#ff8a5a'); game.save();
+}
+// the FRAME page (soulframes.js): Ember is paid with an Ember Frame token if you have one, else 12 seals; the Ember back with 20
+// seals. The Souls colours are untouched.
+{
+  const rows = skinRows;
+  skinRows = (pr, c) => rows(pr, c).map(R => {
+    if (R.id !== 'ember' || R.on || R.own) return R;
+    const PP = invPr(pr);
+    return Object.assign({}, R, { right: R.k === 'frame' ? (PP.emberTok ? '1 TOKEN' : `${INV_EMBER.cost} SEALS`) : `${INV_EMBER.back} SEALS` });
+  });
+  const act = skinAct;
+  skinAct = (game, m, c, R) => {
+    if (!R || R.id !== 'ember' || R.on || R.own) return act(game, m, c, R);
+    const pr = game.profile, PP = invPr(pr), have = PP.seals || 0;
+    if (R.k === 'frame') {
+      if (PP.emberTok) PP.emberTok--;
+      else if (have >= INV_EMBER.cost) PP.seals = have - INV_EMBER.cost;
+      else { game.toast(`Ember is bought with invasion seals: ${INV_EMBER.cost} (you have ${have}), or a token from the Seal Shrine`, '#ff9a7a'); return; }
+      c.skinOwn = [...(c.skinOwn || []), 'ember']; c.skin = 'ember';
+      game.toast(`${cardName(c)} now wears Ember`, INV_EMBER.col);
+    } else {
+      if (have < INV_EMBER.back) { game.toast(`The Ember back costs ${INV_EMBER.back} invasion seals (you have ${have})`, '#ff9a7a'); return; }
+      PP.seals = have - INV_EMBER.back; pr.backOwn = [...(pr.backOwn || []), 'ember']; pr.backSkin = 'ember';
+      game.toast('Every card back now wears Ember', INV_EMBER.col);
+    }
+    if (m && m.skin) { m.skin.ask = null; m.skin.fx = performance.now(); }
+    invSound('seal'); game.save();
+  };
+}
 
 // the pieces of the picture, made once: the night forest (the real Wilds, drawn by the game at night with nobody about), the
 // sky circle, the beam, the ground circle and the falling hunter (your own hero's shape, black, rimmed red, red-eyed)
-let INV_ART = null;
+let INV_ART = null, INV_EDGE = null;
 // the night forest under the pact: the real Wilds west of Hearthvale, drawn by the game at night with nobody about, then
 // darkened and given dark edges (redrawn a few times as it fades in, since the ground is built a piece at a time)
 function invArtBg(game, A) {
@@ -682,12 +1007,17 @@ function invArtBg(game, A) {
     const g = A.bg.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0);
     g.globalCompositeOperation = 'multiply'; g.fillStyle = '#34305a'; g.fillRect(0, 0, W, H);
     g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(4,2,12,0.24)'; g.fillRect(0, 0, W, H);
-    const L = mk(VW, VH), l = L.getContext('2d');
-    for (let y = 0; y < VH; y++) for (let x = 0; x < VW; x++) {
-      const dx = (x - VW / 2) / (VW / 2), dy = (y - VH / 2) / (VH / 2), d = Math.sqrt(dx * dx + dy * dy), lvl = Math.max(0, Math.min(16, Math.floor((d - 0.62) * 22)));
-      if (BY4[y & 3][x & 3] < lvl) { l.fillStyle = '#030106'; l.fillRect(x, y, 1, 1); }
+    // (the dithered dark edges are made once, as pixels in one go, and kept: painted a pixel at a time on every redraw they were
+    // most of the page's freeze on a phone, lag report HF5FUT, 2026-12-02)
+    if (!INV_EDGE || INV_EDGE.width !== VW || INV_EDGE.height !== VH) {
+      INV_EDGE = mk(VW, VH); const l = INV_EDGE.getContext('2d'), D = l.createImageData(VW, VH), px = D.data;
+      for (let y = 0; y < VH; y++) for (let x = 0; x < VW; x++) {
+        const dx = (x - VW / 2) / (VW / 2), dy = (y - VH / 2) / (VH / 2), d = Math.sqrt(dx * dx + dy * dy), lvl = Math.max(0, Math.min(16, Math.floor((d - 0.62) * 22)));
+        if (BY4[y & 3][x & 3] < lvl) { const i = (y * VW + x) * 4; px[i] = 3; px[i + 1] = 1; px[i + 2] = 6; px[i + 3] = 255; }
+      }
+      l.putImageData(D, 0, 0);
     }
-    g.imageSmoothingEnabled = false; g.drawImage(L, 0, 0, W, H);
+    g.imageSmoothingEnabled = false; g.drawImage(INV_EDGE, 0, 0, W, H);
   }
 }
 function invArt(game, redo) {
@@ -747,8 +1077,13 @@ function invArt(game, redo) {
   INV_ART = A; return A;
 }
 function drawInvPact(game, m, now) {
-  if (!m.bgN) m.bgN = 0;
-  if (m.bgN < 6 && m.t > m.bgN * 260) { m.bgN++; invArt(game, m.bgN > 1); }
+  // (the picture is kept between openings: the forest is drawn twice at most, the second time after the ground has finished
+  // building, 0.6 s in; it was redrawn six times on every opening, the rest of HF5FUT's freeze)
+  // (made again when the hero's look changed: the falling hunter is their shape)
+  const lookKey = `${game.profile.cls}|${JSON.stringify(game.profile.look || {})}`;
+  if (INV_ART && INV_ART.lookKey && INV_ART.lookKey !== lookKey) INV_ART = null;
+  { const A1 = invArt(game); if (!A1.lookKey) { A1.lookKey = lookKey; m.fresh = true; } }
+  if (m.fresh && !m.redrawn && m.t > 600) { m.redrawn = true; invArt(game, true); }
   const A = invArt(game), W = A.W, H = A.H, R = A.R, t = m.t, g = ctx;
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.imageSmoothingEnabled = false;
   g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
@@ -805,23 +1140,28 @@ function drawInvPact(game, m, now) {
   text('PACT OF THE GODS', cx, P.y + 18, '#ff4a3a', 13);
   const lines = [['Something has noticed you.', '#e8d8d0'], ['Others walk this land with red in their eyes.', '#e8d8d0'], ['Open your world, and they will come for you.', '#e8d8d0'], ['', ''], ['Survive 100 invasions, or claim 100 victories', '#ffe2c0'], ['by invading others, and the Gods will bless you.', '#ffe2c0']];
   lines.forEach(([s, c], i) => { if (s) text(s, cx, P.y + 40 + i * 12, c, 8); });
-  const bar = (y, label, n, col, dark) => {
+  const bar = (y, label, n, col, dark, key) => {
     text(label, P.x + 22, y, '#d8c8c0', 7.5, 'left'); text(`${Math.min(n, INV.goal)} / ${INV.goal}`, P.x + P.w - 22, y, col, 7.5, 'right');
     ctx.fillStyle = dark; ctx.fillRect(P.x + 22, y + 6, P.w - 44, 4); ctx.fillStyle = col; ctx.fillRect(P.x + 22, y + 6, Math.round((P.w - 44) * Math.min(1, n / INV.goal)), 4);
+    // (the milestones: a notch at 10, 25, 50 and 75, lit once reached, and the next one named beside the label)
+    for (const M of INV_MILES) { const x = Math.round(P.x + 22 + (P.w - 44) * M.n / INV.goal), got = n >= M.n; ctx.fillStyle = '#0a0204'; ctx.fillRect(x - 2, y + 4, 5, 8); ctx.fillStyle = got ? col : '#6a5a58'; ctx.fillRect(x - 1, y + 5, 3, 6); ctx.fillStyle = got ? '#fff3c0' : '#9a8a88'; ctx.fillRect(x, y + 6, 1, 1); }
+    const nx = INV_MILES.find(M => n < M.n);
+    if (nx) text(`next at ${nx.n}: ${INV_MILE_NAMES[key][INV_MILES.indexOf(nx)]}, ${nx.seals} seals`, P.x + 22 + textW(label, 7.5) + 6, y, key === 's' ? '#b8a080' : '#b88a80', 7, 'left');
   };
-  bar(P.y + 124, 'Invasions survived', PP.survived || 0, '#ffd76a', '#3a2e1a');
-  bar(P.y + 146, 'Victories as an invader', PP.wins || 0, '#ff8a7a', '#3a1e1e');
-  text('Agree, and the whole land is your battlefield this trip.', cx, P.y + 176, '#c9a8a0', 7);
-  text('Travel and doors are sealed while a rival hunts you.', cx, P.y + 187, '#c9a8a0', 7);
-  text('There is no running. Nobody loses items.', cx, P.y + 198, '#c9a8a0', 7);
+  bar(P.y + 124, 'Invasions survived', PP.survived || 0, '#ffd76a', '#3a2e1a', 's');
+  bar(P.y + 146, 'Victories as an invader', PP.wins || 0, '#ff8a7a', '#3a1e1e', 'i');
+  text('The whole land is your battlefield. Travel and doors', cx, P.y + 175, '#c9a8a0', 7);
+  text('are sealed while a rival hunts you. Nobody loses items.', cx, P.y + 185, '#c9a8a0', 7);
+  const MS = INV_MODES[m.cur] || INV_MODES[0];
+  text(MS.id === 'on' && !invServer() ? 'No game server: only the Fallen Champions can come for now.' : MS.say, cx, P.y + 200, MS.col, 7.5);
+  text('Your choice holds until the pact returns, in 18 to 30 minutes of adventure.', cx, P.y + 211, '#a89890', 7);
   invPactBtns().forEach((B, i) => {
-    const on = m.cur === i;
-    ctx.fillStyle = B.yes ? (on ? '#6a0e12' : '#3a080a') : (on ? '#3a3a3a' : '#1e1e1e'); rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
-    ctx.strokeStyle = B.yes ? (on ? '#ff5a4a' : '#a0242a') : (on ? '#bdbdbd' : '#5a5a5a'); ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
-    text(B.yes ? 'I AGREE' : 'NOT TONIGHT', B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.yes ? (on ? '#ffe0d8' : '#ffb0a8') : (on ? '#ffffff' : '#bdbdbd'), 9);
+    const on = m.cur === i, M = B.M;
+    ctx.fillStyle = on ? M.fill : '#140608'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
+    ctx.strokeStyle = on ? M.edge : '#5a3a3a'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
+    text(M.name, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? M.ink : '#b8a8a8', 8.5);
   });
-  text('Y: agree · N or Esc: not tonight', cx, P.y + P.h - 8, '#8a7a78', 7);
-  text(invServer() ? 'The God of War sends his Fallen Champions now and then.' : 'Offline: only the God of War\'s Fallen Champions can come.', cx, P.y + 211, '#e0a0ff', 7);
+  text('Y: online · O: offline · N or Esc: not today', cx - 18, P.y + P.h - 8, '#8a7a78', 7);
   invRecBtn(P, m.recHot, k);
   ctx.restore();
 }
@@ -837,7 +1177,12 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
     const r = ga.apply(this, a);
     try {
       const pr = this.profile, N = this.net;
-      if (pr && (pr.lv || 1) >= INV.minLv && !(N && N.role === 'guest') && !this.inv) this.invPactDue = performance.now();
+      if (pr && (pr.lv || 1) >= INV.minLv && !(N && N.role === 'guest') && !this.inv) {
+        // (the first time it asks; after that the saved choice is put back quietly and the page waits for its 18-30 minutes)
+        const P = invPr(pr);
+        if (!P.mode) this.invPactDue = performance.now();
+        else if (P.mode !== 'none') invSetMode(this, P.mode, true);
+      }
     } catch (e) { console.warn('pact', e); }
     return r;
   };
@@ -848,9 +1193,12 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
   updateWorldScene = dt => {
     const G = window.GAME;
     try {
-      if (G && G.invPactDue && G.scene === 'world' && !G.menu) {
-        if (G.inv || performance.now() - G.invPactDue > 120000) G.invPactDue = 0;
-        else { G.invPactDue = 0; INV_ART = null; if (G.toasts) G.toasts.length = 0; G.openMenu(invPactMenu()); invSound('drone'); return; }
+      invAskTick(G, dt);
+      invPauseRowSync(G);
+      invWallJoin();
+      // (never over a hunt, or while a champion's coming is foretold: it waits for the next free moment)
+      if (G && G.invPactDue && G.scene === 'world' && !G.menu && !invLive(G) && !G.invOmen) {
+        G.invPactDue = 0; if (G.toasts) G.toasts.length = 0; G.openMenu(invPactMenu()); invSound('drone'); return;
       }
     } catch (e) { console.warn('pact', e); }
     const r = uw(dt);
@@ -921,14 +1269,37 @@ const INV_FIND_PANEL = () => ({ x: Math.round(VW / 2 - 143), y: 46, w: 286, h: 2
 function updateInvFind(game, m, dt) {
   m.t += dt;
   if (m.rec) { updateInvRecords(game, m, INV_FIND_PANEL()); return; }
-  if (m.state !== 'found' && hit('KeyR')) { invRecOpen(game, m); return; }
-  if (m.state === 'offline') { if (hit('Escape', 'Enter', 'Space', 'KeyJ') || mouse.click) { mouse.click = false; game.closeMenu(); } return; }
   if (m.state === 'found') {
     if (m.t > 1600 && !m.gone) { m.gone = true; game.save(); location.href = `index.html?join=${m.found.room}&seed=${m.found.seed}&inv=1`; }
     return;
   }
-  if (hit('Escape')) { game.closeMenu(); return; }
-  if (m.state === 'none' && (hit('Enter', 'Space', 'KeyJ') || mouse.click)) { mouse.click = false; invSearch(game, m); }
+  const act = id => {
+    if (id === 'search') invSearch(game, m);
+    else if (id === 'champ') invPracticeGo(game);
+    else if (id === 'rec') invRecOpen(game, m);
+    else game.closeMenu();
+  };
+  for (const B of invFindBtns(m)) if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; act(B.id); return; }
+  if (hit('KeyR')) { act('rec'); return; }
+  if (hit('KeyC') && m.state !== 'look') { act('champ'); return; }
+  if (hit('Escape')) { act('back'); return; }
+  if (m.state === 'none' && hit('Enter', 'Space', 'KeyJ')) { act('search'); return; }
+  if (m.state === 'offline' && hit('Enter', 'Space', 'KeyJ')) { act('champ'); return; }
+}
+// the screen's buttons, tappable (2026-12-02): search again, face a Fallen Champion, records, back
+function invFindBtns(m) {
+  const ids = m.state === 'look' ? ['rec', 'back'] : m.state === 'none' ? ['search', 'champ', 'rec', 'back'] : ['champ', 'rec', 'back'];
+  const names = { search: 'SEARCH AGAIN', champ: 'FACE A CHAMPION', rec: 'RECORDS', back: 'BACK' }, wd = { search: 78, champ: 92, rec: 62, back: 50 }, gap = 6;
+  const tot = ids.reduce((s, id) => s + wd[id], 0) + gap * (ids.length - 1); let x = Math.round(VW / 2 - tot / 2);
+  return ids.map(id => { const B = { id, name: names[id], x, y: Math.round(VH / 2 + 62), w: wd[id], h: 18 }; x += wd[id] + gap; return B; });
+}
+// A PRACTICE HUNT (2026-12-02): with nobody to invade, a Fallen Champion comes to you instead, out in the wilds, after its omen.
+// It needs no pact, and pays and counts like any champion.
+function invPracticeGo(game) {
+  game.closeMenu();
+  game.invPractice = true;
+  if (game.scene !== 'world' && typeof game.goAdventure === 'function') game.goAdventure();
+  game.toast('Step out into the wilds: the God of War will send a champion to face you', '#ff8a7a');
 }
 function drawInvFind(game, m, now) {
   ctx.fillStyle = 'rgba(4,1,4,0.94)'; ctx.fillRect(0, 0, VW, VH);
@@ -942,9 +1313,18 @@ function drawInvFind(game, m, now) {
   text('INVADE', cx, 64, '#ff4a3a', 16);
   if (m.state === 'look') { text('Searching for a world to cross into', cx, cy + 40, '#e8d8d0', 9); for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, cy + 52, 2, 2); } }
   else if (m.state === 'found') { text(`A world has opened: ${m.found.name || 'a hunter'} (Lv ${m.found.lv || '?'})`, cx, cy + 40, '#ffe0d0', 9); text('Crossing over…', cx, cy + 56, '#ff8a7a', 8); }
-  else if (m.state === 'offline') { text('Invading needs a game server (SETTINGS > GAME SERVER).', cx, cy + 40, '#e8d8d0', 9); text("Your own world can still be hunted by the God of War's Fallen Champions.", cx, cy + 54, '#e0a0ff', 7.5); text('R: records · Esc: back', cx, cy + 74, '#9a8a88', 7.5); }
-  else { text('No world is open to invaders right now.', cx, cy + 40, '#e8d8d0', 9); text('Hunters open their worlds when they sign the Pact of the Gods.', cx, cy + 54, '#c9a8a0', 7.5); text('Enter: search again · R: records · Esc: back', cx, cy + 74, '#9a8a88', 7.5); }
-  text('Win and claim gold, ranked points and an invasion seal · lose and you keep everything', cx, VH - 22, '#8a7a78', 7);
+  else if (m.state === 'offline') { text('Invading needs a game server (SETTINGS > GAME SERVER).', cx, cy + 40, '#e8d8d0', 9); text('You can still face one of the God of War\'s Fallen Champions.', cx, cy + 54, '#e0a0ff', 7.5); }
+  else { text('No world is open to invaders right now.', cx, cy + 40, '#e8d8d0', 9); text('Search again later, or face one of the God of War\'s Fallen Champions.', cx, cy + 54, '#c9a8a0', 7.5); }
+  if (m.state !== 'found') {
+    for (const B of invFindBtns(m)) {
+      const hot = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h, champ = B.id === 'champ';
+      ctx.fillStyle = hot ? (champ ? '#4a1070' : '#4a0a0e') : (champ ? '#1e0830' : '#1a0608'); rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
+      ctx.strokeStyle = hot ? (champ ? '#c08aff' : '#ff5a4a') : (champ ? '#6a3a9a' : '#5a1a1e'); ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 3); ctx.stroke();
+      text(B.name, B.x + B.w / 2, B.y + 9.5, hot ? '#ffffff' : champ ? '#e0c0ff' : '#e0c8c0', 7.5);
+    }
+    text(m.state === 'look' ? 'R: records · Esc: back' : m.state === 'none' ? 'Enter: search again · C: face a champion · R: records · Esc: back' : 'C or Enter: face a champion · R: records · Esc: back', cx, VH / 2 + 92, '#9a8a88', 7);
+  }
+  text('Win and claim gold, ranked points and invasion seals · lose and you keep everything, and a seal', cx, VH - 22, '#8a7a78', 7);
 }
 MAIN_MENU_UPDATE.invfind = (g, m2, d) => updateInvFind(g, m2, d);
 MAIN_MENU_DRAW.invfind = (g, m2, t) => drawInvFind(g, m2, t);
@@ -965,6 +1345,42 @@ MAIN_MENU_DRAW.invfind = (g, m2, t) => drawInvFind(g, m2, t);
     ctx.restore();
   };
 }
+// the small round red wax seal (the Seal Shrine, the spoils): a darker rim and a pale pair of crossed blades
+function invSealIcon(x, y) {
+  x = Math.round(x); y = Math.round(y);
+  for (let yy = -4; yy <= 4; yy++) for (let xx = -4; xx <= 4; xx++) { const d = xx * xx + yy * yy; if (d <= 17) { ctx.fillStyle = d >= 11 ? '#6a0a10' : (xx + yy < -2 ? '#e0383a' : '#b0141e'); ctx.fillRect(x + xx, y + yy, 1, 1); } }
+  ctx.fillStyle = '#ffd0b0'; for (let i = -2; i <= 2; i++) { ctx.fillRect(x + i, y + i, 1, 1); ctx.fillRect(x - i, y + i, 1, 1); }
+}
+// THE SPOILS (2026-12-02): the hunt's end, with what you were given (game.invSpoils, set by invPay / invLoserSeal)
+function invDrawSpoils(game, D, me) {
+  const won = (D.winner === 'h') === (me === 'h'), S = game.invSpoils && performance.now() - game.invSpoils.at < INV.end + 3000 ? game.invSpoils : null;
+  const extra = S ? [S.first && S.won ? ['first win today: seals doubled', '#ff8a7a'] : null, S.gear ? [`the champion dropped ${S.gear}`, '#ffd27a'] : null, S.mile ? [S.mile, '#e0b0ff'] : null].filter(Boolean) : [];
+  const x = VW / 2, h = (S ? 40 : 26) + extra.length * 10, y = VH - 78 - h, w = 240;
+  ctx.fillStyle = '#0a0306'; rrect(ctx, x - w / 2, y, w, h, 4); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,74,58,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - w / 2 + 0.4, y + 0.4, w - 0.8, h - 0.8, 4); ctx.stroke();
+  text(won ? (me === 'h' ? 'YOU SURVIVED' : 'VICTORY CLAIMED') : (me === 'h' ? 'YOU WERE BEATEN' : 'YOUR INVASION FAILED'), x, y + 10, won ? '#ffd76a' : '#ff8a7a', 10);
+  text(D.why || '', x, y + 21, '#c9b0a8', 7);
+  if (!S) return;
+  ctx.fillStyle = 'rgba(255,74,58,0.25)'; ctx.fillRect(Math.round(x - w / 2 + 12), Math.round(y + 27), w - 24, 1);
+  const ry = Math.round(y + 35);
+  if (S.won) {
+    // (gold: a little round coin; ranked points: a violet gem; seals: the wax seal)
+    const cx0 = Math.round(x - 84);
+    ctx.fillStyle = '#7a4a08'; ctx.fillRect(cx0 - 3, ry - 2, 7, 5); ctx.fillRect(cx0 - 2, ry - 3, 5, 7); ctx.fillStyle = '#ffd23f'; ctx.fillRect(cx0 - 2, ry - 2, 5, 5); ctx.fillStyle = '#fff3c0'; ctx.fillRect(cx0 - 1, ry - 2, 1, 1);
+    text(`+${S.gold} G`, cx0 + 7, ry, '#ffe9a8', 8, 'left');
+    const gx = Math.round(x - 22); ctx.fillStyle = '#3a1e5a'; for (let i = -3; i <= 3; i++) ctx.fillRect(gx - (3 - Math.abs(i)), ry + i, (3 - Math.abs(i)) * 2 + 1, 1); ctx.fillStyle = '#c8a0ff'; for (let i = -2; i <= 2; i++) ctx.fillRect(gx - (2 - Math.abs(i)), ry + i, (2 - Math.abs(i)) * 2 + 1, 1);
+    text(`+${S.rp} RP`, gx + 7, ry, '#e0c8ff', 8, 'left');
+    invSealIcon(x + 34, ry); text(`+${S.seals} seal${S.seals > 1 ? 's' : ''}`, x + 41, ry, '#ffb0a0', 8, 'left');
+  } else { invSealIcon(x - 52, ry); text(`+${S.seals} seal for standing up to them`, x - 45, ry, '#ffb0a0', 8, 'left'); }
+  extra.forEach(([s, c], i) => text(s, x, ry + 11 + i * 10, c, 7));
+}
+// the place the other one stands in, as the HUD names areas (journey.js areaLabel), or '' when there is none to name
+function invWhere(game) {
+  try {
+    const f = invFoe(game), w = game.world; if (!f || !w || !w.overworld || typeof areaLabel !== 'function') return '';
+    const R = REGIONS[regionIndexAt(f.x)]; const s = R ? areaLabel(R) : ''; return typeof s === 'string' ? s : '';
+  } catch (e) { return ''; }
+}
 // the opponent: who they are on this screen
 function invFoe(game) {
   const D = invLive(game), w = game.world; if (!D || !w) return null;
@@ -977,8 +1393,11 @@ function invFoe(game) {
     const D = invLive(game); if (!D) return base(game, now);
     const me = D.champ || game.net.role === 'host' ? 'h' : 'i', mm = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     const x = VW / 2, y = VH - 92, w = 220;
-    ctx.fillStyle = 'rgba(10,3,6,0.82)'; rrect(ctx, x - w / 2, y - 9, w, 28, 4); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,74,58,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - w / 2 + 0.4, y - 8.6, w - 0.8, 27.2, 4); ctx.stroke();
+    if (D.phase === 'over') { invDrawSpoils(game, D, me); return; }
+    // (in the fight the panel has a third line: where the other one is, or the reconnect countdown, 2026-12-03)
+    const ph = D.phase === 'fight' ? 38 : 28;
+    ctx.fillStyle = 'rgba(10,3,6,0.82)'; rrect(ctx, x - w / 2, y - 9, w, ph, 4); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,74,58,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - w / 2 + 0.4, y - 8.6, w - 0.8, ph - 0.8, 4); ctx.stroke();
     if (D.phase === 'fall') { text(D.ilv ? `${D.name} IS COMING DOWN…` : 'A RIVAL IS COMING…', x, y + 5, '#ff8a7a', 9); return; }
     if (D.phase === 'over') {
       const won = (D.winner === 'h') === (me === 'h');
@@ -987,17 +1406,45 @@ function invFoe(game) {
       return;
     }
     text(`${D.host}`, x - w / 2 + 8, y - 1, '#ffd76a', 7.5, 'left'); text(`${D.name}`, x + w / 2 - 8, y - 1, '#ff8a7a', 7.5, 'right');
-    text(mm(Math.max(0, Math.ceil(D.t / 1000))), x, y - 1, D.t < 30000 ? '#ff6a5a' : '#ffe9d8', 9);
+    const held = D.pause || (me === 'i' && game.invQuiet);
+    text(mm(Math.max(0, Math.ceil(D.t / 1000))), x, y - 1, held ? '#9a8a88' : D.t < 30000 ? '#ff6a5a' : '#ffe9d8', 9);
     const tot = D.dmg.h + D.dmg.i, bw = w - 16, hw = tot > 0 ? Math.round(bw * D.dmg.h / tot) : Math.round(bw / 2);
     ctx.fillStyle = '#3a2e1a'; ctx.fillRect(x - w / 2 + 8, y + 8, bw, 4);
     ctx.fillStyle = '#ffd76a'; ctx.fillRect(x - w / 2 + 8, y + 8, hw, 4); ctx.fillStyle = '#e83a3a'; ctx.fillRect(x - w / 2 + 8 + hw, y + 8, bw - hw, 4);
     text(`damage ${D.dmg.h}`, x - w / 2 + 8, y + 16, '#d8c8b0', 7, 'left'); text(`${D.dmg.i} damage`, x + w / 2 - 8, y + 16, '#d8b0a8', 7, 'right');
+    // (the third line: a reconnect countdown first, else where the other one is)
+    const blink = Math.sin(now / 300) > 0 ? '#ffb07a' : '#ffd8b0';
+    if (me === 'i' && game.invQuiet) text(`Reconnecting to ${D.host}'s world · ${game.invQuiet} s`, x, y + 25, blink, 7.5);
+    else if (D.pause) text(me === 'h' ? `${D.name} lost the connection · waiting ${D.pause} s` : `The hunt waits for your connection · ${D.pause} s`, x, y + 25, blink, 7.5);
+    else { const at = invWhere(game); if (at) text(me === 'i' ? `your prey is in ${at}` : `${D.name} is in ${at}`, x, y + 25, '#ffb0a0', 7.5); }
   };
 }
 // with no network (main.js draws the duel ring and panel only online), a champion's hunt is drawn from these two
 {
   const base = drawDoorHints;
-  drawDoorHints = (w, now) => { const r = base(w, now), G = window.GAME; try { if (G && !G.net && G.invChamp && G.world === w) drawNetDuelRing(G, now); } catch (e) {} return r; };
+  drawDoorHints = (w, now) => {
+    const r = base(w, now), G = window.GAME;
+    try {
+      if (G && !G.net && G.invChamp && G.world === w) drawNetDuelRing(G, now);
+    } catch (e) {}
+    return r;
+  };
+}
+// the omen: the world (not the HUD) darkens to a dim red, a slow breath, over the 5 s before a champion falls. Laid on after
+// the day and night shading, which is drawn over the world just before the HUD.
+{
+  const base = drawDayNight;
+  drawDayNight = (w, cam, now, ...rest) => {
+    const r = base(w, cam, now, ...rest), G = window.GAME, O = G && G.invOmen;
+    try {
+      if (O && G.world === w) {
+        const k = Math.min(1, O.t / 1200) * (0.8 + 0.2 * Math.sin(now / 420));
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+        ctx.fillStyle = `rgba(26,2,10,${(0.32 * k).toFixed(3)})`; ctx.fillRect(0, 0, cv.width, cv.height); ctx.restore();
+      }
+    } catch (e) {}
+    return r;
+  };
 }
 {
   const base = drawZoneEventHud;
@@ -1007,26 +1454,50 @@ function invFoe(game) {
       if (game && game.scene === 'world') {
         const D = invLive(game);
         if (D && D.champ && !game.net) drawNetDuelHud(game, now);
-        if (D && D.champ && !game.menu) invChampArrow(game, D, now);
         invGodDraw(game, now);
       }
     } catch (e) {}
     return r;
   };
 }
-// an arrow at the screen's edge pointing at a champion out of sight, with the distance
-function invChampArrow(game, D, now) {
-  const w = game.world, p = w && w.player, f = invFoe(game); if (!f || !p || D.phase === 'over' || w !== D.world) return;
+// THE HUNT ARROW (2026-12-03, the user: "the invader should be shown where the person they are hunting are"): whoever you face
+// (a champion, the invader, or for an invader the host they hunt) gets a big red arrow at the screen's edge when out of sight,
+// with their name and the distance on a dark plate (readable, 7.5 px). It replaces the small friend arrow (netparty.js) for them.
+function invHuntArrow(game, D, now) {
+  const w = game.world, p = w && w.player, f = invFoe(game); if (!f || !p || D.phase !== 'fight') return;
+  if (D.world && w !== D.world) return;
   const z = w.zoom || ZOOM, dx = (f.x - p.x) * z, dy = (f.y - (f.z || 0) - p.y) * z;
   if (Math.abs(dx) < VW / 2 - 16 && Math.abs(dy) < VH / 2 - 16) return;
-  const k = Math.min((VW / 2 - 22) / Math.max(1, Math.abs(dx)), (VH / 2 - 40) / Math.max(1, Math.abs(dy))), x = VW / 2 + dx * k, y = VH / 2 + dy * k, ang = Math.atan2(dy, dx);
+  const k = Math.min((VW / 2 - 26) / Math.max(1, Math.abs(dx)), (VH / 2 - 44) / Math.max(1, Math.abs(dy))), x = VW / 2 + dx * k, y = VH / 2 + dy * k, ang = Math.atan2(dy, dx);
+  const pulse = Math.sin(now / 300) > 0 ? 1.5 : 0;
   resetView(); ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(ang);
-  const pulse = Math.sin(now / 300) > 0 ? 1 : 0;
-  ctx.fillStyle = '#1a0204'; ctx.beginPath(); ctx.moveTo(9 + pulse, 0); ctx.lineTo(-6, -7); ctx.lineTo(-3, 0); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = INV.col; ctx.beginPath(); ctx.moveTo(7 + pulse, 0); ctx.lineTo(-4, -5); ctx.lineTo(-2, 0); ctx.lineTo(-4, 5); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#1a0204'; ctx.beginPath(); ctx.moveTo(13 + pulse, 0); ctx.lineTo(-8, -10); ctx.lineTo(-4, 0); ctx.lineTo(-8, 10); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = INV.col; ctx.beginPath(); ctx.moveTo(10 + pulse, 0); ctx.lineTo(-6, -7); ctx.lineTo(-3, 0); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill();
   ctx.restore();
-  const m = Math.round(Math.hypot(f.x - p.x, f.y - p.y) / T);
-  text(`${m} m`, Math.round(x - Math.cos(ang) * 16), Math.round(y - Math.sin(ang) * 12), '#ffb0a0', 7);
+  const me = D.champ || (game.net && game.net.role === 'host') ? 'h' : 'i', who = me === 'h' ? D.name : D.host;
+  const s = `${who} · ${Math.round(Math.hypot(f.x - p.x, f.y - p.y) / T)} m`, tw = textW(s, 7.5) + 10;
+  const lx = Math.round(Math.max(tw / 2 + 4, Math.min(VW - tw / 2 - 4, x - Math.cos(ang) * 34))), ly = Math.round(Math.max(10, Math.min(VH - 10, y - Math.sin(ang) * 18)));
+  ctx.fillStyle = 'rgba(10,3,6,0.85)'; rrect(ctx, lx - tw / 2, ly - 6, tw, 12, 3); ctx.fill();
+  text(s, lx, ly, '#ffb0a0', 7.5);
+}
+// (drawn after the Spirit Cannon's words, the last thing over every world screen, so the side buttons and panels never hide it)
+{
+  const base = drawCannonWords;
+  drawCannonWords = (w, now, ...rest) => {
+    const r = base(w, now, ...rest), G = window.GAME;
+    try { const D = G && G.scene === 'world' && !G.menu && invLive(G); if (D) invHuntArrow(G, D, now); } catch (e) {}
+    return r;
+  };
+}
+// (netparty.js's friend arrow leaves the one you hunt, or who hunts you, to the hunt arrow)
+{
+  const base = drawNetPartyArrows;
+  drawNetPartyArrows = (game, w, now, cam) => {
+    const D = invLive(game), f = D && D.phase !== 'over' ? invFoe(game) : null, i = f && w && w.actors ? w.actors.indexOf(f) : -1;
+    if (i < 0) return base(game, w, now, cam);
+    w.actors.splice(i, 1);
+    try { return base(game, w, now, cam); } finally { w.actors.splice(i, 0, f); }
+  };
 }
 // THE GOD OF WAR's strip: above the hunt timer, fading in and out over 5 s
 function invGodDraw(game, now) {
@@ -1035,7 +1506,8 @@ function invGodDraw(game, now) {
   const step = Math.max(0, Math.min(100, now - (L.last ?? now))); L.last = now;
   if (game.menu) return;
   const t = L.t = (L.t || 0) + step; if (t > 5000) { game.invGodLine = null; return; }
-  const a = Math.min(1, t / 400, (5000 - t) / 500), x = VW / 2, y = VH - 130, wd = Math.max(240, Math.min(VW - 40, textW(L.s, 7.5) + 70));
+  // (above the spoils panel once the hunt is over, above the hunt's own panel before)
+  const Dl = invLive(game), a = Math.min(1, t / 400, (5000 - t) / 500), x = VW / 2, y = Dl && Dl.phase === 'over' ? VH - 176 : VH - 130, wd = Math.max(240, Math.min(VW - 40, textW(L.s, 7.5) + 70));
   resetView(); ctx.save(); ctx.globalAlpha = a;
   ctx.fillStyle = 'rgba(10,2,4,0.92)'; rrect(ctx, x - wd / 2, y - 12, wd, 32, 4); ctx.fill();
   ctx.strokeStyle = 'rgba(255,74,58,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, x - wd / 2 + 0.5, y - 11.5, wd - 1, 31, 4); ctx.stroke();
@@ -1076,8 +1548,8 @@ const INV_EYE = { k: 0.55, gap: 3, side: 3 };
       if (slot === 0 && game && game.inv && a === (game.world && game.world.player) && !game.menu) {
         const x = 186, y = 9, lit = !!invLive(game);
         ctx.fillStyle = 'rgba(10,3,6,0.85)'; rrect(ctx, x - 2, y - 2, 40, 12, 3); ctx.fill();
-        ctx.fillStyle = '#2a0608'; ctx.fillRect(x + 1, y + 1, 9, 6); ctx.fillStyle = lit ? '#ff4a3a' : '#c0242a'; ctx.fillRect(x + 2, y + 2, 7, 4); ctx.fillStyle = '#060002'; ctx.fillRect(x + 5, y + 2, 1, 4); ctx.fillStyle = '#ffd0c0'; ctx.fillRect(x + 6, y + 2, 1, 1);
-        text('PACT', x + 24, y + 4, lit ? '#ff8a7a' : '#d88a80', 7);
+        ctx.fillStyle = '#2a0608'; ctx.fillRect(x + 1, y + 1, 9, 6); ctx.fillStyle = lit ? '#ff4a3a' : game.inv.offline ? '#9a4ae0' : '#c0242a'; ctx.fillRect(x + 2, y + 2, 7, 4); ctx.fillStyle = '#060002'; ctx.fillRect(x + 5, y + 2, 1, 4); ctx.fillStyle = '#ffd0c0'; ctx.fillRect(x + 6, y + 2, 1, 1);
+        text('PACT', x + 24, y + 4, lit ? '#ff8a7a' : game.inv.offline ? '#d8b0ff' : '#d88a80', 7);
       }
     } catch (e) {}
     return r;
@@ -1146,6 +1618,15 @@ const INV_EYE = { k: 0.55, gap: 3, side: 3 };
   add('godinvader', 'God-Blessed Invader', 'Claim 100 victories as an invader', pr => [invPr(pr).wins || 0, INV.goal]);
   TITLE_PASSIVES.godsurvivor = ['hide', 'regen', 'barrier', 'last', 'brutal', 'crit'];
   TITLE_PASSIVES.godinvader = ['brutal', 'crit', 'vamp', 'swift', 'frenzy', 'unstop'];
+  // the milestone titles on the way (2026-12-02): 10 / 25 / 50 / 75 survived, and the same claimed as an invader
+  INV_MILES.forEach((M, i) => {
+    add(`invs${M.n}`, INV_MILE_NAMES.s[i], `Survive ${M.n} invasions (the Pact of the Gods)`, pr => [invPr(pr).survived || 0, M.n]);
+    add(`invi${M.n}`, INV_MILE_NAMES.i[i], `Claim ${M.n} victories as an invader`, pr => [invPr(pr).wins || 0, M.n]);
+    TITLE_BY[`invs${M.n}`].tier = M.tier; TITLE_BY[`invi${M.n}`].tier = M.tier;
+    // (like the other titles, each carries passives: one more at each step, from the blessing titles' own lists)
+    TITLE_PASSIVES[`invs${M.n}`] = ['regen', 'barrier', 'last', 'hide'].slice(0, i + 1);
+    TITLE_PASSIVES[`invi${M.n}`] = ['brutal', 'crit', 'vamp', 'swift'].slice(0, i + 1);
+  });
 }
 
 // ---------------------------------------------------------------- sound: a low drone, a heartbeat, the landing thud (Web Audio,

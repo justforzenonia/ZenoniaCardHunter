@@ -81,12 +81,23 @@ function cliffGround(R, x, y) {
   if (!n) return false; r /= n; gg /= n; b /= n;
   return r > gg && gg > b && r - b > 35 && r * 0.3 + gg * 0.59 + b * 0.11 < 150;
 }
+// (2026-12-03, lag report HF5FUT: propBoxes went through all ~36,000 objects for each of ~90 areas, ~56 ms of every makeOverworld on
+// a PC. Now one pass hands each object to the areas whose stretch it stands in (columns of PROP_BIN px); each area's list then takes
+// the crates the areas before it put in, so it holds the same boxes in the same order as propBoxes(w, R) at that moment)
+const PROP_BIN = 1024;
 function scatterProps(w) {
-  for (const R of REGIONS) {
-    if (R.zone < 0 || isGoddessTown(R)) continue;
-    const boxes = propBoxes(w, R);
-    for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17, undefined, boxes);
+  const regs = REGIONS.filter(R => R.zone >= 0 && !isGoddessTown(R)), span = R => [R.ox * T - 64, (R.ox + R.w) * T + 64];
+  const n0 = w.objects.length, bins = new Map(), lists = regs.map(() => []);
+  regs.forEach((R, k) => { const [x0, x1] = span(R); for (let b = Math.floor(x0 / PROP_BIN); b <= Math.floor(x1 / PROP_BIN); b++) { if (!bins.has(b)) bins.set(b, []); bins.get(b).push(k); } });
+  for (let i = 0; i < n0; i++) {
+    const o = w.objects[i], ks = bins.get(Math.floor(o.x / PROP_BIN)); if (!ks) continue;
+    for (const k of ks) { const [x0, x1] = span(regs[k]), b = propBox(o, x0, x1); if (b) lists[k].push(b); }
   }
+  regs.forEach((R, k) => {
+    const [x0, x1] = span(R), boxes = lists[k];
+    for (let i = n0; i < w.objects.length; i++) { const b = propBox(w.objects[i], x0, x1); if (b) boxes.push(b); }
+    for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17, undefined, boxes);
+  });
 }
 // LAG REPORT YUF3UZ (2026-11-30): this went through every object of the Wilds (~37,000) once per area (~98 areas), and again for
 // each area short of crates (propBoxes): ~88 ms on this PC every 12-22 s, many times that on the user's phone. Now the crates

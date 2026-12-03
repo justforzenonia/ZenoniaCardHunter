@@ -78,8 +78,7 @@ function drawDayNight(w, cam, now) {
 // the day/night sky under the area name, in pixel art: a wide window onto the sky of the hour — colours through dawn, day,
 // sunset and night; the sun arcing across with its glow (orange near the horizon), a crescent moon by night; clouds
 // drifting by day, stars twinkling and now and then a shooting star by night; two layers of hills with pines, and
-// fireflies at dusk — in a gold frame, with the time and phase on a plaque hung from its foot and, at night, a ribbon
-// with what night means
+// fireflies at dusk. Since 2026-12-03 it sits inside the area banner (drawClock below), its ends fading with the plate
 const PHASES = [
   { name: 'DAWN', from: DAY.dawn - 1, to: 0.06, col: '#ffc08a', sky: ['#6a7ad8', '#ffb07a'] },
   { name: 'DAY', from: 0.06, to: DAY.dusk, col: '#ffe08a', sky: ['#4aa8f0', '#bfe8ff'] },
@@ -150,58 +149,91 @@ function paintSky(g, ff, nk, P, now) {
   // the near ground with pines
   const near = nk > 0.5 ? '#0a1430' : dusky ? '#3a3a4a' : '#3a8a3a', nearHi = mixCol(near, '#ffffff', 0.18), trunk = mixCol(near, '#000000', 0.4);
   g.fillStyle = near; g.fillRect(0, hz + 2, W, H - hz - 2); g.fillStyle = nearHi; g.fillRect(0, hz + 2, W, 1);
-  for (const tx of [8, 14, 98, 106, 113]) {
+  // (the right-hand pines keep to the right edge whatever the sky's width: 98, 106, 113 at the old 120)
+  for (const tx of [8, 14, W - 22, W - 14, W - 7]) {
     PINE.forEach((w2, i) => { g.fillStyle = near; g.fillRect(tx - (w2 >> 1), hz - 5 + i, w2, 1); });
     g.fillStyle = nearHi; g.fillRect(tx, hz - 5, 1, 2); g.fillStyle = trunk; g.fillRect(tx, hz + 2, 1, 2);
   }
   if (nk > 0.2 || dusky) for (let i = 0; i < 6; i++) { const q = (now / 2200 + i * 0.37) % 1; if (Math.sin(q * Math.PI) < 0.4) continue; px(10 + (i * 19) % (W - 20), hz - 1 - Math.floor(q * 5), '#e8ff8a'); }
 }
+// CLOCK IN THE AREA BANNER (2026-12-03, the user: "the night and day timer frame needs redesign", then "frames arnt what im
+// looking for", "the timer isnt blending with the banner", and chose option G "with out the diamond on the edges", BUILD IT).
+// The area banner grows to hold the clock: the area's name on top, the little sky across its middle (its two ends fading out
+// with the plate), and the time ◆ phase under it, all on the banner's own dark plate between its two gold hairlines (the
+// look of hud.js drawAreaRibbon, which is not drawn while this is). Pictures: tools/art/clock/mockups/optionG2_*.png.
+// Everything that used to sit at fixed heights under the clock (rent, the night's rules, the event strip, the event pill,
+// the message pills, the event banner) now follows HUD_TOP: the clock sets where its foot is, and each row is placed under
+// the last one, so nothing can overlap.
+const CLOCK_BN = { y: 4, h: 46, minW: 160, maxW: 260, skyH: 20, skyY: 14, rowY: 39.5, plate: 'rgba(26,17,11,0.88)', ink: '#f4ecd8', dia: '#e8be64', fade: 0.18 };
+const HUD_TOP = { y: 70, t: -1e9 };
+// the sky's spot this frame (rainyday.js draws its drizzle there)
+const CLOCK_SKY = { x: 0, y: 0, w: 0, h: 0 };
+const hudTopOn = () => performance.now() - HUD_TOP.t < 250;
+// one row under the clock: a small plate with square corners (dark outline, coloured edge, dark inside) and 7 px words
+function hudTopPlate(str, col, edge, alpha = 1) {
+  const size = 7, w = Math.round(textW(str, size) + 14), x = Math.round(VW / 2 - w / 2), y = Math.round(HUD_TOP.y);
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.fillStyle = '#1a0e06'; ctx.fillRect(x, y, w, 12);
+  ctx.fillStyle = edge; ctx.fillRect(x + 1, y + 1, w - 2, 10);
+  ctx.fillStyle = 'rgba(18,10,14,0.94)'; ctx.fillRect(x + 2, y + 2, w - 4, 8);
+  text(str, VW / 2, y + 6.2, col, size);
+  ctx.restore();
+  HUD_TOP.y = y + 14;
+  return y;
+}
+// the sky with its two ends faded the way the banner's plate fades (an alpha mask over the pixel sky; its pixels stay square)
+const SKYM = document.createElement('canvas');
+function clockSky(w, h, now, pr) {
+  const { P, ff } = dayPhaseInfo(pr), nk = nightK(pr);
+  if (SKYC.width !== w || SKYC.height !== h) { SKYC.width = w; SKYC.height = h; SKYM.width = w; SKYM.height = h; SKYC._at = -1e9; }
+  if (!(now - SKYC._at < SKY.repaint)) {
+    SKYC._at = now;
+    // (paintSky reads its size from SKY: set to this width for the moment)
+    const sw = SKY.W, sh = SKY.H, sz = SKY.hz; SKY.W = w; SKY.H = h; SKY.hz = Math.round(h * 2 / 3);
+    try { paintSky(SKYC.getContext('2d'), ff, nk, P, now); } finally { SKY.W = sw; SKY.H = sh; SKY.hz = sz; }
+    const g = SKYM.getContext('2d'); g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, w, h); g.drawImage(SKYC, 0, 0);
+    const m = g.createLinearGradient(0, 0, w, 0), f = CLOCK_BN.fade;
+    m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(f, '#000'); m.addColorStop(1 - f, '#000'); m.addColorStop(1, 'rgba(0,0,0,0)');
+    g.globalCompositeOperation = 'destination-in'; g.fillStyle = m; g.fillRect(0, 0, w, h); g.globalCompositeOperation = 'source-over';
+  }
+  return SKYM;
+}
 function drawClock(now) {
   const pr = GAME.profile; if (!pr) return;
-  const { P, ff, k } = dayPhaseInfo(pr), nk = nightK(pr), { W, H } = SKY, x0 = Math.round(VW / 2 - W / 2), y0 = 20;
-  if (!(now - SKYC._at < SKY.repaint)) { SKYC._at = now; paintSky(SKYC.getContext('2d'), ff, nk, P, now); }   // (its clouds move a pixel every quarter second: no need to repaint it every frame)
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  const pw = 72, px0 = Math.round(VW / 2 - pw / 2), py0 = y0 + H + 1, ct = clockText(pr), bw = Math.round((pw - 8) * Math.max(0, Math.min(1, k)));
-  // the frame: a dark outline, a gold bevel (light above, dark below), rivets at the corners
-  const frame = () => {
-  ctx.fillStyle = '#1a0e06'; ctx.fillRect(x0 - 3, y0 - 3, W + 6, H + 6);
-  ctx.fillStyle = '#e0a63a'; ctx.fillRect(x0 - 2, y0 - 2, W + 4, H + 4);
-  ctx.fillStyle = '#fff2b8'; ctx.fillRect(x0 - 2, y0 - 2, W + 4, 1); ctx.fillRect(x0 - 2, y0 - 2, 1, H + 4);
-  ctx.fillStyle = '#8a5210'; ctx.fillRect(x0 - 2, y0 + H + 1, W + 4, 1); ctx.fillRect(x0 + W + 1, y0 - 2, 1, H + 4);
-  ctx.fillStyle = '#2a1408'; ctx.fillRect(x0 - 1, y0 - 1, W + 2, H + 2);
+  const B = CLOCK_BN, { P } = dayPhaseInfo(pr), nk = nightK(pr), ct = clockText(pr), name = (GAME.world && GAME.world.name) || '';
+  const w = Math.round(Math.max(B.minW, Math.min(B.maxW, textW(name, 7.5) + 34))), x = VW / 2 - w / 2, y = B.y, h = B.h;
+  const sw = w - 30, sx = Math.round(VW / 2 - sw / 2), sy = y + B.skyY;
+  // the banner: its plate (with the ribbon's soft shadow), the two gold hairlines, the name, and the time ◆ phase row
+  const banner = () => {
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 3 * RES; ctx.shadowOffsetY = 1 * RES;
+    const g = ctx.createLinearGradient(x, 0, x + w, 0);
+    g.addColorStop(0, 'rgba(26,17,11,0)'); g.addColorStop(0.15, B.plate); g.addColorStop(0.85, B.plate); g.addColorStop(1, 'rgba(26,17,11,0)');
+    ctx.fillStyle = g; ctx.fillRect(x, y, w, h); ctx.restore();
+    const lg = ctx.createLinearGradient(x, 0, x + w, 0);
+    lg.addColorStop(0, 'rgba(232,190,100,0)'); lg.addColorStop(0.5, 'rgba(232,190,100,0.9)'); lg.addColorStop(1, 'rgba(232,190,100,0)');
+    ctx.fillStyle = lg; ctx.fillRect(x, y, w, 0.8); ctx.fillRect(x, y + h - 0.8, w, 0.8);
+    text(name, VW / 2, y + 7.4, B.ink, 7.5);
+    text(ct, VW / 2 - 16, y + B.rowY, B.ink, 8);
+    ctx.fillStyle = B.dia; ctx.save(); ctx.translate(VW / 2 + 4, y + B.rowY); ctx.rotate(Math.PI / 4); ctx.fillRect(-1.6, -1.6, 3.2, 3.2); ctx.restore();
+    text(P.name, VW / 2 + 24, y + B.rowY + 0.2, P.col, 7);
   };
-  const rest = () => {
-  for (const [rx, ry] of [[x0 - 3, y0 - 3], [x0 + W + 1, y0 - 3], [x0 - 3, y0 + H + 1], [x0 + W + 1, y0 + H + 1]]) { ctx.fillStyle = '#5a3208'; ctx.fillRect(rx, ry, 2, 2); ctx.fillStyle = '#fff2b8'; ctx.fillRect(rx, ry, 1, 1); }
-  // the plaque hung from its foot: the time and the phase, with how far through it
-  ctx.fillStyle = '#1a0e06'; ctx.fillRect(px0 - 1, py0 - 1, pw + 2, 14);
-  ctx.fillStyle = '#e0a63a'; ctx.fillRect(px0, py0, pw, 12); ctx.fillStyle = '#fff2b8'; ctx.fillRect(px0, py0, pw, 1); ctx.fillStyle = '#8a5210'; ctx.fillRect(px0, py0 + 11, pw, 1);
-  ctx.fillStyle = '#20121e'; ctx.fillRect(px0 + 2, py0 + 2, pw - 4, 8);
-  text(ct, VW / 2 - 12, py0 + 6, '#fff6e0', 7.5);
-  text(P.name, VW / 2 + 21, py0 + 6.2, P.col, 5.5);
-  ctx.fillStyle = 'rgba(255,255,255,0.15)'; ctx.fillRect(px0 + 4, py0 + 9, pw - 8, 1);
-  ctx.fillStyle = P.col; ctx.fillRect(px0 + 4, py0 + 9, bw, 1);
-  };
-  // HUD LAYER (2026-11-29): the frame, rivets and plaque are kept as one picture per time shown, phase and bar length
-  // (hudbake.js hlBake), and the little sky is drawn over it fresh. Nothing kept lies over the sky's window (the rivets and
-  // the plaque sit outside it), so the sky drawn last comes out as when it was drawn between them.
-  if (typeof hlBake === 'function' && hlBake('clock', 'clk|' + x0 + ',' + y0 + '|' + ct + '|' + P.name + '|' + P.col + '|' + bw, x0 - 3, y0 - 3, W + 6, H + 18, 2, () => { frame(); rest(); })) ctx.drawImage(SKYC, x0, y0, W, H);
-  else { frame(); ctx.drawImage(SKYC, x0, y0, W, H); rest(); }
-  ctx.restore();
+  // HUD LAYER: the banner is kept as one picture per name, time and phase (hudbake.js hlBake) and the sky is drawn over it fresh
+  if (!(typeof hlBake === 'function' && hlBake('clock', 'clkG|' + name + '|' + w + '|' + ct + '|' + P.name + '|' + P.col, x - 4, y - 4, w + 8, h + 8, 4, banner))) banner();
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(clockSky(sw, B.skyH, now, pr), sx, sy); ctx.restore();
+  CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
+  // the rows under it start here
+  HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now();
+  // what night means
+  if (nk > 0.5) {
+    const nl = nightCalm(pr) ? `☾ NIGHT · calm until Lv ${NIGHT_CALM.lv}` : `☾ foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`;
+    hudTopPlate(nl, '#c8d4ff', '#5a6ab8', Math.min(1, (nk - 0.5) * 4));
+  }
   // the rent: owed (red) or coming up within 5 days
   const R = pr.rent;
   if (R && !R.owned && !R.paused && (R.owed || (R.due != null && R.due - (pr.day || 0) <= 5))) {
     const away = R.lordNext != null && typeof gameNow === 'function' ? Math.max(0, Math.ceil((R.lordNext - gameNow(pr)) / (DAY.len / 24) * 60)) : 0;
     const s = R.hunted ? `⚔ HUNTED · RENT ${RENT.gold} G${away ? ` · landlord back in ${away} min` : ''}` : R.owed && R.back != null ? `RENT DUE · mercenaries back in ${Math.max(0, R.back - (pr.day || 0))} d` : R.owed ? `RENT DUE · ${RENT.gold} G` : `rent in ${R.due - (pr.day || 0)} day${R.due - (pr.day || 0) === 1 ? '' : 's'}`;
-    text(s, VW / 2, py0 + (nk > 0.5 ? 32 : 19), R.owed ? `rgba(255,${R.hunted ? 90 : 160},90,${0.75 + 0.25 * Math.sin(now / 250)})` : '#ffd8a0', 6);
-  }
-  // what night means
-  if (nk > 0.5) {
-    const ny = py0 + 20, nl = nightCalm(pr) ? `☾ NIGHT · calm until Lv ${NIGHT_CALM.lv}` : `☾ NIGHT · foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`, nw = Math.round(textW(nl, 5.5) + 14);
-    ctx.save(); ctx.globalAlpha = Math.min(1, (nk - 0.5) * 4);
-    ctx.fillStyle = '#0a0820'; ctx.fillRect(Math.round(VW / 2 - nw / 2) - 1, ny - 6, nw + 2, 12);
-    ctx.fillStyle = '#5a6ab8'; ctx.fillRect(Math.round(VW / 2 - nw / 2), ny - 5, nw, 10); ctx.fillStyle = '#141a40'; ctx.fillRect(Math.round(VW / 2 - nw / 2) + 1, ny - 4, nw - 2, 8);
-    text(nl, VW / 2, ny, '#c8d4ff', 5.5);
-    ctx.restore();
+    hudTopPlate(s, R.owed ? `rgba(255,${R.hunted ? 90 : 160},90,${0.75 + 0.25 * Math.sin(now / 250)})` : '#ffd8a0', R.owed ? '#a83a2a' : '#8a5210');
   }
 }
 const rgbaOfClock = (col, a) => { const c = cssRgba(col); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };

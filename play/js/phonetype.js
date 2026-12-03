@@ -7,6 +7,8 @@
 const PTYPE = { pad: '##', realKeyMs: 60 };
 const ptWant = () => {   // is the game waiting for letters right now?
   const G = window.GAME, m = G && G.menu; if (!m) return false;
+  // (2026-12-02: the language list's search box, once it was tapped: langpick.js)
+  if (typeof LPK !== 'undefined' && LPK.cur && LPK.cur.stage === 'list' && LPK.cur.typing) return true;
   if (m.type === 'netmenu') return true;
   if (m.type === 'custom' && typeof customRows === 'function') return customRows(m)[m.row] === 'name';
   return false;
@@ -23,6 +25,7 @@ const ptWant = () => {   // is the game waiting for letters right now?
   if (document.body) add(); else addEventListener('DOMContentLoaded', add);
   const reset = () => { box.value = PTYPE.pad; try { box.setSelectionRange(PTYPE.pad.length, PTYPE.pad.length); } catch (e) {} };
   const open = () => { reset(); box.focus({ preventScroll: true }); };
+  window.ptOpen = open;   // (langpick.js opens it inside the tap on its search box: a phone only shows its keyboard from a tap)
   let realAt = -1e9;   // a plugged-in keyboard's key (core.js already counts it, so the box must not count it again)
   // (2026-11-20, the user: "back button for keyboard doesnt work in character creation") a phone keyboard's Backspace comes as
   // key 'Backspace' with an empty code, which core.js can't count: only a key with a real code (a plugged-in keyboard) counts as real

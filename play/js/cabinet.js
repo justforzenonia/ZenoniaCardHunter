@@ -15,8 +15,17 @@ const CAB = {
   tray: { top: 292, peak: 276 }, plate: { w: 236, y: 258, h: 28 },
   bake: {},
 };
+// (LAG REPORT HF5FUT, 2026-12-03: each light is a ready-made picture, assets/cab/<name>.png, made by cabBakeDraw below with the
+// same seed, so the same pixels; drawing one on the user's phone took 100-135 ms, a stall wherever it ran. Until its picture has
+// loaded a light is drawn as before. After changing cabBakeDraw or CAB, make the pictures again: tools/test/cab_export.js)
+const cabPic = name => 'assets/cab/' + name + '.png';
 function cabBake(name) {
-  if (CAB.bake[name]) return CAB.bake[name];
+  const im = img(cabPic(name));
+  if (im && im.complete && im.naturalWidth) return im;
+  // (drawn while the picture loads, and kept only until it has)
+  return CAB.bake[name] || (CAB.bake[name] = cabBakeDraw(name));
+}
+function cabBakeDraw(name) {
   const T = CAB.themes[name], S = PACHI.screen, c = document.createElement('canvas'); c.width = 1280; c.height = 720;
   const g = c.getContext('2d'), r = rng(CAB.seed); g.scale(2, 2);
   g.save(); g.beginPath(); g.rect(0, 0, VW, VH); g.roundRect(S.x, S.y, S.w, S.h, S.r); g.clip('evenodd');
@@ -46,7 +55,7 @@ function cabBake(name) {
   const cx = VW / 2, cg = g.createLinearGradient(0, 0, 0, 58); cg.addColorStop(0, '#fff6c8'); cg.addColorStop(0.5, `hsl(${T.hue(0, cx, 10)},100%,${60 * T.light}%)`); cg.addColorStop(1, `hsl(${T.hue(0.5, cx, 40)},100%,${30 * T.light}%)`);
   g.fillStyle = cg; g.strokeStyle = '#fff6d8'; g.lineWidth = 1.6; g.beginPath(); g.moveTo(cx - 118, 0); g.lineTo(cx - 88, 22); g.lineTo(cx - 60, 8); g.lineTo(cx - 34, 30); g.lineTo(cx, 58); g.lineTo(cx + 34, 30); g.lineTo(cx + 60, 8); g.lineTo(cx + 88, 22); g.lineTo(cx + 118, 0); g.closePath(); g.fill(); g.stroke();
   gem(cx, 22, 15, 22);
-  CAB.bake[name] = c; return c;
+  return c;
 }
 // which light the cabinet is in right now: { a, b, mix (how far from a to b), col }
 function cabLight(m, now) {

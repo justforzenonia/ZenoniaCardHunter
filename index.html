@@ -36,6 +36,26 @@
   .status i { width: 9px; height: 9px; border-radius: 50%; background: #776655; box-shadow: 0 0 0 2px rgba(0,0,0,.3); }
   .status.on i { background: var(--mint); box-shadow: 0 0 8px var(--mint); }
   .status.off i { background: var(--rose); }
+  /* (2026-12-02) the language: the 🌐 button in the bar, and the card that asks on the first visit (site/lang.js) */
+  @font-face { font-family: Baloo2; src: url(site/Baloo2.ttf) format('truetype'); font-weight: 400 800; font-display: swap; }
+  html[data-lang="vi"] body, html[data-lang="vi"] .btn, #langPick [lang="vi"] { font-family: Baloo2, Fredoka, system-ui, sans-serif; }   /* (Fredoka has no Vietnamese marks: Baloo 2, as in the game) */
+  .langbtn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line2);
+    background: var(--panel2); color: var(--text); font: 500 14px Fredoka, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+  .langbtn:hover { border-color: var(--gold2); color: var(--gold); }
+  .langbtn svg { width: 16px; height: 16px; flex: none; }
+  #langPick { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(8, 5, 3, .82); backdrop-filter: blur(4px); }
+  #langPick .lp-card { width: min(460px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-x: hidden; overflow-y: auto;
+    scrollbar-color: var(--line2) transparent; scrollbar-width: thin; background: var(--panel); border: 2px solid var(--gold2); border-radius: 16px;
+    padding: 20px 18px 16px; box-shadow: 0 18px 50px rgba(0,0,0,.7); text-align: center; }
+  #langPick h2 { margin: 0; font-size: 24px; }
+  #langPick .lp-en { margin: 2px 0 0; color: var(--dim); font-size: 15px; }
+  #langPick .lp-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0 10px; }
+  #langPick button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 10px 8px; border-radius: 12px; cursor: pointer;
+    border: 2px solid var(--line2); background: var(--panel2); color: var(--text); font: 600 18px Fredoka, system-ui, sans-serif; }
+  #langPick button small { font: 400 13px Fredoka, system-ui, sans-serif; color: var(--dim); }
+  #langPick button:hover, #langPick button:focus-visible { border-color: var(--gold2); color: var(--gold); outline: none; }
+  #langPick button.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(255,210,122,.35); }
+  #langPick .lp-note { margin: 0; color: var(--dim); font-size: 14px; }
 
   .hero { position: relative; overflow: hidden; text-align: center; padding: 40px 16px 56px;
     background: radial-gradient(ellipse at 50% 0%, #3a2414 0%, var(--bg2) 55%, var(--bg) 100%); }
@@ -127,6 +147,8 @@
     .bar { gap: 8px; }
     .bar nav a { padding: 4px 7px; }
     .bar .status > span { display: none; }   /* (just the light on phones, so the menu fits) */
+    .langbtn span { display: none; }   /* (just the globe on phones) */
+    .langbtn { padding: 5px 7px; }
     .btn { width: 100%; justify-content: center; flex-wrap: wrap; row-gap: 4px; }
     .btn small { white-space: nowrap; }   /* (the counts wrap under the label instead of squeezing it) */
     .hero { padding-top: 28px; }
@@ -138,28 +160,29 @@
 <div class="bar">
   <a class="name" href="#top"><img src="site/icon_192.png" alt="">Card Hunters</a>
   <nav>
-    <a class="opt" href="play/" data-click="play">Play</a>
-    <a href="play/guide/">How to Play</a>
-    <a href="cards.html">Cards</a>
-    <a class="opt" href="#android">Android</a>
-    <a class="opt" href="#community">Community</a>
+    <a class="opt" href="play/" data-click="play" data-t="nav_play">Play</a>
+    <a href="play/guide/" data-t="nav_guide">How to Play</a>
+    <a href="cards.html" data-t="nav_cards">Cards</a>
+    <a class="opt" href="#android" data-t="nav_android">Android</a>
+    <a class="opt" href="#community" data-t="nav_community">Community</a>
   </nav>
-  <span class="status" id="status" title="Online co-op, the market and hero codes run on this server"><i></i><span>Server</span></span>
+  <span class="status" id="status" data-t-title="srv_title" title="Online co-op, the market and hero codes run on this server"><i></i><span data-t="srv">Server</span></span>
+  <button type="button" class="langbtn" id="langBtn" title="Language" aria-label="Language"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3z"/></svg><span>English</span></button>
 </div>
 
 <header class="hero" id="top">
   <div class="hero-in">
     <div class="hero-text">
       <img class="logo" src="site/title_logo.png" alt="Zenonia Card Hunters">
-      <p class="tag">Hunt monsters. <b>Steal their cards.</b> Fight with them. Then go home and sleep under the lanterns.</p>
-      <a class="btn play big" href="play/" data-click="play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg>Play now · no download <span class="cnt" data-count="play" hidden></span></a>
+      <p class="tag" data-t="tag">Hunt monsters. <b>Steal their cards.</b> Fight with them. Then go home and sleep under the lanterns.</p>
+      <a class="btn play big" href="play/" data-click="play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12-7.5z"/></svg><span data-t="play">Play now · no download</span> <span class="cnt" data-count="play" hidden></span></a>
       <div class="live" id="live" hidden><i></i><span></span></div>
-      <div class="badges"><span>✓ Free</span><span>✓ No ads</span><span>✓ No real money, ever</span></div>
+      <div class="badges"><span data-t="b_free">✓ Free</span><span data-t="b_noads">✓ No ads</span><span data-t="b_nomoney">✓ No real money, ever</span></div>
       <div class="btns sub">
-        <a class="btn" href="zenonia-card-hunters.apk" download data-click="download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.5H6.5v8a1 1 0 0 0 1 1h1v3h2v-3h3v3h2v-3h1a1 1 0 0 0 1-1zM4.5 9.5a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 4.5 9.5zm15 0a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 19.5 9.5zM15.3 4.2l1.1-1.6-.4-.3-1.2 1.7a6.6 6.6 0 0 0-5.6 0L8 2.3l-.4.3 1.1 1.6A5 5 0 0 0 6.5 8.5h11a5 5 0 0 0-2.2-4.3zM10 7a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2zm4 0a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2z"/></svg>Get the Android app <small style="opacity:.7">(42 MB)</small> <span class="cnt" data-count="download" hidden></span></a>
-        <a class="btn discord" href="https://discord.gg/p2NpUGDxS" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.6 5.3A16.6 16.6 0 0 0 15.5 4l-.5 1a15.4 15.4 0 0 0-6 0L8.5 4a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7a16.7 16.7 0 0 0 5 2.6l1.1-1.7a10.8 10.8 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11.6 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.6 16.6 0 0 0 5-2.6c.4-4.3-.7-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Join the Discord</a>
+        <a class="btn" href="zenonia-card-hunters.apk" download data-click="download"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.5 9.5H6.5v8a1 1 0 0 0 1 1h1v3h2v-3h3v3h2v-3h1a1 1 0 0 0 1-1zM4.5 9.5a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 4.5 9.5zm15 0a1.25 1.25 0 0 0-1.25 1.25v5.5a1.25 1.25 0 0 0 2.5 0v-5.5A1.25 1.25 0 0 0 19.5 9.5zM15.3 4.2l1.1-1.6-.4-.3-1.2 1.7a6.6 6.6 0 0 0-5.6 0L8 2.3l-.4.3 1.1 1.6A5 5 0 0 0 6.5 8.5h11a5 5 0 0 0-2.2-4.3zM10 7a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2zm4 0a.6.6 0 1 1 0-1.2.6.6 0 0 1 0 1.2z"/></svg><span data-t="apk">Get the Android app</span> <small style="opacity:.7">(42 MB)</small> <span class="cnt" data-count="download" hidden></span></a>
+        <a class="btn discord" href="https://discord.gg/p2NpUGDxS" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.6 5.3A16.6 16.6 0 0 0 15.5 4l-.5 1a15.4 15.4 0 0 0-6 0L8.5 4a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7a16.7 16.7 0 0 0 5 2.6l1.1-1.7a10.8 10.8 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11.6 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.6 16.6 0 0 0 5-2.6c.4-4.3-.7-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg><span data-t="discord">Join the Discord</span></a>
       </div>
-      <p class="small">Works on PC, tablets and phones (turn the phone sideways) · Your hero is saved on your own device</p>
+      <p class="small" data-t="works">Works on PC, tablets and phones (turn the phone sideways) · Your hero is saved on your own device</p>
     </div>
     <div class="reel" aria-label="Pictures from the game">
       <img src="site/shot_kibomb.jpg" alt="The Final Ki Bomb bursting in the Verdant Fields">
@@ -167,61 +190,62 @@
       <img src="site/shot_ranking.jpg" alt="The online ranking board with its tiny planet" loading="lazy">
       <img src="site/shot_festival.jpg" alt="The Homeward festival with sky lanterns" loading="lazy">
       <img src="site/shot_summon.jpg" alt="Summoning at the crystal machine" loading="lazy">
-      <div class="cap">live from the game</div>
+      <div class="cap" data-t="reel_cap">live from the game</div>
     </div>
   </div>
 </header>
 
 <main>
   <section id="features">
-    <h2>What you can do</h2>
-    <p class="lead">Hunt monsters for their cards, build a deck that fits how you fight, and grow from a nobody into a legend at your own pace.</p>
+    <h2 data-t="feat_h">What you can do</h2>
+    <p class="lead" data-t="feat_lead">Hunt monsters for their cards, build a deck that fits how you fight, and grow from a nobody into a legend at your own pace.</p>
     <div class="grid">
-      <div class="card"><img src="site/shot_cards.jpg" alt="The card collection" loading="lazy"><div><h3>Collect and build</h3><p>Every monster drops cards. Build decks, fuse them, find combos and level up skills that change how you fight.</p></div></div>
-      <div class="card"><img src="site/shot_coop.jpg" alt="Online co-op" loading="lazy"><div><h3>Co-op with friends</h3><p>Up to four heroes in one world. More players means tougher monsters. Join with a 4-letter code.</p></div></div>
-      <div class="card"><img src="site/shot_blackhole.jpg" alt="A Black Hole opens" loading="lazy"><div><h3>Black Holes and raids</h3><p>Rifts tear open in the fields. Step inside for bosses, take on raids, climb the tower and test yourself in the arena.</p></div></div>
-      <div class="card"><img src="site/shot_summon.jpg" alt="The summon machine" loading="lazy"><div><h3>Summon</h3><p>Spin the crystal machine for rare cards with coins you earn by playing. No real money, ever.</p></div></div>
-      <div class="card"><img src="site/shot_kibomb.jpg" alt="A Final Ki Bomb exploding among monsters" loading="lazy"><div><h3>Ki and the Ki Bomb</h3><p>Learn Ki, then hold to gather a giant sphere through four levels of charge and hurl it. Every hit is a critical.</p></div></div>
-      <div class="card"><img src="site/shot_drive.jpg" alt="Driving a car across the Hearthvale farm" loading="lazy"><div><h3>Hit the road</h3><p>Unlock a car on the Farm Board and drive the Wilds at more than twice walking speed. Drift the corners, honk the horn, park anywhere.</p></div></div>
-      <div class="card"><img src="site/shot_farm.jpg" alt="The farm" loading="lazy"><div><h3>A home to come back to</h3><p>Grow crops, raise animals, cook meals and decorate. A calm place to end the night.</p></div></div>
-      <div class="card"><img src="site/shot_fishing.jpg" alt="Pond fishing" loading="lazy"><div><h3>Slow moments</h3><p>Fishing, campfires, a diary and a photo album. Cozy mode keeps everything gentle when you want to relax.</p></div></div>
+      <div class="card"><img src="site/shot_cards.jpg" alt="The card collection" loading="lazy"><div><h3 data-t="c1h">Collect and build</h3><p data-t="c1p">Every monster drops cards. Build decks, fuse them, find combos and level up skills that change how you fight.</p></div></div>
+      <div class="card"><img src="site/shot_coop.jpg" alt="Online co-op" loading="lazy"><div><h3 data-t="c2h">Co-op with friends</h3><p data-t="c2p">Up to four heroes in one world. More players means tougher monsters. Join with a 4-letter code.</p></div></div>
+      <div class="card"><img src="site/shot_blackhole.jpg" alt="A Black Hole opens" loading="lazy"><div><h3 data-t="c3h">Black Holes and raids</h3><p data-t="c3p">Rifts tear open in the fields. Step inside for bosses, take on raids, climb the tower and test yourself in the arena.</p></div></div>
+      <div class="card"><img src="site/shot_summon.jpg" alt="The summon machine" loading="lazy"><div><h3 data-t="c4h">Summon</h3><p data-t="c4p">Spin the crystal machine for rare cards with coins you earn by playing. No real money, ever.</p></div></div>
+      <div class="card"><img src="site/shot_kibomb.jpg" alt="A Final Ki Bomb exploding among monsters" loading="lazy"><div><h3 data-t="c5h">Ki and the Ki Bomb</h3><p data-t="c5p">Learn Ki, then hold to gather a giant sphere through four levels of charge and hurl it. Every hit is a critical.</p></div></div>
+      <div class="card"><img src="site/shot_drive.jpg" alt="Driving a car across the Hearthvale farm" loading="lazy"><div><h3 data-t="c6h">Hit the road</h3><p data-t="c6p">Unlock a car on the Farm Board and drive the Wilds at more than twice walking speed. Drift the corners, honk the horn, park anywhere.</p></div></div>
+      <div class="card"><img src="site/shot_farm.jpg" alt="The farm" loading="lazy"><div><h3 data-t="c7h">A home to come back to</h3><p data-t="c7p">Grow crops, raise animals, cook meals and decorate. A calm place to end the night.</p></div></div>
+      <div class="card"><img src="site/shot_fishing.jpg" alt="Pond fishing" loading="lazy"><div><h3 data-t="c8h">Slow moments</h3><p data-t="c8p">Fishing, campfires, a diary and a photo album. Cozy mode keeps everything gentle when you want to relax.</p></div></div>
     </div>
   </section>
 
   <section id="learn">
-    <h2>New here?</h2>
-    <p class="lead">The guide walks you through the controls, combat, your deck, the farm and online co-op, with pictures from the game. The card list shows every card, its spell and its passive.</p>
+    <h2 data-t="learn_h">New here?</h2>
+    <p class="lead" data-t="learn_lead">The guide walks you through the controls, combat, your deck, the farm and online co-op, with pictures from the game. The card list shows every card, its spell and its passive.</p>
     <div class="btns" style="justify-content:flex-start">
-      <a class="btn" href="play/guide/"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5a1 1 0 0 0 0 2H20v1H6.5A2.5 2.5 0 0 1 4 19.5z"/></svg>How to Play</a>
-      <a class="btn" href="cards.html"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6.5 13.5 3.7l3.6 13.5-10.5 2.8zM14.6 5l4.9 1.3-3.6 13.5-1.2-.3 2.8-10.6z"/></svg>Card List</a>
+      <a class="btn" href="play/guide/"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5a1 1 0 0 0 0 2H20v1H6.5A2.5 2.5 0 0 1 4 19.5z"/></svg><span data-t="guide_btn">How to Play</span></a>
+      <a class="btn" href="cards.html"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 6.5 13.5 3.7l3.6 13.5-10.5 2.8zM14.6 5l4.9 1.3-3.6 13.5-1.2-.3 2.8-10.6z"/></svg><span data-t="cards_btn">Card List</span></a>
     </div>
   </section>
 
   
 
   <section id="android">
-    <h2>Play on your phone</h2>
-    <p class="lead">Play right in your phone's browser with no install (choose "Add to Home Screen" in the browser menu to keep it like an app), or get the Android app.</p>
+    <h2 data-t="and_h">Play on your phone</h2>
+    <p class="lead" data-t="and_lead">Play right in your phone's browser with no install (choose "Add to Home Screen" in the browser menu to keep it like an app), or get the Android app.</p>
     <div class="steps">
-      <div class="step"><b>1</b><p>On your Android phone, tap <strong>Get the Android app</strong> above to download it.</p></div>
-      <div class="step"><b>2</b><p>Open the downloaded file. Android asks to allow installs from your browser: allow it this once.</p></div>
-      <div class="step"><b>3</b><p>Tap <strong>Install</strong>, then open Zenonia Card Hunters. It plays sideways, full screen.</p></div>
+      <div class="step"><b>1</b><p data-t="step1">On your Android phone, tap <strong>Get the Android app</strong> above to download it.</p></div>
+      <div class="step"><b>2</b><p data-t="step2">Open the downloaded file. Android asks to allow installs from your browser: allow it this once.</p></div>
+      <div class="step"><b>3</b><p data-t="step3">Tap <strong>Install</strong>, then open Zenonia Card Hunters. It plays sideways, full screen.</p></div>
     </div>
-    <p class="note">The app isn't on the Play Store, so Android shows a warning: that's normal for apps installed from a website. Your hero in the app is separate from the browser one; use <em>Send Hero</em> in Settings to move it across.</p>
+    <p class="note" data-t="and_note">The app isn't on the Play Store, so Android shows a warning: that's normal for apps installed from a website. Your hero in the app is separate from the browser one; use <em>Send Hero</em> in Settings to move it across.</p>
   </section>
 
   <section id="community">
-    <h2>Community</h2>
-    <p class="lead">Share ideas for the game, report bugs, find people to play co-op with and show off your best cards. The Discord has a forum for each.</p>
-    <div class="btns" style="justify-content:flex-start"><a class="btn discord" href="https://discord.gg/p2NpUGDxS" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.6 5.3A16.6 16.6 0 0 0 15.5 4l-.5 1a15.4 15.4 0 0 0-6 0L8.5 4a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7a16.7 16.7 0 0 0 5 2.6l1.1-1.7a10.8 10.8 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11.6 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.6 16.6 0 0 0 5-2.6c.4-4.3-.7-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg>Join the Discord</a></div>
+    <h2 data-t="com_h">Community</h2>
+    <p class="lead" data-t="com_lead">Share ideas for the game, report bugs, find people to play co-op with and show off your best cards. The Discord has a forum for each.</p>
+    <div class="btns" style="justify-content:flex-start"><a class="btn discord" href="https://discord.gg/p2NpUGDxS" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.6 5.3A16.6 16.6 0 0 0 15.5 4l-.5 1a15.4 15.4 0 0 0-6 0L8.5 4a16.5 16.5 0 0 0-4.1 1.3C1.8 9.2 1.1 13 1.4 16.7a16.7 16.7 0 0 0 5 2.6l1.1-1.7a10.8 10.8 0 0 1-1.7-.8l.4-.3a11.9 11.9 0 0 0 11.6 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.7a16.6 16.6 0 0 0 5-2.6c.4-4.3-.7-8-3-11.4zM8.7 14.5c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2zm6.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.8.9 1.8 2-.8 2-1.8 2z"/></svg><span data-t="discord">Join the Discord</span></a></div>
   </section>
 </main>
 
 <footer>
-  <p><strong>Zenonia Card Hunters</strong> · version 1.0.0 · <a href="play/guide/">How to Play</a> · <a href="cards.html">Card list</a></p>
-  <p>An unofficial, free fan game made for fun. Not affiliated with or endorsed by Gamevil or Com2uS. Zenonia and its original art and music belong to their owners.</p>
+  <p><strong>Zenonia Card Hunters</strong> · <span data-t="f_version">version</span> 1.0.0 · <a href="play/guide/" data-t="f_guide">How to Play</a> · <a href="cards.html" data-t="f_cards">Card list</a></p>
+  <p data-t="f_legal">An unofficial, free fan game made for fun. Not affiliated with or endorsed by Gamevil or Com2uS. Zenonia and its original art and music belong to their owners.</p>
 </footer>
 
+<script src="site/lang.js"></script>
 <script>
   // the server light: green while this server answers (co-op, market and hero codes need it)
   (function () {
@@ -229,13 +253,14 @@
     // late, about every 50 minutes) and refuses calls while it starts up, so one failed call is not "down": keep asking every
     // 5 s, saying "waking up", and only after 3 minutes of no answer say "Server down". Online, ask again every minute.
     var s = document.getElementById('status'), srv = 'https://zenonia-card-hunters.onrender.com', since = 0, timer = 0;
-    function show(cls, txt) { s.className = 'status ' + cls; s.lastChild.textContent = txt; }
+    // (2026-12-02) the words come from site/lang.js in the chosen language; data-t keeps them following a later change
+    function show(cls, key) { s.className = 'status ' + cls; s.lastChild.setAttribute('data-t', key); s.lastChild.textContent = siteLang.t(key); }
     function again(ms) { clearTimeout(timer); timer = setTimeout(check, ms); }
-    function fail() { if (!since) since = Date.now(); if (Date.now() - since > 180000) { show('off', 'Server down'); again(30000); } else { show('', 'Server waking up…'); again(5000); } }
+    function fail() { if (!since) since = Date.now(); if (Date.now() - since > 180000) { show('off', 'srv_down'); again(30000); } else { show('', 'srv_wake'); again(5000); } }
     function check() {
-      var slow = setTimeout(function () { if (!since) show('', 'Server waking up…'); }, 3000);
+      var slow = setTimeout(function () { if (!since) show('', 'srv_wake'); }, 3000);
       fetch((srv ? srv + '/' : '') + 'health', { cache: 'no-store' })
-        .then(function (r) { clearTimeout(slow); if (r.ok) { since = 0; show('on', 'Server online'); again(60000); } else fail(); })
+        .then(function (r) { clearTimeout(slow); if (r.ok) { since = 0; show('on', 'srv_on'); again(60000); } else fail(); })
         .catch(function () { clearTimeout(slow); fail(); });
     }
     check();
@@ -263,18 +288,25 @@
         } catch (e) {}
       });
     });
-    var words = { play: ' played', download: ' downloaded' };
-    fetch(base + 'stats/clicks', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
-      if (!c) return;
+    var words = { play: 'played', download: 'downloaded' };   // (site/lang.js keys: '{n} played'...)
+    // the numbers in the chosen language's words and digits, written again when the language changes (site/lang.js)
+    var got = null;
+    function say(key, n) { return siteLang.t(key).replace('{n}', n.toLocaleString(siteLang.cur())); }
+    function draw() {
+      var c = got; if (!c) return;
       document.querySelectorAll('[data-count]').forEach(function (s) {
         var k = s.getAttribute('data-count'), n = c[k];
         if (typeof n !== 'number' || !(n > 0) || !words[k]) return;
-        s.textContent = n.toLocaleString('en') + words[k];
+        s.textContent = say(words[k], n);
         s.hidden = false;
       });
       // (2026-11-28) playing now: real games heard from in the last 10 minutes (tools/serve.py LIVE); none: no line
       var L = document.getElementById('live');
-      if (L && typeof c.now === 'number' && c.now > 0) { L.querySelector('span').textContent = c.now.toLocaleString('en') + ' playing now'; L.hidden = false; }
+      if (L && typeof c.now === 'number' && c.now > 0) { L.querySelector('span').textContent = say('playing', c.now); L.hidden = false; }
+    }
+    document.addEventListener('sitelang', draw);
+    fetch(base + 'stats/clicks', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
+      got = c; draw();
     }).catch(function () {});
   })();
 </script>

@@ -1745,7 +1745,21 @@ const TILESET_SOFT = new Map(), SOFT_ART = new WeakSet();
 function tilesetSoft(c) {
   if (!(c instanceof HTMLCanvasElement)) return c;
   let s = TILESET_SOFT.get(c);
-  if (!s) { s = document.createElement('canvas'); s.width = c.width; s.height = c.height; const g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(c, 0, 0); g.getImageData(0, 0, 1, 1); TILESET_SOFT.set(c, s); }
+  // (LAG REPORT HF5FUT, 2026-12-03: the copy is made from the art's pixels (putImageData), as tilesetClean below was. One drawn with
+  // drawImage from the graphics card's art tied every canvas it was drawn into to the graphics card, the ground chunks' work canvases
+  // too: each one-pixel read of those then waited for all the graphics card's work, the game's own frame included (2-20 ms on this
+  // PC, 95-110 ms on the user's phone, hundreds of reads a chunk). Now nothing ties them: a read is ~0.1 ms. Hashed against the old
+  // ground: every chunk the same, but for the rounded tips of the trails beside the stone bridges in two Verdant Fields areas
+  // (18 smoothing pixels each) and a +-1 shade under the bridges' worn stripe). The pixels are read from a throwaway copy, never
+  // from the art itself: Chrome moves a canvas read more than once off the graphics card, and the art drawn from there (the water
+  // fill of every other zone's chunks) then took 20-120 ms a fill on this PC.
+  if (!s) {
+    const tmp = document.createElement('canvas'); tmp.width = c.width; tmp.height = c.height;
+    const tg = tmp.getContext('2d'); tg.drawImage(c, 0, 0);
+    s = document.createElement('canvas'); s.width = c.width; s.height = c.height;
+    s.getContext('2d', { willReadFrequently: true }).putImageData(tg.getImageData(0, 0, c.width, c.height), 0, 0);
+    TILESET_SOFT.set(c, s);
+  }
   return s;
 }
 // PHONE FRAME WORK, ROUND 2 (2026-11-29): a canvas that has drawn the copy above (art drawn from the graphics card's) stays tied
@@ -3662,16 +3676,24 @@ function onRiverBridge(o) {
   const r = objRec(o.bank, o.fi); if (!r) return false;
   const x0 = o.x + r[4], y0 = o.y + r[5], x1 = x0 + r[2], y1 = y0 + r[3];
   RIVER_DECKS = RIVER_DECKS || WILDS.bridges.flatMap((bd, i) => { if (!bd || i + 1 >= REGIONS.length) return []; const S = riverShape(i); return [{ L: bankL(S, bd) - 14, R: bankR(S, bd) + 14, top: bd.y * T - 4, bot: (bd.y + bridgeRows(bd)) * T + 6 }]; });
-  return RIVER_DECKS.some(D => x0 < D.R && x1 > D.L && y0 < D.bot && y1 > D.top);
+  // (2026-12-03, lag report HF5FUT: ~70,000 calls while the Wilds are built, each going through every crossing; now only the crossings
+  // in the columns of DECK_BIN px the picture spans. Two stretches that overlap share a column, so the answer is the same)
+  if (!RIVER_DECKS.bins) { const B = new Map(); for (const D of RIVER_DECKS) for (let b = Math.floor(D.L / DECK_BIN); b <= Math.floor(D.R / DECK_BIN); b++) { if (!B.has(b)) B.set(b, []); B.get(b).push(D); } RIVER_DECKS.bins = B; }
+  for (let b = Math.floor(x0 / DECK_BIN), e = Math.floor(x1 / DECK_BIN); b <= e; b++) { const L = RIVER_DECKS.bins.get(b); if (L && L.some(D => x0 < D.R && x1 > D.L && y0 < D.bot && y1 > D.top)) return true; }
+  return false;
 }
+const DECK_BIN = 1024;
 // is (x, y) on a walkable deck object (bridge planks, rails, grates)? Props and mini bosses stay off them.
 function onDeck(w, x, y) {
   if (!w.deckRects) w.deckRects = w.objects.filter(o => o.ground && DECK_BANKS.has(o.bank)).map(o => { const r = objRec(o.bank, o.fi); return r && [o.x + r[4] - 12, o.y + r[5] - 12, o.x + r[4] + r[2] + 12, o.y + r[5] + r[3] + 12]; }).filter(Boolean);
   return w.deckRects.some(([a, b, c, d]) => x >= a && x <= c && y >= b && y <= d);
 }
+// (2026-12-03, lag report HF5FUT: the rivers in order, listed once; the same first match as asking riverShape(i) for every i each call)
+let RIVER_LIST = null;
 function inRiverAt(px, py) {
   const y = clamp(Math.floor(py / T), 0, WILDS.h - 1);
-  for (let i = 0; i + 1 < REGIONS.length; i++) { const S = riverShape(i); if (px >= S.x0 && px < S.x1) return px >= S.L[y] && px < S.R[y]; }
+  if (!RIVER_LIST || RIVER_LIST.length !== Math.max(0, REGIONS.length - 1)) { RIVER_LIST = []; for (let i = 0; i + 1 < REGIONS.length; i++) RIVER_LIST.push(riverShape(i)); }
+  for (let i = 0; i < RIVER_LIST.length; i++) { const S = RIVER_LIST[i]; if (px >= S.x0 && px < S.x1) return px >= S.L[y] && px < S.R[y]; }
   return false;
 }
 // Paint river i between y0 and y1: smooth curved banks; green lands get the Zenonia look (deep-blue channel, darker
@@ -3899,7 +3921,8 @@ function* chunkSteps(bg, ch, J) {
   // the graphics card from the start, as every work canvas was before: the maps it now draws can be plain CPU canvases (tilesetClean),
   // and a fresh canvas that met those first drew the trails' and bridges' soft edges a shade different (chunk hashes); ctxFresh then
   // clears it)
-  if (soft && !c.primed) { const W = waterRef(); if (W) { CTX_DRAW.call(g, tilesetSoft(W.tile), 0, 0); g.getImageData(0, 0, 1, 1); c.primed = true; if (!J.sync) yield; } }
+  // (LAG REPORT HF5FUT, 2026-12-03: no longer tied to the graphics card first (the water tile drawn and read once): that tie made
+  // every later read of the canvas wait on the graphics card; every work canvas now stays on the CPU from the start)
   // (a canvas used before starts afresh: cleared, and every drawing setting back to its default, as a new canvas has them)
   ctxFresh(g, c);
   g.imageSmoothingEnabled = false;
@@ -3989,6 +4012,10 @@ function bgIdleNext(bg, cam, vw) {
 function bgIdlePaint(dl) {
   const Q = BG_IDLE; Q.id = 0;
   const bg = Q.bg; if (!bg || !waterRef()) return;
+  // (LAG REPORT HF5FUT, 2026-12-03: only the ground of the world on screen is painted ahead. In a rift, the arena, a house, the hub
+  // or a menu over another world, these jobs went on painting the Wilds chunks left behind, 25 idle jobs a second; on the phone
+  // 95-110 ms each. bgShown: drawWorld's tendChunks stamps the ground it draws, and asks again once it is drawn)
+  if (!bgShown(bg)) { Q.stale = (Q.stale || 0) + 1; return; }
   // (ROUND 2: in a menu the jobs wait (bgMenuWait); drawWorld's tendChunks asks again once it is closed)
   if (bgMenuWait(bg, Q.cam, Q.vw)) { Q.waits = (Q.waits || 0) + 1; return; }
   const t0 = performance.now(), left = dl && !dl.didTimeout ? dl.timeRemaining() - 0.5 : BG_JOB.slice, budget = Math.min(BG_JOB.slice, left);
@@ -4000,12 +4027,20 @@ function bgIdlePaint(dl) {
     try { if (!bgJobRun(bg, ch, rest)) break; } catch (e) { ch.job = null; break; }
   }
   if (Q.ms.length > 200) Q.ms.length = 0;
-  Q.ms.push(performance.now() - t0);
-  if (bgIdleNext(bg, Q.cam, Q.vw)) bgIdleAsk();
+  const took = performance.now() - t0;
+  Q.ms.push(took);
+  if (!bgIdleNext(bg, Q.cam, Q.vw)) return;
+  // (LAG REPORT HF5FUT, 2026-12-03: a call that ran long (a step that could not be cut smaller) is followed by a frame before the
+  // next one is asked for, so two long steps never run back to back between two frames)
+  if (took > BG_JOB.slice * 2.4) { Q.id = -1; Q.held = (Q.held || 0) + 1; requestAnimationFrame(() => { if (Q.id === -1) Q.id = 0; bgIdleAsk(); }); return; }
+  bgIdleAsk();
 }
 function bgIdleAsk() { if (!BG_IDLE.id) BG_IDLE.id = requestIdleCallback(bgIdlePaint, { timeout: 400 }); }
+// is this ground being drawn now? (drawWorld's tendChunks stamps it each frame; 400 ms leaves room for a slow frame or two)
+const bgShown = bg => !!bg && performance.now() - (bg.tendAt || 0) < 400;
 function tendChunks(bg, cam, vw) {
   const now = performance.now();
+  bg.tendAt = now;
   const ahead = bgIdleNext(bg, cam, vw);
   if (ahead) {
     if (typeof requestIdleCallback === 'function') { const Q = BG_IDLE; Q.bg = bg; Q.cam.x = cam.x; Q.vw = vw; bgIdleAsk(); }
@@ -4239,7 +4274,8 @@ const WATER_T = {};
 function waterTile(ts, t) {
   if (t < 0) return false; const key = ts + ':' + t; if (key in WATER_T) return WATER_T[key];
   const im = img(D.world.tilesets[ts]); if (!im || !im.complete || !im.naturalWidth) return false;
-  const c = document.createElement('canvas'); c.width = T; c.height = T; const cg = c.getContext('2d');
+  // (HF5FUT, 2026-12-03: on the CPU, so the read does not wait on the graphics card)
+  const c = document.createElement('canvas'); c.width = T; c.height = T; const cg = c.getContext('2d', { willReadFrequently: true });
   cg.drawImage(im, (t % 16) * T, Math.floor(t / 16) * T, T, T, 0, 0, T, T);
   const d = cg.getImageData(0, 0, T, T).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (isWaterPx(d[i], d[i + 1], d[i + 2])) n++;
   return (WATER_T[key] = n > T * T * 0.6);
@@ -4249,7 +4285,8 @@ const CLIFF_T = {};
 function cliffTile(ts, t) {
   if (t < 0) return false; const key = ts + ':' + t; if (key in CLIFF_T) return CLIFF_T[key];
   const im = img(D.world.tilesets[ts]); if (!im || !im.complete || !im.naturalWidth) return false;
-  const c = document.createElement('canvas'); c.width = T; c.height = T; const cg = c.getContext('2d');
+  // (HF5FUT, 2026-12-03: on the CPU, so the read does not wait on the graphics card)
+  const c = document.createElement('canvas'); c.width = T; c.height = T; const cg = c.getContext('2d', { willReadFrequently: true });
   cg.drawImage(im, (t % 16) * T, Math.floor(t / 16) * T, T, T, 0, 0, T, T);
   const d = cg.getImageData(0, 0, T, T).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128 && d[i] > d[i + 1] + 10) n++;
   return (CLIFF_T[key] = n > 40);
@@ -4436,8 +4473,10 @@ function drawHeroGhost(w, cam, vw, vh) {
 function overBoardwalk(o, u) {
   if (!u.path || !u.path.length) return false;
   const r = objRec(o.bank, o.fi); if (!r) return false;
-  const xs = u.path.map(q => q[0]), ys = u.path.map(q => q[1]);
-  const px0 = Math.min(...xs) * T - 2, px1 = (Math.max(...xs) + 1) * T + 2, py0 = Math.min(...ys) * T - 8, py1 = (Math.max(...ys) + 1) * T + 4;
+  // (2026-12-03, lag report HF5FUT: the path's box is worked out once per path; this runs ~39,000 times while the Wilds are built)
+  let P = u.bwBox;
+  if (!P || P.path !== u.path || P.n !== u.path.length) { const xs = u.path.map(q => q[0]), ys = u.path.map(q => q[1]); P = u.bwBox = { path: u.path, n: u.path.length, b: [Math.min(...xs) * T - 2, (Math.max(...xs) + 1) * T + 2, Math.min(...ys) * T - 8, (Math.max(...ys) + 1) * T + 4] }; }
+  const [px0, px1, py0, py1] = P.b;
   const ox0 = o.x + r[4], ox1 = ox0 + r[2], oy0 = o.y + r[5], oy1 = oy0 + r[3];
   return ox0 < px1 && ox1 > px0 && oy0 < py1 && oy1 > py0;
 }
@@ -4467,20 +4506,21 @@ function wholeExposedTops(w) {
 // under bare grass. Here every solid cell of a generated map that shows plain ground — no tree, rock or building
 // drawn over it, and not water — opens up.
 function openBareWalls(w) {
-  const map = w.map, W = WILDS.w, cover = new Set();
+  // (cover: a byte per cell rather than a Set: lag report HF5FUT, 2026-12-03)
+  const map = w.map, W = WILDS.w, cover = new Uint8Array(W * WILDS.h);
   for (const o of w.objects) {
     if (o.ground) continue;
     const rec = objRec(o.bank, o.fi); if (!rec) continue;
     const x0 = o.x + rec[4] + 3, x1 = o.x + rec[4] + rec[2] - 3, y0 = o.y + rec[5] + 3, y1 = o.y + rec[5] + rec[3] - 1;
     for (let ty = Math.floor(y0 / T); ty <= Math.floor(y1 / T); ty++) for (let tx = Math.floor(x0 / T); tx <= Math.floor(x1 / T); tx++) {
-      const cx = tx * T + 8, cy = ty * T + 8; if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) cover.add(ty * W + tx);
+      const cx = tx * T + 8, cy = ty * T + 8; if (cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1) cover[ty * W + tx] = 1;
     }
   }
   let n = 0;
   for (const R of REGIONS) for (const q of [R, ...(R.subs || [])]) {
     const M = MAPS[q.map]; if (!M || !M.gen) continue;
     for (let y = 0; y < M.h; y++) for (let x = 0; x < M.w; x++) {
-      const gi = (q.oy + y) * W + q.ox + x; if (!map.solid[gi] || cover.has(gi) || (typeof PLAT !== 'undefined' && PLAT.walls.has(gi))) continue;   // (a plateau's rim and rock face stay walls: plateaus.js)
+      const gi = (q.oy + y) * W + q.ox + x; if (!map.solid[gi] || cover[gi] || (typeof PLAT !== 'undefined' && PLAT.walls.has(gi))) continue;   // (a plateau's rim and rock face stay walls: plateaus.js)
       const t = (M.ground[y * M.w + x] & 0xff) - 1; if (t === M.poolTile || waterTile(M.tileset, t)) continue;
       map.solid[gi] = 0; n++;
     }
@@ -4507,9 +4547,11 @@ function makeOverworld(game, spawn) {
     if ((r.subs || []).some(u => overBoardwalk(o, u))) continue;   // nothing standing on (or hanging over) the boardwalk to a side area
     if (onBridge(o.x, o.bottom)) { openUnder(map, o); continue; }   // (whatever stood there leaves no invisible wall)
     if (inRiverAt(o.x, o.bottom - 2)) continue;
-    if (!isDeckObject(regMap(r), bank, fi, x, y) && onRiverBridge(o)) { openUnder(map, o); continue; }   // nothing standing over a crossing's deck
+    // (isDeckObject worked out once for both tests below: lag report HF5FUT)
+    const deck = isDeckObject(regMap(r), bank, fi, x, y);
+    if (!deck && onRiverBridge(o)) { openUnder(map, o); continue; }   // nothing standing over a crossing's deck
     if (r.zone >= 0 && bank === 26) continue;   // the maps' stone blocks: the Wilds have mini bosses instead   // trees of a map's edge wall that the river now covers
-    if (isDeckObject(regMap(r), bank, fi, x, y)) { o.ground = true; o.box = null; }   // bridges & decks: walked on, drawn under you
+    if (deck) { o.ground = true; o.box = null; }   // bridges & decks: walked on, drawn under you
     else if (r.zone >= 0) autoSolid(o, map);
     { const M = regMap(r), rec = objRec(o.bank, o.fi), lx = Math.floor((o.x - r.ox * T) / T), ly = Math.floor((o.bottom - 2 - r.oy * T) / T);   // lily pads, floating logs:
       if (rec && rec[2] <= 40 && rec[3] <= 26 && lx >= 0 && ly >= 0 && lx < M.w && ly < M.h && waterTile(M.tileset, (M.ground[ly * M.w + lx] & 0xff) - 1)) o.box = null; }   // small things on water don't block

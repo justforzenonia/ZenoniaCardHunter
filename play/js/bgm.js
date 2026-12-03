@@ -17,10 +17,24 @@ function bgmWant(w) {
 function bgmLoad(A, key) {
   return BGM.buf[key] || (BGM.buf[key] = fetch(BGM.tracks[key]).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => A.ac.decodeAudioData(b)));
 }
+// CHILL TONE (2026-12-03, the user: "lower the music base volume more, make it blend with a chill vibe, it's too high tone").
+// Every track now plays through one soft chain before the master: the bright top is shelved down and rolled off (BGM_TONE.shelf,
+// .cut), a touch of warmth is kept low down, and the tracks play a little slower (BGM_TONE.rate), which also lowers them about a
+// semitone. The chain is made once per sound context and shared by the crossfading tracks.
+const BGM_TONE = { rate: 0.94, shelfHz: 1800, shelf: -7, cutHz: 3200, cutQ: 0.6, warmHz: 220, warm: 2 };
+function bgmBus(A) {
+  if (BGM.bus && BGM.busAc === A.ac) return BGM.bus;
+  const ac = A.ac, hs = ac.createBiquadFilter(), lp = ac.createBiquadFilter(), ls = ac.createBiquadFilter();
+  hs.type = 'highshelf'; hs.frequency.value = BGM_TONE.shelfHz; hs.gain.value = BGM_TONE.shelf;
+  lp.type = 'lowpass'; lp.frequency.value = BGM_TONE.cutHz; lp.Q.value = BGM_TONE.cutQ;
+  ls.type = 'lowshelf'; ls.frequency.value = BGM_TONE.warmHz; ls.gain.value = BGM_TONE.warm;
+  hs.connect(lp); lp.connect(ls); ls.connect(A.main || A.master);
+  BGM.busAc = ac; return (BGM.bus = hs);
+}
 function bgmStart(A, key, buf) {
   const old = BGM.now, t = A.ac.currentTime, g = A.ac.createGain(), s = A.ac.createBufferSource();
   const fade = old ? BGM.fade : BGM.fadeFirst;   // (the first track of a sitting comes in quickly, not over a long fade)
-  s.buffer = buf; s.loop = true; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(BGM.vol, t + fade); s.connect(g); g.connect(A.main || A.master); s.start();   // (J2: the true master, so EFFECTS VOLUME leaves the music alone)
+  s.buffer = buf; s.loop = true; s.playbackRate.value = BGM_TONE.rate; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(BGM.vol, t + fade); s.connect(g); g.connect(bgmBus(A)); s.start();   // (J2: the true master, so EFFECTS VOLUME leaves the music alone)
   if (old) { old.g.gain.cancelScheduledValues(t); old.g.gain.setValueAtTime(old.g.gain.value, t); old.g.gain.linearRampToValueAtTime(0.0001, t + BGM.fade); old.s.stop(t + BGM.fade + 0.05); }
   BGM.now = { key, s, g };
 }

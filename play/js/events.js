@@ -225,6 +225,8 @@ function drawZoneEventHud(game, now) {
   let line = E.title;
   if (E.kind === 'horde') line += ` · ${Math.max(0, E.left)} left`;
   if (E.kind === 'runner' || E.kind === 'meteor' || E.kind === 'spring') line += ` · ${Math.max(0, Math.ceil(((E.dur || 0) - E.t) / 1000))}s`;
+  // (2026-12-03: placed in the row under the clock's banner, daynight.js HUD_TOP, so it never covers anything)
+  if (typeof hudTopOn === 'function' && hudTopOn()) { hudTopPlate(line, '#ffd8a0', '#c8642a'); return; }
   const y = isNight(game.profile) ? 82 : 70, wd = textW(line, 6.5) + 16;
   ctx.save(); ctx.fillStyle = 'rgba(30,8,8,0.7)'; rrect(ctx, VW / 2 - wd / 2, y - 6, wd, 12, 5); ctx.fill();
   ctx.strokeStyle = `rgba(255,180,90,${0.6 + 0.3 * Math.sin(now / 250)})`; ctx.lineWidth = 0.8; rrect(ctx, VW / 2 - wd / 2 + 0.4, y - 5.6, wd - 0.8, 11.2, 5); ctx.stroke(); ctx.restore();

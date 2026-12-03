@@ -122,7 +122,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             full = len(live) >= NET_GUESTS
             if u.path == '/net/info': return out(None, R['info'][:-1] + b', "full": true}' if full and R['info'].endswith(b'}') else R['info'])
             if u.path == '/net/join' and method == 'POST':
-                for k in [k for k in G if k not in live]: del G[k]   # (guests who vanished without a word make room)
+                # (guests who vanished without a word make room; an invader keeps their place 20 s, the hunt's reconnect grace,
+                # js/invasion.js INV.grace, 2026-12-03)
+                for k in [k for k in G if k not in live and not (G[k].get('inv') and time.time() - G[k]['seen'] < 20)]: del G[k]
                 if full: return out({ 'error': 'room full' }, code=409)
                 R['next'] += 1; new = 'g%d' % R['next']
                 G[new] = { 'hello': body, 'inq': [], 'seen': time.time(), 'inv': b'"invasion":1' in body }; return out({ 'ok': True, 'gid': new })   # (inv: an invader, js/invasion.js)

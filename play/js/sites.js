@@ -33,14 +33,30 @@ function planSites(w) {
 function placeSites(w) {
   const plan = SITE_PLAN[WORLD_SEED] || (SITE_PLAN[WORLD_SEED] = typeof lmSearch === 'function' ? lmSearch(() => planSites(w)) : planSites(w)), pr = window.GAME && GAME.profile, today = dayNo(), done = (pr && pr.sites) || {};
   w.sites = [];
-  for (const S of plan) {
+  // (2026-12-03, lag report HF5FUT: each of the ~130 pieces used to look through all ~36,000 objects of the Wilds for the ones making
+  // way for it, ~150 ms in all on a PC. Now the ground of every piece is known first, each object is checked only against the pieces
+  // near it (columns of SITE_BIN px), and the result is the same as placing the pieces one by one (landmarkPlace): an object that was
+  // there before makes way if any piece covers it; one a piece put in makes way only for a piece placed after it; the rest keep
+  // their order)
+  const rects = plan.map(S => { const R = REGIONS[S.ri]; return lmRect(S.at[0], S.at[1], SITES.pieces[R.zone][S.i]); });
+  const bins = new Map();
+  rects.forEach((r, k) => { for (let b = Math.floor(r[0] / SITE_BIN); b <= Math.floor(r[2] / SITE_BIN); b++) { if (!bins.has(b)) bins.set(b, []); bins.get(b).push(k); } });
+  const goneFrom = (o, from) => { const ks = bins.get(Math.floor(o.x / SITE_BIN)); if (!ks) return false; for (const k of ks) if (k >= from && lmGone(o, rects[k])) return true; return false; };
+  w.objects = w.objects.filter(o => !goneFrom(o, 0));
+  const putBy = new Map();
+  plan.forEach((S, k) => {
     const R = REGIONS[S.ri], L = SITES.pieces[R.zone][S.i], [rx, ry] = S.at, cx = (rx + SITES.chestAt[0]) * T, cy = (ry + SITES.chestAt[1]) * T;
-    landmarkPlace(w, R, rx, ry, L, R.zone, true);
-    if (done[S.key] === today || S.kind === 'ruin') continue;
+    const n0 = w.objects.length;
+    landmarkAdd(w, R, rx, ry, L, R.zone, true);
+    for (let i = n0; i < w.objects.length; i++) putBy.set(w.objects[i], k);
+    if (done[S.key] === today || S.kind === 'ruin') return;
     if (S.kind === 'cache') siteChest(w, S.key, cx, cy, false);
     else w.sites.push({ key: S.key, R, x: cx, y: cy, up: false, name: L.name });
-  }
+  });
+  w.objects = w.objects.filter(o => !putBy.has(o) || !goneFrom(o, putBy.get(o) + 1));
+  w._grid = null;
 }
+const SITE_BIN = 1024;
 function siteChest(w, key, x, y, lit) {
   const o = makeMapObject([3, 0, Math.round(x), Math.round(y)]); if (!o) return;
   Object.assign(o, { siteKey: key, campChest: lit }); w.objects.push(o); w._grid = null;

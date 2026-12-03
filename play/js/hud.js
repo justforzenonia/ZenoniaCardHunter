@@ -368,7 +368,9 @@ function drawHUD(a, side, now, label) {
       if (a.kind === 'player' && GAME.scene === 'world' && !GAME.menu && clicked(x2, cy, cw, 12)) { GAME.openMenu(inventoryMenu(GAME)); GAME.menu.tab = 'stats'; }   // click it: straight to STATS to spend them
     }
   }
-  if (world && GAME.world && !GAME.world.interior) drawAreaRibbon(label, now);
+  // (2026-12-03: out in the world the area's name is written on the clock's banner, daynight.js drawClock, so this ribbon is
+  // drawn only where that clock isn't)
+  if (world && GAME.world && !GAME.world.interior && typeof drawClock !== 'function') drawAreaRibbon(label, now);
   if (side === 0) drawComboCounter(a, now);
 }
 // Big combo counter (right side): punches in on every hit, warms from white to gold to red to rainbow,

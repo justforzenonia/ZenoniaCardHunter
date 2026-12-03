@@ -412,6 +412,8 @@ function fgIdleAsk() { const Q = FG_AHEAD; if (!Q.id && typeof requestIdleCallba
 function fgAheadRun(dl) {
   const Q = FG_AHEAD; Q.id = 0;
   if (FGRASS.off) return;
+  // (LAG REPORT HF5FUT, 2026-12-03: only for the ground on screen, as world.js bgIdlePaint; paused, so tendChunks asks again)
+  if (typeof bgShown === 'function' && !bgShown(Q.bg)) { Q.paused = true; return; }
   // (ROUND 2: in a menu this waits too, as world.js's ground jobs do: bgMenuWait; asked again once the menu is closed)
   if (typeof bgMenuWait === 'function' && bgMenuWait(Q.bg, { x: Q.cam }, Q.vw)) { Q.paused = true; return; }
   Q.paused = false;

@@ -233,7 +233,9 @@ function drawGoalCard(game, now) {
   const C = game.goalCard; if (!C) return false;
   if (!C.rang && typeof SFX !== 'undefined') { C.rang = true; if (C.head === 'TRY AGAIN') { if (SFX.retry) SFX.retry(); } else if (SFX.notice) SFX.notice(); }   // (soft music-box notes, settling home for TRY AGAIN, two rising otherwise: sfx.js)
   const t = now - C.at, show = C.show || GOAL_FX.show; if (t > show || game.scene !== 'world') { game.goalCard = null; return false; }
-  const k = Math.max(0, Math.min(1, t / GOAL_FX.slide, (show - t) / GOAL_FX.slide)), nx = Math.max(0, ((C.lines && C.lines.length) || 0) - 2), W = 320, H = 62 + nx * 11, x = VW / 2 - W / 2, y = 92 - (1 - k) * 20;   // (a third line makes the card a little taller)
+  const k = Math.max(0, Math.min(1, t / GOAL_FX.slide, (show - t) / GOAL_FX.slide)), nx = Math.max(0, ((C.lines && C.lines.length) || 0) - 2), W = 320, H = 62 + nx * 11, x = VW / 2 - W / 2, top = Math.max(92, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 3 : 0), y = top - (1 - k) * 20;   // (a third line makes the card a little taller)
+  // (2026-12-03: the card takes its place in the rows under the clock's banner, daynight.js HUD_TOP, and the message pills go under it)
+  if (typeof hudTopOn === 'function' && hudTopOn()) HUD_TOP.y = top + H + 4;
   ctx.save(); ctx.globalAlpha = k;
   // (dressed like the hub: dark glass with a warm glow at its head, gold corner swirls, a glassy bevel, and a divider with
   // little diamonds under the heading)

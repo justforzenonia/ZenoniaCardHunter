@@ -10,7 +10,7 @@
 //   patterns  a template literal `Healed ${n} HP` is stored as "Healed {0} HP"; the drawn "Healed 25 HP" matches it, and the
 //             pieces that filled the gaps are translated too when they are known words (item names, places…)
 //   CAPS      a name the code shouted with toUpperCase() is looked up as written, then matched against the known names
-const LANGS = [['en', 'English'], ['auto', 'Auto'], ['es', 'Español'], ['pt', 'Português'], ['fr', 'Français'], ['de', 'Deutsch'], ['fil', 'Filipino'], ['ja', '日本語']];
+const LANGS = [['en', 'English'], ['auto', 'Auto'], ['es', 'Español'], ['pt', 'Português'], ['fr', 'Français'], ['de', 'Deutsch'], ['fil', 'Filipino'], ['ja', '日本語'], ['vi', 'Tiếng Việt']];   // (vi: Vietnamese, 2026-12-02; drawn in Lato, see langpick.js LPK_FONT)
 const I18N = { lang: 'en', want: 'en', dict: null, pats: null, caps: null, out: new Set(), lines: new Set(), memo: new Map(), loading: null };
 // AUTO: the first of the device's languages the game has, else English
 function langAuto() {
@@ -29,7 +29,7 @@ function langRedraw() { I18N.memo.clear(); try { PIX.clear(); TEXTW_MEMO.clear()
 function langSet(want) {
   I18N.want = want || 'en';
   const code = I18N.want === 'auto' ? langAuto() : I18N.want;
-  I18N.lang = code; I18N.noPlural = code === 'ja' || code === 'fil'; I18N.dict = I18N.pats = I18N.caps = null; I18N.out.clear(); I18N.lines.clear(); langRedraw();
+  I18N.lang = code; I18N.noPlural = code === 'ja' || code === 'fil' || code === 'vi'; I18N.dict = I18N.pats = I18N.caps = null; I18N.out.clear(); I18N.lines.clear(); langRedraw();
   if (code === 'en') return;
   const ask = I18N.loading = code;
   fetch(`assets/lang/${code}.json`).then(r => r.json()).then(d => {

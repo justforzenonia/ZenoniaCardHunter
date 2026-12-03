@@ -401,6 +401,8 @@ function gevHud(game, now) {
   if (!game.menu) for (const e of L) { const key = `${e.id}@${e.start}`; if (!GEV_SEEN.has(key)) { GEV_SEEN.add(key); game.toast(e.toast, e.col); } }
   const T = s => (typeof tr === 'function' ? tr(s) : s);
   const line = `✦ ${L.map(e => T(e.hud)).join(' · ')}`, size = 7, wd = Math.round(textW(line, size) + 16);
+  // (2026-12-03: placed in the row under the clock's banner, daynight.js HUD_TOP, after the zone event's strip)
+  if (typeof hudTopOn === 'function' && hudTopOn()) { hudTopPlate(line, '#fff2c8', L[0].col || '#8a5210'); return; }
   const y = (isNight(pr) ? 82 : 70) + (w.event ? 14 : 0), x = Math.round(VW / 2 - wd / 2);
   ctx.save();
   ctx.fillStyle = 'rgba(12,8,24,0.86)'; rrect(ctx, x, y - 6.5, wd, 13, 5); ctx.fill();

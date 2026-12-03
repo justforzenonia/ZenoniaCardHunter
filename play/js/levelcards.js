@@ -21,11 +21,23 @@ function lvcWord(key, c, d) {
   try { const r = LVC_WORDS.hook(key, c, d); return r ? Object.assign({}, d, r) : d; } catch (e) { return d; }
 }
 const lvcHint = enter => `←→↑↓: choose · Enter: ${enter} · X×2: sell for Souls · B: turn the card   ·   Tab / [ ]: page   ·   Esc: close`;
-LVC.card = { x: LVC.cx - 50, y: LVC.S.y + 24, w: 100, h: 150 };   // the chosen card, centre stage
-LVC.cy = LVC.card.y + LVC.card.h / 2;
-LVC.handY = LVC.S.y + 200;                                          // the top of the hand along the bottom
-LVC.back = { x: LVC.cx - 80, y: LVC.S.y + 6, w: 160, h: 242 };   // turned over, bigger, over the stage
-LVC.left = { x: LVC.S.x + 14, w: 150 }; LVC.right = { x: LVC.S.x + LVC.S.w - 164, w: 150 };
+// THE DISPLAY CABINET (2026-12-03, the user: choosing level cards "doesn't feel right"; of four ideas they took the cabinet,
+// "keep the aesthetic", mock-ups tools/art/levelcab/mockups/). Every level card stands in its own glass case, five to a shelf,
+// two shelves (more shelves scroll); the chosen case lifts its card, unfound ones are dark silhouettes. On the right: the
+// chosen card big, its level medallion and plates, its buttons, and the LEVEL SLOT well below showing what is in the slot;
+// equipping flies the card out of its case into the well.
+LVC.cab = { x: LVC.S.x + 8, y: LVC.S.y + 8, cols: 5, shelves: 2, cw: 56, ch: 92, gx: 6, gy: 10 };
+LVC.cab.w = LVC.cab.cols * LVC.cab.cw + (LVC.cab.cols - 1) * LVC.cab.gx + 24;
+LVC.cab.h = LVC.cab.shelves * LVC.cab.ch + (LVC.cab.shelves - 1) * LVC.cab.gy + 40;
+LVC.rx = LVC.cab.x + LVC.cab.w + 10; LVC.rw = LVC.S.x + LVC.S.w - 8 - LVC.rx;
+// the chosen card, big, at the top of the right side (its plates beside it), and the slot well at the bottom
+LVC.card = { x: LVC.rx + 4, y: LVC.S.y + 26, w: 92, h: 138 };
+LVC.cx = LVC.card.x + LVC.card.w / 2; LVC.cy = LVC.card.y + LVC.card.h / 2;
+LVC.plates = { x: LVC.card.x + LVC.card.w + 8, w: LVC.rx + LVC.rw - (LVC.card.x + LVC.card.w + 8) };
+LVC.btnY = LVC.card.y + LVC.card.h + 16;
+LVC.well = { x: LVC.rx, y: LVC.S.y + 224, w: LVC.rw, h: 40 };
+LVC.back = { x: LVC.S.x + LVC.S.w / 2 - 80, y: LVC.S.y + 6, w: 160, h: 242 };   // turned over, bigger, over the stage
+LVC.left = { x: LVC.plates.x, w: LVC.plates.w }; LVC.right = { x: LVC.rx, w: LVC.rw };
 // (LVC.P was the old full-screen page's frame; kept only so code that still reads LVC.P.y does not break. Use lvcLabelY.)
 LVC.P = { x: 0, y: -10000, w: 0, h: 0 };
 // THE GODDESS'S HEART BUTTON (the user: "still don't see a menu to take you to the Goddess's Heart"): under the buttons once
@@ -33,7 +45,7 @@ LVC.P = { x: 0, y: -10000, w: 0, h: 0 };
 function lvcHeartBtn(pr) {
   if (typeof heartMenu !== 'function' || typeof HEART === 'undefined') return null;
   const c = lvcOwned(pr).find(x => hsTheme(x) === 'heart'); if (!c) return null;
-  return { c, x: LVC.right.x, y: LVC.S.y + 136, w: LVC.right.w, h: 18 };
+  return { c, x: LVC.rx, y: LVC.btnY + 24, w: LVC.rw, h: 18 };
 }
 const lvcBackShown = c => !!(c && HS_VIEW && HS_VIEW.uid === c.uid && HS_VIEW.back);
 const lvcOwned = pr => (pr.cards || []).filter(c => c && c.hl);
@@ -43,26 +55,32 @@ function lvcRows(pr) {
   for (const c of own) if (!seen.has(c)) rows.push({ th: hsTheme(c), c });
   return rows;
 }
-// a card's place in the hand along the bottom (the cards other than the chosen one, in order, in a gentle smile), and where
-// its `LV n` line sits; the chosen card's own cell is the big card
-function lvcCell(i) {
-  const pr = window.GAME && GAME.profile, n = pr ? lvcRows(pr).length : 7, M = window.GAME && GAME.menu, cur = M && M.tab === 'level' ? (M.cur || 0) : -1;
-  if (i === cur) { const K = LVC.card; return { ...K, px: K.x + K.w / 2, py: K.y + K.h / 2 }; }
-  const others = n - (cur >= 0 ? 1 : 0), k = cur >= 0 && i > cur ? i - 1 : i, t = others > 1 ? k / (others - 1) * 2 - 1 : 0;
-  const x = LVC.cx + t * LVC.spread, y = LVC.handY + t * t * 6;
-  return { x: x - LVC.sw / 2, y, w: LVC.sw, h: LVC.sh, px: x, py: y + LVC.sh / 2 };
+// the first shelf shown (more than two shelves of cards: the cabinet scrolls a shelf at a time to keep the chosen case in view)
+function lvcTop(m, n) {
+  const B = LVC.cab, last = Math.max(0, Math.ceil(n / B.cols) - B.shelves), sh = Math.floor((m.cur || 0) / B.cols);
+  let t = m.cabTop || 0; if (sh < t) t = sh; if (sh >= t + B.shelves) t = sh - B.shelves + 1;
+  return (m.cabTop = Math.max(0, Math.min(last, t)));
 }
-const lvcLabelY = i => lvcCell(i).y + LVC.sh + 6 + 0.4;
+// a card's glass case in the cabinet (null when its shelf is scrolled out of view); px / py its middle
+function lvcCell(i) {
+  const B = LVC.cab, M = window.GAME && GAME.menu, top = M && M.tab === 'level' ? (M.cabTop || 0) : 0;
+  const col = i % B.cols, sh = Math.floor(i / B.cols) - top; if (sh < 0 || sh >= B.shelves) return null;
+  const x = B.x + 12 + col * (B.cw + B.gx), y = B.y + 26 + sh * (B.ch + B.gy);
+  return { x, y, w: B.cw, h: B.ch, px: x + B.cw / 2, py: y + (B.ch - 14) / 2 };
+}
+// the card standing in a case (a little lifted when chosen)
+const lvcCaseCard = (C, on) => ({ x: C.x + (C.w - 44) / 2, y: C.y + 6 - (on ? 4 : 0), w: 44, h: 62 });
 // the page, opened on the first card you have (heart.js sets .cur after)
 function levelCardsMenu() { const pr = window.GAME && GAME.profile, rows = pr ? lvcRows(pr) : [], I = inventoryMenu(); I.tab = 'level'; I.cur = Math.max(0, rows.findIndex(r => r.c)); I.touched = true; return I; }
 // the buttons down the right of the stage: the level slot, sell, turn the card
 function lvcButtons(pr, c, m) {
-  const x = LVC.right.x, w = LVC.right.w, y0 = LVC.S.y + 56, B = [];
+  // (the cabinet: three side by side under the chosen card)
+  const bw = (LVC.rw - 8) / 3, y = LVC.btnY, at = i => LVC.rx + i * (bw + 4), B = [];
   if (!c) return B;
   const on = pr.lvSlot === c.uid, n = lsWorth(c), ok = (c.hl.lv || 1) >= LSELL.minLv, armed = ok && lsArmed(m, c);
-  B.push({ label: on ? 'Take out of slot' : 'Equip to slot', act: on ? 'off' : 'on', col: on ? '#ffb88a' : LV.col, primary: !on, hint: 'Enter', x, y: y0, w, h: 18 });
-  B.push({ label: !ok ? `Sell (from LV ${LSELL.minLv})` : armed ? `Again: +${n} Souls` : `Sell: ${n} Souls`, act: 'sell', col: LSELL.col, armed, primary: armed, hint: 'X', x, y: y0 + 25, w, h: 18 });
-  B.push({ label: HS_VIEW && HS_VIEW.uid === c.uid && HS_VIEW.back ? 'Turn it back' : 'Turn the card', act: 'flip', col: '#ffe9a8', hint: 'B', x, y: y0 + 50, w, h: 18 });
+  B.push({ label: on ? 'Take out' : 'Equip', act: on ? 'off' : 'on', col: on ? '#ffb88a' : LV.col, primary: !on, hint: 'Enter', x: at(0), y, w: bw, h: 18 });
+  B.push({ label: !ok ? `Sell: LV ${LSELL.minLv}+` : armed ? `Again: +${n}` : `Sell: ${n}`, act: 'sell', col: LSELL.col, armed, primary: armed, hint: 'X', x: at(1), y, w: bw, h: 18 });
+  B.push({ label: HS_VIEW && HS_VIEW.uid === c.uid && HS_VIEW.back ? 'Turn back' : 'Turn', act: 'flip', col: '#ffe9a8', hint: 'B', x: at(2), y, w: bw, h: 18 });
   return B;
 }
 // I2 (batch 5, 2026-11-27): the Soul Altar's path to a level card (altar.js soulAltarPaths), shown here for a card not yet
@@ -73,7 +91,7 @@ function lvcPath(pr, th) {
 }
 function lvcAltarBtn(R) {
   if (typeof soulAltarMenu !== 'function' || typeof SALT !== 'object' || !SALT.order.includes(R.th)) return null;
-  return { label: 'Soul Altar: its path', act: 'altar', col: '#d8c8ff', primary: true, hint: 'Enter', x: LVC.right.x, y: LVC.S.y + 56, w: LVC.right.w, h: 18 };
+  return { label: 'Soul Altar: its path', act: 'altar', col: '#d8c8ff', primary: true, hint: 'Enter', x: LVC.rx, y: LVC.btnY, w: LVC.rw, h: 18 };
 }
 function lvcOpenAltar(game, m, th) {
   const A = soulAltarMenu(); A.cur = Math.max(0, SALT.order.indexOf(th));
@@ -89,16 +107,28 @@ function updateLevelCards(game, m) {
   if (m.type === 'lvcards') { const L = levelCardsMenu(); L.cur = m.cur || L.cur; game.closeMenu(); game.openMenu(L); return; }   // (an older way in: the full-screen page is gone)
   const pr = game.profile, rows = lvcRows(pr), n = rows.length, k = navInput(), n0 = m.cur;
   m.cur = clamp(m.cur || 0, 0, n - 1);
-  if (k.l || k.u) m.cur = (m.cur + n - 1) % n; if (k.r || k.d) m.cur = (m.cur + 1) % n;
+  // (the cabinet: left / right along the shelves, up / down a shelf)
+  const cols = LVC.cab.cols;
+  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
+  if (k.u && m.cur - cols >= 0) m.cur -= cols; if (k.d) m.cur = Math.min(n - 1, m.cur + cols);
+  lvcTop(m, n);
   // the Goddess's Heart button: straight to her screen (set in her slot first, as heart.js does)
   const HB = lvcHeartBtn(pr);
   if (HB && !lvcBackShown(rows[m.cur] && rows[m.cur].c) && clicked(HB.x, HB.y, HB.w, HB.h)) {
     if (pr.heartSlot !== HB.c.uid) heartSet(game, HB.c);
     const H = heartMenu(); H.from = 'lvcards'; H.lvCur = m.cur; H.backTab = m.backTab; H.zBack = m.zBack; HS_VIEW = null; game.closeMenu(); game.openMenu(H); return;
   }
-  if (!lvcBackShown(rows[m.cur] && rows[m.cur].c)) { let pick = -1; rows.forEach((r, i) => { if (i === m.cur) return; const C = lvcCell(i); if (clicked(C.x - 3, C.y - 3, C.w + 6, C.h + 14)) pick = i; }); if (pick >= 0) m.cur = pick; }
-  if (m.cur !== n0) { m.lsAsk = null; HS_VIEW = null; return; }
+  // a tap on a case chooses it; a second tap on the chosen case puts its card in the level slot (taking it out stays on the
+  // button and Enter, so a careless double tap never takes it back out)
+  let again = false;
+  if (!lvcBackShown(rows[m.cur] && rows[m.cur].c)) {
+    let pick = -1;
+    rows.forEach((r, i) => { const C = lvcCell(i); if (C && clicked(C.x - 2, C.y - 2, C.w + 4, C.h + 2)) pick = i; });
+    if (pick >= 0 && pick !== m.cur) m.cur = pick; else if (pick >= 0) again = true;
+  }
+  if (m.cur !== n0) { m.lsAsk = null; HS_VIEW = null; lvcTop(m, n); return; }
   const c = rows[m.cur] && rows[m.cur].c;
+  if (again && c && !(c.hl && c.hl.theme === 'heart')) { m.lsAsk = null; if (pr.lvSlot !== c.uid) lvcOn(game, m, c); return; }
   if (!c) { const AB = rows[m.cur] && lvcAltarBtn(rows[m.cur]); if (AB && (k.ok || clicked(AB.x, AB.y, AB.w, AB.h))) lvcOpenAltar(game, m, rows[m.cur].th); return; }   // I2
   let act = null;
   // (turned over, the card fills the middle of the stage: a tap on it turns it back, and the buttons are hidden)
@@ -106,10 +136,20 @@ function updateLevelCards(game, m) {
   else { for (const b of lvcButtons(pr, c, m)) if (clicked(b.x, b.y, b.w, b.h)) act = b.act; const K = LVC.card; if (!act && clicked(K.x, K.y, K.w, K.h)) act = 'flip'; }
   if (!act) { if (k.ok) act = pr.lvSlot === c.uid ? 'off' : 'on'; else if (hit('KeyX', 'Delete')) act = 'sell'; else if (hit('KeyB')) act = 'flip'; }
   if (act !== 'sell' && act) m.lsAsk = null;
-  if (act === 'on') lvEquip(game, c.uid);
-  else if (act === 'off') { pr.deck = pr.deck.filter(u => u !== c.uid); pr.lvSlot = null; game.toast(`${cardName(c)} taken out of the level slot`, '#c9c1a8'); if (game.refreshPlayer) game.refreshPlayer(); game.save(); }
+  if (act === 'on') lvcOn(game, m, c);
+  else if (act === 'off') lvcOff(game, c);
   else if (act === 'sell') lsSell(game, m, c);
   else if (act === 'flip') lvcFlip(c);
+}
+// into the level slot: the card flies out of its case into the LEVEL SLOT well (LVC.fly, drawn by drawLevelCards)
+function lvcOn(game, m, c) {
+  if (!lvEquip(game, c.uid)) return;
+  const rows = lvcRows(game.profile), i = rows.findIndex(r => r.c === c), C = i >= 0 ? lvcCell(i) : null;
+  LVC.fly = { c, t0: performance.now(), from: C ? lvcCaseCard(C, true) : { ...LVC.card } };
+}
+function lvcOff(game, c) {
+  const pr = game.profile; pr.deck = pr.deck.filter(u => u !== c.uid); pr.lvSlot = null; LVC.fly = null;
+  game.toast(`${cardName(c)} taken out of the level slot`, '#c9c1a8'); if (game.refreshPlayer) game.refreshPlayer(); game.save();
 }
 // DEPTH (2026-11-27, the user: "the menu seems flat"; built from the mock-up they asked for): the numbers sit in a framed,
 // sunken panel with small headings, the big card stands on a little wooden stand with a soft glow behind it, and each card of
@@ -245,73 +285,119 @@ function lvcMedal(x, y, L, ink) {
   for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, r2 = i % 6 ? R - 1.6 : R - 3; ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * R, y + Math.sin(a) * R); ctx.lineTo(x + Math.cos(a) * r2, y + Math.sin(a) * r2); ctx.stroke(); }
   text('LEVEL', x, y - 6.5, LVC_VD, 5.5); text(String(L), x, y + 4, '#ffffff', L >= 100 ? 9 : L >= 10 ? 11 : 12);
 }
-// the whole tab
+// the whole tab: the cabinet on the left, the chosen card and its slot on the right
 function drawLevelCards(game, m, now) {
   const pr = game.profile, rows = lvcRows(pr), R = rows[m.cur], c = R && R.c, found = rows.filter(r => r.c).length, S = LVC.S, ink = c ? lvcInk(c) : LVC.col;
   lvcStage(now);
   if (c && lvcBackShown(c)) {
     // turned over: its powers, big enough to read, in the middle of the stage
     const KB = LVC.back; drawCardFront(c, KB.x, KB.y, KB.w, KB.h, now, { detail: true });
-    text('Tap the card or press B to turn it back', LVC.cx, S.y + S.h - 8, '#d8c8f0', 7);
-    { const W = lvcWord('hint', c, { enter: c ? 'level slot' : 'the Soul Altar', col: '#c9c1a8' }); text(lvcHint(W.enter), VW / 2, 350, W.col, 7); }
+    text('Tap the card or press B to turn it back', S.x + S.w / 2, S.y + S.h - 8, '#d8c8f0', 7);
+    { const W = lvcWord('hint', c, { enter: 'level slot', col: '#c9c1a8' }); text(lvcHint(W.enter), VW / 2, 350, W.col, 7); }
     return;
   }
-  // I2 (batch 5, 2026-11-27): a card not yet yours shows the Soul Altar's path to it here (lvcPath), so this tab is the one home
-  const P0 = !c && R ? lvcPath(pr, R.th) : null;
-  goldTitle(c ? (HS_NAMES[R.th] || cardName(c)) : P0 && P0.open && R ? (HS_NAMES[R.th] || 'Not found yet') : 'Not found yet', LVC.cx, S.y + 12, 12, now);
-  // the chosen card, big, on its pedestal
-  const K = LVC.card;
+  lvcCabinet(pr, rows, m, now, found);
+  // ---- the right side
+  const RX = LVC.rx, RW = LVC.rw, K = LVC.card, P0 = !c && R ? lvcPath(pr, R.th) : null;
+  goldTitle(c ? (HS_NAMES[R.th] || cardName(c)) : P0 && P0.open && R ? (HS_NAMES[R.th] || 'Not found yet') : 'Not found yet', RX + RW / 2, S.y + 12, 11, now);
+  const fly = LVC.fly && now - LVC.fly.t0 < LVC.flyMs ? LVC.fly : null;
   if (c) {
-    // (drawn at the size its words were laid out for, then shrunk as one picture: words never go below their readable
-    // size, so drawn small they spilled out of the frame; the user: "words are out the frame")
-    { const FW = 124, FH = 186; ctx.save(); ctx.translate(K.x, K.y); ctx.scale(K.w / FW, (K.h - 6) / FH); drawCardFront(c, 0, 0, FW, FH, now, { detail: true }); ctx.restore(); }
-  } else { lvcInset(K.x + 8, K.y + 8, K.w - 16, K.h - 16, 6); text('? ? ?', LVC.cx, K.y + K.h / 2, '#8a8270', 12); }
-  // the hand: every other level card along the bottom
-  rows.forEach((r, i) => {
-    if (i === m.cur) return;
-    const C = lvcCell(i), slot = r.c && pr.lvSlot === r.c.uid;
-    if (r.c) {
-      drawTFCard(r.c, C.x, C.y, C.w, C.h, now, {});
-      { const W = lvcWord('handLv', r.c, { s: `LV ${r.c.hl.lv || 1}`, col: slot ? '#ffd23f' : LVC.col }); text(W.s, C.x + C.w / 2, lvcLabelY(i), W.col, 6.5); }
-      if (slot) { ctx.fillStyle = 'rgba(10,6,16,0.9)'; rrect(ctx, C.px - 15, C.y - 9, 30, 8, 3); ctx.fill(); text('IN SLOT', C.px, C.y - 5, '#ffd23f', 5.5); }
-    } else { lvcInset(C.x, C.y, C.w, C.h, 4); text('?', C.px, C.y + C.h / 2, '#6a6458', 10); }
-  });
-  // left: the level medallion and the numbers
-  const L0 = LVC.left;
-  if (c) {
-    const H = c.hl, L = H.lv || 1, slot = pr.lvSlot === c.uid;
-    lvcMedal(L0.x + L0.w / 2, S.y + 50, L, ink);
-    lvcPlate(L0.x, S.y + 76, L0.w, 24, 'kills', `KILLS TO LV ${L + 1}`, `${H.k || 0} / ${HSOUL.need(L)}`, '#f0e8d4');
-    { const bx = L0.x + 28, bw = L0.w - 34, bar = Math.min(1, (H.k || 0) / HSOUL.need(L)); ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, bx, S.y + 98, bw, 2, 1); ctx.fill(); ctx.fillStyle = LVC_V; rrect(ctx, bx, S.y + 98, Math.max(2, bw * bar), 2, 1); ctx.fill(); }
-    { const W = lvcWord('power', c, { icon: 'power', label: 'POWER', val: `x${hsoulPow(L).toFixed(2)}`, col: '#d8c8f0' }); lvcPlate(L0.x, S.y + 104, L0.w, 24, W.icon, W.label, W.val, W.col); }
-    { const W = lvcWord('slotVal', c, { s: slot ? 'IN THE LEVEL SLOT' : 'not equipped', col: slot ? '#ffd23f' : '#9a917c', slot }); lvcPlate(L0.x, S.y + 132, L0.w, 24, 'slot', 'SLOT', W.s, W.col); }
-    lvcPlate(L0.x, S.y + 160, L0.w, 24, (x, y) => hsInfinity(x, y, 3.4, 0.9, '#7fe8ff'), H.reborn ? `REBORN · ${H.soldSouls} SOULS` : 'REBORN', H.reborn ? `${H.reborn}x · best LV ${H.best}` : 'not yet', H.reborn ? '#6affc0' : '#9a917c');
-    { const W = lvcWord('grows', c, { s: 'Grows from kills while it is in the level slot', col: '#d8f4e8' }); text(W.s, LVC.cx, S.y + 189, W.col, 7); }
-  } else if (P0) {
-    // I2: how to win it, how close you are, its steps and its letter (from the Soul Altar, altar.js soulAltarPaths / lvmail.js)
-    const cx0 = L0.x + L0.w / 2, how = P0.open ? P0.how : (P0.hint || 'A path not yet found'), lines = wrap(how, L0.w - 6, 7).slice(0, 4);
-    lines.forEach((ln, i) => text(ln, cx0, S.y + 34 + i * 10, '#e8dcc8', 7));
-    let y = S.y + 38 + lines.length * 10;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, L0.x + 10, y, L0.w - 20, 4, 2); ctx.fill();
-    ctx.fillStyle = P0.ready ? '#ffd860' : LVC.col; rrect(ctx, L0.x + 10, y, Math.max(2, (L0.w - 20) * clamp(P0.f || 0, 0, 1)), 4, 2); ctx.fill();
-    y += 12; text(P0.line, cx0, y, '#d8c8f0', fitSize(P0.line, L0.w, 7, 7)); y += 12;
-    if (P0.open && P0.steps) for (const [d, s] of P0.steps.slice(0, 4)) { const str = `${d ? '✓' : '○'} ${s}`; text(str, L0.x + 4, y, d ? '#9ff0d0' : '#cfc2e8', 7, 'left'); y += 10; }
-    if (typeof lvMailState === 'function' && R) { const ms = lvMailState(pr, R.th); text(`✉ ${ms.line}`, cx0, Math.max(y + 4, S.y + 178), ms.k === 'waiting' ? '#ffd27a' : ms.k === 'got' ? '#9ff0d0' : '#b8aed0', fitSize(`✉ ${ms.line}`, L0.w + 10, 7, 7)); }
-  } else {
-    text('Keep hunting:', L0.x + L0.w / 2, S.y + 70, '#bcae94', 7); text('this level card', L0.x + L0.w / 2, S.y + 82, '#bcae94', 7); text('is not yours yet', L0.x + L0.w / 2, S.y + 94, '#bcae94', 7);
+    // (drawn at the size its words were laid out for, then shrunk as one picture: words never go below their readable size)
+    { const FW = 124, FH = 186; ctx.save(); ctx.translate(K.x, K.y); ctx.scale(K.w / FW, K.h / FH); drawCardFront(c, 0, 0, FW, FH, now, { detail: true }); ctx.restore(); }
+    const H = c.hl, L = H.lv || 1, slot = pr.lvSlot === c.uid, PX = LVC.plates.x, PW = LVC.plates.w;
+    lvcMedal(PX + PW / 2, K.y + 21, L, ink);
+    lvcPlate(PX, K.y + 46, PW, 22, 'kills', `KILLS TO LV ${L + 1}`, `${H.k || 0} / ${HSOUL.need(L)}`, '#f0e8d4');
+    { const bx = PX + 24, bw = PW - 28, bar = Math.min(1, (H.k || 0) / HSOUL.need(L)); ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, bx, K.y + 66, bw, 2, 1); ctx.fill(); ctx.fillStyle = LVC_V; rrect(ctx, bx, K.y + 66, Math.max(2, bw * bar), 2, 1); ctx.fill(); }
+    { const W = lvcWord('power', c, { icon: 'power', label: 'POWER', val: `x${hsoulPow(L).toFixed(2)}`, col: '#d8c8f0' }); lvcPlate(PX, K.y + 72, PW, 22, W.icon, W.label, W.val, W.col); }
+    { const W = lvcWord('slotVal', c, { s: slot ? 'IN THE SLOT' : 'not equipped', col: slot ? '#ffd23f' : '#9a917c', slot }); lvcPlate(PX, K.y + 98, PW, 22, 'slot', 'SLOT', W.s, W.col); }
+    lvcPlate(PX, K.y + 124, PW, 22, (x, y) => hsInfinity(x, y, 3.4, 0.9, '#7fe8ff'), H.reborn ? `REBORN · ${H.soldSouls}` : 'REBORN', H.reborn ? `${H.reborn}x · best ${H.best}` : 'not yet', H.reborn ? '#6affc0' : '#9a917c');
+    for (const b of lvcButtons(pr, c, m)) lvcButton(b, now);
+  } else if (K) {
+    // not found yet: a dark silhouette, and the Soul Altar's path to it (altar.js soulAltarPaths / lvmail.js)
+    ctx.fillStyle = '#0b0714'; rrect(ctx, K.x, K.y, K.w, K.h, 6); ctx.fill(); ctx.strokeStyle = hexA(LVC_V, 0.3); ctx.lineWidth = 0.8; rrect(ctx, K.x + 0.5, K.y + 0.5, K.w - 1, K.h - 1, 6); ctx.stroke();
+    text('? ? ?', K.x + K.w / 2, K.y + K.h / 2, '#6a5a8a', 12);
+    const PX = LVC.plates.x, PW = LVC.plates.w;
+    if (P0) {
+      const how = P0.open ? P0.how : (P0.hint || 'A path not yet found'), lines = wrap(how, PW, 7).slice(0, 6);
+      lines.forEach((ln, i) => text(ln, PX, K.y + 6 + i * 10, '#e8dcc8', 7, 'left'));
+      let y = K.y + 12 + lines.length * 10;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, PX, y, PW, 4, 2); ctx.fill();
+      ctx.fillStyle = P0.ready ? '#ffd860' : LVC.col; rrect(ctx, PX, y, Math.max(2, PW * clamp(P0.f || 0, 0, 1)), 4, 2); ctx.fill();
+      y += 12; text(P0.line, PX, y, '#d8c8f0', fitSize(P0.line, PW, 7, 7), 'left'); y += 12;
+      if (P0.open && P0.steps) for (const [d, s2] of P0.steps.slice(0, 3)) { const str = `${d ? '✓' : '○'} ${s2}`; text(str, PX, y, d ? '#9ff0d0' : '#cfc2e8', fitSize(str, PW, 7, 7), 'left'); y += 10; }
+      if (typeof lvMailState === 'function' && R) { const ms = lvMailState(pr, R.th); text(`✉ ${ms.line}`, RX, K.y + K.h + 6, ms.k === 'waiting' ? '#ffd27a' : ms.k === 'got' ? '#9ff0d0' : '#b8aed0', fitSize(`✉ ${ms.line}`, RW, 7, 7), 'left'); }
+    } else { text('Keep hunting:', PX, K.y + 10, '#bcae94', 7, 'left'); text('this level card', PX, K.y + 22, '#bcae94', 7, 'left'); text('is not yours yet', PX, K.y + 34, '#bcae94', 7, 'left'); }
+    { const AB = R ? lvcAltarBtn(R) : null; if (AB) lvcButton(AB, now); }
   }
-  // right: how many are found, the buttons, the Goddess's Heart
-  const R0 = LVC.right;
-  text(`${found} of ${rows.length} found`, R0.x + R0.w / 2, S.y + 38, '#d8c8f0', 7);
-  if (c) for (const b of lvcButtons(pr, c, m)) lvcButton(b, now);
-  { const AB = !c && R ? lvcAltarBtn(R) : null; if (AB) lvcButton(AB, now); }   // I2: the Soul Altar, for a card not yet yours
   { const HB = lvcHeartBtn(pr); if (HB) lvcButton({ label: "♥ Goddess's Heart", col: HEART.col, primary: true, x: HB.x, y: HB.y, w: HB.w, h: HB.h }, now); }
-  text('They grow without end', R0.x + R0.w / 2, S.y + 168, LVC_VD, 7); text('sell one: reborn at LV 1', R0.x + R0.w / 2, S.y + 179, LVC_VD, 7);
+  // the LEVEL SLOT well: what is in the slot now (a card flying into it lands there)
+  { const Wl = LVC.well, sc = typeof lvCard === 'function' ? lvCard(pr) : null;
+    lvcFrame(Wl.x, Wl.y, Wl.w, Wl.h, !!fly);
+    text(`LEVEL SLOT · key ${LV.label}`, Wl.x + 8, Wl.y + 9, LVC_VD, 7, 'left');
+    if (sc && !fly) { drawTFCard(sc, Wl.x + Wl.w - 30, Wl.y + 3, 24, 34, now, {}); const nm = HS_NAMES[hsTheme(sc)] || cardName(sc); text(nm, Wl.x + 8, Wl.y + 26, '#ffd23f', fitSize(nm, Wl.w - 44, 8, 7), 'left'); }
+    else if (!sc) text('empty: choose a card and press Enter', Wl.x + 8, Wl.y + 26, '#9a917c', 7, 'left'); }
+  // the card flying out of its case into the well, a little arc up and a ring when it lands
+  if (fly) {
+    const q = Math.min(1, (now - fly.t0) / LVC.flyMs), e = 1 - Math.pow(1 - q, 3), A = fly.from, Wl = LVC.well, B = { x: Wl.x + Wl.w - 30, y: Wl.y + 3, w: 24, h: 34 };
+    const x = A.x + (B.x - A.x) * e, y = A.y + (B.y - A.y) * e - Math.sin(Math.PI * e) * 26, w = A.w + (B.w - A.w) * e, h = A.h + (B.h - A.h) * e;
+    ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = lvcInk(fly.c); ctx.fillRect(x - 2, y + h - 1, w + 4, 2); ctx.restore();
+    drawTFCard(fly.c, x, y, w, h, now, {});
+  } else if (LVC.fly && now - LVC.fly.t0 < LVC.flyMs + 380) {
+    const q = (now - LVC.fly.t0 - LVC.flyMs) / 380, Wl = LVC.well, cx = Wl.x + Wl.w - 18, cy = Wl.y + 20;
+    ctx.save(); ctx.globalAlpha = 1 - q; ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, 10 + q * 16, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
   // the Souls burst after a sale (levelsell.js keeps it on m)
   const t = m.lsFx ? now - m.lsFx : 1e9;
-  if (c && t < 1400) { const q = t / 1400; ctx.save(); ctx.globalAlpha = 1 - q; ctx.strokeStyle = LSELL.col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(LVC.cx, LVC.cy, 70 * (1 - q) + 10, 0, Math.PI * 2); ctx.stroke(); text(`+${m.lsFxN} Souls`, LVC.cx, LVC.cy - 30 - q * 20, LSELL.col, 10); ctx.restore(); }
+  if (t < 1400) { const q = t / 1400; ctx.save(); ctx.globalAlpha = 1 - q; ctx.strokeStyle = LSELL.col; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(LVC.cx, LVC.cy, 70 * (1 - q) + 10, 0, Math.PI * 2); ctx.stroke(); text(`+${m.lsFxN} Souls`, LVC.cx, LVC.cy - 30 - q * 20, LSELL.col, 10); ctx.restore(); }
   // the hint line of the book (drawInventory has none for this tab; A9: heart.js changes its words through lvcWord 'hint')
   { const W = lvcWord('hint', c, { enter: c ? 'level slot' : 'the Soul Altar', col: '#c9c1a8' }); text(lvcHint(W.enter), VW / 2, 350, W.col, 7); }
+}
+LVC.flyMs = 520;
+// the cabinet: a thin-line frame with corner brackets and a header plate, two lit glass shelves, one case per level card
+function lvcCabinet(pr, rows, m, now, found) {
+  const B = LVC.cab, n = rows.length, top = lvcTop(m, n), more = Math.ceil(n / B.cols) > B.shelves;
+  lvcFrame(B.x, B.y, B.w, B.h, true);
+  { const hw = 144, hx = B.x + B.w / 2 - hw / 2;
+    ctx.fillStyle = 'rgba(10,6,20,0.92)'; ctx.fillRect(hx, B.y - 7, hw, 14); ctx.strokeStyle = hexA(LVC_V, 0.9); ctx.lineWidth = 0.8; ctx.strokeRect(hx + 0.5, B.y - 6.5, hw - 1, 13);
+    text(`LEVEL CARD CABINET · ${found} / ${n}`, B.x + B.w / 2, B.y + 0.5, LVC_VL, 7); }
+  for (let r = 0; r < B.shelves; r++) {
+    const y = B.y + 26 + r * (B.ch + B.gy) + B.ch;
+    ctx.fillStyle = 'rgba(40,24,70,0.75)'; ctx.fillRect(B.x + 6, y, B.w - 12, 4);
+    ctx.fillStyle = hexA(LVC_V, 0.8); ctx.fillRect(B.x + 6, y, B.w - 12, 0.8);
+  }
+  rows.forEach((row, i) => {
+    const C = lvcCell(i); if (!C) return;
+    const on = i === m.cur, slot = row.c && pr.lvSlot === row.c.uid, gh = C.h - 14, flying = LVC.fly && LVC.fly.c === row.c && now - LVC.fly.t0 < LVC.flyMs;
+    // the glass case and a soft sheen across it
+    ctx.fillStyle = on ? 'rgba(120,90,200,0.16)' : 'rgba(90,70,160,0.08)'; ctx.fillRect(C.x, C.y, C.w, gh);
+    ctx.strokeStyle = hexA(LVC_V, on ? 1 : 0.4); ctx.lineWidth = on ? 1 : 0.7; ctx.strokeRect(C.x + 0.5, C.y + 0.5, C.w - 1, gh - 1);
+    ctx.save(); ctx.beginPath(); ctx.rect(C.x, C.y, C.w, gh); ctx.clip(); ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(C.x + 6, C.y + gh + 14); ctx.lineTo(C.x + C.w, C.y + 10); ctx.stroke();
+    ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(C.x + 16, C.y + gh + 14); ctx.lineTo(C.x + C.w + 10, C.y + 10); ctx.stroke(); ctx.restore();
+    const K = lvcCaseCard(C, on);
+    if (row.c) {
+      if (!flying) {
+        if (on) { ctx.save(); ctx.globalAlpha = 0.3; ctx.fillStyle = lvcInk(row.c); ctx.fillRect(K.x - 2, K.y + K.h + 1, K.w + 4, 2); ctx.restore(); }
+        drawTFCard(row.c, K.x, K.y, K.w, K.h, now, {});
+      }
+      const W = lvcWord('handLv', row.c, { s: `LV ${row.c.hl.lv || 1}`, col: slot ? '#ffd23f' : LVC_VL });
+      text(W.s, C.x + C.w / 2, C.y + C.h - 6, W.col, fitSize(W.s, C.w + 4, 7, 7));
+      if (slot) { ctx.fillStyle = 'rgba(10,6,16,0.92)'; ctx.fillRect(C.x + C.w / 2 - 18, C.y - 5, 36, 10); ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.6; ctx.strokeRect(C.x + C.w / 2 - 17.5, C.y - 4.5, 35, 9); text('IN SLOT', C.x + C.w / 2, C.y + 0.5, '#ffd23f', 7); }
+    } else {
+      // not found yet: a dark silhouette
+      ctx.fillStyle = '#0b0714'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill();
+      ctx.strokeStyle = hexA(LVC_V, 0.25); ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.5, K.y + 0.5, K.w - 1, K.h - 1, 3); ctx.stroke();
+      text('?', K.x + K.w / 2, K.y + K.h / 2, '#6a5a8a', 12); text('not found', C.x + C.w / 2, C.y + C.h - 6, '#8a7aa8', 7);
+    }
+    if (on) lvcBrackets(C.x - 2, C.y - 2, C.w + 4, gh + 4, LVC_VL, 5);
+  });
+  // more shelves than fit: small arrows at the cabinet's right edge
+  if (more) {
+    const last = Math.ceil(n / B.cols) - B.shelves;
+    if (top > 0) text('▲', B.x + B.w - 8, B.y + 18, LVC_VL, 7);
+    if (top < last) text('▼', B.x + B.w - 8, B.y + B.h - 10, LVC_VL, 7);
+  }
+  { const W = lvcWord('grows', rows[m.cur] && rows[m.cur].c, { s: 'They grow from kills while in the level slot, without end', col: '#d8f4e8' }); text(W.s, B.x + B.w / 2, B.y + B.h + 12, W.col, 7); }
 }
 
 // ---- the tab in the book: ∞ LEVEL, right after CARDS (nine tabs now, a little narrower, HOME still last)

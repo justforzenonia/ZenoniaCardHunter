@@ -235,10 +235,10 @@
       else if (t < EB.charge + EB.toss + EB.burst) { show = false; burstK = (t - EB.charge - EB.toss) / EB.burst; planetK = 1 - burstK; }
       else if (t < EB.charge + EB.toss + EB.burst + EB.rebuild) { show = false; planetK = (t - EB.charge - EB.toss - EB.burst) / EB.rebuild; }
       else show = false;
-      // the hero: arms raised (two poses) while gathering, bowed forward with a little lunge for the throw
+      // the hero: one still hands-up frame while gathering (2026-12-03: no more swapping between two poses), bowed forward with a little lunge for the throw
       const throwing = t >= EB.charge && t < EB.charge + EB.toss + EB.burst * 0.6;
       const lunge = t < EB.charge ? 0 : t < EB.charge + EB.toss ? 8 * Math.sin(Math.min(1, (t - EB.charge) / EB.toss) * Math.PI / 2) : t < EB.charge + EB.toss + EB.burst ? 8 * (1 - (t - EB.charge - EB.toss) / EB.burst) : 0;
-      const pic = heroPics[throwing ? 2 : Math.floor(now / 700) % 2]; if (pic && EB.heroAt !== pic) { hero.src = pic; EB.heroAt = pic; }
+      const pic = heroPics[throwing ? 2 : 0]; if (pic && EB.heroAt !== pic) { hero.src = pic; EB.heroAt = pic; }
       hero.style.transform = `translateY(${bob + lunge}px)`; hero.style.opacity = String(0.9 * Math.min(1, 0.4 + f));
       orb.style.display = show ? '' : 'none';
       if (show) { drawOrb(size * ok, now); orb.style.left = ox + 'px'; orb.style.top = oy + 'px'; }

@@ -41,9 +41,9 @@ const TIPS = {
   dash:     ['DASH OUT!', 'Taking a beating? Shift dashes you free, even while you are being hit or knocked down.'],
   // right in front of you
   well:     ['OLD WELL', 'A "!" means a well is ready: press Enter. It may hold a card, or gold and food with a boss, or a lost pet that needs a Rope (Grocer, 2,500 G). It refills after 24 in-game hours.'],
-  animal:   ['WILD ANIMAL', 'Press Enter beside a wild animal to lead it. Walk it to the butcher beside your farm for meat: cow 6, pig 4, sheep and llama 3, chicken 1.'],
+  animal:   ['WILD ANIMAL', 'Press Enter beside a wild animal to lead it. Walk it to the butcher in any town for meat: cow 6, pig 4, sheep and llama 3, chicken 1.'],
   leading:  ['LEADING', 'Enemies hunt a led animal on sight, and if its health runs out it is gone. You cannot teleport while leading, so walk it home. Enter beside it lets it go.'],
-  butcher:  ['BUTCHER', 'Press Enter here and every animal you are leading becomes Raw Meat for your kitchen.'],
+  butcher:  ['BUTCHER', 'Press Enter here and every animal you are leading becomes Raw Meat for your kitchen. With none, the butcher sells and buys meat. Every town has one.'],
   totem:    ['CURSED GROUND', 'Inside a skull totem\'s purple ring your DEF counts for 20% less. Step out to shake it off.'],
   alpha:    ['ALPHA MONSTER', 'Alphas take a quarter of the damage and hit twice as hard, but always drop a card, gear, a relic, gold and coins.'],
   spring:   ['HEALING SPRING', 'Stand in the pond to heal and grow stronger. It only stays a short while, so use it while the light lasts.'],

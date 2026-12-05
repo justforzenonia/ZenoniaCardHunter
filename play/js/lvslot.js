@@ -72,18 +72,24 @@ function lvCast(game, w, a) {
   if (now < LV.readyAt) { LV.poke = now; return; }
   if (a.mp < sp.mp) { floatText(w, a.x, a.y - 44, 'Not enough MP', '#7fb6ff', 8); a.mpShort = { at: now, need: sp.mp }; return; }
   a.mp -= sp.mp; LV.readyAt = now + sp.cd * (1 - (a.cdr || 0) / 100); LV.castAt = now; LV.cdMax = sp.cd * (1 - (a.cdr || 0) / 100);
-  castSpell(w, a, sp, a.combo > 0 && a.comboT > 0 ? Math.min(10, a.combo) : 0);
+  // (the Training Hall's practice board logs the cast: training.js)
+  if (typeof tpLog === 'function') tpLog(w, sp, '4');
+  if (typeof TPRAC === 'object') TPRAC.lv = true;
+  try { castSpell(w, a, sp, a.combo > 0 && a.comboT > 0 ? Math.min(10, a.combo) : 0); } finally { if (typeof TPRAC === 'object') TPRAC.lv = false; }
 }
+// where the level slot works: out in the world, and in the Training Hall's PRACTICE (2026-12-05, the user: "make sure level
+// cards is also able to be used in training if unlocked"); duels and the other drills keep it resting (levelcast.js)
+const lvSlotScene = (g, w) => !!g && (g.scene === 'world' || (g.scene === 'arena' && !!(w && w.train && w.train.practice)));
 { const base = stepWorld; stepWorld = (w, dt, inputFor) => {
   const r = base(w, dt, inputFor), g = window.GAME;
   if (g && (LV.normT = (LV.normT || 0) - dt) <= 0) { LV.normT = 500; lvNormalize(g.profile); }   // (the rules hold even between saves)
-  if (g && g.scene === 'world' && !g.menu && w === g.world && w.player && (hit(LV.key, LV.key2) || lvTap)) lvCast(g, w, w.player);
+  if (g && lvSlotScene(g, w) && !g.menu && w === g.world && w.player && (hit(LV.key, LV.key2) || lvTap)) lvCast(g, w, w.player);
   lvTap = false; return r;
 }; }
 // THE HUD: the level slot left of the spell bar, with its key under it; a tap on it casts
 { const base = drawSpellBar; drawSpellBar = (a, keysLbl, cx, y, now) => {
   base(a, keysLbl, cx, y, now);
-  const g = window.GAME; if (!g || g.scene !== 'world' || a !== (g.world && g.world.player)) return;
+  const g = window.GAME; if (!g || !lvSlotScene(g, g.world) || a !== (g.world && g.world.player)) return;
   const pr = g.profile, c = lvCard(pr), s = SLOT, gap = 5, side = 30 + 3 * s + 2 * gap, x = Math.min(cx - side - 10 - s - 8 - LV.gap, VW / 2 - 154 - s - 8), sy = y;   // (left of the ITEMS bring-back button, beltmove.js DESK_BTN at VW/2 - 154, so they never overlap)
   const sp = c && cardSpell(c), t = performance.now(), left = Math.max(0, LV.readyAt - t);
   const mp0 = monsterPreview; if (c) monsterPreview = (spId, bx, by, bw, bh, ...rest) => (spId === c.sp ? lvBlock(c, x, sy, s) : mp0(spId, bx, by, bw, bh, ...rest));   // (the card's block in place of its creature)

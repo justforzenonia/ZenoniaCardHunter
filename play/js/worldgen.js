@@ -551,6 +551,8 @@ const ORIG_TOWNS = {
   0: { src: 'town', top: 3, rows: 57, edge: 3, dropTiles: [236, 240], road: [23, 28], spawn: [18, 27], elderRow: 29, angler: [8, 37],   // (the forest above is cropped only 3 rows: 6 cut through the old north gate)
     home: [13, 2, 5.6], dojo: [7, 0, 36.4], shops: { weapon: [13, 10, 9.4], armor: [13, 11, 33.4], item: [13, 14, 13.4], inn: [13, 0, 37.5] },
     farm: { clear: [4, 5, 20, 11], at: [5, 5], trees: [4, 5, 20, 14] }, well: [20, 7], stone: [16, 24], square: [22.5, 25.5, 5, 3], drop: ['7:1'],
+    // the butcher (worldgen.js butcherHouse): the original town's own butcher's shop, 13:9, its meat sign part of its picture
+    butcher: { own: [13, 9] },
     // sink: boxes [x0, y0, x1, y1] (cropped map tiles) turned to lake, with everything standing in them (2026-11-20, the user circled
     // them: "remove those areas"): the west islet with the tent camp and its plank bridge, and the south bank reached down the stairs.
     // waterAt: a lake cell to copy the water from. stairsShut: the cliff cells the stairs ran down, made solid again.
@@ -573,7 +575,12 @@ const ORIG_TOWNS = {
     farm: { clear: [3, 12, 19, 17], at: [4, 12], trees: [3, 13, 19, 18], keepGround: true }, well: [19, 18], ownWell: true, stone: [22, 10], square: [17, 21, 4, 3], drop: ['7:1'],
     // dropAt: single objects left out, [bank, x, y] in the source map's pixels (the two crates against the inn's fence, 2026-11-20)
     dropAt: [[17, 168, 443], [17, 184, 443],
-      [17, 312, 363], [26, 327, 367], [17, 344, 363]],   // (and the crate, block, crate row below the well, by the notice board, 2026-11-20: "remove that")
+      [17, 312, 363], [26, 327, 367], [17, 344, 363],
+      // (and the rock and the small pine where the butcher's cottage stands, 2026-12-05)
+      [2, 156, 304], [1, 148, 318]],
+    // the butcher (worldgen.js butcherHouse): the village has no spare house, so a cottage 13:5 is built for him on the grass between
+    // the field and the Armorer, Item Shop and Inn, its door opening south toward them
+    butcher: { at: [9, 22] },
     // the bridges land on the village's own ways out: west at the top (rows 3-6), east across the middle (rows 13-17); both used to aim at row 9 and the east one cut through the cliff (2026-11-20)
     crossW: [3, 6], crossE: [13, 17],
     // the Dojo in the other towns' dojo hall (13:1), not the village's small red hall (2026-11-20, the user: "doesnt look like a dojo from other towns")
@@ -589,10 +596,10 @@ function origLayout(i) {
   const home = take(O.home), dojo = take(O.dojo), shops = Object.entries(O.shops).map(([k, d]) => ({ ...OUTPOST_SHOP[k], ...take(d), bank: OUTPOST_SHOP[k].bank, fi: OUTPOST_SHOP[k].fi }));
   const houses = S.objB.filter(o => +o[0] === 13 && !used.has(o) && o[3] / WG_T >= O.top).map(door);
   return (ORIG_LAYOUT[i] = { W: S.w, H: O.rows, road: O.road, spawn: O.spawn, home, dojo, shops, houses, plots: farmRow(O.farm.at[0], O.farm.at[1]), well: O.well, stone: O.stone,
-    square: O.square, flowers: 0, pines: 0, lamps: 7, elderRow: O.elderRow, angler: O.angler, orig: true });
+    square: O.square, flowers: 0, pines: 0, lamps: 7, elderRow: O.elderRow, angler: O.angler, orig: true, butcherSpec: O.butcher });
 }
 function buildOrigTown(i) {
-  const O = ORIG_TOWNS[i], V = origLayout(i), S = WG_MAPS[O.src], TL = TOWN_LOOK[i], M = blankMap(S.w, O.rows, S.tileset, 0);
+  const O = ORIG_TOWNS[i], V = withButcher(origLayout(i)), S = WG_MAPS[O.src], TL = TOWN_LOOK[i], M = blankMap(S.w, O.rows, S.tileset, 0);
   M.name = OUTPOST_TOWNS[i].name; M.town = true; M.road = O.road; M.noTrim = true; if (O.crossW) M.roadW = O.crossW; if (O.crossE) M.roadE = O.crossE;
   const drop = new Set(O.drop || []), [fx0, fy0, fx1, fy1] = O.farm.trees || O.farm.clear, [cx0, cy0, cx1, cy1] = O.farm.clear;
   const inFarm = (b, fi, ox, oy) => { const f = objFrame(b, fi); if (!f) return false; const cx = (ox + f[4] + f[2] / 2) / WG_T, by = (oy + f[5] + f[3]) / WG_T - O.top; return cx >= fx0 && cx <= fx1 + 1 && by >= fy0 && by <= fy1 + 1; };
@@ -647,6 +654,12 @@ function buildOrigTown(i) {
     const wT = Math.round(nfr[2] / WG_T), hT = Math.min(4, Math.round(nfr[3] * 0.55 / WG_T)), bx = Math.round(D.bx), by = Math.round(D.by);
     for (let y = by - hT; y < by; y++) for (let x = bx - Math.floor(wT / 2); x <= bx + Math.floor((wT - 1) / 2); x++) setSolid(M, x, y, 1);
   }
+  // a town with no spare house: the butcher's cottage is built (butcherHouse, ORIG_TOWNS[i].butcher.at), solid as the other buildings
+  if (V.butcher && V.butcher.add) {
+    const B = V.butcher, f = objFrame(B.bank, B.fi), wT = Math.round(f[2] / WG_T), hT = Math.min(4, Math.round(f[3] * 0.55 / WG_T));
+    placeObj(M, B.bank, B.fi, B.bx * WG_T + 8, B.by * WG_T);
+    for (let y = B.by - hT; y < B.by; y++) for (let x = B.bx - Math.floor(wT / 2); x <= B.bx + Math.floor((wT - 1) / 2); x++) setSolid(M, x, y, 1);
+  }
   const blds = M.objB.filter(([b, fi]) => +b === 13 || (+b === 7 && fi === 0)).map(([b, fi, x, y]) => { const f = objFrame(b, fi); return [x + f[4], y + f[5], x + f[4] + f[2], y + f[5] + f[3]]; });
   M.objB = M.objB.filter(([b, fi, x, y]) => { if (+b !== 1) return true; const f = objFrame(b, fi); if (!f) return true;
     const tx0 = x + f[4], ty0 = y + f[5], tx1 = tx0 + f[2], ty1 = ty0 + f[3];
@@ -672,6 +685,8 @@ function buildOrigTown(i) {
     for (const k of todo) { const x = k % M.w; setTile(M, x, (k - x) / M.w, grassT); } }   // (open ground keeps its own tile: the original's paths and patches run on through the field)
   if (cy0 > 0) for (let x = cx0; x <= cx1; x++) M.overlay[(cy0 - 1) * M.w + x] = 0;
   if (!O.ownWell) { placeObj(M, 42, 0, V.well[0] * WG_T + 8, V.well[1] * WG_T + 14); setSolid(M, V.well[0], V.well[1], 1); }   // (ownWell: the map has its own, at V.well)
+  // the butcher's sign by its cottage door (butcherHouse)
+  if (V.butcher) butcherSign(M, V.butcher);
   M.spawn = [V.spawn[0] * WG_T + 8, V.spawn[1] * WG_T + 8]; M.entry = M.spawn.slice();
   floodReach(M, V.spawn[0], V.spawn[1]);
   // the town's chest and campfire: the open tiles nearest the well, clear of any picture, off the farm (as the generated towns)
@@ -687,11 +702,26 @@ function buildOrigTown(i) {
   WG_MAPS['otown' + i] = M;
   return M;
 }
+// THE BUTCHER IN EVERY TOWN (2026-12-05, the user: "add butcher in every town"): each outpost's spare cottage 13:5, the same
+// cottage as Hearthvale's butcher (VILLAGE.butcher), becomes its butcher's; failing that, the spare house nearest the farm.
+// buildOutpostMap and buildOrigTown hang the meat-and-cleaver sign 60:5 beside its door, as Hearthvale's has. It follows the
+// layout, so a new town layout keeps its butcher as long as it has a spare house.
+// An original-map town says which (ORIG_TOWNS[i].butcher): own, a house of its own already a butcher's (its sign in its picture:
+// no sign is added), or at, a spot [bx, by] where buildOrigTown builds the cottage. A town with no 13:5 and no such entry has none.
+function butcherHouse(V) {
+  const Sp = V.butcherSpec, H = V.houses || [];
+  if (Sp && Sp.at) return { bank: 13, fi: 5, bx: Sp.at[0], by: Sp.at[1], add: true };
+  if (Sp && Sp.own) { const h = H.find(h => +h.bank === Sp.own[0] && +h.fi === Sp.own[1]); if (h) { h.signed = true; return h; } }
+  return H.find(h => +h.bank === 13 && +h.fi === 5) || null;
+}
+const withButcher = V => { if (!('butcher' in V)) { V.butcher = butcherHouse(V); if (V.butcher) V.butcher.butcher = true; } return V; };
+// the sign: left of the door, where worldgen.js puts Hearthvale's (the cottage's door is the middle of its front)
+const butcherSign = (M, B) => { if (!B.signed) placeObj(M, 60, 5, Math.round((B.bx - 1) * WG_T + 4), Math.round(B.by * WG_T + 1)); };
 function outpostLayout(i) {
-  if (ORIG_TOWNS[i]) { const L0 = origLayout(i); if (L0) return L0; }
+  if (ORIG_TOWNS[i]) { const L0 = origLayout(i); if (L0) return withButcher(L0); }
   const L = OUTPOST_LAYOUTS[i] || OUTPOST_LAYOUTS[0];
-  return { ...OUTPOST, home: { bank: 13, fi: 12, bx: L.home, by: 14 }, dojo: { bank: 13, fi: L.noDojo ? 6 : 1, bx: L.dojo, by: 14 },   /* (a town with no dojo master yet: a plain house there) */ plots: L.plots, well: L.well, stone: L.stone, square: L.square,
-    shops: Object.entries(L.shops).map(([k, bx]) => ({ ...OUTPOST_SHOP[k], bx, by: 14 })), houses: L.houses.map(([fi, bx]) => ({ bank: 13, fi, bx, by: 14 })), flowers: L.flowers, pines: L.pines, lamps: L.lamps || 7 };
+  return withButcher({ ...OUTPOST, home: { bank: 13, fi: 12, bx: L.home, by: 14 }, dojo: { bank: 13, fi: L.noDojo ? 6 : 1, bx: L.dojo, by: 14 },   /* (a town with no dojo master yet: a plain house there) */ plots: L.plots, well: L.well, stone: L.stone, square: L.square,
+    shops: Object.entries(L.shops).map(([k, bx]) => ({ ...OUTPOST_SHOP[k], bx, by: 14 })), houses: L.houses.map(([fi, bx]) => ({ bank: 13, fi, bx, by: 14 })), flowers: L.flowers, pines: L.pines, lamps: L.lamps || 7 });
 }
 const OUTPOST_CAMP = [];
 const OUTPOST_BARE = { Cloudhold: { top: true, bottom: true } };   // generated towns that leave out their top / bottom tree rows
@@ -794,6 +824,8 @@ function buildOutpostMap(i) {
     const f = objFrame(B.bank, B.fi), wT = Math.round(f[2] / WG_T), hT = Math.min(4, Math.round(f[3] * 0.55 / WG_T));
     for (let y = B.by - hT; y < B.by; y++) for (let x = B.bx - Math.floor(wT / 2); x <= B.bx + Math.floor((wT - 1) / 2); x++) setSolid(M, x, y, 1);
   }
+  // the butcher's sign by its cottage door (butcherHouse)
+  if (V.butcher) butcherSign(M, V.butcher);
   // the farm: plain grass on the map (home.js draws the soil over it); the well beside it
   placeObj(M, 42, 0, V.well[0] * WG_T + 8, V.well[1] * WG_T + 14); setSolid(M, V.well[0], V.well[1], 1);
   const P = TOWN_POND[i];   // the fishing water (townlife.js), solid before the dressing goes down
@@ -951,11 +983,13 @@ const ROMAN = ['', ' II', ' III', ' IV', ' V', ' VI'];
 //   ts tileset · base/alt floor tiles · path tile · pool tile (water, lava, ice) · band/clump objects [bank, fi] ·
 //   hedge row object · deco list [weight, kind, ...] · lamps along the trail · paint colours for the rims
 const ZONE_THEMES = [
-  { name: 'fields', ts: 1, base: 0, alt: [], path: 7, pool: 120, lakes: [1, 2], poolP: 0.85,
+  // (treeK: the share of the open-ground pines, clumps and lone trees, kept. 2026-12-04, the user: "way to many trees in the first 2
+  // worlds": ~90 pines stood in the open in every area of the Verdant Fields and Twilight Grove; the walls of trees are as before)
+  { name: 'fields', ts: 1, base: 0, alt: [], path: 7, pool: 120, lakes: [1, 2], poolP: 0.85, treeK: 0.5,
     band: [[1, 2], [1, 2]], clump: [[1, 2]], clumps: [12, 17], hedge: [11, 0], hedgeAlt: [11, 1], hedges: [4, 7],   // whole trees only (frames 0/1 are trunk-less tops)
     deco: [[0.45, 'obj', 66, 0, 2, false, 12], [0.15, 'obj', 43, 0, 0, false, 12], [0.1, 'obj', 1, 3, 3, false, 14], [0.12, 'ovl', 23], [0.08, 'ovl', 29], [0.1, 'obj', 2, 0, 0, true, 14]],   // (rock 2:1 stands in a pool: not out in the dry fields)
     decoN: [28, 40], camp: [70, 0], lampP: 0, sandRim: ['rgba(120,150,40,0.35)', '#e8dc9c'], waterRim: ['rgba(150,120,60,0.45)', 'rgba(255,255,255,0.55)'], patches: true },
-  { name: 'grove', ts: 1, base: 0, alt: [], path: 7, pool: 120, lakes: [0, 1], poolP: 0.5,
+  { name: 'grove', ts: 1, base: 0, alt: [], path: 7, pool: 120, lakes: [0, 1], poolP: 0.5, treeK: 0.5,
     band: [[1, 2], [1, 2]], bandDepth: [4, 8], clump: [[1, 2]], clumps: [18, 26], hedge: [11, 0], hedgeAlt: [43, 0], hedges: [2, 4],
     deco: [[0.5, 'obj', 43, 0, 0, false, 12], [0.2, 'obj', 66, 0, 2, false, 12], [0.15, 'ovl', 23], [0.15, 'obj', 2, 0, 0, true, 14]],
     decoN: [30, 44], camp: [70, 1], lampP: 0.6, tents: 0.4, sandRim: ['rgba(60,90,30,0.4)', '#d8cc8c'], waterRim: ['rgba(90,80,50,0.5)', 'rgba(220,240,255,0.45)'], patches: true },
@@ -1010,6 +1044,12 @@ const AREA_TYPES = [
   [0.8, { name: 'flowers', clump: 0.5,  singles: 0.8, pools: 0, deco: 1, bush: 1.4, flowers: 2.6, rocks: 0.4 }],
 ];
 const WG_LINES = { n: [2, 4], gap: 3 };
+// the rooms off the road (buildGenArea, POCKETS): how many (as many as fit, edge tiles in from the sides, gap tiles apart), their inside size in tiles (room
+// for a site piece and its ring, sites.js), the rows an area needs for them, the opening's half-width; hubEvery: every third road
+// area of a zone with camps has its tent by the road (tentfolk.js); swing: how far past a room's opening the road runs
+// is tile x, y of a generated map on its road or in one of its rooms (M.keep, buildGenArea), g tiles of margin
+const genKeep = (M, x, y, g = 0) => !!(M && M.keep) && M.keep.some(r => x + 0.5 >= r[0] - g && x + 0.5 <= r[2] + g && y + 0.5 >= r[1] - g && y + 0.5 <= r[3] + g);
+const WG_POCKET = { n: [3, 4], w: [12, 14], h: [8, 9], edge: 4, gap: 6, minRows: 16, door: 2, hubEvery: 3, swing: [3, 9] };
 function buildGenArea(key, name, R, TH, size = null) {
   const W = size ? size.W : 50 + Math.floor(R() * 29), H = size ? size.H : 38 + Math.floor(R() * 15), M = blankMap(W, H, TH.ts, TH.base);
   const KINDS = TH.kinds || AREA_TYPES;   // (a theme can have its own kinds of area: the desert's dunes, badlands, oasis valleys…)
@@ -1034,24 +1074,73 @@ function buildGenArea(key, name, R, TH, size = null) {
   const inShape = (s, x, y, g = 0) => s[0] === 'rect' ? x >= s[1] - g && x <= s[3] + g && y >= s[2] - g && y <= s[4] + g : ((x - s[1]) / (s[3] + g)) ** 2 + ((y - s[2]) / (s[4] + g)) ** 2 <= 1;
   const inSand = (x, y, g = 0) => SH.some(s => inShape(s, x, y, g)) || RS.some(s => inShape(s, x, y, g)), inWater = (x, y, g = 0) => WS.some(s => inShape(s, x, y, g));
   // the main trail: west edge → a few waypoints → east edge, in straight legs with rounded corners
-  const lo = Math.ceil(bd1) + 3, hi = H - Math.ceil(bd1) - 4, nWp = ri(3, 4);
-  const pts = [[-1, rnd(lo + 3, hi - 3)]];
-  for (let i = 1; i <= nWp; i++) pts.push([Math.round(i * W / (nWp + 1) + rnd(-4, 4)), Math.max(lo, Math.min(hi, pts[i - 1][1] + rnd(-12, 12)))]);
-  pts.push([W + 1, Math.max(lo + 3, Math.min(hi - 3, pts[nWp][1] + rnd(-8, 8)))]);
+  const lo = Math.ceil(bd1) + 3, hi = H - Math.ceil(bd1) - 4;
   const leg = (x0, y0, x1, y1) => RS.push(['rect', Math.min(x0, x1) - 1.05, Math.min(y0, y1) - 1.05, Math.max(x0, x1) + 1.05, Math.max(y0, y1) + 1.05, 0.9]);   // a trail two tiles wide
-  const legs = [];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], xm = Math.round((x0 + x1) / 2 + rnd(-3, 3));
-    leg(x0, y0, xm, y0); leg(xm, y0, xm, y1); leg(xm, y1, x1, y1); legs.push([x0, y0, xm], [xm, y1, x1]);
+  const legs = [], clear = [];
+  let pts;
+  // POCKETS (2026-12-04, the user: "the world still feels empty ... im just walking in a straight line", then "look online for what
+  // MMORPGs mostly have in each area and how it's set up", BUILD IT). An MMO area is a handful of small places joined by a road, each
+  // with a reason to go there. A road area here has WG_POCKET.n of them, by turns against the wall of trees above and below: an open
+  // room ringed by trees with one opening toward the road. The road bends round each one (below a room above it, above a room below
+  // it) and a short trail leads from it to the opening. What each room holds (M.pockets[i].kind) is decided here: a monster camp, a
+  // cache, a ruin (sites.js) and the area's mini boss's den (world.js spawnMiniBoss); with three rooms there is no ruin.
+  // M.trail: the road's corners, M.spurs: the trails to the openings, both in tiles (fieldpatches.js lays them as sand in the green
+  // lands); M.trailW / M.trailE: the road's row at the west and east edges (the river crossings aim for them: generateWilds).
+  const PK = WG_POCKET, pockets = [];
+  // (not the Skyreach Isles: their land is cut into floating islands afterwards, skyShape, which broke the rooms' rings and openings)
+  if (!size && hi - lo >= PK.minRows && TH.name !== 'ember') {
+    // (rooms PK.edge tiles in from each edge, PK.gap tiles apart: ring, a road two tiles wide and a spare tile, ring)
+    const room = W - 2 * PK.edge, nP = Math.max(PK.n[0], Math.min(PK.n[1], Math.floor((room + PK.gap) / (PK.w[0] + PK.gap))));
+    const pw = Math.max(PK.w[0] - 2, Math.min(PK.w[1], Math.floor((room - PK.gap * (nP - 1)) / nP))), ph = Math.max(PK.h[0], Math.min(PK.h[1], hi - lo - 8));
+    const slack = room - PK.gap * (nP - 1) - pw * nP;
+    const kinds = nP >= 4 ? ['camp', 'cache', 'ruin', 'den'] : ['camp', 'cache', 'den'];
+    for (let i = kinds.length - 1; i > 0; i--) { const j = Math.floor(R() * (i + 1)); [kinds[i], kinds[j]] = [kinds[j], kinds[i]]; }
+    let up = R() < 0.5;
+    for (let i = 0; i < nP; i++, up = !up) {
+      const x0 = PK.edge + i * (pw + PK.gap) + Math.round(slack * (i + 0.5) / nP), x1 = x0 + pw - 1, cx = x0 + Math.floor(pw / 2), y0 = up ? lo : hi - ph + 1, y1 = y0 + ph - 1;
+      // (the road swings well away from each room, into the open half of the land below or above it, so it winds and each room is a
+      // walk up or down a trail of its own: 2026-12-04, with the road kept to the middle it still ran nearly straight)
+      const road = up ? Math.min(hi - 1, y1 + 3 + ri(PK.swing[0], PK.swing[1])) : Math.max(lo + 1, y0 - 2 - ri(PK.swing[0], PK.swing[1])), door = up ? y1 + 1 : y0 - 1;
+      pockets.push({ cx, cy: (y0 + y1 + 1) / 2, x0, x1, y0, y1, up, road, door, kind: kinds[i] });
+    }
+    pts = [[-1, pockets[0].road], ...pockets.map(q => [q.cx, q.road]), [W + 1, pockets[nP - 1].road]];
+    const xms = [0, ...pockets.slice(1).map((q, i) => Math.floor((pockets[i].x1 + q.x0) / 2) + 1), W];
+    M.trail = [];
+    for (let i = 0; i < nP; i++) {
+      const q = pockets[i], xa = i ? xms[i] : -1, xb = i + 1 < nP ? xms[i + 1] : W + 1;
+      leg(xa, q.road, xb, q.road); legs.push([xa, q.road, xb]);
+      if (i + 1 < nP) leg(xb, q.road, xb, pockets[i + 1].road);
+      M.trail.push([xa, q.road], [xb, q.road]);
+    }
+    // the rooms (kept clear like the road) and the trails up or down to their openings
+    M.spurs = [];
+    for (const q of pockets) {
+      RS.push(['rect', q.x0 - 0.05, q.y0 - 0.05, q.x1 + 1.05, q.y1 + 1.05, 0]);
+      leg(q.cx, q.road, q.cx, q.door); M.spurs.push([q.cx, q.road, q.cx, q.up ? q.y1 : q.y0]);
+    }
+    // (an open strip by each edge, so the road can run on to wherever the river crossing lands)
+    RS.push(['rect', 0, lo - 1, 2.05, hi + 1.05, 0], ['rect', W - 3.05, lo - 1, W, hi + 1.05, 0]);
+    M.trailW = pockets[0].road; M.trailE = pockets[nP - 1].road;
+    // M.keep: the road, the trails and the rooms, kept for them (the plateaus and set pieces stay off: genKeep)
+    M.keep = RS.map(s => [s[1], s[2], s[3], s[4]]);
+  } else {
+    const nWp = ri(3, 4);
+    pts = [[-1, rnd(lo + 3, hi - 3)]];
+    for (let i = 1; i <= nWp; i++) pts.push([Math.round(i * W / (nWp + 1) + rnd(-4, 4)), Math.max(lo, Math.min(hi, pts[i - 1][1] + rnd(-12, 12)))]);
+    pts.push([W + 1, Math.max(lo + 3, Math.min(hi - 3, pts[nWp][1] + rnd(-8, 8)))]);
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], xm = Math.round((x0 + x1) / 2 + rnd(-3, 3));
+      leg(x0, y0, xm, y0); leg(xm, y0, xm, y1); leg(xm, y1, x1, y1); legs.push([x0, y0, xm], [xm, y1, x1]);
+    }
+    // clearings on some waypoints, and side trails out to more of them
+    for (let i = 1; i <= nWp; i++) if (R() < 0.5) { const [x, y] = pts[i], c = ['ellipse', x, y, rnd(3.2, 4.8), rnd(2.3, 3.2)]; RS.push(c); clear.push(c); }
+    for (let k = 0, n = ri(1, 2); k < n; k++) {
+      const [x, y] = pts[ri(1, nWp)], up = y > H / 2, ty = up ? Math.max(lo - 1, y - rnd(9, 13)) : Math.min(hi + 1, y + rnd(9, 13));
+      if (Math.abs(ty - y) < 6) continue;
+      leg(x, y, x, ty); const c = ['ellipse', x, ty, rnd(3, 4.2), rnd(2.2, 3)]; RS.push(c); clear.push(c);
+    }
   }
-  // clearings on some waypoints, and side trails out to more of them
-  const clear = [];
-  for (let i = 1; i <= nWp; i++) if (R() < 0.5) { const [x, y] = pts[i], c = ['ellipse', x, y, rnd(3.2, 4.8), rnd(2.3, 3.2)]; RS.push(c); clear.push(c); }
-  for (let k = 0, n = ri(1, 2); k < n; k++) {
-    const [x, y] = pts[ri(1, nWp)], up = y > H / 2, ty = up ? Math.max(lo - 1, y - rnd(9, 13)) : Math.min(hi + 1, y + rnd(9, 13));
-    if (Math.abs(ty - y) < 6) continue;
-    leg(x, y, x, ty); const c = ['ellipse', x, ty, rnd(3, 4.2), rnd(2.2, 3)]; RS.push(c); clear.push(c);
-  }
+  M.pockets = pockets;
   // (the desert) an open clearing kept for a set piece (a ruin, a caravan's end: landmarks.js), off the walls
   if (TH.site && W >= 40) { const cx = rnd(14, W - 14), cy = (lo + hi) / 2 + rnd(-2, 2); RS.push(['rect', cx - 10.5, cy - 7, cx + 10.5, cy + 7, 2]); }
   // pools with soft shores, clear of the trails and the walls
@@ -1092,6 +1181,51 @@ function buildGenArea(key, name, R, TH, size = null) {
     for (let y = 1; y < topB[x]; y += 2) put(TH.band[y + 2 >= topB[x] ? 1 : 0], x + (y % 4 === 1 ? 0 : 1), y, false);
     for (let y = H - 1; y >= H - botB[x]; y -= 2) put(TH.band[y <= H - botB[x] + 1 ? 1 : 0], x + (y % 4 === 1 ? 0 : 1), y, false);
   }
+  // each room's ring of trees (the zone's own wall trees, or its rock), every second tile, the opening toward the road left free; on
+  // the wall's side the wall itself closes it
+  for (const q of pockets) {
+    const ring = [];
+    for (let x = q.x0 - 1; x <= q.x1 + 1; x += 2) ring.push([x, q.y0 - 1], [x, q.y1 + 1]);
+    for (let y = q.y0 + 1; y <= q.y1; y += 2) ring.push([q.x0 - 1, y], [q.x1 + 1, y]);
+    ring.push([q.x1 + 1, q.y0 - 1], [q.x1 + 1, q.y1 + 1]);
+    for (const [x, y] of ring) {
+      if (y === q.door && Math.abs(x - q.cx) <= PK.door) continue;
+      if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1 || used.has(x + ',' + y) || inBand(x + 0.5, y + 0.5) || inSand(x + 0.5, y + 0.5)) continue;
+      put(TH.band[1], x, y, true);
+    }
+    // (the whole ring is wall, as the walls of trees are: no slipping between two trunks)
+    for (let x = q.x0 - 1; x <= q.x1 + 1; x++) for (const y of [q.y0 - 1, q.y1 + 1]) if (!(y === q.door && Math.abs(x - q.cx) <= PK.door) && x >= 0 && y >= 0 && x < W && y < H && !inSand(x + 0.5, y + 0.5)) { setSolid(M, x, y, 1); used.add(x + ',' + y); }
+    for (let y = q.y0; y <= q.y1; y++) for (const x of [q.x0 - 1, q.x1 + 1]) if (x >= 0 && x < W && !inSand(x + 0.5, y + 0.5)) { setSolid(M, x, y, 1); used.add(x + ',' + y); }
+    // (behind the room, between its ring and the wall, the trees go on: the room reads as cut into the wood, with no strip of
+    // grass to walk round behind it)
+    for (let x = q.x0 - 1; x <= q.x1 + 1; x++) for (let y = q.up ? q.y0 - 2 : q.y1 + 2; y >= 1 && y < H - 1 && !inBand(x + 0.5, y + 0.5); y += q.up ? -1 : 1) {
+      setSolid(M, x, y, 1);
+      if (!used.has(x + ',' + y) && (x + y) % 2 === 0) put(TH.band[0], x, y, true); else used.add(x + ',' + y);
+    }
+  }
+  // A HUB (2026-12-04, POCKETS): every WG_POCKET.hubEvery-th road area has a camp by the road for sure, a tent and its tent folk
+  // (tentfolk.js) as an MMO's small outpost: chosen before any tree or bush is set down, just above the road (its yard and door
+  // facing it) or else just below, from the middle of each stretch of road outward
+  M.hub = false;
+  if (pockets.length && 'abcdefghijklmn'.indexOf(key[2]) % PK.hubEvery === 1) {
+    const tf = objFrame(5, 0);
+    search: for (const [xa, r, xb] of legs) {
+      const mid = Math.round((Math.max(4, xa) + Math.min(W - 5, xb)) / 2);
+      for (let d = 0; d <= (xb - xa) / 2; d++) for (const x of d ? [mid - d, mid + d] : [mid]) for (const y of [r - 4, r - 5, r + 6, r + 7]) {
+        if (x < 4 || x > W - 5 || x < xa || x > xb || y < 5 || y >= H - 2) continue;
+        let ok = free(x, y + 1, 1);
+        for (let dy = -4; dy <= 0 && ok; dy++) for (let dx = -3; dx <= 3; dx++) if (!free(x + dx, y + dy, 0.6)) { ok = false; break; }
+        if (!ok || !tf) continue;
+        const bx = x * WG_T + 8, by = y * WG_T + 14, box = [bx - tf[2] / 2 - 6, by - tf[3] - 6, bx + tf[2] / 2 + 6, by + 30];
+        if (M.objA.concat(M.objB).some(([b, fi, ox, oy]) => { const f = objFrame(b, fi); return f && ox + f[4] < box[2] && ox + f[4] + f[2] > box[0] && oy + f[5] < box[3] && oy + f[5] + f[3] > box[1]; })) continue;
+        for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) used.add((x + dx) + ',' + (y + dy));
+        placeObj(M, 5, 0, bx, by);
+        for (let dy = -3; dy <= 0; dy++) for (let dx = -2; dx <= 2; dx++) setSolid(M, x + dx, y + dy, 1);
+        M.hub = true; M.hubAt = [x, y];
+        break search;
+      }
+    }
+  }
   // round each oasis: the desert's own dry-grass tufts on the tiles of its shore (overlays, walked over), then palms and a shrub
   for (const [cx, cy, rx, ry, gx, gy] of oases) for (let y = Math.floor(cy - gy); y <= cy + gy; y++) for (let x = Math.floor(cx - gx); x <= cx + gx; x++) {
     if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1 || M.solid[y * W + x] || (M.overlay[y * W + x] & 0xff)) continue;
@@ -1104,12 +1238,12 @@ function buildGenArea(key, name, R, TH, size = null) {
   }
   // clumps in the open
   const area = W * H / (64 * 46);   // bigger areas get proportionally more of everything
-  for (let k = 0, n = Math.round(ri(TH.clumps[0], TH.clumps[1]) * AT.clump * area), tries = 0; k < n && tries < 400; tries++) {
+  for (let k = 0, n = Math.round(ri(TH.clumps[0], TH.clumps[1]) * AT.clump * area * (TH.treeK ?? 1)), tries = 0; k < n && tries < 400; tries++) {
     const cx = ri(3, W - 4), cy = ri(lo - 2, hi + 2); if (!free(cx, cy, 2)) continue;
     for (let j = 0, m = ri(2, 8); j < m; j++) { const x = cx + ri(-2, 2), y = cy + ri(-2, 2); if (free(x, y, 1.5)) put(TH.clump[ri(0, TH.clump.length - 1)], x, y, true); }
     k++;
   }
-  for (let k = 0, n = Math.round(ri(4, 12) * AT.singles * area), tries = 0; k < n && tries < 200; tries++) {   // lone trees here and there
+  for (let k = 0, n = Math.round(ri(4, 12) * AT.singles * area * (TH.treeK ?? 1)), tries = 0; k < n && tries < 200; tries++) {   // lone trees here and there
     const x = ri(2, W - 3), y = ri(lo - 2, hi + 2); if (!free(x, y, 1.5)) continue;
     put(TH.clump[ri(0, TH.clump.length - 1)], x, y, true); k++;
   }
@@ -1164,10 +1298,12 @@ function buildGenArea(key, name, R, TH, size = null) {
   }
   // A CAMP (TH.tents: the chance an area has one): a tent off the trail with room round it and its door clear, for the tent
   // folk (tentfolk.js) to live in. The desert's are dyed sand cloth (desert.js). Its own stream, so the area keeps its layout.
-  if (TH.tents && !size) {   // (road areas only)
+  // (an area that has its hub, above, has its camp already)
+  if (TH.tents && !size && !M.hub) {   // (road areas only)
     const X = seededRng([...key].reduce((h, c) => (h * 41 + c.charCodeAt(0)) >>> 0, WORLD_SEED ^ 0x7e47)), xi = (a, b) => a + Math.floor(X() * (b - a + 1));
     if (X() < TH.tents) for (let tries = 0; tries < 160; tries++) {
-      const x = xi(4, W - 5), y = xi(lo, hi + 1); let ok = free(x, y + 1, 1);
+      const x = xi(4, W - 5), y = xi(lo, hi + 1);
+      let ok = free(x, y + 1, 1);
       for (let dy = -4; dy <= 0 && ok; dy++) for (let dx = -3; dx <= 3; dx++) if (!free(x + dx, y + dy, 0.6)) { ok = false; break; }
       if (!ok) continue;
       const tf = objFrame(5, 0), bx = x * WG_T + 8, by = y * WG_T + 14, box = [bx - tf[2] / 2 - 6, by - tf[3] - 6, bx + tf[2] / 2 + 6, by + 30];   // (no other picture over the tent or the yard before its door)
@@ -1181,7 +1317,7 @@ function buildGenArea(key, name, R, TH, size = null) {
   // lines of trees (or rock) across the open ground, so an area is a route that bends and not one wide field. They never
   // cross a trail (free() keeps those clear), so the way through stays open. Their own stream again.
   if (!size) {
-    const X = seededRng([...key].reduce((h, c) => (h * 37 + c.charCodeAt(0)) >>> 0, WORLD_SEED ^ 0x7A11)), xi = (a, b) => a + Math.floor(X() * (b - a + 1)), n = Math.round(xi(WG_LINES.n[0], WG_LINES.n[1]) * area);
+    const X = seededRng([...key].reduce((h, c) => (h * 37 + c.charCodeAt(0)) >>> 0, WORLD_SEED ^ 0x7A11)), xi = (a, b) => a + Math.floor(X() * (b - a + 1)), n = Math.round(xi(WG_LINES.n[0], WG_LINES.n[1]) * area * (TH.treeK ?? 1));
     for (let k = 1; k <= n; k++) {
       let x = Math.round(k * W / (n + 1)) + xi(-4, 4); const down = X() < 0.5, ys = [], gap = xi(lo + 3, hi - 3);
       for (let y = lo - 2; y <= hi + 2; y += 2) ys.push(y);
@@ -1513,7 +1649,10 @@ function generateWilds(seed) {
     // (Hearthvale's west road: rows 16-19; an original-map town may name its own way in on each side, M.roadW / M.roadE, ORIG_TOWNS crossW / crossE)
     // (a goddess town's street runs edge to edge too, buildGoddessTown: its bridges land on it, 2026-11-20 the user: "path doesnt connect to it")
     const townRoad = (r, side) => { if (r.key === 'town') return r.oy + 18; if (r.key === 'beach') return r.oy + BEACH.roadRow; const m = WG_MAPS[r.map], gt = m && m.goddessTown; if (!r.town && !gt) return null; const rd = gt ? gt.road : m['road' + side] || m.road || OUTPOST.road; return r.oy + (rd[0] + rd[1] + 1) / 2; };
-    const tw = townRoad(b, 'W') ?? townRoad(a, 'E');
+    // (an area with rooms off its road, buildGenArea POCKETS: the crossing lands where its road meets the edge)
+    const trailRow = (r, side) => { const m = WG_MAPS[r.map], t = m && m['trail' + side]; return t == null ? null : r.oy + t + 0.5; };
+    const ta = trailRow(a, 'E'), tb = trailRow(b, 'W'), tt = ta != null && tb != null ? (ta + tb) / 2 : ta ?? tb;
+    const tw = townRoad(b, 'W') ?? townRoad(a, 'E') ?? tt;
     const want = tw != null ? tw : sy0 + (sy1 - sy0) * (i % 2 ? 0.18 + R() * 0.1 : 0.72 + R() * 0.1);
     for (let h = BRIDGE_ROWS; h >= 2 && !best; h--) {
       for (let y = sy0; y + h <= sy1; y++) {

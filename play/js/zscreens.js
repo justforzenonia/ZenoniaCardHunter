@@ -223,15 +223,19 @@ const ZINV = { layerQ: { x: PAGE_L.x + PAGE_L.w - 30, y: 62, w: 16, h: 15 }, car
 }
 
 // ================================================================ I7: THE TRAINING HALL
-// The hub's TRAINING row opens one hall with three tabs, each a front door to a mode that already exists (nothing in the modes
-// changes): DUMMY (the training dummy and its drills, training.js), DOJO (walk into Hearthvale's Dojo, or read the Dojo Road,
-// dojo.js / dojolesson.js) and REACTIONS (the dummy's reactions drill, trainreact.js). Esc goes back to the hub.
-const ZH = { tabs: ['DUMMY', 'DOJO', 'REACTIONS'], col: '#7fc0ff',
+// The hub's TRAINING row opens one hall with four tabs, each a front door to a mode: PRACTICE (2026-12-05, the user: "a normal
+// practice mode" to see how cards work: your own deck on the dummy, with free MP or real rules, training.js TPRAC), DUMMY (the
+// training dummy and its drills, training.js), DOJO (walk into Hearthvale's Dojo, or read the Dojo Road, dojo.js / dojolesson.js)
+// and REACTIONS (the dummy's reactions drill, trainreact.js). PRACTICE is first and opens by default. Esc goes back to the hub.
+const ZH = { tabs: ['PRACTICE', 'DUMMY', 'DOJO', 'REACTIONS'], col: '#7fc0ff', pcol: '#8fffd0',
   drills: { free: 'A dummy that never falls: total damage, best hit and damage per second', shield: 'It keeps a shield up toward you: flank it or break its guard', charge: 'It charges down a red lane: dash into it as it lands for a PERFECT DODGE', parry: 'It throws slow bolts: block, or block just as one lands to PARRY it back', chains: 'Practise card chains: the board counts your chain finishes' } };
 function zhRows(game, m) {
   const pr = game.profile;
-  if (m.tab === 0) return DRILLS.filter(D2 => D2.id !== 'react').map(D2 => ({ k: 'drill', id: D2.id, name: D2.id === 'free' ? 'TRAINING DUMMY' : `${D2.name} DRILL`, sub: ZH.drills[D2.id] || 'Another of the dummy\'s drills (Y changes drill in the hall)', right: 'START', rightCol: ZH.col, col: '#e8f4ff' }));
-  if (m.tab === 1) {
+  if (m.tab === 0) return [
+    { k: 'practice', mode: 'free', name: 'PRACTICE', sub: 'Your own deck on a dummy that never falls · free MP, no cooldowns, nothing used up', right: 'START', rightCol: ZH.pcol, col: '#e8fff4' },
+    { k: 'practice', mode: 'real', name: 'PRACTICE · REAL RULES', sub: 'The same, but MP and cooldowns work as in a real fight', right: 'START', rightCol: ZH.pcol, col: '#e8fff4' }];
+  if (m.tab === 1) return DRILLS.filter(D2 => D2.id !== 'react').map(D2 => ({ k: 'drill', id: D2.id, name: D2.id === 'free' ? 'TRAINING DUMMY' : `${D2.name} DRILL`, sub: ZH.drills[D2.id] || 'Another of the dummy\'s drills (Y changes drill in the hall)', right: 'START', rightCol: ZH.col, col: '#e8f4ff' }));
+  if (m.tab === 2) {
     const B = typeof dojoBeltOf === 'function' ? dojoBeltOf(pr) : null;
     return [
       { k: 'dojo', name: 'ENTER THE HEARTHVALE DOJO', sub: pr.dojoWon ? 'Spar with the Dojo Master again, or take today\'s lesson' : 'Beat the Dojo Master and he teaches you the Spirit Cannon', right: 'GO', rightCol: '#c8e8a0', col: '#e8f4d8' },
@@ -247,6 +251,50 @@ function zhStart(game, id) {
   const w = game.world, T0 = w && w.train, i = typeof DRILLS !== 'undefined' ? DRILLS.findIndex(D2 => D2.id === id) : -1;
   if (T0 && i > 0) { T0.drill = i - 1; T0.pick = true; }   // (the drill's own switch-over runs: training.js trainingTick)
 }
+// PRACTICE: the plain dummy (the FREE HITS drill) with the practice board; mode 'free' or 'real' (training.js TPRAC)
+function zhPractice(game, mode) {
+  game.closeMenu(); game.goTraining();
+  const T0 = game.world && game.world.train; if (T0) { T0.practice = mode; T0.fromHall = true; }
+}
+// THE BAG AND CARDS IN PRACTICE (2026-12-05, the user: "able to enter bag/cards in training"): Tab or I opens the inventory
+// over the dummy, and closing it rebuilds the hero from the deck so a changed card is on its key at once (refreshPlayer skips
+// the arena, so practice rebuilds here: the same steps, minus the dog, who stays home)
+const zhPracticeOn = () => !!(game.scene === 'arena' && game.world && game.world.train && game.world.train.practice);
+{
+  const base = updateArenaScene;
+  updateArenaScene = dt => {
+    if (zhPracticeOn() && !game.menu && hit('Tab', 'KeyI')) { game.openMenu(inventoryMenu(game)); return; }
+    return base(dt);
+  };
+  const rp = game.refreshPlayer;
+  game.refreshPlayer = function (...a) {
+    if (!zhPracticeOn() || !this.profile) return rp.apply(this, a);
+    const w = this.world, old = w.player, fresh = makePlayerActor(this.profile, 0, old.x, old.y);
+    keepFightState(old, fresh);
+    for (const b of fresh.sup || []) fresh.passives[b.k] = (fresh.passives[b.k] || 0) + b.v;
+    if (fresh.kiSurge) kiSurgeStat(fresh, 2);
+    fresh.hp = Math.max(1, Math.round(fresh.maxHp * old.hp / old.maxHp)); fresh.mp = Math.min(fresh.maxMp, old.mp);
+    Object.assign(fresh, { dir: old.dir, marker: old.marker, pvp: old.pvp });
+    w.actors[w.actors.indexOf(old)] = fresh; w.player = fresh;
+    w.actors = w.actors.filter(x => !(x.ally && x.owner === old && !x.pet));
+    spawnFamiliars(w, fresh);
+  };
+}
+// free practice tops up MP for the level card at the moment it casts too (training.js tpTopUp)
+{
+  const base = lvCast;
+  lvCast = (g, w, a) => { const c = lvCard(g.profile); if (c) tpTopUp(w, a, cardSpell(c)); return base(g, w, a); };
+}
+// Esc from practice goes back to the hall's PRACTICE tab (the hub first, so the world behind the hall is the hub's)
+{
+  const gh = game.goHub;
+  game.goHub = function (...a) {
+    const T0 = this.arena && this.arena.training && this.world && this.world.train, back = T0 && T0.fromHall && !this.tryBack;
+    const r = gh.apply(this, a);
+    if (back) this.openMenu(zscrMenu('hall', this.menu, { tab: 0 }));
+    return r;
+  };
+}
 function zhDojo(game) {
   const door = typeof townDoors === 'function' ? townDoors().find(d => d.role === 'dojo' && !d.dojoI) : null;
   game.closeMenu(); game.goTown('hall');
@@ -258,13 +306,14 @@ ZSCR.hall = {
     m.tab = m.tab || 0; const rows = zhRows(game, m), nav = panelNav(m, rows.length, ZH.tabs.length);
     if (nav.back) { zscrClose(game, m); return; }
     if (!nav.ok) return; const r = rows[m.cur]; if (!r) return;
-    if (r.k === 'drill') zhStart(game, r.id);
+    if (r.k === 'practice') zhPractice(game, r.mode);
+    else if (r.k === 'drill') zhStart(game, r.id);
     else if (r.k === 'dojo') zhDojo(game);
     else if (r.k === 'road' && typeof dojoRoadMenu === 'function') { game.closeMenu(); game.openMenu(Object.assign(dojoRoadMenu(), { zBack: m })); }
   },
   draw(game, m, now) {
     m.tab = m.tab || 0;
-    panelMenu(m, { title: 'TRAINING HALL', tabs: ZH.tabs, rows: zhRows(game, m), info: ['Y in the hall changes the drill · Esc there comes back to the hub', 'The Dojo is on Hearthvale\'s north street, between the General Store and the Card Hall', 'Fire on frozen, ice on burning, fire on poisoned: watch the word over the dummy'][m.tab],
+    panelMenu(m, { title: 'TRAINING HALL', tabs: ZH.tabs, rows: zhRows(game, m), info: [`Your level card works here too, if one is in its slot · Y in practice clears the board · Esc comes back here`, 'Y in the hall changes the drill · Esc there comes back to the hub', 'The Dojo is on Hearthvale\'s north street, between the General Store and the Card Hall', 'Fire on frozen, ice on burning, fire on poisoned: watch the word over the dummy'][m.tab],
       keys: '↑↓ choose · Q / E or ← →: tabs · Enter: go · Esc: back to the hub' }, now);
   },
 };
@@ -274,5 +323,5 @@ ZSCR.hall = {
 {
   const base = hubChoose;
   hubChoose = (game, id, ...a) => (id === 'training' ? game.openMenu(zscrMenu('hall', game.menu, { tab: 0 })) : base(game, id, ...a));
-  const T = HUB_OPTS.find(o => o.id === 'training'); if (T) T.sub = 'The dummy, the Dojo and the reactions drill';
+  const T = HUB_OPTS.find(o => o.id === 'training'); if (T) T.sub = 'Practice, the dummy, the Dojo and the reactions drill';
 }

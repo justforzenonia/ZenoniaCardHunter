@@ -9,7 +9,8 @@
 // Spells and the fusion card are no longer repeated here: the Spell Deck page shows them.
 const CSHEET = {
   head: { x: PAGE_R.x + 12, y: 76, w: 40, h: 44 },
-  gear: { x: PAGE_R.x + 12, y: 126, dx: 82, dy: 38 },
+  // (2026-12-05: 4 px higher and rows 1 px closer, so the rank badges under the lower row no longer sit on the MAIN STATS ribbon)
+  gear: { x: PAGE_R.x + 12, y: 122, dx: 82, dy: 37 },
   tiles: { y: 213, w: 80, h: 18, gap: 3 },
   pas: { y: 264 },
   btn: { x: PAGE_R.x + PAGE_R.w - 84, y: 257, w: 72, h: 13 },
@@ -96,13 +97,14 @@ drawEquipPage = function (game, m, now) {
   ctx.fillStyle = bh ? '#5a3e26' : '#2c1d12'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
   ctx.strokeStyle = bh ? '#ffd860' : '#7a6450'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 3); ctx.stroke();
   text('ALL STATS (C)', B.x + B.w / 2, B.y + B.h / 2 + 0.4, bh ? '#ffe9a8' : '#e8e2cf', 7);
-  const shown = pas.slice(0, 10);
+  // (2026-12-05: with more than ten, eight are shown and the '+N more' line takes the fifth row, inside the page; it used to sit on its edge)
+  const shown = pas.slice(0, pas.length > 10 ? 8 : 10);
   shown.forEach(([id, v], i) => {
     const cx = X0 + (i % 2) * 124, y = CSHEET.pas.y + 11 + Math.floor(i / 2) * 10, capped = v >= PASSIVES[id].cap - 0.01;
     ink(csFit(PASSIVES[id].name, 80, 7.5), cx, y, '#9fd8ff', 7.5, 'left', false);
     ink((v < 10 ? v.toFixed(1) : Math.round(v)) + (capped ? ' max' : ''), cx + 118, y, capped ? '#ffb070' : '#ffffff', 7.5, 'right');
   });
-  if (pas.length > shown.length) ink(`+${pas.length - shown.length} more in ALL STATS`, X1, CSHEET.pas.y + 61, '#b8ae96', 7, 'right', false);
+  if (pas.length > shown.length) ink(`+${pas.length - shown.length} more in ALL STATS`, X1, CSHEET.pas.y + 51, '#b8ae96', 7, 'right', false);
   if (!pas.length) ink('Put cards in your deck to gain their passives', X0, CSHEET.pas.y + 12, '#b8ae96', 7.5, 'left', false);
   if (m.allStats) drawAllStats(game, m, S, pas, now);
 };

@@ -89,7 +89,7 @@ function platSpot(R, M, w, h, rnd) {
   const floor = platFloor(M); if (floor < 0) return null;
   const m = PLAT.margin, green = (x, y) => (M.waterShapes || []).some(q => ((x + 0.5 - q[1]) / (q[3] + 4)) ** 2 + ((y + 0.5 - q[2]) / (q[4] + 3.5)) ** 2 <= 1);   // (clear of the oases and their shores)
   const isle = M.tileset === 209, open = (x, y) => x >= 1 && y >= 1 && x < M.w - 1 && y < M.h - 1 && M.reach[y * M.w + x] && !M.solid[y * M.w + x];   // (Skyreach Isles: any walkable cloud ground, its tiles vary)
-  const ok = (x, y) => (isle ? open(x, y) : platOpen(M, x, y, floor)) && !green(x, y);   // (never over an oasis's green ring)
+  const ok = (x, y) => (isle ? open(x, y) : platOpen(M, x, y, floor)) && !green(x, y) && !genKeep(M, x, y);   // (never over an oasis's green ring, nor the road or its rooms: worldgen.js)
   const busy = (x0) => WILDS.bridges.some(b => b && b.x1 + 2 >= R.ox + x0 - m && b.x0 - 2 <= R.ox + x0 + w + m) ||
     (R.subs || []).some(u => (u.path || []).some(([px]) => px >= R.ox + x0 - m - 2 && px <= R.ox + x0 + w + m + 2));
   const backed = [], free = [];

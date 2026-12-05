@@ -64,7 +64,7 @@ function eastDoors() {
 function outpostDoors() {
   return OUTPOSTS.flatMap(O => { const out = new Set(folkToday(FOLK.outposts[O.i], OUTPOST_OUT, F => F[2], O.i + 1));
     const people = FOLK.outposts[O.i].map(F => out.has(F) ? {} : { npc: F[0], label: F[1], line: F[4] });
-    return folkDoors(people, outpostLayout(O.i).houses.map(H => ({ x: O.x0 + H.bx * T + 8, y: O.R.oy * T + H.by * T })), O.i); });
+    return folkDoors(people, outpostLayout(O.i).houses.filter(H => !H.butcher).map(H => ({ x: O.x0 + H.bx * T + 8, y: O.R.oy * T + H.by * T })), O.i); });
 }
 // NIGHT IN TOWN: after dark the townsfolk walk to the nearest door and go in, and come out again in the morning. Shopkeepers, Elders and errand-givers
 // keep working, and Hearthvale has two people who only come out at night.

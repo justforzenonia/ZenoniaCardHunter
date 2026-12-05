@@ -97,7 +97,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 ROOMS[code] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': time.time() }
                 return out({ 'room': code })
             # INVASIONS (js/invasion.js, 2026-12-01): a host who signed the Pact of the Gods marks their room open to invaders
-            #   GET /net/invfind?lv=L[&not=ROOM] -> {room, seed, name, lv} a random open world for an invader of level L (404: none)
+            #   GET /net/invfind?lv=L[&not=ROOM][&claim=1] -> {room, seed, name, lv} a random open world for an invader of level L
+            #   (404: none). claim=1 (2026-12-04, the background search): the world is held for that invader for 20 s, so two
+            #   searching at once never cross into the same world.
             #   POST /net/invopen?room=R {lv, name, seed, busy} -> {ok}   ·   POST /net/invclose?room=R -> {ok}
             # Level range: an invader of level L reaches hosts from L x 0.9 to L x 1.1 + 20 (never much weaker players).
             if u.path == '/net/invfind':
@@ -105,16 +107,18 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 except ValueError: lv = 1
                 skip = (q.get('not') or [''])[0].upper(); now = time.time()
                 open_ = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and not v['inv'].get('busy') and k != skip and now - v['seen'] < 30
+                         and now - v['inv'].get('claimed', 0) >= 20
                          and lv * 0.9 <= v['inv'].get('lv', 1) <= lv * 1.1 + 20
                          and not any(now - g['seen'] < 5 and g.get('inv') for g in v['guests'].values())]
                 if not open_: return out({ 'error': 'no open world' }, code=404)
                 k, I = random.choice(open_)
+                if (q.get('claim') or [''])[0] == '1': I['claimed'] = now
                 return out({ 'room': k, 'seed': I.get('seed'), 'name': I.get('name'), 'lv': I.get('lv') })
             if not R: return out({ 'error': 'no such room' }, code=404)
             if u.path == '/net/invopen' and method == 'POST':
                 try: I = json.loads(body or b'{}')
                 except ValueError: I = {}
-                R['inv'] = { 'lv': int(I.get('lv') or 1), 'name': str(I.get('name') or '')[:24], 'seed': I.get('seed'), 'busy': bool(I.get('busy')) }
+                R['inv'] = { 'lv': int(I.get('lv') or 1), 'name': str(I.get('name') or '')[:24], 'seed': I.get('seed'), 'busy': bool(I.get('busy')), 'claimed': (R.get('inv') or {}).get('claimed', 0) }   # (a world held for a searching invader stays held)
                 R['seen'] = time.time(); return out({ 'ok': True })
             if u.path == '/net/invclose' and method == 'POST': R.pop('inv', None); R['seen'] = time.time(); return out({ 'ok': True })
             R['seen'] = time.time(); G = R['guests']

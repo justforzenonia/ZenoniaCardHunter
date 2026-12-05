@@ -1,1388 +1,740 @@
 'use strict';
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_19.js'] = 1;
-// ==== js/touch.js ====
+// ==== js/unlocks.js ====
 'use strict';
-// TOUCH: the game on a phone or tablet. It wakes the first time the screen is touched (or with ?touch=1 in the address) and lays
-// controls over the game, which press the very keys a keyboard would (core.js keys/pressed), so every system just works:
-//   in the world    a joystick on the left to move; on the right ATTACK, DASH, BLOCK (held), LAYER, the three spells and TALK
-//                   (Enter). Block and Layer hide until they are unlocked (unlocks.js). The buttons follow rebound keys (settings.js).
-//   on the left     BAG (Tab), MAP (M), MEALS (B) and MORE: partner, pets, log, titles, workshop, sets, tower, season, the hub
-//   top right       MENU (Esc) and full screen
-//   in menus        the joystick moves the choice, OK (Enter) and BACK (Esc); a tap on the screen clicks, as the mouse does
-// Held sideways the game fills the screen; held upright a card asks you to turn the device. On a tablet the controls grow with
-// the screen. VIBRATION (settings.js): a light buzz when your hero is hit, a firmer one for a parry, a perfect dodge or a guard break.
-// (2026-11-27, batch 3: long hints become key chips E8, hidden pills take no taps E11, controls shrink on short phones E12, safe
-// areas E13, one finger per drag and let go in the background E15, press and hold for tooltips J6)
-const TOUCH = { on: false, stick: { r: 58, dead: 0.35 }, dirs: { u: 'KeyW', d: 'KeyS', l: 'KeyA', r: 'KeyD' } };
-// (TOUCH.held: every key a touch control holds down right now, so all of them can be let go at once: improvement list E15)
-TOUCH.held = new Set();
-const tDown = code => { if (!code) return; if (!keys.has(code)) pressed.add(code); keys.add(code); TOUCH.held.add(code); };
-const tUp = code => { if (code) { keys.delete(code); TOUCH.held.delete(code); } };
-// the keys for an action, in the world or in the arena (main.js SOLO / PV1)
-const tMap = () => (window.GAME && GAME.scene === 'arena' ? PV1 : SOLO);
-const tKey = {
-  atk: () => tMap().atk[0], dash: () => tMap().dash[0], block: () => (tMap().block || [])[0], layer: () => tMap().layer[0],
-  s0: () => tMap().spell[0][0], s1: () => tMap().spell[1][0], s2: () => tMap().spell[2][0], fuse: () => (tMap().fsel || [])[0],
-  chat: () => 'Comma', emote: () => 'Period',
-  talk: () => 'Enter', ok: () => 'Enter', back: () => 'Escape', menu: () => 'Escape', bag: () => 'Tab', map: () => 'KeyM', meal: () => 'KeyB',
-  partner: () => 'KeyG', pets: () => 'KeyN', log: () => null, titles: () => 'KeyY', workshop: () => 'KeyZ', sets: () => 'KeyO', tower: () => 'KeyU', season: () => 'KeyP', book: () => 'Minus', hub: () => 'KeyH',
-};
-// taps on the game itself click, as the mouse does (core.js listens for mouse events only)
-// ONE TAP, ONE CLICK (2026-11-08): after a touch a phone also sends a pretend mouse click (~300 ms later), which core.js counted as a
-// second click, so toggles on the phone flipped open and straight shut (the user saw ALL STATS / passives "go in and out").
-// Mouse events that follow a touch within 800 ms are stopped before the game sees them.
-let tLastTouch = -1e9;
-addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') tLastTouch = performance.now(); }, true);
-for (const ev of ['mousedown', 'mouseup', 'click']) addEventListener(ev, e => { if (e.target === cv && performance.now() - tLastTouch < 800) e.stopPropagation(); }, true);   // (only on the game canvas: real buttons and the save-file picker still get their clicks)
-// a finger's page point in game pixels (null off the game)
-function tGamePt(e) {
-  const r = cv.getBoundingClientRect(); if (!r.width || !r.height) return null;
-  const x = (e.clientX - r.left) * VW / r.width, y = (e.clientY - r.top) * VH / r.height;
-  return x >= 0 && x < VW && y >= 0 && y < VH ? { x, y } : null;
+// UNLOCKS: so a new hero isn't met by every system at once (FIRST_SESSION.md), the game's side systems open one at a time as
+// the hero grows. Until something opens it is fully out of the way: its HUD pill or button is hidden, its keys do nothing, its
+// tips wait, and its hub option is dimmed with the level it needs. When it opens, an UNLOCKED card says what it is and how to use it.
+// The whole order lives in UNLOCKS below. A save from before this (a hero above Lv 3 with no unlock record) starts with everything.
+const UNLOCKS = [
+  { id: 'block',    lv: 3,  name: 'BLOCK',            how: 'Hold L to guard: it soaks blows from every side and deflects spells.', keys: [], tips: ['block', 'parry', 'gbreak'] },
+  { id: 'workshop', lv: 4,  name: 'WORKSHOP',         how: 'Press Z (or the pill on the left) to craft gear from your materials.', keys: ['KeyZ'], tips: ['workshop'] },
+  { id: 'log',      lv: 5,  name: 'LOG & TITLES',     how: 'X opens the game log; Y opens your titles, each with its own passives.', keys: ['KeyX', 'KeyY'], tips: ['gamelog'] },
+  { id: 'summon',   lv: 6,  name: 'SUMMON',           how: 'Spend coins on new cards: the Card Oracle in the Card Hall, Hearthvale.', keys: [], tips: ['summon'] },
+  { id: 'season',   lv: 6,  name: 'SEASON & DAILY',   how: 'P opens the season track; daily contracts (top right) and a gift reward each day you play.', keys: ['KeyP'], tips: ['season', 'claim', 'contracts'] },
+  { id: 'layer',    lv: 8,  name: 'LAYER',            how: 'Press V to transcend: +40% power for a while, and layer your cards into one big spell.', keys: [], tips: ['layer', 'ki', 'kiready'] },
+  { id: 'ranked',   lv: 10, name: 'RANKED ARENA',     how: 'The hub (H) now offers the Ranked Arena: climb ten leagues for coins, cards and gear.', keys: [], tips: [] },   // (online co-op is open from the start: friends can play together from their first minute)
+  { id: 'tower',    lv: 15, name: 'ABYSS TOWER',      how: 'Press U to climb the Abyss Tower, floor by floor.', keys: ['KeyU'], tips: ['tower'] },
+  { id: 'sets',     lv: 15, name: 'CARD SETS',        how: 'Press O to see card sets: collect a set for a lasting bonus.', keys: ['KeyO'], tips: ['sets'] },
+  // H2 (2026-11-27): the end-game rows of the hub and the pause menu wait for their time too (endgaterows.js hides them).
+  // late: an older record gets these by what the hero has already reached (unlocksOf), never all at once.
+  // when: opens by a deed, not a level (need: the words the UNLOCKS list shows meanwhile)
+  // (online co-op is not gated: it stays open from a hero's first minute)
+  { id: 'training', lv: 3,  name: 'TRAINING',         how: 'The hub (H) now has TRAINING: a dummy that never falls, to try your combos on.', keys: [], tips: [], late: true },
+  // (2026-11-30: the ONLINE MARKET is no longer an unlock: the user wants it on the hub from the start; endgaterows.js)
+  // (2026-11-30: RANKING is no longer an unlock either: the user wants the online ranking on the hub from the start; endgaterows.js)
+  { id: 'ascension', lv: MAX_LV, name: 'ASCENSION',   how: 'Esc now shows ASCENSION: every bar of EXP past the cap is a point for a lasting bonus.', keys: [], tips: [], late: true },
+  { id: 'heart',    lv: Infinity, name: 'HEART',      how: "Esc now shows HEART: the Goddess's Heart and its gentle passive web.", keys: [], tips: [], late: true,
+    need: "Opens when the Goddess's Heart is yours", when: pr => !!(pr[HEART_KEY] || (typeof hsOwned === 'function' && hsOwned(pr, 'heart'))) },
+];
+// (heart.js loads later: its HEART.key, written out here)
+const HEART_KEY = 'heartBought';
+const UNLOCK_BY = Object.fromEntries(UNLOCKS.map(u => [u.id, u]));
+const UNLOCK_TIP = Object.fromEntries(UNLOCKS.flatMap(u => u.tips.map(t => [t, u.id])));
+const UNLOCK_FX = { show: 4200, slide: 300 };
+// the hero's unlock record (made on first look; an older hero above Lv 3 gets everything at once)
+function unlocksOf(pr) {
+  if (!pr) return null;
+  if (!pr.unlocks) pr.unlocks = (pr.lv || 1) > 3 ? Object.fromEntries(UNLOCKS.filter(u => !u.late).map(u => [u.id, true])) : {};
+  if (pr.unlocks.online && !pr.unlocks.ranked) pr.unlocks.ranked = true;   // (an older record: RANKED & ONLINE was one unlock)
+  // H2: once per hero, the end-game rows it already qualifies for open quietly, so nobody loses a menu they had
+  if ((pr.unlockMig || 0) < 2) { pr.unlockMig = 2; for (const u of UNLOCKS) if (u.late && !pr.unlocks[u.id] && unlockDue(pr, u)) pr.unlocks[u.id] = true; }
+  return pr.unlocks;
 }
-// one tap on the game at (x, y): a key named in a hint, else a click (also used by OK / BACK and the stick when a tap lands on
-// something the menu or a hint can take: improvement list E6, 2026-11-27)
-function tCanvasTap(x, y) {
-  mouse.x = x; mouse.y = y; CLK.tapN++;
-  // (2026-11-27, improvement list E2) a keycap's drawn box first, then a menu button, then the keycap's grown 24 px box
-  if (tapHintAt(x, y, true)) return;
-  if (!clkAt(x, y) && tapHintAt(x, y)) return;
-  mouse.click = true; mouse.down = true;
+const unlocked = (pr, id) => { const U = unlocksOf(pr); return !U || !UNLOCK_BY[id] || !!U[id]; };
+const unlockedHere = id => unlocked(window.GAME && GAME.profile, id);
+function unlock(game, id) {
+  const U = unlocksOf(game.profile); if (!U || U[id]) return;
+  U[id] = true; (game.unlockQ = game.unlockQ || []).push(id); game.profile.unlockWait = unlockGap(game.profile);
+  // LIST2 item 8: the level this one opened at (a new hero's first hour: one unlock card per level-up)
+  game.profile.unlockLvAt = game.profile.lv || 1; game.profile.unlockSame = 0;
+  if (typeof logAdd === 'function') logAdd(game, `Unlocked: ${UNLOCK_BY[id].name}`, '#ffe08a');
+  game.save();
 }
-// LONG PRESS FOR TOOLTIPS (2026-11-27, improvement list J6): hover-only info (item and skill tooltips) never showed on a phone, as
-// every tap clicked. A finger on the game now moves the pointer there at once (hover works while it is held) and clicks:
-//   when it lifts before TPRESS.hold ms     a tap: the click lands where the finger went down
-//   when it moves more than TPRESS.slop     a drag (the item belt, a scrollbar, drag to scroll): the click lands at once
-//   when it stays down TPRESS.hold ms       a long press: no click at all; the tooltip under it shows while held
-// ONE FINGER (E15): only the finger that pressed the game moves the pointer and lets go of it (TPRESS.id), so lifting a thumb off
-// the stick or a button no longer ends a belt drag.
-const TPRESS = { id: null, x: 0, y: 0, timer: 0, long: false, fired: false, moved: false, hold: 450, slop: 6 };
-const tGameXY = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * VW / Math.max(1, r.width), y: (e.clientY - r.top) * VH / Math.max(1, r.height) }; };
-// the held press becomes its click now, at the spot it began (J6)
-function tPressFire() {
-  const P = TPRESS; if (P.id == null || P.fired || P.long) return;
-  P.fired = true; clearTimeout(P.timer); tCanvasTap(P.x, P.y);
+// once a second in the world: the next system whose time has come opens, ONE at a time with 2.5 minutes of play between them.
+// Early levels come fast (a new area's discovery bonus alone is Lv 3 within the first few areas), and several cards in a row
+// were too much at once; the wait is kept on the hero, so a reload doesn't reset it. (BLOCK for a crowd still opens at once.)
+const UNLOCK_GAP = 150000;
+// LIST2 item 8: in a new hero's first hour (firstday.js pr.firstDay, under 60 minutes played) the gap is 5 minutes, and a second
+// unlock at the same level waits for the next level-up (or another 5 minutes, so nothing stalls)
+const UNLOCK_FIRST = { gap: 300000, ms: 3600000 };
+const unlockFirstHour = pr => !!(pr && pr.firstDay && (pr.playMs || 0) < UNLOCK_FIRST.ms);
+const unlockGap = pr => (unlockFirstHour(pr) ? UNLOCK_FIRST.gap : UNLOCK_GAP);
+// the how-to line; on touch the hub is MORE ▸ HUB (LIST2 item 7)
+function unlockHow(U) {
+  const s = (U && U.how) || '';
+  if (typeof TOUCH === 'undefined' || !TOUCH.on) return s;
+  return s.replace(/The hub \(H\)/g, 'The hub (MORE ▸ HUB)').replace(/ \(K on the hub\)/g, '');
 }
-cv.addEventListener('pointerdown', e => {
-  if (e.pointerType === 'mouse') return;
-  // (a second finger while the first drags is left out; while the first only waits, its tap counts at once: E15)
-  if (TPRESS.id != null && TPRESS.id !== e.pointerId) { if (TPRESS.fired && TPRESS.moved) return; tPressFire(); }
-  const p = tGameXY(e); clearTimeout(TPRESS.timer);
-  Object.assign(TPRESS, { id: e.pointerId, x: p.x, y: p.y, long: false, fired: false, moved: false });
-  mouse.x = p.x; mouse.y = p.y; mouse.down = true;
-  const id = e.pointerId;
-  TPRESS.timer = setTimeout(() => { if (TPRESS.id === id && !TPRESS.fired) { TPRESS.long = true; mouse.x = TPRESS.x; mouse.y = TPRESS.y; } }, TPRESS.hold);
-});
-// (a long press must not open the phone's own menu or text picker: J6)
-cv.addEventListener('contextmenu', e => { if (TOUCH.on) e.preventDefault(); });
-// TOUCH SLACK (2026-11-27, improvement list E9): small buttons (a side under 30 px: the bag's tabs, rows, chips) were hard to hit with
-// a finger. Every clicked() box of a frame is remembered (CLK); a tap that lands on no box at all goes to the nearest small box within
-// 6 px. A tap on a box always stays that box's, so the slack never steals from a button that was hit. Touch only.
-// LIST2 item 15 (2026-11-28): CLK.grow holds tests a box is put through (b => a size in game px, or 0). A box one of them names is
-// a target at least that tall and wide for a near-miss tap, by more than the usual 6 px if it needs it (firstday.js's name box,
-// dice and START, its partner picker's buttons, the folded FIRST STEPS pill: phonefit.js fills the list). Still touch only, and
-// still never taken from a box the tap really landed on.
-const CLK = { now: [], last: [], empty: 0, slack: 6, small: 30, tapN: 0, pickN: -1, pick: null, grow: [] };
-const clkNeed = b => { for (const f of CLK.grow) { let n = 0; try { n = f(b) || 0; } catch (e) {} if (n) return n; } return 0; };
-const clkBack = b => b.w >= VW * 0.6 && b.h >= VH * 0.6;
-const clkIn = (b, x, y) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
-// a remembered menu box (not a whole-screen backdrop) under (x, y)
-function clkAt(x, y) { for (const b of CLK.last) if (!clkBack(b) && clkIn(b, x, y)) return b; return null; }
-function clkPick() {
-  if (CLK.pickN === CLK.tapN) return CLK.pick;
-  CLK.pickN = CLK.tapN; CLK.pick = null;
-  const mx = mouse.x, my = mouse.y; let best = null, bd = 1e9;
-  for (const b of CLK.last) {
-    const back = clkBack(b);
-    if (!back && clkIn(b, mx, my)) return null;
-    if (back) continue;
-    const need = CLK.grow.length ? clkNeed(b) : 0;
-    if (!need && Math.min(b.w, b.h) > CLK.small) continue;
-    const dx = Math.max(b.x - mx, 0, mx - (b.x + b.w)), dy = Math.max(b.y - my, 0, my - (b.y + b.h)), d = Math.hypot(dx, dy);
-    // (LIST2 item 15: a grown box reaches out on each side by half of what it lacks, and by the usual slack at least)
-    const near = need ? dx <= Math.max(CLK.slack, (need - b.w) / 2) && dy <= Math.max(CLK.slack, (need - b.h) / 2) : d <= CLK.slack;
-    if (near && (d < bd - 0.01 || (Math.abs(d - bd) <= 0.01 && b.w * b.h < best.w * best.h))) { best = b; bd = d; }
-  }
-  return (CLK.pick = best);
+// has this system's time come? (its level, or its deed: the first Guardian down, a second day played, the Heart bought)
+const unlockDue = (pr, u) => u.when ? u.when(pr) : (pr.lv || 1) >= u.lv || (u.id === 'summon' && pr.cleared && Object.keys(pr.cleared).length) || (u.id === 'season' && (pr.day || 0) >= 2);
+function unlockTick(game) {
+  const pr = game.profile; if (!pr) return;
+  pr.unlockWait = Math.max(0, (pr.unlockWait || 0) - 1000); if (pr.unlockWait > 0) return;
+  if (unlockFirstHour(pr) && pr.unlockLvAt === (pr.lv || 1) && (pr.unlockSame = (pr.unlockSame || 0) + 1000) < UNLOCK_FIRST.gap) return;
+  const next = [...UNLOCKS].sort((a, b) => a.lv - b.lv).find(u => !unlocked(pr, u.id) && unlockDue(pr, u));
+  if (next) unlock(game, next.id);
 }
-{ const ef = endFrameInput; endFrameInput = (...a) => {
-    if (CLK.now.length || ++CLK.empty > 2) { CLK.last = CLK.now; CLK.empty = 0; }
-    CLK.now = []; return ef(...a);
-  };
-}
-{ const c0 = clicked;
-  clicked = function (x, y, w, h) {
-    const r = c0.apply(this, arguments);
-    if (!TOUCH.on) return r;
-    if (CLK.now.length < 800) CLK.now.push({ x, y, w, h });
-    if (r || !mouse.click || performance.now() - tLastTouch > 1000) return r;
-    const P = clkPick(); return !!P && P.x === x && P.y === y && P.w === w && P.h === h;
-  };
-}
-// HIDDEN PILLS TAKE NO TAPS (2026-11-27, improvement list E11): on a touch screen the side pills down the left (Partner, Log,
-// Workshop, Sets, Tower, Season; see hudPill below) are not drawn, yet a tap where they would be, by the stick, still opened them.
-// The ☰ Menu corner (pvp.js MENU_CORNER) lies under ATTACK, and a near miss of ATTACK opened the pause. On touch, out of a menu,
-// those boxes never count as clicked and are not remembered for the near-miss slack (☰ at the top and MORE open them all).
-function tHiddenBox(x, y, w, h) {
-  if (!TOUCH.on || !window.GAME || GAME.menu) return false;
-  const same = B => !!B && B.x === x && B.y === y && B.w === w && B.h === h;
-  if (typeof MENU_CORNER !== 'undefined' && same(MENU_CORNER)) return true;
-  if (GAME.scene !== 'world' || x >= 120) return false;
-  for (const P of [typeof HERO_P !== 'undefined' && HERO_P.pill, typeof GLOG !== 'undefined' && GLOG.pill, typeof CRAFT !== 'undefined' && CRAFT.pill,
-    typeof SETS !== 'undefined' && SETS.pill, typeof TOWER !== 'undefined' && TOWER.pill, typeof SEASON !== 'undefined' && SEASON.pill]) if (same(P)) return true;
-  return false;
-}
-{ const c1 = clicked;
-  clicked = function (x, y, w, h) { if (TOUCH.on && tHiddenBox(x, y, w, h)) return false; return c1.apply(this, arguments); };
-}
-// TAPPABLE KEY HINTS (2026-11-20, the user: "all keys work in mobile version"). Menus name their keys in hint lines ('D: details · O: sort
-// · L: lock', the keycaps at the foot of the world). A phone has no keyboard, so on a touch screen every key named in a hint is a
-// button: it gets a faint gold outline, and a tap on it presses that key. 'Q/E/R' is three buttons side by side; 'Shift+N' holds Shift.
-const TAPK = { now: [], last: [] };
-// (swapped once per drawn frame, 2026-11-27: swapped every screen refresh, at 30 fps on a 90/120 Hz phone the list was empty
-// between draws and about half of the taps missed)
-{ const ef = endFrameInput; endFrameInput = (...a) => { TAPK.last = TAPK.now; TAPK.now = []; return ef(...a); }; }
-function tKeyCode(k) {
-  k = String(k).trim().replace(/×\d+$/, '').trim();
-  const named = { Enter: 'Enter', Tab: 'Tab', Esc: 'Escape', Escape: 'Escape', Space: 'Space', Shift: 'ShiftLeft', Backspace: 'Backspace', Del: 'Delete', Delete: 'Delete',
-    '[': 'BracketLeft', ']': 'BracketRight', '-': 'Minus', '=': 'Equal', ',': 'Comma', '.': 'Period', '←': 'ArrowLeft', '→': 'ArrowRight', '↑': 'ArrowUp', '↓': 'ArrowDown', PgUp: 'PageUp', PgDn: 'PageDown', Home: 'Home', End: 'End' };
-  if (named[k]) return [named[k]];
-  if (/^[A-Za-z]$/.test(k)) return ['Key' + k.toUpperCase()];
-  if (/^\d$/.test(k)) return ['Digit' + k];
-  const m = /^Shift\+(.+)$/.exec(k); if (m) { const c = tKeyCode(m[1]); return c && ['ShiftLeft'].concat(c); }
-  // (2026-11-27, improvement list E7) ';' (the co-op loot roll's PASS) and 'Ctrl+Z' style keys can be tapped too
-  if (k === ';') return ['Semicolon'];
-  const mc = /^Ctrl\+(.+)$/.exec(k); if (mc) { const c = tKeyCode(mc[1]); return c && ['ControlLeft'].concat(c); }
-  return null;
-}
-// a key label drawn at (x, y, w, h) in the current transform: split into its keys ('Q/E/R', 'Tab / [ ]') and remember each one's box
-function tapHint(label, x, y, w, h, size) {
-  if (!TOUCH.on) return;
-  const t = ctx.getTransform(), sx = VW / cv.width, sy = VH / cv.height, parts = String(label).split(/\s*\/\s*|\s+/).filter(Boolean);
-  const fs = size || 6.3, full = textW(label, fs) || 1;
-  let from = 0;
-  for (const p of parts) {
-    const codes = tKeyCode(p); const i = label.indexOf(p, from); from = i + p.length; if (!codes || i < 0) continue;
-    const px = parts.length > 1 ? x + (w - full) / 2 + textW(label.slice(0, i), fs) : x, pw = parts.length > 1 ? textW(p, fs) : w;
-    ctx.save(); ctx.strokeStyle = 'rgba(255,216,96,0.6)'; ctx.lineWidth = 0.7; rrect(ctx, px - 1.5, y - 0.5, pw + 3, h + 1, 2.5); ctx.stroke(); ctx.restore();
-    const ax = (t.a * (px - 1.5) + t.c * y + t.e) * sx, ay = (t.b * (px - 1.5) + t.d * y + t.f) * sy, bw = t.a * (pw + 3) * sx, bh = t.d * h * sy;
-    // TAP BOXES AT LEAST 24 PX (2026-11-27, improvement list E2): the box was the keycap plus 4 px, ~10 px wide. Now it is at least
-    // 24 x 24 around the keycap (k: the drawn keycap itself); where boxes overlap ('Q/E/R') the tap goes to the nearest keycap
-    const gw = Math.max(24, bw + 4), gh = Math.max(24, bh + 4), mx = ax + bw / 2, my = ay + bh / 2;
-    TAPK.now.push({ x: mx - gw / 2, y: my - gh / 2, w: gw, h: gh, cx: mx, cy: my, k: { x: ax - 1, y: ay - 1, w: bw + 2, h: bh + 2 }, codes });
-  }
-}
-// a key box under (x, y), nearest keycap centre first; onCap: only the drawn keycaps count
-function tapHintFind(x, y, onCap) {
-  let best = null, bd = 1e9;
-  for (const b of TAPK.now.length ? TAPK.now : TAPK.last) {
-    const r = onCap ? b.k || b : b; if (!(x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)) continue;
-    const d = Math.hypot(x - (b.cx != null ? b.cx : b.x + b.w / 2), (y - (b.cy != null ? b.cy : b.y + b.h / 2)) * 0.5); if (d < bd) { bd = d; best = b; }
-  }
-  return best;
-}
-function tapHintAt(x, y, onCap) {
-  const best = tapHintFind(x, y, onCap);
-  if (!best) return false;
-  for (const c of best.codes) tDown(c);
-  setTimeout(() => { for (const c of best.codes) tUp(c); }, 70);
-  return true;
-}
-// the side pills down the left of the world (Partner, Log, Workshop, Sets, Tower, Tier) lay under the joystick on a phone, where they
-// could not be read or tapped; the phone's MORE button opens every one of them, so on a touch screen they are not drawn (2026-11-20)
-{ const hp0 = hudPill;
-  hudPill = function (P, ...r) { if (TOUCH.on && P && P.x < 120 && window.GAME && GAME.scene === 'world' && !GAME.menu) return; return hp0.call(this, P, ...r); };
-}
-// plain hint lines in menus ('D: details · Q/E/R: set · ...'): each 'KEY: what it does' part names its key(s) before the colon
-// KEY CHIPS FOR LONG HINTS (2026-11-27, improvement list E8): a hint line wider than the screen (the bag's is ~170 characters) lost
-// both ends on a phone. On touch such a line is drawn as one short row of key chips instead ('Enter use', 'U take', 'F filter'...):
-// each chip is the key in gold and the first word of what it does, and each key in it is tappable (the same TAPK boxes). The words
-// shorten until the row fits; text stays at 7 px or more. Parts with no key in them ('click ×2', '↑↓ choose') are left out: a tap does those.
-function tHintChips(str, y, size, t1) {
-  const fs = Math.max(7, size), chips = [];
-  for (const seg of str.split('·')) {
-    const s = seg.trim(), c = s.indexOf(': '); if (c < 1 || c > 16) continue;
-    const keysIn = s.slice(0, c).split(/\s*\/\s*|\s+/).filter(p => p && tKeyCode(p));
-    if (!keysIn.length) continue;
-    const act = s.slice(c + 2).replace(/\(.*?\)/g, '').trim().split(/\s+/)[0] || '';
-    if (!chips.some(C => C.keys.join() === keysIn.join())) chips.push({ keys: keysIn, act });
-  }
-  if (!chips.length) return false;
-  const gap = 3, pad = 4, sp = textW(' ', fs);
-  const keyW = C => C.keys.reduce((a, k, i) => a + textW(k, fs) + (i ? textW('/', fs) : 0), 0);
-  const cut = (a, n) => (n <= 0 ? '' : a.length > n ? a.slice(0, n) : a);
-  const rowW = n => chips.reduce((a, C) => a + keyW(C) + (cut(C.act, n) ? sp + textW(cut(C.act, n), fs, false) : 0) + pad * 2 + gap, -gap);
-  let n = 12; while (n > 0 && rowW(n) > VW - 8) n = n > 5 ? n - 2 : n - 1;
-  // (still too wide with keys alone: a second row above, split in half)
-  const rows = rowW(0) > VW - 8 ? [chips.slice(0, Math.ceil(chips.length / 2)), chips.slice(Math.ceil(chips.length / 2))] : [chips];
-  const h = fs + 4;
-  rows.forEach((row, ri) => {
-    const ry = y - (rows.length - 1 - ri) * (h + 2);
-    const W = row.reduce((a, C) => a + keyW(C) + (cut(C.act, n) ? sp + textW(cut(C.act, n), fs, false) : 0) + pad * 2 + gap, -gap);
-    let cx = Math.max(4, (VW - W) / 2);
-    for (const C of row) {
-      const a = cut(C.act, n), cw = keyW(C) + (a ? sp + textW(a, fs, false) : 0) + pad * 2;
-      ctx.fillStyle = 'rgba(16,10,6,0.86)'; rrect(ctx, cx, ry - h / 2, cw, h, 3); ctx.fill();
-      ctx.strokeStyle = 'rgba(255,216,96,0.35)'; ctx.lineWidth = 0.6; rrect(ctx, cx + 0.3, ry - h / 2 + 0.3, cw - 0.6, h - 0.6, 3); ctx.stroke();
-      let kx = cx + pad;
-      C.keys.forEach((k, i) => {
-        if (i) { t1('/', kx, ry, '#c9c1a8', fs, 'left', true); kx += textW('/', fs); }
-        const kw = textW(k, fs); t1(k, kx, ry, '#ffd860', fs, 'left', true);
-        tapHint(k, kx, ry - fs / 2 - 1, kw, fs + 2, fs); kx += kw;
-      });
-      if (a) t1(a, kx + sp, ry, '#f4ecd8', fs, 'left', false);
-      cx += cw + gap;
-    }
-  });
-  return true;
-}
-// (E13: the safe floor for hint lines on touch, in game y, set by fit() below: about 16 px above the screen's bottom edge, clear of
-// the phone's swipe-up gesture zone; a menu hint line below it is lifted, at most 8 game px)
-TOUCH.hintFloor = VH;
-{ const t1 = text;
-  text = function (str, x, y, col, size = 10, align = 'center', bold) {
-    const hint = TOUCH.on && typeof str === 'string' && size <= 9 && str.indexOf(': ') > 0 && window.GAME && (GAME.menu || GAME.scene !== 'world' || TOUCH.hintWorld);
-    if (!hint) return t1.apply(this, arguments);
-    { const lo = y + size / 2 + 2 - TOUCH.hintFloor; if (lo > 0) y -= Math.min(8, lo); }
-    const W0 = textW(str, size, bold), xa = align === 'left' ? x : align === 'right' ? x - W0 : x - W0 / 2;
-    // (E8: a line that would run off either edge becomes key chips)
-    if ((xa < 2 || xa + W0 > VW - 2) && tHintChips(str, y, size, t1)) return;
-    const r = t1.call(this, str, x, y, col, size, align, bold);
-    // (TOUCH.hintWorld: a world prompt that asks for a key, such as the co-op loot roll, turns it on while it draws: touchkeys.js, E7)
-    {
-      const W = W0, x0 = xa;
-      let at = 0;
-      for (const seg of str.split('·')) {
-        const s = seg.trim(), i = str.indexOf(s, at); at = i + s.length; if (!s || i < 0) continue;
-        const c = s.indexOf(': '); if (c < 1 || c > 16) continue;
-        const label = s.slice(0, c);
-        if (!label.split(/\s*\/\s*|\s+/).some(tKeyCode)) continue;
-        // each key inside the label, at its own place along the line
-        let from = 0;
-        for (const p of label.split(/\s*\/\s*|\s+/).filter(Boolean)) {
-          const j = label.indexOf(p, from); from = j + p.length; if (j < 0 || !tKeyCode(p)) continue;
-          tapHint(p, x0 + textW(str.slice(0, i + j), size, bold), y - size / 2 - 1, textW(p, size, bold), size + 2, size);
-        }
-      }
-    }
-    return r;
-  };
-}
-// (only the finger that pressed the game moves the pointer: E15. Past the slop a waiting press clicks where it began, and the
-// pointer follows from the next move on, so the click is not shifted: J6)
-cv.addEventListener('pointermove', e => {
-  if (e.pointerType === 'mouse' || e.pointerId !== TPRESS.id) return;
-  const p = tGameXY(e);
-  if (!TPRESS.fired && !TPRESS.long && Math.hypot(p.x - TPRESS.x, p.y - TPRESS.y) > TPRESS.slop) { TPRESS.moved = true; tPressFire(); return; }
-  mouse.x = p.x; mouse.y = p.y;
-});
-// a finger lifts: the press it began ends (a short one clicks first, J6); another finger lifting leaves it alone (E15)
-function tPressEnd(e, cancel) {
-  if (e.pointerType === 'mouse') return;
-  tLastTouch = performance.now();   // (the phone's pretend mouse click follows the lift, which can be long after a long press)
-  if (TPRESS.id == null) { mouse.down = false; return; }   // (OK / BACK and the stick tap through without a tracked press)
-  if (e.pointerId !== TPRESS.id) return;
-  clearTimeout(TPRESS.timer);
-  if (!cancel) tPressFire();
-  TPRESS.id = null; mouse.down = false;
-}
-addEventListener('pointerup', e => tPressEnd(e, false));
-// DRAG TO SCROLL (2026-11-27: lists only scrolled by mouse wheel, so a long list took one stick flick per row on a phone). In a
-// menu, a finger dragged up or down the game turns into wheel steps, one per TDRAG.step game pixels.
-const TDRAG = { step: 16, y: null, acc: 0 };
-cv.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse' && TPRESS.id === e.pointerId) { TDRAG.y = e.clientY; TDRAG.acc = 0; } });
-cv.addEventListener('pointermove', e => {
-  // (the pressing finger only, E15; a long press slides the tooltip, not the list: J6)
-  if (e.pointerType === 'mouse' || e.pointerId !== TPRESS.id || TPRESS.long || TDRAG.y == null || !(window.GAME && GAME.menu)) return;
-  const r = cv.getBoundingClientRect(), dy = (e.clientY - TDRAG.y) * VH / r.height; TDRAG.y = e.clientY; TDRAG.acc += dy;
-  while (TDRAG.acc <= -TDRAG.step) { TDRAG.acc += TDRAG.step; mouse.wheel = (mouse.wheel || 0) + 1; }
-  while (TDRAG.acc >= TDRAG.step) { TDRAG.acc -= TDRAG.step; mouse.wheel = (mouse.wheel || 0) - 1; }
-});
-addEventListener('pointerup', e => { if (e.pointerType !== 'mouse' && (TPRESS.id == null || e.pointerId === TPRESS.id)) TDRAG.y = null; });
-addEventListener('pointercancel', e => { if (e.pointerType !== 'mouse' && (TPRESS.id == null || e.pointerId === TPRESS.id)) TDRAG.y = null; tPressEnd(e, true); });
-function touchOn() {
-  if (TOUCH.on) return; TOUCH.on = true;
-  // LIST2 item 12 (2026-11-28): text is Large on touch unless the player chose a size (settings.js textSizeSet); a touch laptop
-  // without a coarse pointer gets it here. The text memo is emptied, as Large on touch is a little bigger than Large with a mouse.
-  if (typeof SET !== 'undefined' && !SET.textSizeSet && SET.textSize !== 'large') SET.textSize = 'large';
-  if (typeof TEXT_MEMO !== 'undefined') TEXT_MEMO.ts = null;
-  // the ITEM BELT (hud.js) sat bottom right, under ATTACK and DASH, where it could not be seen or tapped (2026-11-20): on a touch screen it
-  // moves to the clear space on the left below the HP pills, with bigger sockets; a tap on a socket uses that item.
-  // At 62,98 it lay on top of the round radar (radar.js, centre 46,148, r 32), the user: "item menu placement on mobile is ontop of
-  // mini map" (2026-11-20). It now sits just right of the radar, level with it. On a 16:9 phone the BAG / MAP / MEALS / MORE column
-  // lies over the game's left edge and hid the radar, so both move right of that column, measured from the page (tick, below).
-  if (typeof BELT !== 'undefined') Object.assign(BELT, { x: 84, y: 122, s: 27, gap: 4 });
-  TOUCH.colR = 0;   // (the left button column's right edge, in game x; 0 when it is off the game, beside it)
-  const radarX = () => Math.max(46, TOUCH.colR + 32 + 8);
-  const css = document.createElement('style');
-  css.textContent = `
-    html, body, canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-    #tc { position: fixed; inset: 0; pointer-events: none; z-index: 5; font: 700 12px "Fredoka", "Trebuchet MS", system-ui, sans-serif; color: #fff4d8; }
-    #tc .b { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 50%;
-      background: rgba(34,22,14,0.55); border: 2px solid rgba(255,216,96,0.65); box-shadow: 0 2px 8px rgba(0,0,0,0.45); line-height: 1.05; }
-    #tc .b.on { background: rgba(255,216,96,0.45); border-color: #fff; }
-    #tc .b.sq { border-radius: 10px; }
-    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 132px; height: 132px; border-radius: 50%; pointer-events: auto;
-      background: rgba(34,22,14,0.35); border: 2px solid rgba(255,216,96,0.4); }
-    #tc .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,216,96,0.55); border: 2px solid #fff4d8; }
-    /* (2026-11-28, the user: "you removed the ability to scroll on phone with directional pad", then A: in menus the stick comes back
-       at two thirds of its size, half see-through, low in the corner; js below: a quick tap on it goes to the menu) */
-    #tc .stick.mini { transform: scale(0.66); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
-    #tc .hide { display: none; }
-    #tc-turn { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center; background: #0c0f16; color: #ffd860;
-      font: 700 18px "Fredoka", "Trebuchet MS", system-ui, sans-serif; text-align: center; padding: 24px; }
-    @media (orientation: portrait) { #tc-turn { display: flex; } }`;
-  document.head.appendChild(css);
-  const tc = document.createElement('div'); tc.id = 'tc';
-  // (E13: a hidden probe reads the phone's bottom safe inset, env(safe-area-inset-bottom), in page px)
-  const sbProbe = document.createElement('div');
-  sbProbe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;height:env(safe-area-inset-bottom, 0px);visibility:hidden;pointer-events:none';
-  document.body.appendChild(sbProbe);
-  const fit = () => {
-    // SMALL PHONES (2026-11-27, improvement list E12): the zoom never went below 1, so on a phone ~360 px tall the MORE button ran
-    // into the stick. The controls now scale with the screen from 0.6 up (a phone is about 390 px tall held sideways; a tablet gets
-    // bigger buttons), and on a short screen they shrink until the left column (ends 234 px below the game's top) and the stick
-    // (152 px tall from the bottom) fit one above the other. Settings TOUCH BUTTONS (small, normal, large) applies, within that cap.
-    const sb = sbProbe.offsetHeight || 0, top0 = Math.max(0, cv.getBoundingClientRect().top);
-    let z = Math.max(0.6, Math.min(1.6, Math.min(innerWidth, innerHeight) / 390)) * ((typeof SET !== 'undefined' && SET.tsize) || 1);
-    z = Math.max(0.6, Math.min(z, (innerHeight - top0 - sb) / (234 + 152 + 6)));
-    tc.style.zoom = String(z); tc.style.setProperty('--ct', (cv.getBoundingClientRect().top / z) + 'px');
-    tc.style.setProperty('--sb', (sb / z) + 'px');
-    // (E13: the hint floor in game y: 16 page px above the screen's bottom edge plus its safe inset, less any band below the game)
-    { const g = cv.getBoundingClientRect(); if (g.height) TOUCH.hintFloor = VH - Math.max(0, 16 + sb - (innerHeight - g.bottom)) * VH / g.height; }
-    // ☰ and ⛶ sit in the gap between the hero panel and the clock (game x ~190-250): at the top right they covered the
-    // story and quest trackers (2026-11-08). Placed from the canvas itself, so any phone shape lines up.
-    const r = cv.getBoundingClientRect(), k = r.width / VW;
-    tc.style.setProperty('--tbx', ((r.left + 184 * k) / z) + 'px'); tc.style.setProperty('--tby', ((r.top + 4 * k) / z) + 'px'); };   // (--ct: where the game starts, below any letterbox band, so the left column clears the HUD)   // (a phone is about 390 px tall held sideways; a tablet gets bigger buttons)
-  fit(); addEventListener('resize', fit); TOUCH.refit = fit;
-  // (E18, 2026-11-27: a phone turning, its address bar sliding or its keyboard opening changes the visual viewport without always
-  // firing resize: the controls re-fit then too, and once more a moment later, when the new size has settled)
-  { let again = 0; const later = () => { fit(); clearTimeout(again); again = setTimeout(fit, 300); };
-    addEventListener('orientationchange', later); if (window.visualViewport) visualViewport.addEventListener('resize', later); }   // (pointer capture can fail for an odd pointer: a press must never depend on it)
-  document.body.appendChild(tc);
-  const turn = document.createElement('div'); turn.id = 'tc-turn'; turn.textContent = '↻ Turn your device sideways to play'; document.body.appendChild(turn);
-  TOUCH.ends = [];
-  // a button: held keys stay down while the finger is on it
-  const btn = (id, label, css, opts = {}) => {
-    const b = document.createElement('div'); b.className = 'b' + (opts.sq ? ' sq' : ''); b.innerHTML = label; b.dataset.id = id; Object.assign(b.style, css); tc.appendChild(b);
-    let code = null;
-    // (opts.pass, 2026-11-27, improvement list E6: OK and BACK in a menu hand a tap that lands on the menu's own button, or on a key
-    // named in a hint, through to the game, so they never cover what is under them)
-    if (opts.pass) b.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && opts.pass(P)) { e.preventDefault(); e.stopImmediatePropagation(); tCanvasTap(P.x, P.y); } });
-    b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} code = (tKey[id] || (() => null))(); tDown(code); b.classList.add('on'); if (opts.tap) { setTimeout(() => tUp(code), 60); } });
-    const end = () => { if (code) tUp(code); code = null; b.classList.remove('on'); };
-    b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end); b.addEventListener('lostpointercapture', end);
-    TOUCH.ends.push(end);   // (E15: let go when the game goes to the background)
-    return b;
-  };
-  // (OK / BACK let a tap through in a menu when it lands on a menu button that is not a big panel, or on a hint's keycap: E6)
-  function tPassOK(P) {
-    if (!(window.GAME && GAME.menu)) return false;
-    if (tapHintFind(P.x, P.y, true)) return true;
-    const b = clkAt(P.x, P.y); return !!b && b.w * b.h < VW * VH * 0.35;
-  }
-  // (E13: every bottom edge sits above the phone's bottom safe inset, --sb, set by fit(); the lowest controls keep 18-20 px from the
-  // edge, out of the swipe-up gesture zone. The stick was 14 px up, DASH 18)
-  // (2026-12-01, the user: "Back and ok button are over lapping in hub and other areas": right was max(v, the safe inset), so on a
-  // phone with a camera cut-out on the right every button nearer the edge than the cut-out was pushed to the same line and they
-  // stacked. Now each keeps its own distance from the safe edge: v + the inset.)
-  const R = (v, b, w) => ({ right: `calc(${v}px + env(safe-area-inset-right, 0px))`, bottom: `calc(${b}px + var(--sb, 0px))`, width: w + 'px', height: w + 'px' });
-  const L = (top, w = 62) => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: w + 'px', height: '30px' });   // (a column down the left edge, clear of the HUD panels)
-  const ui = {
-    atk: btn('atk', 'ATTACK', R(22, 24, 84)),
-    dash: btn('dash', 'DASH', R(118, 22, 58)),
-    block: btn('block', 'BLOCK', R(22, 120, 58)),
-    layer: btn('layer', 'LAYER', R(118, 92, 54)),
-    s0: btn('s0', '', R(186, 22, 46)), s1: btn('s1', '', R(184, 76, 46)), s2: btn('s2', '', R(176, 130, 46)),   // (LIST2 item 14: the card's own picture, below)
-    fuse: btn('fuse', 'FUSE', Object.assign(R(240, 48, 46), { fontSize: '10px' }), { tap: true }),   // FUSION (C), 2026-11-08: the phone had no way to press it
-    talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
-    ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(108, 24, 58), { tap: true, pass: tPassOK }),
-    // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
-    potion: btn('potion', 'POTION', Object.assign(R(240, 158, 42), { fontSize: '9px' }), { tap: true }),
-    menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: '36px', height: '30px' }, { sq: true, tap: true }),
-    bag: btn('bag', 'BAG', L(96), { sq: true, tap: true }), map: btn('map', 'MAP', L(130), { sq: true, tap: true }),
-    meal: btn('meal', 'MEALS', L(164), { sq: true, tap: true }), more: null,
-  };
-  // LIST2 item 14 (2026-11-28): the spell buttons read Q / E / R, which mean nothing on a phone. Each now shows the HUD's own slot for
-  // that card (its monster picture, element glow, rank ring, MP cost and cooldown sweep: hud.js skillSlot), copied from the screen
-  // as the spell bar draws (tSpellCopy, below); an empty slot shows a faint +.
-  TOUCH.spellIc = ['s0', 's1', 's2'].map(id => {
-    const b = ui[id], c = document.createElement('canvas'), plus = document.createElement('span');
-    c.width = c.height = 64;
-    Object.assign(c.style, { position: 'absolute', left: '4px', top: '4px', width: '38px', height: '38px', borderRadius: '9px', pointerEvents: 'none', display: 'none' });
-    plus.textContent = '+'; Object.assign(plus.style, { fontSize: '20px', opacity: '0.45', pointerEvents: 'none' });
-    b.appendChild(c); b.appendChild(plus);
-    return { b, c, g: c.getContext('2d'), plus, had: null };
-  });
-  ui.potion.addEventListener('pointerdown', () => {
-    const G = window.GAME, pr = G && G.profile; if (!G || G.menu || typeof quickPotion !== 'function') return;
-    const q = quickPotion(pr); if (q && typeof useBeltEntry === 'function') useBeltEntry(G, q); else if (G.toast) G.toast('No potions — monsters and chests drop them', '#c9c1a8');
-  });
-  // MORE: the screens that have a pill or a key of their own
-  const more = document.createElement('div'); Object.assign(more.style, { position: 'absolute', left: 'calc(max(8px, env(safe-area-inset-left)) + 70px)', top: 'calc(var(--ct, 0px) + 96px)', display: 'none', gap: '6px', flexWrap: 'wrap', width: '220px', pointerEvents: 'auto' }); tc.appendChild(more);
-  ui.more = btn('moreBtn', 'MORE', L(198), { sq: true });
-  ui.more.addEventListener('pointerdown', () => { more.style.display = more.style.display === 'none' ? 'flex' : 'none'; });
-  const moreBtns = {};   // (a locked system's button hides, as BLOCK and LAYER do: unlocks.js)
-  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['tower', 'TOWER'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE']]) {
-    // (36 px tall, was 30: improvement list E9. CHAT and EMOTE, online co-op only, open the quick-chat and emote wheels: E7, 2026-11-27)
-    const b = btn(id, label, { position: 'relative', width: '68px', height: '36px', fontSize: '10px' }, { sq: true, tap: true }); more.appendChild(b);
-    b.addEventListener('pointerup', () => { more.style.display = 'none'; });
-    if (id === 'log') b.addEventListener('pointerdown', () => { const G = window.GAME; if (G && !G.menu && G.scene === 'world' && G.world && (typeof unlocked !== 'function' || unlocked(G.profile, 'log'))) G.openMenu(logMenu()); });   // (opens the log at once: a quick X press could be missed)
-    moreBtns[id] = b;
-  }
-  const full = document.createElement('div'); full.className = 'b sq'; full.innerHTML = '⛶'; Object.assign(full.style, { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)', width: '40px', height: '34px' }); tc.appendChild(full);
-  // (E18, 2026-11-27: no ⛶ where it can do nothing: in the Android app, already full screen, and where the page has no
-  // Fullscreen API at all, as on an iPhone's Safari)
-  { const d = document.documentElement, native = (() => { try { return !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); } catch (e) { return false; } })();
-    if (native || !d.requestFullscreen || document.fullscreenEnabled === false) full.classList.add('hide'); }
-  full.addEventListener('pointerdown', e => { e.preventDefault(); const d = document.documentElement; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else if (d.requestFullscreen) d.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {}); });
-  // the joystick: holds W/A/S/D (which also move the choice in menus)
-  const stick = document.createElement('div'); stick.className = 'stick'; const knob = document.createElement('div'); knob.className = 'knob'; stick.appendChild(knob); tc.appendChild(stick);
-  let sid = null; const held = new Set();
-  const setDirs = (dx, dy) => {
-    const want = new Set(), S = TOUCH.stick, n = Math.hypot(dx, dy) / S.r;
-    TOUCH.vec = n > S.dead ? { x: dx / S.r, y: dy / S.r } : null;   // (the stick's real tilt: vehicles.js steers and sets the throttle by it)
-    // (in a menu the stick presses the arrow keys: W/A/S/D are actions in some menus, S sells and A awakens; 2026-11-27)
-    const D = window.GAME && GAME.menu ? { u: 'ArrowUp', d: 'ArrowDown', l: 'ArrowLeft', r: 'ArrowRight' } : TOUCH.dirs;
-    if (n > S.dead) { const ax = dx / Math.max(1, Math.hypot(dx, dy)), ay = dy / Math.max(1, Math.hypot(dx, dy)); if (ax > 0.38) want.add(D.r); if (ax < -0.38) want.add(D.l); if (ay > 0.38) want.add(D.d); if (ay < -0.38) want.add(D.u); }
-    for (const k of held) if (!want.has(k)) { tUp(k); held.delete(k); }
-    for (const k of want) if (!held.has(k)) { tDown(k); held.add(k); }
-    const k = Math.min(1, n), a = Math.atan2(dy, dx); knob.style.transform = `translate(${Math.cos(a) * k * 40}px, ${Math.sin(a) * k * 40}px)`;
-  };
-  const stickAt = e => { const r = stick.getBoundingClientRect(); setDirs(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)); };
-  // (2026-11-27, improvement list E7: the co-op quick-chat and emote wheels open under the stick; a tap on one of their rows, or on any
-  // key named in a hint there, picks it instead of grabbing the stick)
-  stick.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && sid == null && tapHintFind(P.x, P.y, true)) { e.preventDefault(); e.stopImmediatePropagation(); tapHintAt(P.x, P.y, true); } }, true);
-  // (2026-11-28) the small menu stick: it only steers once held a moment or pushed; a quick tap on it is a tap on the menu below
-  const MSTICK = { holdMs: 140, move: 10, t0: 0, x0: 0, y0: 0, live: true };
-  stick.addEventListener('pointerdown', e => { e.preventDefault(); sid = e.pointerId; try { stick.setPointerCapture(sid); } catch (_) {}
-    const mini = stick.classList.contains('mini'); MSTICK.t0 = performance.now(); MSTICK.x0 = e.clientX; MSTICK.y0 = e.clientY; MSTICK.live = !mini; if (!mini) stickAt(e); });
-  stick.addEventListener('pointermove', e => { if (e.pointerId !== sid) return;
-    if (!MSTICK.live && (performance.now() - MSTICK.t0 > MSTICK.holdMs || Math.hypot(e.clientX - MSTICK.x0, e.clientY - MSTICK.y0) > MSTICK.move)) MSTICK.live = true;
-    if (MSTICK.live) stickAt(e); });
-  const stickEnd = () => { sid = null; setDirs(0, 0); knob.style.transform = ''; };
-  stick.addEventListener('pointerup', e => {
-    const tap = !MSTICK.live && stick.classList.contains('mini'); stickEnd();
-    if (tap) { const P = tGamePt(e); if (P) tCanvasTap(P.x, P.y); }
-  });
-  stick.addEventListener('pointercancel', stickEnd);
-  // LET GO IN THE BACKGROUND (2026-11-27, improvement list E15): a stick direction held while the phone switched apps stayed held on
-  // return, and the hero walked on alone. When the page is hidden, loses focus or is put away, every touch control lets go.
-  TOUCH.releaseAll = () => {
-    try { stickEnd(); } catch (_) {}
-    for (const f of TOUCH.ends) try { f(); } catch (_) {}
-    for (const c of [...TOUCH.held]) tUp(c);
-    clearTimeout(TPRESS.timer); TPRESS.id = null; TDRAG.y = null; mouse.down = false;
-    if (typeof BELTMOVE !== 'undefined') BELTMOVE.drag = null;
-  };
-  document.addEventListener('visibilitychange', () => { if (document.hidden) TOUCH.releaseAll(); });
-  addEventListener('blur', () => TOUCH.releaseAll()); addEventListener('pagehide', () => TOUCH.releaseAll());
-  // which buttons show: the fight set in the world and the arena, OK/BACK in menus; locked systems hide theirs
-  // (E16, 2026-11-27: every write below happens only when its value changed, and tick runs once per drawn game frame, from
-  // endFrameInput, instead of its own requestAnimationFrame loop at the screen's full refresh rate)
-  const show = (el, on) => { on = !!on; if (el._shown !== on) { el._shown = on; el.classList.toggle('hide', !on); } };
-  const setTxt = (el, s) => {
-    if (el._txt === s) return; el._txt = s;
-    // (only the label's own text: a hint badge inside the button, reacthint.js, stays)
-    const f = el.firstChild; if (f && f.nodeType === 3) f.data = s; else el.insertBefore(document.createTextNode(s), f);
-  };
-  const setMore = v => { if (more.style.display !== v) more.style.display = v; };
-  const tick = () => {
-    const G = window.GAME, play = G && !G.menu && (G.scene === 'world' || G.scene === 'arena'), pr = G && G.profile;
-    const open = id => (typeof unlocked === 'function' && pr ? unlocked(pr, id) : true);
-    // a peaceful place (town, a house; not the dojo or a rock cave): the attack keys only talk there, so the phone shows TALK
-    // alone instead of an ATTACK that does the same thing (and spells, block and Layer, which do nothing there). 2026-11-08
-    const w = G && G.world, hp = w && w.player, calm = play && G.scene === 'world' && !!hp && (w.interior ? !w.dojoRoom && !w.rockCave : !w.cave && !w.rift && typeof inTown === 'function' && inTown(hp.x));
-    for (const id of ['atk', 's0', 's1', 's2', 'fuse']) show(ui[id], play && !calm); show(ui.dash, play);
-    show(ui.block, play && !calm && open('block')); show(ui.layer, play && !calm && open('layer'));
-    show(ui.talk, play && G.scene === 'world');
-    if (ui.talk._calm !== calm) { ui.talk._calm = calm; Object.assign(ui.talk.style, calm ? R(22, 24, 84) : R(90, 158, 50)); ui.talk.style.fontSize = calm ? '15px' : ''; }   // (in town TALK sits where ATTACK is, big, under the thumb)
-    for (const id of ['bag', 'map', 'meal', 'more']) show(ui[id], play && G.scene === 'world');
-    // (2026-12-01, the user picked "fade in fights" for the buttons down the left: in a fight or on the move they fade to about a
-    // third, still tappable, and come back after a moment standing still: hud.js sideFadeAlpha)
-    { const fa = typeof sideFadeAlpha === 'function' && play && G.scene === 'world' ? Math.max(0.35, sideFadeAlpha()) : 1, o = fa > 0.99 ? '' : fa.toFixed(2);
-      for (const id of ['bag', 'map', 'meal', 'more']) if (ui[id] && ui[id].style.opacity !== o) ui[id].style.opacity = o; }
-    // the radar (radar.js loads after this file) and the item belt keep clear of the left column: checked every 20 frames
-    tc._n = (tc._n || 0) + 1;
-    if (play && G.scene === 'world' && tc._n % 20 === 1) {
-      const cr = cv.getBoundingClientRect(), br = ui.bag.getBoundingClientRect();
-      TOUCH.colR = br.width && cr.width ? Math.max(0, (br.right - cr.left) * VW / cr.width) : 0;
-      if (typeof RADAR !== 'undefined' && !RADAR._touch) { RADAR._touch = true; RADAR.at = () => ({ x: radarX(), y: 148 }); }
-      if (typeof BELT !== 'undefined') BELT.x = radarX() + 32 + 6;
-    }
-    if (!(play && G.scene === 'world')) setMore('none');
-    for (const [id, uid] of [['log', 'log'], ['titles', 'log'], ['workshop', 'workshop'], ['sets', 'sets'], ['tower', 'tower'], ['season', 'season']]) if (moreBtns[id]) show(moreBtns[id], open(uid));
-    { const net = !!(G && G.net) && !(typeof coopOn === 'function' && coopOn(G)); show(moreBtns.chat, net); show(moreBtns.emote, net); }
-    // (the POTION button: in a fight in the world while the bag holds a potion, looked up every 20 frames; E7)
-    if (tc._n % 20 === 1) tc._pot = !!(play && G.scene === 'world' && !calm && typeof quickPotion === 'function' && quickPotion(pr));
-    show(ui.potion, !!tc._pot && play && G.scene === 'world' && !calm);
-    show(ui.menu, play || !!(G && G.menu)); show(ui.ok, !play); show(ui.back, !play);
-    // OK / BACK IN MENUS (2026-11-27, improvement list E6): smaller and tucked into the bottom-right corner, a little see-through, while
-    // a menu is open (they sat over the bag's grid, ALL STATS and the Season claim); taps on a menu button go through them (tPassOK)
-    { const inMenu = !!(G && G.menu);
-      if (tc._menuLay !== inMenu) { tc._menuLay = inMenu;
-        Object.assign(ui.ok.style, inMenu ? R(6, 18, 46) : R(22, 40, 70)); Object.assign(ui.back.style, inMenu ? R(68, 21, 40) : R(108, 24, 58));   // (BACK 68 / 108 from the edge, was 58 / 104: 2 px from OK in menus, 2026-12-01)   // (18 px up, was 6: E13)
-        ui.ok.style.opacity = ui.back.style.opacity = inMenu ? '0.8' : ''; ui.ok.style.fontSize = ui.back.style.fontSize = inMenu ? '11px' : ''; } }
-    // ☰ and ⛶ sat on top of the bag's tabs, the hub's title and the title logo (2026-11-20, the user: "full screen and setting tab
-    // sits ontop of the bag menu"). Outside play in the world they move to the screen's top-left corner, off the game, stacked
-    // (2026-11-28: back in menus as a small faded stick, so lists scroll again; still none over a talk box, where it hid the speaker)
-    { const mini = !!(G && G.menu); show(stick, !(G && G.menu && G.menu.type === 'dialog')); if (stick._mini !== mini) { stick._mini = mini; stick.classList.toggle('mini', mini); } }
-    // (was: no stick in menus, 2026-11-27: it covered buttons there and swallowed taps; a tap picks)   // (a talk box only needs OK: the stick covered the speaker's picture, 2026-11-20)
-    const corner = !(play && G.scene === 'world');
-    if (tc._corner !== corner) { tc._corner = corner;
-      Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)' });
-      Object.assign(full.style, corner ? { top: 'calc(max(6px, env(safe-area-inset-top)) + 38px)', left: 'max(4px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)' }); }
-    // (LIST2 item 14: the key letters are gone from the spell buttons; tSpellCopy draws the card there instead)
-    // (HELD STICK REPEATS in menus, 2026-11-27: holding a direction moved the choice once; now after 350 ms it steps every 110 ms)
-    { const t = performance.now(); if (G && G.menu && held.size) { if (!tc._repT0) tc._repT0 = t; else if (t - tc._repT0 > 350 && t - (tc._repLast || 0) > 110) { tc._repLast = t; for (const k of held) pressed.add(k); } } else tc._repT0 = 0; }
-  };
-  // (E16: driven from the game's frame; TOUCH.tick lets beltmove.js's ITEMS button ride on the same frame)
-  TOUCH.tick = tick; TOUCH.after = [];
-  { const ef = endFrameInput; endFrameInput = (...a) => {
-      try { tick(); } catch (e) {}
-      for (const f of TOUCH.after) try { f(); } catch (e) {}
-      return ef(...a);
-    }; }
-  tick();
-}
-// LIST2 item 14 (2026-11-28): right after the HUD's spell bar draws (hud.js drawSpellBar: three slots of SLOT px, 5 apart, from
-// cx - side), each card slot is copied from the screen onto its phone button, every other frame. Only your own bar (the labels
-// of the keys the phone presses, tMap) is copied, never a second couch player's.
-const TSPELL = { n: 0, gap: 5 };
-function tSpellCopy(a, cx, y, t) {
-  const S = TOUCH.spellIc; if (!S) return;
-  TSPELL.n = (TSPELL.n + 1) % 2; if (TSPELL.n) return;
-  const s = SLOT, gap = TSPELL.gap, x0 = cx - (30 + 3 * s + 2 * gap);
-  for (let i = 0; i < 3; i++) {
-    const I = S[i], has = !!(a.spells && a.spells[i]);
-    if (I.had !== has) { I.had = has; I.c.style.display = has ? '' : 'none'; I.plus.style.display = has ? 'none' : ''; }
-    if (!has || I.b._shown === false) continue;
-    // (2026-11-30, the user: "when layer active in mobile skills get their icon cut off": a card picked for the Layer is drawn
-    // 5 px higher on the bar (drawSpellBar: picked = transcended and chosen), so the copy took its top off and the key's label
-    // under it; the copy follows the slot up)
-    const lift = a.transcend > 0 && (a.layerSel || [])[i] ? 5 : 0;
-    const gx = x0 + i * (s + gap) - 2, gy = y - 2 - lift, X = t.a * gx + t.e, Y = t.d * gy + t.f, W = t.a * (s + 4);
-    I.g.clearRect(0, 0, I.c.width, I.c.height);
-    try { I.g.drawImage(cv, X, Y, W, W, 0, 0, I.c.width, I.c.height); } catch (e) {}
-  }
-}
-if (typeof drawSpellBar === 'function') { const base = drawSpellBar; drawSpellBar = function (a, keysLbl, cx, y, now) {
-  const t = TOUCH.on && TOUCH.spellIc ? ctx.getTransform() : null, r = base.apply(this, arguments);
-  if (t && a && keysLbl === tMap().labels) { try { tSpellCopy(a, cx, y, t); } catch (e) {} }
-  return r;
-}; }
-// VIBRATION: only once touch is on, on devices that can, and while the setting is on
-const tBuzz = p => { if (TOUCH.on && navigator.vibrate && (typeof SET === 'undefined' || SET.vibe)) try { navigator.vibrate(p); } catch (e) {} };
+// BLOCK also opens the first time a crowd gets at you: three blows inside four seconds
 {
   const dd = dealDamage;
   dealDamage = (world, att, def, opts) => {
-    const G = window.GAME, me = G && G.world === world && def === world.player, hp0 = me ? def.hp : 0, r = dd(world, att, def, opts);
-    if (me && def.hp < hp0) tBuzz(25);
+    const r = dd(world, att, def, opts), G = window.GAME;
+    if (r && G && G.world === world && def === world.player && att && att.kind === 'monster' && !unlocked(G.profile, 'block')) {
+      const now = performance.now(); def.crowdHits = (def.crowdHits || []).filter(t => now - t < 4000); def.crowdHits.push(now);
+      if (def.crowdHits.length >= 3) unlock(G, 'block');
+    }
     return r;
   };
-  const ft = floatText;
-  floatText = (world, x, y, str, ...r) => {
-    const G = window.GAME; if (G && G.world === world && TOUCH.on) { const s = String(str); if (s === 'PARRY!') tBuzz(40); else if (s === 'PERFECT DODGE') tBuzz([15, 30, 15]); else if (s === 'GUARD BREAK') tBuzz(70); }
-    return ft(world, x, y, str, ...r);
-  };
 }
-addEventListener('touchstart', touchOn, { once: true, passive: true });
-if (/[?&]touch=1/.test(location.search)) touchOn();
-
-;
-// ==== js/gamepad.js ====
-'use strict';
-// CONTROLLERS: any gamepad the browser knows (the standard layout: Xbox, PlayStation, Switch Pro and most others). It is read
-// every frame and presses the same keys a keyboard would (core.js keys/pressed, as touch.js does), so every system just works.
-//   left stick / D-pad   move (and the choice in menus)
-//   A                    attack · OK in menus            B   dash · BACK in menus
-//   X                    talk (Enter) · C in menus (the Monster Book's card view)   Y   Layer
-//   LB / RB / RT         spells 1 / 2 / 3 (LB / RB switch tabs in menus)   LT  block (held)
-//   START                pause (Esc)                    SELECT / BACK  bag (Tab)
-//   left stick click     map (M)                        right stick click  meals (B)
-// The fight buttons follow rebound keys (settings.js), and the arena's keys in the arena.
-const PAD = { dead: 0.4, seen: false, prev: {} };
-const padPlay = () => window.GAME && !GAME.menu && (GAME.scene === 'world' || GAME.scene === 'arena');
-// SELECT CHORDS (2026-11-27: a controller had no way to the level card, the potions, fusion select or the partner). In play,
-// hold SELECT and press A: level card (4) · B: first potion slot (5) · X: fusion select (C) · Y: partner (G). SELECT tapped
-// alone still opens the bag (Tab), on release.
-const padChord = () => !!(PAD.sel && padPlay());
-const padMap = () => (window.GAME && GAME.scene === 'arena' ? PV1 : SOLO);
-// what each button presses right now (in play, or in a menu)
-const PAD_BTN = {
-  0: () => (padChord() ? (PAD.chordUsed = true, 'Digit4') : padPlay() ? padMap().atk[0] : 'Enter'), 1: () => (padChord() ? (PAD.chordUsed = true, 'Digit5') : padPlay() ? padMap().dash[0] : 'Escape'),
-  2: () => (padChord() ? (PAD.chordUsed = true, (padMap().fsel || ['KeyC'])[0]) : padPlay() ? 'Enter' : 'KeyC'), 3: () => (padChord() ? (PAD.chordUsed = true, 'KeyG') : padPlay() ? padMap().layer[0] : null),
-  4: () => (padPlay() ? padMap().spell[0][0] : 'KeyQ'), 5: () => (padPlay() ? padMap().spell[1][0] : 'KeyE'),   // (in menus LB / RB switch tabs: Q / E)
-  6: () => (padPlay() ? (padMap().block || [])[0] : null), 7: () => (padPlay() ? padMap().spell[2][0] : null),
-  8: () => (padPlay() ? null : 'Tab'), 9: () => 'Escape',   // (in play SELECT is a modifier; a tap alone opens the bag on release, padTick) 10: () => 'KeyM', 11: () => 'KeyB',
-  12: () => (padPlay() ? 'KeyW' : 'ArrowUp'), 13: () => (padPlay() ? 'KeyS' : 'ArrowDown'), 14: () => (padPlay() ? 'KeyA' : 'ArrowLeft'), 15: () => (padPlay() ? 'KeyD' : 'ArrowRight'),   // (arrows in menus: W/A/S/D are actions in some)
-};
-const padPress = c => { if (!c) return; if (!keys.has(c)) pressed.add(c); keys.add(c); };
-const padLift = c => { if (c) keys.delete(c); };
-(function padTick() {
-  requestAnimationFrame(padTick);
-  const list = navigator.getGamepads ? navigator.getGamepads() : []; const g = [...(list || [])].find(p => p && p.connected); if (!g) return;
-  if (!PAD.seen) { PAD.seen = true; if (window.GAME && GAME.toast) GAME.toast('Controller ready: A attack · B dash · LT block · Y Layer · START pause · hold SELECT + A/B/X/Y: level card, potion, fusion, partner', '#9fd8ff'); }
-  const now = {};
-  g.buttons.forEach((b, i) => { if (PAD_BTN[i] && (b.pressed || b.value > 0.5)) now['b' + i] = true; });
-  const ax = g.axes[0] || 0, ay = g.axes[1] || 0;   // the left stick acts as the D-pad
-  if (ax < -PAD.dead) now.b14 = true; if (ax > PAD.dead) now.b15 = true; if (ay < -PAD.dead) now.b12 = true; if (ay > PAD.dead) now.b13 = true;
-  const wasSel = PAD.sel; PAD.sel = !!now.b8;
-  if (PAD.sel && !wasSel) PAD.chordUsed = false;
-  if (!PAD.sel && wasSel && padPlay() && !PAD.chordUsed) { padPress('Tab'); setTimeout(() => padLift('Tab'), 60); }
-  for (const k in PAD.prev) if (!now[k]) { padLift(PAD.prev[k]); delete PAD.prev[k]; }   // let go: the key it held comes up
-  for (const k in now) if (!(k in PAD.prev)) { const code = PAD_BTN[k.slice(1)](); PAD.prev[k] = code; padPress(code); }   // pressed: its key goes down (held keys stay down while held)
-})();
-addEventListener('gamepadconnected', () => { PAD.seen = false; });
-
-;
-// ==== js/savearchive.js ====
-'use strict';
-// PREVIOUS HEROES on the title: the server keeps a hero that a New Game (or another hero) replaced (tools/serve.py save_archive).
-// When there are any, the title shows "P: previous heroes (N)". P (or a click on it) opens the list: up/down to choose, Enter twice
-// to bring that hero back. The current hero is archived first, so nothing is lost either way. Esc goes back.
-const PREV = { y: 302, rows: 8, rowH: 18 };
-// where the 'P: previous heroes' line sits: with a saved hero, on the left under it (and under 'D: diary', diary.js), so the
-// hero's own links stay together and the middle keeps to the session recap; with no hero, in the middle as before
-const prevAt = game => game.saved ? { x: 112, y: game.saved.diary && game.saved.diary.length ? 320 : 309 } : { x: VW / 2, y: PREV.y };
-function prevHeroesLoad(game) {
-  if (game.prevLoading || /[?&]join=/.test(location.search)) return;
-  game.prevLoading = true;
-  fetch('save/list').then(r => (r.ok ? r.json() : [])).then(list => { game.prevHeroes = Array.isArray(list) ? list : []; }).catch(() => { game.prevHeroes = []; });
-}
-function prevHeroRestore(game, row) {
-  fetch('save/archive?f=' + encodeURIComponent(row.f)).then(r => (r.ok ? r.json() : null)).then(p => {
-    if (!p || !p.lv) { game.toast('That hero could not be read', '#ff8a8a'); return; }
-    saveGame(p); game.saved = migrateProfile(p);
-    fetch('save?keep=1', { method: 'POST', body: JSON.stringify(p) }).catch(() => {}).then(() => { game.prevLoading = false; prevHeroesLoad(game); });   // (the hero it replaces goes into the archive)
-    game.menu = { type: 'title', cur: 1 };
-    game.toast(`${(p.look && p.look.name) || 'Your hero'}, Lv ${p.lv}, is back. Press CONTINUE.`, '#8fffb0');
-  }).catch(() => game.toast('That hero could not be read', '#ff8a8a'));
-}
+// ---------------------------------------------------------------- the gates
+// keys: a locked system's keys are taken out before the world screen reads them; its pill can't be clicked either
+const UNLOCK_PILLS = () => [['season', SEASON.pill], ['tower', TOWER.pill], ['sets', SETS.pill], ['workshop', CRAFT.pill], ['log', GLOG.pill]];
 {
-  const ut = updateTitle;
-  updateTitle = (game, m) => {
-    prevHeroesLoad(game);
-    const list = game.prevHeroes || [];
-    if (m.prev) {
-      const k = navInput(), n = Math.min(list.length, PREV.rows);
-      if (k.back || !n) { m.prev = false; m.confirm = null; return; }
-      if (k.u) { m.pick = (m.pick + n - 1) % n; m.confirm = null; }
-      if (k.d) { m.pick = (m.pick + 1) % n; m.confirm = null; }
-      if (k.ok) { if (m.confirm === m.pick) { m.prev = false; prevHeroRestore(game, list[m.pick]); } else m.confirm = m.pick; }
-      return;
+  const uw = updateWorldScene;
+  updateWorldScene = dt => {
+    const G = window.GAME;
+    if (G && G.profile && !G.menu) {
+      for (const u of UNLOCKS) if (!unlocked(G.profile, u.id)) for (const k of u.keys) pressed.delete(k);
+      if (mouse.click) for (const [id, R] of UNLOCK_PILLS()) if (R && !unlocked(G.profile, id) && mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h) mouse.click = false;
     }
-    const PA = prevAt(game);
-    if (list.length && (hit('KeyP') || clicked(PA.x - 60, PA.y - 6, 120, 12))) { m.prev = true; m.pick = 0; m.confirm = null; return; }
-    return ut(game, m);
+    if (G && G.profile && (G.unlockScan = (G.unlockScan || 0) - dt) <= 0) { G.unlockScan = 1000; unlockTick(G); }
+    return uw(dt);
   };
-  const dt = drawTitle;
-  drawTitle = (game, m, now) => {
-    dt(game, m, now);
-    const list = game.prevHeroes || []; if (!list.length) return;
-    if (!m.prev) { const PA = prevAt(game); text(`P: previous heroes (${list.length})`, PA.x, PA.y, 'rgba(240,200,112,0.92)', 7.5); return; }
-    const n = Math.min(list.length, PREV.rows), W = 390, H = 46 + n * PREV.rowH, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
+}
+// the fight keys: no guard before BLOCK, no transcending before LAYER (main.js readPad, for your own hero and a co-op guest's)
+{
+  const rp = readPad;
+  readPad = map => {
+    const pad = rp(map), G = window.GAME;
+    if (map === SOLO && G && G.profile && G.scene === 'world') { if (!unlocked(G.profile, 'block')) pad.block = false; if (!unlocked(G.profile, 'layer')) pad.layer = false; }
+    return pad;
+  };
+}
+// HUD pieces: drawn only once their system is open
+for (const [fn, id] of [['drawSeasonPill', 'season'], ['drawTowerPill', 'tower'], ['drawSetsPill', 'sets'], ['drawCraftPill', 'workshop'], ['drawLogPill', 'log'], ['drawLogFeed', 'log']]) {
+  const f = window[fn]; if (typeof f !== 'function') continue;
+  window[fn] = (...a) => (unlockedHere(id) ? f(...a) : undefined);
+}
+for (const [fn, id] of [['drawBlockButton', 'block'], ['drawLayerButton', 'layer']]) {
+  const f = window[fn]; if (typeof f !== 'function') continue;
+  window[fn] = (a, ...r) => (window.GAME && GAME.scene === 'world' && a === (GAME.world && GAME.world.player) && !unlockedHere(id) ? undefined : f(a, ...r));
+}
+// tips about a locked system wait until it opens (the watchers ask again every second, so they come in their time)
+{
+  const te = tipEvent;
+  tipEvent = (game, id) => (UNLOCK_TIP[id] && !unlocked(game.profile, UNLOCK_TIP[id]) ? undefined : te(game, id));
+}
+// the daily attendance board waits for SEASON
+{
+  const lt = loginTick;
+  loginTick = (game, w) => (unlocked(game.profile, 'season') ? lt(game, w) : undefined);
+}
+// the hub: Summon and Ranked are dimmed with the level they open at, and choosing one only says so
+const HUB_LOCK = { summon: 'summon', ranked: 'ranked' };
+{
+  const hc = hubChoose;
+  hubChoose = (game, id) => {
+    const u = HUB_LOCK[id]; if (u && !unlocked(game.profile, u)) { game.toast(`${UNLOCK_BY[u].name} opens at Lv ${UNLOCK_BY[u].lv}${u === 'summon' ? ' (or when the first Guardian falls)' : ''}`, '#c9c1a8'); return; }
+    return hc(game, id);
+  };
+  const dh = drawHub;
+  drawHub = (game, m, now) => {
+    if (!game.profile) return;   // (a frame of the hub before a hero is loaded: drawHub reads the hero's league)
+    dh(game, m, now);   // (locked tiles draw their own LOCKED tag: pvp.js hubTile)
+    drawHubToday(game);
+  };
+}
+// ---------------------------------------------------------------- the UNLOCKED card (after the title sweep, titles.js)
+{
+  const tf = drawTitleFx;
+  drawTitleFx = (game, now) => { tf(game, now); drawUnlockCard(game, now); };
+}
+function drawUnlockCard(game, now) {
+  if (!game.unlockCard && game.unlockQ && game.unlockQ.length && !game.levelFx && !game.banner && !game.holeBanner && !game.goalCard) { game.unlockCard = { id: game.unlockQ.shift(), at: now }; if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); }   // (its own soft rising chime as it slides in: sfx.js)   // (after a level-up or an area banner, never over one)
+  const C = game.unlockCard; if (!C) return;
+  if (game.levelFx || game.banner || game.holeBanner || game.goalCard) { C.at = now - (C.shown || 0); return; }   // (a level-up or banner came along: the card waits, hidden, and picks up where it was)
+  const t = now - C.at, U = UNLOCK_BY[C.id]; C.shown = t; if (t > UNLOCK_FX.show || !U) { game.unlockCard = null; return; }
+  const how = unlockHow(U), k = Math.min(1, t / UNLOCK_FX.slide, (UNLOCK_FX.show - t) / UNLOCK_FX.slide), W = Math.min(VW - 16, Math.max(300, Math.ceil(textW(how, 7)) + 20)), H = 44, x = VW / 2 - W / 2, y = 96 - (1 - k) * 20;
+  ctx.save(); ctx.globalAlpha = Math.max(0, k);
+  ctx.fillStyle = 'rgba(16,10,24,0.92)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
+  ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
+  goldText(`UNLOCKED · ${U.name}`, VW / 2, y + 12, 9, { spacing: 1 });
+  text(how, VW / 2, y + 30, '#e8e2cf', 7);
+  ctx.restore();
+}
+// ---------------------------------------------------------------- what's ahead
+// the next system still to open (the lowest level first), or null when everything is open
+function nextUnlock(pr) { return UNLOCKS.filter(u => !unlocked(pr, u.id) && !u.when).sort((a, b) => a.lv - b.lv)[0] || null; }   // (H2: a deed-unlock like HEART is never "next at Lv")
+// the level-up screen (journey.js) names it under the gains: something to look forward to
+{
+  const dl = drawLevelUp;
+  drawLevelUp = (game, w, cam, now) => {
+    dl(game, w, cam, now);
+    const L = game.levelFx, N = L && nextUnlock(game.profile); if (!L || !N || L.t < 1300) return;
+    const k = Math.min(1, (L.t - 1300) / 300, (3800 - L.t) / 300);
+    ctx.save(); ctx.globalAlpha = Math.max(0, k);
+    text(N.lv <= (game.profile.lv || 1) ? `Opening soon: ${N.name}` : `Next unlock: ${N.name} at Lv ${N.lv}`, VW / 2, 188, '#ffe08a', 7.5);
+    ctx.restore();
+  };
+}
+// the pause menu gets UNLOCKS: everything open so far, and what's ahead with the level it needs
+PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'unlocks', title: 'UNLOCKS', sub: "What's open, and what comes next", col: '#ffe08a' });
+{
+  const up = updatePause;
+  updatePause = (game, m, dt) => {
+    if (m.view === 'unlocks') { m.t += dt; const k = navInput(); if ((k.back || k.ok || mouse.click) && m.t > 120) { m.view = null; m.t = 0; } return; }   // (Enter, Esc or a click closes the list)
+    const i = PAUSE_OPTS.findIndex(o => o.id === 'unlocks'), B = PAUSE_BTN(i), k = navInput();
+    const open = m.cur === i && (k.ok || clicked(B.x, B.y, B.w, B.h));
+    up(game, m, dt);
+    if (open && game.menu === m) { m.view = 'unlocks'; m.t = 0; }
+  };
+  const dp = drawPause;
+  drawPause = (game, m, now) => {
+    dp(game, m, now);
+    if (m.view !== 'unlocks') return;
+    // (H2: fifteen systems now, so the rows close up to fit the screen: 24 px each down to 20)
+    const pr = game.profile, RH = Math.min(24, Math.floor((VH - 60) / UNLOCKS.length)), W = 380, H = 40 + UNLOCKS.length * RH, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
     ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
     ctx.fillStyle = 'rgba(16,10,24,0.96)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
     ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('PREVIOUS HEROES', VW / 2, y + 14, 10, { spacing: 2 });
-    list.slice(0, n).forEach((r, i) => {
-      const ry = y + 34 + i * PREV.rowH, on = i === m.pick, d = new Date(r.at * 1000);
-      if (on) { ctx.fillStyle = 'rgba(255,224,138,0.12)'; ctx.fillRect(x + 8, ry - 8, W - 16, PREV.rowH - 2); }
-      text(r.name, x + 18, ry, on ? '#ffe9a8' : '#e8e2cf', 8, 'left');
-      text(`Lv ${r.lv} · ${r.gold} G`, x + W * 0.42, ry, '#c8c0d8', 7, 'left');
-      text(`${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, x + W - 16, ry, '#b8ae96', 7, 'right');
+    goldText('UNLOCKS', VW / 2, y + 14, 11, { spacing: 2 });
+    [...UNLOCKS].sort((a, b) => a.lv - b.lv).forEach((u, i) => {
+      const on = unlocked(pr, u.id), ry = y + 34 + i * RH;
+      text(on ? '✔' : '🔒', x + 16, ry, on ? '#8fffb0' : '#8a8270', 8);
+      text(u.name, x + 30, ry - 4, on ? '#ffe08a' : '#a8a0b8', 7.5, 'left');
+      text(on ? unlockHow(u) : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
     });
-    text(m.confirm != null ? `Enter again to bring back ${list[m.confirm].name} (your current hero is kept in the archive)` : '↑↓ choose · Enter: bring back · Esc: back', VW / 2, y + H - 9, m.confirm != null ? '#ffd27a' : '#b8ae96', 7);
+    text('Enter, Esc or click: back', VW / 2, y + H - 8, '#b8ae96', 7);
   };
+}
+// a co-op guest's own keys (net.js netGuestFrame reads them, not updateWorldScene): the same gate, by the guest's own unlocks
+{
+  const gf = netGuestFrame;
+  netGuestFrame = (game, dt) => {
+    if (game.profile && !game.menu) for (const u of UNLOCKS) if (!unlocked(game.profile, u.id)) for (const k of u.keys) pressed.delete(k);
+    if (game.profile && (game.unlockScan = (game.unlockScan || 0) - dt) <= 0) { game.unlockScan = 1000; unlockTick(game); }   // (a guest levels up in a friend's world too)
+    return gf(game, dt);
+  };
+}
+// ---------------------------------------------------------------- YOUR JOURNEY: the first goal, said once
+// The first time a new hero (Lv 5 or under) steps out into Hearthvale, a card names the chapter and what to do first, the same
+// words as the story tracker, and points at the gold arrow. Unlock cards wait until it has gone.
+const GOAL_FX = { show: 7500, slide: 350 };
+function goalCardTick(game) {
+  const pr = game.profile, w = game.world; if (!pr || pr.goalShown || !w || !w.overworld || w.interior || game.menu) return;
+  // LIST2 item 2: during Grandpa's errand (firstday.js) the errand is the only goal; the card comes once he sends you on
+  if (pr.firstDay && pr.firstDay.step !== 'done') return;
+  if (pr.firstDay && game.goalCard) return;
+  if (((pr.lv || 1) > 5 && !pr.firstDay) || typeof storyChapter !== 'function') { pr.goalShown = true; return; }
+  const C = storyChapter(pr); if (!C) { pr.goalShown = true; return; }
+  const st = storyStep(pr), line = !st ? (C.giver.town != null ? `Talk to the ${C.giver.name}` : `Talk to the ${C.giver.name} in Hearthvale`) : stepText(st, C);
+  // (calmExempt: an onboarding card always shows, calmpop.js)
+  pr.goalShown = true; game.goalCard = { at: performance.now(), title: C.title, line, calmExempt: true }; game.save();
+}
+function drawGoalCard(game, now) {
+  const C = game.goalCard; if (!C) return false;
+  if (!C.rang && typeof SFX !== 'undefined') { C.rang = true; if (C.head === 'TRY AGAIN') { if (SFX.retry) SFX.retry(); } else if (SFX.notice) SFX.notice(); }   // (soft music-box notes, settling home for TRY AGAIN, two rising otherwise: sfx.js)
+  const t = now - C.at, show = C.show || GOAL_FX.show; if (t > show || game.scene !== 'world') { game.goalCard = null; return false; }
+  const k = Math.max(0, Math.min(1, t / GOAL_FX.slide, (show - t) / GOAL_FX.slide)), nx = Math.max(0, ((C.lines && C.lines.length) || 0) - 2), W = 320, H = 62 + nx * 11, x = VW / 2 - W / 2, top = Math.max(92, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 3 : 0), y = top - (1 - k) * 20;   // (a third line makes the card a little taller)
+  // (2026-12-03: the card takes its place in the rows under the clock's banner, daynight.js HUD_TOP, and the message pills go under it)
+  if (typeof hudTopOn === 'function' && hudTopOn()) HUD_TOP.y = top + H + 4;
+  ctx.save(); ctx.globalAlpha = k;
+  // (dressed like the hub: dark glass with a warm glow at its head, gold corner swirls, a glassy bevel, and a divider with
+  // little diamonds under the heading)
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 6 * RES; ctx.shadowOffsetY = 2 * RES;
+  const bg = ctx.createLinearGradient(0, y, 0, y + H); bg.addColorStop(0, 'rgba(44,29,18,0.95)'); bg.addColorStop(1, 'rgba(10,7,18,0.95)');
+  ctx.fillStyle = bg; rrect(ctx, x, y, W, H, 6); ctx.fill(); ctx.restore();
+  const hg = ctx.createRadialGradient(VW / 2, y + 10, 4, VW / 2, y + 10, W * 0.45); hg.addColorStop(0, 'rgba(255,210,120,0.16)'); hg.addColorStop(1, 'rgba(255,210,120,0)');
+  ctx.fillStyle = hg; rrect(ctx, x, y, W, H, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(200,170,110,0.35)'; ctx.lineWidth = 0.7; rrect(ctx, x + 2.5, y + 2.5, W - 5, H - 5, 5); ctx.stroke();
+  if (typeof hubFrame !== 'function' || !hubFrame(x - 3, y - 3, W + 6, H + 6, 0.5)) { ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke(); }
+  { const bv = ctx.createLinearGradient(0, y + 3, 0, y + 10); bv.addColorStop(0, 'rgba(255,255,255,0.08)'); bv.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = bv; ctx.fillRect(x + 4, y + 3, W - 8, 7); }
+  { const dy = y + 19, dg = ctx.createLinearGradient(VW / 2 - 70, 0, VW / 2 + 70, 0); dg.addColorStop(0, 'rgba(232,190,100,0)'); dg.addColorStop(0.5, 'rgba(232,190,100,0.7)'); dg.addColorStop(1, 'rgba(232,190,100,0)'); ctx.fillStyle = dg; ctx.fillRect(VW / 2 - 70, dy, 140, 0.7);
+    for (const s of [-1, 1]) { ctx.save(); ctx.translate(VW / 2 + s * (goldTextW(C.head || 'YOUR JOURNEY', 9) / 2 + 10), y + 12); ctx.rotate(Math.PI / 4); ctx.fillStyle = '#e8be64'; ctx.fillRect(-1.6, -1.6, 3.2, 3.2); ctx.restore(); } }
+  goldText(C.head || 'YOUR JOURNEY', VW / 2, y + 12, 9, { spacing: 2 });   // (C.head and C.lines: the WELCOME BACK card uses this too, sessionrecap.js)
+  text(C.title, VW / 2, y + 26, '#ffe08a', 8);
+  const L = C.lines || [`First: ${C.line} · follow the gold arrow`, 'Esc ▸ JOURNAL ▸ UNLOCKS shows what opens as you grow'];
+  text(L[0], VW / 2, y + 39, '#ffffff', 7); if (L[1]) text(L[1], VW / 2, y + 51, '#d0c8dc', 7); for (let i = 2; i < L.length; i++) text(L[i], VW / 2, y + 62 + (i - 2) * 11, '#b0e0ff', 7);   // (each line past two makes the card 11 px taller)
+  ctx.restore(); return true;
+}
+{
+  const uw = updateWorldScene;
+  updateWorldScene = dt => { if (window.GAME) goalCardTick(GAME); return uw(dt); };
+  const tf = drawTitleFx;
+  drawTitleFx = (game, now) => { drawGoalCard(game, now); return tf(game, now); };   // (an unlock card waits while it shows: drawUnlockCard)
+}
+// ---------------------------------------------------------------- the end of a new hero's grace, said once
+// Until the first Guardian falls (and below Lv 10) a fall only knocks your partner out (heropartner.js PARTNER_GRACE). The first
+// time that grace is over in the world, the log and a toast say that from now on a fallen partner is goodbye.
+{
+  const uw = updateWorldScene;
+  updateWorldScene = dt => {
+    const G = window.GAME, pr = G && G.profile;
+    // LIST2 decision 2 (gentle, 2026-11-28): said when the partner's grace really ends (heropartner.js partnerGraceOn: the first
+    // Guardian beaten and Lv 10+). pr.pgraceOver is the new once-flag; a hero told under the old Lv 10 rule (pr.graceOver) who had
+    // already beaten the Guardian then is not told again.
+    if (pr && pr.graceOver && !pr.pgraceOver && typeof partnerGraceOn === 'function' && partnerGraceOn(pr)) pr.graceOver = false;   // (told under the old rule, but the grace is on again: tell them when it ends)
+    if (pr && !pr.pgraceOver && typeof partnerGraceOn === 'function' && !partnerGraceOn(pr) && !G.levelFx) {
+      const knew = !!pr.graceOver; pr.pgraceOver = pr.graceOver = true; if (knew) return uw(dt);
+      const msg = 'The first Guardian has fallen: your partner’s grace is over, and a fall from now on is goodbye. (A fall only wears your gear down; a Smith mends it.)';
+      G.toast(msg, '#ffd0a0'); if (typeof logAdd === 'function') logAdd(G, msg, '#ffd0a0'); G.save();
+    }
+    return uw(dt);
+  };
+}
+// TODAY on the hub, under your hero's power: what waits for you right now (the daily gift and contracts once SEASON & DAILY is
+// open, summon coins, rested EXP), so a returning player sees it at a glance
+function drawHubToday(game) {
+  const pr = game.profile; if (!pr) return;
+  const rows = [], daily = unlocked(pr, 'season');
+  if (daily) rows.push(pr.login && pr.login.last === dayNo() ? ['✔ Daily gift claimed', '#8fffb0'] : ['☀ Daily gift waiting: step outside', '#ffd27a']);
+  if (daily && pr.daily && pr.daily.list) { const d = pr.daily.list.filter(c => c.done).length; rows.push([`Contracts ${d}/${pr.daily.list.length}${d === pr.daily.list.length ? ' ✔' : ''}`, d === pr.daily.list.length ? '#8fffb0' : '#e8e2cf']); }
+  if (pr.coins) rows.push([`${pr.coins} summon coins${unlocked(pr, 'summon') ? '' : ' (Summon opens at Lv ' + UNLOCK_BY.summon.lv + ')'}`, '#ffd23f']);
+  if (pr.restedExp > 0) rows.push([`Rested EXP: ${pr.restedExp} (double from monsters)`, '#9fd8ff']);
+  if (typeof HUB_TODAY_EXTRA === 'function') rows.push(...HUB_TODAY_EXTRA(pr));   // (more lines from other systems: book.js, pats.js)
+  if (!rows.length) return;
+  const C = HUB_L.card, x = C.x + 12, y = C.y + 250; text('TODAY', x, y, '#e8be64', 7, 'left');   // (the foot of the hub's player card, pvp.js)
+  const pages = Math.ceil(rows.length / 3), pg = pages > 1 ? Math.floor(performance.now() / 4000) % pages : 0;   // (more than three: three at a time, turning every 4 s)
+  if (pages > 1) text(`${pg + 1}/${pages}`, C.x + C.w - 12, y, '#b8ae96', 7, 'right');
+  rows.slice(pg * 3, pg * 3 + 3).forEach(([s, c], i) => text(s.length > 30 ? s.slice(0, 29) + '…' : s, x, y + 10 + i * 9, c, 7, 'left'));   // (7 px: smaller was hard to read)
+}
+// an area or chapter banner waits while a story card (goal, welcome, TRY AGAIN, wind-down) is up, then plays in full: drawn
+// together, the banner's big title sat right behind the card and neither could be read. (Its clock only runs while drawn.)
+{
+  const db = drawBanner;
+  drawBanner = (game, now, dt) => (game.goalCard ? undefined : db(game, now, dt));
+}
+// the tip window (tips.js) waits the same way: it slid in at the left over the card's edge. While a story card is up a tip neither
+// starts nor counts down; it carries on once the card has gone.
+{
+  const dtp = drawTip;
+  drawTip = (game, now, dt) => (game.goalCard ? undefined : dtp(game, now, dt));
 }
 
 ;
-// ==== js/book.js ====
+// ==== js/settings.js ====
 'use strict';
-// THE MONSTER BOOK (key - [minus], or MORE ▸ BOOK on touch; it was 9 until 2026-11-08, when 9 became the car's key): every monster in the game on one page. One you have defeated shows its
-// portrait, how many you have beaten and the best card of it you hold; one you have not met yet is a dark "?". Each species
-// you defeat for the first time adds a page, and every 10 pages pays a reward (MBOOK.prize). A co-op friend's kills count for
-// them too (net.js netKill). pr.book = { sp: kills }, pr.bookAt = { sp: where it was first beaten }.
-// A WHERE TO HUNT guide too: a page says which zone the monster lives in (ZONES mobs / mobs2: 52 of them) and where you first
-// beat it; one not met yet shows as a dark silhouette of its shape, with its zone if it has one.
-const MBOOK = { key: 'Minus', cols: 8, cell: { w: 46, h: 38 }, every: 10, rows: 7, prize: n => ({ coins: 8, gold: 25 * n }) };   // (rows: how many show at once; it scrolls)
-const mbookList = () => Object.keys(SPECIES).filter(k => SPECIES[k] && SPECIES[k].name).sort();
-// (a zone's bookHome: monsters filed under it though an earlier zone also has them: the desert's sand golems, scorpions, mummies)
-const MBOOK_ZONE = {}; ZONES.forEach((Z, z) => (Z.bookHome || []).forEach(sp => { MBOOK_ZONE[sp] = z; })); ZONES.forEach((Z, z) => [...(Z.mobs || []), ...(Z.mobs2 || [])].forEach(sp => { if (MBOOK_ZONE[sp] == null) MBOOK_ZONE[sp] = z; }));
-// where a monster fell: the area of the road, or the kind of place off it
-function mbookPlace(w, x) {
-  if (!w) return null;
-  if (w.overworld && typeof regionAt === 'function') { const R = regionAt(x); if (R) return R.zone < 0 ? areaName(R) : `${ZONES[R.zone].name} · ${areaName(R)}`; }
-  return w.cave ? 'a black hole' : w.rift ? 'a rift' : w.raidBoss ? 'a raid' : 'off the road';
-}
-function mbookKill(game, sp, where) {
-  const pr = game.profile; if (!pr || !sp || !SPECIES[sp]) return;
-  pr.book = pr.book || {}; const first = !pr.book[sp]; pr.book[sp] = (pr.book[sp] || 0) + 1;
-  pr.bookAt = pr.bookAt || {}; if (where && !pr.bookAt[sp]) pr.bookAt[sp] = where;
-  if (!first) return;
-  if (typeof dailyEvent === 'function') dailyEvent(game, 'newpage');   // (the daily contract, daily.js)
-  mbookZoneCheck(game, sp);
-  const n = Object.keys(pr.book).length;
-  { const nf = `New for your Monster Book: ${SPECIES[sp].name}`; if (game.toasts) game.toasts = game.toasts.filter(t => t.str !== nf); if (game.toastWait) game.toastWait = game.toastWait.filter(e => e[0] !== nf); }   // (beaten soon after it was spotted: this line takes the place of the 'New for' one rather than stacking under it)
-  game.toast(`Monster Book: ${SPECIES[sp].name} added (${n}/${mbookList().length}) · press -`, '#c8a8ff');
-  if (n % MBOOK.every === 0) {
-    const P = MBOOK.prize(n); pr.coins = (pr.coins || 0) + P.coins; pr.gold = (pr.gold || 0) + P.gold;
-    game.toast(`Monster Book: ${n} pages! +${P.coins} coins, +${P.gold} G`, '#ffd860');
-  }
-}
-{ const ok = onMonsterKill; onMonsterKill = (game, w, m) => { const r = ok(game, w, m); if (m && !m.ally) mbookKill(game, m.sp, mbookPlace(w, m.x)); return r; }; }
-{ const nk = netKill; netKill = (game, w, K) => { const r = nk(game, w, K); if (K) mbookKill(game, K.sp, mbookPlace(w, K.x)); return r; }; }
-// opening it: 9 in the world, for the host and a guest alike
-function mbookKeyCheck(game) { if (!game.menu && game.scene === 'world' && hit(MBOOK.key)) { consume(MBOOK.key); game.openMenu(monsterBookMenu()); } }
-{ const u = updateWorldScene; updateWorldScene = dt => { mbookKeyCheck(GAME); return u(dt); }; }
-{ const g = netGuestFrame; netGuestFrame = (game, dt) => { mbookKeyCheck(game); return g(game, dt); }; }
-// I4 (batch 5): inside the Journal, Q / E (LB / RB) turn the Journal's tabs, so the book's own filters move with [ / ] (LT / RT)
-const mbookQE = m => (m && m.jnl ? '[ / ]' : 'Q / E');
-function monsterBookMenu() { return { type: 'mbook', cur: 0, scroll: 0, t: 0, f: 0 }; }
-const MBOOK_RECT = () => { const C = MBOOK.cell, gw = MBOOK.cols * C.w; return { x: 26, y: 64, gw, gh: MBOOK.rows * C.h, rows: MBOOK.rows }; };
-// FILTERS along the top (Q / E, or a click): everything, one zone's monsters, those off the road, or only the pages still empty
-const MBOOK_FILTERS = [
-  { name: 'ALL', ok: () => true },
-  ...ZONES.map((Z, z) => ({ name: Z.name.split(' ')[0].toUpperCase(), ok: sp => MBOOK_ZONE[sp] === z })),
-  { name: 'OFF ROAD', ok: sp => MBOOK_ZONE[sp] == null },
-  { name: 'MISSING', ok: (sp, B) => !B[sp] },
-  { name: 'NO CARD', ok: (sp, B, best) => !!B[sp] && best[sp] == null },   // (beaten, but its card not yet yours: a card-hunting list)
-  { name: 'WEEKLY', weekly: true, ok: () => false },   // (not a list: this week's five to hunt, drawMbookWeekly)
-  { name: 'RECORD', record: true, ok: () => false },   // (not a list: your hunter's record, drawMbookRecord)
+// SETTINGS (Esc ▸ SETTINGS): a few comforts, kept per browser (localStorage 'zch_settings'; the game plays fine without it).
+//   LANGUAGE      English (the default), Auto (the device's language) or Español, Português, Français, Deutsch, Filipino,
+//                 日本語: every drawn word is translated from a built-in dictionary (i18n.js), at once
+//   VOLUME        everything you hear (sfx.js master; 0 still mutes it all)
+//   MUSIC         how loud the music is beside the sound effects (bgm.js)
+//   SCREEN SHAKE  full, half or off (drawWorld shakes by world.shake)
+//   DAMAGE NUMBERS  the numbers that pop off every hit (floatText), on or off; words like PARRY! still show
+//   TIPS          the tip windows (tips.js), on or off
+//   NIGHT LIGHT   a warmer, dimmer screen for playing late (a CSS filter on the canvas), off, low or high
+//   CHIMES        the soft music-box chimes under the hunting alerts and combat moments (reactions, Payback, Flawless,
+//                 Rally: all through cues.js cuePlay), on or off
+//   HUNT ALERTS   All, or Quiet: no "elite nearby", "new for your Monster Book" or "target is near" messages (cues.js)
+//   RADAR         the little round map of what is near (radar.js), on or off
+//   COMBAT HINTS  the aim corners under your spell's target (aimmark.js) and the reaction / weak point chips on your spell
+//                 slots (reacthint.js) the timer lines under foe debuff chips (statustimer.js)
+//                 the last-stretch outline (laststretch.js) and the combo timer line (combotimer.js), on or off; the reaction chips over foes and the spell warning ! always show
+//   CALM FIELDS   monsters far below your level leave you alone unless hit (calmfoes.js), on or off
+//   PERFORMANCE   SHARP (draws at the screen's own pixels, up to ~2.6 MP) or FAST (up to ~1 MP, with fewer filters and shadows,
+//                 for slower phones; core.js RES_FIT, NATIVE RESOLUTION 2026-11-28); it applies on the next load
+//   SEND / GET HERO  move a hero to another device with a short code (below)
+//   TOUCH BUTTONS small, normal or large touch controls (touch.js), at once
+//   VIBRATION     on phones and tablets that can (touch.js): a buzz when you are hit, parry or perfect-dodge
+//   CONTROLS      the fight keys can be changed: attack, dash, block, Layer and the three spells (main.js SOLO)
+//   GAME SERVER   (2026-11-19, the user chose "Phone app + friends") the computer whose game server keeps the MARKET board and
+//                 passes heroes between devices: blank = the one this game came from. The phone app (and a friend far away, over
+//                 Tailscale) types the PC's address here, e.g. 10.0.0.142 or 100.x.y.z; the port defaults to 8766. srvUrl() builds the links.
+// E14 + J2 COMFORT (2026-11-27, the user said BUILD IT):
+//   EFFECTS VOLUME  the sound effects alone (sfx.js's effects bus); the music keeps its own MUSIC row
+//   TEXT SIZE     Normal or Large: Large draws small and middle game text (up to 12 px) about 1.2x, never more than 2 px bigger
+//   BRIGHT HINTS  the dim grey hint lines (#9a917c and its cousins) drawn in a lighter grey; on by default on touch screens
+//   REDUCED MOTION  no screen shake (your SCREEN SHAKE choice is kept for when it is off), damage numbers and the combo
+//                 counter appear without the punch-in pop and hop
+//   NO FLASHES    no colour washes over the screen, no white flash on a hit monster or its health bar
+// I8 (2026-11-27): the rows are grouped into SOUND, DISPLAY, CONTROLS, COMFORT, SAVE and ONLINE tabs (SET_GROUPS below)
+const SET_ROWS = [
+  { id: 'lang',  name: 'LANGUAGE',       steps: LANGS.map(L => L[0]), label: v => langLabel(v) },   // (i18n.js: English is the default; Auto follows the device)
+  { id: 'cozy',  name: 'COZY MODE',      steps: null, label: () => (SET.cozyPrev ? 'On  (press to undo)' : 'Off  (press for calm)'), act: () => setCozy() },
+  { id: 'vol',   name: 'VOLUME',         steps: [0, 0.25, 0.5, 0.75, 1], label: v => `${Math.round(v * 100)}%` },
+  { id: 'music', name: 'MUSIC',          steps: [0, 0.25, 0.5, 0.75, 1], label: v => `${Math.round(v * 100)}%` },
+  // J2: the sound effects' own volume
+  { id: 'fxVol', name: 'EFFECTS VOLUME', steps: [0, 0.25, 0.5, 0.75, 1], label: v => `${Math.round(v * 100)}%` },
+  // J2: with REDUCED MOTION on, the shake is off whatever this says (the choice is kept)
+  { id: 'shake', name: 'SCREEN SHAKE',   steps: [0, 0.5, 1], label: v => (SET.motion ? 'Off  (reduced motion)' : v === 0 ? 'Off' : v === 1 ? 'Full' : 'Half') },
+  // E14 + J2 COMFORT rows
+  { id: 'textSize', name: 'TEXT SIZE',   steps: ['normal', 'large'], label: v => (v === 'large' ? 'Large' : 'Normal') },
+  { id: 'bright', name: 'BRIGHT HINTS',  steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'motion', name: 'REDUCED MOTION', steps: [false, true], label: v => (v ? 'On  (no shake or pops)' : 'Off') },
+  { id: 'noFlash', name: 'NO FLASHES',   steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'nums',  name: 'DAMAGE NUMBERS', steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'tips',  name: 'TIPS',           steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'night', name: 'NIGHT LIGHT',    steps: [0, 1, 2], label: v => ['Off', 'Low', 'High'][v] },
+  { id: 'chimes', name: 'CHIMES',        steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'alerts', name: 'HUNT ALERTS',   steps: [false, true], label: v => (v ? 'All' : 'Quiet') },
+  { id: 'radar', name: 'RADAR',          steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'hints', name: 'COMBAT HINTS',   steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'calm',  name: 'CALM FIELDS',    steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'fast',  name: 'PERFORMANCE',    steps: [false, true], label: v => (v ? 'Fast' : 'Sharp') },
+  { id: 'fps',   name: 'FRAME RATE',     steps: [60, 30], label: v => (v === 30 ? '30  (cooler, saves battery)' : '60  (smoothest)') },
+  { id: 'tsize', name: 'TOUCH BUTTONS',  steps: [0.8, 1, 1.25], label: v => (v < 1 ? 'Small' : v > 1 ? 'Large' : 'Normal') },
+  { id: 'vibe',  name: 'VIBRATION',      steps: [false, true], label: v => (v ? 'On' : 'Off') },
+  { id: 'keys',  name: 'CONTROLS',       steps: null, label: () => 'Change keys' },
+  { id: 'send',  name: 'SEND HERO',      steps: null, label: () => (SET_SHARE.code && Date.now() < SET_SHARE.until ? `Code: ${SET_SHARE.code}` : 'Get a code'), act: () => setSendHero() },
+  { id: 'get',   name: 'GET HERO',       steps: null, label: () => 'Enter a code', act: () => setGetHero() },
+  { id: 'server', name: 'GAME SERVER',   steps: null, label: () => (SET.server ? SET.server.replace(/^https:\/\//, '') : window.ZCH_SERVER ? `${srvHost()}  (press to change)` : (srvNeeded() ? 'Not set  (press to set)' : 'This one  (press to change)')), act: () => setServer() },
 ];
-// A ZONE COMPLETE: every monster of one zone in the book pays once: coins, gold and a card of one of that zone's monsters at
-// the zone's top rank (pr.bookZones = { z: when }). Its filter tab then wears a ✓.
-const MBOOK_ZONE_PRIZE = z => ({ coins: 20 + 10 * z, gold: 1500 * (z + 1), tier: ZONES[z].ranks[1] });
-// the furthest zone whose monsters the hunting lists (Monster of the Day, weekly hunts, gifts) may pick: the story's zone, or the
-// desert once the Frozen Abyss's Guardian has opened the road into it (the story's zone stops at the Abyss)
-const mbookZoneMax = pr => { const z = typeof storyZone === 'function' ? storyZone(pr) : 0; return pr && pr.cleared && pr.cleared[3] && ZONES[4] ? Math.max(z, 4) : z; };
-const mbookZoneSpecies = z => mbookList().filter(sp => MBOOK_ZONE[sp] === z);
-function mbookZoneCheck(game, sp) {
-  const pr = game.profile, z = MBOOK_ZONE[sp]; if (z == null || !pr) return;
-  pr.bookZones = pr.bookZones || {}; if (pr.bookZones[z]) return;
-  const all = mbookZoneSpecies(z); if (!all.every(s2 => pr.book && pr.book[s2])) return;
-  pr.bookZones[z] = Date.now();
-  const P = MBOOK_ZONE_PRIZE(z), pool = all.filter(id => !D.monsters || D.monsters[id]), c = makeCard(pick(pool.length ? pool : all), P.tier);
-  pr.coins = (pr.coins || 0) + P.coins; pr.gold = (pr.gold || 0) + P.gold; game.pickup({ kind: 'card', item: c });
-  game.toast(`MONSTER BOOK: ${ZONES[z].name} complete! All ${all.length} pages · +${P.coins} coins, +${P.gold} G, a ${rankLabel(c)} card`, '#ffd860');
-  if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite();
-}
-const mbookTabName = (i, pr) => { const F = MBOOK_FILTERS[i], z = i - 1; return z >= 0 && z < ZONES.length && pr && pr.bookZones && pr.bookZones[z] ? `${F.name} ✓` : F.name; };
-// the best rank of each monster's card you hold (bag and storage)
-function mbookBest(pr) {
-  const best = {}; if (!pr) return best;
-  const all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])];
-  for (const c of all) if (c && c.sp && !c.fusion && (best[c.sp] == null || c.tier > best[c.sp])) best[c.sp] = c.tier;
-  return best;
-}
-const mbookView = (game, m) => { const pr = game.profile, B = (pr && pr.book) || {}, F = MBOOK_FILTERS[m.f || 0], best = mbookBest(pr); return mbookList().filter(sp => F.ok(sp, B, best)); };
-function mbookTabs() {   // where each filter tab sits
-  let x = 26; const out = [];
-  const pr = window.GAME && GAME.profile;
-  const tw = MBOOK_FILTERS.map((F, i) => Math.round(textW(mbookTabName(i, pr), 6))), room = VW - 52, natural = tw.reduce((a, b) => a + b + 15, 0) - 3;
-  const pad = natural <= room ? 12 : Math.max(4, Math.floor((room - tw.reduce((a, b) => a + b, 0) - 2 * (tw.length - 1)) / tw.length)), gap = natural <= room ? 3 : 2;   // (squeeze the padding when the tabs would run off the page)
-  MBOOK_FILTERS.forEach((F, i) => { const w = tw[i] + pad; out.push({ x, y: 47, w, h: 11 }); x += w + gap; });   // (textW: the game's own text measure)
+// (LIST2 item 12: a phone or tablet: a coarse pointer, or touch.js already woke)
+function setCoarse() { try { return matchMedia('(pointer: coarse)').matches || (typeof TOUCH !== 'undefined' && TOUCH.on); } catch (e) { return false; } }
+const SET = (() => {
+  const def = { lang: 'en', vol: 1, music: 1, shake: 1, nums: true, tips: true, vibe: true, fast: false, radar: true, hints: true, calm: true, tsize: 1, night: 0, chimes: true, alerts: true, keys: {},
+    // J2 / E14 defaults: effects at full, normal text, calm motion and flashes off (as before); bright hints on for touch screens
+    fxVol: 1, textSize: 'normal', motion: false, noFlash: false, bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
+    // (FRAME RATE: phones started at 30 until 2026-11-28, which halves the work and the heat; on a fast 120 Hz phone 30 felt like
+    // lag in every step, so every device starts at 60 now, the user said BUILD IT; 30 stays in the row for battery)
+    fps: 60 };
+  // LIST2 item 12 (2026-11-28): a touch screen starts at Large text. A saved 'normal' counts as a choice only once the player has
+  // changed TEXT SIZE themselves (textSizeSet, set below in the settings page); before that it was only the old default, saved along
+  let out = def;
+  try { out = Object.assign(def, JSON.parse(localStorage.getItem('zch_settings') || '{}')); } catch (e) { out = def; }
+  if (setCoarse() && !out.textSizeSet && out.textSize !== 'large') out.textSize = 'large';
+  // (2026-11-28, once: a 30 saved along from the old phone default becomes 60; a FRAME RATE the player chose, fpsSet, is kept)
+  if (!out.fpsMig) { if (out.fps === 30 && !out.fpsSet) out.fps = 60; out.fpsMig = 1; }
   return out;
+})();
+const setSave = () => { try { localStorage.setItem('zch_settings', JSON.stringify(SET)); } catch (e) {} };
+// the game server's address for a path ('market/list', 'save/share'…): SET.server if one is set, else the server this page came from
+const srvNeeded = () => !/^https?:$/.test(location.protocol) || ['localhost', ''].includes(location.hostname) && !location.port;   // (the phone app: its pages come from inside the app)
+// THE PUBLIC GAME SERVER (2026-11-19, the user's website): tools/build_release.py --server URL puts the website's address in
+// window.ZCH_SERVER, so the website, a copy on another host and the phone app all meet there for co-op, the market and hero
+// codes. A GAME SERVER set in SETTINGS still wins. A home PC's address (an IP) is plain http on port 8766; a name is https.
+const srvBase = () => { const s = SET.server || window.ZCH_SERVER || ''; return !s ? '' : /^https?:\/\//i.test(s) ? s.replace(/\/+$/, '') : `http://${s}`; };
+const srvHost = () => srvBase().replace(/^https?:\/\//i, '');
+function srvUrl(path) { path = String(path).replace(/^\//, ''); const b = srvBase(); return b ? `${b}/${path}` : path; }
+function setServer() {
+  const G = GAME, was = SET.server || '';
+  let v = prompt('The game server address: a website like zenonia.duckdns.org, or a home PC like 10.0.0.142 — or leave empty for the usual one:', was);
+  if (v == null) return;
+  v = v.trim().replace(/\/+$/, '');
+  const bare = v.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  // (https: typed so, or a website name with no port; an IP, localhost or name:port is a home PC on plain http)
+  const named = /^https:\/\//i.test(v) || /[a-z]/i.test(bare) && !/:\d+$/.test(bare) && !/^localhost$/i.test(bare);
+  v = v.replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  if (v && !named && !/:\d+$/.test(v)) v += ':8766';
+  if (v && !/^[A-Za-z0-9.\-]+(:\d{2,5})?$/.test(v)) return G.toast('That address does not look right (like zenonia.duckdns.org or 10.0.0.142)', '#ff8a8a');
+  if (v && named) v = 'https://' + v;
+  SET.server = v; setSave();
+  if (!v) return G.toast(window.ZCH_SERVER ? `Using the usual server, ${srvHost()}` : 'Using this game\'s own server', '#9fd8ff');
+  fetch(srvUrl('market/list')).then(r => r.json()).then(d => G.toast(`Connected to ${srvHost()} · ${(d.listings || []).length} on its market board`, '#8fffd0'))
+    .catch(() => G.toast(named ? `Saved, but ${srvHost()} did not answer: check the address, or try again in a minute` : `Saved, but ${v} did not answer: is the game server running there, and are you on the same network (or Tailscale)?`, '#ffb070'));
 }
-const mbookScroll = m => { const row = Math.floor(m.cur / MBOOK.cols); m.scroll = Math.max(Math.min(m.scroll || 0, row), row - MBOOK.rows + 1); return m.scroll; };
-function updateMonsterBook(game, m, dt) {
-  if (!m.swept) { m.swept = true; const pr = game.profile; if (pr && pr.book) ZONES.forEach((Z, z) => { const s = mbookZoneSpecies(z)[0]; if (s && !(pr.bookZones && pr.bookZones[z])) mbookZoneCheck(game, s); }); }   // (a zone already complete when its pages changed pays now)
-  m.t += dt; const k = navInput(), C = MBOOK.cell, R = MBOOK_RECT(), NF = MBOOK_FILTERS.length;
-  if (m.card) {   // looking at a card: any key or a click puts it away (and nothing else happens this frame)
-    if (m.t > 200 && (k.back || k.ok || hit('KeyC') || hit(MBOOK.key) || mouse.click)) { consume('KeyC', MBOOK.key, 'Escape', 'Enter'); m.card = null; m.t = 0; }
-    return;
-  }
-  if (MBOOK_FILTERS[m.f || 0].record && hit('KeyS') && m.t > 150) { consume('KeyS'); m.snap = true; }   // (RECORD: S saves a picture of the page)
-  let f = m.f || 0; if (hit('KeyQ')) { consume('KeyQ'); f = (f + NF - 1) % NF; } if (hit('KeyE')) { consume('KeyE'); f = (f + 1) % NF; }
-  mbookTabs().forEach((b, i) => { if (clicked(b.x, b.y, b.w, b.h)) f = i; });
-  if (f !== (m.f || 0)) { m.f = f; m.cur = 0; m.scroll = 0; }
-  const L = mbookView(game, m), n = Math.max(1, L.length); m.cur = Math.min(m.cur, n - 1);
-  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
-  if (k.u) m.cur = (m.cur - MBOOK.cols + n) % n; if (k.d) m.cur = (m.cur + MBOOK.cols) % n;
-  // (2026-12-01, the user: "Able to just scroll in monster book": the mouse wheel, and a finger dragged up or down on a phone
-  // (touch.js TDRAG turns it into wheel steps), scroll the pages a row at a time; the chosen page comes along, in its column)
-  if (!m.wheelOn) { m.wheelOn = true; mouse.wheel = 0; }   // (scrolls from before the book opened don't count)
-  if (mouse.wheel) {
-    const rows = Math.ceil(n / MBOOK.cols), top = Math.max(0, Math.min(Math.max(0, rows - MBOOK.rows), (m.scroll || 0) + Math.sign(mouse.wheel)));
-    mouse.wheel = 0; m.scroll = top;
-    const row = Math.floor(m.cur / MBOOK.cols), col = m.cur % MBOOK.cols, want = Math.max(top, Math.min(top + MBOOK.rows - 1, row));
-    if (want !== row) m.cur = Math.min(n - 1, want * MBOOK.cols + col);
-  }
-  const s0 = mbookScroll(m);
-  for (let i = s0 * MBOOK.cols; i < Math.min(n, (s0 + MBOOK.rows) * MBOOK.cols); i++) { const x = R.x + (i % MBOOK.cols) * C.w, y = R.y + (Math.floor(i / MBOOK.cols) - s0) * C.h; if (clicked(x, y, C.w - 2, C.h - 2)) m.cur = i; }
-  mbookScroll(m);
-  {   // C (or a click on "Best card"): your best copy of this monster's card, full size
-    const Rr = MBOOK_RECT(), px = Rr.x + Rr.gw + 14, pw = VW - 26 - px - 8, sp = mbookView(game, m)[m.cur];
-    if (sp && m.t > 150 && (hit('KeyC') || clicked(px + 8, Rr.y + 141, pw - 16, 13))) {
-      consume('KeyC'); const c = mbookBestCard(game.profile, sp);
-      if (c) { m.card = c; m.t = 0; return; } game.toast("You don't hold its card yet", '#c9c1a8');
-    }
-  }
-  if (k.ok && m.t > 150 && mbookView(game, m).length) {   // Enter: hunt this one (again: stop)
-    const pr = game.profile, sp = mbookView(game, m)[m.cur]; pr.hunt = pr.hunt === sp ? null : sp; MBOOK_HUNT.last = 0;
-    game.toast(pr.hunt ? `Hunting ${SPECIES[sp].name}: it shows as a gold star on the radar` : 'Hunt target cleared', '#ffd860');
-  }
-  if ((k.back || hit(MBOOK.key)) && m.t > 150) { consume(MBOOK.key); game.closeMenu(); }
-}
-function drawMonsterBook(game, m, now) {
-  const pr = game.profile || {}, B = pr.book || {}, L = mbookView(game, m), C = MBOOK.cell, R = MBOOK_RECT(), all = mbookList();
-  ctx.fillStyle = 'rgba(6,4,14,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  ctx.fillStyle = '#1c120c'; rrect(ctx, 14, 14, VW - 28, VH - 28, 8); ctx.fill();
-  ctx.strokeStyle = goldFrameGrad(14, VH - 28); ctx.lineWidth = 1.4; rrect(ctx, 14.5, 14.5, VW - 29, VH - 29, 8); ctx.stroke();
-  const got = L.filter(sp => B[sp]).length, gotAll = all.filter(sp => B[sp]).length, F = MBOOK_FILTERS[m.f || 0];
-  goldText('MONSTER BOOK', VW / 2, 26, 12, { spacing: 2 });
-  text(`${gotAll} / ${all.length} pages · every ${MBOOK.every} pays a reward${(m.f || 0) && !F.record && !F.weekly ? `  ·  ${F.name}: ${F.name === 'MISSING' ? L.length + ' to find' : got + ' / ' + L.length}` : ''}`, VW / 2, 39, '#b8b0c8', 6.5);
-  mbookTabs().forEach((b, i) => {
-    const on = i === (m.f || 0);
-    ctx.fillStyle = on ? '#7a52c8' : '#3a2618'; rrect(ctx, b.x, b.y, b.w, b.h, 3); ctx.fill();
-    if (on) { ctx.strokeStyle = '#c8a8ff'; ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 3); ctx.stroke(); }
-    const done = mbookTabName(i, pr) !== MBOOK_FILTERS[i].name;
-    text(mbookTabName(i, pr), b.x + b.w / 2, b.y + b.h / 2 + 0.5, on ? '#ffffff' : done ? '#ffd860' : '#9a90b0', 6);
-  });
-  { const T = mbookTabs(), end = T[T.length - 1].x + T[T.length - 1].w; if (end < VW - 82) text(`${mbookQE(m)}: filter`, VW - 30, 52.5, '#6a6080', 5.5, 'right'); }   // (only while the tabs leave room: arcanabook.js adds one)
-  if (F.weekly) { drawMbookWeekly(pr, now); text(`${mbookQE(m)}: other tabs · - or Esc close`, VW / 2, VH - 22, '#9a917c', 6.5); return; }
-  if (F.record) {
-    drawMbookRecord(pr, now);
-    if (m.snap) { m.snap = false; mbookSaveRecord(pr); }   // (S: after the page is drawn, before the footer)
-    text(`S: save a picture · ${mbookQE(m)}: other tabs · - or Esc close`, VW / 2, VH - 22, '#9a917c', 6.5); return;
-  }
-  if (!L.length) { text(F.name === 'MISSING' ? 'Every page is filled. Well hunted!' : 'Nothing here yet', VW / 2, VH / 2, '#9a917c', 9); text('←↑↓→ choose · 9 or Esc close', VW / 2, VH - 22, '#9a917c', 6.5); return; }
-  const s0 = mbookScroll(m), rowsAll = Math.ceil(L.length / MBOOK.cols);
-  if (rowsAll > MBOOK.rows) { const th = R.gh * MBOOK.rows / rowsAll, ty = R.y + R.gh * s0 / rowsAll; ctx.fillStyle = '#302014'; ctx.fillRect(R.x + R.gw + 2, R.y, 3, R.gh); ctx.fillStyle = '#c8a8ff'; ctx.fillRect(R.x + R.gw + 2, ty, 3, th); }
-  const best = mbookBest(pr), feat = mbookFeatured(pr);
-  L.forEach((sp, i) => {
-    const row = Math.floor(i / MBOOK.cols) - s0; if (row < 0 || row >= MBOOK.rows) return;
-    const x = R.x + (i % MBOOK.cols) * C.w, y = R.y + row * C.h, sel = i === m.cur, have = !!B[sp];
-    ctx.fillStyle = have ? '#3a2618' : '#0c0812'; rrect(ctx, x, y, C.w - 2, C.h - 2, 4); ctx.fill();
-    ctx.strokeStyle = sel ? '#ffd860' : have ? '#4a3a6a' : '#302014'; ctx.lineWidth = sel ? 1.6 : 1; rrect(ctx, x + 0.5, y + 0.5, C.w - 3, C.h - 3, 4); ctx.stroke();
-    if (have) { ctx.save(); ctx.beginPath(); rrect(ctx, x + 1, y + 1, C.w - 4, C.h - 4, 3); ctx.clip(); monsterPreview(sp, x + 3, y + 2, C.w - 8, C.h - 8, 2, 0, 'idle', 4); ctx.restore(); text(`${B[sp]}`, x + C.w - 6, y + C.h - 8, '#ffe08a', 5.5, 'right'); }
-    else { ctx.save(); ctx.beginPath(); rrect(ctx, x + 1, y + 1, C.w - 4, C.h - 4, 3); ctx.clip(); ctx.filter = 'brightness(0) invert(0.32)'; ctx.globalAlpha = 0.6; monsterPreview(sp, x + 3, y + 2, C.w - 8, C.h - 8, 2, 0, 'idle', 4); ctx.restore(); }   // (a silhouette: its shape, not its look)
-    if (best[sp] != null) {   // you hold its card: a tiny card in the corner, in its best rank's colour
-      const rc = rankColor(best[sp], now), bx = x + 3, by = y + 3;
-      ctx.fillStyle = '#0c0812'; rrect(ctx, bx - 0.5, by - 0.5, 8, 10, 1.5); ctx.fill();
-      ctx.fillStyle = rc === 'rainbow' ? `hsl(${(now / 8) % 360},90%,65%)` : rc; rrect(ctx, bx, by, 7, 9, 1.2); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.fillRect(bx + 1.2, by + 1.2, 4.6, 1);
-    }
-    if (sp === feat) {   // the Monster of the Day: an orange diamond in the top-right corner
-      const dx = x + C.w - 8, dy = y + 6; ctx.fillStyle = MBOOK_DAY.col; ctx.beginPath(); ctx.moveTo(dx, dy - 3.5); ctx.lineTo(dx + 3.5, dy); ctx.lineTo(dx, dy + 3.5); ctx.lineTo(dx - 3.5, dy); ctx.closePath(); ctx.fill();
-    }
-  });
-  // the chosen page
-  const sp = L[m.cur], S = SPECIES[sp], have = !!B[sp], px = R.x + R.gw + 14, pw = VW - 26 - px - 8, py = R.y;
-  ctx.fillStyle = '#281a11'; rrect(ctx, px, py, pw, VH - py - 30, 6); ctx.fill();
-  if (have) {
-    monsterPreview(sp, px + 10, py + 6, pw - 20, 96, 4, 0, 'idle', 8);
-    const bt = mbookBest(pr)[sp], best = bt == null ? -1 : bt;   // (bag and storage, as the grid's badge)
-    const cap = e => e[0].toUpperCase() + e.slice(1), wk = S.spell && typeof ELEM_WEAK !== 'undefined' && ELEM_WEAK.of[S.spell.el];   // (elemweak.js)
-    const el = S.spell && S.spell.el ? cap(S.spell.el) + (typeof ELEM_WEAK !== 'undefined' && ELEM_WEAK.resist ? ' (resists)' : '') + (wk ? ` · weak to ${cap(wk)}` : '') : '—';   // (it resists its own element: elemweak.js)
-    text(S.name, px + pw / 2, py + 112, '#ffe8b0', 9);
-    {   // mastery: stars, the bonus, the next goal
-      const st = mbookStars(pr, sp), nx = MBOOK_MASTERY[st];
-      const line = `${st ? '★'.repeat(st) + ` +${Math.round((MBOOK_MASTERY[st - 1].mul - 1) * 100)}% dmg` : 'No mastery yet'}${nx ? ` · next at ${nx.n} kills` : ' · mastered'}`;
-      text(line, px + pw / 2, py + 121, st ? '#ffd860' : '#7a7090', 5.5);
-    }
-    [['Defeated', `${B[sp]}`], ['Best card', best >= 0 ? RANKS[best] : 'none yet'], ['Element', el], ['Spell', S.spell ? S.spell.n : '—']].forEach(([a, b], i) => {
-      text(a, px + 12, py + 135 + i * 13, '#9a917c', 7, 'left'); text(b, px + pw - 12, py + 135 + i * 13, '#e8e2cf', 7, 'right');
-    });
-    mbookWhere(sp, px, pw, py + 192, (pr.bookAt || {})[sp]);
-  } else {
-    ctx.save(); ctx.filter = 'brightness(0) invert(0.32)'; ctx.globalAlpha = 0.7; monsterPreview(sp, px + 10, py + 6, pw - 20, 96, 4, 0, 'idle', 8); ctx.restore();
-    text('Not met yet', px + pw / 2, py + 112, '#9a917c', 8); text('Defeat one to fill this page', px + pw / 2, py + 128, '#6a6080', 6.5);
-    mbookWhere(sp, px, pw, py + 150, null);
-  }
-  if (sp === mbookFeatured(pr)) text('◆ MONSTER OF THE DAY · card drops ×2', px + pw / 2, py + 8, MBOOK_DAY.col, 6);
-  const hunting = pr.hunt === sp;   // the hunt line at the foot of the page
-  ctx.fillStyle = hunting ? 'rgba(255,216,96,0.18)' : 'rgba(255,255,255,0.05)'; rrect(ctx, px + 8, py + 244, pw - 16, 16, 4); ctx.fill();
-  text(hunting ? '★ HUNTING · Enter to stop' : 'Enter: hunt this one', px + pw / 2, py + 252, hunting ? '#ffd860' : '#9a917c', 6.5);
-  text('←↑↓→ choose · Enter hunt · C card · 9 or Esc close', VW / 2, VH - 22, '#9a917c', 6.5);
-  if (m.card) {   // your card, full size
-    const c = m.card, w = 190, h = Math.round(w * 330 / 240), x = VW / 2 - w / 2, y = 34;
-    ctx.fillStyle = 'rgba(6,4,14,0.82)'; ctx.fillRect(0, 0, VW, VH);
-    drawCardFront(c, x, y, w, h, now);
-    text(`${rankStr(c)} · ${typeof cardName === 'function' ? cardName(c) : SPECIES[c.sp].name}`, VW / 2, y + h + 12, '#ffe8b0', 8);
-    text('any key or click to put it away', VW / 2, y + h + 24, '#9a917c', 6);
-  }
-}
-// where to hunt it: its zone (if it lives on the road), and where you first beat it
-function mbookWhere(sp, px, pw, y, at) {
-  const z = MBOOK_ZONE[sp];
-  text('Lives in', px + 12, y, '#9a917c', 7, 'left');
-  const also = ZONES.filter((Z, i) => i !== z && [...(Z.mobs || []), ...(Z.mobs2 || [])].includes(sp)).map(Z => Z.name.split(' ')[0]);   // (other zones it roams too)
-  text(z != null ? ZONES[z].name + (also.length ? ` · also ${also.join(', ')}` : '') : 'Off the road: black holes, rifts, the tower…', px + pw / 2, y + 12, z != null ? '#9fe8a8' : '#b8b0c8', z != null ? 7 : 6, 'center');
-  if (at) { text('First beaten at', px + 12, y + 30, '#9a917c', 7, 'left'); text(at, px + pw / 2, y + 42, '#e8e2cf', 6, 'center'); }
-}
-// TITLES for a fuller book (titles.js awards them in the world, as with every title; a co-op friend earns their own)
-const MBOOK_TITLES = [
-  { id: 'naturalist', name: 'Naturalist', tier: 1, need: 25, pas: ['regen', 'mana'] },
-  { id: 'monsterscholar', name: 'Monster Scholar', tier: 3, need: 100, pas: ['crit', 'mana', 'barrier'] },
-  { id: 'grandbestiarist', name: 'Grand Bestiarist', tier: 4, need: 250, pas: ['crit', 'brutal', 'regen', 'barrier'] },
+// CONTROLS: each fight action's first key can be changed (its other default keys stay, unless the new key takes one). A key
+// that already moves you or opens a screen can't be taken. The HUD's key labels (SOLO.labels) follow.
+const SET_KEYS = [
+  { id: 'atk',   name: 'ATTACK',  get: () => SOLO.atk,      lbl: null },
+  { id: 'dash',  name: 'DASH',    get: () => SOLO.dash,     lbl: 4 },
+  { id: 'block', name: 'BLOCK',   get: () => SOLO.block,    lbl: 6 },
+  { id: 'layer', name: 'LAYER',   get: () => SOLO.layer,    lbl: 5 },
+  { id: 's1',    name: 'SPELL 1', get: () => SOLO.spell[0], lbl: 0 },
+  { id: 's2',    name: 'SPELL 2', get: () => SOLO.spell[1], lbl: 1 },
+  { id: 's3',    name: 'SPELL 3', get: () => SOLO.spell[2], lbl: 2 },
 ];
-for (const B of MBOOK_TITLES) {
-  const t = { id: B.id, name: B.name, tier: B.tier, how: `Fill ${B.need} pages of the Monster Book`, prog: pr => [Object.keys(pr.book || {}).length, B.need] };
-  TITLE_LIST.push(t); TITLE_BY[B.id] = t; TITLE_PASSIVES[B.id] = B.pas;
-}
-// NEW FOR YOUR BOOK: a monster whose page is still empty wears a small purple sparkle at the end of its health bar, and the first time
-// one of each kind comes near on screen you hear about it once ("New for your Monster Book: X"). A co-op friend's copy carries
-// its species too, so it works for them on their own book.
-const MBOOK_NEW = { near: 200, col: '#c8a8ff', told: new Set(), gap: 15000, last: 0 };   // (gap: at most one alert this often, so a new hero with an empty book isn't buried in them; the tags still show)
-{
-  const dn = drawNameplate;
-  drawNameplate = (a, y, now) => {
-    const r = dn(a, y, now);
-    const G = window.GAME, pr = G && G.profile;
-    if (!pr || a.ally || a.dead || a.kind !== 'monster' || !a.sp || !SPECIES[a.sp] || (pr.book && pr.book[a.sp])) return r;
-    const B = a.plateBox; if (!B) return r;   // (the plate's own box, world.js drawNameplate)
-    ctx.save();
-    const h = B.h, x = B.x + B.w + 1, top = B.top;
-    const cx = B.x + B.w + 3, cy = top + h / 2;   // a small purple sparkle just past the bar's end
-    ctx.fillStyle = '#2a1c12'; ctx.fillRect(cx - 2, cy - 1, 5, 3); ctx.fillRect(cx - 1, cy - 2, 3, 5);
-    ctx.fillStyle = MBOOK_NEW.col; ctx.fillRect(cx - 1, cy, 3, 1); ctx.fillRect(cx, cy - 1, 1, 3);
-    ctx.restore();
-    const p = G.world && G.world.player;
-    if (p && !MBOOK_NEW.told.has(a.sp) && performance.now() - MBOOK_NEW.last > MBOOK_NEW.gap && Math.hypot(a.x - p.x, a.y - p.y) < MBOOK_NEW.near) { MBOOK_NEW.told.add(a.sp); MBOOK_NEW.last = performance.now(); G.toast(`New for your Monster Book: ${SPECIES[a.sp].name}`, MBOOK_NEW.col); }
-    return r;
-  };
-}
-// HUNT TARGET (Enter on a page): that monster shows as a gold star on the radar (radar.js), you're told the first time each one
-// comes near, and beating one says so with the best card of it you hold. pr.hunt = species.
-const MBOOK_HUNT = { near: 300, col: '#ffd860', gap: 30000, last: 0 };   // (gap: at most one "near" alert this often for your target, however many of it are about)
-{
-  const dw = drawWorld;
-  drawWorld = (world, cam, bg, now) => {
-    const r = dw(world, cam, bg, now);
-    const G = window.GAME, pr = G && G.profile, p = world && world.player; if (!pr || !pr.hunt || !p || G.world !== world || G.menu) return r;
-    for (const a of world.actors) if (a.kind === 'monster' && !a.dead && !a.ally && a.sp === pr.hunt && performance.now() - MBOOK_HUNT.last > MBOOK_HUNT.gap && Math.hypot(a.x - p.x, a.y - p.y) < MBOOK_HUNT.near) {
-      MBOOK_HUNT.last = performance.now(); G.toast(`★ Your target is near: ${SPECIES[a.sp].name}`, MBOOK_HUNT.col); break;
-    }
-    // the nearest one out of sight (within 640 px): a gold ★ arrow, further in than the elite arrow (foeelite.js) and the story's
-    let best = null, bd = 640; const Z = world.zoom || ZOOM;
-    for (const a of world.actors) {
-      if (a.kind !== 'monster' || a.dead || a.ally || a.sp !== pr.hunt || !world.cam) continue;
-      const sx = (a.x - world.cam.x) * Z, sy = (a.y - world.cam.y) * Z, d = Math.hypot(a.x - p.x, a.y - p.y);
-      if (sx > 20 && sx < VW - 20 && sy > 30 && sy < VH - 60) continue;
-      if (d < bd) { bd = d; best = { sx, sy }; }
-    }
-    if (best) {
-      resetView(); const cx = VW / 2, cy = VH / 2, an = Math.atan2(best.sy - cy, best.sx - cx), m = 96;
-      const k = Math.min((VW / 2 - m) / Math.abs(Math.cos(an) || 1e-6), (VH / 2 - 60) / Math.abs(Math.sin(an) || 1e-6));
-      const ax = cx + Math.cos(an) * k, ay = Math.max(m, Math.min(VH - 74, cy + Math.sin(an) * k));
-      ctx.save(); ctx.translate(ax, ay); ctx.rotate(an); ctx.globalAlpha = 0.75 + 0.25 * Math.sin(now / 170);
-      ctx.fillStyle = MBOOK_HUNT.col; ctx.strokeStyle = '#3a2404'; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-5, -6); ctx.lineTo(-2, 0); ctx.lineTo(-5, 6); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
-      text(`★ ${Math.round(bd / T)}`, ax - Math.cos(an) * 16, ay - Math.sin(an) * 12, MBOOK_HUNT.col, 6);
-    }
-    return r;
-  };
-}
-{
-  const mk = mbookKill;
-  mbookKill = (game, sp, where) => {
-    const r = mk(game, sp, where), pr = game.profile;
-    if (pr && pr.hunt && sp === pr.hunt) { const b = mbookBest(pr)[sp]; game.toast(`★ Target down: ${SPECIES[sp].name} · best card ${b == null ? 'none yet' : RANKS[b]}`, MBOOK_HUNT.col); }
-    return r;
-  };
-}
-// MONSTER OF THE DAY: each real day one monster from the zones your story has reached is featured, and its card drops twice
-// as often (an extra roll at the usual chance on each kill). You're told the first time you're in the Wilds that day; its
-// Monster Book cell wears an orange diamond and its page says so.
-const MBOOK_DAY = { col: '#ffa040' };
-function mbookFeatured(pr) {
-  if (!pr || typeof dayNo !== 'function') return null;
-  const zmax = mbookZoneMax(pr), pool = mbookList().filter(sp => MBOOK_ZONE[sp] != null && MBOOK_ZONE[sp] <= zmax);
-  if (!pool.length) return null;
-  const r = rng(dayNo() * 131 + 7); return pool[Math.floor(r() * pool.length)];
-}
-{
-  const ok = onMonsterKill;
-  onMonsterKill = (game, w, m) => {
-    const r = ok(game, w, m);
-    if (m && !m.ally && !m.mimic && m.sp && m.sp === mbookFeatured(game.profile) && Math.random() < CARD_DROP(m.tier || 0) * (isBossKill(m) ? 1 : DROP_MUL) * nightMul(NIGHT.drops))   // (the same chance as its first roll: world.js onMonsterKill)
-      w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x + rand(-6, 6), y: m.y + rand(-4, 4) });   // (its second chance)
-    return r;
-  };
-}
-{
-  const dw = drawWorld;
-  drawWorld = (world, cam, bg, now) => {
-    const r = dw(world, cam, bg, now);
-    const G = window.GAME, pr = G && G.profile, p = world && world.player;
-    if (pr && p && G.world === world && world.overworld && !G.menu && pr.motd !== dayNo() && (regionAt(p.x) || {}).zone >= 0) {
-      const sp = mbookFeatured(pr); pr.motd = dayNo();
-      if (sp) G.toast(`☆ Monster of the Day: ${SPECIES[sp].name} (${ZONES[MBOOK_ZONE[sp]].name}): its card drops twice as often today`, MBOOK_DAY.col);
-    }
-    return r;
-  };
-}
-// your best copy of a monster's card (bag or storage), for the book's card view
-function mbookBestCard(pr, sp) {
-  let best = null; if (!pr) return null;
-  for (const c of [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])]) if (c && c.sp === sp && !c.fusion && (!best || c.tier > best.tier)) best = c;
-  return best;
-}
-// MASTERY: beat the same monster often and you learn it. Stars at 10, 50 and 200 kills of a species, each adding damage against
-// it (3%, 6%, 10%); the page shows the stars and the next goal, and a toast marks each new star. The bonus is on your own
-// hero's hits (a co-op friend's mastery lives on their own save, so the host can't apply it).
-const MBOOK_MASTERY = [{ n: 10, mul: 1.03 }, { n: 50, mul: 1.06 }, { n: 200, mul: 1.10 }];
-const mbookStars = (pr, sp) => { const k = (pr && pr.book && pr.book[sp]) || 0; return MBOOK_MASTERY.filter(M => k >= M.n).length; };
-{
-  const mk = mbookKill;
-  mbookKill = (game, sp, where) => {
-    const pr = game.profile, s0 = mbookStars(pr, sp), r = mk(game, sp, where), s1 = mbookStars(pr, sp);
-    if (s1 > s0 && SPECIES[sp]) game.toast(`MASTERY ${'★'.repeat(s1)} ${SPECIES[sp].name}: +${Math.round((MBOOK_MASTERY[s1 - 1].mul - 1) * 100)}% damage to them`, '#ffd860');
-    return r;
-  };
-}
-// (B13, 2026-11-27: a table entry now; the 'mastery' table's one wrapper sits here in the chain, dojolesson.js and
-// levelcast.js add their entries to it)
-dmgBonusStage('mastery');
-dmgBonusAdd('mastery', (world, att, def, opts) => {
-  const G = window.GAME;
-  if (att && def && def.sp && opts && opts.base && G && G.world === world && att === world.player && !def.ally) {
-    const s = mbookStars(G.profile, def.sp); if (s) opts = { ...opts, base: opts.base * MBOOK_MASTERY[s - 1].mul };
+const SET_KEY_DEF = Object.fromEntries(SET_KEYS.map(K => [K.id, [...K.get()]])), SET_LBL_DEF = [...SOLO.labels];
+const SET_RESERVED = new Set(['Escape', 'Minus', 'Digit9', 'Tab', 'Enter', 'KeyI', 'KeyM', 'KeyB', 'KeyY', 'KeyP', 'KeyX', 'KeyZ', 'KeyO', 'KeyU', 'KeyN', 'KeyH', 'KeyG', 'KeyT', 'Digit0', 'Digit5', 'Digit6', 'Digit7', 'Digit8',
+  'Backquote', 'Comma', 'Period', 'Semicolon', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  // A5 (2026-11-27): the level slot (4, lvslot.js), fusion (C), the co-op join key (=, coop.js), the photo key (F2) and the
+  // second couch player's fusion, block and layer keys (backslash and the brackets, coop.js) were missing: a spell bound there fired two things
+  'Digit4', 'Numpad4', 'KeyC', 'Equal', 'F2', 'Backslash', 'BracketLeft', 'BracketRight']);
+const keyName = c => c.replace(/^Key/, '').replace(/^Digit/, '').replace(/(Left|Right)$/, '').replace(/^Arrow/, '') || c;
+function setApplyKeys() {
+  for (const K of SET_KEYS) { const a = K.get(); a.length = 0; a.push(...SET_KEY_DEF[K.id]); }
+  SOLO.labels.length = 0; SOLO.labels.push(...SET_LBL_DEF);
+  for (const K of SET_KEYS) {
+    // (A5: a key saved before it was reserved is set aside, and the action keeps its usual key)
+    const code = SET.keys[K.id]; if (!code || SET_RESERVED.has(code)) continue;
+    for (const O of SET_KEYS) { const a = O.get(); for (let i = a.length - 1; i >= 0; i--) if (a[i] === code) a.splice(i, 1); }   // (taken from any other action)
+    const a = K.get(); a.unshift(code); if (K.lbl != null) SOLO.labels[K.lbl] = keyName(code);
   }
-  return opts;
-});
-// RECORD (the last tab): your hunter's record at a glance
-function drawMbookRecord(pr, now) {
-  const B = pr.book || {}, all = mbookList(), best = mbookBest(pr), x = 40, y = 70, W = VW - 80;
-  const pages = all.filter(sp => B[sp]).length, kills = Object.values(B).reduce((a, n) => a + n, 0);
-  const zones = ZONES.filter((Z, z) => pr.bookZones && pr.bookZones[z]).length, stars = all.reduce((a, sp) => a + mbookStars(pr, sp), 0);
-  const carded = all.filter(sp => best[sp] != null).length, top = Object.entries(B).sort((a, b) => b[1] - a[1])[0];
-  let rare = null; for (const sp in best) if (!rare || best[sp] > best[rare]) rare = sp;
-  const feat = mbookFeatured(pr);
-  ctx.fillStyle = '#281a11'; rrect(ctx, x, y - 6, W, 252, 8); ctx.fill();
-  const rows = [
-    ['Monsters defeated', `${kills}`],
-    ['Pages filled', `${pages} / ${all.length}  (${Math.round(pages / all.length * 100)}%)`],
-    ['Zones completed', `${zones} / ${ZONES.length}`],
-    ['Mastery stars', `${stars} ★`],
-    ['Species with a card', `${carded} / ${all.length}`],
-    ['Rarest card', rare ? `${RANKS[best[rare]]} · ${SPECIES[rare].name}` : 'none yet'],
-    ['Most hunted', top ? `${SPECIES[top[0]] ? SPECIES[top[0]].name : top[0]} · ${top[1]}` : 'nobody yet'],
-    ['Hunting', pr.hunt && SPECIES[pr.hunt] ? `★ ${SPECIES[pr.hunt].name}` : 'nothing (Enter on a page)'],
-    ['Monster of the Day', feat ? `◆ ${SPECIES[feat].name}` : '—'],
-  ];
-  rows.forEach(([a, b], i) => {
-    const ry = y + 12 + i * 26;
-    if (i % 2) { ctx.fillStyle = 'rgba(255,255,255,0.03)'; ctx.fillRect(x + 8, ry - 10, W - 16, 22); }
-    text(a, x + 22, ry, '#9a917c', 8, 'left'); text(b, x + W - 22, ry, i === 7 ? '#ffd860' : i === 8 ? '#ffa040' : '#e8e2cf', 8, 'right');
-  });
-  // a bar of the book's progress
-  const bx = x + 22, bw = W - 44, by = y + 238; ctx.fillStyle = '#0c0812'; rrect(ctx, bx, by, bw, 6, 3); ctx.fill();
-  ctx.fillStyle = '#c8a8ff'; rrect(ctx, bx, by, Math.max(4, bw * pages / all.length), 6, 3); ctx.fill();
 }
-// RECORD ▸ S: the page as a picture, saved by the browser (zenonia-record-<name>-<date>.png), to show a friend
-function mbookSaveRecord(pr) {
-  try {
-    const name = ((pr.look && pr.look.name) || 'hero').replace(/[^\w-]+/g, '_'), day = new Date().toISOString().slice(0, 10);
-    cv.toBlob(b => {
-      if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `zenonia-record-${name}-${day}.png`;
-      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-      if (window.GAME) GAME.toast('Record picture saved (look in your Downloads)', '#c8a8ff');
-    }, 'image/png');
-  } catch (e) { if (window.GAME) GAME.toast("Couldn't save the picture here", '#ff8a8a'); }
+setApplyKeys();
+// NIGHT LIGHT: warmer and dimmer, on the whole picture at once
+const SET_NIGHT = ['', 'sepia(0.25) brightness(0.88) saturate(0.9)', 'sepia(0.45) brightness(0.72) saturate(0.8)'];
+function setApplyNight() { cv.style.filter = SET_NIGHT[SET.night || 0] || ''; }
+setApplyNight();
+// waiting for the new key: caught before the game sees it, so pressing it does not also attack or cast
+let setWaitKey = null;
+addEventListener('keydown', e => {
+  if (!setWaitKey) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const id = setWaitKey, code = e.code; setWaitKey = null;
+  if (code === 'Escape') return;
+  if (SET_RESERVED.has(code)) { if (window.GAME) GAME.toast(`${keyName(code)} already has its own job (moving, a screen, the level slot or fusion): try another key`, '#ffb07a'); return; }
+  for (const k in SET.keys) if (SET.keys[k] === code) delete SET.keys[k];   // (one key, one action)
+  SET.keys[id] = code; setSave(); setApplyKeys();
+}, true);
+// MOVING A HERO to another device (tools/serve.py /save/share). Each device keeps its own save, so to carry a hero from the
+// computer to a phone (or back): SEND HERO on the old one shows a 5-letter code for 30 minutes; GET HERO on the new one asks
+// for it and, once you confirm, puts that hero on this device. The hero it replaces is archived on this device first
+// (POST /save?keep=1), so it can still be brought back from the title (savearchive.js).
+const SET_SHARE = { code: null, until: 0 };
+function setSendHero() {
+  const G = GAME, pr = G.profile;
+  if (!pr) return G.toast('Start or continue a hero first', '#ff8a8a');
+  if (G.net && G.net.role === 'guest') return G.toast("A friend's game can't send a hero: leave the room first", '#ff8a8a');
+  G.save();
+  fetch(srvUrl('save/share'), { method: 'POST', body: JSON.stringify(pr) }).then(r => r.json()).then(j => {
+    SET_SHARE.code = j.code; SET_SHARE.until = Date.now() + 30 * 60000;
+    G.toast(`Hero code: ${j.code} · on the other device: Esc ▸ SETTINGS ▸ GET HERO (30 min)`, '#9fd8ff');
+  }).catch(() => G.toast('Could not reach the game server', '#ff8a8a'));
 }
-// WEEKLY HUNT (the WEEKLY tab): five monsters from the zones your story has reached, the same all week (a new list each Monday).
-// Beat each one 5 times. Each finished pays 3 coins and 300 G; all five pay 20 coins, 2,000 G and a card of one of them at its
-// zone's top rank. A co-op friend's kills count on their own list. pr.wk = { week, list: [{ sp, have }], paid }.
-const MBOOK_WEEK = { n: 5, need: 5, one: { coins: 3, gold: 300 }, all: { coins: 20, gold: 2000 }, col: '#9fe8a8' };
-function mbookWeek(pr) {
-  if (!pr || typeof weekNo !== 'function') return null;
-  const wk = weekNo();
-  if (!pr.wk || pr.wk.week !== wk) {
-    const zmax = mbookZoneMax(pr), pool = mbookList().filter(sp => MBOOK_ZONE[sp] != null && MBOOK_ZONE[sp] <= zmax);
-    const r = rng(wk * 977 + 31), pick = [];
-    while (pick.length < Math.min(MBOOK_WEEK.n, pool.length)) { const sp = pool[Math.floor(r() * pool.length)]; if (!pick.includes(sp)) pick.push(sp); }
-    pr.wk = { week: wk, list: pick.map(sp => ({ sp, have: 0 })), paid: false };
-  }
-  return pr.wk;
-}
-{
-  const mk = mbookKill;
-  mbookKill = (game, sp, where) => {
-    const r = mk(game, sp, where), pr = game.profile, W = mbookWeek(pr); if (!W) return r;
-    const e = W.list.find(x => x.sp === sp && x.have < MBOOK_WEEK.need); if (!e) return r;
-    e.have++;
-    if (e.have >= MBOOK_WEEK.need) {
-      pr.coins = (pr.coins || 0) + MBOOK_WEEK.one.coins; pr.gold = (pr.gold || 0) + MBOOK_WEEK.one.gold;
-      const left = W.list.filter(x => x.have < MBOOK_WEEK.need).length;
-      game.toast(`Weekly hunt: ${SPECIES[sp].name} done (+${MBOOK_WEEK.one.coins} coins, +${MBOOK_WEEK.one.gold} G) · ${left ? left + ' to go' : 'all five!'}`, MBOOK_WEEK.col);
-      if (!left && !W.paid) {
-        W.paid = true; const top = W.list[Math.floor(Math.random() * W.list.length)].sp, z = MBOOK_ZONE[top] || 0;
-        pr.coins += MBOOK_WEEK.all.coins; pr.gold += MBOOK_WEEK.all.gold; game.pickup({ kind: 'card', item: makeCard(top, ZONES[z].ranks[1]) });
-        game.toast(`WEEKLY HUNT COMPLETE! +${MBOOK_WEEK.all.coins} coins, +${MBOOK_WEEK.all.gold} G and a ${SPECIES[top].name} card`, '#ffd860');
-      }
-    }
-    return r;
-  };
-}
-function drawMbookWeekly(pr, now) {
-  const W = mbookWeek(pr), x = 40, y = 70, wd = VW - 80; if (!W) return;
-  ctx.fillStyle = '#281a11'; rrect(ctx, x, y - 6, wd, 252, 8); ctx.fill();
-  const days = 7 - ((dayNo() + 3) % 7);
-  text(`This week's hunt · beat each ${MBOOK_WEEK.need} times · a new list in ${days} day${days > 1 ? 's' : ''}`, VW / 2, y + 6, '#c8bfa8', 7);
-  W.list.forEach((e, i) => {
-    const ry = y + 22 + i * 38, S = SPECIES[e.sp], done = e.have >= MBOOK_WEEK.need, z = MBOOK_ZONE[e.sp];
-    ctx.fillStyle = done ? 'rgba(159,232,168,0.10)' : 'rgba(255,255,255,0.03)'; rrect(ctx, x + 10, ry, wd - 20, 34, 5); ctx.fill();
-    ctx.save(); ctx.beginPath(); rrect(ctx, x + 14, ry + 2, 34, 30, 4); ctx.clip();
-    if (!(pr.book && pr.book[e.sp])) { ctx.filter = 'brightness(0) invert(0.32)'; ctx.globalAlpha = 0.7; }
-    monsterPreview(e.sp, x + 15, ry + 3, 32, 28, 2, 0, 'idle', 4); ctx.restore();
-    text(S.name, x + 56, ry + 11, done ? MBOOK_WEEK.col : '#ffe8b0', 8, 'left');
-    text(z != null ? ZONES[z].name : 'off the road', x + 56, ry + 23, '#9a917c', 6, 'left');
-    const bx = x + wd - 190, bw = 120; ctx.fillStyle = '#0c0812'; rrect(ctx, bx, ry + 13, bw, 8, 4); ctx.fill();
-    ctx.fillStyle = done ? MBOOK_WEEK.col : '#c8a8ff'; rrect(ctx, bx, ry + 13, Math.max(6, bw * Math.min(1, e.have / MBOOK_WEEK.need)), 8, 4); ctx.fill();
-    text(done ? '✓ done' : `${e.have} / ${MBOOK_WEEK.need}`, x + wd - 24, ry + 17, done ? MBOOK_WEEK.col : '#e8e2cf', 7, 'right');
-  });
-  text(W.paid ? '★ All five done this week. Well hunted!' : `All five: +${MBOOK_WEEK.all.coins} coins, +${MBOOK_WEEK.all.gold} G and a top-rank card`, VW / 2, y + 236, W.paid ? '#ffd860' : '#9a917c', 6.5);
-}
-
-;
-// ==== js/arcanabook.js ====
-'use strict';
-// ARCANA in the Monster Book: a last tab listing every Arcana skill card (ARCANA_CARDS). The ones you have held show their art in
-// colour and the rest stay dark. The highlighted card shows its element, its type, its move in words, how many you hold and your
-// best rank, and where Arcana come from. The arrows choose, Enter or C shows your best copy full size.
-// ("Held" counts the bag and Storage now; a card you sold or fused away goes dark again.)
-const ABOOK = { cols: 12, rows: 5, cw: 34, ch: 40, x: 24, y: 66, px: 440, py: 64, pw: 176, ph: 252 };
-MBOOK_FILTERS.push({ name: 'ARCANA', arcana: true, ok: () => false });
-const abookHeld = (pr, id) => [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])].filter(c => c.sp === id);
-function abookBest(pr, id) { return abookHeld(pr, id).reduce((b, c) => (!b || (c.tier || 0) > (b.tier || 0) ? c : b), null); }
-const abookOn = m => !!MBOOK_FILTERS[m.f || 0].arcana;
-// F cycles what the grid lists: every Arcana, only the ones you hold, or only the new moves
-const ABOOK_SHOW = ['all', 'held', 'new moves'];
-const abookList = (pr, m) => { const f = m.af || 0; return ARCANA_CARDS.filter(id => f === 0 || (f === 1 ? abookHeld(pr, id).length > 0 : typeof ARCANA2 !== 'undefined' && !!ARCANA2[id])); };
-{
-  const um = updateMonsterBook;
-  updateMonsterBook = (game, m, dt) => {
-    if (!abookOn(m) || m.card) return um(game, m, dt);
-    if (hit('KeyF')) { consume('KeyF'); m.af = ((m.af || 0) + 1) % ABOOK_SHOW.length; m.ac = 0; m.as = 0; }
-    const L = abookList(game.profile, m), k = navInput(), n = Math.max(1, L.length), A = ABOOK; m.ac = Math.min(m.ac || 0, n - 1);
-    if (k.l) m.ac = (m.ac + n - 1) % n; if (k.r) m.ac = (m.ac + 1) % n;
-    if (k.u) m.ac = (m.ac - A.cols + n) % n; if (k.d) m.ac = (m.ac + A.cols) % n;
-    const row = Math.floor(m.ac / A.cols); m.as = Math.max(Math.min(m.as || 0, row), row - A.rows + 1);
-    if (mouse.wheel) { m.as = clamp((m.as || 0) + Math.sign(mouse.wheel), 0, Math.max(0, Math.ceil(n / A.cols) - A.rows)); mouse.wheel = 0; }
-    for (let i = m.as * A.cols; i < Math.min(n, (m.as + A.rows) * A.cols); i++) { const x = A.x + (i % A.cols) * A.cw, y = A.y + (Math.floor(i / A.cols) - m.as) * A.ch; if (clicked(x, y, A.cw - 2, A.ch - 2)) { m.ac = i; mouse.click = false; } }
-    if (hit('KeyT') && m.t > 150 && L[m.ac]) { consume('KeyT'); arcanaTry(game, L[m.ac]); return; }
-    if ((hit('KeyC') || hit('Enter')) && m.t > 150) {
-      consume('KeyC', 'Enter'); const c = L[m.ac] && abookBest(game.profile, L[m.ac]);
-      if (c) { m.card = c; m.t = 0; return; } game.toast("You don't hold this one yet", '#c9c1a8'); return;
-    }
-    const keep = m.cur; m.cur = 0; const r = um(game, m, dt); m.cur = keep; return r;   // (the book itself still handles the tabs and closing)
-  };
-  const dm = drawMonsterBook;
-  drawMonsterBook = (game, m, now) => {
-    const r = dm(game, m, now); if (!abookOn(m) || m.card) return r;
-    const pr = game.profile || {}, A = ABOOK, L = abookList(pr, m), n = ARCANA_CARDS.length, nl = L.length;
-    ctx.fillStyle = '#1c120c'; ctx.fillRect(18, 60, VW - 36, VH - 76); ctx.fillRect(60, 33, VW - 120, 11);   // (over the book's empty-list words, its page count and its footer)
-    const held = ARCANA_CARDS.filter(id => abookHeld(pr, id).length).length;
-    const ever = new Set([...Object.keys(pr.arcanaSeen || {}), ...ARCANA_CARDS.filter(id => abookHeld(pr, id).length)]).size,   // (seen before, or held right now)
-      next = (Math.floor(ever / 10) + 1) * 10;
-    text(`Arcana: ${held} / ${n} held · ${ever} kind${ever === 1 ? '' : 's'} in all${next <= n ? ` · ${next} kinds pays ${next} Summon coins` : ''} · from Summons, hoards, chests, bosses`, VW / 2, 39, '#d0c8e0', 7);
-    const s0 = m.as || 0;
-    for (let i = s0 * A.cols; i < Math.min(nl, (s0 + A.rows) * A.cols); i++) {
-      const id = L[i], x = A.x + (i % A.cols) * A.cw, y = A.y + (Math.floor(i / A.cols) - s0) * A.ch, on = i === (m.ac || 0), have = abookHeld(pr, id).length > 0;
-      ctx.fillStyle = on ? 'rgba(122,82,200,0.5)' : '#302014'; rrect(ctx, x, y, A.cw - 2, A.ch - 2, 3); ctx.fill();
-      if (on) { ctx.strokeStyle = '#c8a8ff'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, A.cw - 3, A.ch - 3, 3); ctx.stroke(); }
-      ctx.save(); if (!have) { ctx.filter = 'brightness(0) invert(0.25)'; ctx.globalAlpha = 0.7; } arcanaArt(id, x + 2, y + 2, A.cw - 6, A.ch - 6); ctx.restore();
-      if (id.startsWith('wv')) { ctx.fillStyle = '#ffd860'; ctx.beginPath(); ctx.arc(x + A.cw - 7, y + 5, 2, 0, Math.PI * 2); ctx.fill(); }   // (the New Arcana wear a little gold dot)
-      { const st = typeof arcStars === 'function' ? arcStars(pr, id) : 0; if (st) text('★'.repeat(st), x + 3, y + A.ch - 8, '#ffd860', 7, 'left'); }   
-      if (typeof arcanaFeatured === 'function' && id === arcanaFeatured()) { ctx.fillStyle = '#d8c8ff'; ctx.beginPath(); ctx.moveTo(x + 6, y + 2); ctx.lineTo(x + 9.5, y + 5.5); ctx.lineTo(x + 6, y + 9); ctx.lineTo(x + 2.5, y + 5.5); ctx.closePath(); ctx.fill(); }
-    }
-    if (!nl) text(m.af === 1 ? 'You hold no Arcana yet' : 'None yet', A.x + A.cols * A.cw / 2, A.y + 90, '#c8bcd8', 8);
-    const rows = Math.ceil(nl / A.cols); if (rows > A.rows) { const h = A.rows * A.ch - 4, bh = h * A.rows / rows; ctx.fillStyle = 'rgba(255,255,255,0.1)'; rrect(ctx, A.x + A.cols * A.cw + 2, A.y, 3, h, 2); ctx.fill(); ctx.fillStyle = '#c8a8ff'; rrect(ctx, A.x + A.cols * A.cw + 2, A.y + (h - bh) * s0 / (rows - A.rows), 3, bh, 2); ctx.fill(); }
-    // the chosen card
-    if (!nl) { text(`F: show ${ABOOK_SHOW[((m.af || 0) + 1) % 3]} · Q / E other tabs · 9 or Esc close`, VW / 2, VH - 22, '#b8ae96', 7); return r; }
-    const id = L[m.ac || 0], S = SPECIES[id], sp = cardSpell(makeCard(id, 5)), best = abookBest(pr, id), cnt = abookHeld(pr, id).length, P = A;
-    ctx.fillStyle = '#281a11'; rrect(ctx, P.px, P.py, P.pw, P.ph, 6); ctx.fill();
-    ctx.save(); if (!best) { ctx.filter = 'brightness(0) invert(0.3)'; ctx.globalAlpha = 0.7; } arcanaArt(id, P.px + 40, P.py + 6, P.pw - 80, 82); ctx.restore();
-    text(S.name, P.px + P.pw / 2, P.py + 98, best ? '#ffe8b0' : '#b8ae96', 9);
-    text(`${ELEMENTS[S.spell.el].name} · ${ARCH[S.spell.a].name}${id.startsWith('wv') ? ' · a new move' : ''}`, P.px + P.pw / 2, P.py + 110, ELEMENTS[S.spell.el].col, 7);
-    const lines = wrapLines(sp.formText || cap(ARCH[S.spell.a].desc) + '.', P.pw - 30, 7).slice(0, typeof arcanaPairsOf === 'function' && arcanaPairsOf(id).length > 1 ? 4 : 5);
-    lines.forEach((L, i) => text(L, P.px + 10, P.py + 126 + i * 11, '#e8e2cf', 7, 'left'));
-    if (typeof arcanaPairsOf === 'function') arcanaPairsOf(id).slice(0, 2).forEach((Q, qi) => {   // its pairs (up to two): the partner by name, the pair's own name once found
-      const other = Q[0] === id ? Q[1] : Q[0], found = (pr.pairsFound || {})[Q[2]], first = Q[0] === id;
-      text(`${first ? 'Then' : 'After'} ${SPECIES[other].name}: ${found ? Q[2] : '? pair'}`, P.px + 10, P.py + 126 + lines.length * 11 + 4 + qi * 11, found ? '#ffd860' : '#c8bcd8', 7, 'left');
+function setGetHero() {
+  const G = GAME, pr = G.profile;
+  if (G.net && G.net.role === 'guest') return G.toast("A friend's game can't take a hero: leave the room first", '#ff8a8a');
+  const code = (prompt('Enter the hero code from the other device (5 letters):') || '').trim().toUpperCase(); if (!code) return;
+  fetch(srvUrl('save/share?peek=1&c=' + encodeURIComponent(code))).then(r => (r.ok ? r.json() : null)).then(p => {   // (a look first: the code is used only once you say yes)
+    if (!p || !p.lv || !Array.isArray(p.gear)) return G.toast('That code is not valid (or more than 30 minutes old)', '#ff8a8a');
+    const name = h => `${(h.look && h.look.name) || 'Hero'}, Lv ${h.lv}`;
+    if (pr && !confirm(`Bring ${name(p)} to this device?\n${name(pr)} will be put in the archive here (title ▸ previous heroes).`)) return G.toast('Kept your hero here (the code still works)', '#c9c1a8');
+    G.save = () => {};   // (nothing may write the old hero back now)
+    fetch(srvUrl('save/share?c=' + encodeURIComponent(code))).catch(() => {})   // (now it is used up)
+      .then(() => fetch('save?keep=1', { method: 'POST', body: JSON.stringify(p) })).catch(() => {}).then(() => {
+      saveGame(p); try { sessionStorage.setItem('zch_moved', name(p)); } catch (e) {}
+      location.reload();
     });
-    const yb = P.py + 196;
-    text('Held', P.px + 10, yb, '#b8ae96', 7, 'left'); text(cnt ? `${cnt}` : 'not yet', P.px + P.pw - 10, yb, cnt ? '#e8e2cf' : '#a89cb8', 7, 'right');
-    text('Best rank', P.px + 10, yb + 12, '#b8ae96', 7, 'left'); text(best ? RANKS[best.tier || 0] : '—', P.px + P.pw - 10, yb + 12, best ? '#ffd860' : '#a89cb8', 7, 'right');
-    { const used = ((pr.arcUse || {})[id]) || 0, st = typeof arcStars === 'function' ? arcStars(pr, id) : 0, nx = typeof ARC_MASTERY !== 'undefined' && ARC_MASTERY[st];
-      text('Mastery', P.px + 10, yb + 24, '#b8ae96', 7, 'left'); text(st ? '★'.repeat(st) : '—', P.px + P.pw - 10, yb + 24, st ? '#ffd860' : '#a89cb8', 7, 'right');
-      text(`cast ${used} time${used === 1 ? '' : 's'}${nx ? ` · next star at ${nx.n}` : ' · mastered'}`, P.px + P.pw / 2, yb + 36, '#c8bcd8', 7, 'center'); }
-    text(best ? 'Enter or C: see your best copy' : 'Summons · hoards · chests · bosses', P.px + P.pw / 2, yb + 49, '#c8bcd8', 7, 'center');
-    text(`Showing ${ABOOK_SHOW[m.af || 0]} · F: show ${ABOOK_SHOW[((m.af || 0) + 1) % 3]} · T: try it · Enter or C card · Q / E tabs · Esc close`, VW / 2, VH - 22, '#b8ae96', 7);
-    return r;
-  };
+  }).catch(() => G.toast('Could not reach the game server', '#ff8a8a'));
 }
-// FEATURED ARCANA OF THE DAY (the Summoning Shrine): each real day one Arcana is in the spotlight. When a summon lands on an Arcana
-// (1 in 5 of them, gacha.js gachaRoll), it is the featured one ARCANA_FEAT.share of the time, at the rank that was rolled. The
-// shrine shows which one, in a small panel under YOUR RECORD.
-const ARCANA_FEAT = { share: 0.4, col: '#d8c8ff', box: { x: 431, y: 146, w: 126, h: 48 } };
-const arcanaFeatured = () => ARCANA_CARDS[(dayNo() * 5 + 1) % ARCANA_CARDS.length];
-{
-  const gr = gachaRoll;
-  gachaRoll = (...args) => {
-    const c = gr(...args);
-    if (c && SPECIES[c.sp] && SPECIES[c.sp].arcana && ARCANA_CARDS.includes(c.sp) && Math.random() < ARCANA_FEAT.share) return makeCard(arcanaFeatured(), c.tier);
-    return c;
-  };
-  const dg = drawGacha;
-  drawGacha = (game, m, now) => {
-    const r = dg(game, m, now); if (m.results) return r;   // (only on the shrine itself, not over the cards you just drew)
-    const B = ARCANA_FEAT.box, id = arcanaFeatured(), S = SPECIES[id];
-    ctx.fillStyle = 'rgba(32,21,13,0.88)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill();
-    ctx.strokeStyle = ARCANA_FEAT.col; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
-    arcanaArt(id, B.x + 3, B.y + 7, 34, 34);
-    text('FEATURED TODAY', B.x + 40, B.y + 10, ARCANA_FEAT.col, 7, 'left');
-    text(S.name, B.x + 40, B.y + 23, '#ffffff', S.name.length > 13 ? 7 : 7.5, 'left');
-    text(`${Math.round(ARCANA_FEAT.share * 100)}% · click: try`, B.x + 40, B.y + 36, '#c8bcd8', 7, 'left');
-    return r;
-  };
+try { const n = sessionStorage.getItem('zch_moved'); if (n) { sessionStorage.removeItem('zch_moved'); setTimeout(() => window.GAME && GAME.toast(`${n} is now on this device: Continue to play`, '#9fd8ff'), 1500); } } catch (e) {}
+// sound: the master volume follows VOLUME (unless muted with 0), the music its share
+const SET_BASE = { master: 0.5, music: BGM.vol };
+function setApplySound() {
+  const A = SFX.audio(); BGM.vol = SET_BASE.music * SET.music * (window.MUSIC_DUCK || 1);   // (MUSIC_DUCK: softer music by the rest campfire, pats.js)
+  // (J2: A.main is the true master since the effects got their own bus, A.fx, set by EFFECTS VOLUME)
+  const M = A && (A.main || A.master);
+  if (M && M.gain.value > 0) M.gain.value = SET_BASE.master * Math.max(0.001, SET.vol);
+  if (A && A.fx && A.main) A.fx.gain.value = Math.max(0, Math.min(1, SET.fxVol ?? 1));
+  if (A && BGM.now) BGM.now.g.gain.setTargetAtTime(Math.max(0.0001, BGM.vol), A.ac.currentTime, window.MUSIC_DUCK_TC || 0.1);
 }
-// ARCANA MASTERY: each Arcana kind counts your casts of it (pr.arcUse, your own hero only, never echoes). At 50, 200 and 500 casts
-// it earns a star and its spells hit 5%, 10% and 15% harder for you (applied as you cast, so a friend's game is untouched).
-// The ARCANA page shows the stars, the count and the next goal; a toast marks each new star.
-const ARC_MASTERY = [{ n: 50, mul: 1.05 }, { n: 200, mul: 1.1 }, { n: 500, mul: 1.15 }];
-const arcStars = (pr, id) => ARC_MASTERY.filter(M => ((pr && pr.arcUse) || {})[id] >= M.n).length;
+setInterval(setApplySound, 1000);   // (the audio only starts after the first key press, and 0 sets the master back to its old level)
+// screen shake (world.js drawWorld), never more than SHAKE_CAP game pixels (2026-11-06: some moments asked for 8-12)
+const SHAKE_CAP = 3;
 {
-  const cs = castSpell;
-  castSpell = (world, a, sp, ...rest) => {
-    const G = window.GAME, pr = G && G.profile;
-    if (pr && a && world === G.world && a === world.player && sp && sp.sp && SPECIES[sp.sp] && SPECIES[sp.sp].arcana && !sp.echoed && !sp.sup) {
-      const st = arcStars(pr, sp.sp); if (st) sp = { ...sp, power: Math.round(sp.power * ARC_MASTERY[st - 1].mul) };
-      const r = cs(world, a, sp, ...rest);
-      if (typeof dailyEvent === 'function') { dailyEvent(G, 'arcana'); if (typeof ARCANA2 !== 'undefined' && ARCANA2[sp.sp]) dailyEvent(G, 'arcana'); }   // (the Arcana contract: a new-move card counts twice)
-      const U = pr.arcUse = pr.arcUse || {}; U[sp.sp] = (U[sp.sp] || 0) + 1;
-      const M = ARC_MASTERY.find(m => m.n === U[sp.sp]);
-      if (M) G.toast(`${SPECIES[sp.sp].name} mastery ${'★'.repeat(arcStars(pr, sp.sp))} · ${Math.round((M.mul - 1) * 100)}% more power`, '#ffd860');
-      return r;
+  const dw = drawWorld;
+  drawWorld = (world, cam, bg, now) => {
+    // (J2 REDUCED MOTION: no shake at all, SET.shake itself untouched)
+    const s = world.shake; if (s) world.shake = Math.min(SHAKE_CAP, s * (SET.motion ? 0 : SET.shake));   // (cozy: even the biggest moment only nudges the screen)
+    // J2 NO FLASHES: the screen wash (world.flash) and a hit actor's white flash (flashT) are held back while the world draws
+    const fl = SET.noFlash ? world.flash : null, flashed = [];
+    if (fl) world.flash = null;
+    if (SET.noFlash && world.actors) for (const a of world.actors) if (a.flashT > 0) { flashed.push(a, a.flashT); a.flashT = 0; }
+    // J2 REDUCED MOTION: damage numbers skip their pop-in and hop (drawn as if already settled) and do not drift aside
+    const calm = [];
+    if (SET.motion && world.floats) for (const f of world.floats) if (f.num) { calm.push(f, f.t, f.vx); if (f.t < 260) f.t = 260; f.vx = 0; }
+    try { return dw(world, cam, bg, now); } finally {
+      if (s) world.shake = s;
+      if (fl && !world.flash) world.flash = fl;
+      for (let i = 0; i < flashed.length; i += 2) flashed[i].flashT = flashed[i + 1];
+      for (let i = 0; i < calm.length; i += 3) { calm[i].t = calm[i + 1]; calm[i].vx = calm[i + 2]; }
     }
-    return cs(world, a, sp, ...rest);
   };
 }
-// a daily contract for Arcana (daily.js CONTRACTS): cast them 10 times, a card with a new move counting twice
-if (typeof CONTRACTS !== 'undefined' && !CONTRACTS.arcana) CONTRACTS.arcana = () => ({ need: 10, text: 'Cast Arcana spells 10 times (a gold-dot card counts twice)' });
-// ARCANA SWAP (the Summoning Shrine, under the featured panel): three SPARE Arcana go to the Card Oracle for today's featured
-// Arcana, at the lowest rank of the three. A spare is any copy of an Arcana kind beyond your best one of it, and never a card in
-// your deck, on Q / E / R, your fusion card, or one kept in a loadout. The lowest-ranked spares go first.
-const ARC_SWAP = { n: 3, btn: { x: 431, y: 198, w: 126, h: 17 } };
-function arcSpares(pr) {
-  const busy = new Set([...(pr.deck || []), ...(pr.spells || []), pr.fusion, ...(pr.loadouts || []).filter(Boolean).flatMap(L => [...(L.deck || []), ...(L.spells || []), L.fusion])].filter(Boolean));
-  const by = {}; for (const c of pr.cards || []) if (c && !c.fusion && SPECIES[c.sp] && SPECIES[c.sp].arcana && ARCANA_CARDS.includes(c.sp)) (by[c.sp] = by[c.sp] || []).push(c);
-  const out = []; for (const L of Object.values(by)) { L.sort((a, b) => (b.tier || 0) - (a.tier || 0)); out.push(...L.slice(1).filter(c => !busy.has(c.uid))); }
-  return out.sort((a, b) => (a.tier || 0) - (b.tier || 0));
-}
-{
-  const ug = updateGacha;
-  updateGacha = (game, m, dt) => {
-    if (!m.results) { const F = ARCANA_FEAT.box; if (clicked(F.x, F.y, F.w, F.h)) { mouse.click = false; arcanaTry(game, arcanaFeatured()); return; } }   // (a click on the featured panel: try it)
-    if (!m.results) { const B = ARC_SWAP.btn; if (clicked(B.x, B.y, B.w, B.h)) {
-      mouse.click = false; const pr = game.profile, S = arcSpares(pr);
-      if (S.length < ARC_SWAP.n) { game.toast(`The Oracle needs ${ARC_SWAP.n} spare Arcana (extra copies, not in your deck): you have ${S.length}`, '#ffb0a0'); return; }
-      const give = S.slice(0, ARC_SWAP.n), tier = Math.min(...give.map(c => c.tier || 0)), got = makeCard(arcanaFeatured(), tier);
-      pr.cards = pr.cards.filter(c => !give.includes(c)); pr.cards.push(got); if (game.reveals) game.reveals.push({ card: got, t: 0 });
-      game.toast(`The Card Oracle swaps ${give.map(c => SPECIES[c.sp].name).join(', ')} for ${SPECIES[got.sp].name} (${RANKS[tier]})`, ARCANA_FEAT.col); game.save(); return;
-    } }
-    return ug(game, m, dt);
-  };
-  const dg = drawGacha;
-  drawGacha = (game, m, now) => {
-    const r = dg(game, m, now); if (m.results || !game.profile) return r;
-    const B = ARC_SWAP.btn, n = arcSpares(game.profile).length, ok = n >= ARC_SWAP.n, hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
-    ctx.fillStyle = ok ? (hov ? 'rgba(90,60,140,0.95)' : 'rgba(60,40,100,0.92)') : 'rgba(32,21,13,0.85)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
-    ctx.strokeStyle = ok ? ARCANA_FEAT.col : '#5a5070'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
-    text(`SWAP 3 SPARES FOR IT (${n})`, B.x + B.w / 2, B.y + B.h / 2 + 0.5, ok ? '#ffffff' : '#b8ae96', 7);
-    return r;
-  };
-}
-// ELEMENT ARCANA FROM BOSSES: a mini boss, guardian or boss (world.js isBossKill) has a 1 in 4 chance to drop an Arcana of its own
-// element (a fire boss, a fire Arcana), at a rank rolled from its own like any card drop; it lands on the ground beside it.
-const ARC_BOSS = { chance: 0.25 };
-{
-  const ok = onMonsterKill;
-  onMonsterKill = (game, w, m) => {
-    const r = ok(game, w, m);
-    if (m && !m.ally && !m.mimic && typeof isBossKill === 'function' && isBossKill(m) && Math.random() < ARC_BOSS.chance) {
-      const el = SPECIES[m.sp] && SPECIES[m.sp].spell && SPECIES[m.sp].spell.el, pool = ARCANA_CARDS.filter(id => SPECIES[id].spell.el === el);
-      const id = pick(pool.length ? pool : ARCANA_CARDS);
-      w.drops.push({ kind: 'card', item: makeCard(id, dropRank(m.tier)), x: m.x + rand(-10, 10), y: m.y + rand(-6, 6) });
-    }
-    return r;
-  };
-}
-// TRY IT (T on the ARCANA page): any Arcana, held or not, goes on your Q slot at rank C in the training arena for a go at the dummy.
-// It is not yours: nothing is saved, your own spells come back after. Esc from that training puts you straight back where you were
-// (the world you left is kept), not in the Arena hub. Not while playing online (host or guest), not from inside a fight's arena.
-const ARC_TRY = { tier: 3 };
-function arcanaTry(game, id) {
-  if (game.net) { game.toast('Trying cards waits until you are playing on your own', '#ffb0a0'); return; }   // (a host leaving the world would leave friends behind)
-  if (game.scene !== 'world' || !game.world) { game.toast('Open the book out in the world to try a card', '#ffb0a0'); return; }
-  game.tryBack = { world: game.world, scene: game.scene, outside: game.outside };
-  game.menu = null; game.goTraining();
-  const p = game.world && game.world.player; if (!p) return;
-  p.spells = [cardSpell(makeCard(id, ARC_TRY.tier)), p.spells[1], p.spells[2]]; p.cds = [0, 0, 0];
-  game.arena.banner = { str: `TRY: ${SPECIES[id].name} on Q`, t: 1600, t0: 1600 };
-  game.toast(`Trying ${SPECIES[id].name} (rank C) on Q · Esc to go back`, '#d8c8ff');
-}
-{
-  const gh = game.goHub;
-  game.goHub = function (...a) {
-    const B = this.tryBack;
-    if (B && this.arena && this.arena.training) { this.tryBack = null; this.arena = null; this.world = B.world; this.scene = B.scene; this.outside = B.outside; this.menu = null; this.refreshPlayer(); this.toast('Back from trying', '#c9c1a8'); return; }
-    this.tryBack = null; return gh.apply(this, a);
-  };
-}
-
-;
-// ==== js/followfix.js ====
-'use strict';
-// UNSTICK: a partner or pet following you walks straight for its place behind you (combat.js followSpot), and a tree or a wall
-// in the way simply stops it. Unless you walk more than 260 px off (when it is brought to you), it would push against that tree
-// for good. So: one that has been trying to walk for a moment and has hardly moved hops to an open spot beside you, with a puff.
-const UNSTICK = { wait: 900, moved: 0.2 };   // (moved: the share of the step it should have made that counts as getting somewhere)
-{
-  const ai = monsterAI;
-  monsterAI = (world, m, dt) => {
-    const x0 = m.x, y0 = m.y, r = ai(world, m, dt);
-    if (!m.ally || !m.owner || m.dead || m.riding || world.home || !m.pacing) { m.stuckT = 0; return r; }
-    const o = m.owner, want = speedOf(m) * 1.3 * dt / 1000, moved = Math.hypot(m.x - x0, m.y - y0);
-    if (Math.hypot(m.x - o.x, m.y - o.y) < 30 || moved >= want * UNSTICK.moved) { m.stuckT = 0; return r; }
-    m.stuckT = (m.stuckT || 0) + dt;
-    if (m.stuckT >= UNSTICK.wait) {
-      m.stuckT = 0;
-      world.particles.push(...Array.from({ length: 8 }, (_, i) => ({ x: m.x, y: m.y - 10, vx: Math.cos(i * 0.785) * 50, vy: Math.sin(i * 0.785) * 30, t: 0, life: 360, col: '#e8f4ff', size: 2, drag: 0.9 })));
-      const side = (m.slot || 0) % 2 ? 1 : -1, q = findOpen(world, o.x + side * 18, o.y + 6);
-      m.x = q.x; m.y = q.y; m.vx = m.vy = 0; m.pacing = false;
-      world.rings.push({ x: m.x, y: m.y, r: 14, t: 0, col: '#e8f4ff' });
-    }
-    return r;
-  };
-}
-// THE HERO, BOXED IN (2026-11-20, the user: "im stuck"): a rock cave's one-tile nook let the hero in and, a pixel off centre, not out
-// again: every way blocked. One who cannot take a step in any direction for a moment steps out to the nearest open ground.
-const HERO_TRAP = { wait: 700, step: 8, r: 24 };
-function heroTrapTick(game, w, dt) {
-  const p = w && w.player; if (!p || p.dead || game.menu || p.state !== 'free' || p.riding) { if (p) p.trapT = 0; return; }
-  const S = HERO_TRAP.step, shut = (x, y) => [[S, 0], [-S, 0], [0, S], [0, -S]].every(([dx, dy]) => w.blocked(x + dx, y + dy, p));
-  if (!shut(p.x, p.y)) { p.trapT = 0; return; }
-  if ((p.trapT = (p.trapT || 0) + dt) < HERO_TRAP.wait) return;
-  p.trapT = 0;
-  const tx0 = Math.floor(p.x / T), ty0 = Math.floor(p.y / T);
-  for (let r = 1; r <= HERO_TRAP.r; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
-    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-    const x = (tx0 + dx) * T + 8, y = (ty0 + dy) * T + 8;
-    if (w.map && w.map.reach && !mapReach(w.map, x, y)) continue;
-    if (w.blocked(x, y, p) || shut(x, y)) continue;
-    w.rings.push({ x: p.x, y: p.y, r: 14, t: 0, col: '#ffffff' });
-    p.x = x; p.y = y; p.vx = p.vy = 0; return;
+// J2 NO FLASHES: a monster's health bar does not flash white when hit (world.js: 0 makes its flash amount NaN or below 0, so it never draws)
+function setApplyFlash() { if (typeof PIXBAR !== 'undefined') PIXBAR.flash = SET.noFlash ? 0 : 150; }
+setApplyFlash();
+// J2 REDUCED MOTION: the combo counter counts up without its punch-in pop (the combo timer line still refills on each hit)
+if (typeof drawComboCounter === 'function') { const base = drawComboCounter; drawComboCounter = (a, now, ...r) => {
+  if (SET.motion && a && (a.combo || 0) > (a.lastCombo || 0)) { a.lastCombo = a.combo; a.comboPopT = now - 1000; a.comboTMax = a.comboT; }
+  return base(a, now, ...r);
+}; }
+// E14 + J2 TEXT SIZE: every label goes through pixText (text, goldText, the HUD's letters), so Large is applied there: text up
+// to 12 px grows about 1.2x, never more than 2 px, and bigger titles stay as they are. textW (and so wrap) measures the same way.
+// LIST2 item 12 (2026-11-28): on a touch screen (touch.js TOUCH.on) Large grows text about 1.3x, never more than 2.5 px, and
+// never under 9 px for ordinary labels (8 px and up: text() never asks for less), so the 7-7.5 px HUD reads on a phone
+const SET_TOUCHTXT = { k: 1.3, add: 2.5, min: 9 };
+const setTextPx = px => {
+  if (SET.textSize !== 'large' || px > 12) return px;
+  if (typeof TOUCH !== 'undefined' && TOUCH.on) { const T = SET_TOUCHTXT, v = Math.min(px * T.k, px + T.add); return px >= 8 ? Math.max(T.min, v) : v; }
+  return Math.min(px * 1.2, px + 2);
+};
+{ const base = pixText; pixText = (str, px, ...r) => base(str, setTextPx(px), ...r); }
+{ const base = textW; textW = (str, size = 10, bold = true) => {
+  const w = base(str, size, bold); if (SET.textSize !== 'large') return w;
+  const px = fontPx(size); return w * setTextPx(px) / px;
+}; }
+// E14 + J2 BRIGHT HINTS: a dim grey (low colour, middling brightness, like #9a917c) is lifted toward white before the
+// letters are shaded; very dark greys (locked or unavailable things) are lifted less, so they still look set apart
+const SET_BRIGHT = new Map();
+function setBrightCol(col) {
+  if (typeof col !== 'string' || col.length !== 7 || col[0] !== '#') return col;
+  let out = SET_BRIGHT.get(col); if (out) return out;
+  const c = [1, 3, 5].map(i => parseInt(col.slice(i, i + 2), 16)), mx = Math.max(...c), mn = Math.min(...c), L = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  out = col;
+  if (!c.some(isNaN) && mx - mn < 48 && L >= 85 && L < 190) {
+    const target = L < 125 ? L + 50 : Math.min(218, Math.max(L + 35, 200)), k = (target - L) / (255 - L);
+    out = '#' + c.map(v => Math.round(v + (255 - v) * k).toString(16).padStart(2, '0')).join('');
   }
+  if (SET_BRIGHT.size > 500) SET_BRIGHT.clear();
+  SET_BRIGHT.set(col, out); return out;
+}
+{ const base = shadeOf; shadeOf = col => base(SET.bright && typeof col === 'string' ? setBrightCol(col.toLowerCase()) : col); }
+// damage numbers: plain numbers (and +heals) are left out; words still pop
+{
+  const ft = floatText;
+  floatText = (world, x, y, str, ...r) => (!SET.nums && /^[+-]?\d+$/.test(String(str)) ? undefined : ft(world, x, y, str, ...r));
+}
+// tips
+{
+  const te = tipEvent;
+  tipEvent = (game, id) => (SET.tips ? te(game, id) : undefined);
+}
+// the pause menu (pvp.js) gets SETTINGS, under UNLOCKS
+PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'settings', title: 'SETTINGS', sub: 'Sound, display, controls, comfort, save, online', col: '#9fd8ff' });
+// I8 SETTINGS TABS (2026-11-27): the ~30 rows sit in six tabs. Each tab lists its rows by id, in this order; a row another file
+// adds later that no tab names joins DISPLAY, so nothing is ever lost. Q / E (LB / RB on a pad) or a click or tap on a tab
+// changes tab; up and down move inside the tab; the rows themselves work exactly as before.
+const SET_GROUPS = [
+  { name: 'SOUND',    ids: ['vol', 'music', 'musicStyle', 'fxVol', 'chimes'] },
+  { name: 'DISPLAY',  ids: ['lang', 'night', 'nums', 'popups', 'tips', 'radar', 'hints', 'fast', 'fps'] },
+  { name: 'CONTROLS', ids: ['keys', 'tsize', 'vibe'] },
+  { name: 'COMFORT',  ids: ['cozy', 'textSize', 'bright', 'motion', 'noFlash', 'shake', 'alerts', 'calm'] },
+  { name: 'SAVE',     ids: ['export', 'import', 'backup', 'cloud'] },
+  { name: 'ONLINE',   ids: ['server', 'send', 'get', 'feedback', 'credits'] },
+];
+const SET_UI = { tab: 0, n: -1, rows: null };   // (tab: the last tab looked at, kept while the game runs)
+// the rows of each tab (worked out again only when SET_ROWS changes length)
+function setTabRows() {
+  if (SET_UI.rows && SET_UI.n === SET_ROWS.length) return SET_UI.rows;
+  const byId = new Map(SET_ROWS.map(R => [R.id, R])), named = new Set();
+  const rows = SET_GROUPS.map(G => G.ids.filter(id => byId.has(id)).map(id => (named.add(id), byId.get(id))));
+  for (const R of SET_ROWS) if (!named.has(R.id)) rows[1].push(R);
+  SET_UI.rows = rows; SET_UI.n = SET_ROWS.length; return rows;
 }
 {
-  const ui = updateInterior;
-  updateInterior = (game, w, dt, inp) => { heroTrapTick(game, w, dt); return ui(game, w, dt, inp); };
-  const uo = updateOverworld;
-  updateOverworld = (game, w, dt) => { heroTrapTick(game, w, dt); return uo(game, w, dt); };
+  // (2026-11-20) the list SCROLLS: rows were squeezed to fit the screen (10 px each at 27 rows, about to overlap), now every row
+  // keeps SET_LIST.rh and the list shows as many as fit, moving to keep the chosen one in view (a row of space above and below)
+  // (I8: the panel is as tall as the longest tab, so it does not jump in size between tabs; the tabs sit under the title)
+  const SET_LIST = { rh: 16, W: 380, top: 52, tabY: 31, tabH: 14 };
+  const setLayout = m => {
+    const tabs = setTabRows(), rows = tabs[m.tab || 0] || [], longest = Math.max(1, ...tabs.map(r => r.length));
+    const n = rows.length, cap = Math.floor((VH - 24 - SET_LIST.top - 22) / SET_LIST.rh), vis = Math.min(Math.max(n, 1), cap), row = m.row || 0;
+    let top = Math.max(0, Math.min(m.top || 0, n - vis));
+    if (row < top + 1) top = Math.max(0, row - 1); if (row > top + vis - 2) top = Math.max(0, Math.min(n - vis, row - vis + 2));
+    m.top = top;
+    const W = SET_LIST.W, H = SET_LIST.top + Math.min(longest, cap) * SET_LIST.rh + 22, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
+    const tw = (W - 20) / SET_GROUPS.length;
+    return { RH: SET_LIST.rh, rows, n, vis, top, W, H, x, y, tw, tabY: y + SET_LIST.tabY, tabH: SET_LIST.tabH,
+      tabX: i => x + 10 + i * tw, rowY: i => y + SET_LIST.top + 8 + (i - top) * SET_LIST.rh };
+  };
+  const setTab = (m, d) => { const n = SET_GROUPS.length; m.tab = ((m.tab || 0) + d + n) % n; SET_UI.tab = m.tab; m.row = 0; m.top = 0; };
+  const up = updatePause;
+  updatePause = (game, m, dt) => {
+    if (m.view === 'keys') {
+      m.t += dt; if (setWaitKey) return;
+      const k = navInput(), n = SET_KEYS.length + 1; m.krow = m.krow || 0;
+      if (k.u) m.krow = (m.krow + n - 1) % n; if (k.d) m.krow = (m.krow + 1) % n;
+      if (k.ok && m.t > 150) { if (m.krow === SET_KEYS.length) { SET.keys = {}; setSave(); setApplyKeys(); } else setWaitKey = SET_KEYS[m.krow].id; }
+      if (k.back && m.t > 120) { m.view = 'settings'; m.t = 0; }
+      return;
+    }
+    if (m.view === 'settings') {
+      m.t += dt; const k = navInput(); m.tab = m.tab || 0; m.row = m.row || 0;
+      // I8: Q / E (a pad's LB / RB) or PageUp / PageDown: the tab before or after
+      if (hit('KeyQ', 'PageUp')) setTab(m, -1); else if (hit('KeyE', 'PageDown')) setTab(m, 1);
+      { const L0 = setLayout(m);   // (I8: a click or tap on a tab opens it)
+        for (let i = 0; i < SET_GROUPS.length; i++) if (i !== m.tab && clicked(L0.tabX(i), L0.tabY - L0.tabH / 2, L0.tw, L0.tabH)) { setTab(m, i - m.tab); m.t = Math.max(m.t, 121); } }
+      const rows = setTabRows()[m.tab] || [], n = rows.length;
+      if (!n) { if (k.back && m.t > 120) { m.view = null; m.t = 0; } return; }
+      if (m.row >= n) m.row = n - 1;
+      if (k.u) m.row = (m.row + n - 1) % n; if (k.d) m.row = (m.row + 1) % n;
+      { const L = setLayout(m);   // (a click or tap: picks a row, and on the chosen row acts like Enter)
+        for (let i = L.top; i < Math.min(n, L.top + L.vis); i++) if (clicked(L.x + 10, L.rowY(i) - L.RH / 2, L.W - 20, L.RH)) { if (i === m.row) k.ok = true; else { m.row = i; m.t = Math.max(m.t, 121); } } }
+      const R = rows[m.row];
+      if (!R.steps) { if ((k.ok || k.r) && m.t > 120) { if (R.act) { m.t = 0; R.act(); } else { m.view = 'keys'; m.t = 0; m.krow = 0; } } else if (k.back && m.t > 120) { m.view = null; m.t = 0; } return; }
+      const i = R.steps.indexOf(SET[R.id]);
+      const step = k.l ? -1 : k.r || k.ok ? 1 : 0;
+      if (step) {
+        SET[R.id] = R.steps[(Math.max(0, i) + step + R.steps.length) % R.steps.length];
+        // (LIST2 item 12: from now on this TEXT SIZE is the player's own choice, kept on a touch screen too)
+        if (R.id === 'textSize') SET.textSizeSet = true;
+        // (and this FRAME RATE: the 2026-11-28 move to 60 never changes it)
+        if (R.id === 'fps') SET.fpsSet = true;
+        // (LIST2 item 16: PERFORMANCE chosen here: the phone's one-time Fast offer, phonefit.js, is never needed)
+        if (R.id === 'fast' && !SET.fastAsked) SET.fastAsked = 'settings';
+        setSave(); setApplySound();
+        if (R.id === 'lang') langSet(SET.lang);
+        // (J2: EFFECTS VOLUME plays a sample too, so you hear the new level)
+        if (R.id === 'vol' || R.id === 'music' || R.id === 'fxVol') guardSound && guardSound('steady');
+        if (R.id === 'tsize' && typeof TOUCH !== 'undefined' && TOUCH.refit) TOUCH.refit();
+        if (R.id === 'night') setApplyNight();
+        if (R.id === 'noFlash') setApplyFlash();
+        // (NATIVE RESOLUTION 2026-11-28: RES_FIT.fast says the game loaded on FAST; RES is no longer 1 there)
+        if (R.id === 'fast') GAME.toast(SET.fast === (typeof RES_FIT !== 'undefined' ? RES_FIT.fast : RES === 1) ? 'Back as it is now' : `${SET.fast ? 'FAST' : 'SHARP'} applies the next time the game loads (save, then reload the page)`, '#9fd8ff');
+      }
+      if (k.back && m.t > 120) { m.view = null; m.t = 0; }
+      return;
+    }
+    const i = PAUSE_OPTS.findIndex(o => o.id === 'settings'), B = PAUSE_BTN(i), k = navInput();
+    const open = m.cur === i && (k.ok || clicked(B.x, B.y, B.w, B.h));
+    up(game, m, dt);
+    if (open && game.menu === m) { m.view = 'settings'; m.t = 0; m.tab = SET_UI.tab; m.row = 0; m.top = 0; }
+  };
+  const dp = drawPause;
+  drawPause = (game, m, now) => {
+    dp(game, m, now);
+    if (m.view === 'keys') return drawSetKeys(m);
+    if (m.view !== 'settings') return;
+    const L = setLayout(m), { RH, W, H, x, y, rows } = L;
+    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
+    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();   // (solid: the menu under it does not show through)
+    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
+    goldText('SETTINGS', VW / 2, y + 14, 11, { spacing: 2 });
+    // I8: the tab strip
+    SET_GROUPS.forEach((G, i) => {
+      const tx = L.tabX(i), on = i === (m.tab || 0);
+      ctx.fillStyle = on ? 'rgba(159,216,255,0.2)' : 'rgba(255,255,255,0.05)'; rrect(ctx, tx + 1, L.tabY - L.tabH / 2, L.tw - 2, L.tabH, 4); ctx.fill();
+      if (on) { ctx.fillStyle = '#9fd8ff'; ctx.fillRect(tx + 4, L.tabY + L.tabH / 2 - 1.5, L.tw - 8, 1.5); }
+      text(G.name, tx + L.tw / 2, L.tabY, on ? '#ffffff' : '#c8c0d8', 7.5);
+    });
+    if (L.top > 0) text(`▲ ${L.top} more`, x + W / 2, y + SET_LIST.top - 4, '#9fd8ff', 7);
+    if (L.top + L.vis < L.n) text(`▼ ${L.n - L.top - L.vis} more`, x + W / 2, y + H - 18, '#9fd8ff', 7);
+    rows.forEach((R, i) => {
+      if (i < L.top || i >= L.top + L.vis) return;
+      const ry = L.rowY(i), sel = i === (m.row || 0);
+      if (sel) { ctx.fillStyle = 'rgba(159,216,255,0.12)'; rrect(ctx, x + 10, ry - RH / 2 + 1, W - 20, RH - 2, 4); ctx.fill(); }
+      text(R.name, x + 22, ry, sel ? '#9fd8ff' : '#e8e2cf', 8, 'left');
+      text(R.steps ? `◀  ${R.label(SET[R.id])}  ▶` : `${R.label()}  ▶`, x + W - 22, ry, sel ? '#ffffff' : '#b8b0c8', 8, 'right');
+    });
+    text('Q/E: tab · ↑↓ choose · ←→ change · click or tap · Esc back', VW / 2, y + H - 7, '#b8b0a0', 7);
+  };
+}
+// the CONTROLS page
+function drawSetKeys(m) {
+  const W = 340, H = 64 + (SET_KEYS.length + 1) * 22, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
+  ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
+  ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
+  ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
+  goldText('CONTROLS', VW / 2, y + 14, 11, { spacing: 2 });
+  [...SET_KEYS, { id: 'reset', name: 'RESET TO DEFAULTS' }].forEach((K, i) => {
+    const ry = y + 36 + i * 22, sel = i === (m.krow || 0), wait = setWaitKey === K.id;
+    if (sel) { ctx.fillStyle = 'rgba(159,216,255,0.12)'; rrect(ctx, x + 10, ry - 9, W - 20, 18, 4); ctx.fill(); }
+    text(K.name, x + 22, ry, sel ? '#9fd8ff' : '#e8e2cf', 8, 'left');
+    if (K.get) text(wait ? 'Press a key…' : K.get().map(keyName).join(' / '), x + W - 22, ry, wait ? '#ffe08a' : sel ? '#ffffff' : '#b8b0c8', 8, 'right');
+  });
+  text(setWaitKey ? 'Press the new key · Esc cancels' : '↑↓ choose · Enter change · Esc back', VW / 2, y + H - 10, '#b8b0a0', 7);   // (E14: brighter and 7 px, it was a dim 6.5)
+}
+// AUTO-PAUSE: switching apps, locking a phone or changing browser tab mid-fight. When the page is hidden the game saves (a
+// phone may close a background page without warning) and, playing alone in the world, opens the pause menu so you come back
+// to a stopped game. In co-op it only saves: pausing the host would stop everyone. Held keys and touch buttons let go.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) return;
+  keys.clear();
+  const G = window.GAME; if (!G || !G.profile || G.scene === 'title') return;
+  const coop = G.net && (G.net.role === 'guest' || (G.net.role === 'host' && typeof netGuestList === 'function' && netGuestList(G).length));
+  if (!(G.net && G.net.role === 'guest')) { try { G.save(); } catch (e) {} }
+  if (!coop && G.scene === 'world' && !G.menu) { const pm = pauseMenu(); pm.t = 500; G.openMenu(pm); }
+});
+// COZY MODE (the top row): one press for a calm, bedtime game: no screen shake, quiet hunt alerts, a low night light and the
+// music a touch softer. Your own settings are kept, and a second press puts every one of them back as it was.
+const SET_COZY = { shake: 0, alerts: false, night: 1, music: 0.5, chimes: true, calm: true };   // (calm: CALM FIELDS on, calmfoes.js)
+function setCozy() {
+  if (SET.cozyPrev) { Object.assign(SET, SET.cozyPrev); SET.cozyPrev = null; GAME.toast('Cozy mode off: your settings are back', '#c9c1a8'); }
+  else { const prev = {}; for (const k in SET_COZY) prev[k] = SET[k]; SET.cozyPrev = prev; Object.assign(SET, SET_COZY); GAME.toast('Cozy mode on: no shake, quiet alerts, a warm screen, softer music and calm fields', '#ffb0c8'); }
+  setSave(); setApplySound(); setApplyNight();
 }
 
 ;

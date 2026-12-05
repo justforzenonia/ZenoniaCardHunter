@@ -124,7 +124,9 @@ function hubChoose(game, id) {
 // pedestal, POWER and TODAY) and the modes on the right in three tiers: ADVENTURE as one big primary tile, then RANKED / CO-OP /
 // TRAINING as three tiles, then DECK & GEAR / SUMMON / SAVE & EXIT as a slimmer utility row. News lines (toasts) keep to a strip
 // along the foot of the screen so they never cover the menu. Arrows move around the grid; Enter or a click chooses.
-const HUB_L = { card: { x: 16, y: 46, w: 172, h: 284 }, right: { x: 200, w: 424 }, prim: { y: 46, h: 100 }, sec: { y: 154, h: 84 }, util: { y: 246, h: 50 }, gap: 8, news: 340 };
+// (2026-12-04, the user: INVADE "take same amount of size as adventure but at the bottom": the tiers were made shorter so a
+// fourth one, INVADE, as tall as ADVENTURE, fits under the bottom row (js/invasion.js INV_TILE); the news strip stays at 340)
+const HUB_L = { card: { x: 16, y: 46, w: 172, h: 284 }, right: { x: 200, w: 424 }, prim: { y: 46, h: 74 }, sec: { y: 128, h: 74 }, util: { y: 210, h: 42 }, gap: 8, news: 342 };
 const HUB_GRID = [['adventure'], ['ranked', 'online', 'training'], ['deck', 'summon', 'quit']];
 const HUB_BTN = i => {
   const id = HUB_OPTS[i].id, L = HUB_L, row = HUB_GRID.findIndex(r => r.includes(id)), col = HUB_GRID[row].indexOf(id), n = HUB_GRID[row].length;
@@ -275,16 +277,66 @@ function hubArt(o, T, on, locked, now, pr) {
   }
   ctx.restore();
 }
-// the showcase behind the hero: a soft glow in the league's colour, slow light rays and a few motes drifting up
+// the space behind the hero on the player card: a magic circuit (2026-12-05, the user: "the circle below the player in the HUB
+// needs to be removed, replace that background with a animated galaxy", then after the galaxy mock-ups "lets go with a magic
+// circut" and "B, build it"; mock-ups tools/art/hub_circuit_mock.js). A standing magic circle behind the hero (two violet rune
+// rings, twelve glyphs turning round between them, a hexagram turning the other way) with sixteen circuit traces running from its
+// rim out to the card's edges, 45-degree bends and a pad at each end, and a spark running out along each one. Whole pixels, in the
+// summon cabinet's violet, faded into the card at its edges. It was a lilac light with ten turning rays and rising motes.
+const HUB_CIRC = { dim: 'rgba(150,100,255,0.3)', lit: '#b48aff', head: '#f0e4ff', ring: '#9a6aff', ringSoft: 'rgba(154,106,255,0.5)', glyph: '#c8a8ff', star: 'rgba(180,138,255,0.45)',
+  r: [56, 53, 40, 38], glyphR: 46.5, traces: 16, spin: 12000 };
+let HUB_CIRC_ART = null;
+function hubCircuitArt(x0, y0, W, H, CX, CY) {
+  const key = `${RES}|${x0}|${y0}|${W}|${H}`;
+  if (HUB_CIRC_ART && HUB_CIRC_ART.key === key) return HUB_CIRC_ART;
+  const mk = () => { const c = document.createElement('canvas'); c.width = Math.round(W * RES); c.height = Math.round(H * RES); const g = c.getContext('2d'); g.setTransform(RES, 0, 0, RES, -x0 * RES, -y0 * RES); g.imageSmoothingEnabled = false; return [c, g]; };
+  const plot = (g, x, y) => g.fillRect(Math.round(x), Math.round(y), 1, 1);
+  const ring = (g, r, c) => { g.fillStyle = c; const n = Math.ceil(r * 7); for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; plot(g, CX + Math.cos(a) * r, CY + Math.sin(a) * r); } };
+  // the traces (seeded, so the same every time)
+  let seed = 29; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]], T = [], n = HUB_CIRC.traces, r0 = HUB_CIRC.r[0] + 1;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + rnd() * 0.3, px = [];
+    let x = Math.round(CX + Math.cos(a) * r0), y = Math.round(CY + Math.sin(a) * r0 * 0.9), d = Math.round(((a / (Math.PI * 2)) * 8 + 8)) % 8, steps = 0;
+    while (steps < 400 && x > x0 + 3 && x < x0 + W - 3 && y > y0 + 6 && y < y0 + H - 6) {
+      const len = 5 + Math.floor(rnd() * 14);
+      for (let k = 0; k < len; k++) { x += DIRS[d][0]; y += DIRS[d][1]; px.push([x, y]); steps++; }
+      const t = rnd(); if (t < 0.35) d = (d + 1) % 8; else if (t < 0.7) d = (d + 7) % 8;
+      if (rnd() < 0.12 && px.length > 30) break;
+    }
+    T.push({ px, sp: 0.018 + rnd() * 0.02, off: rnd() * 1000 });
+  }
+  // what does not move: deep space, the traces and their pads, the rings
+  const [bg, b] = mk();
+  b.fillStyle = '#07050f'; b.fillRect(x0, y0, W, H);
+  { const rg = b.createRadialGradient(CX, CY, 4, CX, CY, 100); rg.addColorStop(0, 'rgba(60,30,120,0.5)'); rg.addColorStop(1, 'rgba(8,6,20,0)'); b.fillStyle = rg; b.fillRect(x0, y0, W, H); }
+  b.fillStyle = HUB_CIRC.dim; for (const t of T) for (const [x, y] of t.px) plot(b, x, y);
+  for (const t of T) if (t.px.length) { const [ex, ey] = t.px[t.px.length - 1]; b.fillStyle = HUB_CIRC.lit; b.fillRect(ex - 1, ey - 1, 3, 3); b.fillStyle = '#06040e'; b.fillRect(ex, ey, 1, 1); }
+  const [R1, R2, R3, R4] = HUB_CIRC.r; ring(b, R1, HUB_CIRC.ring); ring(b, R2, HUB_CIRC.ringSoft); ring(b, R3, HUB_CIRC.ring); ring(b, R4, 'rgba(154,106,255,0.4)');
+  // the fade into the card at the edges (a mask)
+  const [mask, m] = mk();
+  const fy = m.createLinearGradient(0, y0, 0, y0 + H); fy.addColorStop(0, 'rgba(0,0,0,0)'); fy.addColorStop(0.12, 'rgba(0,0,0,1)'); fy.addColorStop(0.85, 'rgba(0,0,0,1)'); fy.addColorStop(1, 'rgba(0,0,0,0)'); m.fillStyle = fy; m.fillRect(x0, y0, W, H);
+  m.globalCompositeOperation = 'destination-in'; const fx = m.createLinearGradient(x0, 0, x0 + W, 0); fx.addColorStop(0, 'rgba(0,0,0,0)'); fx.addColorStop(0.1, 'rgba(0,0,0,1)'); fx.addColorStop(0.9, 'rgba(0,0,0,1)'); fx.addColorStop(1, 'rgba(0,0,0,0)'); m.fillStyle = fx; m.fillRect(x0, y0, W, H);
+  const [fr, f] = mk();
+  return (HUB_CIRC_ART = { key, T, bg, mask, fr, f });
+}
+const HUB_GLYPHS = [[0, 1, 0, 1, 1, 1, 0, 1, 0], [1, 0, 1, 0, 1, 0, 1, 0, 1], [1, 1, 1, 0, 1, 0, 0, 1, 0], [1, 0, 0, 1, 1, 0, 1, 1, 1], [0, 1, 1, 1, 0, 1, 1, 1, 0]];
 function hubShowcase(cx, cy, col, now) {
-  { const n = parseInt(col.slice(1), 16), m = (v, w) => Math.round(v + (w - v) * 0.7), h = v => v.toString(16).padStart(2, '0'); col = n >= 0 && col.length === 7 ? '#' + h(m(n >> 16, 200)) + h(m((n >> 8) & 255, 190)) + h(m(n & 255, 255)) : '#ffe6a0'; }   // (toward a soft lilac light: gold over the dark card turned muddy brown)
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';   // (added as light, so it brightens rather than muddies)
-  const g = ctx.createRadialGradient(cx, cy - 34, 4, cx, cy - 34, 78); g.addColorStop(0, hexA(col, 0.6)); g.addColorStop(0.45, hexA(col, 0.24)); g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g; ctx.fillRect(cx - 84, cy - 116, 168, 136);
-  ctx.globalCompositeOperation = 'lighter'; ctx.translate(cx, cy - 34); ctx.rotate(now / 9000);
-  for (let i = 0; i < 10; i++) { ctx.rotate(Math.PI / 5); const rg = ctx.createLinearGradient(0, 0, 0, -64); rg.addColorStop(0, hexA(col, 0.3)); rg.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = rg; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-5, -64); ctx.lineTo(5, -64); ctx.closePath(); ctx.fill(); }
-  ctx.restore();
-  for (let i = 0; i < 9; i++) { const k = ((now / (3200 + i * 400) + i * 0.137) % 1), mx = cx + Math.sin(i * 2.4 + now / 1500) * (18 + i * 4), my = cy - 4 - k * 90; ctx.fillStyle = `rgba(255,240,200,${0.55 * Math.sin(k * Math.PI)})`; ctx.fillRect(Math.round(mx), Math.round(my), 1, 1); }
+  const C = HUB_L.card, x0 = C.x + 5, y0 = C.y + 68, W = C.w - 10, H = 142, CX = cx, CY = cy - 40;
+  const A = hubCircuitArt(x0, y0, W, H, CX, CY), g = A.f, plot = (x, y) => g.fillRect(Math.round(x), Math.round(y), 1, 1);
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, A.fr.width, A.fr.height); g.drawImage(A.bg, 0, 0); g.restore();
+  // the sparks running out along the traces, a short trail behind each
+  for (const t of A.T) { const L = t.px.length + 30, p = Math.floor((now * t.sp + t.off) % L);
+    for (let k = 0; k < 9; k++) { const q = p - k; if (q < 0 || q >= t.px.length) continue; g.globalAlpha = 1 - k / 9; g.fillStyle = k ? HUB_CIRC.lit : HUB_CIRC.head; plot(t.px[q][0], t.px[q][1]); } }
+  g.globalAlpha = 1;
+  // the glyphs turning between the rings, the hexagram turning the other way
+  const rot = now / HUB_CIRC.spin * Math.PI * 2, R4 = HUB_CIRC.r[3];
+  for (let i = 0; i < 12; i++) { const a = rot + i / 12 * Math.PI * 2, x = Math.round(CX + Math.cos(a) * HUB_CIRC.glyphR), y = Math.round(CY + Math.sin(a) * HUB_CIRC.glyphR), q = HUB_GLYPHS[i % HUB_GLYPHS.length];
+    g.fillStyle = i % 3 ? HUB_CIRC.glyph : HUB_CIRC.head; for (let k = 0; k < 9; k++) if (q[k]) g.fillRect(x - 1 + (k % 3), y - 1 + Math.floor(k / 3), 1, 1); }
+  g.fillStyle = HUB_CIRC.star;
+  for (let i = 0; i < 6; i++) { const a = -rot * 1.5 + i / 6 * Math.PI * 2, b = a + Math.PI * 2 / 3; for (let k = 0; k <= 32; k++) { const t = k / 32; plot(CX + (Math.cos(a) * (1 - t) + Math.cos(b) * t) * R4, CY + (Math.sin(a) * (1 - t) + Math.sin(b) * t) * R4); } }
+  g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(A.mask, 0, 0); g.restore();
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(A.fr, x0, y0, W, H); ctx.restore();
 }
 // one tile: dark glass with a thin frame; the chosen one lifts, glows in its mode's colour and carries a slow light sweep
 function hubTile(o, T, on, locked, now, pr) {
@@ -320,9 +372,9 @@ function hubTile(o, T, on, locked, now, pr) {
     ctx.strokeStyle = hexA(o.col, 0.35 + 0.35 * pulse); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = hexA(o.col, 0.1 + 0.08 * pulse); ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2); ctx.fill();
     text(o.icon, cx, cy + 1, ic, 30);
-    if (on) goldText(o.title, x + 84 + goldTextW(o.title, 17) / 2, y + 36, 17, { spacing: 2, glow: hexA(o.col, 0.7) });
-    else text(o.title, x + 84, y + 36, '#f0e8d0', 16, 'left');
-    hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + 56 + i * 10, on ? '#f0ecff' : '#b8b0a0', 7.5, 'left', false));
+    if (on) goldText(o.title, x + 84 + goldTextW(o.title, 17) / 2, y + T.h / 2 - 14, 17, { spacing: 2, glow: hexA(o.col, 0.7) });
+    else text(o.title, x + 84, y + T.h / 2 - 14, '#f0e8d0', 16, 'left');
+    hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + T.h / 2 + 6 + i * 10, on ? '#f0ecff' : '#b8b0a0', 7.5, 'left', false));
     if (on) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,8,18,0.7)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(o.col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, o.col, 8); }
   } else if (T.row === 1) {   // a mode tile: icon, title, and its line broken at the dots
     text(o.icon, x + 18, y + 18, ic, 15);
@@ -330,12 +382,12 @@ function hubTile(o, T, on, locked, now, pr) {
     if (on && !locked) hubTitle(o.title, x + 34, y + 18, 9.5, T.w - 34 - 8, true, hexA(o.col, 0.6));
     else hubTitle(o.title, x + 34, y + 18, 9, T.w - 34 - 8, false, dim || '#e8e2cf');
     // (a locked tile keeps three lines: its level plate sits on the fourth, 2026-11-30)
-    hubWrap(sub, 6.5, T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + 38 + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
+    hubWrap(sub, 6.5, T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + Math.min(38, T.h - 42) + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
   } else {   // a utility tile: slimmer, icon and title with the line under
     text(o.icon, x + 16, y + T.h / 2, ic, 13);
-    if (on && !locked) hubTitle(o.title, x + 30, y + 17, 8.5, T.w - 30 - 7, true, hexA(o.col, 0.6));
-    else hubTitle(o.title, x + 30, y + 17, 8, T.w - 30 - 7, false, dim || (o.id === 'quit' ? '#b8b0a0' : '#e8e2cf'));
-    hubWrap(o.id === 'summon' ? `${pr.coins || 0} coins` : sub, 6.3, T.w - (o.id === 'quit' || o.id === 'market' ? 40 : o.id === 'deck' ? 62 : 76), 2).forEach((s1, i) => text(s1, x + 30, y + 30 + i * 9, dim || (on ? '#f0ecff' : '#9a917c'), 6.3, 'left', false));
+    if (on && !locked) hubTitle(o.title, x + 30, y + T.h / 2 - 8, 8.5, T.w - 30 - 7, true, hexA(o.col, 0.6));
+    else hubTitle(o.title, x + 30, y + T.h / 2 - 8, 8, T.w - 30 - 7, false, dim || (o.id === 'quit' ? '#b8b0a0' : '#e8e2cf'));
+    hubWrap(o.id === 'summon' ? `${pr.coins || 0} coins` : sub, 6.3, T.w - (o.id === 'quit' || o.id === 'market' ? 40 : o.id === 'deck' ? 62 : 76), 2).forEach((s1, i) => text(s1, x + 30, y + T.h / 2 + 5 + i * 9, dim || (on ? '#f0ecff' : '#9a917c'), 6.3, 'left', false));
   }
   // (2026-11-30, the user: "just show what lvl they need to be": a locked mode shows its level big and bright on a dark plate across
   // the tile's foot, 'LOCKED · OPENS AT Lv N' (shorter on a narrow tile); a level already reached whose unlock waits its turn
@@ -371,12 +423,13 @@ function drawHub(game, m, now) {
   text(`W ${P.wins} · L ${P.losses}${P.streak > 1 ? ` · ${P.streak} streak!` : ''}`, C.x + 12, C.y + 56, P.streak > 1 ? '#ffd23f' : '#c9c1a8', 6.5, 'left');
   coinIcon(C.x + C.w - 50, C.y + 56, 8); text(`${pr.coins || 0}`, C.x + C.w - 43, C.y + 56, '#ffd23f', 6.5, 'left');
   divider(C.y + 66);
-  // the hero, big, on a pedestal lit in the league's colour
+  // the hero, big, before the magic circuit
   const col = RANK_COL[L] === 'rainbow' ? '#ffffff' : RANK_COL[L];
   hubShowcase(cx, C.y + 172, col, now);
-  // (2026-11-30, the user: "Hub character should be static": the hero and the rune ring under them are drawn at a fixed moment, so
-  // nothing on them moves; the light behind them still turns slowly)
-  heroPedestal(pr.cls, pr.look, st.look, cx, C.y + 172, 4, 0, col, 2, 'idle');   // (idle only: the win pose's particles turned into blocky specks at this size)
+  // (2026-11-30, the user: "Hub character should be static": the hero is drawn at a fixed moment, so nothing on them moves;
+  // the magic circuit behind them still turns slowly)
+  // (2026-12-05: no rune circle under them any more, the magic circuit behind them takes its place)
+  drawPlayerPreview(pr.cls, pr.look, st.look, 'idle', 2, cx, C.y + 172, 4, 0);   // (idle only: the win pose's particles turned into blocky specks at this size)
   text(`${(pr.look && pr.look.name) || 'Hero'}`, cx, C.y + 193, '#ffffff', 10);
   text(`Lv ${pr.lv || 1} ${className(pr.cls)}`, cx, C.y + 204, '#bfe6ff', 7);
   divider(C.y + 212);
@@ -388,7 +441,8 @@ function drawHub(game, m, now) {
   // (TODAY fills the card's foot: unlocks.js drawHubToday)
   // ---- the MODES
   HUB_OPTS.forEach((o, i) => hubTile(o, HUB_BTN(i), m.cur === i, hubLocked(pr, o.id), now, pr));
-  text('↑↓←→ choose · Enter / click', HUB_L.right.x + HUB_L.right.w, HUB_L.util.y + HUB_L.util.h + 14, '#9a917c', 6.5, 'right');
+  // (the key hint sits under the player card: the INVADE tile fills the space under the bottom row, 2026-12-04)
+  text('↑↓←→ choose · Enter / click', C.x + 4, C.y + C.h + 11, '#9a917c', 6.5, 'left');
 }
 
 // ---------------------------------------------------------------- VS intro (ranked)

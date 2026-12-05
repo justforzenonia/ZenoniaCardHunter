@@ -818,6 +818,59 @@ const SFX = (() => {
     env(g, t, 0.003, peak, dur);
     o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
   }
+  // THE SUMMON MACHINE'S MUSIC BOX (2026-12-05, the user: "the slot sound effect sounds flat with no soul", picked option A
+  // "Music box cabinet" from a listening page, then "A, BUILD IT"). The old square-wave beeps are in
+  // _scrapped/sfx.js.before_musicbox_slot_2026-12-05. These helpers add what they lacked: a small room echo, stereo, bell
+  // notes with soft overtones and a held pad. Times are seconds from now, like tone() and noise().
+  let room = null;
+  // a soft generated room (a 1.8 s tail of darkening noise), made once on first use and fed into the effects bus
+  function roomIn() {
+    if (room) return room;
+    const len = Math.floor(ac.sampleRate * 1.8), ir = ac.createBuffer(2, len, ac.sampleRate);
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let i = 0; i < len; i++) { const k = i / len; lp += ((Math.random() * 2 - 1) - lp) * (0.55 - 0.4 * k); d[i] = lp * Math.pow(1 - k, 2.6); } }
+    const conv = ac.createConvolver(); conv.buffer = ir; room = ac.createGain(); room.connect(conv); conv.connect(master);
+    return room;
+  }
+  // where a sound goes: pan -1 (left) .. 1 (right), verb = how much of it also rings in the room
+  function bus(pan, verb) {
+    const g = ac.createGain();
+    let to = g;
+    if (pan && ac.createStereoPanner) { const p = ac.createStereoPanner(); p.pan.value = pan; g.connect(p); to = p; }
+    to.connect(master);
+    if (verb > 0) { const s = ac.createGain(); s.gain.value = verb; to.connect(s); s.connect(roomIn()); }
+    return g;
+  }
+  // a music-box bell: sines (ratio, amp) that ring out, softened by a low-pass
+  function bell(f, delay, peak, ring, pan = 0, verb = 0.35, parts = [[1, 1], [2, 0.22], [3, 0.06]]) {
+    const t = ac.currentTime + 0.01 + delay, lp = ac.createBiquadFilter(), g = ac.createGain();
+    lp.type = 'lowpass'; lp.frequency.value = 3200; lp.Q.value = 0.4;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + ring);
+    lp.connect(g); g.connect(bus(pan, verb));
+    for (const [mul, amp] of parts) { const o = ac.createOscillator(), og = ac.createGain(); o.type = 'sine'; o.frequency.value = f * mul; og.gain.value = amp; o.connect(og); og.connect(lp); o.start(t); o.stop(t + ring + 0.05); }
+  }
+  // a soft held chord that swells and fades, its filter opening as it goes
+  function pad(freqs, delay, dur, peak, type, lp0, lp1, rise) {
+    const t = ac.currentTime + 0.01 + delay, lp = ac.createBiquadFilter(), g = ac.createGain();
+    lp.type = 'lowpass'; lp.Q.value = 0.7; lp.frequency.setValueAtTime(lp0, t); lp.frequency.exponentialRampToValueAtTime(lp1, t + dur * 0.8);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(peak, t + dur * rise); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    lp.connect(g); g.connect(bus(0, 0.5));
+    for (const f of freqs) for (const det of [-9, 9]) { const o = ac.createOscillator(), og = ac.createGain(); o.type = type; o.frequency.value = f; o.detune.value = det; og.gain.value = 1 / (freqs.length * 2); o.connect(og); og.connect(lp); o.start(t); o.stop(t + dur + 0.05); }
+  }
+  // tone() and noise() placed in stereo (the reel stops)
+  function tonePan(type, f0, f1, dur, peak, pan) {
+    const t = ac.currentTime + 0.01, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    env(g, t, 0.003, peak, dur); o.connect(g); g.connect(bus(pan, 0)); o.start(t); o.stop(t + dur + 0.05);
+  }
+  function clickPan(pan) {
+    const t = ac.currentTime + 0.01, s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = noiseBuf; f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(2200, t); f.frequency.exponentialRampToValueAtTime(1400, t + 0.03);
+    env(g, t, 0.004, 0.12, 0.03); s.connect(f); f.connect(g); g.connect(bus(pan, 0)); s.start(t, Math.random() * 0.5); s.stop(t + 0.08);
+  }
+  const NOTE = n => 440 * Math.pow(2, (n - 69) / 12);   // MIDI note to Hz
+  const PENTA = [0, 2, 4, 7, 9];                        // C major pentatonic: every note sounds good with every other
+  const penta = i => 72 + 12 * Math.floor(i / 5) + PENTA[((i % 5) + 5) % 5];   // step i up from C5
+  const REEL_PAN = [-0.55, 0, 0.55];                    // reel 0 left, 1 middle, 2 right
   return {
     // master: the effects bus (cues, chimes, world sounds); main: the true master, for the music (bgm.js) and VOLUME (settings.js)
     audio() { return ac && ac.state === 'running' ? { ac, master, main, fx: master } : null; },
@@ -872,16 +925,36 @@ const SFX = (() => {
     shot(big) { if (!ok('shot', 60)) return; noise(big ? 0.2 : 0.07, 'lowpass', big ? 1500 : 2600, 180, big ? 0.32 : 0.22, 0.8); tone('sine', big ? 170 : 240, 70, big ? 0.18 : 0.07, big ? 0.26 : 0.16); },   // Ecne's gun: a soft pop, a deeper one for her rocket (ecnegun.js)
     cast(big) { if (!ok('cast', 70)) return; tone('triangle', 330, big ? 990 : 660, 0.22, 0.25); noise(0.2, 'bandpass', 1200, 5000, 0.2, 2); },
     // the pachinko summon (pachinko.js)
-    pin() { if (!ok('pin', 45)) return; tone('triangle', rand(2400, 3200), 1800, 0.03, 0.05); },
-    reelTick() { if (!ok('reelTick', 45)) return; tone('square', 1500, 1400, 0.02, 0.06); },
-    reelStop() { if (!ok('reelStop', 60)) return; tone('square', 660, 620, 0.08, 0.2); noise(0.05, 'highpass', 3000, 1500, 0.3); },
-    reach() { if (!ok('reach', 300)) return; for (let i = 0; i < 16; i++) tone('square', 440 * Math.pow(2, i / 12), 440 * Math.pow(2, i / 12), 0.1, 0.13, i * 0.12); },
+    // (2026-12-05, option A "Music box cabinet", see the helpers above)
+    // a ball bouncing off a pin: a tiny high plink from the pentatonic scale, somewhere left to right
+    pin() { if (!ok('pin', 45)) return; bell(NOTE(penta(10 + Math.floor(rand(0, 10)))), 0, 0.018, 0.25, rand(-0.7, 0.7), 0.4, [[1, 1]]); },
+    // the reels spinning: soft plinks walking up the scale; step = the reel's position, so the walk follows its speed
+    reelTick(step = 0) { if (!ok('reelTick', 45)) return; bell(NOTE(penta(step % 10) + 12), 0, 0.035, 0.16, 0, 0.25, [[1, 1], [2, 0.15]]); },
+    // a reel landing: reel 0/1/2 = left/middle/right (its side in stereo), n = 0/1/2 = first/second/last to stop. A soft
+    // thump and latch click, then a warm bell; the stops climb C5, E5, G5 so the three build into a chord
+    reelStop(reel = 1, n = 0) {
+      if (!ok('reelStop', 60)) return;
+      const root = [72, 76, 79][Math.max(0, Math.min(2, n))], pan = REEL_PAN[reel] || 0;
+      tonePan('sine', 170, 70, 0.14, 0.32, pan); clickPan(pan);
+      bell(NOTE(root), 0.005, 0.11, 1.3, pan); bell(NOTE(root + 12), 0.005, 0.045, 0.9, pan);
+    },
+    // REACH: a gentle rising arpeggio over a swelling pad: anticipation, never an alarm
+    reach() {
+      if (!ok('reach', 300)) return;
+      pad([NOTE(60), NOTE(67), NOTE(72)], 0, 2.0, 0.07, 'triangle', 400, 1800, 0.7);
+      [72, 76, 79, 84, 88, 91, 96].forEach((n, i) => bell(NOTE(n), i * 0.17, 0.06 + i * 0.006, 1.1, i % 2 ? 0.3 : -0.3));
+    },
+    // the jackpot: a soft low bloom, a music-box fanfare sweeping left to right, a ringing chord over a warm pad, and a
+    // shower of chimes (the balls pouring out). A big pull gets the longer fanfare and more chimes
     jackpot(big) {
       if (!ok('jackpot', 400)) return;
-      tone('sine', 110, 40, 0.6, 0.8); noise(0.4, 'lowpass', 3000, 200, 0.6);
-      const up = [523, 659, 784, 1047, 1319, 1568, 2093];
-      for (let r = 0; r < (big ? 3 : 2); r++) up.forEach((f, i) => { tone('square', f, f, 0.1, 0.16, r * 0.42 + i * 0.06); tone('triangle', f * 2, f * 2, 0.14, 0.1, r * 0.42 + i * 0.06); });
-      for (let i = 0; i < (big ? 18 : 9); i++) tone('sine', rand(2200, 3600), 2000, 0.09, 0.08, 0.1 + i * 0.09);   // the balls pouring out
+      tone('sine', 110, 50, 0.7, 0.55);
+      const fan = big ? [72, 76, 79, 84, 88, 91, 96] : [72, 76, 79, 84];
+      fan.forEach((n, i) => bell(NOTE(n), 0.05 + i * 0.11, 0.09, 1.6, -0.4 + 0.8 * i / (fan.length - 1)));
+      const end = 0.05 + fan.length * 0.11;
+      bell(NOTE(84), end, 0.1, 2.4); bell(NOTE(88), end, 0.07, 2.4); bell(NOTE(91), end, 0.06, 2.4);
+      pad([NOTE(60), NOTE(64), NOTE(67), NOTE(72)], end - 0.1, big ? 3.2 : 2.4, 0.06, 'sawtooth', 900, 2600, 0.25);
+      for (let i = 0; i < (big ? 22 : 12); i++) bell(NOTE(penta(10 + Math.floor(rand(0, 10)))), end + 0.15 + i * 0.08, 0.035, 0.6, rand(-0.8, 0.8), 0.5);
     },
     pickup() { if (!ok('pickup', 60)) return; tone('square', 990, 990, 0.06, 0.12); tone('square', 1480, 1480, 0.09, 0.12, 0.06); },
     // ascended smite: a deep boom under the hit, a thunder crack and a shimmering chime

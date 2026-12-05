@@ -41,9 +41,12 @@ function pachiTargets(m) {
 function pachiBall(k, x, y, vx, vy) { if (k.balls.length < PACHI.maxBalls) k.balls.push({ x, y, vx, vy }); }
 function pachinkoTick(m, dt) {
   const P = PACHI, k = m.pk, F = P.field, was = m.t - dt, pass = at => was < at && m.t >= at, snd = typeof SFX !== 'undefined' ? SFX : null, s = Math.min(dt, 33) / 1000;
-  for (const st of P.stops) if (pass(m.reach && st === P.stops[1] ? P.reachStop : st) && snd) snd.reelStop();
+  // each reel's stop sound is told which reel it is (its side in stereo) and how many reels landed before it (its note
+  // climbs C, E, G), for the music-box sounds in sfx.js (2026-12-05)
+  const stopAt = P.stops.map((st, i) => m.reach && i === 1 ? P.reachStop : st);
+  stopAt.forEach((at, i) => { if (pass(at) && snd) snd.reelStop(i, stopAt.filter(b => b < at).length); });
   if (pass(P.stops[2]) && m.reach && snd) snd.reach();
-  if (m.t >= P.start && m.t < m.jack && snd) { const p = Math.floor(pachiReel(m, 1, m.t)); if (p !== k.ticked) { k.ticked = p; snd.reelTick(); } }
+  if (m.t >= P.start && m.t < m.jack && snd) { const p = Math.floor(pachiReel(m, 1, m.t)); if (p !== k.ticked) { k.ticked = p; snd.reelTick(p); } }
   if (m.t >= m.jack && !k.jacked) k.jacked = m.jack;
   if (pass(m.jack + P.blank) && snd) snd.jackpot(m.best >= P.bigFrom);
   const flooding = k.jacked && m.t < m.intro + P.floodFor;   // the balls: a few in the blank beat, then the flood

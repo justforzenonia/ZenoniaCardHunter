@@ -87,13 +87,19 @@ function btTraces(P, seed) {
   }
   return (BT.traces[k] = out.map(pts => pts.map(([x, y]) => [Math.round(x) + 0.5, Math.round(y) + 0.5])));
 }
-function btFrame(B) {
+// (LAG REPORT 5ZJ98E, 2026-12-04: the book's body with its wide soft shadow (16 px blur over the whole book) was blurred afresh every
+// frame, the heaviest single drawing of the inventory for the graphics card; on the phone the inventory stalled up to 2.9 s. It never
+// changes, so it is kept as one picture (hudbake.js hlBake) and stamped; the corners, which shimmer, are still drawn live)
+function btFrameBody(B) {
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = 16 * RES; ctx.shadowOffsetY = 6 * RES;
   const fg = ctx.createLinearGradient(0, B.y, 0, B.y + B.h); fg.addColorStop(0, '#221c38'); fg.addColorStop(1, '#0d0a18');
   ctx.fillStyle = fg; rrect(ctx, B.x, B.y, B.w, B.h, 8); ctx.fill(); ctx.restore();
   const rim = ctx.createLinearGradient(0, B.y, 0, B.y + B.h); rim.addColorStop(0, '#f6dc96'); rim.addColorStop(0.5, '#9a7230'); rim.addColorStop(1, '#e2be72');
   ctx.strokeStyle = rim; ctx.lineWidth = 1.6; rrect(ctx, B.x + 0.8, B.y + 0.8, B.w - 1.6, B.h - 1.6, 8); ctx.stroke();
   ctx.strokeStyle = 'rgba(140,215,255,0.28)'; ctx.lineWidth = 0.6; rrect(ctx, B.x + 4.5, B.y + 4.5, B.w - 9, B.h - 9, 6); ctx.stroke();
+}
+function btFrame(B) {
+  if (!(typeof hlBake === 'function' && hlBake('btFrame', 'btf|' + B.x + ',' + B.y + ',' + B.w + ',' + B.h, B.x, B.y, B.w, B.h, 34, () => btFrameBody(B)))) btFrameBody(B);
   const now = performance.now();
   btCorner(B.x + 3, B.y + 3, 1, 1, now, 0); btCorner(B.x + B.w - 3, B.y + 3, -1, 1, now, 2); btCorner(B.x + 3, B.y + B.h - 3, 1, -1, now, 4); btCorner(B.x + B.w - 3, B.y + B.h - 3, -1, -1, now, 6);
 }

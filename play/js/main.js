@@ -505,11 +505,16 @@ function stepWorld(w, dt, inputFor) {
 const NPC_FAR = { x: WVW * 1.5, y: WVH * 1.5, every: 4, n: 0 };
 
 // ---------------------------------------------------------------- drawing
+// the menus that cover the whole screen with their own picture: the world is not drawn under them (drawScene)
+const SCENE_HIDDEN_BY = new Set(['inv']);
 function drawScene(now) {
   const w = game.world;
   ctx.fillStyle = '#160f09'; ctx.fillRect(0, 0, VW, VH);
   if (game.scene === 'hub') { arenaBackdrop(now, 0.6); return; }   // the colosseum behind every hub screen
   if (!w) return;
+  // (LAG REPORT 5ZJ98E, 2026-12-04: the inventory paints its own scenery over the whole screen (drawBookChrome, invscene.js), so the
+  // world and HUD drawn under it were never seen: ~4.5 ms a frame on a PC, and the phone stalled up to 2.9 s with it open)
+  if (game.menu && SCENE_HIDDEN_BY.has(game.menu.type)) return;
   let cam;
   if (game.scene === 'arena') cam = cameraFor(w, { x: (w.player.x + w.p2.x) / 2, y: (w.player.y + w.p2.y) / 2 });
   else cam = cameraFor(w, (game.net && netSpectateTarget(game, w)) || (coopOn(game) ? coopCamTarget(w) : w.player));   // (a downed online guest watches a friend: netquest.js)   // (in co-op, between you both)

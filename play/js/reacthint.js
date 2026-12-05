@@ -53,8 +53,8 @@ function reactHintFoes(world, a) {
   };
 }
 // TOUCH: on a phone the spell buttons are page elements at the right (touch.js), away from the canvas bar, so each one wears
-// a small badge for the same hints: ▲ a nearby foe is weak to it, ▼ every nearby foe resists it, ✦ it sets off a reaction,
-// ∞ a card chain is open (cast it to chain).
+// a small badge for the same hints: ▲ a nearby foe is weak to it, ▼ every nearby foe resists it, ✦ it sets off a reaction.
+// (2026-12-03, the user: the ∞ card-chain badge was removed on phones; the chain itself and its float and chime stay.)
 // Updated a few times a second; Settings > COMBAT HINTS off clears them.
 function touchSpellBadges(game) {
   if (typeof TOUCH === 'undefined' || !TOUCH.on) return;
@@ -69,7 +69,6 @@ function touchSpellBadges(game) {
     if (ready && foes.some(o => reactKindFor(sp.el, o.status))) { g = '✦'; col = '#9fe8ff'; }
     else if (ready && near.some(o => weakTo(o) === sp.el)) { g = '▲'; col = '#ffe08a'; }
     else if (ready && near.length && near.every(o => foeElem(o) === sp.el)) { g = '▼'; col = '#b8c0cc'; }
-    else if (ready && a.chainN && a.chainLeft > 0 && i !== a.chainSlot) { g = '∞'; col = '#ffd23f'; }   // (a card chain is open: cardchain.js)
     let t = b.querySelector('.hintBadge');
     if (!g) { if (t) t.remove(); continue; }
     if (!t) { t = document.createElement('span'); t.className = 'hintBadge'; Object.assign(t.style, { position: 'absolute', top: '-4px', left: '-4px', font: '700 12px "Fredoka", sans-serif', lineHeight: '16px', width: '16px', height: '16px', textAlign: 'center', borderRadius: '4px', background: 'rgba(30,20,13,0.85)', border: '1px solid #fff', pointerEvents: 'none' }); if (getComputedStyle(b).position === 'static') b.style.position = 'relative'; b.appendChild(t); }

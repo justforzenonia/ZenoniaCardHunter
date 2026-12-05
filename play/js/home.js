@@ -870,7 +870,8 @@ function homeInteract(game, w) {
     const F = farmer(game.profile); F.water = canCap(game.profile); game.save();
     game.toast(`Filled the watering can at the well · ${F.water}/${F.water}`, '#9fd8ff'); return true;
   }
-  if (nearButcher(w)) { butcherUse(game, w); return true; }
+  // a butcher's door (any town's): led animals are traded in at once; with none, the butcher's counter opens (butcher.js)
+  if (nearButcher(w)) { if (animalLeads(w).length || typeof butcherMenu !== 'function') butcherUse(game, w); else game.openMenu(butcherMenu(w.butcher.town)); return true; }
   if (barnKeep(game, w) || yardTend(game, w)) return true;
   const i = nearPlot(w);
   if (i >= 0) { plotInteract(game, i); return true; }
@@ -1023,7 +1024,7 @@ function drawStorage(game, m, now) {
   panelMenu(m, { title: 'STORAGE', gold: pr.gold || 0, tabs: STORE_TABS.map((t, i) => `${t} (${(i ? (pr.storage || {}).gear : (pr.storage || {}).cards || []).length || 0})`), rows,
     empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? `Cards past your bag's ${CARD_BAG_MAX} wait here (up to ${HOME_STORE_CAP}).` : 'Nothing stored here.',
     buttons: [{ ...SB.take, label: m.tab === 0 ? 'ADD TO DECK (Enter)' : 'EQUIP (Enter)' }, SB.sell, all],
-    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · PgUp/PgDn page · Enter take · X sell one · / find · Esc close' }, now);
+    keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · PgUp/PgDn page · Enter take · X sell one · / find · P auto-sell · Esc close' }, now);
   // J5: the FIND chip, right of the tabs (a bar once a search is on)
   if (typeof findBar === 'function') m.findRect = findBar(m, PM.x + 170, PM.y + 30, PM.w - 186, 15, now, { count: m.findQ || m.findOn ? rows.length : null, chipW: 34 });
 }

@@ -14,11 +14,25 @@ const SITES = {
   ],
 };
 const SITE_PLAN = {};
+const sitePieces = z => SITES.pieces[z] || (z === 4 ? SITES.pieces[2].slice(1) : null);
 function planSites(w) {
   const r = seededRng((WORLD_SEED ^ 0x517E) >>> 0), out = [];
   REGIONS.forEach((R, ri) => {
     if (R.zone == null || R.zone < 0 || R.town || isGoddessTown(R)) return;
-    const taken = [], P = SITES.pieces[R.zone]; if (!P) return;
+    // (the Sunscorch Desert has no pieces of its own: its rooms take the bone field and the broken hall)
+    const taken = [], P = sitePieces(R.zone); if (!P) return;
+    // (an area with rooms off its road, worldgen.js POCKETS: each camp, cache and ruin room gets its piece, in the middle of the room;
+    // the room takes the piece's name for its banner, world.js pocketBanner)
+    const M = regMap(R);
+    if (M && M.pockets && M.pockets.length) {
+      M.pockets.forEach((q, n) => {
+        if (q.kind === 'den') return;
+        const i = Math.floor(r() * P.length), L = P[i];
+        const at = [R.ox + q.x0 + Math.floor((q.x1 - q.x0 + 1 - L.w) / 2), R.oy + q.y0 + Math.floor((q.y1 - q.y0 + 1 - L.h) / 2)];
+        q.name = L.name; out.push({ key: `${ri}:${n}`, ri, i, at, kind: q.kind });
+      });
+      return;
+    }
     for (let n = 0; n < SITES.perArea; n++) {
       const i = Math.floor(r() * P.length), L = P[i], q = r(), kind = q < SITES.weights.cache ? 'cache' : q < SITES.weights.cache + SITES.weights.camp ? 'camp' : 'ruin';
       for (let t = 0; t < SITES.tries; t++) {
@@ -38,14 +52,14 @@ function placeSites(w) {
   // near it (columns of SITE_BIN px), and the result is the same as placing the pieces one by one (landmarkPlace): an object that was
   // there before makes way if any piece covers it; one a piece put in makes way only for a piece placed after it; the rest keep
   // their order)
-  const rects = plan.map(S => { const R = REGIONS[S.ri]; return lmRect(S.at[0], S.at[1], SITES.pieces[R.zone][S.i]); });
+  const rects = plan.map(S => { const R = REGIONS[S.ri]; return lmRect(S.at[0], S.at[1], sitePieces(R.zone)[S.i]); });
   const bins = new Map();
   rects.forEach((r, k) => { for (let b = Math.floor(r[0] / SITE_BIN); b <= Math.floor(r[2] / SITE_BIN); b++) { if (!bins.has(b)) bins.set(b, []); bins.get(b).push(k); } });
   const goneFrom = (o, from) => { const ks = bins.get(Math.floor(o.x / SITE_BIN)); if (!ks) return false; for (const k of ks) if (k >= from && lmGone(o, rects[k])) return true; return false; };
   w.objects = w.objects.filter(o => !goneFrom(o, 0));
   const putBy = new Map();
   plan.forEach((S, k) => {
-    const R = REGIONS[S.ri], L = SITES.pieces[R.zone][S.i], [rx, ry] = S.at, cx = (rx + SITES.chestAt[0]) * T, cy = (ry + SITES.chestAt[1]) * T;
+    const R = REGIONS[S.ri], L = sitePieces(R.zone)[S.i], [rx, ry] = S.at, cx = (rx + SITES.chestAt[0]) * T, cy = (ry + SITES.chestAt[1]) * T;
     const n0 = w.objects.length;
     landmarkAdd(w, R, rx, ry, L, R.zone, true);
     for (let i = n0; i < w.objects.length; i++) putBy.set(w.objects[i], k);

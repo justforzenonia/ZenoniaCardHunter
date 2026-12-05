@@ -274,6 +274,11 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
   };
   const shell = map.tileset === 100 ? interiorShell(map) : null;
   const ov = map.overlay, trim = edgeTrim(map);
+  // (Verdant Fields and Twilight Grove: the ground in map 088's tiles, the overlays from the copy with no plain ground colour, GROUND088)
+  const G88 = map088(map) ? ground088Cells(map) : null, A88 = G88 ? BANK088.art : null;
+  const cpu = a => soft && a ? (plain ? tilesetClean(a) : tilesetSoft(a)) : a;
+  const ts88 = A88 ? cpu(A88.ts) : null, ov88 = A88 ? cpu(A88.over) : null;
+  const tileFrom = (im, t, x, y) => g.drawImage(im, (t % 16) * T, Math.floor(t / 16) * T, T, T, x, y, T, T);
   yield;
   // (ROUND 2: drawn a slice at a time (flush), a step is as many tiles as the step size for this kind of map says (bgTune: about
   // BG_TUNE.ms on this device), each step drawn out at its end; in one go, a row a stop as before. The same tiles in the same order.)
@@ -292,14 +297,15 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
       if (trim && trim[i]) continue;
       const v = map.ground[i];
       // both layers store tile + 1; the ground's high byte is collision, not a flip
-      if (v & 0xff) tile((v & 0xff) - 1, 0, tx * T, ty * T);
+      if (G88 && G88[i]) tileFrom(ts88, G88[i] - 1, tx * T, ty * T);
+      else if (v & 0xff) tile((v & 0xff) - 1, 0, tx * T, ty * T);
       const o = ov[i];
-      if (o & 0xff) tile((o & 0xff) - 1, 0, tx * T, ty * T);
+      if (o & 0xff) { if (ov88) tileFrom(ov88, (o & 0xff) - 1, tx * T, ty * T); else tile((o & 0xff) - 1, 0, tx * T, ty * T); }
     }
     if (!flush) yield;
   }
   if (flush) { mapFlush(g); bgTuneMark(kind, n); yield; }
-  if (map.sandShapes && ts) { paintSand(g, map.sandShapes, ts, map.sandTile, map.sandRim, map.pathTint); if (flush) mapFlush(g); yield; }
+  if (map.sandShapes && ts) { if (ts88) paintSand(g, map.sandShapes, ts88, GROUND088.sandTile, map.sandRim, map.pathTint); else paintSand(g, map.sandShapes, ts, map.sandTile, map.sandRim, map.pathTint); if (flush) mapFlush(g); yield; }
   // (green rings round the desert's oases: worldgen.js)
   if (map.grassShapes && map.grassShapes.length && ts) { paintSand(g, map.grassShapes, ts, map.grassTile, map.grassRim); if (flush) mapFlush(g); yield; }
   if (map.waterShapes && map.waterShapes.length && ts && !map.grassShapes) { paintWater(g, map.waterShapes, ts, map.poolTile, map.waterRim); if (flush) mapFlush(g); yield; }
@@ -616,7 +622,8 @@ function drawFiltered(im, sx, sy, sw, sh, dx, dy, dw, dh, seam = true) {
   const X = Math.round(t.a * dx + t.e) - e.pad, Y = Math.round(t.d * dy + t.f) - e.pad, sm0 = ctx.imageSmoothingEnabled;
   ctx.filter = 'none'; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
   ctx.drawImage(e.c, X, Y);
-  ctx.setTransform(t); ctx.imageSmoothingEnabled = sm0; ctx.filter = f;
+  // (put back from its six numbers: faster than handing over the DOMMatrix, lag report 5ZJ98E)
+  ctx.setTransform(t.a, t.b, t.c, t.d, t.e, t.f); ctx.imageSmoothingEnabled = sm0; ctx.filter = f;
 }
 // drawBankFrame (core.js), through drawFiltered when a filter is set
 function drawBankFrameF(bank, entry, x, y, opt = {}) {
@@ -1917,7 +1924,9 @@ const OUTPOSTS = REGIONS.filter(r => r.town).map(r => {
   return { i, R: r, name: H.name, price: H.price, sub: H.sub, x0: ox, x1: ox + r.w * T,
     door: { x: ox + V.home.bx * T + 8, y: oy + V.home.by * T }, dojo: { x: ox + V.dojo.bx * T + 8, y: oy + V.dojo.by * T }, stone: { x: ox + V.stone[0] * T, y: oy + V.stone[1] * T },
     well: { x: ox + V.well[0] * T + 8, y: oy + V.well[1] * T + 12 }, camp: { chest: { x: ox + OUTPOST_CAMP[i][0][0] * T + 8, y: oy + OUTPOST_CAMP[i][0][1] * T + 12 }, fire: { x: ox + OUTPOST_CAMP[i][1][0] * T + 8, y: oy + OUTPOST_CAMP[i][1][1] * T + 12 } },
-    plots: V.plots.map(([px, py]) => ({ x: ox + (px + 1) * T, y: oy + (py + 1) * T })) };
+    plots: V.plots.map(([px, py]) => ({ x: ox + (px + 1) * T, y: oy + (py + 1) * T })),
+    // the butcher's cottage door (worldgen.js butcherHouse; animals.js and butcher.js use it)
+    butcher: V.butcher ? { x: ox + V.butcher.bx * T + 8, y: oy + V.butcher.by * T } : null };
 }).sort((a, b) => a.i - b.i);
 const outpostAt = x => OUTPOSTS.find(O => x >= O.x0 - 4 && x < O.x1 + 4) || null;
 const TOWN_OX = TOWN_REG.ox * T, TOWN_OY = TOWN_REG.oy * T;
@@ -2031,7 +2040,132 @@ function inRiverAt(px, py) {
 }
 // Paint river i between y0 and y1: smooth curved banks; green lands get the Zenonia look (deep-blue channel, darker
 // water, Zenonia 2 lake shores), other lands a coloured flow. Still water: painted once into the background.
+// MAP 088 RIVER BANKS (2026-12-04, the user: "the river edges for the bridge needs to be used in the first 2 world", then "make
+// sure it blends"). Between two green maps of Verdant Fields or Twilight Grove the river is drawn the way Zenonia 1's windmill
+// town (map 088, tileset 7) draws its river: a rocky bank tile on each side (77 left, 76 right) and its water tile (113, already
+// the shared water: tilesetImg). The bank tiles' own grass is keyed out and the neighbouring map's floor tile goes under them, so
+// only the rocky lip shows. A bank runs only alongside its own map (above and below it the river is open lake), and the lake's
+// shoreline is carried across the bank tile at the map's corners. Planters (bank 60 frame 1, as by 088's bridge) replace the
+// little drawn posts at these crossings' ends (drawRivers). Collision is unchanged. Mock-ups: _mockups/river088_*.
+const BANK088 = { ts: 7, L: 77, R: 76, water: 113, planter: ['060', 1], zones: [0, 1], art: null, asked: 0, waitMs: 10000 };
+const bank088River = (a, b) => !!(a && b && BANK088.zones.includes(a.zone) && BANK088.zones.includes(b.zone) && greenLand(a) && greenLand(b));
+// the bank tiles with their grass keyed out (null until tileset 7 is loaded)
+function bank088Art() {
+  if (BANK088.art) return BANK088.art;
+  const ts = tilesetImg(BANK088.ts); if (!ts || !TILESET_FIX[BANK088.ts]) return null;
+  const key = t => { const c = document.createElement('canvas'); c.width = c.height = T; const g = c.getContext('2d');
+    g.drawImage(ts, (t % 16) * T, Math.floor(t / 16) * T, T, T, 0, 0, T, T);
+    const d = g.getImageData(0, 0, T, T); for (let k = 0; k < d.data.length; k += 4) { const r = d.data[k], gg = d.data[k + 1], b = d.data[k + 2]; if (gg > r + 25 && gg > b + 25) d.data[k + 3] = 0; }
+    g.putImageData(d, 0, 0); SOFT_ART.add(c); return c; };
+  const t1 = tilesetImg(1); if (!t1 || !TILESET_FIX[1]) return null;   // (the ground below needs tileset 1 too)
+  return (BANK088.art = Object.assign({ ts, L: key(BANK088.L), R: key(BANK088.R) }, ground088Art(t1)));
+}
+// MAP 088 GRASS AND PATHS (2026-12-04, the user sent map 088 again: "the first 2 worlds use the grass tile set and path tile set as
+// image", then chose Zenonia 1's green pines). The green maps of Verdant Fields and Twilight Grove keep their tileset-1 tiles in
+// their data (so collision, shores, cliffs and every other check that reads them are unchanged) but are DRAWN with map 088's
+// ground: each grass or sand cell (whichever covers more of its tile) is re-laid the way map 088 lays its paths: whole sand tiles
+// (102/103), the edge on the grass next to it as a thin sand lip (93/94 below it, 83/84 above, 88/98 left, 89/99 right) and plain
+// grass with a few tufts (105, 104, now and then 135/96/86/87). No corner pieces: they stuck out as little ears at path ends.
+// Overlay tiles are drawn from a copy of tileset 1 with its plain grass and sand colours made see-through, so pebbles, stumps
+// and ledge lips sit on the new ground (they showed as pale squares). Mock-ups: _mockups/ground088_*.
+const GROUND088 = { sand: [103, 103, 103, 103, 102], grass: [105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 105, 104, 104, 104, 104, 104, 104, 104, 104, 104, 104, 135, 96, 86, 87],
+  lipS: [93, 94], lipN: [83, 84], lipW: [88, 88, 88, 98], lipE: [89, 89, 89, 99], floor: 105, sandTile: 103, plain: [0, 7], maps: null };
+// which tileset-1 tiles are mostly grass ('G') or mostly sand ('S'); the overlay copy
+function ground088Art(t1) {
+  const c = document.createElement('canvas'); c.width = t1.width; c.height = t1.height; const g = c.getContext('2d'); g.drawImage(t1, 0, 0);
+  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, W = c.width;
+  const kind = (r, gg, b) => { const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), e = mx - mn, v = mx / 255, s = mx ? e / mx : 0; let h = 0;
+    if (e) h = (mx === r ? ((gg - b) / e + 6) % 6 : mx === gg ? (b - r) / e + 2 : (r - gg) / e + 4) * 60;
+    return h >= 70 && h <= 160 && s > 0.25 ? 'G' : h >= 25 && h < 70 && v > 0.6 && s < 0.6 ? 'S' : 'x'; };
+  const mat = {};
+  for (let t = 0; t < (c.width / T) * (c.height / T); t++) {
+    const x0 = (t % 16) * T, y0 = Math.floor(t / 16) * T, k = { G: 0, S: 0, x: 0 };
+    for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = ((y0 + y) * W + x0 + x) * 4; k[d[i + 3] < 128 ? 'x' : kind(d[i], d[i + 1], d[i + 2])]++; }
+    if (k.x <= 40) mat[t] = k.S > k.G ? 'S' : 'G';   // (a tile with anything else on it, cliff, water, tree, is left as it is)
+  }
+  const pal = new Set();
+  for (const t of GROUND088.plain) for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = ((Math.floor(t / 16) * T + y) * W + (t % 16) * T + x) * 4; pal.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]); }
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] && pal.has((d[i] << 16) | (d[i + 1] << 8) | d[i + 2])) d[i + 3] = 0;
+  g.putImageData(id, 0, 0); SOFT_ART.add(c);
+  return { mat, over: c };
+}
+// is this map drawn with map 088's ground? (a green map of Verdant Fields or Twilight Grove, or one stacked inside it; never a town)
+function map088(map) {
+  if (!map) return false;
+  if (!GROUND088.maps) { const S = GROUND088.maps = new Set();
+    for (const R of REGIONS) { if (!BANK088.zones.includes(R.zone) || R.town || !greenLand(R)) continue;
+      for (const q of [R, ...(R.subs || [])]) { const M = MAPS[q.map]; if (M && M.tileset === 1 && !M.z2field) S.add(M); } } }
+  return GROUND088.maps.has(map);
+}
+// the map's cells re-laid in map 088's tiles (tile + 1; 0 = drawn as before), worked out once the art is ready
+function ground088Cells(map) {
+  if (map.g088) return map.g088;
+  const A = bank088Art(); if (!A) return null;
+  const W = map.w, H = map.h, m = new Array(W * H), out = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) { const t = (map.ground[i] & 0xff) - 1; m[i] = t >= 0 ? (A.mat[t] || null) : null; }
+  const S = (x, y) => x >= 0 && y >= 0 && x < W && y < H && m[y * W + x] === 'S';
+  const pick = (L, x, y) => L[(((x * 73856093) ^ (y * 19349663)) >>> 0) % L.length];
+  const G = GROUND088;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x; if (!m[i]) continue;
+    const t = m[i] === 'S' ? pick(G.sand, x, y) : S(x, y + 1) ? pick(G.lipS, x, y) : S(x, y - 1) ? pick(G.lipN, x, y) : S(x - 1, y) ? pick(G.lipW, x, y) : S(x + 1, y) ? pick(G.lipE, x, y) : pick(G.grass, x, y);
+    out[i] = t + 1;
+  }
+  return (map.g088 = out);
+}
+// the plain floor of a region's map (as drawn): map 088's grass on those maps, else the map's own most common tile
+function floorArt(R) {
+  const M = MAPS[R.map], A = map088(M) ? bank088Art() : null;
+  return A ? { ts: A.ts, t: GROUND088.floor } : { ts: tilesetImg(R.tileset), t: groundTile(R.map) };
+}
+// one cell of a map as drawn (map 088's tile where it was re-laid)
+function cellArt(R, M, i) {
+  const G = map088(M) ? ground088Cells(M) : null;
+  if (G && G[i]) return { ts: BANK088.art.ts, t: G[i] - 1 };
+  return { ts: tilesetImg(R.tileset), t: (M.ground[i] & 0xff) - 1 };
+}
+// a chunk waits (painted plain, chunkCanvas) until the bank art is ready, for at most waitMs: never cached without it
+function bank088Wait() {
+  if (bank088Art()) return false;
+  const now = performance.now(); if (!BANK088.asked) BANK088.asked = now;
+  return now - BANK088.asked < BANK088.waitMs;
+}
+function paintRiver088(g, i, y0, y1, A) {
+  const S = riverShape(i), a = REGIONS[i], b = REGIONS[i + 1];
+  const r0 = Math.max(0, Math.floor(y0 / T) - 1), r1 = Math.min(WILDS.h - 1, Math.floor(y1 / T) + 1);
+  const put = (im, t, tx, ty) => { if (im) g.drawImage(im, (t % 16) * T, Math.floor(t / 16) * T, T, T, tx * T, ty * T, T, T); };
+  const fa = floorArt(a), fb = floorArt(b), ga = fa.t, gb = fb.t, ta = fa.ts, tb = fb.ts;
+  const lxAt = y => Math.round(S.L[y] / T), rxAt = y => Math.round(S.R[y] / T) - 1;
+  for (let y = r0; y <= r1; y++) {
+    const lx = lxAt(y), rx = rxAt(y);
+    for (let x = lx; x <= rx; x++) put(A.ts, BANK088.water, x, y);
+    if (y >= a.oy && y < a.oy + a.h) { if (ga != null) put(ta, ga, lx, y); g.drawImage(A.L, lx * T, y * T); }
+    if (y >= b.oy && y < b.oy + b.h) { if (gb != null) put(tb, gb, rx, y); g.drawImage(A.R, rx * T, y * T); }
+  }
+  // the lake's shoreline across the bank tile at each map's top and bottom (as the map's own shore beside it: just the water's
+  // edge where that map's edge cell is trees or cliff, mapShore)
+  for (const [R, left] of [[a, true], [b, false]]) {
+    const M = regMap(R); if (!M) continue;
+    for (const [y, dir] of [[R.oy, -1], [R.oy + R.h, 1]]) {
+      const yy = clamp(dir < 0 ? y : y - 1, 0, WILDS.h - 1), x = left ? lxAt(yy) : rxAt(yy);
+      const ly = dir < 0 ? 0 : M.h - 1, lx = left ? M.w - 1 : 0;
+      edgeShore(g, x * T, T, y * T, dir, !!M.solid[ly * M.w + lx]);
+    }
+  }
+}
+// the planter by a map 088 crossing's ends, in the land's mood tint (drawRivers draws over the tinted ground)
+const PLANTER088 = {};
+function planter088(tint) {
+  const k = tint || '', r = objRec(BANK088.planter[0], BANK088.planter[1]), im = img(D.objects.img);
+  if (PLANTER088[k]) return PLANTER088[k];
+  if (!r || !im || !im.complete || !im.naturalWidth) return null;
+  const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; const g = c.getContext('2d');
+  g.drawImage(im, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]);
+  if (tint) { g.globalCompositeOperation = 'multiply'; g.fillStyle = tint; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(im, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); }
+  return (PLANTER088[k] = c);
+}
 function paintRiver(g, i, y0, y1) {
+  if (bank088River(REGIONS[i], REGIONS[i + 1])) { const A = bank088Art(); if (A) return paintRiver088(g, i, y0, y1, A); }
   const S = riverShape(i), a = REGIONS[i];
   const r0 = Math.max(0, Math.floor(y0 / T) - 1), r1 = Math.min(WILDS.h - 1, Math.floor(y1 / T) + 1);
   const side = A => { const p = [[A[r0], r0 * T]]; for (let y = r0; y <= r1; y++) p.push([A[y], y * T + T / 2]); p.push([A[r1], (r1 + 1) * T]); return p; };
@@ -2089,7 +2223,7 @@ const MAP_BG_KEEP = 10, MAP_BG_USED = new Map();
 const mapBg = key => {
   MAP_BG_USED.delete(key); MAP_BG_USED.set(key, 1);
   if (MAP_BG_USED.size > MAP_BG_KEEP) { const old = MAP_BG_USED.keys().next().value; MAP_BG_USED.delete(old); delete MAP_BG[old]; }
-  if (MAP_BG[key]) return MAP_BG[key]; const c = renderMapBg(MAPS[key], key !== 'arena2', mapSoft(key)); if (waterRef()) MAP_BG[key] = c; return c;
+  if (MAP_BG[key]) return MAP_BG[key]; const c = renderMapBg(MAPS[key], key !== 'arena2', mapSoft(key)); if (waterRef() && (!map088(MAPS[key]) || BANK088.art)) MAP_BG[key] = c; return c;
 };   // (overworld maps: tiles only, see paintOverworld)   // (never cache before the tiles are ready)
 // a map drawn into the chunks that are painted on the CPU (chunkNeedsPixels) is kept on the CPU too (renderMapBg soft)
 const MAP_SOFT = {};
@@ -2113,7 +2247,7 @@ function renderOverworldBg() {
 function chunkCanvas(bg, ch) {
   if (!ch.c) {
     // (tiles not ready yet: painted plain for this frame, and again next frame)
-    if (!waterRef()) {
+    if (!waterRef() || bank088Wait()) {
       const c = document.createElement('canvas'); c.width = ch.w; c.height = bg.height;
       const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.translate(-ch.x, 0);
       paintOverworld(g, ch.x, ch.x + ch.w, bg.height);
@@ -2189,8 +2323,12 @@ function bgTuneNote(kind, units, ms) {
 }
 // ROUND 2: while a menu is open the hero stands still (the inventory, the pause menu...): the ground jobs wait, unless a chunk
 // near the view (half a screen past either side) is still unpainted
+// (LAG REPORT 5ZJ98E, 2026-12-04: the phone's longest idle job, 88 ms, ran with the inventory open. A menu that covers the whole
+// screen (BG_MENU_FULL) hides the world, so nothing is painted behind it, not even the ground next to the view)
+const BG_MENU_FULL = new Set(['inv', 'invpact', 'fusion', 'custom', 'class', 'title', 'layerscene']);
 function bgMenuWait(bg, cam, vw) {
   if (!(window.GAME && GAME.menu) || !bg || !bg.chunks) return false;
+  if (BG_MENU_FULL.has(GAME.menu.type)) return true;
   const a = cam.x - vw / 2, b = cam.x + vw * 1.5;
   for (const ch of bg.chunks) if (!ch.c && ch.x < b && ch.x + ch.w > a) return false;
   return true;
@@ -2344,7 +2482,7 @@ function bgIdleNext(bg, cam, vw) {
 }
 function bgIdlePaint(dl) {
   const Q = BG_IDLE; Q.id = 0;
-  const bg = Q.bg; if (!bg || !waterRef()) return;
+  const bg = Q.bg; if (!bg || !waterRef() || bank088Wait()) return;
   // (LAG REPORT HF5FUT, 2026-12-03: only the ground of the world on screen is painted ahead. In a rift, the arena, a house, the hub
   // or a menu over another world, these jobs went on painting the Wilds chunks left behind, 25 idle jobs a second; on the phone
   // 95-110 ms each. bgShown: drawWorld's tendChunks stamps the ground it draws, and asks again once it is drawn)
@@ -2507,7 +2645,7 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
     const copy = (src, R, sx, x) => {
       // (the green lands used to get a worn sandy trail here: a hard-edged sand block at every bridge end, 2026-11-13 the user: "bad tile
       // placement"; now they take their own grass like the other lands)
-      const t = groundTile(R.map), ts = tilesetImg(R.tileset);   // other lands: the map's own most common floor tile
+      const { t, ts } = floorArt(R);   // other lands: the map's own most common floor tile (map 088's grass in the first two, GROUND088)
       if (t == null || !ts) return;
       for (let r = 0; r < rows; r++) g.drawImage(ts, (t % 16) * T, Math.floor(t / 16) * T, T, T, x * T, (bd.y + r) * T, T, T);
     };
@@ -2518,7 +2656,7 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
       for (let ty = bd.y - 2; ty <= bd.y + rows + 1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
         const lx = tx - R.ox, ly = ty - R.oy; if (lx < 0 || ly < 0 || lx >= M.w || ly >= M.h) continue;
         const i = ly * M.w + lx, o = (M.overlay[i] & 0xff) - 1; if (M.solid[i] || o < 0 || !obstacleTile(R.tileset, o)) continue;
-        const t = (M.ground[i] & 0xff) - 1; if (t >= 0) g.drawImage(ts, (t % 16) * T, Math.floor(t / 16) * T, T, T, tx * T, ty * T, T, T);
+        const C = cellArt(R, M, i); if (C.t >= 0 && C.ts) g.drawImage(C.ts, (C.t % 16) * T, Math.floor(C.t / 16) * T, T, T, tx * T, ty * T, T, T);
       } };
     bare(a, bd.x0 - 4, a.ox + a.w - 1); bare(b, b.ox, bd.x1 + 4);
     // terrace lips (walkable ground drawn with a strip of cliff) on the landing rows, from the bank inward: the
@@ -2528,7 +2666,7 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
         const ly = ty - R.oy; if (lx < 0 || ly < 0 || lx >= M.w || ly >= M.h) break;
         // (a cell already of the plain floor is clean: the desert's dune tile read as a cliff strip, and repainting it wiped Mirage Springs' paved road by the bridge, 2026-11-20)
         const i = ly * M.w + lx, t = (M.ground[i] & 0xff) - 1; if (M.solid[i] || t === t0 || !cliffTile(R.tileset, t)) break;
-        g.drawImage(ts, (t0 % 16) * T, Math.floor(t0 / 16) * T, T, T, (R.ox + lx) * T, ty * T, T, T);
+        const F = floorArt(R); g.drawImage(F.ts, (F.t % 16) * T, Math.floor(F.t / 16) * T, T, T, (R.ox + lx) * T, ty * T, T, T);
       } };
     lips(a, a.w - 1, -1); lips(b, 0, 1);
     for (let x = bd.x0 + 1; x < gs; x++) copy(mapBg(a.map), a, bd.x0, x);
@@ -2566,8 +2704,14 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
     const fade = (a, b) => { if (b <= a) return; const gr = g.createLinearGradient(a * T, 0, b * T, 0), inL = a < r.ox; gr.addColorStop(inL ? 1 : 0, tint); gr.addColorStop(inL ? 0 : 1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(a * T, 0, (b - a) * T, H); };
     // (no fade into a gap beside a cloud island: that gap is cut-away sky, and a multiply over its empty pixels left a grey film, 2026-11-20 "bad transition")
     const skyBy = q => q && (q.tileset === ISLES.ts || r.tileset === ISLES.ts);
-    if (i === 0) g.fillRect(0, 0, r.ox * T, H); else if (!skyBy(pv)) fade(x0, r.ox);
-    if (i === REGIONS.length - 1) { g.fillStyle = tint; g.fillRect((r.ox + r.w) * T, 0, (WILDS.w - r.ox - r.w) * T, H); } else if (!skyBy(nx)) fade(r.ox + r.w, x1);
+    // (between two lands of the SAME tint the water takes it whole: each fading out over it left the river's banks half-tinted, a
+    // lighter strip down both edges in Twilight Grove, 2026-12-04 the user: "isnt blending it on the edges of the river". The land
+    // on the left fills the gap; the one on the right leaves it)
+    const same = q => q && !skyBy(q) && q.zone >= 0 && ZONES[q.zone].tint === tint;
+    if (i === 0) g.fillRect(0, 0, r.ox * T, H); else if (same(pv)) {} else if (!skyBy(pv)) fade(x0, r.ox);
+    if (i === REGIONS.length - 1) { g.fillStyle = tint; g.fillRect((r.ox + r.w) * T, 0, (WILDS.w - r.ox - r.w) * T, H); }
+    else if (same(nx)) { g.fillStyle = tint; g.fillRect((r.ox + r.w) * T, 0, (x1 - r.ox - r.w) * T, H); }
+    else if (!skyBy(nx)) fade(r.ox + r.w, x1);
     g.restore();
   };
   for (let i = 0; i < REGIONS.length; i++) { s4(REGIONS[i], i); if (due(near(REGIONS[i]))) { cut(); yield; rest(); } }
@@ -2772,8 +2916,10 @@ function drawRivers(w, now) {
       sh.addColorStop(0, 'rgba(0,20,50,0.5)'); sh.addColorStop(1, 'rgba(0,20,50,0)');
       ctx.fillStyle = sh; ctx.fillRect(L + 8, top + BH + extra - 4, bw - 16, 12);
       const span = stoneSpanArt(bw, extra), lava = LAVA_TS.has(REGIONS[i].tileset); if (lava) ctx.filter = LAVA_STONE; if (span) drawFiltered(span, 0, 0, span.width, span.height, L, top, span.width, span.height, false); ctx.filter = 'none';
-      // little stone posts flanking the road at each end
+      // little stone posts flanking the road at each end (map 088's planters in Verdant Fields and Twilight Grove, BANK088)
+      const pl = bank088River(REGIONS[i], REGIONS[i + 1]) ? planter088(REGIONS[i].zone >= 0 && ZONES[REGIONS[i].zone].tint) : null;
       for (const px of [L - 10, L + bw + 2]) for (const py of [bd.y * T - 6, (bd.y + bridgeRows(bd)) * T - 2]) {
+        if (pl) { ctx.drawImage(pl, px - 4, py + 10 - pl.height); continue; }
         ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(px + 1, py + 7, 8, 2);
         ctx.fillStyle = '#9aa0ac'; ctx.fillRect(px, py, 8, 8); ctx.fillStyle = '#d8dce4'; ctx.fillRect(px, py, 8, 2); ctx.fillStyle = '#5a5f6a'; ctx.fillRect(px, py + 7, 8, 1);
       }
@@ -2972,6 +3118,16 @@ function localRegions(w) {
   for (let k = i - LOCAL_SPAN; k <= i + LOCAL_SPAN; k++) if (REGIONS[k] && REGIONS[k].zone >= 0) out.push(REGIONS[k]);
   return out;
 }
+// a room's name (a site's piece names it, sites.js planSites; a den is named for its land) and what its banner says it holds
+const POCKET_DEN = ['Bramble Den', 'Shadow Den', 'Gale Den', 'Frost Den', 'Dune Den'];
+const POCKET_SUB = { camp: 'A monster camp · its chest waits for the last to fall', cache: 'A quiet hollow · something was left here', ruin: 'Old stones · the monsters here are tougher', den: "The Alpha's den · a mini boss keeps this place" };
+const pocketName = (R, q) => q.name || (q.kind === 'den' ? POCKET_DEN[R.zone] || 'The Den' : 'A Clearing');
+// the room off the road (worldgen.js POCKETS) that world point x, y lies in, in area R, or null
+function pocketAt(R, x, y) {
+  const M = R && R.gen && regMap(R); if (!M || !M.pockets || !M.pockets.length) return null;
+  const tx = x / T - R.ox, ty = y / T - R.oy;
+  return M.pockets.find(q => tx >= q.x0 && tx < q.x1 + 1 && ty >= q.y0 && ty < q.y1 + 1) || null;
+}
 const regionPop = R => Math.round(Math.min(3.2, (R.w * R.h + (R.subs || []).reduce((s2, u) => s2 + u.w * u.h, 0)) / 1800) * 5 * (VARIANT_MUL[R.variant] || 1));
 function spawnMonster(w, zi, initial, Rforce) {
   const regs = Rforce ? [Rforce] : zoneRegions(zi), wt = r => r.w * r.h * (VARIANT_MUL[r.variant] || 1), tot = regs.reduce((s, r) => s + wt(r), 0);
@@ -2993,10 +3149,13 @@ function spawnMonster(w, zi, initial, Rforce) {
     const mob = own.filter(id => D.monsters[id]), fav = mob[(R.ox * 7 + R.oy) % mob.length];
     const sp = Math.random() < 0.4 ? fav : pick(mob);
     const side = q === R ? 0 : q.below ? SIDE.rankDown : SIDE.rankUp;   // a side area: the heights are gentler, the depths deadlier
-    const m = makeMonster(sp, Math.max(0, Math.min(9, areaRank(R) + (R.variant === 'elite' ? 1 : 0) + side)), x, y);   // stronger the further from town
+    // (2026-12-04, POCKETS: the road's monsters are the easy ones; a room off it holds a rank tougher, and the shiny and giant ones
+    // turn up only there, as an MMO keeps its rares off the road)
+    const pk = q === R ? pocketAt(R, x, y) : null, roomy = !!(R.gen && regMap(R) && (regMap(R).pockets || []).length);
+    const m = makeMonster(sp, Math.max(0, Math.min(9, areaRank(R) + (R.variant === 'elite' ? 1 : 0) + side + (pk ? 1 : 0))), x, y);   // stronger the further from town
     if (R.variant === 'elite') { m.scale *= 1.12; m.maxHp = m.hp = Math.round(m.maxHp * 1.3); }
     m.home = { x, y }; m.dir = randi(0, 3); m.region = R.zone; m.area = R.key;
-    if (typeof rollVariant === 'function') rollVariant(m);   // now and then shiny or giant
+    if (typeof rollVariant === 'function' && (pk || !roomy)) rollVariant(m);   // now and then shiny or giant
     w.actors.push(m);
     return m;
   }
@@ -3049,10 +3208,12 @@ function tendPopulation(w, dt) {
 // local monster, one rank up, with a "MINI BOSS" tag and health bar. It always drops a card one rank higher plus
 // gear and goods; a new one turns up elsewhere in that area 1½–2½ minutes after it falls.
 const MINI_RESPAWN = [90000, 150000];
+// (2026-12-04, POCKETS: in an area with rooms off its road the mini boss keeps to its den, the 'den' room, tried first)
 function spawnMiniBoss(w, R) {
-  const Z = ZONES[R.zone];
+  const Z = ZONES[R.zone], M = R.gen && regMap(R), den = M && (M.pockets || []).find(q => q.kind === 'den');
   for (let k = 0; k < 120; k++) {
-    const x = (R.ox + 3 + Math.random() * (R.w - 6)) * T, y = (R.oy + 3 + Math.random() * (R.h - 5)) * T;
+    const inDen = den && k < 60, x = inDen ? (R.ox + den.x0 + 1.5 + Math.random() * (den.x1 - den.x0 - 2)) * T : (R.ox + 3 + Math.random() * (R.w - 6)) * T;
+    const y = inDen ? (R.oy + den.y0 + 1.5 + Math.random() * (den.y1 - den.y0 - 2)) * T : (R.oy + 3 + Math.random() * (R.h - 5)) * T;
     if (!mapReach(w.map, x, y) || w.blocked(x, y) || mapSolidAt(w.map, x, y - 12) || mapSolidAt(w.map, x + 12, y) || mapSolidAt(w.map, x - 12, y)) continue;
     if (w.player && Math.hypot(x - w.player.x, y - w.player.y) < WVW / 2 + 20) continue;
     if (onDeck(w, x, y)) continue;
@@ -3216,6 +3377,12 @@ function updateOverworld(game, w, dt) {
     if (u !== (w.sideHere || null)) {
       w.sideHere = u;
       if (u) game.banner = { kind: 'area', title: `${u.below ? 'The Depths' : 'The Heights'} · ${MAPS[u.map].name}`, sub: sideBannerSub(game, R, u), t: 0, dur: 3000 };
+    } }
+  // (2026-12-04, POCKETS) stepping into a room off the road: its name and what it holds, as an MMO names each spot of a zone
+  { const R = REGIONS[r], q = !w.interior && !w.sideHere ? pocketAt(R, p.x, p.y) : null;
+    if (q !== (w.pocketHere || null)) {
+      w.pocketHere = q;
+      if (q) game.banner = { kind: 'area', title: pocketName(R, q), sub: POCKET_SUB[q.kind] || '', t: 0, dur: 2400 };
     } }
   // return portals: arm once you walk away, then stepping on one takes you to the fountain
   for (const P of w.portals) {

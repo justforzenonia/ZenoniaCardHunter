@@ -666,8 +666,8 @@ function drawInventory(game, m, now) {
   const hints = {
     deck: 'D: details · Q/E/R: set · X: remove · N / Shift+N: best / focus · H: finish synergy · L: lock · U: undo · O: sort · K: draw pile',   // (N and O: deckplus.js)
     // J5: / finds a card by name (cardsearch.js); J3: rank A+ cards ask in a panel instead of X twice
-    cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell',
-    bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker',
+    cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell · P: auto-sell',
+    bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
     stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV})`,
     ki: 'Enter / click the button: put Ki on the Layer button, or go back to Layer',
     titles: '↑↓ choose a title · Enter / click WEAR: wear it or take it off · Y: the full Titles screen',
@@ -1082,8 +1082,13 @@ function drawBagPage(game, m, now) {
   }
   if (g) {
     const cur = pr.gear.find(x => x.uid === pr.eq[g.slot]);
-    ink(g.name, PAGE_L.x + 16, y0 + 9, INK, 9);
-    ink(`${SLOT_LABEL[g.slot]} · RANK ${RANKS[g.tier]}`, PAGE_L.x + PAGE_L.w - 16, y0 + 9, rankColor(g.tier, now), 8, 'right');
+    // (2026-12-05, the user: "some words are overlapping in gear titles": a long name, "Emberforged Strengthened Leather Gauntlet",
+    // ran under "ACCESSORY · RANK D". The name now gets the room left of the slot and rank: a little smaller first, then cut with …)
+    const rk = `${SLOT_LABEL[g.slot]} · RANK ${RANKS[g.tier]}`, room = PAGE_L.w - 32 - textW(rk, 8) - 10;
+    let nsz = 9; while (nsz > 7.5 && textW(g.name, nsz) > room) nsz -= 0.5;
+    let nm = g.name; if (textW(nm, nsz) > room) { while (nm.length > 1 && textW(nm + '…', nsz) > room) nm = nm.slice(0, -1); nm = nm.trimEnd() + '…'; }
+    ink(nm, PAGE_L.x + 16, y0 + 9, INK, nsz);
+    ink(rk, PAGE_L.x + PAGE_L.w - 16, y0 + 9, rankColor(g.tier, now), 8, 'right');
     let yy = inkWrap((g.sock ? ['◆ socketed'] : []).concat(gearLines(g)).join(' · '), PAGE_L.x + 16, y0 + 22, PAGE_L.w - 32, 7.5, '#2a5a8a', 10);
     if (g.set) yy = inkWrap(setLine(pr, g.set), PAGE_L.x + 16, yy, PAGE_L.w - 32, 6.8, '#7a3ac8', 9);
     if (cur && cur !== g && yy < 300) { let L = gearLines(cur).slice(0, 3); while (L.length > 1 && textW(`Equipped: ${L.join(' · ')}`, 7, false) > PAGE_L.w - 32) L = L.slice(0, -1); ink(`Equipped: ${L.join(' · ')}`, PAGE_L.x + 16, yy, INK_SOFT, 7, 'left', false); }

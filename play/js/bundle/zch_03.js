@@ -1698,6 +1698,10 @@ function dealDamage(world, att, def, opts) {
   if (def.state === 'air') dmg *= Math.max(0.35, 1 - def.juggled * 0.1);
   dmg = Math.max(1, Math.round(dmg * rand(0.92, 1.08)));
   if (opts.pctMax) dmg = Math.max(1, Math.round((def.maxHp || 1) * opts.pctMax));   // a mimic's bite: a fixed share of your max HP
+  // capMax: no more than this share of a monster's max HP from one hit, a boss or heavy foe LAYER.capBoss of that (the Layer's
+  // opening blast and its chain, and the splash and echo they set off, which copy these opts: 2026-12-04, the user: "using layers
+  // seems to 1 shot any monster i killed a SS monster in black hole using it")
+  if (opts.capMax && def.kind === 'monster' && !def.ally) dmg = Math.max(1, Math.min(dmg, Math.round((def.maxHp || 1) * opts.capMax * (def.boss || def.heavy || def.miniBoss ? LAYER.capBoss : 1))));
   if (def.iceShield > 0) {   // the Glacier Warden's ice (bosses.js): soaks the blow first; fire and heavy blows break it twice as fast
     const m2 = opts.el === 'fire' || opts.launch ? 2 : 1, ab = Math.min(def.iceShield, dmg * m2); def.iceShield -= ab; dmg -= Math.round(ab / m2);
     floatText(world, def.x, def.y - 44 - def.z, def.iceShield > 0 ? 'ICE' : 'SHIELD BROKEN!', '#bff0ff', def.iceShield > 0 ? 8 : 11);
@@ -1744,9 +1748,12 @@ function dealDamage(world, att, def, opts) {
   const HL = att.kind === 'player' && !opts.spell ? heroLayer(att) : null;   // (a hero's blows spark in their Layer's colours)
   const hitCol = HL ? (crit ? HL.inner : HL.bloom) : opts.fist && !crit ? '#ffd27a' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : crit ? '#ff5a3a' : '#ffa632';
   const big = !!opts.launch || crit;
-  const hx = def.x - (def.x - att.x) * 0.15, hy = def.y - 14 - def.z;
-  world.slashes.push({ x: hx, y: hy, dx: def.x - att.x || 1, dy: def.y - att.y, t: 0, col: hitCol, big, rot: rand(0, Math.PI) });
-  impactBurst(world, hx, hy, hitCol, big ? 12 : 7, def.x - att.x || 1, def.y - att.y);
+  // the spark sits on the foe's near side, at most 6 px off its middle (a caster far away used to leave it hanging in the air);
+  // a thrown weapon can say where it struck (opts.hitAt: {x, y, dx, dy})
+  const HA = opts.hitAt, hx = HA ? HA.x : def.x - Math.max(-6, Math.min(6, (def.x - att.x) * 0.15)), hy = HA ? HA.y : def.y - 14 - def.z;
+  const hdx = HA ? HA.dx || 1 : def.x - att.x || 1, hdy = HA ? HA.dy || 0 : def.y - att.y;
+  world.slashes.push({ x: hx, y: hy, dx: hdx, dy: hdy, t: 0, col: hitCol, big, rot: rand(0, Math.PI) });
+  impactBurst(world, hx, hy, hitCol, big ? 12 : 7, hdx, hdy);
   if (!opts.spell && typeof xfHit === 'function') xfHit(world, att, hx, hy, crit);   // (a hit spark from the free packs: extrafx.js)
   // sustain
   if (AP.vamp) heal(world, att, dmg * AP.vamp / 100, true);
@@ -2690,7 +2697,8 @@ function rallyFamiliars(world, a) {
 // LAYER is one button (it replaced the separate fusion key): press it to transcend; while transcended, pick HUD
 // cards (Q/E/R, C or click; the fusion card included) and press LAYER again to fire them as one LAYERED skill.
 // Afterwards the hero is EXHAUSTED for 15 s: they take +100% damage.
-const LAYER = { cd: 30000, dur: 20000, radius: 80, circle: 33, boost: 1.4, exhaust: 1.0, exhaustDur: 15000, trinityCd: 1800, trinityBoost: 1.8 };
+const LAYER = { cd: 30000, dur: 20000, radius: 80, circle: 33, boost: 1.4, exhaust: 1.0, exhaustDur: 15000, trinityCd: 1800, trinityBoost: 1.8,
+  capBurst: 0.25, capChain: 0.12, capBoss: 0.3 };   // (caps: dealDamage opts.capMax, 2026-12-04)
 // Elemental layers: the transcendence takes the element your spell cards lean toward. Every element uses the same
 // lightning look (dark halo → body colour → additive bloom → pale inner → white-hot core, rising motes, crisp pixel
 // sparks), only recoloured; its burst, chain strikes and arcs deal that element's damage, and the ascended outfit
@@ -2756,13 +2764,13 @@ function layerBurst(world, a) {
   world.hitStop = Math.max(world.hitStop, 120);
   for (let k = 0; k < 2; k++) world.rings.push({ x: a.x, y: a.y, r: LAYER.radius * (0.7 + k * 0.4), t: -k * 90, col: k ? L.mote : '#ffffff' });
   world.fx.push(fxAt(FX.HOLY, a.x, a.y, 1.5, a.layerEl && a.layerEl !== 'lightning' ? { filter: elementFilter(L.fx) } : undefined));
-  strike(world, a, a.x, a.y, LAYER.radius, 30, { base, el: L.dmg, status: true, spell: true, launch: 320, pop: 260, push: 80 });
+  strike(world, a, a.x, a.y, LAYER.radius, 30, { base, el: L.dmg, status: true, spell: true, launch: 320, pop: 260, push: 80, capMax: LAYER.capBurst });
   // chain strikes (in the layer's colour) to everything in range
   enemiesOf(world, a).filter(o => dist(o, a) < LAYER.radius * 1.6).slice(0, 10).forEach((o, k) => {
     if (a.layerEl === 'holy') {   // Divine: a pillar of light on every foe instead of a chain
       for (const [key, s, dl] of [['ex_level_up_pillar', 0.9, k * 60], ['ex_holy_impact_large', 0.8, k * 60 + 160]]) { const f = vfxAt(key, o.x, o.y, s, { delay: dl }); if (f) world.fx.push(f); }
     } else world.bolts.push({ px: true, el: a.layerEl, x1: a.x, y1: a.y - 22, x2: o.x, y2: o.y - 12, t: 0, dur: 220, seed: Math.random() * 1000, segs: 7, jag: 5 });
-    strike(world, a, o.x, o.y, 22, 60, { base: base * 0.45, el: L.dmg, status: true, spell: true, pop: 200 });
+    strike(world, a, o.x, o.y, 22, 60, { base: base * 0.45, el: L.dmg, status: true, spell: true, pop: 200, capMax: LAYER.capChain });
   });
   for (let i = 0; i < 18; i++) {
     const ang = Math.random() * Math.PI * 2, sp = rand(120, 320);

@@ -24,7 +24,17 @@ function animalsInit(w) {
   w.animals = []; w.herded = {}; w.animalT = 0;
   const plots = farmPlots().filter(c => c.town == null), cx = plots.reduce((s, c) => s + c.x, 0) / plots.length, top = Math.min(...plots.map(c => c.y)), kinds = ANIMALS.farm.flatMap(([k, n]) => Array(n).fill(k));
   kinds.forEach((k, i) => { const at = findOpen(w, cx + (i - (kinds.length - 1) / 2) * ANIMALS.farmGap, top - ANIMALS.farmUp + (i % 2) * 14); addAnimal(w, k, at.x, at.y, { x: at.x, y: at.y }, ANIMALS.farmLeash); const A = w.animals[w.animals.length - 1]; A.farm = true; A.yardKey = `f${i}`; });
-  const at = findOpen(w, TOWN_OX + VILLAGE.butcher[0] * T + 8, TOWN_OY + VILLAGE.butcher[1] * T + 8); w.butcher = { x: at.x, y: at.y, t: 0 };   // (at the butcher's cottage door: worldgen.js VILLAGE.butcher)
+  butchersOf(w);
+}
+// every town's butcher (2026-12-05): Hearthvale's cottage door (worldgen.js VILLAGE.butcher) and each outpost's (world.js OUTPOSTS[i].butcher).
+// w.butcher is the one you stand at (nearButcher), Hearthvale's until then. Made once a world, the first time anyone asks (butcher.js
+// asks as the world is built, to put each butcher at his door).
+function butchersOf(w) {
+  if (w.butchers) return w.butchers;
+  const at = findOpen(w, TOWN_OX + VILLAGE.butcher[0] * T + 8, TOWN_OY + VILLAGE.butcher[1] * T + 8); w.butcher = { x: at.x, y: at.y, t: 0, town: null };
+  w.butchers = [w.butcher];
+  for (const O of OUTPOSTS) if (O.butcher) { const b = findOpen(w, O.butcher.x, O.butcher.y + 8); w.butchers.push({ x: b.x, y: b.y, t: 0, town: O.i }); }
+  return w.butchers;
 }
 // farm plots are for crops: animals walk round them
 const animalOnPlot = (x, y) => inTown(x) && farmPlots().some(c => Math.abs(c.x - x) < ANIMALS.plot[0] && Math.abs(c.y - y) < ANIMALS.plot[1]);
@@ -68,13 +78,18 @@ function leadingBlocks(game) {
   if (!(game.ledAnimals || []).length) return false;
   game.toast('You can\'t teleport while leading animals. Walk them, or let them go', '#ff8a8a'); return true;
 }
-const nearButcher = w => !!(w.butcher && Math.hypot(w.player.x - w.butcher.x, w.player.y - w.butcher.y) < ANIMALS.butcher.reach);
+// the butcher you stand beside, of all the towns' (w.butchers): it becomes w.butcher, so butcherUse and the prompt use that one
+const nearButcher = w => {
+  const p = w.player; if (!p) return false;
+  for (const B of w.butchers || (w.butcher ? [w.butcher] : [])) if (Math.hypot(p.x - B.x, p.y - B.y) < ANIMALS.butcher.reach) { w.butcher = B; return true; }
+  return false;
+};
 // Enter beside a wild animal: it follows you, or stops following
 function animalLead(game, w) {
   const A = w.animalNear; if (!A) return false;
   if (A.lead) { A.lead = false; animalFree(A); A.home = { x: A.x, y: A.y }; game.toast(`The ${A.k} wanders off`, '#c9c1a8'); return true; }
   if (animalLeads(w).length >= ANIMALS.lead.max) { game.toast(`You can lead ${ANIMALS.lead.max} animals at a time`, '#ff8a8a'); return true; }
-  A.lead = true; game.toast(`The ${A.k} follows you. Bring it to the butcher beside your farm`, '#ffd27a'); return true;
+  A.lead = true; game.toast(`The ${A.k} follows you. Bring it to the butcher in any town`, '#ffd27a'); return true;
 }
 // the butcher (home.js homeInteract): everything you are leading becomes meat
 function butcherUse(game, w) {
@@ -136,7 +151,7 @@ function animalsTick(game, w) {
     const d = Math.hypot(A.x - p.x, A.y - p.y); if (!A.farm && d < nd) { nd = d; near = A; }
   }
   w.animalNear = near; game.ledAnimals = animalLeads(w).map(A => A.k); yardTick(game, w);
-  if (w.butcher && w.butcher.t > 0) w.butcher.t -= dt;
+  for (const B of w.butchers || []) if (B.t > 0) B.t -= dt;
 }
 function drawAnimal(A) {
   const K = ANIMALS.kinds[A.k], moving = A.act === 'walk', im = img(animalSrc(A.k, moving ? 'walk' : 'eat')); if (!im || !im.complete || !im.naturalWidth) return;
@@ -146,12 +161,14 @@ function drawAnimal(A) {
   ctx.imageSmoothingEnabled = false; ctx.drawImage(im, fr * c, row * c, c, c, Math.round(A.x - sz / 2), Math.round(A.y - K.foot[row] * q), sz, sz); ctx.imageSmoothingEnabled = sm;
   if (A.lead && A.maxHp) { const bw = 22, bx = Math.round(A.x - bw / 2), by = Math.round(A.y - K.foot[row] * q) - 4, k = Math.max(0, A.hp / A.maxHp); ctx.fillStyle = '#000000'; ctx.fillRect(bx - 1, by - 1, bw + 2, 4); ctx.fillStyle = '#3a1418'; ctx.fillRect(bx, by, bw, 2); ctx.fillStyle = k > 0.3 ? '#5ad08a' : '#ff5a4a'; ctx.fillRect(bx, by, bw * k, 2); }
 }
-// the butcher is a cottage on the map now (worldgen.js VILLAGE.butcher); only the prompt at its door is drawn here
-function drawButcher(w, now) {
-  const B = w.butcher; if (nearButcher(w)) text(`Enter: butcher (${animalLeads(w).length} led)`, B.x, B.y - 14, '#ffe9a8', 7);
+// the butcher is a cottage on the map now (worldgen.js VILLAGE.butcher, butcherHouse in the other towns); only the prompt at its door is drawn here
+function drawButcher(w, B, now) {
+  if (!nearButcher(w) || w.butcher !== B) return;
+  const n = animalLeads(w).length; text(n ? `Enter: trade in (${n} led)` : 'Enter: butcher', B.x, B.y - 14, '#ffe9a8', 7);
 }
 function drawAnimals(w, cam, vw, vh, items) {
-  const B = w.butcher, now = performance.now(); if (B && B.x > cam.x - 60 && B.x < cam.x + vw + 60 && B.y > cam.y - 20 && B.y < cam.y + vh + 80) items.push({ y: B.y, draw: () => drawButcher(w, now) });
+  const now = performance.now();
+  for (const B of w.butchers || []) if (B.x > cam.x - 60 && B.x < cam.x + vw + 60 && B.y > cam.y - 20 && B.y < cam.y + vh + 80) items.push({ y: B.y, draw: () => drawButcher(w, B, now) });
   for (const A of w.animals || []) {
     if (A.x < cam.x - 80 || A.x > cam.x + vw + 80 || A.y < cam.y - 40 || A.y > cam.y + vh + 100) continue;
     items.push({ y: A.y, draw: () => { drawAnimal(A); if (A.farm && window.GAME) drawYardMark(GAME.profile, A, A === w.yardNear); if (A === w.animalNear) text(A.lead ? 'Enter: let go' : 'Enter: lead', A.x, A.y - 34, '#ffe9a8', 7); } });

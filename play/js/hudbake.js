@@ -181,9 +181,11 @@ function hlBake(slot, key, x, y, w, h, pad, draw) {
     e.P = P; e.k = inc || (swT && usedT) || (swM && usedM) ? null : k; N.bake++;
   }
   // (one whole-pixel copy, 1:1: the transform is put back after, the rest of the context is untouched)
+  // (LAG REPORT 5ZJ98E, 2026-12-04: the transform is put back from its six numbers; handing setTransform the DOMMatrix itself cost
+  // ~3.5 us more each time, and the HUD stamps ~46 parts a frame)
   c0.setTransform(1, 0, 0, 1, 0, 0);
   c0.drawImage(e.c, ix - e.P, iy - e.P);
-  c0.setTransform(t);
+  c0.setTransform(t.a, t.b, t.c, t.d, t.e, t.f);
   const ch = e.ch; for (let i = 0; i < ch.length; i += 2) c0[ch[i]] = ch[i + 1];
   if (e.dash) c0.setLineDash(e.dash);
   return true;

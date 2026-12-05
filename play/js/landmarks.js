@@ -76,7 +76,9 @@ function landmarkTable(w, R) {
       || WILDS.bridges.some(b => b && tx >= b.x0 - 3 && tx <= b.x1 + 3 && ty >= b.y - 3 && ty <= b.y + bridgeRows(b) + 2)
       || (R.subs || []).some(u => (u.path || []).some(([qx, qy]) => Math.abs(qx - tx) <= 2 && Math.abs(qy - ty) <= 2))
       || (typeof platNear === 'function' && platNear(tx, ty, 3));   // (clear of the plateaus and their stairs: plateaus.js)
-    S[(y + 1) * (W + 1) + x + 1] = (bad ? 1 : 0) + S[y * (W + 1) + x + 1] + S[(y + 1) * (W + 1) + x] - S[y * (W + 1) + x];
+    // (and off the road and out of its rooms, worldgen.js POCKETS: a room's piece is put in by sites.js)
+    const bad2 = bad || genKeep(ML, x, y);
+    S[(y + 1) * (W + 1) + x + 1] = (bad2 ? 1 : 0) + S[y * (W + 1) + x + 1] + S[(y + 1) * (W + 1) + x] - S[y * (W + 1) + x];
   }
   R._lms = null;
   return (R._lm = S);

@@ -44,7 +44,7 @@ HS_INK.armoury = { top: '#fff6d0', mid: '#f0b838', line: '#3a0408' };
 HS_INK.chain = { top: '#ffffff', mid: '#d8dce8', line: '#3a060c' };
 HS_PANEL.armoury = { edge: ['#0a0100', '#f5dc7a', '#e6c64a', '#a8303e', '#1e0500'], fill: '#16102a' };
 HS_PANEL.chain = { edge: ['#0a0204', '#eceef4', '#9aa0b0', '#8a2234', '#1a0408'], fill: '#110c1c' };
-HS_FOOT.armoury = L => `${L >= 10 ? 12 : 6} gates${L >= 5 ? ', two volleys' : ''}`;
+HS_FOOT.armoury = L => `${IVG.count} gates${L >= 5 ? ', two volleys' : ''}`;
 HS_FOOT.chain = L => 'full combos while equipped';
 
 // ---------------------------------------------------------------- the frames (Gemini's pictures, cut by the build of 2026-12-02)
@@ -64,10 +64,68 @@ HS_FRAMES.chain = {
   mini: { src: 'assets/mini_frame_chain_pixel.png', W: 591, H: 888, grid: 591 / 117, pixel: true, orb: [65.5, 58, 34], tag: [489, 21, 564, 94],
     lvbox: [489, 21, 564, 94], port: [300, 300, 40, 40], name: [133, 13, 462, 96], bar: [13, 503, 578, 548],
     cells: [[23, 572, 285, 707], [306, 572, 567, 707], [21, 727, 285, 863], [306, 727, 571, 864]], badge: [430, 460] } };
+// THE CHAIN CARD'S WINDOW (2026-12-05, the user: "a tekken combo or something similar in the rectangle frame"). The pictures
+// have a steel window frame (tools/make_chain_frame.py) with a clear window; the game draws the fight in it with its own sprites:
+// the Martial Artist punching an orc, a hit counter and the move's inputs. Every position comes from measured sprite boxes
+// (the chain-card notes, PLACEMENT_RULES.md): both on one floor line, facing each other, one spark on the contact, nothing under
+// the band. win = the window in art px; the big card's band steps round the LV plaque (the frame picture covers that corner).
+HS_FRAMES.chain.big.win = [13, 27, 95, 85];
+HS_FRAMES.chain.mini.win = [14, 31, 103, 90];
+const IVC_SCENE = { G: 52, hx: 28, hits: 8,
+  font: { 8: ['111', '101', '111', '101', '111'], H: ['101', '101', '111', '101', '101'], I: ['111', '010', '010', '010', '111'], T: ['111', '010', '010', '010', '010'], S: ['111', '100', '111', '001', '111'] } };
+function ivChainScene(X, Y, a, W, H) {
+  // X, Y: the window's top-left on screen; a: screen px per art px; W x H: the window in art px. The fight is laid out for
+  // 82 x 58 and centred in a wider window (the small card's).
+  const S = IVC_SCENE, ox = Math.floor((W - 82) / 2), G = S.G, hx = S.hx + ox, fx = hx + 10, hy = G - 2, fy = G - 33;
+  const P = (x, y, w, h, col) => { const x0 = Math.round(X + x * a), y0 = Math.round(Y + y * a);
+    ctx.fillStyle = col; ctx.fillRect(x0, y0, Math.max(1, Math.round(X + (x + w) * a) - x0), Math.max(1, Math.round(Y + (y + h) * a) - y0)); };
+  const band = ['#2a0a10', '#4a1016', '#6c171b'];
+  // the dojo wall: three crimson bands with checker rows between them
+  for (let y = 0; y < 38; y++) {
+    const b = y < 12 ? 0 : y < 14 ? -1 : y < 26 ? 1 : y < 28 ? -2 : 2;
+    if (b >= 0) P(0, y, W, 1, band[b]);
+    else { const lo = b === -1 ? 0 : 1; for (let x = 0; x < W; x++) P(x, y, 1, 1, band[(x + y) % 2 ? lo : lo + 1]); }
+  }
+  // the stone floor from the seam at y 38; the fighters' feet stand on G
+  P(0, 38, W, 1, '#9a9ca0'); P(0, 39, W, 1, '#5d5b67'); P(0, 40, W, H - 40, '#3e3c48');
+  for (let r = 0; 44 + r * 4 < H; r++) { const y = 44 + r * 4; P(0, y, W, 1, '#1e1f26'); for (let x = (r % 2 ? 3 : 9); x < W; x += 12) P(x, y - 3, 1, 3, '#1e1f26'); }
+  P(hx - 6, G + 1, 11, 1, '#1e1f26'); P(fx + 12, G + 1, 18, 1, '#1e1f26');
+  const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false;
+  // the orc faces left as drawn; the Martial Artist's dir 1 faces right
+  monsterPreview('201', X + fx * a, Y + fy * a, 32 * a, 34 * a, 0, 300, 'hurt', 0.5 * a);
+  drawPlayerPreview('5', null, null, 'atk2', 1, X + hx * a, Y + hy * a, a, 90, true);
+  ctx.imageSmoothingEnabled = sm;
+  // the spark, halfway between the fist and the orc's chest
+  { const x = hx + 11, y = hy - 14; P(x - 1, y - 1, 3, 3, '#ffffff');
+    for (let k = 2; k <= 4; k++) { const col = k < 4 ? '#ffd24a' : '#f77622'; P(x - k, y, 1, 1, col); P(x + k, y, 1, 1, col); P(x, y - k, 1, 1, col); P(x, y + k, 1, 1, col); }
+    for (const [dx, dy] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) P(x + dx, y + dy, 1, 1, '#ffd24a'); }
+  // the hit counter and the inputs, top-left on the wall, each glyph with a dark edge
+  const glyph = (ch, x, y, s, col) => { const g = S.font[ch], w = g[0].length;
+    for (let r = 0; r < 5; r++) for (let c = 0; c < w; c++) if (g[r][c] === '1') for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1]]) P(x + c * s + dx, y + r * s + dy, s, s, '#1e1f26');
+    for (let r = 0; r < 5; r++) for (let c = 0; c < w; c++) if (g[r][c] === '1') P(x + c * s, y + r * s, s, s, col);
+    return w * s + s; };
+  { let x = ox + 3; for (const ch of String(S.hits)) x += glyph(ch, x, 3, 2, '#ffd24a'); x += 1; for (const ch of 'HITS') x += glyph(ch, x, 7, 1, '#ffffff'); }
+  { const iy = 16, X0 = ox + 1, Wc = '#ffffff';
+    const cap = (x, draw) => { P(x, iy, 7, 7, '#1e1f26'); P(x + 1, iy + 1, 5, 5, '#3e3c48'); P(x + 1, iy + 1, 5, 1, '#5d5b67'); draw(x + 1, iy + 1); };
+    cap(X0, (x, y) => { P(x + 2, y, 1, 4, Wc); P(x + 1, y + 2, 3, 1, Wc); P(x + 2, y + 4, 1, 1, Wc); });
+    cap(X0 + 8, (x, y) => { P(x + 1, y + 1, 1, 1, Wc); P(x + 2, y + 2, 1, 1, Wc); P(x + 3, y + 3, 1, 1, Wc); P(x + 1, y + 3, 3, 1, Wc); P(x + 3, y + 1, 1, 3, Wc); });
+    cap(X0 + 16, (x, y) => { P(x, y + 2, 4, 1, Wc); P(x + 2, y + 1, 1, 3, Wc); P(x + 4, y + 2, 1, 1, Wc); });
+    P(X0 + 25, iy + 3, 3, 1, '#ffd24a'); P(X0 + 26, iy + 2, 1, 3, '#ffd24a');
+    const btn = (x, col, hi) => { P(x + 1, iy, 5, 7, '#1e1f26'); P(x, iy + 1, 7, 5, '#1e1f26'); P(x + 1, iy + 1, 5, 5, col); P(x + 2, iy + 1, 3, 1, hi); P(x + 1, iy + 2, 1, 2, hi); };
+    btn(X0 + 30, '#e43b44', '#ff9a9a'); btn(X0 + 38, '#4ea8ff', '#bfe6ff'); }
+}
 {
   const base = hsPortrait;
   hsPortrait = (F, P, cx, cy, rx, ry, k, now, c) => {
     const th = hsTheme(c);
+    if (th === 'chain' && F.win) {
+      // back from the portrait's centre to the card's corner (k = screen px per art px), then the window
+      const s = k / F.grid, x = cx - F.port[0] * s, y = cy - F.port[1] * s, [w0, h0, w1, h1] = F.win;
+      const X = x + w0 * k, Y = y + h0 * k;
+      ctx.save(); ctx.beginPath(); ctx.rect(X, Y, (w1 - w0) * k, (h1 - h0) * k); ctx.clip();
+      try { ivChainScene(X, Y, k, w1 - w0, h1 - h0); } catch (e) { console.warn('ivChainScene', e); }
+      ctx.restore(); return;
+    }
     if (th === 'armoury' || th === 'chain') return;
     return base(F, P, cx, cy, rx, ry, k, now, c);
   };
@@ -78,17 +136,17 @@ HS_LADDERS.armoury = [[1, 'Six gates'], [3, 'Gate rain'], [5, 'Quick fire'], [7,
 // (2026-12-03 rework: the gates stay open, follow you and chase the foes; lvbalance.js moves these steps to levels 1-5 and sets
 // the damage; the shares here only say how a cast's damage is split, the whole cast's damage is shared out over its weapons)
 HS_POWER_SETS.armoury = [
-  [1, 'Six gates', L => `open behind you for ${Math.round(IVG.openMs(L) / 1000)} s, following you; each fires at the foes near you`, 1, 1],
+  [1, 'Fifteen gates', L => `open one after another behind you for ${Math.round(IVG.openMs(L) / 1000)} s, following you; each fires at the foes near you`, 1, 1],
   [3, 'Gate rain', 'gates open over far foes and drop blades on them', null, 0],
   [5, 'Quick fire', 'the gates fire faster', null, 0],
   [7, 'The great gate', 'a great gate drops a giant blade on the strongest foe', null, 0],
-  [10, 'Twelve gates', L => 'twelve gates open, growing every level', null, 0],
+  [10, 'The longest gates', L => `the gates stay open ${Math.round(IVG.openMs(L) / 1000)} s`, null, 0],
 ];
 HS_LADDERS.chain = [[1, 'Ground, air, slam'], [3, 'Longer air string'], [5, 'Wider slam'], [7, 'Combo cast'], [10, ivName('chain', 'spell')]];
 HS_POWER_SETS.chain = [
-  [1, 'Ground, air, slam', 'always on: two blows, a launcher you leap after, air blows, then a slam into the ground', null, 0],
-  [3, 'Longer air string', 'always on: more blows in the air before the slam', null, 0],
-  [5, 'Wider slam', 'always on: the slam\'s shockwave reaches further', null, 0],
+  [1, 'Ground, air, slam', 'always on: launcher, 4 air blows, then a slam', null, 0],
+  [3, 'Longer air string', 'always on: 6 blows in the air before the slam', null, 0],
+  [5, 'Wider slam', 'always on: 8 air blows, a wider slam shockwave', null, 0],
   [7, 'Combo cast', 'always on: Q / E / R cast in a combo of 5 or more hit 20% harder', null, 0],
   [10, ivName('chain', 'spell'), L => 'key 4: lift every foe round you and slam them down, growing every level', L => 1 + L * 0.08, 1],
 ];
@@ -129,7 +187,30 @@ if (typeof LCAST === 'object') {
 // (8 s at LV 1, 15 s by LV 10), hang in an arc behind you and move with you, and each fires again and again: a weapon that
 // chases its foe until it lands. The cooldown starts when they close. Weapons are pre-turned pixel pictures (ivWeaponPic).
 const IVG = { open: 180, close: 220, poke: 220, speed: 360, life: 1600, fire: 800, fireFast: 560, rain: 1800, range: L => 210 + L * 4,
-  openMs: L => Math.min(15000, 8000 + (L - 1) * 778) };
+  openMs: L => Math.min(15000, 8000 + (L - 1) * 778),
+  // ONE AFTER ANOTHER (2026-12-05, the user: "the portal is suppose to randomly apear 1 after another", then "A, build it"): the
+  // gates used to open together in a neat arc. Now each opens on its own in a random order, gap ms apart (gapMany with 12), at its
+  // own random spot in a loose cloud behind you (an angle in an, a distance in r, at least apart px from the others), keeps that
+  // spot while it follows you, fires only once it is open, and they close one by one in another random order.
+  gap: [120, 180], gapMany: [80, 120],
+  // FIFTEEN, NEVER TOUCHING, FIRING FASTER (2026-12-05, the user: "base 15 gates and no gates overlap they pick up speed longer the
+  // gate are open caps firing speed 15%", then "15, build it"): count gates at every level (it was 6, 12 from LV 10). Their spots
+  // are picked at random from a honeycomb of slots behind you, slot px apart on screen (a ring is 19 px across, so none touch),
+  // inside a half-ellipse cloud (cloud: half-width, height; hole: the space kept clear round the hero); the nearest near slots
+  // are drawn from, so the cloud stays close. Each fires faster the longer the gates have been open, up to rampMax (+15%).
+  count: 15, slot: 22, cloud: [104, 76], hole: [30, 24], near: 26, rampMax: 0.15 };
+// the honeycomb of slots behind the caster (screen offsets from the spot above their head), nearest first
+const IVG_SLOTS = (() => {
+  const S = [], s = IVG.slot, h = s * Math.sqrt(3) / 2, [cw, ch] = IVG.cloud, [hw, hh] = IVG.hole;
+  for (let row = 0; row * h <= ch + 8; row++) for (let x = -cw; x <= cw; x += s) {
+    const ox = x + (row & 1 ? s / 2 : 0), oy = 8 - row * h;
+    if ((ox / cw) ** 2 + ((oy - 8) / ch) ** 2 > 1 || (ox / hw) ** 2 + ((oy - 8) / hh) ** 2 < 1) continue;
+    S.push({ ox, oy });
+  }
+  return S.sort((p, q) => Math.hypot(p.ox, p.oy * 1.3) - Math.hypot(q.ox, q.oy * 1.3));
+})();
+// a gate's spot behind the caster, from its own slot (dv: the way they face)
+function ivGateSpot(a, g, dv) { return { x: a.x + g.ox - dv[0] * 14, y: a.y - 34 + g.oy - dv[1] * 8 - (a.z || 0) }; }
 // (this file loads after levelcast.js, whose castSpell wrapper adds the cut-in and the big layers: these two casts never reach it,
 // so they call its spectacle themselves, the same way it would)
 {
@@ -152,13 +233,26 @@ function ivGatesCast(world, a, sp, link, boost) {
   const L = sp.hlv || 1, Lr = sp.hlvShown || L, { b } = ivKit(world, a, sp, link, boost, 'holy');
   a.castLen = 500;
   world.spellName = { str: (L >= 10 ? `${ivName('armoury', 'spell')} · LV ${L}` : ivName('armoury', 'spell')).toUpperCase(), col: IVC.armoury.col, t: 2000, team: a.team, big: true };
-  const n = L >= 10 ? 12 : 6, open = IVG.openMs(Lr), every = L >= 5 ? IVG.fireFast : IVG.fire;
+  const n = IVG.count, open = IVG.openMs(Lr), every = L >= 5 ? IVG.fireFast : IVG.fire;
   // one cast's damage, shared out over every weapon it is expected to throw (the gates, the rain, the great gate's blade x4)
-  const shots = n * open / every + (L >= 3 ? open / IVG.rain : 0) + (L >= 7 ? 4 : 0);
+  // (the fire speeds up evenly to +rampMax over the open time: on average half that)
+  const shots = n * open / every * (1 + IVG.rampMax / 2) + (L >= 3 ? open / IVG.rain : 0) + (L >= 7 ? 4 : 0);
   for (const f of world.fx) if (f.ivGates && f.mine === (a.kind === 'player')) f.open = Math.min(f.open, f.t);   // (older gates close)
   const W = IVC.weapons, w0 = Math.floor(Math.random() * W.length), G = { ivGates: true, mine: a.kind === 'player', owner: a, t: 0, open, dur: open + IVG.close + IVG.life,
     n, every, per: b / shots, el: 'holy', L, gates: [], drops: [], blades: [], rainT: IVG.rain * 0.4, great: L >= 7 ? 1100 : -1, fastUntil: 0, W0: w0 };
-  for (let i = 0; i < n; i++) G.gates.push({ x: a.x, y: a.y - 30, cool: 260 + (i / n) * every, w: W[(w0 + i * 3) % W.length], ang: Math.PI * 0.5 });
+  // (each gate: its own spot, kept clear of the others; its own moment to open and to close, in random orders)
+  const rr = ([lo, hi]) => lo + Math.random() * (hi - lo), gapR = n > 6 ? IVG.gapMany : IVG.gap, dv0 = DV[a.dir] || [1, 0];
+  const order = [...Array(n).keys()].sort(() => Math.random() - 0.5), shut = [...Array(n).keys()].sort(() => Math.random() - 0.5);
+  const openAt = [], closeOff = []; let at = 0, cl = 0;
+  for (const i of order) { openAt[i] = at; at += rr(gapR); }
+  for (const i of shut) { closeOff[i] = cl; cl += rr(gapR); }
+  const slots = IVG_SLOTS.slice(0, Math.max(n, IVG.near)).sort(() => Math.random() - 0.5);
+  for (let i = 0; i < n; i++) {
+    const sl = slots[i % slots.length];
+    const g = { ox: sl.ox, oy: sl.oy, openAt: openAt[i], closeOff: closeOff[i], cool: openAt[i] + IVG.open + 120 + Math.random() * every * 0.5, w: W[(w0 + i * 3) % W.length], ang: Math.PI * 0.5 };
+    Object.assign(g, ivGateSpot(a, g, dv0)); G.gates.push(g);
+  }
+  G.closeSpan = cl; G.dur += cl;
   world.fx.push(G);
   // the cooldown counts from when the gates close (lvslot.js set it from now)
   if (window.GAME && GAME.world && a === GAME.world.player && typeof LV === 'object') { LV.readyAt += open; LV.cdMax = (LV.cdMax || 0) + open; }
@@ -174,10 +268,9 @@ function ivGatesTick(w, G, dt) {
   const fast = G.t < G.fastUntil ? 0.5 : 1;
   G.gates.forEach((g, i) => {
     if (a) {
-      // an arc in the air behind you, two rows, moving with you
-      const t = G.n > 1 ? i / (G.n - 1) : 0.5, an = Math.PI * (1.12 + 0.76 * t), r = 40 + (i % 2) * 16;
-      const tx = a.x + Math.cos(an) * r - dv[0] * 14, ty = a.y - 34 + Math.sin(an) * r * 0.7 - dv[1] * 8 - (a.z || 0);
-      const k = Math.min(1, dt / 120); g.x += (tx - g.x) * k; g.y += (ty - g.y) * k;
+      // its own spot in the cloud behind you, moving with you (a gate not open yet waits there, unseen)
+      const { x: tx, y: ty } = ivGateSpot(a, g, dv);
+      const k = G.t < (g.openAt || 0) ? 1 : Math.min(1, dt / 120); g.x += (tx - g.x) * k; g.y += (ty - g.y) * k;
     }
     if (!opening) return;
     // each gate takes its own foe: the i-th nearest, so the volley spreads
@@ -186,7 +279,7 @@ function ivGatesTick(w, G, dt) {
     if (foe) g.ang = Math.atan2(foe.y - 12 - (foe.z || 0) - g.y, foe.x - g.x);
     g.cool -= dt; if (g.cool > 0) return;
     if (!foe) { g.cool = 160; return; }
-    g.cool = G.every * fast * (0.85 + Math.random() * 0.3);
+    g.cool = G.every * fast * (0.85 + Math.random() * 0.3) / (1 + IVG.rampMax * Math.min(1, G.t / G.open));
     G.blades.push({ x: g.x, y: g.y, foe, w: g.w, base: G.per, age: 0, ang: g.ang });
     g.w = IVC.weapons[(IVC.weapons.indexOf(g.w) + 5) % IVC.weapons.length];
   });
@@ -220,13 +313,15 @@ function ivGatesTick(w, G, dt) {
     bl.ang = Math.atan2(dy, dx); bl.x += dx / d * step; bl.y += dy / d * step;
     return true;
   });
-  if (!opening && !G.blades.length && G.t > G.open + IVG.close) G.dur = 0;
+  if (!opening && !G.blades.length && G.t > G.open + (G.closeSpan || 0) + IVG.close) G.dur = 0;
 }
 {
   const base = stepWorld;
   stepWorld = (w, dt, inputFor) => { const r = base(w, dt, inputFor); try { for (const f of w.fx) if (f.ivGates) ivGatesTick(w, f, dt); } catch (e) { console.warn('ivGates', e); } return r; };
 }
-// a gate's ring, drawn once per size and ripple step on its own little canvas (the pixels of a gate: gold rim, amber ripple, dark core)
+// a gate's ring, drawn once per size and ripple step on its own little canvas (the pixels of a gate: a solid gold rim and
+// see-through amber ripples). 2026-12-03, the user: "the portal needs to be transparent but can see the ripples": the inside
+// used to be a dark brown fill with a near-black core; now nothing is painted between the ripples, so the ground shows through.
 const IVG_RING = {};
 function ivRing(R, step) {
   const key = R + ':' + step; if (IVG_RING[key]) return IVG_RING[key];
@@ -234,9 +329,13 @@ function ivRing(R, step) {
   for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
     const d = Math.hypot(dx, dy * 1.15); if (d > R + 0.5) continue;
     const rip = Math.sin(d * 1.3 - step * 0.9);
-    g.fillStyle = d > R - 0.9 ? '#fff0a8' : d > R - 1.9 ? '#f0b838' : d > R - 2.9 ? '#a05a10' : rip > 0.6 ? '#ffcf5a' : rip > 0.1 ? '#c07818' : d < R * 0.35 ? '#2a1004' : '#6a3408';
-    g.fillRect(dx + R, dy + R, 1, 1);
+    let col = null, al = 1;
+    if (d > R - 0.9) col = '#fff0a8'; else if (d > R - 1.9) col = '#f0b838'; else if (d > R - 2.9) col = '#a05a10';
+    else if (rip > 0.6) { col = '#ffcf5a'; al = 0.7; } else if (rip > 0.1) { col = '#c07818'; al = 0.35; }
+    if (!col) continue;
+    g.globalAlpha = al; g.fillStyle = col; g.fillRect(dx + R, dy + R, 1, 1);
   }
+  g.globalAlpha = 1;
   return (IVG_RING[key] = c);
 }
 // CRISP WEAPONS (2026-12-03, the user: "fix the pixel of the weapons a bit"): a weapon used to be turned to any angle and resized
@@ -258,9 +357,13 @@ function ivWeapon(i, x, y, ang, k = 1) {
   const s = c.width * k; ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(c, Math.round(x - s / 2), Math.round(y - s / 2), s, s); ctx.restore();
 }
 function ivGatesDraw(G) {
-  const t = G.t, o = t < IVG.open ? t / IVG.open : t > G.open ? Math.max(0, 1 - (t - G.open) / IVG.close) : 1, rip = Math.floor(t / 80) % 7;
-  if (o > 0.05) for (const g of G.gates) {
-    const R = Math.max(1, Math.round(9 * o)), ring = ivRing(R, rip); ctx.drawImage(ring, Math.round(g.x - R), Math.round(g.y - R));
+  const t = G.t, rip = Math.floor(t / 80) % 7;
+  for (const g of G.gates) {
+    // (each gate grows open at its own moment and shuts at its own moment)
+    const tg = t - (g.openAt || 0), oc = G.open + (g.closeOff || 0);
+    const og = tg < 0 ? 0 : tg < IVG.open ? tg / IVG.open : t > oc ? Math.max(0, 1 - (t - oc) / IVG.close) : 1;
+    if (og <= 0.05) continue;
+    const R = Math.max(1, Math.round(9 * og)), ring = ivRing(R, rip); ctx.drawImage(ring, Math.round(g.x - R), Math.round(g.y - R));
     // the next weapon pokes out of its gate toward its foe just before it flies
     if (t < G.open && g.cool < IVG.poke) { const p = 1 - Math.max(0, g.cool) / IVG.poke; ivWeapon(g.w, g.x + Math.cos(g.ang) * 4 * p, g.y + Math.sin(g.ang) * 4 * p, g.ang); }
   }
@@ -291,10 +394,11 @@ function ivChainLv(a) {
 }
 // THE COMBO (2026-12-03, the user: "Chain changes your actual combo and goes from basic to an air attack in to a slam", the hero
 // "leaps up too", then BUILD IT). While the card is in the level slot the attack button runs one string, from level 1: two
-// ground blows; the launcher throws the foe up and you leap after it; air blows keep it hanging (IVCH.air: 2, then 3, then 4);
+// ground blows; the launcher throws the foe up and you leap after it; air blows keep it hanging (IVCH.air: 4, then 6, then 8);
 // the next press dives and slams it into the ground, a shockwave hitting the foes beside it (wider later). Dash cancels as ever.
 // A launcher that lifts nothing starts the string again on the ground. Not for the ranged styles (mage, archer).
-const IVCH = { air: L => (L >= 5 ? 4 : L >= 3 ? 3 : 2), lift: 42, rise: 220, dive: 420, slamR: L => (L >= 5 ? 46 : 32), slamK: 1.8 };
+// (2026-12-05, the user: "longer air combo into the slam", picked twice as many air blows: 4, then 6, then 8)
+const IVCH = { air: L => (L >= 5 ? 8 : L >= 3 ? 6 : 4), lift: 42, rise: 220, dive: 420, slamR: L => (L >= 5 ? 46 : 32), slamK: 1.8 };
 const ivChainOn = a => { const L = ivChainLv(a); return L && a.style !== 'mage' && a.style !== 'archer' ? L : 0; };
 {
   const pf = playerFree;
@@ -336,6 +440,8 @@ const ivChainOn = a => { const L = ivChainLv(a); return L && a.style !== 'mage' 
     if (r === false || def.dead) return r;
     if (att.anim === 'atk3' && att.ivN === 3 && def.state === 'air') { att.ivUp = 1; att.ivZ = att.ivZ || 0; }   // the launcher: leap after it
     else if (att.ivUp && was && def.state === 'air') { def.vz = Math.max(def.vz || 0, 80); def.juggled = Math.max(0, (def.juggled || 0) - 0.6); }   // air blows: it hangs
+    // (2026-12-05: with 8 air blows each blow's pop carried the foe up to ~50 px over the hero, so it hangs just above them)
+    if (att.ivUp && was && def.state === 'air' && def.z > IVCH.lift + 12) def.vz = Math.min(def.vz || 0, 10);
     return r;
   };
 }

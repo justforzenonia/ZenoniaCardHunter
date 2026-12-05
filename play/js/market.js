@@ -1,16 +1,18 @@
 'use strict';
 // THE MARKET (2026-11-19, the user: "let's add a menu where people can sell/trade cards and gears"; they chose a shared market board).
-// A MARKET tile on the hub opens it. Three tabs:
+// A MARKET tile on the hub opens it. Its tabs:
 //   CARDS / GEAR  every card / gear listing on this game server (tools/serve.py /market/*): buy one with Enter twice (or two clicks).
 //             A listing of your own shows YOURS. SORT (the button or F, on every tab): newest, price low / high, best rank, name.
-//   SELL      your spare cards and gear (not in your deck, spells, fusion, loadouts or locked, not worn or held by your partner):
+//   SELL CARDS / SELL GEAR (2026-12-04, the user: "sell option has both gear and cards lets seperate that": one SELL tab
+//             listed both mixed together)
+//             your spare cards / gear (not in your deck, spells, fusion, loadouts or locked, not worn or held by your partner):
 //             ← → set a price (it starts at twice the item's worth), Enter twice lists it; S twice QUICK SELLS it to the game
 //             for its worth, no buyer needed.
 //   MY STALL  your listings (Enter twice takes one back). Gold from sales, and listings a week old, are collected each time
 //             you open the market.
 // The item leaves your save when you list it and comes back if the server says no. Each item gets a fresh id with its new owner.
 // Every player is known to the server by pr.mid (made once) and their hero's name.
-const MKT = { F: { x: 34, y: 26, w: 572, h: 300 }, rows: 6, rowH: 36, tabs: ['CARDS', 'GEAR', 'SELL', 'MY STALL'],
+const MKT = { F: { x: 34, y: 26, w: 572, h: 300 }, rows: 6, rowH: 36, tabs: ['CARDS', 'GEAR', 'SELL CARDS', 'SELL GEAR', 'MY STALL'],
   // (2026-11-19, the user: "have a sorting in market and separate card and gear tab in market": BROWSE and its F filter became CARDS and
   // GEAR tabs; SORT, the button or F, orders any list)
   sorts: ['NEWEST', 'PRICE: LOW', 'PRICE: HIGH', 'BEST RANK', 'NAME A-Z'], confirm: 3500, maxPrice: 9999999 };
@@ -25,12 +27,12 @@ const cardWorth = c => Math.round(MKT_WORTH.card * Math.pow((c.tier || 0) + 1, 2
 const mktWorth = (kind, it) => kind === 'card' ? cardWorth(it) : (typeof gearPrice === 'function' ? Math.round(gearPrice(it) * MKT_WORTH.k) : typeof sellGear === 'function' ? sellGear(it) : 10);
 const mktRound = v => { const e = Math.pow(10, Math.max(0, Math.floor(Math.log10(Math.max(1, v))) - 1)); return Math.max(1, Math.round(v / e) * e); };
 // the cards and gear you can sell: nothing in use
-function mktSellables(pr) {
+function mktSellables(pr, kind) {
   const kept = typeof soulKeptUids === 'function' ? soulKeptUids(pr) : new Set([...(pr.deck || []), ...(pr.spells || []), pr.fusion]);
   const cards = (pr.cards || []).filter(c => !kept.has(c.uid)).map(c => ({ kind: 'card', it: c }));
   const worn = new Set(GEAR_SLOTS.map(s => pr.eq && pr.eq[s]).filter(Boolean));
   const gear = (pr.gear || []).filter(g => !worn.has(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
-  return [...cards, ...gear].sort((a, b) => (b.it.tier || 0) - (a.it.tier || 0));
+  return (kind === 'card' ? cards : kind === 'gear' ? gear : [...cards, ...gear]).sort((a, b) => (b.it.tier || 0) - (a.it.tier || 0));
 }
 function mktTake(pr, kind, it) {   // the item leaves your save
   if (kind === 'card') { pr.cards = (pr.cards || []).filter(c => c !== it); pr.deck = (pr.deck || []).filter(u => u !== it.uid); }
@@ -75,12 +77,14 @@ function mktConfirm(game, m, key, msg, col) {
   if (m.askKey === key && now - m.ask < MKT.confirm) { m.askKey = null; return true; }
   m.askKey = key; m.ask = now; game.toast(msg, col || '#ffe9a8'); return false;
 }
+// which tab is which: 0 CARDS, 1 GEAR (buying), 2 SELL CARDS, 3 SELL GEAR, 4 MY STALL
+const mktIsSell = m => m.tab === 2 || m.tab === 3, mktSellKind = m => (m.tab === 2 ? 'card' : 'gear');
 // the rows each tab shows
 function mktRows(game, m) {
   const pr = game.profile, me = mktId(pr);
   let rows; mktSort.idx = new Map((m.list || []).map((L, i) => [L.id, i]));
   if (m.tab <= 1) rows = (m.list || []).filter(L => L.kind === (m.tab === 0 ? 'card' : 'gear')).map(L => ({ L, kind: L.kind, it: L.item, mine: L.mine || L.seller === me }));
-  else if (m.tab === 2) rows = mktSellables(pr);
+  else if (mktIsSell(m)) rows = mktSellables(pr, mktSellKind(m));
   else rows = (m.list || []).filter(L => L.mine || L.seller === me).map(L => ({ L, kind: L.kind, it: L.item, mine: true }));
   return mktSort(rows, m.sort || 0);
 }
@@ -92,8 +96,11 @@ function mktSort(rows, how) {
   return how === 0 && !rows.some(r => r.L) ? rows : rows.slice().sort(by);
 }
 const mktRow = i => ({ x: MKT.F.x + 14, y: MKT.F.y + 46 + i * MKT.rowH, w: MKT.F.w - 28, h: MKT.rowH - 4 });
-const mktTab = i => ({ x: MKT.F.x + 14 + i * 100, y: MKT.F.y + 14, w: 96, h: 20 });
-const mktSortBtn = () => ({ x: MKT.F.x + 416, y: MKT.F.y + 15, w: 88, h: 18 });
+const mktTab = i => ({ x: MKT.F.x + 14 + i * 80, y: MKT.F.y + 14, w: 78, h: 20 });
+// (2026-12-04, words overlapping on a phone: Large text made "SORT: PRICE: HIGH" wider than its 88 px button and the gold ran
+// into it. The button is now as wide as its longest label at the current text size, right-aligned in the frame, and the gold
+// moved up to the title line.)
+const mktSortBtn = () => { const w = Math.ceil(Math.max(...MKT.sorts.map(s => textW(`SORT: ${s}`, 7)))) + 14; return { x: MKT.F.x + MKT.F.w - 14 - w, y: MKT.F.y + 15, w, h: 18 }; };
 const mktBtn = (i, n = 2) => { const w = 150, gap = 10, x0 = MKT.F.x + MKT.F.w - 14 - n * w - (n - 1) * gap; return { x: x0 + i * (w + gap), y: MKT.F.y + MKT.F.h - 34, w, h: 22 }; };
 function mktBuy(game, m, r) {
   const pr = game.profile;
@@ -157,7 +164,7 @@ function updateMarket(game, m, dt) {
     for (let i = 0; i < MKT.rows; i++) { const B = mktRow(i), idx = m.scroll + i; if (idx < n && clicked(B.x, B.y, B.w, B.h)) { if (m.cur === idx) k.ok = true; m.cur = idx; } }
   }
   const r = rows[m.cur];
-  if (m.tab === 2 && r) {   // the price of the picked item
+  if (mktIsSell(m) && r) {   // the price of the picked item
     const key = r.it.uid; if (m.priceFor !== key) { m.priceFor = key; m.price = mktRound(mktWorth(r.kind, r.it) * 2); }
     const step = mktRound(Math.max(10, m.price * 0.1));
     if (k.l) m.price = Math.max(1, m.price - step); if (k.r) m.price = Math.min(MKT.maxPrice, m.price + step);
@@ -165,7 +172,7 @@ function updateMarket(game, m, dt) {
     if (clicked(B0.x, B0.y, B0.w, B0.h)) mktQuickSell(game, m, r); else if (clicked(B1.x, B1.y, B1.w, B1.h)) k.ok = true;
     if (hit('KeyS') && !m.busy) mktQuickSell(game, m, r);
   }
-  if (k.ok && r && !m.busy) { if (m.tab <= 1) mktBuy(game, m, r); else if (m.tab === 2) mktList(game, m, r); else mktCancel(game, m, r); }
+  if (k.ok && r && !m.busy) { if (m.tab <= 1) mktBuy(game, m, r); else if (mktIsSell(m)) mktList(game, m, r); else mktCancel(game, m, r); }
 }
 function mktThumb(kind, it, x, y, now) {
   if (kind === 'card') { try { drawCardFront(it, x + 4, y + 1, 22, 30, now, { small: true }); } catch (e) {} }
@@ -176,14 +183,20 @@ function drawMarket(game, m, now) {
   ctx.fillStyle = 'rgba(8,5,3,0.72)'; ctx.fillRect(0, 0, VW, VH);
   ctx.fillStyle = typeof WIN_FILL !== 'undefined' ? WIN_FILL : '#22160f'; rrect(ctx, F.x, F.y, F.w, F.h, 8); ctx.fill();
   ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 1.2; rrect(ctx, F.x + 0.5, F.y + 0.5, F.w - 1, F.h - 1, 8); ctx.stroke();
-  MKT.tabs.forEach((t, i) => { const B = mktTab(i), on = m.tab === i; ctx.fillStyle = on ? '#b8740f' : 'rgba(60,40,24,0.95)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill(); ctx.strokeStyle = on ? '#ffe08a' : '#7a5a34'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke(); text(t, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? '#ffffff' : '#ffe9a8', 8.5); });
-  text(`${fmtG(pr.gold || 0)}`, F.x + F.w - 16, F.y + 24, '#ffd23f', 9, 'right');
+  // (a label too wide for its tab at Large text, or in another language, steps down to fit, never under 7)
+  MKT.tabs.forEach((t, i) => { const B = mktTab(i), on = m.tab === i; ctx.fillStyle = on ? '#b8740f' : 'rgba(60,40,24,0.95)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill(); ctx.strokeStyle = on ? '#ffe08a' : '#7a5a34'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
+    let sz = 8.5; while (sz > 7 && textW(t, sz) > B.w - 8) sz -= 0.5;
+    text(t, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? '#ffffff' : '#ffe9a8', sz); });
+  // your gold: on the title line, at the frame's top right, on a dark plate
+  { const g = fmtG(pr.gold || 0), gw = textW(g, 9) + 12, gx = F.x + F.w - 8 - gw, gy = F.y - 15;
+    ctx.fillStyle = 'rgba(20,12,6,0.95)'; rrect(ctx, gx, gy, gw, 14, 4); ctx.fill(); ctx.strokeStyle = '#7a5a34'; ctx.lineWidth = 1; rrect(ctx, gx + 0.5, gy + 0.5, gw - 1, 13, 4); ctx.stroke();
+    text(g, gx + gw / 2, gy + 7.5, '#ffd23f', 9); }
   { const B = mktSortBtn(), on = !!(m.sort || 0); ctx.fillStyle = on ? 'rgba(184,116,15,0.55)' : 'rgba(60,40,24,0.95)'; rrect(ctx, B.x, B.y, B.w, B.h, 9); ctx.fill(); ctx.strokeStyle = on ? '#ffe08a' : '#7a5a34'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 9); ctx.stroke();
     text(`SORT: ${MKT.sorts[m.sort || 0]}`, B.x + B.w / 2, B.y + B.h / 2 + 0.5, '#ffe9a8', 7); }
   // the list
-  if (m.err && m.tab !== 2) wrap(m.err, F.w - 80, 8).forEach((l, i) => text(l, F.x + F.w / 2, F.y + 120 + i * 13, '#ff9a8a', 8));
-  else if (m.loading && !m.list && m.tab !== 2) text('Opening the market…', F.x + F.w / 2, F.y + 130, '#c9b89a', 8);
-  else if (!rows.length) text(m.tab <= 1 ? `No ${m.tab === 0 ? 'cards' : 'gear'} for sale yet · list something in SELL` : m.tab === 2 ? 'Nothing spare to sell: cards in use and worn gear stay with you' : 'You have nothing listed', F.x + F.w / 2, F.y + 130, '#c9b89a', 8);
+  if (m.err && !mktIsSell(m)) wrap(m.err, F.w - 80, 8).forEach((l, i) => text(l, F.x + F.w / 2, F.y + 120 + i * 13, '#ff9a8a', 8));
+  else if (m.loading && !m.list && !mktIsSell(m)) text('Opening the market…', F.x + F.w / 2, F.y + 130, '#c9b89a', 8);
+  else if (!rows.length) text(m.tab <= 1 ? `No ${m.tab === 0 ? 'cards' : 'gear'} for sale yet · list something in SELL ${m.tab === 0 ? 'CARDS' : 'GEAR'}` : m.tab === 2 ? 'No spare cards to sell: cards in your deck, spells and loadouts stay with you' : m.tab === 3 ? 'No spare gear to sell: the gear you wear stays with you' : 'You have nothing listed', F.x + F.w / 2, F.y + 130, '#c9b89a', 8);
   for (let i = 0; i < MKT.rows; i++) {
     const idx = m.scroll + i, r = rows[idx]; if (!r) break;
     const B = mktRow(i), sel = m.cur === idx, it = r.it;
@@ -193,20 +206,21 @@ function drawMarket(game, m, now) {
     text(mktItemName(r.kind, it), B.x + 40, B.y + 11, typeof rankColor === 'function' ? rankColor(it.tier || 0, now) : '#ffffff', 9, 'left');
     text(mktSub(r.kind, it) + (r.L && m.tab <= 1 ? ` · from ${r.L.sname}` : ''), B.x + 40, B.y + 24, '#c9b89a', 7.5, 'left');
     if (m.tab <= 1) text(r.mine ? 'YOURS' : fmtG(r.L.price), B.x + B.w - 10, B.y + B.h / 2 + 0.5, r.mine ? '#8fffd0' : (pr.gold || 0) >= r.L.price ? '#ffd23f' : '#8a6a4a', 9, 'right');
-    else if (m.tab === 2) text(`worth ${fmtG(mktWorth(r.kind, it))}`, B.x + B.w - 10, B.y + B.h / 2 + 0.5, '#c9b89a', 8, 'right');
+    else if (mktIsSell(m)) text(`worth ${fmtG(mktWorth(r.kind, it))}`, B.x + B.w - 10, B.y + B.h / 2 + 0.5, '#c9b89a', 8, 'right');
     else text(`listed · ${fmtG(r.L.price)}`, B.x + B.w - 10, B.y + B.h / 2 + 0.5, '#ffd23f', 8.5, 'right');
   }
   if (rows.length > MKT.rows) text(`${m.scroll + 1}–${Math.min(rows.length, m.scroll + MKT.rows)} of ${rows.length}`, F.x + 20, F.y + F.h - 22, '#9a917c', 7, 'left');
-  // the SELL tab's price bar and buttons
+  // the SELL tabs' price bar and buttons
   const r = rows[m.cur];
-  if (m.tab === 2 && r && m.price != null) {
+  if (mktIsSell(m) && r && m.price != null) {
     text(`Price  < ${fmtG(m.price)} >`, F.x + 130, F.y + F.h - 22, '#ffe9a8', 9, 'left');
     const B0 = mktBtn(0), B1 = mktBtn(1);
     popupButton(Object.assign({}, B0, { label: `QUICK SELL ${fmtG(mktWorth(r.kind, r.it))}` }), now);
     popupButton(Object.assign({}, B1, { label: 'LIST ON MARKET', primary: true }), now);
   }
   const buyHelp = 'Q / E tabs · up / down choose · Enter buy (twice) · F sort · R refresh · Esc leave';   // (words, not arrow glyphs: those draw blank)
-  const help = [buyHelp, buyHelp, 'Q / E tabs · up / down choose · left / right price · Enter list (twice) · S quick sell (twice) · F sort · Esc leave', 'Q / E tabs · up / down choose · Enter take back (twice) · F sort · Esc leave'][m.tab];
+  const sellHelp = 'Q / E tabs · up / down choose · left / right price · Enter list (twice) · S quick sell (twice) · F sort · Esc leave';
+  const help = [buyHelp, buyHelp, sellHelp, sellHelp, 'Q / E tabs · up / down choose · Enter take back (twice) · F sort · Esc leave'][m.tab];
   text(help, VW / 2, F.y + F.h + 14, '#c9b89a', 7);
   if (typeof goldTitle === 'function') goldTitle('MARKET', F.x + F.w / 2, F.y - 8, 12, now);
 }

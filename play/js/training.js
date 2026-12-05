@@ -119,3 +119,123 @@ function drawTrainingPanel(w, now) {
   text('Y or click: next drill', x + W / 2, y + 81, 'rgba(255,233,168,0.6)', 6);
   text(GAME.tryBack ? 'Esc: back to where you were' : 'Esc: back to the hub', VW / 2, VH - 6, 'rgba(255,255,255,0.8)', 7);   // (tryBack: trying an Arcana from the book, arcanabook.js)
 }
+
+// ---------------------------------------------------------------- PRACTICE (2026-12-05)
+// The user: "a normal practice mode ... hitting the dummy to see how cards work". The Training Hall's first tab starts the
+// plain dummy with T0.practice = 'free' (MP full and no cooldowns, every frame) or 'real' (MP and cooldowns as in a fight).
+// The board shows what each card did: every cast is logged (TPRAC.cast), and every blow on the dummy is credited to the card
+// it came from. A spell's blow goes to the latest cast of the same element in the last few seconds, else the latest cast; a
+// plain blow goes to Attacks, and a parried bolt sent back to Reflected. The level card casts here too
+// (lvslot.js, levelcast.js). Y clears the board; Esc goes back to the hall.
+// (lv: true while the level slot's own castSpell runs)
+const TPRAC = { recent: 4000, rows: 4, cur: null, lv: false };
+const tpOn = w => !!(w && w.train && w.train.practice);
+function tpReset(T0) { Object.assign(T0, { total: 0, best: 0, last: 0, hits: [], cards: {}, casts: [], lastCard: null }); }
+// a cast to remember: its name, slot key and element (the level slot logs its own, from lvslot.js lvCast, as some level cards
+// fire their own code instead of castSpell)
+function tpLog(world, sp, key) {
+  const T0 = world && world.train; if (!T0 || !T0.practice || !sp) return;
+  const name = sp.name || 'Spell', cards = T0.cards = T0.cards || {};
+  const C = cards[name] = cards[name] || { name, key, el: sp.el, casts: 0, dmg: 0, n: 0 };
+  if (key) C.key = key; C.casts++;
+  (T0.casts = T0.casts || []).push({ name, el: sp.el, t: performance.now(), lv: key === '4' }); if (T0.casts.length > 12) T0.casts.shift();
+}
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, ...rest) => {
+    const T0 = world && world.train;
+    if (T0 && T0.practice && a === world.player && sp && !sp.echoed && !TPRAC.lv) {
+      // (the level card's own castSpell is already logged by its slot)
+      const lc = typeof lvCard === 'function' && lvCard(GAME.profile), lvName = lc && typeof cardSpell === 'function' ? cardSpell(lc).name : null;
+      if (!(lvName && sp.name === lvName)) tpLog(world, sp, a.castSlot != null ? ['Q', 'E', 'R'][a.castSlot] || '' : '');
+    }
+    return base(world, a, sp, ...rest);
+  };
+}
+// free practice: the MP a cast needs is there at the moment of casting (MP is held to its bar each frame, and some cards,
+// the goddesses' eclipses among them, cost more than a young hero's whole bar)
+function tpTopUp(world, a, sp) { if (world && world.train && world.train.practice === 'free' && a === world.player && sp) a.mp = Math.max(a.mp, sp.mp || 0); }
+{
+  const base = trySpells;
+  trySpells = (world, a, input, ...rest) => {
+    if (world && world.train && world.train.practice === 'free' && input && input.spell) for (let i = 0; i < 3; i++) if (input.spell[i]) tpTopUp(world, a, a.spells && a.spells[i]);
+    return base(world, a, input, ...rest);
+  };
+}
+{
+  const base = dealDamage;
+  dealDamage = (world, att, def, opts, ...rest) => {
+    if (!(def && def.dummy && tpOn(world))) return base(world, att, def, opts, ...rest);
+    const was = TPRAC.cur; TPRAC.cur = { att, opts: opts || {} };
+    try { return base(world, att, def, opts, ...rest); } finally { TPRAC.cur = was; }
+  };
+}
+// which card a blow on the dummy came from
+function tpCredit(world, dmg) {
+  const T0 = world.train, H = TPRAC.cur, o = (H && H.opts) || {}, now = performance.now(), cards = T0.cards = T0.cards || {};
+  let name;
+  if (o.reflected) name = 'Reflected';
+  else {
+    // a spell's blow: the latest cast of its element, else the latest cast; a blow that is not a plain melee one, just after a
+    // level card's cast, is that card's own effect (its stars, gates, slam)
+    const R = (T0.casts || []).filter(c => now - c.t < TPRAC.recent), lv = [...R].reverse().find(c => c.lv);
+    if (o.spell) { const pick = [...R].reverse().find(c => c.el === o.el) || R[R.length - 1]; name = pick ? pick.name : 'Other spells'; }
+    else if (!o.melee && lv) name = lv.name;
+    else name = 'Attacks';
+  }
+  const C = cards[name] = cards[name] || { name, key: '', el: o.el, casts: 0, dmg: 0, n: 0 };
+  C.dmg += dmg; C.n++;
+  if (name !== 'Attacks' && name !== 'Reflected') T0.lastCard = { name, el: C.el, dmg, t: now };
+}
+{
+  const base = dummyHit;
+  dummyHit = (world, def, dmg) => { base(world, def, dmg); if (tpOn(world)) tpCredit(world, dmg); };
+}
+{
+  const base = trainingTick;
+  trainingTick = (w, dt) => {
+    const T0 = w.train;
+    if (!T0 || !T0.practice) return base(w, dt);
+    // Y clears the board here (the drills stay on the DUMMY tab)
+    if (hit('KeyY') || T0.pick) { consume('KeyY'); T0.pick = false; tpReset(T0); }
+    T0.drill = 0;
+    if (T0.practice === 'free') {
+      // MP full, and never short of the dearest card's cost (a young hero's cards can cost more than their whole MP bar)
+      const p = w.player;
+      if (p) {
+        const lc = typeof lvCard === 'function' && lvCard(GAME.profile), costs = [...(p.spells || []), lc && cardSpell(lc)].filter(Boolean).map(sp => sp.mp || 0);
+        p.mp = Math.max(p.maxMp, ...costs); if (p.cds) for (let i = 0; i < p.cds.length; i++) p.cds[i] = 0;
+      }
+      if (typeof LV === 'object') LV.readyAt = 0;
+    }
+    return base(w, dt);
+  };
+}
+{
+  const base = drawTrainingPanel;
+  drawTrainingPanel = (w, now) => {
+    const T0 = w.train; if (!T0 || !T0.practice) return base(w, now);
+    T0.hits = T0.hits.filter(h => now - h[0] < TRAIN.window);
+    const dps = T0.hits.length ? T0.hits.reduce((s, h) => s + h[1], 0) / (TRAIN.window / 1000) : 0;
+    const list = Object.values(T0.cards || {}).filter(c => c.dmg > 0 || c.casts > 0).sort((a, b) => b.dmg - a.dmg).slice(0, TPRAC.rows);
+    const x = VW - 172, y = 8, W = 164, H = 76 + Math.max(1, list.length) * 10;
+    if (clicked(x, y, W, H)) T0.pick = true;
+    ctx.fillStyle = 'rgba(10,6,18,0.82)'; rrect(ctx, x, y, W, H, 6); ctx.fill(); ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
+    goldText(T0.practice === 'free' ? 'PRACTICE · FREE MP' : 'PRACTICE · REAL RULES', x + W / 2, y + 10, 8.5, { spacing: 1 });
+    const fmt = n => Math.round(n).toLocaleString('en-US');
+    const row = (lab, val, yy, col, lc) => { text(lab, x + 10, yy, lc || '#a8a0b8', 7, 'left'); text(val, x + W - 10, yy, col, 7.5, 'right'); };
+    row('Damage per second', fmt(dps), y + 24, '#ffd23f');
+    row('Total', fmt(T0.total), y + 35, '#8fffd0');
+    const L = T0.lastCard;
+    text('LAST CARD', x + 10, y + 48, '#9fd8ff', 7, 'left');
+    text(L ? `${L.name} · ${L.el || ''} · ${fmt(L.dmg)}`.replace(' ·  ·', ' ·') : 'cast a card at the dummy', x + W - 10, y + 48, L ? ((ELEMENTS[L.el] || {}).col || '#ffffff') : 'rgba(255,255,255,0.55)', 7, 'right');
+    text('BY CARD', x + 10, y + 60, '#9fd8ff', 7, 'left');
+    if (!list.length) text('nothing yet', x + W - 10, y + 71, 'rgba(255,255,255,0.55)', 7, 'right');
+    list.forEach((c, i) => {
+      const lab = c.key ? `${c.key}  ${c.name}` : c.name, val = c.name === 'Attacks' || c.name === 'Reflected' ? `${c.n} hits · ${fmt(c.dmg)}` : `${c.casts} cast${c.casts === 1 ? '' : 's'} · ${fmt(c.dmg)}`;
+      row(lab.length > 22 ? lab.slice(0, 21) + '…' : lab, val, y + 71 + i * 10, '#ffe9a8', '#e8e0f0');
+    });
+    text('Y or click: clear the board', x + W / 2, y + H - 5, 'rgba(255,233,168,0.6)', 6);
+    text(GAME.tryBack ? 'Esc: back to where you were' : 'I: bag and cards · Esc: back to the Training Hall', VW / 2, VH - 6, 'rgba(255,255,255,0.8)', 7);
+  };
+}

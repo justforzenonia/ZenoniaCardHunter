@@ -211,12 +211,13 @@ function lcBlockReason(game, a) {
     return base(game, w, a);
   };
 }
-// K11: in the arena (duels and training) the level slot does not cast (lvslot.js only casts in the world scene): say so
+// K11: in the arena (duels and the training drills) the level slot does not cast (lvslot.js lvSlotScene): say so. PRACTICE in the
+// Training Hall is the exception: the level card casts there (2026-12-05)
 {
   const base = stepWorld;
   stepWorld = (w, dt, inputFor) => {
     const g = window.GAME;
-    try { if (g && g.scene === 'arena' && !g.menu && w === g.world && w.player && hit(LV.key, LV.key2) && lvCard(g.profile)) lcWhy('level cards rest during arena fights'); } catch (e) {}
+    try { if (g && g.scene === 'arena' && !(w.train && w.train.practice) && !g.menu && w === g.world && w.player && hit(LV.key, LV.key2) && lvCard(g.profile)) lcWhy('level cards rest during arena fights'); } catch (e) {}
     return base(w, dt, inputFor);
   };
 }

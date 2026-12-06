@@ -184,17 +184,43 @@ const HS_INF = ['.##...##.', '#..#.#..#', '#...#...#', '#..#.#..#', '.##...##.']
 // pixels, centred on the orb's own pixel; an orb too small for the 9x5 shape (a tiny card) gets a 5x3 one. hsInfGeom gives the
 // shape, its block size and where it sits, so the small card's level can sit on the same line at the same height.
 const HS_INF_S = ['.#.#.', '#.#.#', '.#.#.'];
+// (2026-12-05, the user: "the infinity symbols aren't centred and aren't fitting in the circle frame in some of them", then BUILD IT)
+// Each frame's round opening, measured from its own art (a circle fitted to the ring's inner edge on 96 rays): its centre and
+// inner radius in the frame's units. F.orb was set by hand and was up to 1.5 art pixels off, with radii from 0.8 to 1.25 of the
+// real opening, so the same rule gave a different look on every card. The Heart's frame shares the Star's opening.
+const HS_HOLE = {
+  'assets/card_frame_pixel.png': [110.2, 13.1, 7.7], 'assets/mini_frame_pixel.png': [13.1, 11.6, 7.5],
+  'assets/card_frame_holy_pixel.png': [742.7, 82.4, 52.2], 'assets/mini_frame_holy_pixel.png': [93.6, 84.2, 56.4],
+  'assets/card_frame_thanks_pixel.png': [745.6, 88.2, 53.2], 'assets/mini_frame_thanks_pixel.png': [94.9, 84.8, 56.8],
+  'assets/card_frame_star_pixel.png': [746.3, 85.5, 46.2, 1], 'assets/mini_frame_star_pixel.png': [87.4, 86.3, 46.5, 1],
+  'assets/card_frame_heart_pixel.png': [746.6, 85.4, 46.2, 1], 'assets/mini_frame_heart_pixel.png': [87.4, 86.4, 46.4, 1],
+  'assets/card_frame_moon_pixel.png': [753.3, 83.8, 55.2, 1], 'assets/mini_frame_moon_pixel.png': [87, 85.9, 56.5, 1],
+  'assets/card_frame_portrait_pixel.png': [717.5, 83.5, 24.4], 'assets/mini_frame_portrait_pixel.png': [86.6, 85.9, 25.4],
+  'assets/card_frame_armoury_pixel.png': [524.8, 52.4, 37.3], 'assets/mini_frame_armoury_pixel.png': [63.5, 58.2, 40.4],
+  'assets/card_frame_chain_pixel.png': [525.6, 56, 41.2, 1], 'assets/mini_frame_chain_pixel.png': [64.5, 58.2, 41.4, 1] };
+// ONE RULE for every card: the ∞ is HS_INF_W of the opening's width (with its outline where that shows), its blocks are whole
+// DEVICE pixels (the canvas runs at the screen's own resolution, so a block is no longer 3 screen pixels at a time) and it is
+// centred on the opening's exact middle. A frame not in HS_HOLE falls back to F.orb.
+const HS_INF_W = 0.6;
+// The outline counts in the ∞'s width only where it can be seen (HS_HOLE's 4th value, 1): on the gold, purple and Armoury cards
+// the dark outline melts into the dark opening, while the Moon's and Chain's dark red on navy and the Star's and Heart's dark
+// outline on pale glass stand out, so there the rule measures the ∞ with its outline (checked side by side, 2026-12-05).
 function hsInfGeom(F, x, y, k) {
-  const [ox, oy, orr] = F.orb, ap = k * F.grid, ra = orr / F.grid, m = Math.max(1, Math.round(1.2 * ra / 9)), d = 2 * orr * k;
-  let pat = HS_INF, P = Math.max(1, Math.round(ap * m));
-  while (P > 1 && 9 * P > d * 0.8) P--;
-  if (9 * P > d * 1.05) pat = HS_INF_S;
-  const cw = pat[0].length, ch = pat.length, cx = Math.round(x + ox * k), cy = Math.round(y + oy * k);
-  return { pat, P, cw, ch, cx, cy, x0: cx - Math.round(cw * P / 2), y0: cy - Math.round(ch * P / 2), h: ch * P };
+  // (while a card turns over, the canvas is squeezed sideways: then the ∞ is drawn in the canvas's own units, unsnapped)
+  const [ox, oy, orr] = HS_HOLE[F.src] || F.orb, T0 = ctx.getTransform(), dev = Math.abs(T0.a - T0.d) < 1e-3 && !T0.b && !T0.c && T0.a > 0;
+  const T = dev ? T0 : { a: 1, e: 0, f: 0 }, s = T.a;
+  const cxD = (x + ox * k) * s + T.e, cyD = (y + oy * k) * s + T.f, dD = 2 * orr * k * s;
+  // (the block size nearest the rule, of the two whole sizes around it, as long as the ∞ with its outline stays inside the ring)
+  const u = (HS_HOLE[F.src] || [])[3] ? 11 : 9, t = dD * HS_INF_W / u;
+  let pat = HS_INF, P = dev ? [Math.floor(t), Math.ceil(t)].filter(p => p >= 1 && 11 * p <= dD * 0.95).sort((a, b) => Math.abs(a - t) - Math.abs(b - t))[0] || 1 : t;
+  if (11 * P > dD * 0.95) pat = HS_INF_S;
+  const cw = pat[0].length, ch = pat.length, rd = v => dev ? Math.round(v) : v, x0D = rd(cxD - cw * P / 2), y0D = rd(cyD - ch * P / 2);
+  // (device pixels for the drawing; cy and h in the canvas's own units, for the small card's level that sits on the ∞'s line)
+  return { pat, P, cw, ch, x0D, y0D, dev, cx: (x0D + cw * P / 2 - T.e) / s, cy: (y0D + ch * P / 2 - T.f) / s, h: ch * P / s };
 }
 function hsOrbInf(F, x, y, k, c) {
-  const G = hsInfGeom(F, x, y, k), { pat, P, cw, ch, x0, y0 } = G, ink = hsInk(c), on = (i, j) => j >= 0 && j < ch && pat[j][i] === '#';
-  ctx.save(); ctx.fillStyle = ink.line;
+  const G = hsInfGeom(F, x, y, k), { pat, P, cw, ch, x0D: x0, y0D: y0 } = G, ink = hsInk(c), on = (i, j) => j >= 0 && j < ch && pat[j][i] === '#';
+  ctx.save(); if (G.dev) ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = ink.line;
   for (let j = -1; j <= ch; j++) for (let i = -1; i <= cw; i++) if (!on(i, j) && (on(i - 1, j) || on(i + 1, j) || on(i, j - 1) || on(i, j + 1))) ctx.fillRect(x0 + i * P, y0 + j * P, P, P);
   for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) if (on(i, j)) { ctx.fillStyle = !on(i, j - 1) && j < ch / 2 - 0.5 ? ink.top : !on(i, j + 1) && j > ch / 2 ? shade(ink.mid, -0.22) : ink.mid; ctx.fillRect(x0 + i * P, y0 + j * P, P, P); }
   ctx.restore(); return G;
@@ -431,7 +457,13 @@ function hsLayerBig(c, F, P, ls, opt) {
     const next = hsLadder(c).find(([lv]) => lv > L), pv = cardPassives(c)[0];
     hsPxText(g, hsTheme(c) === 'heart' && typeof heartNextAt === 'function' ? `Next node: level ${heartNextAt(L)}` : next ? `Next: ${next[1]}` : `More power every level`, lmid, yy, gm, HSX.cream, 'center', lx1 - lx0 - 2 * ls); yy += step;
     if (pv) hsPxText(g, `${HS_SPECIES[hsTheme(c)] && pv.trait ? pv.trait : PASSIVES[pv.id].name} ${(PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1)).match(/[\d.]+%?/) || [''])[0]}`, lmid, yy, gm, HSX.cream, 'center', lx1 - lx0 - 2 * ls); yy += step;
-    { const tw = hsPxText(g, 'grows without end', lmid + 6 * ls, yy, gm, HSX.gold, 'center', lx1 - lx0 - 14 * ls); hsIcon(g, 'inf', Math.round(lmid + 6 * ls - tw / 2 - 11 * ls), yy - 2.5 * ls, ls, holy ? [pal.mid, pal.hi, pal.lo] : null); }
+    // "∞ grows without end": the ∞ and the words laid out together and centred in the panel (2026-12-05, the user: on the War God's
+    // Armoury the words ran under the stat box; its ladder box reached past the plate's drawn edge, invcards.js). Words that still
+    // don't fit at the smallest size say "grows forever".
+    { const iw = 9 * ls, gp = 2 * ls, room = lx1 - lx0 - iw - gp - ls;
+      let str = 'grows without end'; if (ctw(str, fitSize(str, room * HS_SC, hsSize(gm), 5)) / HS_SC > room) str = 'grows forever';
+      const tw = Math.min(room, ctw(str, fitSize(str, room * HS_SC, hsSize(gm), 5)) / HS_SC), xs = Math.round(lmid - (iw + gp + tw) / 2);
+      hsPxText(g, str, xs + iw + gp + tw / 2, yy, gm, HSX.gold, 'center', room); hsIcon(g, 'inf', xs, yy - 2.5 * ls, ls, holy ? [pal.mid, pal.hi, pal.lo] : null); }
     // the stat plate: a pixel sword, drop and hourglass beside their numbers
     const stat = (r, icon, str) => { if (icon === 'sword') { const [a0, b0, a1, b1] = R(r); hsPxText(g, `⚔${str}`, (a0 + a1) / 2, (b0 + b1) / 2, gm, '#ffe2b0', 'center', a1 - a0 - 4 * ls); return; }   // (power: the ⚔ every other card uses, 2026-11-27, the user: the sword symbol looked bad)
       const [x0, y0, x1, y1] = R(r), iw = HS_ICON[icon][0].length * ls, ih = HS_ICON[icon].length * ls, tw = hsTW(g, str, gm), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;

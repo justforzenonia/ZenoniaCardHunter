@@ -1476,7 +1476,8 @@ function drawShieldIcon(cx, cy, s) {
 function drawCardPopup(game, m, c, now) {
   const pr = game.profile;
   ctx.fillStyle = 'rgba(8,4,14,0.86)'; ctx.fillRect(0, 0, VW, VH);
-  drawCardFront(c, POP.x, POP.y, POP.W, POP.H, now, { detail: true, sel: true });
+  // an SSS+ card is foil here, leaning with the pointer (cardfoil.js); every other card, and every other screen, as before
+  if (!(c.tier === 9 && typeof foilCardPopup === 'function' && foilCardPopup(c, POP.x, POP.y, POP.W, POP.H, { detail: true, sel: true }))) drawCardFront(c, POP.x, POP.y, POP.W, POP.H, now, { detail: true, sel: true });
   const btns = cardPopupButtons(pr, c, m), n = m.stack ? m.stack.n : 1, used = m.stack ? m.stack.cards.filter(x => pr.deck.includes(x.uid)).length : 0;
   const px = POP.bx - 9, py = POP.y, pw = POP.bw + 18, ph = POP.ph, col = rankColor(c.tier, now), hc = col[0] === '#' ? col : '#ffd23f';   // (tints need a hex colour; the top rank cycles through hsl)
   if (!m.details) popupPanel(px, py, pw, ph, hc, now);

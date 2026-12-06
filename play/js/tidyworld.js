@@ -106,3 +106,55 @@ function tidyLamps(w) {
   const mo = makeOverworld;
   makeOverworld = (...a) => { const w = mo(...a); try { w.tidyLamps = tidyLamps(w); } catch (e) { console.warn('tidyLamps:', e); } return w; };
 }
+// NO INVISIBLE WALLS (2026-12-05, the user: "WAY TO MANY INVISIBLE WALLS", then BUILD IT). Many blocked tiles of the Wilds had
+// nothing on them. Most were left when a tree was taken away: placeSites (sites.js) clears the trees where a site goes, but their
+// trunk tiles stayed blocked, as thin walls in open grass. The rest were blocked grass in the maps themselves, and gaps in a map's
+// top or bottom row beside the lake. Once the Wilds are built, openWalls opens every such tile. A tile opens when:
+//   - it is blocked, inside a zone's area (never a town), and not its map's first or last column (the river banks);
+//   - nothing stands on it: no object's picture covers it, and it is not water or a river;
+//   - its own map draws plain ground there: no overlay (cliffs, ledges, lips) and a ground tile that is walkable elsewhere in that map;
+//   - it touches open ground (so a wall is opened from its open side, a tile at a time, until nothing is left).
+// A map's top or bottom row also opens where the tile beyond it is water (the water blocks there). Bridge landings are left alone,
+// because towngates.js puts its lamps and signs there. Mock-ups: _mockups/rivers_walls_*.jpg.
+const OPEN_WALLS = { passes: 12, landing: 4 };
+function openWalls(w) {
+  const map = w.map, W = map.w, H = map.h, cov = new Uint8Array(W * H);
+  for (const o of w.objects) {
+    const r = objRec(o.bank, o.fi);
+    if (r) { const x0 = o.x + r[4], y0 = o.y + r[5];
+      for (let ty = Math.max(0, Math.floor((y0 + 2) / T)); ty <= Math.min(H - 1, Math.floor((y0 + r[3] - 3) / T)); ty++) for (let tx = Math.max(0, Math.floor((x0 + 2) / T)); tx <= Math.min(W - 1, Math.floor((x0 + r[2] - 3) / T)); tx++) cov[ty * W + tx] = 1; }
+    const b = o.box; if (b) for (let ty = Math.max(0, Math.floor(b.y / T)); ty <= Math.min(H - 1, Math.floor((b.y + b.h) / T)); ty++) for (let tx = Math.max(0, Math.floor(b.x / T)); tx <= Math.min(W - 1, Math.floor((b.x + b.w) / T)); tx++) cov[ty * W + tx] = 1;
+    if (!r && !b) { const tx = Math.floor(o.x / T), ty = Math.floor(((o.bottom ?? o.y) - 4) / T); for (let dy = -2; dy <= 0; dy++) for (let dx = -1; dx <= 1; dx++) if (tx + dx >= 0 && ty + dy >= 0 && tx + dx < W && ty + dy < H) cov[(ty + dy) * W + tx + dx] = 1; }
+  }
+  const L = OPEN_WALLS.landing;
+  for (const bd of WILDS.bridges) if (bd) for (let ty = bd.y - L; ty <= bd.y + bridgeRows(bd) + L; ty++) for (let tx = bd.x0 - L; tx <= bd.x1 + L; tx++) if (tx >= 0 && ty >= 0 && tx < W && ty < H) cov[ty * W + tx] = 1;
+  const sol = (x, y) => x < 0 || y < 0 || x >= W || y >= H || !!map.solid[y * W + x];
+  const wet = (x, y) => waterAtPx(x * T + 8, y * T + 8) || inRiverAt(x * T + 8, y * T + 8);
+  const walk = new Map(), walkable = M => { let s = walk.get(M); if (!s) { s = new Set(); for (let i = 0; i < M.w * M.h; i++) if (!M.solid[i]) s.add(M.ground[i] & 0xff); walk.set(M, s); } return s; };
+  const plain = (R, x, y) => {   // the map (or stacked map) that draws (x, y): plain ground there?
+    let q = R; for (const u of R.subs || []) if (x >= u.ox && x < u.ox + u.w && y >= u.oy && y < u.oy + u.h) q = u;
+    const M = MAPS[q.map || q.key]; if (!M) return false; const i = (y - q.oy) * M.w + (x - q.ox); if (i < 0 || i >= M.w * M.h) return false;
+    return !(M.overlay[i] & 0xff) && walkable(M).has(M.ground[i] & 0xff);
+  };
+  const areas = REGIONS.filter(R => R.zone >= 0 && !R.town && !(typeof isGoddessTown === 'function' && isGoddessTown(R)));
+  const open = (x, y) => { map.solid[y * W + x] = 0; if (map.reach) map.reach[y * W + x] = 1; };
+  let n = 0;
+  for (let p = 0; p < OPEN_WALLS.passes; p++) {
+    let k = 0;
+    for (const R of areas) for (let y = R.oy + 1; y < R.oy + R.h - 1; y++) for (let x = R.ox + 1; x < R.ox + R.w - 1; x++) {
+      const i = y * W + x; if (!map.solid[i] || cov[i] || wet(x, y) || !plain(R, x, y)) continue;
+      if (!sol(x + 1, y) || !sol(x - 1, y) || !sol(x, y + 1) || !sol(x, y - 1)) { open(x, y); k++; }
+    }
+    n += k; if (!k) break;
+  }
+  for (const R of areas) for (const [y, out, inn] of [[R.oy, R.oy - 1, R.oy + 1], [R.oy + R.h - 1, R.oy + R.h, R.oy + R.h - 2]]) for (let x = R.ox + 1; x < R.ox + R.w - 1; x++) {
+    const i = y * W + x; if (!map.solid[i] || cov[i] || sol(x, inn) || !wet(x, out) || wet(x, y) || !plain(R, x, y)) continue;
+    open(x, y); n++;
+  }
+  w._grid = null;
+  return n;
+}
+{
+  const mo = makeOverworld;
+  makeOverworld = (...a) => { const w = mo(...a); try { w.openedWalls = openWalls(w); } catch (e) { console.warn('openWalls:', e); } return w; };
+}

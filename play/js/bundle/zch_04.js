@@ -3970,8 +3970,21 @@ function planter088(tint) {
   if (tint) { g.globalCompositeOperation = 'multiply'; g.fillStyle = tint; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(im, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); }
   return (PLANTER088[k] = c);
 }
+// TOWN CROSSINGS GET THE ROCKY BANKS TOO (2026-12-05, the user: "River doesnt have the edge i said all river edges needed", then BUILD IT).
+// Where a town meets Verdant Fields or Twilight Grove (Duskhollow, the outpost town's two crossings, Driftwood Shore) the river
+// had the old drawn lake shore. Now it is painted like the other 38 rivers there (paintRiver088). The town's wooden bridge, lamps
+// and signs (towngates.js) stay, so no planters here. Driftwood Shore keeps its own surf on the beach side (bank088Beach): rock
+// only on the grass side, the old painting clipped to the beach half. Mock-ups: _mockups/rivers_town_*.jpg, rivers_beach.jpg (B).
+const bank088Town = (a, b) => !!(a && b && a.zone < 0 !== b.zone < 0 && [a, b].some(R => R.zone >= 0 && BANK088.zones.includes(R.zone) && !R.town && greenLand(R)));
+const bank088Beach = R => !!R && R.key === 'beach';
 function paintRiver(g, i, y0, y1) {
-  if (bank088River(REGIONS[i], REGIONS[i + 1])) { const A = bank088Art(); if (A) return paintRiver088(g, i, y0, y1, A); }
+  const a = REGIONS[i], b = REGIONS[i + 1], A = (bank088River(a, b) || bank088Town(a, b)) ? bank088Art() : null;
+  if (!A) return paintRiverPlain(g, i, y0, y1);
+  paintRiver088(g, i, y0, y1, A);
+  const beach = bank088Beach(a) ? -1 : bank088Beach(b) ? 1 : 0;
+  if (beach) { const S = riverShape(i), mid = (S.x0 + S.x1) / 2; g.save(); g.beginPath(); g.rect(beach > 0 ? mid : mid - 1e5, y0 - 4 * T, 1e5, y1 - y0 + 8 * T); g.clip(); paintRiverPlain(g, i, y0, y1); g.restore(); }
+}
+function paintRiverPlain(g, i, y0, y1) {
   const S = riverShape(i), a = REGIONS[i];
   const r0 = Math.max(0, Math.floor(y0 / T) - 1), r1 = Math.min(WILDS.h - 1, Math.floor(y1 / T) + 1);
   const side = A => { const p = [[A[r0], r0 * T]]; for (let y = r0; y <= r1; y++) p.push([A[y], y * T + T / 2]); p.push([A[r1], (r1 + 1) * T]); return p; };

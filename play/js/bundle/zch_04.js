@@ -5407,6 +5407,14 @@ function tairShape(bank, fi) {
     let n = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (dark(x + dx, y + dy)) n++; if (n >= 6) panes.push(x, y); }
   return (TAIR_SHAPE[k] = { chim: chim && chim[1] < h * 0.45 ? chim : null, panes, ox: rec[4], oy: rec[5] });
 }
+// (2026-12-06, the user's lag report VPN34F: the houses were found by looking through every object in the world, ~44,700,
+// every frame while in a town. They are now picked out once and kept, found again when the list of objects changes or every 5 s.)
+const TAIR_HOUSES = new WeakMap();
+function tairHouses(world, now) {
+  const O = world.objects || []; let H = TAIR_HOUSES.get(O);
+  if (!H || H.n !== O.length || now - H.at > 5000 || now < H.at) { H = { n: O.length, at: now, list: O.filter(o => o.bank === TAIR.houses) }; TAIR_HOUSES.set(O, H); }
+  return H.list;
+}
 function tairTown(x) { if (typeof outpostAt === 'function') { const O = outpostAt(x); if (O) return O.i; } return x >= TOWN_OX - 4 ? 'hv' : null; }
 {
   const db = drawButterflies;
@@ -5418,7 +5426,7 @@ function drawTownAir(world, cam, now) {
   const pr = window.GAME && GAME.profile, night = typeof nightK === 'function' ? nightK(pr) : 0, t = now / 1000;
   ctx.save(); ctx.imageSmoothingEnabled = false;
   // the houses on screen: their smoke, and their windows as night comes
-  for (const o of world.objects || []) {
+  for (const o of tairHouses(world, now)) {
     if (o.bank !== TAIR.houses || o.x < cam.x - 80 || o.x > cam.x + WVW + 80 || o.y < cam.y - 60 || o.y > cam.y + WVH + 120) continue;
     const S = tairShape(o.bank, o.fi); if (!S) continue;
     const bx = o.x + S.ox, by = o.y + S.oy, hs = Math.abs(Math.sin(o.x * 12.9898 + o.y * 78.233)) % 1;

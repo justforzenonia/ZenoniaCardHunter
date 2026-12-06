@@ -426,12 +426,22 @@ const DEBRIS_KIND = [['#5a8a3a', '#3e6a28', 2, 1], ['#8a8a86', '#5a5a58', 1, 1],
 // THE LENS: light bending round the core. What lies behind it — already drawn — is copied from round the core and
 // laid back over a ring about it, magnified and turning very slowly, so the world seems to warp and swirl at its
 // edge; then a thin, flickering photon ring of white light right at the edge of the dark.
+// (2026-12-06, the user's lag report VPN34F: on the phone, Cirrus Hollow with a hole open ran at ~20 fps, 20 ms of game work a
+// frame. Copying the screen under the hole every frame was the hole's biggest cost: the copy makes the browser finish all the
+// drawing so far before it can go on. The copy is now taken again only every HOLE_LENS.ms (and at once if the hole, the zoom, the
+// canvas or the size changes). The copy is of the ground round the hole's own spot in the world, so it stays lined up as the camera
+// moves; only a monster walking past shows in the faint bent ring up to 70 ms late.)
 let LENS_BUF = null;
+const HOLE_LENS = { ms: 70, at: -1e9, key: '' };
 function drawHoleLens(cx, cy, R, now) {
   const m = ctx.getTransform(), dx = m.a * cx + m.e, dy = m.d * cy + m.f, r = R * m.a * HOLE_WORLD.lens, S = Math.ceil(r * 2.6);
   if (S < 8 || dx < -S || dy < -S || dx > ctx.canvas.width + S || dy > ctx.canvas.height + S) return;
-  const B = LENS_BUF || (LENS_BUF = document.createElement('canvas')); if (B.width < S || B.height < S) { B.width = B.height = Math.max(S, 256); }
-  const g = B.getContext('2d'); g.clearRect(0, 0, S, S); g.drawImage(ctx.canvas, dx - S / 2, dy - S / 2, S, S, 0, 0, S, S);
+  const B = LENS_BUF || (LENS_BUF = document.createElement('canvas')), L = HOLE_LENS, key = `${cx}|${cy}|${S}|${m.a}|${ctx.canvas.width}x${ctx.canvas.height}`;
+  if (key !== L.key || now - L.at >= L.ms || now < L.at || ctx.canvas !== L.cv) {
+    if (B.width < S || B.height < S) { B.width = B.height = Math.max(S, 256); }
+    const g = B.getContext('2d'); g.clearRect(0, 0, S, S); g.drawImage(ctx.canvas, dx - S / 2, dy - S / 2, S, S, 0, 0, S, S);
+    L.key = key; L.at = now; L.cv = ctx.canvas;
+  }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.beginPath(); ctx.ellipse(dx, dy, r * 0.8, r * 0.62, 0, 0, Math.PI * 2); ctx.ellipse(dx, dy, r * 0.42, r * 0.32, 0, 0, Math.PI * 2); ctx.clip('evenodd');   // a tight ring round the core only
   ctx.translate(dx, dy); ctx.scale(1.1, 1.08); ctx.globalAlpha = 0.3; ctx.drawImage(B, 0, 0, S, S, -S / 2, -S / 2, S, S);   // still: bent light, not a swaying copy of the ground
@@ -439,11 +449,46 @@ function drawHoleLens(cx, cy, R, now) {
 }
 function drawPhotonRing(cx, cy, R, rank, now, coreR = 0) {
   const f = 0.75 + 0.25 * Math.sin(now / 90) * Math.sin(now / 37);
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  ctx.strokeStyle = `rgba(255,250,235,${0.55 * f})`; ctx.lineWidth = 0.8; ctx.shadowColor = rank >= 6 ? '#ff6a4a' : '#c8a8ff'; ctx.shadowBlur = 4 * RES;
   const gap = HOLE_GROW.gap, rx = Math.max(R * 0.34, coreR + gap), ry = Math.max(R * 0.34 * 0.92, coreR + gap);   // (once the core has grown past it, a true circle hugging the core)
+  const glow = rank >= 6 ? '#ff6a4a' : '#c8a8ff';
+  // (2026-12-06, VPN34F: the glowing ring is drawn once into a small picture and that picture is put down each frame, at the
+  // flicker's strength; a blurred glow drawn fresh every frame is slow on phones. Same maths: the ring and its glow add up the same.)
+  if (holeSprite('ring', cx, cy, rx, ry, 0.8, glow, 4 * RES, `rgba(255,250,235,0.55)`, f, 'lighter')) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(255,250,235,${0.55 * f})`; ctx.lineWidth = 0.8; ctx.shadowColor = glow; ctx.shadowBlur = 4 * RES;
   ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
   ctx.restore();
+}
+// HOLE SPRITES (2026-12-06, VPN34F): the black hole's two glows (the photon ring and the core's halo) drawn once into a small
+// picture at the screen's own pixel size, kept (a few at a time) and put down each frame. kind 'ring' strokes an ellipse (rx, ry,
+// line width lw), 'disc' fills a circle of radius rx; both with a shadow glow of colour glow and blur blur (screen pixels, as the
+// canvas's own shadow). a: the strength (globalAlpha for 'disc', times the current alpha for 'ring'). Returns false (and draws
+// nothing) when the canvas is turned or squashed, so the caller draws it as before.
+const HOLE_SPR = new Map();
+function holeSprite(kind, cx, cy, rx, ry, lw, glow, blur, col, a, op) {
+  const m = ctx.getTransform(); if (m.b || m.c || Math.abs(m.a - m.d) > 1e-6 || !(m.a > 0)) return false;
+  // (sizes are kept in steps of 2 screen pixels and the picture is stretched the last little bit, so a core that grows a
+  // little every frame while the hole feeds reuses the same picture instead of making a new one each frame)
+  const st = v => v > 16 ? Math.max(2, Math.round(v / 2) * 2) : Math.max(0.25, Math.round(v * 4) / 4);
+  const rx1 = rx * m.a, ry1 = kind === 'disc' ? rx1 : ry * m.a, RX = st(rx1), RY = kind === 'disc' ? RX : st(ry1), sx = rx1 / RX, sy = ry1 / RY;
+  const LW = Math.round(lw * m.a * 100) / 100;
+  const pad = Math.ceil(blur * 1.6 + LW + 3), hw = Math.ceil(RX + pad), hh = Math.ceil(RY + pad);
+  const key = `${kind}|${RX}|${RY}|${LW}|${glow}|${blur}|${col}|${op}`;
+  let C = HOLE_SPR.get(key);
+  if (!C) {
+    C = document.createElement('canvas'); C.width = hw * 2; C.height = hh * 2;
+    const g = C.getContext('2d'); g.globalCompositeOperation = op; g.shadowColor = glow; g.shadowBlur = blur; g.beginPath();
+    if (kind === 'ring') { g.strokeStyle = col; g.lineWidth = LW; g.ellipse(hw, hh, RX, RY, 0, 0, Math.PI * 2); g.stroke(); }
+    else { g.fillStyle = col; g.arc(hw, hh, RX, 0, Math.PI * 2); g.fill(); }
+    if (HOLE_SPR.size > 24) HOLE_SPR.delete(HOLE_SPR.keys().next().value);
+    HOLE_SPR.set(key, C);
+  }
+  const dx = m.a * cx + m.e, dy = m.d * cy + m.f;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.globalCompositeOperation = op;
+  ctx.globalAlpha = kind === 'ring' ? ctx.globalAlpha * a : a;
+  ctx.drawImage(C, dx - hw * sx, dy - hh * sy, C.width * sx, C.height * sy);
+  ctx.restore();
+  return true;
 }
 
 // (how many black holes the last frame drew: the lag recorder reads it, lagreport.js)
@@ -561,8 +606,11 @@ function drawGalaxyLight(cx, cy, R, now, alpha, tilt, rot, bare, backdropStars =
   ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, R * 0.34, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   for (const [rr, w0, cols] of rings) ring(rr, w0, cols, false);
+  // (2026-12-06, VPN34F: the dark core and its warm halo from a kept picture, holeSprite above; drawn fresh if it can't be)
+  if (!holeSprite('disc', cx, cy, R * 0.13 * coreK, 0, 0, galC('#ffd8a0'), 8 * RES, galC('#000000'), alpha, ctx.globalCompositeOperation)) {
   ctx.save(); ctx.globalAlpha = alpha; ctx.shadowColor = galC('#ffd8a0'); ctx.shadowBlur = 8 * RES; ctx.fillStyle = galC('#000000');
   ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
   ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = galC('rgba(255,240,210,0.95)'); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK + 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   for (const [rr, w0, cols] of rings) ring(rr, w0, cols, true);
   if (backdropStars) {   // stars twinkling round it (the banner's galaxy; in the world the hole stands alone)

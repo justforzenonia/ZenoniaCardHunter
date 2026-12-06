@@ -5603,6 +5603,35 @@ function hsReplay(L, x, y, sc) {
   }
 }
 // the gauge: square blocks in the gold track, each with a light top row and a dark bottom row, empty ones in the panel's blue
+// THE KILLS BAR (2026-12-05, the user: "is the exp bar for level card not centered for the exp bar frame", then BUILD IT). The
+// inside of each big frame's bar, measured from its art (the dark trough between the bar's light top line and its lower line):
+// [left, top, right, bottom] in the frame's units. The old track boxes were typed by eye: the Armoury's sat on the rim above
+// the bar, the Star/Moon/Holy/Thanks ones took in part of the top line, and the Chain's thin bar rounded its blocks down
+// onto the lower line. The blocks are now drawn on the screen in whole device pixels, centred both ways in the measured inside,
+// with the same share of margin on every card (DESIGN.md: RULE, place things inside frame art from measured pixels).
+const HS_BAR = {
+  'assets/card_frame_pixel.png': [6.7, 120.9, 116.9, 122.9], 'assets/card_frame_holy_pixel.png': [44, 809.5, 792, 828],
+  'assets/card_frame_thanks_pixel.png': [39, 822, 796, 841], 'assets/card_frame_star_pixel.png': [33, 824.5, 799, 842.5],
+  'assets/card_frame_heart_pixel.png': [33, 824.5, 799, 842.5], 'assets/card_frame_moon_pixel.png': [36, 826.5, 805, 845.5],
+  'assets/card_frame_portrait_pixel.png': [226, 766, 568, 782], 'assets/card_frame_armoury_pixel.png': [23, 574.5, 561, 587.5],
+  'assets/card_frame_chain_pixel.png': [45, 575.5, 539, 588.5] };
+function hsBarDraw(F, x, y, k, f, pal) {
+  const B = HS_BAR[F.src]; if (!B) return;
+  // (while a card turns over the canvas is squeezed sideways: then it is drawn in the canvas's own units, unsnapped)
+  const T0 = ctx.getTransform(), dev = Math.abs(T0.a - T0.d) < 1e-3 && !T0.b && !T0.c && T0.a > 0, T = dev ? T0 : { a: 1, e: 0, f: 0 }, s = T.a, rd = v => dev ? Math.round(v) : v;
+  const X0 = (x + B[0] * k) * s + T.e, X1 = (x + B[2] * k) * s + T.e, Y0 = (y + B[1] * k) * s + T.f, Y1 = (y + B[3] * k) * s + T.f;
+  const art = F.grid * k * s, Hd = Y1 - Y0, m = Math.max(1, rd(Hd * 0.2)), bh = Math.max(2, rd(Hd - 2 * m)), by = rd((Y0 + Y1) / 2 - bh / 2);
+  const bw = Math.max(3, rd(art * 4)), gap = Math.max(1, rd(art)), mx = Math.max(m, rd(art)), W = X1 - X0 - 2 * mx;
+  const n = Math.max(4, Math.floor((W + gap) / (bw + gap))), bx0 = rd(X0 + (X1 - X0 - (n * (bw + gap) - gap)) / 2), on = Math.round(Math.min(1, f) * n), row = Math.max(1, rd(bh * 0.2));
+  ctx.save(); if (dev) ctx.setTransform(1, 0, 0, 1, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const bx = bx0 + i * (bw + gap), C = i < on ? pal : null;
+    ctx.fillStyle = C ? C.mid : HSX.empty.mid; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = C ? C.hi : HSX.empty.top; ctx.fillRect(bx, by, bw, row);
+    if (C) { ctx.fillStyle = C.lo; ctx.fillRect(bx, by + bh - row, bw, row); }
+  }
+  ctx.restore();
+}
 function hsPxGauge(g, x, y, w, h, f, pal, ls) {
   const bw = 4 * ls, gap = ls, n = Math.max(4, Math.floor((w + gap) / (bw + gap))), x0 = Math.round(x + (w - (n * (bw + gap) - gap)) / 2), on = Math.round(f * n);
   for (let i = 0; i < n; i++) {
@@ -5633,7 +5662,8 @@ function hsLayerBig(c, F, P, ls, opt) {
       (g.hsTexts = g.hsTexts || []).push({ str: cardName(c), short: HS_SHORT[hsTheme(c)] || '', x: (x0 + x1) / 2, y: (y0 + y1) / 2, col: 'HSNAME', ink: hsInk(c), bw: x1 - x0, bh: y1 - y0, shade: holy }); }
     T(`LV ${L}`, F.plaque, HSX.cream, gb / ls);
     T(`${sp.name} · ${ELEMENTS[sp.el].name}`, F.spell, HSX.cream, gm / ls);
-    { const [x0, y0, x1, y1] = R(F.track); hsPxGauge(g, x0 + ls, y0 + ls, x1 - x0 - 2 * ls, Math.max(2 * ls, y1 - y0 - 2 * ls), Math.min(1, Hk / need), pal, ls); }
+    // (a frame whose bar was measured, HS_BAR, gets its blocks from hsBarDraw on the screen instead, centred in device pixels)
+    if (!HS_BAR[F.src]) { const [x0, y0, x1, y1] = R(F.track); hsPxGauge(g, x0 + ls, y0 + ls, x1 - x0 - 2 * ls, Math.max(2 * ls, y1 - y0 - 2 * ls), Math.min(1, Hk / need), pal, ls); }
     // the panel: the count, the heading, the six powers as diamonds, the next power, the passive, and "for ever"
     const [bx0, by0, bx1] = R(F.blurb), [lx0, , lx1, ly1] = R(F.ladder), mid = (bx0 + bx1) / 2, lmid = (lx0 + lx1) / 2, rows = 6, step = (ly1 - by0) / (rows + 0.4);
     let yy = by0 + step * 0.55;
@@ -5696,6 +5726,7 @@ function drawHollowCardBig(c, x0, y0, w0, h0, now, opt = {}) {
   if (F.runes && detail) hsRunes(F, x, y, k, u);
   hsOrbInf(F, x, y, k, c);
   hsBlitLayer(hsLayerBig(c, F, P, perArt >= 1.6 ? 3 : perArt >= 1 ? 2 : 1, { ...opt, w: Math.round(w) }), x, y, w, h);
+  if (!opt.bare) { const L = c.hl.lv || 1; hsBarDraw(F, x, y, k, (c.hl.k || 0) / HSOUL.need(L), P === HS_HOLY ? HSX.holy : HSX.dark); }
   if (opt.badge) { const gx = x + w - 10 * u, gy = y + 10 * u; ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.arc(gx, gy, Math.max(4, 8 * u), 0, Math.PI * 2); ctx.fill(); ct(opt.badge, gx, gy + 0.3, '#2a1404', Math.max(4, 8 * u)); }
   ctx.restore(); return true;
 }

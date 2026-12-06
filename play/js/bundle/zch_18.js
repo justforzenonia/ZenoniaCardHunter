@@ -9687,11 +9687,53 @@ function stepWorld(w, dt, inputFor) {
       if (far) { a.farDt = (a.farDt || 0) + dt; if ((NPC_FAR.n + ai) % NPC_FAR.every) continue; d = a.farDt; a.farDt = 0; }
       else if (a.farDt) { d = dt + a.farDt; a.farDt = 0; }
     }
+    // OFF-SCREEN MONSTERS (2026-12-06, the user's lag report HCJRVW: ~60 monsters awake round the hero in the Wilds, their
+    // thinking a big part of the phone's 18 ms frames). A monster outside the view of every hero (your camera, and the view round
+    // any other hero: a co-op partner) takes its turn every other frame with the time gone by since, so it walks and attacks as
+    // far in the same time; on screen it is updated every frame again, with any time still owed. Bosses and a monster being
+    // swallowed by a black hole always run every frame.
+    else if (a.kind === 'monster' && !a.ally && !a.boss && !a.sucked && P && !a.dead) {
+      if (!heroes) heroes = w.actors.filter(h => h.kind === 'player' && !h.remove);
+      if (monOffScreen(w, a, heroes)) { a.offDt = (a.offDt || 0) + dt; if ((NPC_FAR.n + ai) % MON_OFF.every) continue; d = a.offDt; a.offDt = 0; }
+      else if (a.offDt) { d = dt + a.offDt; a.offDt = 0; }
+    }
     if (a.state !== 'win') updateActor(w, a, d, inputFor(a)); else a.t += d;
   }
   updateEntities(w, dt);
 }
 const NPC_FAR = { x: WVW * 1.5, y: WVH * 1.5, every: 4, n: 0 };
+const MON_OFF = { every: 2, m: 40 };
+// hudLayer: draw() runs with ctx pointed at the HUD's own full-size canvas (same drawing scale), at most HUD_LAYER.ms apart, or at
+// once when sig changes, the canvas size changes, or there is input this frame (a tap, a click, a held button, a key, typing:
+// some HUD parts read the click while they draw). The kept picture is put over the screen every frame. HUD_LAYER.on = false
+// draws the HUD straight onto the screen every frame, as before.
+const HUD_LAYER = { on: true, ms: 50, c: null, g: null, at: -1e9, sig: '', redraws: 0, frames: 0 };
+function hudLayer(now, sig, draw) {
+  const L = HUD_LAYER; if (!L.on) return draw();
+  const W = cv.width, H = cv.height;
+  if (!L.c) { L.c = document.createElement('canvas'); L.g = L.c.getContext('2d'); }
+  const sized = L.c.width !== W || L.c.height !== H; if (sized) { L.c.width = W; L.c.height = H; }
+  const key = sig + '|' + (game.menu ? game.menu.type : '') + '|' + RES + '|' + W + 'x' + H;
+  const input = mouse.click || mouse.down || pressed.size > 0 || typed.length > 0;
+  L.frames++;
+  if (sized || input || key !== L.sig || now - L.at >= L.ms || now < L.at) {
+    const g = L.g, keep = ctx;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, W, H);
+    const t = keep.getTransform(); g.setTransform(t.a, t.b, t.c, t.d, t.e, t.f); g.imageSmoothingEnabled = keep.imageSmoothingEnabled;
+    g.shadowBlur = 0; g.shadowColor = 'rgba(0,0,0,0)'; g.font = keep.font; g.textAlign = keep.textAlign; g.textBaseline = keep.textBaseline;
+    ctx = g;
+    try { draw(); } finally { ctx = keep; }
+    L.at = now; L.sig = key; L.redraws++;
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
+  ctx.shadowBlur = 0; ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.imageSmoothingEnabled = false; ctx.drawImage(L.c, 0, 0); ctx.restore();
+}
+function monOffScreen(w, a, heroes) {
+  const cam = w.cam, Z = w.zoom || ZOOM, vw = VW / Z, vh = VH / Z, M = MON_OFF.m;
+  if (!cam || a.x > cam.x - M && a.x < cam.x + vw + M && a.y > cam.y - M && a.y < cam.y + vh + M + 40) return false;
+  for (const h of heroes) if (h !== w.player && Math.abs(a.x - h.x) < vw / 2 + M && Math.abs(a.y - h.y) < vh / 2 + M + 40) return false;
+  return true;
+}
 
 // ---------------------------------------------------------------- drawing
 // the menus that cover the whole screen with their own picture: the world is not drawn under them (drawScene)
@@ -9725,21 +9767,31 @@ function drawScene(now) {
     const p = w.player;
     drawDayNight(w, cam, now);
     drawWeather(w, now);
-    drawHUD(p, 0, now, w.name);
-    if (coopOn(game)) drawCoopHud(game, w, now);   // Player 2 (coop.js)
-    else if (game.net && game.net.role === 'guest') netGuestHud(game, w, now);
-    else if (game.net && game.net.role === 'host') netHostHud(game, w, now);   // your friends' panels (net.js)
+    // THE HUD AS A KEPT PICTURE (2026-12-06, the user's lag report HCJRVW, then BUILD IT): the panels, skill bar, item belt, clock,
+    // pills and trackers were a third of the phone's drawing every frame. Out of rifts they are drawn into their own picture
+    // (hudLayer below) at most HUD_LAYER.ms apart, and that picture is put down on the other frames; at once on any tap, click or
+    // key, a menu opening or closing, or a change of place. A rift draws them as before (its overlay sits between them).
+    const hudA = () => {
+      drawHUD(p, 0, now, w.name);
+      if (coopOn(game)) drawCoopHud(game, w, now);   // Player 2 (coop.js)
+      else if (game.net && game.net.role === 'guest') netGuestHud(game, w, now);
+      else if (game.net && game.net.role === 'host') netHostHud(game, w, now);   // your friends' panels (net.js)
+      if (!w.interior) drawClock(now);
+      drawZoneEventHud(game, now);
+      if (!safe) drawSpellBar(p, SOLO.labels, VW / 2, VH - 44, now);
+      if (!safe && !game.menu) drawItemBelt(game, now);   // potions and the like, right of the skill bar
+      drawDogButton(game, now);   // the hound's own button (N)
+      if (!game.menu) drawBuffList(p, game.profile, partnerOf(game.profile) && !partnerOf(game.profile).dead ? HERO_P.hud.y + HERO_P.hud.h + 4 : 76, now);   // every buff and debuff with its time left (buffbar.js)
+      drawVehicleChip(game, now);   // (vehicles.js)
+      drawSeasonPill(game, now); drawTowerPill(game, now); drawSetsPill(game, now); drawCraftPill(game, now); drawPartnerPill(game, now); drawPartnerHud(game, now); drawRelicHud(game, now); drawRestChip(game); drawLogPill(game, now); drawLogFeed(game, now); drawBuffChips(game);
+    };
+    const hudB = () => {
+      if (!game.menu) { const dy = coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; ctx.save(); ctx.translate(0, dy); drawStoryTracker(game, w, now); drawQuestTracker(game, now); ctx.restore(); drawReturnPointer(game, w, now); drawBossBar(game, w, now); }   // (in co-op the trackers sit under Player 2's HUD)
+    };
+    if (w.rift) { hudA(); (w.rift.evil ? drawEvilOverlay : w.rift.raid ? drawRaidOverlay : w.rift.tower ? drawTowerOverlay : drawRiftOverlay)(w, now); hudB(); }
+    else hudLayer(now, `${safe}|${!!w.interior}|${!!w.cave}|${game.net ? game.net.role : ''}|${coopOn(game)}|${w.name}`, () => { hudA(); hudB(); });
+    // (online: speech bubbles, the duel's names and countdown, the quick-chat and emote wheels, drawn fresh over the HUD each frame)
     if (game.net) { drawNetChatBubbles(game, w, now, cam); drawNetDuelHud(game, now); drawNetChatWheel(game, now); drawNetEmoteWheel(game); drawNetPq(game, w, now); drawNetSpectate(game, w); drawNetFishers(game, w, cam); drawNetRoll(game); }   // (speech bubbles on the screen layer: crisp, not stretched by the camera's zoom)   // a duel's names and countdown, the quick-chat wheel (netduel.js, netparty.js)   // an online guest: the host's panel, and their own fall (net.js)
-    if (!w.interior) drawClock(now);
-    drawZoneEventHud(game, now);
-    if (!safe) drawSpellBar(p, SOLO.labels, VW / 2, VH - 44, now);
-    if (!safe && !game.menu) drawItemBelt(game, now);   // potions and the like, right of the skill bar
-    drawDogButton(game, now);   // the hound's own button (N)
-    if (!game.menu) drawBuffList(p, game.profile, partnerOf(game.profile) && !partnerOf(game.profile).dead ? HERO_P.hud.y + HERO_P.hud.h + 4 : 76, now);   // every buff and debuff with its time left (buffbar.js)
-    drawVehicleChip(game, now);   // (vehicles.js)
-    drawSeasonPill(game, now); drawTowerPill(game, now); drawSetsPill(game, now); drawCraftPill(game, now); drawPartnerPill(game, now); drawPartnerHud(game, now); drawRelicHud(game, now); drawRestChip(game); drawLogPill(game, now); drawLogFeed(game, now); drawBuffChips(game);
-    if (w.rift) (w.rift.evil ? drawEvilOverlay : w.rift.raid ? drawRaidOverlay : w.rift.tower ? drawTowerOverlay : drawRiftOverlay)(w, now);
-    if (!game.menu) { const dy = coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; ctx.save(); ctx.translate(0, dy); drawStoryTracker(game, w, now); drawQuestTracker(game, now); ctx.restore(); drawReturnPointer(game, w, now); drawBossBar(game, w, now); }   // (in co-op the trackers sit under Player 2's HUD)
     if (!game.menu && !game.levelFx && !game.holeBanner) drawBanner(game, now, Math.max(0, Math.min(50, now - (game.bannerLast || now)))); game.bannerLast = now;   // (an area banner waits for a level-up to finish)
     drawTip(game, now, Math.max(0, Math.min(50, now - (game.tipLast || now)))); game.tipLast = now;
     drawLevelUp(game, w, cam, now);

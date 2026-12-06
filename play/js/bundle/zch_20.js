@@ -563,7 +563,8 @@ function tSpellCopy(a, cx, y, t) {
     const lift = a.transcend > 0 && (a.layerSel || [])[i] ? 5 : 0;
     const gx = x0 + i * (s + gap) - 2, gy = y - 2 - lift, X = t.a * gx + t.e, Y = t.d * gy + t.f, W = t.a * (s + 4);
     I.g.clearRect(0, 0, I.c.width, I.c.height);
-    try { I.g.drawImage(cv, X, Y, W, W, 0, 0, I.c.width, I.c.height); } catch (e) {}
+    // (2026-12-06: from the canvas the bar is being drawn on: the HUD may be drawn into its own kept picture, main.js hudLayer)
+    try { I.g.drawImage(ctx.canvas, X, Y, W, W, 0, 0, I.c.width, I.c.height); } catch (e) {}
   }
 }
 if (typeof drawSpellBar === 'function') { const base = drawSpellBar; drawSpellBar = function (a, keysLbl, cx, y, now) {

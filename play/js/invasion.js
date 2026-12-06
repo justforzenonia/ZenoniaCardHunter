@@ -661,9 +661,13 @@ document.addEventListener('visibilitychange', () => {
 // THE PACT'S TIMING (2026-12-02, the user: "option to make it online offline or not today comes up every 3-5 adventure days",
 // then "between 18-30 min" of adventuring): the page asks ONLINE (living hunters and champions), OFFLINE (champions only, no
 // room opened) or NOT TODAY, and the choice stays (pr.pact.mode: 'on' / 'off' / 'none') until the page comes back after a
-// random 18-30 minutes spent out in the world (pr.pact.advMs counts up to pr.pact.nextMs; hub, menus and hunts don't count).
+// random 2-4 full in-game days spent out in the world (pr.pact.advMs counts up to pr.pact.nextMs; hub, menus and hunts don't count).
 // The first ADVENTURE from Lv 10 asks; after that each ADVENTURE puts the saved choice back without asking.
-INV.ask = { min: 18 * 60000, max: 30 * 60000 };
+// 2026-12-06, the user: make it come back after 2-4 full in-game days instead of 18-30 minutes. A day is DAY.len (daynight.js,
+// 12 minutes of play), so this is 24-48 minutes out in the world. Older saves still waiting on a target below 2 days get a new
+// one in invAskTick (the time they already spent keeps counting).
+INV.ask = { days: [2, 4], get min() { return this.days[0] * invDayLen(); }, get max() { return this.days[1] * invDayLen(); } };
+function invDayLen() { return typeof DAY === 'object' && DAY.len > 0 ? DAY.len : 720000; }
 const INV_MODES = [
   { id: 'on', name: 'ONLINE', key: 'KeyY', fill: '#6a0e12', edge: '#ff5a4a', ink: '#ffe0d8', col: '#ffb0a0', say: 'Living hunters and the Fallen Champions may come.' },
   { id: 'off', name: 'OFFLINE', key: 'KeyO', fill: '#2a1040', edge: '#c08aff', ink: '#f0e0ff', col: '#e0a0ff', say: 'Only the God of War\'s Fallen Champions may come.' },
@@ -727,7 +731,7 @@ function invAskTick(game, dt) {
   const pr = game && game.profile; if (!pr || game.scene !== 'world' || game.menu || game.invPactDue) return;
   if ((pr.lv || 1) < INV.minLv || (game.net && game.net.role === 'guest') || invLive(game)) return;
   const P = invPr(pr); if (!P.mode) return;
-  if (P.nextMs == null) P.nextMs = invNextAsk();
+  if (P.nextMs == null || P.nextMs < INV.ask.min) P.nextMs = invNextAsk();
   P.advMs = (P.advMs || 0) + Math.min(dt, 250);
   if (P.advMs >= P.nextMs) game.invPactDue = performance.now();
 }
@@ -1169,7 +1173,7 @@ function drawInvPact(game, m, now) {
   text('are sealed while a rival hunts you. Nobody loses items.', cx, P.y + 176, '#c9a8a0', 7);
   const MS = INV_MODES[m.cur] || INV_MODES[0];
   wrap(MS.id === 'on' && !invServer() ? 'No game server: only the Fallen Champions can come for now.' : MS.say, P.w - 24, 7.5).slice(0, 2).forEach((l, i, L) => text(l, cx, P.y + 189 + i * 9 - (L.length - 1) * 4, MS.col, 7.5));
-  wrap('Your choice holds until the pact returns, in 18 to 30 minutes of adventure.', P.w - 24, 7).slice(0, 2).forEach((l, i) => text(l, cx, P.y + 201 + i * 9, '#a89890', 7));
+  wrap('Your choice holds until the pact returns, in 2 to 4 days of adventure.', P.w - 24, 7).slice(0, 2).forEach((l, i) => text(l, cx, P.y + 201 + i * 9, '#a89890', 7));
   invPactBtns().forEach((B, i) => {
     const on = m.cur === i, M = B.M;
     ctx.fillStyle = on ? M.fill : '#140608'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
@@ -1207,7 +1211,7 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
     try {
       const pr = this.profile, N = this.net;
       if (pr && (pr.lv || 1) >= INV.minLv && !(N && N.role === 'guest') && !this.inv) {
-        // (the first time it asks; after that the saved choice is put back quietly and the page waits for its 18-30 minutes)
+        // (the first time it asks; after that the saved choice is put back quietly and the page waits for its 2-4 in-game days)
         const P = invPr(pr);
         if (!P.mode) this.invPactDue = performance.now();
         else if (P.mode !== 'none') invSetMode(this, P.mode, true);

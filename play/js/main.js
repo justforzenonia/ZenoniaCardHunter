@@ -630,6 +630,12 @@ function hudTrackHook(L) {
   wrap('fill', (k, a) => usePath(k, a, 0));
   wrap('stroke', (k, a) => usePath(k, a, g.lineWidth * scaleOf(mt(k)) * (g.lineJoin === 'miter' ? Math.max(1, g.miterLimit) : 1) + 2));
 }
+// (something took a marking call off the canvas, as drawWorld's seam fix does with drawImage: whole this time, and put back)
+const HUD_TILE_NAMES = ['drawImage', 'fillRect', 'strokeRect', 'fillText', 'strokeText', 'putImageData', 'fill', 'stroke', 'beginPath', 'moveTo', 'lineTo', 'arc', 'rect', 'setTransform', 'restore'];
+function hudTrackIntact(L) {
+  const g = L.g; for (const n of HUD_TILE_NAMES) if (!Object.prototype.hasOwnProperty.call(g, n)) { g.__hudTrack = false; hudTrackHook(L); return false; }
+  return true;
+}
 // the marked tiles as rectangles (device px), or null when the picture should be put down whole
 function hudRects(k) {
   if (k.all) return null;
@@ -667,14 +673,14 @@ function hudLayer(now, sig, draw, L = HUD_LAYER) {
     const g = L.g, keep = ctx;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none';
     // (HUD TILES: only what the last redraw marked is cleared; whole when it was put down whole, or the size changed)
-    const k = HUD_TILE.on ? hudTrack(L, W, H) : null;
+    const k = HUD_TILE.on ? hudTrack(L, W, H) : (L.tk = null);
     if (k && k.rects && !sized) { for (const R of k.rects) g.clearRect(R[0], R[1], R[2], R[3]); } else g.clearRect(0, 0, W, H);
-    if (k) { k.m.fill(0); k.all = false; k.rects = null; k.hasP = false; }
+    if (k) { k.m.fill(0); k.all = !hudTrackIntact(L); k.rects = null; k.hasP = false; }
     const t = keep.getTransform(); g.setTransform(t.a, t.b, t.c, t.d, t.e, t.f); g.imageSmoothingEnabled = keep.imageSmoothingEnabled;
     g.shadowBlur = 0; g.shadowColor = 'rgba(0,0,0,0)'; g.font = keep.font; g.textAlign = keep.textAlign; g.textBaseline = keep.textBaseline;
     ctx = g;
     if (k) k.on = true;
-    try { draw(); } catch (e) { if (k) k.all = true; throw e; } finally { ctx = keep; if (k) { k.on = false; k.rects = hudRects(k); if (k.rects) HUD_TILE.parts++; else HUD_TILE.fulls++; } }
+    try { draw(); } catch (e) { if (k) k.all = true; throw e; } finally { ctx = keep; if (k) { k.on = false; if (!hudTrackIntact(L)) k.all = true; k.rects = hudRects(k); if (k.rects) HUD_TILE.parts++; else HUD_TILE.fulls++; } }
     L.at = now; L.sig = key; L.redraws++;
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';

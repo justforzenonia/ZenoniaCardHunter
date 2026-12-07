@@ -21,7 +21,9 @@ const PAD_BTN = {
   2: () => (padChord() ? null : padPlay() ? 'Enter' : 'KeyC'), 3: () => (padChord() ? (PAD.chordUsed = true, 'KeyG') : padPlay() ? padMap().layer[0] : null),
   4: () => (padPlay() ? padMap().spell[0][0] : 'KeyQ'), 5: () => (padPlay() ? padMap().spell[1][0] : 'KeyE'),   // (in menus LB / RB switch tabs: Q / E)
   6: () => (padPlay() ? (padMap().block || [])[0] : null), 7: () => (padPlay() ? padMap().spell[2][0] : null),
-  8: () => (padPlay() ? null : 'Tab'), 9: () => 'Escape',   // (in play SELECT is a modifier; a tap alone opens the bag on release, padTick) 10: () => 'KeyM', 11: () => 'KeyB',
+  // (in play SELECT is a modifier; a tap alone opens the bag on release, padTick). 2026-12-07: this note used to sit mid-line and
+  // commented out 10 and 11, so the stick clicks (map, meals) did nothing.
+  8: () => (padPlay() ? null : 'Tab'), 9: () => 'Escape', 10: () => 'KeyM', 11: () => 'KeyB',
   12: () => (padPlay() ? 'KeyW' : 'ArrowUp'), 13: () => (padPlay() ? 'KeyS' : 'ArrowDown'), 14: () => (padPlay() ? 'KeyA' : 'ArrowLeft'), 15: () => (padPlay() ? 'KeyD' : 'ArrowRight'),   // (arrows in menus: W/A/S/D are actions in some)
 };
 const padPress = c => { if (!c) return; if (!keys.has(c)) pressed.add(c); keys.add(c); };

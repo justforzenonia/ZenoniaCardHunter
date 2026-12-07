@@ -64,7 +64,7 @@ const TIPS = {
   rent:     ['RENT', 'Rent is due soon. Bring 2,500 G to the Landlord at the bridge, or his mercenaries will hunt you. Pay three times and the house is yours.'],
   // your hero
   gear:     ['GEAR', 'Gold pips show a piece\'s quality. From rank D gear can belong to a set (the coloured corner): wear 2, 4 and 6 of one set for bonus passives. B in the inventory equips your best gear.'],
-  fusion:   ['FUSING CARDS', 'Click a card and choose Fuse to combine cards into a stronger one. G sets your Fusion card, used with C in battle.'],
+  fusion:   ['FUSING CARDS', 'Click a card and choose Fuse to combine cards into a stronger one. G sets your Fusion card: in the Layer, hold V for its Guardian Halo, or pick Q, E and R and it joins the LAYERED ×4.'],
   cardsfull:['CARDS NEARLY FULL', 'You can hold 200 cards. Press X twice on a spare to sell it. Past 200, new cards wait in your home\'s Storage, and they still count toward Card Sets.'],
   summon:   ['SUMMON', 'You have coins to spend. Summon new cards at the Card Hall in Hearthvale.'],
   relic:    ['RELICS', 'Set relics on the pedestals in your home\'s Relic Hall for lasting stats.'],

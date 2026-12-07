@@ -69,8 +69,11 @@ const RC_DAY = { r: 84, a: 0.9, dy: 16, tint: 0.32 };
 const RC_OUT = { top: 40, foot: 64 };   // the way-out sign's room on screen (2026-12-01): below the top HUD, above the spell bar   // the daylight at the way out: its reach, how much dark it lifts, how far below the exit spot it centres, its glow
 function drawRockCaveDark(w) {
   const C = w.rockCave, cam = w.cam; if (!C || !cam) return;
-  if (RCAVE_DARK.width !== VW * RES) { RCAVE_DARK.width = VW * RES; RCAVE_DARK.height = VH * RES; }
-  const g = RCAVE_DARK.getContext('2d'); g.setTransform(RES, 0, 0, RES, 0, 0);
+  // (LAG REPORT XFVKAU, 2026-12-07: the veil is a flat colour with soft round holes, so it is drawn at one pixel per game pixel and
+  // put down scaled up smoothly: the same look, a quarter or less of the pixels cleared, filled and cut every frame)
+  const DR = Math.min(RES, DARK_RES);
+  if (RCAVE_DARK.width !== VW * DR) { RCAVE_DARK.width = VW * DR; RCAVE_DARK.height = VH * DR; }
+  const g = RCAVE_DARK.getContext('2d'); g.setTransform(DR, 0, 0, DR, 0, 0);
   g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, VW, VH);
   const dk = rcLook(C.cave).dark; g.fillStyle = `rgba(${dk},${RCAVE.dark})`; g.fillRect(0, 0, VW, VH);
   g.globalCompositeOperation = 'destination-out';
@@ -87,7 +90,7 @@ function drawRockCaveDark(w) {
   // a softer lantern glow below the first, and drawRcFront signs it)
   const out = w.entry, day = out && C.floor === 0, nk = day && window.GAME && GAME.profile && typeof nightK === 'function' ? nightK(GAME.profile) : 0;
   if (out) hole(out.x, out.y + RC_DAY.dy, day ? RC_DAY.r : RC_DAY.r * 0.75, day ? RC_DAY.a * (1 - 0.45 * nk) : RC_DAY.a * 0.8);
-  resetView(); ctx.drawImage(RCAVE_DARK, 0, 0, VW, VH);
+  resetView(); { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; ctx.drawImage(RCAVE_DARK, 0, 0, VW, VH); ctx.imageSmoothingEnabled = sm; }
   if (day) { const x = (out.x - cam.x) * Z, y = (out.y + RC_DAY.dy - cam.y) * Z, rg = ctx.createRadialGradient(x, y, 0, x, y, RC_DAY.r * Z);
     const col = nk > 0.5 ? '150,175,255' : '255,238,196';
     rg.addColorStop(0, `rgba(${col},${RC_DAY.tint * (1 - 0.4 * nk)})`); rg.addColorStop(1, `rgba(${col},0)`);
@@ -2784,9 +2787,9 @@ function roadTalk(game, w) {
 // THE FUSION HOW-TO (2026-11-13, the user: "when using fusion, show a how-to guide explaining everything"). Four short pages on a
 // cocoa panel, shown the first time you open the merge altar (pr.fusionGuide), and again any time with H or the "? How it works"
 // button on the altar. ← → (or click) turn the pages; Esc / Enter on the last page close it.
-// It says what the game really does: merging makes the fusion card; the card works INSIDE the Layer (C raises the Guardian Halo,
-// layerswords.js); the Layer's three swords come with the Layer itself. Outside the Layer, C used to do nothing at all: it now
-// says so, once in a while, instead of silence.
+// It says what the game really does: merging makes the fusion card; the card works INSIDE the Layer (holding LAYER raises the
+// Guardian Halo, layerswords.js; Q + E + R bring it into the LAYERED ×4); the Layer's three swords come with the Layer itself.
+// (2026-12-07: the C / FUSE button is gone; the old 'C outside the Layer' hint went with it.)
 const FGUIDE_PAGES = [
   { title: 'MERGING CARDS', lines: [
     'Pick 2 or 3 cards on this altar and merge them into one FUSION card.',
@@ -2795,7 +2798,7 @@ const FGUIDE_PAGES = [
     'A merge can fail (about 1 in 10 at rank F, nearly 1 in 2 at SSS+), and then the cards break.',
     'PROTECT (T) pays a little gold first: if the merge fails, your cards are kept.'] },
   { title: 'SETTING YOUR FUSION CARD', lines: [
-    'Your fusion card is the 4th card on your skill bar, the one marked C.',
+    'Your fusion card is the 4th card on your skill bar, right of the LAYER button.',
     'In the Spell Deck (Tab), point at a fusion card and press G or Space to set it.',
     'The gold bar over your skills fills as you land hits; spells fill it faster.',
     'The fusion card does its work inside the LAYER: see the next pages.'] },
@@ -2805,10 +2808,10 @@ const FGUIDE_PAGES = [
     'and three little swords of your element hover behind you, slicing the nearest foe now and then.',
     'Afterwards the Layer rests for a while before it is ready again.'] },
   { title: 'FUSION IN THE LAYER', lines: [
-    'While Layered, press C (FUSE on a phone): your fusion card raises the GUARDIAN HALO.',
-    'The halo takes the next hit for you, whole, and answers with a lance of light.',
-    'Each block burns a fifth of its fuel; a stronger fusion card means more fuel. Once per Layer.',
-    'Q / E / R also pick spells while Layered: press V again to fire them all at once, 1.8x as strong.'] },
+    'While Layered, Q / E / R pick spells: press V again to fire them all at once, 1.8x as strong.',
+    'Pick all three and your fusion card joins too: the LAYERED x4, ending in the FUSION BLADE.',
+    'Or, with nothing picked, hold V: your fusion card raises the GUARDIAN HALO, which takes hits for you.',
+    'Either way the fusion card works once per Layer; a stronger card hits harder and holds longer.'] },
 ];
 const FGUIDE = { x: 90, y: 60, w: 460, h: 230, btn: { x: 14, y: 12, w: 132, h: 14 } };   // (top left: clear of the slots and the card grid)
 function fguideOpen(m) { m.guide = { page: 0, t: performance.now() }; }
@@ -2850,18 +2853,6 @@ function fguideOpen(m) { m.guide = { page: 0, t: performance.now() }; }
     text(G.page < FGUIDE_PAGES.length - 1 ? '← → turn the page · Enter next · Esc close' : '← back · Enter / Esc close', F.x + F.w / 2, F.y + F.h - 12, '#c9b89a', 7);
     ctx.restore();
     return r;
-  };
-}
-// C outside the Layer: a gentle word instead of nothing (at most every 4 s)
-{
-  const uw = updateWorldScene;
-  updateWorldScene = (...a) => {
-    const g = window.GAME, w = g && g.world, p = w && w.player;
-    if (g && !g.menu && p && !p.dead && !(p.transcend > 0) && !p.driving && hit(...(SOLO.fsel || ['KeyC']))) {
-      const now = performance.now();
-      if (!(p.fuseHintT > now)) { p.fuseHintT = now + 4000; floatText(w, p.x, p.y - 44, p.fusion ? 'Fusion works in the Layer: V first, then C' : 'No fusion card yet: merge one at the altar', '#ffe9a8', 8); }
-    }
-    return uw(...a);
   };
 }
 

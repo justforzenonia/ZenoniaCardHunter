@@ -11,14 +11,14 @@
 const PAD = { dead: 0.4, seen: false, prev: {} };
 const padPlay = () => window.GAME && !GAME.menu && (GAME.scene === 'world' || GAME.scene === 'arena');
 // SELECT CHORDS (2026-11-27: a controller had no way to the level card, the potions, fusion select or the partner). In play,
-// hold SELECT and press A: level card (4) · B: first potion slot (5) · X: fusion select (C) · Y: partner (G). SELECT tapped
+// hold SELECT and press A: level card (4) · B: first potion slot (5) · Y: partner (G). (X: fusion select, removed 2026-12-07.) SELECT tapped
 // alone still opens the bag (Tab), on release.
 const padChord = () => !!(PAD.sel && padPlay());
 const padMap = () => (window.GAME && GAME.scene === 'arena' ? PV1 : SOLO);
 // what each button presses right now (in play, or in a menu)
 const PAD_BTN = {
   0: () => (padChord() ? (PAD.chordUsed = true, 'Digit4') : padPlay() ? padMap().atk[0] : 'Enter'), 1: () => (padChord() ? (PAD.chordUsed = true, 'Digit5') : padPlay() ? padMap().dash[0] : 'Escape'),
-  2: () => (padChord() ? (PAD.chordUsed = true, (padMap().fsel || ['KeyC'])[0]) : padPlay() ? 'Enter' : 'KeyC'), 3: () => (padChord() ? (PAD.chordUsed = true, 'KeyG') : padPlay() ? padMap().layer[0] : null),
+  2: () => (padChord() ? null : padPlay() ? 'Enter' : 'KeyC'), 3: () => (padChord() ? (PAD.chordUsed = true, 'KeyG') : padPlay() ? padMap().layer[0] : null),
   4: () => (padPlay() ? padMap().spell[0][0] : 'KeyQ'), 5: () => (padPlay() ? padMap().spell[1][0] : 'KeyE'),   // (in menus LB / RB switch tabs: Q / E)
   6: () => (padPlay() ? (padMap().block || [])[0] : null), 7: () => (padPlay() ? padMap().spell[2][0] : null),
   8: () => (padPlay() ? null : 'Tab'), 9: () => 'Escape',   // (in play SELECT is a modifier; a tap alone opens the bag on release, padTick) 10: () => 'KeyM', 11: () => 'KeyB',

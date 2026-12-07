@@ -66,8 +66,11 @@ const RC_DAY = { r: 84, a: 0.9, dy: 16, tint: 0.32 };
 const RC_OUT = { top: 40, foot: 64 };   // the way-out sign's room on screen (2026-12-01): below the top HUD, above the spell bar   // the daylight at the way out: its reach, how much dark it lifts, how far below the exit spot it centres, its glow
 function drawRockCaveDark(w) {
   const C = w.rockCave, cam = w.cam; if (!C || !cam) return;
-  if (RCAVE_DARK.width !== VW * RES) { RCAVE_DARK.width = VW * RES; RCAVE_DARK.height = VH * RES; }
-  const g = RCAVE_DARK.getContext('2d'); g.setTransform(RES, 0, 0, RES, 0, 0);
+  // (LAG REPORT XFVKAU, 2026-12-07: the veil is a flat colour with soft round holes, so it is drawn at one pixel per game pixel and
+  // put down scaled up smoothly: the same look, a quarter or less of the pixels cleared, filled and cut every frame)
+  const DR = Math.min(RES, DARK_RES);
+  if (RCAVE_DARK.width !== VW * DR) { RCAVE_DARK.width = VW * DR; RCAVE_DARK.height = VH * DR; }
+  const g = RCAVE_DARK.getContext('2d'); g.setTransform(DR, 0, 0, DR, 0, 0);
   g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, VW, VH);
   const dk = rcLook(C.cave).dark; g.fillStyle = `rgba(${dk},${RCAVE.dark})`; g.fillRect(0, 0, VW, VH);
   g.globalCompositeOperation = 'destination-out';
@@ -84,7 +87,7 @@ function drawRockCaveDark(w) {
   // a softer lantern glow below the first, and drawRcFront signs it)
   const out = w.entry, day = out && C.floor === 0, nk = day && window.GAME && GAME.profile && typeof nightK === 'function' ? nightK(GAME.profile) : 0;
   if (out) hole(out.x, out.y + RC_DAY.dy, day ? RC_DAY.r : RC_DAY.r * 0.75, day ? RC_DAY.a * (1 - 0.45 * nk) : RC_DAY.a * 0.8);
-  resetView(); ctx.drawImage(RCAVE_DARK, 0, 0, VW, VH);
+  resetView(); { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; ctx.drawImage(RCAVE_DARK, 0, 0, VW, VH); ctx.imageSmoothingEnabled = sm; }
   if (day) { const x = (out.x - cam.x) * Z, y = (out.y + RC_DAY.dy - cam.y) * Z, rg = ctx.createRadialGradient(x, y, 0, x, y, RC_DAY.r * Z);
     const col = nk > 0.5 ? '150,175,255' : '255,238,196';
     rg.addColorStop(0, `rgba(${col},${RC_DAY.tint * (1 - 0.4 * nk)})`); rg.addColorStop(1, `rgba(${col},0)`);

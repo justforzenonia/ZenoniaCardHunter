@@ -70,6 +70,9 @@ function zmoodBake(key, D) {
   if (C.edge) { g.fillStyle = zmRadial(g, W / 2, H / 2, Math.hypot(W, H) / 2, [[0, zmRgb(C.edge, 0)], [C.edgeFrom, zmRgb(C.edge, 0)], [1, zmRgb(C.edge, 1)]]); g.fillRect(0, 0, W, H); }
   if (C.low) { const lg = g.createLinearGradient(0, H * 0.5, 0, H); lg.addColorStop(0, zmRgb(C.low, 0)); lg.addColorStop(1, zmRgb(C.low, 1)); g.fillStyle = lg; g.fillRect(0, 0, W, H); }
   B.mul = m;
+  // (LAG REPORT XFVKAU, 2026-12-07: a grade with no edge and no shade (the Frozen Abyss) is one flat colour: drawn as a flat fill,
+  // so the multiply reads no picture over the whole screen each frame. Same pixels)
+  B.flat = !C.edge && !C.low ? zmRgb(C.mid) : null;
   // a sun glow in one top corner: baked only over its square
   if (C.sun) {
     const [side, col, al] = C.sun, S = Math.round(Math.min(W, H) * 0.95), s = zmCanvas(S, S), sg = s.getContext('2d'), sx = side < 0 ? 0 : S;
@@ -133,7 +136,8 @@ function zmoodDraw(key, k, w, cam, now, fast, Z) {
   // the big layers in device pixels, 1:1
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   // the colour grade and its edge or shade: one multiply (lighter at night: the night's own veil does the rest)
-  ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = k * C.a * (1 - 0.45 * nk); ctx.drawImage(B.mul, 0, 0);
+  ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = k * C.a * (1 - 0.45 * nk);
+  if (B.flat) { ctx.fillStyle = B.flat; ctx.fillRect(0, 0, B.mul.width, B.mul.height); } else ctx.drawImage(B.mul, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   // the sun's glow (it fades out through dusk)
   // (1:1 copies of parts of the bakes: no smoothing, so a band's edge takes nothing from its neighbour)

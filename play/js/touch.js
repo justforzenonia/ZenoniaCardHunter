@@ -19,7 +19,7 @@ const tUp = code => { if (code) { keys.delete(code); TOUCH.held.delete(code); } 
 const tMap = () => (window.GAME && GAME.scene === 'arena' ? PV1 : SOLO);
 const tKey = {
   atk: () => tMap().atk[0], dash: () => tMap().dash[0], block: () => (tMap().block || [])[0], layer: () => tMap().layer[0],
-  s0: () => tMap().spell[0][0], s1: () => tMap().spell[1][0], s2: () => tMap().spell[2][0], fuse: () => (tMap().fsel || [])[0],
+  s0: () => tMap().spell[0][0], s1: () => tMap().spell[1][0], s2: () => tMap().spell[2][0],
   chat: () => 'Comma', emote: () => 'Period',
   talk: () => 'Enter', ok: () => 'Enter', back: () => 'Escape', menu: () => 'Escape', bag: () => 'Tab', map: () => 'KeyM', meal: () => 'KeyB',
   partner: () => 'KeyG', pets: () => 'KeyN', log: () => null, titles: () => 'KeyY', workshop: () => 'KeyZ', sets: () => 'KeyO', tower: () => 'KeyU', season: () => 'KeyP', book: () => 'Minus', hub: () => 'KeyH',
@@ -396,7 +396,6 @@ function touchOn() {
     block: btn('block', 'BLOCK', R(22, 120, 58)),
     layer: btn('layer', 'LAYER', R(118, 92, 54)),
     s0: btn('s0', '', R(186, 22, 46)), s1: btn('s1', '', R(184, 76, 46)), s2: btn('s2', '', R(176, 130, 46)),   // (LIST2 item 14: the card's own picture, below)
-    fuse: btn('fuse', 'FUSE', Object.assign(R(240, 48, 46), { fontSize: '10px' }), { tap: true }),   // FUSION (C), 2026-11-08: the phone had no way to press it
     talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
     ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(108, 24, 58), { tap: true, pass: tPassOK }),
     // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
@@ -495,7 +494,7 @@ function touchOn() {
     // a peaceful place (town, a house; not the dojo or a rock cave): the attack keys only talk there, so the phone shows TALK
     // alone instead of an ATTACK that does the same thing (and spells, block and Layer, which do nothing there). 2026-11-08
     const w = G && G.world, hp = w && w.player, calm = play && G.scene === 'world' && !!hp && (w.interior ? !w.dojoRoom && !w.rockCave : !w.cave && !w.rift && typeof inTown === 'function' && inTown(hp.x));
-    for (const id of ['atk', 's0', 's1', 's2', 'fuse']) show(ui[id], play && !calm); show(ui.dash, play);
+    for (const id of ['atk', 's0', 's1', 's2']) show(ui[id], play && !calm); show(ui.dash, play);
     show(ui.block, play && !calm && open('block')); show(ui.layer, play && !calm && open('layer'));
     show(ui.talk, play && G.scene === 'world');
     if (ui.talk._calm !== calm) { ui.talk._calm = calm; Object.assign(ui.talk.style, calm ? R(22, 24, 84) : R(90, 158, 50)); ui.talk.style.fontSize = calm ? '15px' : ''; }   // (in town TALK sits where ATTACK is, big, under the thumb)

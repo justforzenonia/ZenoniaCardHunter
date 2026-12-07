@@ -9,7 +9,7 @@ const COOP = { key: 'Equal', leash: 260, pull: 520, revive: 4000 };
 let COOP1_MAP = null;   // (made on first use: SOLO lives in main.js, which loads last)
 const coop1Map = () => COOP1_MAP || (COOP1_MAP = Object.assign({}, SOLO, { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], dash: ['ShiftLeft', 'KeyK'] }));
 const COOP2 = { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], atk: ['Slash', 'Numpad0'],
-  spell: [['Comma', 'Numpad1'], ['Period', 'Numpad2'], ['Semicolon', 'Numpad3']], fusion: [], fsel: ['Backslash'], dash: ['ShiftRight', 'NumpadDecimal'], block: ['BracketLeft'], layer: ['BracketRight', 'NumpadEnter'],
+  spell: [['Comma', 'Numpad1'], ['Period', 'Numpad2'], ['Semicolon', 'Numpad3']], fusion: [], fsel: [], dash: ['ShiftRight', 'NumpadDecimal'], block: ['BracketLeft'], layer: ['BracketRight', 'NumpadEnter'],
   labels: [',', '.', ';', '\\', 'RShift', ']', '['] };
 const coopOn = game => !!(game && game.coop);
 const coopActor = w => w && w.actors.find(a => a.coop2 && !a.netGid && !a.remove);   // (online friends are net.js's)

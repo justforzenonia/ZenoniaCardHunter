@@ -233,11 +233,11 @@ function netGuestInputs(game, w, safe, dt) {
     }
     // an INVADER (invasion.js) roams the whole map on their own (never pulled along or leashed), stands still while they
     // fall from the sky (invArrive) and once their invasion is over (invDone)
-    if (a.invader) { if (a.invDone || a.invArrive > 0) { out[G.gid] = NO_INPUT; continue; } const i = G.inp || {}, e = G.edges; G.edges = {}; out[G.gid] = { mx: i.mx || 0, my: i.my || 0, block: !!i.block, atk: !!e.atk, dash: !!e.dash, layer: !!e.layer, fsel: !!e.fsel, veh: false, fusion: false, spell: [!!e.s0, !!e.s1, !!e.s2] }; continue; }
+    if (a.invader) { if (a.invDone || a.invArrive > 0) { out[G.gid] = NO_INPUT; continue; } const i = G.inp || {}, e = G.edges; G.edges = {}; out[G.gid] = { mx: i.mx || 0, my: i.my || 0, block: !!i.block, layerHeld: !!i.lh, atk: !!e.atk, dash: !!e.dash, layer: !!e.layer, fsel: !!e.fsel, veh: false, fusion: false, spell: [!!e.s0, !!e.s1, !!e.s2] }; continue; }
     const d = Math.hypot(a.x - p.x, a.y - p.y);
     if (d > COOP.pull) { const q = findOpen(w, p.x + 20, p.y + 8); a.x = q.x; a.y = q.y; a.vx = a.vy = 0; }   // left far behind: pulled along
     const i = G.inp || {}, e = G.edges; G.edges = {};   // (held keys as last sent; each press used once)
-    const inp = { mx: i.mx || 0, my: i.my || 0, block: !!i.block, atk: !!e.atk, dash: !!e.dash, layer: !!e.layer, fsel: !!e.fsel, veh: !!e.veh, fusion: false, spell: [!!e.s0, !!e.s1, !!e.s2] };
+    const inp = { mx: i.mx || 0, my: i.my || 0, block: !!i.block, layerHeld: !!i.lh, atk: !!e.atk, dash: !!e.dash, layer: !!e.layer, fsel: !!e.fsel, veh: !!e.veh, fusion: false, spell: [!!e.s0, !!e.s1, !!e.s2] };
     if (d > COOP.leash) { const dx = a.x - p.x, dy = a.y - p.y; if (Math.sign(inp.mx) === Math.sign(dx)) inp.mx = 0; if (Math.sign(inp.my) === Math.sign(dy)) inp.my = 0; }   // can't wander off screen
     out[G.gid] = netGuestCar(game, w, a, G.prof, safe && !a.duelLive ? { ...inp, atk: false, spell: [false, false, false], fusion: false, layer: false, block: false } : inp, dt);
   }
@@ -405,7 +405,7 @@ function netGuestFrame(game, dt) {
   if (hit('KeyT') && netTradeKey(game, w)) return;   // trade with the player beside you (nettrade.js)
   const pad = readPad(SOLO), H = N.held; for (const k of ['atk', 'dash', 'layer', 'fsel']) if (pad[k]) H[k] = true; if (hit(VEH.key)) H.veh = true; pad.spell.forEach((s, j) => { if (s) (H.spell = H.spell || [false, false, false])[j] = true; });
   N.sendT -= dt; N.pollT -= dt;
-  if (N.sendT <= 0) { N.sendT = NET.inSend; N.sentAt = performance.now(); netApi(N.IN, { mx: pad.mx, my: pad.my, block: pad.block, atk: !!H.atk, dash: !!H.dash, layer: !!H.layer, fsel: !!H.fsel, veh: !!H.veh, rv: isDown('Enter'), spell: H.spell || [false, false, false], ack: N.ack, prof: N.profDirty ? netMine(game) : undefined }).catch(() => {}); N.held = {}; N.profDirty = false; }
+  if (N.sendT <= 0) { N.sendT = NET.inSend; N.sentAt = performance.now(); netApi(N.IN, { mx: pad.mx, my: pad.my, block: pad.block, lh: !!pad.layerHeld, atk: !!H.atk, dash: !!H.dash, layer: !!H.layer, fsel: !!H.fsel, veh: !!H.veh, rv: isDown('Enter'), spell: H.spell || [false, false, false], ack: N.ack, prof: N.profDirty ? netMine(game) : undefined }).catch(() => {}); N.held = {}; N.profDirty = false; }
   netGuestPoll(game, 0);
   if (N.snap) netApply(game, w, N.snap, dt);
   netGuestTitles(game, dt);   // titles, the party ones too, on your own save (netsocial.js)

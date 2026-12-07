@@ -2,9 +2,9 @@
 // THE FUSION HOW-TO (2026-11-13, the user: "when using fusion, show a how-to guide explaining everything"). Four short pages on a
 // cocoa panel, shown the first time you open the merge altar (pr.fusionGuide), and again any time with H or the "? How it works"
 // button on the altar. ← → (or click) turn the pages; Esc / Enter on the last page close it.
-// It says what the game really does: merging makes the fusion card; the card works INSIDE the Layer (C raises the Guardian Halo,
-// layerswords.js); the Layer's three swords come with the Layer itself. Outside the Layer, C used to do nothing at all: it now
-// says so, once in a while, instead of silence.
+// It says what the game really does: merging makes the fusion card; the card works INSIDE the Layer (holding LAYER raises the
+// Guardian Halo, layerswords.js; Q + E + R bring it into the LAYERED ×4); the Layer's three swords come with the Layer itself.
+// (2026-12-07: the C / FUSE button is gone; the old 'C outside the Layer' hint went with it.)
 const FGUIDE_PAGES = [
   { title: 'MERGING CARDS', lines: [
     'Pick 2 or 3 cards on this altar and merge them into one FUSION card.',
@@ -13,7 +13,7 @@ const FGUIDE_PAGES = [
     'A merge can fail (about 1 in 10 at rank F, nearly 1 in 2 at SSS+), and then the cards break.',
     'PROTECT (T) pays a little gold first: if the merge fails, your cards are kept.'] },
   { title: 'SETTING YOUR FUSION CARD', lines: [
-    'Your fusion card is the 4th card on your skill bar, the one marked C.',
+    'Your fusion card is the 4th card on your skill bar, right of the LAYER button.',
     'In the Spell Deck (Tab), point at a fusion card and press G or Space to set it.',
     'The gold bar over your skills fills as you land hits; spells fill it faster.',
     'The fusion card does its work inside the LAYER: see the next pages.'] },
@@ -23,10 +23,10 @@ const FGUIDE_PAGES = [
     'and three little swords of your element hover behind you, slicing the nearest foe now and then.',
     'Afterwards the Layer rests for a while before it is ready again.'] },
   { title: 'FUSION IN THE LAYER', lines: [
-    'While Layered, press C (FUSE on a phone): your fusion card raises the GUARDIAN HALO.',
-    'The halo takes the next hit for you, whole, and answers with a lance of light.',
-    'Each block burns a fifth of its fuel; a stronger fusion card means more fuel. Once per Layer.',
-    'Q / E / R also pick spells while Layered: press V again to fire them all at once, 1.8x as strong.'] },
+    'While Layered, Q / E / R pick spells: press V again to fire them all at once, 1.8x as strong.',
+    'Pick all three and your fusion card joins too: the LAYERED x4, ending in the FUSION BLADE.',
+    'Or, with nothing picked, hold V: your fusion card raises the GUARDIAN HALO, which takes hits for you.',
+    'Either way the fusion card works once per Layer; a stronger card hits harder and holds longer.'] },
 ];
 const FGUIDE = { x: 90, y: 60, w: 460, h: 230, btn: { x: 14, y: 12, w: 132, h: 14 } };   // (top left: clear of the slots and the card grid)
 function fguideOpen(m) { m.guide = { page: 0, t: performance.now() }; }
@@ -68,17 +68,5 @@ function fguideOpen(m) { m.guide = { page: 0, t: performance.now() }; }
     text(G.page < FGUIDE_PAGES.length - 1 ? '← → turn the page · Enter next · Esc close' : '← back · Enter / Esc close', F.x + F.w / 2, F.y + F.h - 12, '#c9b89a', 7);
     ctx.restore();
     return r;
-  };
-}
-// C outside the Layer: a gentle word instead of nothing (at most every 4 s)
-{
-  const uw = updateWorldScene;
-  updateWorldScene = (...a) => {
-    const g = window.GAME, w = g && g.world, p = w && w.player;
-    if (g && !g.menu && p && !p.dead && !(p.transcend > 0) && !p.driving && hit(...(SOLO.fsel || ['KeyC']))) {
-      const now = performance.now();
-      if (!(p.fuseHintT > now)) { p.fuseHintT = now + 4000; floatText(w, p.x, p.y - 44, p.fusion ? 'Fusion works in the Layer: V first, then C' : 'No fusion card yet: merge one at the altar', '#ffe9a8', 8); }
-    }
-    return uw(...a);
   };
 }

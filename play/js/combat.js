@@ -1289,10 +1289,8 @@ const heroLayer = a => LAYER_ELS[(a && a.layerEl) || (a && layerElementOf(a))] |
 function tryLayer(world, a, input) {
   const want = input.layer || input.fusion || a.layerReq;
   a.layerReq = false;
+  if (a.kind === 'player' && a.transcend > 0) return layerTapOrHold(world, a, want ? { ...input, layer: true } : input);   // (every frame: a held LAYER is timed there)
   if (!want || a.kind !== 'player') return false;
-  if (a.transcend > 0) {
-    return castLayered(world, a);
-  }
   if (window.GAME && GAME.scene === 'world' && a === (GAME.world && GAME.world.player) && kiPicked(GAME.profile)) return kiRelease(GAME, world, a);   // Ki picked in place of Layer (chi.js)
   if ((a.layerCd || 0) > 0) { floatText(world, a.x, a.y - 44, `Layer Skill ${Math.ceil(a.layerCd / 1000)}s`, '#c8a8ff', 8); return false; }
   castLayer(world, a);
@@ -1343,30 +1341,51 @@ function layerBurst(world, a) {
     world.particles.push({ x: a.x, y: a.y - 14, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp * 0.7, t: 0, life: rand(250, 520), col: i % 2 ? '#ffffff' : L.mote, size: rand(1.2, 2.4), streak: true, drag: 0.93 });
   }
 }
-// While transcended the HUD cards become selectable: Q/E/R (and C / clicking the cards; slot 4 is the fusion card)
+// (2026-12-07, the user: "would removing the fusion button and making it a part of after the fusion ability is done be better",
+// then "lets go with your recomended"): there is no FUSE button any more (C, the phone's FUSE, the controller's SELECT + X).
+// While transcended, LAYER with cards picked fires them at once, as before; LAYER HELD with nothing picked raises the Guardian
+// Halo from the fusion card (layerswords.js), and the fusion card otherwise joins only the LAYERED ×4 (picked with Q, E and R).
+const HALO_HOLD = 450;
+function layerTapOrHold(world, a, input) {
+  if (input.layer) {
+    if (layeredPicks(a).length) { a.haloHoldAt = 0; return castLayered(world, a); }
+    a.haloHoldAt = performance.now();
+    if (a.fusion && !a.fusionUsed && !a.ghalo) world.rings.push({ x: a.x, y: a.y - 14, r: 10, t: 0, col: layerPal(a).mote });
+    return false;
+  }
+  if (!a.haloHoldAt) return false;
+  if (!input.layerHeld) {
+    a.haloHoldAt = 0;
+    floatText(world, a.x, a.y - 44, a.fusion && !a.fusionUsed ? `Pick cards first: Q / E / R. Hold ${(typeof SOLO !== 'undefined' && SOLO.labels[5]) || 'V'}: Guardian Halo` : 'Pick cards first: Q / E / R (or click them)', '#e8f4ff', 8);
+    return false;
+  }
+  if (performance.now() - a.haloHoldAt < HALO_HOLD) return false;
+  a.haloHoldAt = 0;
+  if (a.ghalo) return false;
+  if (!a.fusion || a.fusionUsed) { floatText(world, a.x, a.y - 44, a.fusion ? 'Fusion card spent this Layer' : 'No fusion card: merge one at the altar', '#aaa', 8); return false; }
+  if (typeof raiseGuardianHalo === 'function') raiseGuardianHalo(world, a);
+  return false;
+}
+// While transcended the HUD cards become selectable: Q/E/R (or clicking the cards); slot 4, the fusion card, joins by itself
 // toggle them, and pressing LAYER again layers every picked card into one bigger, flashier skill.
 function layerSelect(world, a, input) {
   a.layerSel = a.layerSel || [false, false, false, false];
   const req = a.selReq || []; a.selReq = null;
   let changed = false;
   const trio = () => a.layerSel[0] && a.layerSel[1] && a.layerSel[2], had = trio();
-  for (let i = 0; i < 4; i++) {
-    if (!(i < 3 ? input.spell[i] : input.fsel) && !req[i]) continue;
-    if (i < 3) {
-      const sp = a.spells[i];
-      if (!sp) { floatText(world, a.x, a.y - 44, 'No spell in slot ' + (i + 1), '#aaa', 8); continue; }
-      if (a.cds[i] > 0) { floatText(world, a.x, a.y - 44, `${sp.name} ${(a.cds[i] / 1000).toFixed(1)}s`, '#aaa', 8); continue; }
-    } else if (!a.fusion || a.fusionUsed) { floatText(world, a.x, a.y - 44, a.fusion ? 'Fusion card spent this Layer' : 'No fusion card', '#aaa', 8); continue; }
-    // C: the Guardian Halo, fuelled by the fusion card (layerswords.js). (2026-11-27, improvement list A10) but with a Q / E / R card
-    // already picked for a layered skill, C picks the fusion card into it instead (or drops it again), and the layered skill ends
-    // in the FUSION BLADE; either way the fusion card is spent once a Layer
-    else if (!a.layerSel[3] && !(a.layerSel[0] || a.layerSel[1] || a.layerSel[2])) { if (typeof raiseGuardianHalo === 'function') raiseGuardianHalo(world, a); continue; }
+  if (req[3]) floatText(world, a.x, a.y - 44, a.fusion && !a.fusionUsed ? 'The fusion card joins when Q, E and R are picked' : a.fusion ? 'Fusion card spent this Layer' : 'No fusion card', '#ffe9a8', 8);
+  for (let i = 0; i < 3; i++) {
+    if (!input.spell[i] && !req[i]) continue;
+    const sp = a.spells[i];
+    if (!sp) { floatText(world, a.x, a.y - 44, 'No spell in slot ' + (i + 1), '#aaa', 8); continue; }
+    if (a.cds[i] > 0) { floatText(world, a.x, a.y - 44, `${sp.name} ${(a.cds[i] / 1000).toFixed(1)}s`, '#aaa', 8); continue; }
     a.layerSel[i] = !a.layerSel[i]; changed = true;
   }
+  if (changed && had && !trio() && a.layerSel[3]) { a.layerSel[3] = false; floatText(world, a.x, a.y - 52, 'Fusion card steps back', '#ffe9a8', 8); }
   if (changed) world.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: '#ffffff' });   // the HUD shows what is picked
   // (2026-12-07, the user: "when layer is active and all 3 abilities are used add on the fusion ability also", then "Auto-add when
   // Q+E+R picked"): the pick that completes Q, E and R adds this Layer's fusion card too, so the LAYERED ×4 ends in the FUSION
-  // BLADE. Only when the trio is completed: C still drops it again by hand, and it is spent once a Layer as before.
+  // BLADE. Only when the trio is completed (and it steps back if the trio is broken); it is spent once a Layer as before.
   if (changed && !had && trio() && !a.layerSel[3] && a.fusion && !a.fusionUsed) {
     a.layerSel[3] = true;
     floatText(world, a.x, a.y - 52, 'Fusion card joins', '#ffd23f', 8);
@@ -1389,7 +1408,7 @@ function layeredPicks(a) {
 function castLayered(world, a) {
   if ((a.layeredT || 0) > 0) return false;
   const picks = layeredPicks(a);
-  if (!picks.length) { floatText(world, a.x, a.y - 44, 'Pick cards first: Q / E / R / C (or click them)', '#e8f4ff', 8); return false; }
+  if (!picks.length) { floatText(world, a.x, a.y - 44, 'Pick cards first: Q / E / R (or click them)', '#e8f4ff', 8); return false; }
   const n = picks.length;
   a.layeredT = 900; a.layerSel = [false, false, false, false];
   if (a.kind === 'player' && window.GAME && GAME.world && a === GAME.world.player) questEvent(GAME, 'layer');

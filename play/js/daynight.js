@@ -41,14 +41,19 @@ function dayTick(game, w, dt) {
 // the darkness: a blue veil over the world with soft holes of light around the hero and every lit lamp; a warm
 // glow at dusk and dawn
 const DARK = document.createElement('canvas');
+// (the veil's own resolution: pixels per game pixel, at most RES; rockcaves.js uses it too)
+const DARK_RES = 1;
 function drawDayNight(w, cam, now) {
   if (!w || w.interior || w.cave) return;
   const pr = GAME.profile, k = nightK(pr), f = dayPhase(pr);
   const warm = f > DAY.dusk - 0.04 && f < DAY.night + 0.02 ? 1 - Math.abs((f - (DAY.dusk + DAY.night) / 2) / 0.07) : f > DAY.dawn - 0.02 ? 1 - Math.abs((f - (DAY.dawn + 1) / 2) / 0.05) : 0;
   if (warm > 0) { ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = `rgba(255,140,60,${0.45 * Math.min(1, warm)})`; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
   if (k <= 0.01) return;
-  if (DARK.width !== VW * RES) { DARK.width = VW * RES; DARK.height = VH * RES; }
-  const g = DARK.getContext('2d'); g.setTransform(RES, 0, 0, RES, 0, 0);
+  // (LAG REPORT XFVKAU, 2026-12-07: the veil is a flat colour with soft round holes, so it is drawn at one pixel per game pixel and
+  // put down scaled up smoothly: the same look, a quarter or less of the pixels cleared, filled and cut every frame)
+  const DR = Math.min(RES, DARK_RES);
+  if (DARK.width !== VW * DR) { DARK.width = VW * DR; DARK.height = VH * DR; }
+  const g = DARK.getContext('2d'); g.setTransform(DR, 0, 0, DR, 0, 0);
   g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, VW, VH);
   g.fillStyle = `rgba(10,16,52,${0.62 * k})`; g.fillRect(0, 0, VW, VH);
   g.globalCompositeOperation = 'destination-out';
@@ -65,7 +70,7 @@ function drawDayNight(w, cam, now) {
   const lamps = w._lampAll.filter(o => o.fi !== 1);
   for (const o of lamps) hole(o.x, o.bottom - 40, 55 * Z / 1.5, 0.9);
   if (typeof campSpots === 'function') for (const S of campSpots()) hole(S.fire.x, S.fire.y - 6, 60 * Z / 1.5, 0.9);   // every town's campfire
-  ctx.drawImage(DARK, 0, 0, VW, VH);
+  { const sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = true; ctx.drawImage(DARK, 0, 0, VW, VH); ctx.imageSmoothingEnabled = sm; }
   // the lamps' own warm glow
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   for (const o of lamps) {

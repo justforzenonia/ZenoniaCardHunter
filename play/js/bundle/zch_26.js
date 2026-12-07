@@ -2229,8 +2229,8 @@ const ZX = {
       ['AFTERWARDS', 'you are exhausted for a while and take double damage, then the Layer rests (30 s; Recovery shortens both).'] ] },
     { head: 'FUSION IN THE LAYER', items: [
       ['Q / E / R', 'while transcended they pick spells instead of casting (they light up on the HUD); V again fires them all at once as one LAYERED skill, 1.8x as strong, and more for each extra card.'],
-      ['C', 'on its own raises the GUARDIAN HALO from your fusion card: a ring that takes the next hit whole and answers with a lance of light, until its fuel is spent.'],
-      ['FUSION BLADE', 'pick Q / E / R first, then C: the fusion card joins the layered skill, and it ends with your swords joined into one giant blade plunged into the foe.'],
+      ['HOLD V', 'with nothing picked, raises the GUARDIAN HALO from your fusion card: a ring that takes the next hit whole and answers with a lance of light, until its fuel is spent.'],
+      ['LAYERED ×4', 'pick Q, E and R and the fusion card joins by itself: V fires all four, and it ends in the FUSION BLADE, the anime finisher.'],
       ['ONCE A LAYER', 'either way the fusion card works once per Layer. Make one by merging 2 or 3 cards at the Fusion Fountain.'] ] },
     { head: 'KI', items: [
       ['LEARN IT', 'the Last Grandmaster (the fifth dojo) teaches Ki. Its gauge, the cup on the Layer button, fills as you land blows (faster with a perfect parry) and slowly drains.'],

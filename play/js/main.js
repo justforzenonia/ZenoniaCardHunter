@@ -2,14 +2,14 @@
 // Game controller: scenes, input mapping, HUD, toasts, saving, main loop.
 
 const SOLO = { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
-  atk: ['KeyJ', 'KeyF'], spell: [['KeyQ', 'Digit1'], ['KeyE', 'Digit2'], ['KeyR', 'Digit3']], fusion: [], fsel: ['KeyC'], dash: ['ShiftLeft', 'ShiftRight', 'KeyK'], block: ['KeyL'], layer: ['KeyV', 'Space'], labels: ['Q', 'E', 'R', 'C', 'Shift', 'V', 'L'] };
-const PV1 = { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], atk: ['KeyF'], spell: [['KeyQ'], ['KeyE'], ['KeyR']], fusion: [], fsel: ['KeyC'], dash: ['ShiftLeft'], block: ['KeyH'], layer: ['KeyG', 'KeyT'], labels: ['Q', 'E', 'R', 'C', 'LShift', 'G', 'H'] };
-const PV2 = { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], atk: ['KeyK'], spell: [['KeyI'], ['KeyO'], ['KeyP']], fusion: [], fsel: ['Slash'], dash: ['ShiftRight', 'Semicolon'], block: ['Period'], layer: ['KeyL', 'Quote'], labels: ['I', 'O', 'P', '/', 'RShift', 'L', '.'] };
+  atk: ['KeyJ', 'KeyF'], spell: [['KeyQ', 'Digit1'], ['KeyE', 'Digit2'], ['KeyR', 'Digit3']], fusion: [], fsel: [], dash: ['ShiftLeft', 'ShiftRight', 'KeyK'], block: ['KeyL'], layer: ['KeyV', 'Space'], labels: ['Q', 'E', 'R', '', 'Shift', 'V', 'L'] };
+const PV1 = { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], atk: ['KeyF'], spell: [['KeyQ'], ['KeyE'], ['KeyR']], fusion: [], fsel: [], dash: ['ShiftLeft'], block: ['KeyH'], layer: ['KeyG', 'KeyT'], labels: ['Q', 'E', 'R', '', 'LShift', 'G', 'H'] };
+const PV2 = { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], atk: ['KeyK'], spell: [['KeyI'], ['KeyO'], ['KeyP']], fusion: [], fsel: [], dash: ['ShiftRight', 'Semicolon'], block: ['Period'], layer: ['KeyL', 'Quote'], labels: ['I', 'O', 'P', '', 'RShift', 'L', '.'] };
 function readPad(map) {
   return {
     mx: (isDown(...map.right) ? 1 : 0) - (isDown(...map.left) ? 1 : 0),
     my: (isDown(...map.down) ? 1 : 0) - (isDown(...map.up) ? 1 : 0),
-    atk: hit(...map.atk), spell: map.spell.map(k => hit(...k)), fusion: false, fsel: hit(...map.fsel), block: isDown(...(map.block || [])), dash: hit(...map.dash), layer: hit(...map.layer),
+    atk: hit(...map.atk), spell: map.spell.map(k => hit(...k)), fusion: false, fsel: false, block: isDown(...(map.block || [])), dash: hit(...map.dash), layer: hit(...map.layer), layerHeld: isDown(...map.layer),
   };
 }
 // A COPY OF THE SAVE ON DISK (tools/serve.py /save): the browser's storage has come back empty after app restarts, so each save
@@ -520,6 +520,141 @@ const MON_OFF = { every: 2, m: 40 };
 // draws the HUD straight onto the screen every frame, as before.
 const HUD_LAYER = { on: true, ms: 50, c: null, g: null, at: -1e9, sig: '', redraws: 0, frames: 0 };
 const HUD_LAYER_B = { c: null, g: null, at: -1e9, sig: '', redraws: 0, frames: 0 };   // (the rifts' second half: the trackers)
+// HUD TILES (LAG REPORT XFVKAU, 2026-12-07, then BUILD IT): the HUD's kept picture was put over the whole screen every frame, and
+// cleared whole at each redraw, though most of it is empty (the panels sit round the edges). While the HUD draws into it, every
+// drawing call on its canvas marks the screen tiles (HUD_TILE.sz device px) its box covers: rectangles, pictures, text, paths
+// (each point as it is added, through the transform of that moment), padded for line widths, shadows and filters. A call whose
+// reach can't be known (a Path2D, a filter-free composite that changes pixels outside the shape) marks the whole screen. Only the
+// marked tiles, joined into rectangles, are put down each frame and cleared at the next redraw. Too many rectangles, or most of
+// the screen, and the picture is put down whole, as before. HUD_TILE.on = false: always whole. HUD_TILE.check(L) (tests): the
+// count of drawn pixels outside the marked tiles (0 = nothing lost).
+const HUD_TILE = { on: true, sz: 32, full: 0.6, maxRects: 40, fulls: 0, parts: 0,
+  ops: new Set(['copy', 'source-in', 'source-out', 'destination-in', 'destination-atop']), fontPx: new Map() };
+function hudTrack(L, W, H) {
+  const S = HUD_TILE.sz, cols = Math.ceil(W / S), rows = Math.ceil(H / S);
+  let k = L.tk;
+  if (!k || k.cols !== cols || k.rows !== rows || k.W !== W || k.H !== H) {
+    k = L.tk = { cols, rows, W, H, m: new Uint8Array(cols * rows), all: true, mt: null, on: false, hasP: false, p0x: 0, p0y: 0, p1x: 0, p1y: 0, rects: null };
+    hudTrackHook(L);
+  }
+  return k;
+}
+function hudTrackHook(L) {
+  const g = L.g, P = CanvasRenderingContext2D.prototype;
+  if (g.__hudTrack) return; g.__hudTrack = true;
+  const K = () => L.tk;
+  for (const n of ['setTransform', 'resetTransform', 'transform', 'translate', 'scale', 'rotate', 'restore', 'reset']) {
+    if (typeof P[n] !== 'function') continue;
+    g[n] = function () { const k = K(); if (k) k.mt = null; return P[n].apply(this, arguments); };
+  }
+  const mt = k => k.mt || (k.mt = g.getTransform());
+  const markDev = (k, x0, y0, x1, y1) => {
+    if (k.all) return;
+    if (!(x0 > -1e7 && y0 > -1e7 && x1 < 1e7 && y1 < 1e7)) { k.all = true; return; }
+    if (x1 <= 0 || y1 <= 0 || x0 >= k.W || y0 >= k.H || x1 <= x0 || y1 <= y0) return;
+    const S = HUD_TILE.sz, c0 = Math.max(0, Math.floor(x0 / S)), c1 = Math.min(k.cols - 1, Math.floor(x1 / S));
+    const r0 = Math.max(0, Math.floor(y0 / S)), r1 = Math.min(k.rows - 1, Math.floor(y1 / S));
+    for (let r = r0; r <= r1; r++) { const o = r * k.cols; for (let c = c0; c <= c1; c++) k.m[o + c] = 1; }
+  };
+  // the extra reach of this call's shadow and filter, in device px (-1: it changes pixels anywhere)
+  const reach = () => {
+    if (HUD_TILE.ops.has(g.globalCompositeOperation)) return -1;
+    let pad = 2;
+    if ((g.shadowBlur > 0 || g.shadowOffsetX || g.shadowOffsetY) && g.shadowColor !== 'rgba(0, 0, 0, 0)') pad += g.shadowBlur * 2 + Math.max(Math.abs(g.shadowOffsetX), Math.abs(g.shadowOffsetY)) + 2;
+    const f = g.filter;
+    if (f && f !== 'none') { let sum = 0; f.replace(/(-?[\d.]+)px/g, (m, v) => { sum += Math.abs(+v); return m; }); pad += sum * 3 * Math.max(1, mt(K()).a) + 8; }
+    return pad;
+  };
+  const scaleOf = m => Math.max(Math.hypot(m.a, m.b), Math.hypot(m.c, m.d));
+  // a box in the drawing's own units, through the transform, padded
+  const markUser = (k, x, y, w, h, pad) => {
+    if (pad < 0) { k.all = true; return; }
+    const m = mt(k), xa = Math.min(x, x + w), xb = Math.max(x, x + w), ya = Math.min(y, y + h), yb = Math.max(y, y + h);
+    if (!m.b && !m.c) {
+      const X0 = m.a * xa + m.e, X1 = m.a * xb + m.e, Y0 = m.d * ya + m.f, Y1 = m.d * yb + m.f;
+      markDev(k, Math.min(X0, X1) - pad, Math.min(Y0, Y1) - pad, Math.max(X0, X1) + pad, Math.max(Y0, Y1) + pad); return;
+    }
+    let ax = Infinity, ay = Infinity, bx = -Infinity, by = -Infinity;
+    for (let i = 0; i < 4; i++) { const px = i & 1 ? xb : xa, py = i & 2 ? yb : ya, X = m.a * px + m.c * py + m.e, Y = m.b * px + m.d * py + m.f;
+      if (X < ax) ax = X; if (X > bx) bx = X; if (Y < ay) ay = Y; if (Y > by) by = Y; }
+    markDev(k, ax - pad, ay - pad, bx + pad, by + pad);
+  };
+  const live = () => { const k = K(); return k && k.on && !k.all ? k : null; };
+  const wrap = (n, fn) => { if (typeof P[n] !== 'function') return; g[n] = function () { const k = live(); if (k) fn(k, arguments); return P[n].apply(this, arguments); }; };
+  wrap('fillRect', (k, a) => markUser(k, +a[0], +a[1], +a[2], +a[3], reach()));
+  wrap('strokeRect', (k, a) => { const r = reach(); markUser(k, +a[0], +a[1], +a[2], +a[3], r < 0 ? r : r + g.lineWidth * scaleOf(mt(k))); });
+  wrap('drawImage', (k, a) => {
+    const im = a[0], r = reach();
+    if (a.length >= 9) markUser(k, +a[5], +a[6], +a[7], +a[8], r);
+    else if (a.length >= 5) markUser(k, +a[1], +a[2], +a[3], +a[4], r);
+    else markUser(k, +a[1], +a[2], im.width || im.videoWidth || 0, im.height || im.videoHeight || 0, r);
+  });
+  const textBox = (k, a, stroke) => {
+    let r = reach(); if (r < 0) { k.all = true; return; }
+    const F = HUD_TILE.fontPx; let px = F.get(g.font); if (px === undefined) { const m = /(\d+(?:\.\d+)?)px/.exec(g.font); px = m ? +m[1] : 40; F.set(g.font, px); }
+    let w = P.measureText.call(g, String(a[0])).width; if (a[3] !== undefined && +a[3] < w) w = +a[3];
+    if (stroke) r += g.lineWidth * scaleOf(mt(k));
+    markUser(k, +a[1] - w - px, +a[2] - px * 1.6, (w + px) * 2, px * 3.2, r);
+  };
+  wrap('fillText', (k, a) => textBox(k, a, false));
+  wrap('strokeText', (k, a) => textBox(k, a, true));
+  wrap('putImageData', (k, a) => { const im = a[0]; markDev(k, +a[1] - 1, +a[2] - 1, +a[1] + im.width + 1, +a[2] + im.height + 1); });
+  // the path: its box in device px, grown as each point is added
+  const pt = (k, x, y, r = 0) => {
+    const m = mt(k); let ax, ay, bx, by;
+    if (r) { const s = r * scaleOf(m), X = m.a * x + m.c * y + m.e, Y = m.b * x + m.d * y + m.f; ax = X - s; bx = X + s; ay = Y - s; by = Y + s; }
+    else { ax = bx = m.a * x + m.c * y + m.e; ay = by = m.b * x + m.d * y + m.f; }
+    if (!k.hasP) { k.hasP = true; k.p0x = ax; k.p0y = ay; k.p1x = bx; k.p1y = by; return; }
+    if (ax < k.p0x) k.p0x = ax; if (ay < k.p0y) k.p0y = ay; if (bx > k.p1x) k.p1x = bx; if (by > k.p1y) k.p1y = by;
+  };
+  const pts = (k, a, n) => { for (let i = 0; i + 1 < n; i += 2) pt(k, +a[i], +a[i + 1]); };
+  // (the path is kept whether or not this redraw is being marked, so a fill just after the start sees all of it)
+  const wrapP = (n, fn) => { if (typeof P[n] !== 'function') return; g[n] = function () { const k = K(); if (k) fn(k, arguments); return P[n].apply(this, arguments); }; };
+  wrapP('beginPath', k => { k.hasP = false; });
+  wrapP('moveTo', (k, a) => pts(k, a, 2));
+  wrapP('lineTo', (k, a) => pts(k, a, 2));
+  wrapP('quadraticCurveTo', (k, a) => pts(k, a, 4));
+  wrapP('bezierCurveTo', (k, a) => pts(k, a, 6));
+  wrapP('arcTo', (k, a) => { pt(k, +a[0], +a[1], Math.abs(+a[4]) || 0); pt(k, +a[2], +a[3], Math.abs(+a[4]) || 0); });
+  wrapP('arc', (k, a) => pt(k, +a[0], +a[1], Math.abs(+a[2]) || 0.001));
+  wrapP('ellipse', (k, a) => pt(k, +a[0], +a[1], Math.max(Math.abs(+a[2]), Math.abs(+a[3])) || 0.001));
+  const box = (k, a) => { const m = mt(k), x = +a[0], y = +a[1], w = +a[2], h = +a[3]; pt(k, x, y); pt(k, x + w, y); pt(k, x, y + h); pt(k, x + w, y + h); void m; };
+  wrapP('rect', box);
+  wrapP('roundRect', box);
+  const usePath = (k, a, extra) => {
+    if (a.length && typeof Path2D !== 'undefined' && a[0] instanceof Path2D) { k.all = true; return; }
+    const r = reach(); if (r < 0) { k.all = true; return; }
+    if (!k.hasP) return;
+    const pad = r + extra; markDev(k, k.p0x - pad, k.p0y - pad, k.p1x + pad, k.p1y + pad);
+  };
+  wrap('fill', (k, a) => usePath(k, a, 0));
+  wrap('stroke', (k, a) => usePath(k, a, g.lineWidth * scaleOf(mt(k)) * (g.lineJoin === 'miter' ? Math.max(1, g.miterLimit) : 1) + 2));
+}
+// the marked tiles as rectangles (device px), or null when the picture should be put down whole
+function hudRects(k) {
+  if (k.all) return null;
+  const S = HUD_TILE.sz, out = [], open = new Map(); let area = 0;
+  for (let r = 0; r <= k.rows; r++) {
+    const runs = new Set();
+    if (r < k.rows) { const o = r * k.cols; for (let c = 0; c < k.cols; c++) if (k.m[o + c]) { let e = c; while (e + 1 < k.cols && k.m[o + e + 1]) e++; runs.add(c * 1000 + e); c = e; } }
+    for (const [key, R] of open) if (!runs.has(key)) { out.push(R); open.delete(key); }
+    for (const key of runs) {
+      const R = open.get(key);
+      if (R) R[3] += S;
+      else { const c0 = Math.floor(key / 1000), c1 = key % 1000; open.set(key, [c0 * S, r * S, (c1 - c0 + 1) * S, S]); }
+    }
+  }
+  for (const R of out) { R[2] = Math.min(R[2], k.W - R[0]); R[3] = Math.min(R[3], k.H - R[1]); area += R[2] * R[3]; }
+  if (out.length > HUD_TILE.maxRects || area > HUD_TILE.full * k.W * k.H) return null;
+  return out;
+}
+HUD_TILE.check = (L = HUD_LAYER) => {
+  const k = L.tk; if (!k || !k.rects) return { whole: true };
+  const d = L.g.getImageData(0, 0, k.W, k.H).data, inR = new Uint8Array(k.W * k.H);
+  for (const [x, y, w, h] of k.rects) for (let j = y; j < y + h; j++) inR.fill(1, j * k.W + x, j * k.W + x + w);
+  let out = 0, drawn = 0; for (let i = 0; i < inR.length; i++) if (d[i * 4 + 3]) { drawn++; if (!inR[i]) out++; }
+  return { out, drawn, rects: k.rects.length, area: +(k.rects.reduce((s, R) => s + R[2] * R[3], 0) / (k.W * k.H)).toFixed(3) };
+};
 function hudLayer(now, sig, draw, L = HUD_LAYER) {
   if (!HUD_LAYER.on) return draw();
   const W = cv.width, H = cv.height;
@@ -530,15 +665,23 @@ function hudLayer(now, sig, draw, L = HUD_LAYER) {
   L.frames++;
   if (sized || input || key !== L.sig || now - L.at >= HUD_LAYER.ms || now < L.at) {
     const g = L.g, keep = ctx;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, W, H);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none';
+    // (HUD TILES: only what the last redraw marked is cleared; whole when it was put down whole, or the size changed)
+    const k = HUD_TILE.on ? hudTrack(L, W, H) : null;
+    if (k && k.rects && !sized) { for (const R of k.rects) g.clearRect(R[0], R[1], R[2], R[3]); } else g.clearRect(0, 0, W, H);
+    if (k) { k.m.fill(0); k.all = false; k.rects = null; k.hasP = false; }
     const t = keep.getTransform(); g.setTransform(t.a, t.b, t.c, t.d, t.e, t.f); g.imageSmoothingEnabled = keep.imageSmoothingEnabled;
     g.shadowBlur = 0; g.shadowColor = 'rgba(0,0,0,0)'; g.font = keep.font; g.textAlign = keep.textAlign; g.textBaseline = keep.textBaseline;
     ctx = g;
-    try { draw(); } finally { ctx = keep; }
+    if (k) k.on = true;
+    try { draw(); } catch (e) { if (k) k.all = true; throw e; } finally { ctx = keep; if (k) { k.on = false; k.rects = hudRects(k); if (k.rects) HUD_TILE.parts++; else HUD_TILE.fulls++; } }
     L.at = now; L.sig = key; L.redraws++;
   }
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
-  ctx.shadowBlur = 0; ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.imageSmoothingEnabled = false; ctx.drawImage(L.c, 0, 0); ctx.restore();
+  ctx.shadowBlur = 0; ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.imageSmoothingEnabled = false;
+  const rs = HUD_TILE.on && L.tk ? L.tk.rects : null;
+  if (rs) { for (const R of rs) ctx.drawImage(L.c, R[0], R[1], R[2], R[3], R[0], R[1], R[2], R[3]); } else ctx.drawImage(L.c, 0, 0);
+  ctx.restore();
 }
 function monOffScreen(w, a, heroes) {
   const cam = w.cam, Z = w.zoom || ZOOM, vw = VW / Z, vh = VH / Z, M = MON_OFF.m;

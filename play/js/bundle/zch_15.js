@@ -489,7 +489,7 @@ function drawSpellBar(a, keysLbl, cx, y, now) {
   // fusion card (slot 4) and dash
   const fx = cx + 30, fusionOk = a.fusion && !a.fusionUsed;
   skillSlot(fx, sy - (tr && sel[3] ? 5 : 0), s, a.fusion || null, a.fusion ? fusionSpells(a.fusion)[0].el : null, now,
-    { key: keysLbl[3], picked: tr && sel[3], selectable: tr && fusionOk, cd: a.fusion && a.fusionUsed && tr ? 1 : 0 });
+    { key: '', picked: tr && sel[3], selectable: false, cd: a.fusion && a.fusionUsed && tr ? 1 : 0 });
   if (clicked(fx, sy, s, s) && tr) (a.selReq = a.selReq || [])[3] = true;
   if (!a.fusion) text('FUSION', fx + s / 2, sy + s / 2, 'rgba(200,170,120,0.45)', 5.5);
   const dx = fx + s + gap + s / 2, dy = sy + s / 2, cd = (a.dashCd || 0) / 1000;
@@ -502,7 +502,7 @@ function drawSpellBar(a, keysLbl, cx, y, now) {
   drawBlockButton(a, dx + s + gap, dy, keysLbl[6] || 'L', now);
   if (tr) {
     const n = sel.filter(Boolean).length;
-    text(n ? `LAYER ×${n} ready — press ${keysLbl[5] || 'V'}` : `Pick cards to layer: ${keysLbl.slice(0, 4).join(' / ')} or click`, cx, top - 16, n ? '#ffffff' : '#bfe6ff', 7);
+    text(n ? `LAYER ×${n} ready — press ${keysLbl[5] || 'V'}` : fusionOk && !a.ghalo ? (typeof TOUCH !== 'undefined' && TOUCH.on ? 'Tap spells to pick · hold LAYER: Guardian Halo' : `Pick cards: ${keysLbl.slice(0, 3).join(' / ')} · hold ${keysLbl[5] || 'V'}: Guardian Halo`) : `Pick cards to layer: ${keysLbl.slice(0, 3).join(' / ')} or click`, cx, top - 16, n ? '#ffffff' : '#bfe6ff', 7);
   }
 }
 // BLOCK: a shield gem. Hold its key, or hold the mouse on it, to guard; it lights up while guarding and flashes

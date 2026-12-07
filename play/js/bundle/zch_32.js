@@ -24,6 +24,10 @@
 const LF = { bars: 120, inv0: 120, inv1: 200, flash1: 260, open: 260, fly: 220, toCard: 520, onCard: 700, toCircle: 760, onCircle: 900,
   fuse: 1060, push: 1300, tag: 1320, flare: 1700, freeze: 1900, end: 2450, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
   kanji: '四層', violet: '#b884ff', bird: 1.35 };
+// WORDS ONLY FOR THE PLAIN x4 (2026-12-07, the user: "remove that and leave just the kanji animation the fusion animation leave it
+// just for one man army"). A LAYERED x4 now plays a short cut-in: the bars, the impact frame, 四層 · LAYERED ×4 slamming in, a
+// white flare and FUSION BLADE as the blast lands. No card, circle, circuits or camera: those are One Man Army's (onemanarmy.js).
+const LFW = { ...LF, open: 260, tag: 300, flare: 950, freeze: 1150, end: 1700, fuse: 1e9, onCircle: 1e9 };
 // words (2026-12-07, One Man Army plays this cut-in too, onemanarmy.js): { kanji, tag, stamp } in place of 四層 · LAYERED ×4 and FUSION BLADE
 function layerFinisherStart(world, a, picks, target, words = {}) {
   if (!window.GAME || GAME.world !== world || a !== world.player) return;
@@ -33,10 +37,10 @@ function layerFinisherStart(world, a, picks, target, words = {}) {
     burstTr: lfStarTraces(r, 0, 10, 34, 90, 230, C),
     rimTr: lfRimTraces(r, LF.cr * 1.25, LF.cr * 0.46, 40, C),
     x: target ? target.x : a.x + DV[a.dir][0] * 80, y: target ? target.y : a.y + DV[a.dir][1] * 80, sfx: {},
-    kanji: words.kanji || LF.kanji, tag: words.tag || 'LAYERED ×4', stamp: words.stamp || 'FUSION BLADE' };
+    kanji: words.kanji || LF.kanji, tag: words.tag || 'LAYERED ×4', stamp: words.stamp || 'FUSION BLADE', lite: !!words.lite };
   if (world.spellName && world.spellName.layered) world.spellName = null;
   // (hitStop runs down at 1 / HIT_STOP per ms: this freezes the fight for LF.freeze ms)
-  world.hitStop = Math.max(world.hitStop || 0, LF.freeze / HIT_STOP);
+  world.hitStop = Math.max(world.hitStop || 0, (words.lite ? LFW : LF).freeze / HIT_STOP);
 }
 const lfEase = k => 1 - Math.pow(1 - Math.max(0, Math.min(1, k)), 3);
 const lfEase2 = k => { k = Math.max(0, Math.min(1, k)); return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; };
@@ -213,61 +217,62 @@ function lfCam(t) {
 }
 function drawLayerFinisher(game, now) {
   const w = game.world, F = w && w.finisher; if (!F) return;
-  const t = Math.max(0, now - F.at); if (t > LF.end) { w.finisher = null; return; }
-  const Zw = w.zoom || ZOOM, wcam = cameraFor(w, w.player), O = { x: VW / 2, y: VH / 2 }, cam = lfCam(t), z = cam.z;
+  const L = F.lite ? LFW : LF, t = Math.max(0, now - F.at); if (t > L.end) { w.finisher = null; return; }
+  const Zw = w.zoom || ZOOM, wcam = cameraFor(w, w.player), O = { x: VW / 2, y: VH / 2 }, cam = F.lite ? { x: 0, y: 0, z: 1 } : lfCam(t), z = cam.z;
   // 1 IMPACT FRAME: the picture so far, inverted to black and white (hero and foe turn to silhouettes)
-  if (t >= LF.inv0 && t < LF.inv1) {
+  if (t >= L.inv0 && t < L.inv1) {
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.filter = 'grayscale(1) invert(1) contrast(5)';
     ctx.drawImage(ctx.canvas, 0, 0); ctx.restore();
     lfSound(F, 'hit', () => { if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite(); });
-  } else if (t >= LF.inv1 && t < LF.flash1) { ctx.fillStyle = `rgba(255,255,255,${0.85 * (1 - lfK(t, LF.inv1, LF.flash1))})`; ctx.fillRect(0, 0, VW, VH); }
+  } else if (t >= L.inv1 && t < L.flash1) { ctx.fillStyle = `rgba(255,255,255,${0.85 * (1 - lfK(t, L.inv1, L.flash1))})`; ctx.fillRect(0, 0, VW, VH); }
   // the frozen picture behind, seen through the same camera (blown up in big pixels as it pushes in)
-  if (t >= LF.toCard && t < LF.freeze && (z > 1.01 || Math.abs(cam.x) > 0.5)) {
+  if (t >= L.toCard && t < L.freeze && (z > 1.01 || Math.abs(cam.x) > 0.5)) {
     const cv0 = ctx.canvas, k = cv0.width / VW;
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
     ctx.drawImage(cv0, (O.x + cam.x - O.x / z) * k, (O.y + cam.y - O.y / z) * k, (VW / z) * k, (VH / z) * k, 0, 0, cv0.width, cv0.height); ctx.restore();
   }
   // the world dims while time stands still, darker as the camera closes in
-  const dim = t < LF.freeze ? Math.min(1, t / LF.bars) * Math.min(0.85, 0.5 + 0.25 * (z - 1)) : 0;
-  if (dim > 0 && t >= LF.flash1) { ctx.fillStyle = `rgba(4,2,10,${dim})`; ctx.fillRect(0, 0, VW, VH); }
+  const dim = t < L.freeze ? Math.min(1, t / L.bars) * Math.min(0.85, 0.5 + 0.25 * (z - 1)) : 0;
+  if (dim > 0 && t >= L.flash1) { ctx.fillStyle = `rgba(4,2,10,${dim})`; ctx.fillRect(0, 0, VW, VH); }
   // 6 THE HIT: speed lines rush at the foe once the world moves again
-  if (t >= LF.freeze) {
-    const k = lfK(t, LF.freeze, LF.end), fx = (F.x - wcam.x) * Zw, fy = (F.y - 12 - wcam.y) * Zw, R = Math.hypot(VW, VH), r = rng(Math.floor(now / 40));
+  if (t >= L.freeze) {
+    const k = lfK(t, L.freeze, L.end), fx = (F.x - wcam.x) * Zw, fy = (F.y - 12 - wcam.y) * Zw, R = Math.hypot(VW, VH), r = rng(Math.floor(now / 40));
     ctx.save(); ctx.fillStyle = `rgba(255,255,255,${0.55 * (1 - k)})`;
     for (let i = 0; i < 40; i++) { const an = r() * Math.PI * 2, wd = 0.008 + r() * 0.014, inner = 60 + r() * 70;
       ctx.beginPath(); ctx.moveTo(fx + Math.cos(an) * inner, fy + Math.sin(an) * inner); ctx.lineTo(fx + Math.cos(an - wd) * R, fy + Math.sin(an - wd) * R); ctx.lineTo(fx + Math.cos(an + wd) * R, fy + Math.sin(an + wd) * R); ctx.fill(); }
     ctx.restore();
-    const fade = 1 - lfK(t, LF.end - 300, LF.end);
-    if (t >= LF.freeze + 60) { const slam = 1 - lfEase(lfK(t, LF.freeze + 60, LF.freeze + 200));
+    const fade = 1 - lfK(t, L.end - 300, L.end);
+    if (t >= L.freeze + 60) { const slam = 1 - lfEase(lfK(t, L.freeze + 60, L.freeze + 200));
       cannonBand(VW / 2, 70, 170, 0.75 * fade);
       ctx.save(); ctx.globalAlpha = fade; ctx.translate(VW / 2, 82); ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.scale(1 + 1.2 * slam, 1 + 1.2 * slam);
       cannonLetters(F.stamp || 'FUSION BLADE', 12, '#ffd23f', 1.6, 1.2 * (1 - k), now); ctx.restore();
       lfSound(F, 'blade', () => { lfNote(784, 0.04); setTimeout(() => lfNote(1175, 0.035), 90); }); }
   }
   // 2-5 THE STAGE
-  if (t >= LF.open && t < LF.freeze) {
-    const flare = lfK(t, LF.flare, LF.freeze), kj = lfEase2(lfK(t, LF.onCircle, LF.fuse)), fused = t >= LF.fuse;
+  if (t >= L.open && t < L.freeze) {
+    const flare = lfK(t, L.flare, L.freeze), kj = lfEase2(lfK(t, L.onCircle, L.fuse)), fused = t >= L.fuse;
     const circY = 30, core = circY, cardX = lfMix(-LF.sep, 0, kj), circX = lfMix(LF.sep, 0, kj), cardY = lfMix(-4, core, kj), a = 1 - 0.4 * flare;
+    LFZ.z = z; ctx.save(); ctx.translate(O.x, O.y); ctx.scale(z, z); ctx.translate(-cam.x, -cam.y);
+    if (!F.lite) {
+    // the circle (its ground ring first)
+    const circ = lfCircleC(t, circX, circY), circOpen = lfK(t, L.open, L.open + 200);
     const orbits = (front, al) => { ctx.save(); ctx.beginPath(); if (front) ctx.rect(circX - 400, core, 800, 400); else ctx.rect(circX - 400, core - 400, 800, 400); ctx.clip();
       ctx.globalAlpha = al; ctx.translate(circX, core); ctx.scale(1, LF.bird); ctx.translate(-circX, -core);
       drawFusionCircle(ctx, { ...circ, y: circ.y + 20 }, 'orbits'); ctx.restore(); };
-    LFZ.z = z; ctx.save(); ctx.translate(O.x, O.y); ctx.scale(z, z); ctx.translate(-cam.x, -cam.y);
-    // the circle (its ground ring first)
-    const circ = lfCircleC(t, circX, circY), circOpen = lfK(t, LF.open, LF.open + 200);
     // (once the card stands in it, the rune ring opens wider round it and rounder, seen from a little above)
-    const kg = lfEase(lfK(t, LF.fuse, LF.push)), gw = 1 + 0.6 * kg, gb = gw * (1 + (LF.bird - 1) * kg);
+    const kg = lfEase(lfK(t, L.fuse, L.push)), gw = 1 + 0.6 * kg, gb = gw * (1 + (LF.bird - 1) * kg);
     ctx.save(); ctx.globalAlpha = circOpen; ctx.translate(circX, circY); ctx.scale(gw, gb); ctx.translate(-circX, -circY); drawFusionCircle(ctx, circ, 'ground'); ctx.restore();
     lfSound(F, 'open', () => { lfNote(523, 0.035); setTimeout(() => lfNote(659, 0.03), 110); });
     // the circuits out of the circle's rim, everywhere, once the card stands on it
-    if (fused) for (const T of F.rimTr) lfDrawTrace(T, circX, circY, (t - LF.fuse - 120 - T.d * 0.7) * 0.6, a, now);
+    if (fused) for (const T of F.rimTr) lfDrawTrace(T, circX, circY, (t - L.fuse - 120 - T.d * 0.7) * 0.6, a, now);
     // the bridges while they slide together
-    if (t >= LF.onCircle && !fused) {
-      const kb = lfK(t, LF.onCircle - 80, LF.onCircle + 80);
+    if (t >= L.onCircle && !fused) {
+      const kb = lfK(t, L.onCircle - 80, L.onCircle + 80);
       F.cols.concat([LF.violet, LF.violet]).forEach((c, i) => { const yy = cardY - 24 + i * 9;
         lfBridge(cardX + LF.cw / 2 + 4, yy, circX - LF.cr * 1.2, circY - 14 + i * 5, kb, c, 1); });
     }
     // the burst of circuits as they meet
-    if (fused) { const kb = lfK(t, LF.fuse, LF.fuse + 900); for (const T of F.burstTr) lfDrawTrace(T, 0, 0, (t - LF.fuse - T.d * 0.3) * 1.1, a * (1 - 0.55 * kb), now); }
+    if (fused) { const kb = lfK(t, L.fuse, L.fuse + 900); for (const T of F.burstTr) lfDrawTrace(T, 0, 0, (t - L.fuse - T.d * 0.3) * 1.1, a * (1 - 0.55 * kb), now); }
     // once fused: the rings' far halves behind the card, the core's white light and the ground ring's light pooled under it
     if (fused) {
       orbits(false, circOpen);
@@ -277,28 +282,29 @@ function drawLayerFinisher(game, now) {
       ctx.restore();
     }
     // the card: out of the hero into its place on the left, in its circuit frame; on the circle once fused
-    if (F.card && t >= LF.fly) {
+    if (F.card && t >= L.fly) {
       let x = cardX, y = cardY, sc = 1, rot = 0;
-      const kf = lfK(t, LF.fly, LF.toCard - 40);
+      const kf = lfK(t, L.fly, L.toCard - 40);
       if (kf < 1) {
         const hx = (w.player.x - wcam.x) * Zw - O.x, hy = (w.player.y - 26 - wcam.y) * Zw - O.y, e = lfEase(kf);
         x = lfMix(hx, cardX, e); y = lfMix(hy, cardY, e) - Math.sin(e * Math.PI) * 30; sc = 0.35 + 0.65 * e; rot = (1 - e) * 2.4;
       }
-      if (!fused) lfCardFrame(F, x, y, lfK(t, LF.toCard - 60, LF.toCircle), now);
-      lfCard(F, x, y, sc, rot, flare, now, fused ? lfK(t, LF.fuse, LF.fuse + 300) : 0, fused ? lfEase(lfK(t, LF.fuse, LF.push)) : 0);
+      if (!fused) lfCardFrame(F, x, y, lfK(t, L.toCard - 60, L.toCircle), now);
+      lfCard(F, x, y, sc, rot, flare, now, fused ? lfK(t, L.fuse, L.fuse + 300) : 0, fused ? lfEase(lfK(t, L.fuse, L.push)) : 0);
     }
     // the circle's orbits over it all until the card stands in it; then only their near halves, passing in front of it
     if (!fused) { ctx.save(); ctx.globalAlpha = circOpen; drawFusionCircle(ctx, circ, 'orbits'); ctx.restore(); }
     else orbits(true, 0.6 * circOpen);
+    }
     ctx.restore();
     // the meeting flash
-    const kf2 = lfK(t, LF.fuse, LF.fuse + 260);
-    if (fused && kf2 < 1) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; cannonGlow(O.x + (0 - cam.x) * z, O.y + (10 - cam.y) * z, 140, '#ffffff', 0.9 * (1 - kf2)); ctx.restore();
+    const kf2 = lfK(t, L.fuse, L.fuse + 260);
+    if (!F.lite && fused && kf2 < 1) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; cannonGlow(O.x + (0 - cam.x) * z, O.y + (10 - cam.y) * z, 140, '#ffffff', 0.9 * (1 - kf2)); ctx.restore();
       ctx.fillStyle = `rgba(255,255,255,${0.55 * (1 - kf2)})`; ctx.fillRect(0, 0, VW, VH); }
-    if (fused) lfSound(F, 'fuse', () => { if (typeof SFX !== 'undefined' && SFX.cast) SFX.cast(); lfNote(784, 0.04); setTimeout(() => lfNote(1047, 0.035), 90); setTimeout(() => lfNote(1319, 0.03), 180); });
+    if (!F.lite && fused) lfSound(F, 'fuse', () => { if (typeof SFX !== 'undefined' && SFX.cast) SFX.cast(); lfNote(784, 0.04); setTimeout(() => lfNote(1047, 0.035), 90); setTimeout(() => lfNote(1319, 0.03), 180); });
     // the words: 四層 · LAYERED ×4 over the card, on a dark ribbon
-    if (t >= LF.tag) {
-      const sl = 1 - lfEase(lfK(t, LF.tag, LF.tag + 120)), ty = LF.barH + 22;
+    if (t >= L.tag) {
+      const sl = 1 - lfEase(lfK(t, L.tag, L.tag + 120)), ty = LF.barH + 22;
       const KP = pixText(F.kanji || LF.kanji, fontPx(16), 700, shadeOf('#ffd23f'), '#ffffff'), lw = [...(F.tag || 'LAYERED ×4')].reduce((s2, c) => s2 + textW(c, 11), 0) + 1.4 * 9, tw = KP.w + 8 + lw;
       cannonBand(O.x, ty - 13, tw / 2 + 40, 0.85 * (1 - flare));
       ctx.save(); ctx.globalAlpha = 1 - flare; ctx.translate(O.x, ty); ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.scale(1 + 1.4 * sl, 1 + 1.4 * sl);
@@ -309,7 +315,7 @@ function drawLayerFinisher(game, now) {
     if (flare > 0) { ctx.fillStyle = `rgba(255,255,255,${0.8 * flare * flare})`; ctx.fillRect(0, 0, VW, VH); }
   }
   // THE BARS: slam in, hold while time stands still, slide away as it moves again
-  const bh = LF.barH * (t < LF.bars ? lfEase(t / LF.bars) : t < LF.freeze ? 1 : 1 - lfEase(lfK(t, LF.freeze, LF.freeze + 250)));
+  const bh = LF.barH * (t < L.bars ? lfEase(t / L.bars) : t < L.freeze ? 1 : 1 - lfEase(lfK(t, L.freeze, L.freeze + 250)));
   if (bh > 0.5) { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, VW, bh); ctx.fillRect(0, VH - bh, VW, bh); }
 }
 {

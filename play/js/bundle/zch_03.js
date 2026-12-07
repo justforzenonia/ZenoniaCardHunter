@@ -2879,7 +2879,7 @@ function castLayered(world, a) {
     world.particles.push({ x: tp.x + Math.cos(ang) * d, y: tp.y - 10 + Math.sin(ang) * d * 0.45, vx: -Math.cos(ang) * d * 1.6, vy: -Math.sin(ang) * d * 0.7, t: -rand(0, C * 0.6), life: 520, col, size: rand(1.2, 2.4), streak: true, drag: 0.97 });
   }
   // (LAYERED x4: time stops just before the blast for the anime finisher's cut-in, layerfinisher.js; the blast lands as it ends)
-  if (n >= 4 && typeof layerFinisherStart === 'function') world.timers.push({ t: C - 40, fn: () => { if (!a.dead) layerFinisherStart(world, a, picks, target && !target.dead ? target : tp); } });
+  if (n >= 4 && typeof layerFinisherStart === 'function') world.timers.push({ t: C - 40, fn: () => { if (!a.dead) layerFinisherStart(world, a, picks, target && !target.dead ? target : tp, { lite: true }); } });
   world.timers.push({ t: C, fn: () => {
     if (a.dead) return;
     world.flash = { t: 0, dur: 380, col: '#ffffff' };

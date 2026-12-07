@@ -10,7 +10,9 @@
 //     past the line, while their world is open.
 //   14 CHAMPION STYLES: each Fallen Champion is a Brute, a Duelist, a Hexer or a Stalker, on top of mirroring your strength:
 //     its own stats, its own way of fighting, and its own shade of the approved ember look.
-const INVM = { gateAt: 0.25, stand: 3000, gateR: 18, rise: 1000, backFor: 600000, gap: 4, k: 0.9, pad: 10 };
+// (2026-12-07, the user picked "damage or time, whichever first": the gate also opens after lateAt of the hunt when the invader
+// has dealt at least lateMin of the host's max HP; never for an invader who has done nothing)
+const INVM = { cardFor: 90000, gateAt: 0.25, lateAt: 180000, lateMin: 0.1, stand: 3000, gateR: 18, rise: 1000, backFor: 600000, gap: 4, k: 0.9, pad: 10 };
 
 // ---------------------------------------------------------------- 2 level scaling (host's game: the hunt is played there)
 // how much harder (>1) or softer (<1) a blow from `side` lands: the levels' ratio, (low + pad) / (high + pad), to the power k
@@ -47,9 +49,10 @@ const INVM_GATE = new WeakMap();   // (per hunt: the invader's HP last frame, to
       // (2) said once, as the hunt begins
       if (!D.scaleSaid) { D.scaleSaid = true; const hi = Math.max(D.hlv || 1, D.ilv || 1), lo = Math.min(D.hlv || 1, D.ilv || 1); if (invmScale(D, 'h') !== 1) invNews(game, `Levels evened for the hunt: Lv ${hi} hits softer, Lv ${lo} hits harder`); }
       if (D.pause) return r;
-      if (!D.gate && D.land && D.dmg && D.dmg.i >= INVM.gateAt * (p.maxHp || 1)) {
+      const hp = p.maxHp || 1, dealt = D.dmg ? D.dmg.i : 0, late = INV.time - D.t >= INVM.lateAt && dealt >= INVM.lateMin * hp;
+      if (!D.gate && D.land && (dealt >= INVM.gateAt * hp || late)) {
         D.gate = { x: D.land.x, y: D.land.y, t: D.t, k: 0 };
-        invNews(game, `The gate has opened again: ${D.name} can escape through it!`);
+        invNews(game, dealt >= INVM.gateAt * hp ? `The gate has opened again: ${D.name} can escape through it!` : `Time grows short: the gate opens for ${D.name} to escape!`);
         invSound('seal');
       }
       const Gt = D.gate; if (!Gt) return r;
@@ -155,7 +158,7 @@ function invmGateArrow(game, D, now) {
     try {
       if (cid && game.profile) {
         invPr(game.profile).back = { cid, name: D.name, lv: D.ilv, until: Date.now() + INVM.backFor };
-        game.toast(`Want revenge? INVADE ▸ CROSS BACK takes you into ${D.name}'s world for the next 10 minutes`, '#ffb0a0');
+        game.invBack = { until: performance.now() + INVM.cardFor, open: false, ask: 1500, busy: false };
         game.save();
       }
     } catch (e) {}
@@ -204,6 +207,66 @@ function invmCrossBack(game, m) {
     }
     return r;
   };
+}
+
+// THE CROSS BACK CARD (2026-12-07, the user: "do both"): when the hunt ends a small card comes up over the results, CROSS BACK,
+// dim and "waiting for their world…" while the invader goes home (it asks every 2 s, only looking, holding nothing), lit as
+// soon as their world is open. It stays INVM.cardFor (90 s) or until crossed; the INVADE screen keeps CROSS BACK the full 10 min.
+// (over the results: just above the spoils panel, measured as invDrawSpoils lays it out, and under the God of War's strip
+// (VH - 188 to VH - 156); when a tall panel would meet his strip, above the strip instead)
+const INVM_CARD = game => {
+  const D = invLive(game), w = 214; let h = 22, y = VH - 78 - h;
+  if (D && D.phase === 'over') {
+    const S = game.invSpoils && performance.now() - game.invSpoils.at < INV.end + 3000 ? game.invSpoils : null;
+    const n = S ? [S.first && S.won, S.gear, S.mile].filter(Boolean).length : 0, top = VH - 78 - ((S ? 40 : 26) + n * 10);
+    h = 18; y = top - 3 - h;
+    if (y < VH - 154 && game.invGodLine) y = VH - 188 - 3 - h;
+  }
+  return { x: Math.round(VW / 2 - w / 2), y: Math.round(y), w, h };
+};
+function invmCardOn(game) {
+  const C = game && game.invBack, B = invmBack(game);
+  if (!C || !B || performance.now() > C.until || game.scene !== 'world' || game.menu) return null;
+  const D = invLive(game); if (D && D.phase !== 'over') return null;
+  return C;
+}
+function invmCardTick(game, dt) {
+  const C = invmCardOn(game), B = invmBack(game); if (!C) return;
+  if ((C.ask -= dt) <= 0 && !C.busy) {
+    C.ask = 2000; C.busy = true;
+    invFind(game, B.cid, true).then(() => { C.open = true; }, () => { C.open = false; }).finally(() => { C.busy = false; });
+  }
+  const R = INVM_CARD(game), tap = clicked(R.x, R.y, R.w, R.h);
+  if (tap) mouse.click = false;
+  if (!(tap || (C.open && hit('KeyB')))) return;
+  if (C.open) consume('KeyB');
+  if (!C.open) { game.toast(`${B.name} is still on their way home. The card lights up when their world opens`, '#ffb07a'); return; }
+  if (C.going) return;
+  C.going = true;
+  invFind(game, B.cid).then(r => {
+    game.invBack = null; invSound('arrive');
+    game.toast(`Crossing back into ${B.name}'s world…`, '#ffb0a0');
+    setTimeout(() => invCross(game, r), 900);
+  }, () => { C.going = false; C.open = false; game.toast(`${B.name}'s world closed again. The card lights up when it opens`, '#ffb07a'); });
+}
+function invmCardDraw(game, now) {
+  const C = invmCardOn(game), B = invmBack(game); if (!C) return;
+  const R = INVM_CARD(game), hot = mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h, lit = C.open;
+  const left = Math.max(0, (C.until - performance.now()) / INVM.cardFor);
+  ctx.fillStyle = lit ? (hot ? '#5a0c12' : '#3a070c') : '#140508'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
+  ctx.strokeStyle = lit ? (Math.sin(now / 300) > 0 ? '#ff6a4a' : '#d8302a') : '#5a1a1e'; ctx.lineWidth = lit ? 1 : 0.8; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke();
+  // (a thin bar along its foot runs down over the 90 s it stays)
+  ctx.fillStyle = 'rgba(255,74,58,0.45)'; ctx.fillRect(R.x + 4, R.y + R.h - 3, Math.round((R.w - 8) * left), 1);
+  const touch = typeof TOUCH === 'object' && TOUCH.on;
+  text(lit ? `CROSS BACK${touch ? '' : ' (B)'} · ${B.name}'s world is open` : `CROSS BACK · waiting for ${B.name}'s world…`, R.x + R.w / 2, R.y + Math.round(R.h / 2) - 1, lit ? '#ffffff' : '#c9a8a0', 7.5);
+}
+{
+  const uw = updateWorldScene;
+  updateWorldScene = dt => { try { invmCardTick(window.GAME, dt); } catch (e) { console.warn('cross back card', e); } return uw(dt); };
+}
+{
+  const base = drawZoneEventHud;
+  drawZoneEventHud = (game, now) => { const r = base(game, now); try { invmCardDraw(game, now); } catch (e) {} return r; };
 }
 
 // ---------------------------------------------------------------- 14 the champions' styles

@@ -2969,7 +2969,7 @@ function updateInvPact(game, m, dt) {
   for (const [i, B] of invPactBtns().entries()) if (mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h) m.cur = i;
 }
 // ---------------------------------------------------------------- RECORDS (2026-12-02, the user: "dont show losses just invades and
-// wins"): every invasion you were in and every win, your last 10 wins, and the HUNTERS board (most wins; sharing is your choice).
+// wins"): every invasion you were in and every win, your last 10 wins, and two top 10 boards, DEFENDERS and INVADERS (sharing is your choice).
 // Opened with R (or the RECORDS button) on the pact page and on the INVADE screen. pr.pact.log keeps the last 10 wins.
 const INV_LOG_MAX = 10;
 function invLog(pr, e) { const P = invPr(pr); P.log = [Object.assign({ at: Date.now() }, e), ...(P.log || [])].slice(0, INV_LOG_MAX); }
@@ -2985,9 +2985,20 @@ function invRecBtn(P, hot, k) {
   ctx.restore();
 }
 function invRecOpen(game, m) { m.rec = true; m.recTab = m.recTab || 'wins'; invSound('seal'); }
-const INV_REC_TABS = [['wins', 'WINS'], ['board', 'HUNTERS'], ['shrine', 'SEAL SHRINE']];
-const invRecTabs = P => INV_REC_TABS.map(([id, nm], i) => ({ id, nm, x: P.x + 18 + i * 84, y: P.y + 74, w: 82, h: 15 }));
-function invRecTab(game, m, id) { m.recTab = id; if (id === 'board' && !m.board) invBoardLoad(game, m); }
+// TWO TOP 10s (2026-12-07, the user: "add ranking top 10 most defeated invaders and onther one for most succesful invades"): the
+// one HUNTERS board (total wins) became DEFENDERS (the most invaders defeated in their own world, champions too) and INVADERS (the
+// most successful invasions), each a top 10 (tools/serve.py /invboard/list?by=def|inv). Sharing is still one choice for both.
+const INV_REC_TABS = [['wins', 'WINS'], ['def', 'DEFENDERS'], ['inv', 'INVADERS'], ['shrine', 'SEAL SHRINE']];
+const INV_BOARDS = { def: { col: 'DEFEATED', what: 'most invaders defeated', mine: P => P.survived || 0, unit: 'defeated' }, inv: { col: 'INVADED', what: 'most successful invasions', mine: P => P.wins || 0, unit: 'won' } };
+const invIsBoard = id => !!INV_BOARDS[id];
+const invRecTabs = P => { const w = Math.floor((P.w - 36 - 6) / INV_REC_TABS.length); return INV_REC_TABS.map(([id, nm], i) => ({ id, nm, x: P.x + 18 + i * (w + 2), y: P.y + 74, w, h: 15 })); };
+function invRecTab(game, m, id) {
+  m.recTab = id; if (!invIsBoard(id) || (m.board && m.board.by === id)) return;
+  // (a shared hero's two counts go up first, once a visit: an entry from before the two boards only had its total)
+  const P = invPr(game.profile);
+  if (P.share && !m.boardSent && invServer()) { m.boardSent = true; m.board = { state: 'load', top: [], by: id }; invBoardPost(game, () => invBoardLoad(game, m, m.recTab)); return; }
+  invBoardLoad(game, m, id);
+}
 function updateInvRecords(game, m, P) {
   if (hit('Escape', 'KeyR', 'Backspace')) { m.rec = false; return; }
   { const ti = Math.max(0, INV_REC_TABS.findIndex(T => T[0] === m.recTab)), n = INV_REC_TABS.length;
@@ -2997,10 +3008,10 @@ function updateInvRecords(game, m, P) {
   // (a BACK button for touch, bottom left)
   { const B = invRecBack(P); if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; m.rec = false; return; } }
   if (m.recTab === 'shrine') { if (updateInvShrine(game, m, P)) return; }
-  if (m.recTab === 'board') {
+  if (invIsBoard(m.recTab)) {
     const S = invShareRect(P);
     if (hit('KeyS') || clicked(S.x, S.y, S.w, S.h)) { mouse.click = false; invShareToggle(game, m); return; }
-    if (m.board && m.board.state === 'err' && hit('Enter', 'Space', 'KeyJ')) { invBoardLoad(game, m); return; }
+    if (m.board && m.board.state === 'err' && hit('Enter', 'Space', 'KeyJ')) { invBoardLoad(game, m, m.recTab); return; }
   }
   // (a click outside the panel goes back)
   if (mouse.click && !(mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h)) { mouse.click = false; m.rec = false; }
@@ -3034,7 +3045,7 @@ function drawInvRecords(game, m, now, P) {
   }
   const y0 = P.y + 100;
   if (m.recTab === 'shrine') drawInvShrine(game, m, now, P);
-  else if (m.recTab !== 'board') {
+  else if (!invIsBoard(m.recTab)) {
     const rows = PP.log || [];
     if (!rows.length) { text('No wins yet.', cx, y0 + 30, '#e8d8d0', 8); text('Each win will be written here.', cx, y0 + 44, '#a08a88', 7.5); }
     rows.slice(0, INV_LOG_MAX).forEach((r, i) => {
@@ -3048,18 +3059,19 @@ function drawInvRecords(game, m, now, P) {
     if (rows.some(r => r.champ)) text('violet: a Fallen Champion of the God of War', cx, P.y + P.h - 24, '#b89ac8', 7);
   } else {
     const B = m.board || { state: 'load' };
-    if (B.state === 'off') text('The hunters board needs a game server (SETTINGS > GAME SERVER).', cx, y0 + 30, '#e8d8d0', 7.5);
+    if (B.state === 'off') text('The hunter boards need a game server (SETTINGS > GAME SERVER).', cx, y0 + 30, '#e8d8d0', 7.5);
     else if (B.state === 'load') { text('Reading the board', cx, y0 + 30, '#e8d8d0', 8); for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, y0 + 40, 2, 2); } }
     else if (B.state === 'err') { text(B.msg || 'The board could not be reached.', cx, y0 + 30, '#e8d8d0', 7.5); text('Enter: try again', cx, y0 + 44, '#a08a88', 7.5); }
     else {
-      text('RANK', P.x + 22, y0 - 2, '#8a7a78', 7, 'left'); text('HUNTER', P.x + 54, y0 - 2, '#8a7a78', 7, 'left'); text('WINS', P.x + P.w - 22, y0 - 2, '#8a7a78', 7, 'right');
+      const K = INV_BOARDS[m.recTab];
+      text('RANK', P.x + 22, y0 - 4, '#8a7a78', 7, 'left'); text(`TOP 10 · ${K.what}`, cx + 6, y0 - 4, '#a08a88', 7); text(K.col, P.x + P.w - 22, y0 - 4, '#8a7a78', 7, 'right');
       if (!B.top.length) text('Nobody has shared yet. Be the first.', cx, y0 + 26, '#e8d8d0', 7.5);
-      B.top.slice(0, 7).forEach((r, i) => {
-        const y = y0 + 12 + i * 13;
-        if (i % 2 === 0) { ctx.fillStyle = 'rgba(60,10,14,0.35)'; ctx.fillRect(P.x + 14, y - 6, P.w - 28, 12); }
+      B.top.slice(0, 10).forEach((r, i) => {
+        const y = y0 + 8 + i * 11;
+        if (i % 2 === 0) { ctx.fillStyle = 'rgba(60,10,14,0.35)'; ctx.fillRect(P.x + 14, y - 5, P.w - 28, 10); }
         text(String(i + 1), P.x + 26, y, i === 0 ? '#ffd76a' : '#d8c8c0', 7.5, 'center');
         text(`${r.name}  (Lv ${r.lv})`, P.x + 54, y, '#ffe9d8', 7.5, 'left');
-        text(String(r.wins), P.x + P.w - 22, y, i < 3 ? '#ffd76a' : '#ff8a7a', 7.5, 'right');
+        text(String(r.n), P.x + P.w - 22, y, i < 3 ? '#ffd76a' : '#ff8a7a', 7.5, 'right');
       });
     }
     const S = invShareRect(P), on = !!PP.share;
@@ -3068,11 +3080,12 @@ function drawInvRecords(game, m, now, P) {
     ctx.fillStyle = on ? 'rgba(90,12,20,0.6)' : 'rgba(40,8,12,0.9)'; rrect(ctx, S.x, S.y, S.w, S.h, 3); ctx.fill();
     ctx.strokeStyle = on ? 'rgba(255,90,74,0.6)' : 'rgba(176,36,42,0.5)'; ctx.lineWidth = 0.7; rrect(ctx, S.x + 0.5, S.y + 0.5, S.w - 1, S.h - 1, 3); ctx.stroke();
     const me = `${(pr.look && pr.look.name) || 'Hero'} (Lv ${pr.lv || 1})`;
-    text(on ? (B.place ? `You: #${B.place}  ·  ${me}  ·  ${invWinsAll(PP)} wins  ·  S: stop sharing` : `Shared: ${me}  ·  ${invWinsAll(PP)} wins  ·  S: stop sharing`) : 'S: share my hero\'s name and wins on the board', cx, S.y + 7.5, on ? '#ffe0d8' : '#c9a8a0', 7.5);
+    const K = INV_BOARDS[m.recTab], mine = `${K.mine(PP)} ${K.unit}`;
+    text(on ? (B.place ? `You: #${B.place}  ·  ${me}  ·  ${mine}  ·  S: stop sharing` : `Shared: ${me}  ·  ${mine}  ·  S: stop sharing`) : 'S: share my hero\'s name and wins on both boards', cx, S.y + 7.5, on ? '#ffe0d8' : '#c9a8a0', 7.5);
   }
   invRecFooter(m, P);
 }
-// THE HUNTERS BOARD (tools/serve.py /invboard/list, /invboard/post): only heroes who chose to share, by wins
+// THE BOARDS (tools/serve.py /invboard/list?by=def|inv, /invboard/post): only heroes who chose to share
 async function invBoardCall(path, body) {
   const r = await fetch(srvUrl(path), body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   let j = null; try { j = await r.json(); } catch (e) {}
@@ -3080,28 +3093,30 @@ async function invBoardCall(path, body) {
   return j || {};
 }
 const invRid = () => typeof rankRid === 'function' ? rankRid() : 'r' + Math.random().toString(36).slice(2);
-function invBoardLoad(game, m) {
-  if (!invServer()) { m.board = { state: 'off', top: [] }; return; }
-  const B = m.board = { state: 'load', top: [] };
-  invBoardCall('invboard/list?rid=' + encodeURIComponent(invRid())).then(r => { if (m.board !== B) return; Object.assign(B, { state: 'ok', top: r.top || [], place: r.place || 0, n: r.n || 0 }); })
+function invBoardLoad(game, m, by) {
+  by = INV_BOARDS[by] ? by : 'def';
+  if (!invServer()) { m.board = { state: 'off', top: [], by }; return; }
+  const B = m.board = { state: 'load', top: [], by };
+  invBoardCall('invboard/list?by=' + by + '&rid=' + encodeURIComponent(invRid())).then(r => { if (m.board !== B) return; Object.assign(B, { state: 'ok', top: r.top || [], place: r.place || 0, n: r.n || 0 }); })
     .catch(e => { if (m.board === B) Object.assign(B, { state: 'err', msg: String(e.message || e) }); });
 }
 function invShareToggle(game, m) {
   const pr = game.profile, P = invPr(pr);
-  if (!invServer()) { game.toast('The hunters board needs a game server', '#ffd27a'); return; }
+  if (!invServer()) { game.toast('The hunter boards need a game server', '#ffd27a'); return; }
   if (P.share) {
     P.share = false; game.save();
-    invBoardCall('invboard/post', { rid: invRid(), off: true }).then(() => invBoardLoad(game, m)).catch(() => {});
-    game.toast('Your hero is off the hunters board', '#c9b89a');
+    invBoardCall('invboard/post', { rid: invRid(), off: true }).then(() => invBoardLoad(game, m, m.recTab)).catch(() => {});
+    game.toast('Your hero is off both hunter boards', '#c9b89a');
     return;
   }
   P.share = true; game.save();
-  invBoardPost(game, () => invBoardLoad(game, m));
+  m.boardSent = true;
+  invBoardPost(game, () => invBoardLoad(game, m, m.recTab));
 }
 // after each win (and when sharing is switched on): your hero's name, level and wins
 function invBoardPost(game, then) {
   const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
-  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P) })
+  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P), def: P.survived || 0, inv: P.wins || 0 })
     .then(() => { if (then) then(); })
     .catch(e => { if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
 }
@@ -3629,11 +3644,12 @@ function invSearch(game, m) {
 }
 // ask the server for a world (2026-12-07): a found world, or { none, pact, ready } (pact: worlds online with a pact, ready: open
 // right now), kept in game.invLook for the status line
-function invFind(game, want) {
+// (peek: only look, holding nothing: CROSS BACK's card asks every 2 s whether the invader's world is open yet, invmore.js)
+function invFind(game, want, peek) {
   invCid(game.profile);
-  const q = 'invfind?lv=' + (game.profile.lv || 1) + '&claim=1&sid=' + INV_SID + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
+  const q = 'invfind?lv=' + (game.profile.lv || 1) + (peek ? '' : '&claim=1') + '&sid=' + INV_SID + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
   return fetch(srvUrl('net/' + q)).then(r => r.json().catch(() => ({})).then(j => {
-    if (r.ok && j && j.room) { game.invLook = { at: performance.now(), pact: null, ready: 1 }; return j; }
+    if (r.ok && j && j.room) { if (!peek) game.invLook = { at: performance.now(), pact: null, ready: 1 }; return j; }
     if (want) return Promise.reject(j && j.gone ? 'gone' : 'closed');
     game.invLook = { at: performance.now(), pact: j && j.pact != null ? j.pact : null, ready: (j && j.ready) || 0, place: (j && j.place) || 0, line: (j && j.line) || 0 };
     return Promise.reject(r.status);

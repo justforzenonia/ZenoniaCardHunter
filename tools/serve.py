@@ -398,6 +398,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     # to share. One entry per device id (rid). Kept in saves/invboard_<port>.json (the hosted server: the Upstash key zch_invboard).
     #   GET  /invboard/list[?rid=R]                    -> { top: [{ name, lv, wins }], n, place }  (place: that rid's, 0 if not on it)
     #   POST /invboard/post { rid, name, lv, wins }    -> { ok, place }  ·  POST /invboard/post { rid, off: true } -> { ok } (taken off)
+    # TWO TOP 10s (2026-12-07, the user: "add ranking top 10 most defeated invaders and onther one for most succesful invades"):
+    # a post also carries def (invaders defeated in your own world, champions too) and inv (successful invasions), and
+    #   GET /invboard/list?by=def|inv[&rid=R] -> { top: [10 x { name, lv, n }], n, place, mine } ranked by that count.
+    # (an entry from before keeps only its total; its two counts come with the hero's next post, never above that total)
     def _invboard(self, method):
         import json, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
@@ -415,9 +419,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             return out({ 'err': 'Slow down a little: try again later' }, 400)
         port = self.server.server_address[1]; f = os.path.join(ROOT, 'saves', 'invboard_%d.json' % port)
         def ok_rid(r): return isinstance(r, str) and 8 <= len(r) <= 40 and all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in r)
-        def place(L, rid):
+        def place(L, rid, key='wins'):
             if rid not in L: return 0
-            w = L[rid]['wins']; return 1 + sum(1 for e in L.values() if e['wins'] > w)
+            w = L[rid].get(key, 0); return 1 + sum(1 for e in L.values() if e.get(key, 0) > w)
         with MARKET_LOCK:
             global INVB_MEM
             if KV_URL:
@@ -429,6 +433,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             else:
                 try: L = json.loads(open(f, 'rb').read())
                 except Exception: L = {}
+            by = (q.get('by') or [''])[0]
+            if u.path == '/invboard/list' and by in ('def', 'inv'):
+                rows = sorted([e for e in L.values() if e.get(by, 0) > 0], key=lambda e: (-e.get(by, 0), e.get('at') or 0))[:10]
+                rid = (q.get('rid') or [''])[0]; me = L.get(rid) if ok_rid(rid) else None
+                return out({ 'top': [{ 'name': e.get('name'), 'lv': e.get('lv'), 'n': e.get(by, 0) } for e in rows], 'n': sum(1 for e in L.values() if e.get(by, 0) > 0),
+                             'place': place(L, rid, by) if me and me.get(by, 0) > 0 else 0, 'mine': me.get(by, 0) if me else 0 })
             if u.path == '/invboard/list':
                 rows = sorted(L.values(), key=lambda e: (-e['wins'], e.get('at') or 0))[:50]
                 rid = (q.get('rid') or [''])[0]
@@ -448,7 +458,15 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 # (wins only go up, a few at a time: one win is one invasion of at least a few minutes)
                 if old and wins < old['wins']: wins = old['wins']
                 if old and wins > old['wins'] + INVB_STEP: wins = old['wins'] + INVB_STEP   # (catches up over later posts)
-                L[rid] = { 'name': name, 'lv': lv, 'wins': wins, 'at': int(now) }
+                E = { 'name': name, 'lv': lv, 'wins': wins, 'at': int(now) }
+                for key in ('def', 'inv'):
+                    v = req.get(key)
+                    if not isinstance(v, int) or isinstance(v, bool) or not (0 <= v <= INVB_WINS_MAX): v = old.get(key, 0) if old else 0
+                    if old and key in old:
+                        v = max(v, old[key]); v = min(v, old[key] + INVB_STEP)
+                    elif old: v = min(v, old['wins'])
+                    E[key] = min(v, wins)
+                L[rid] = E
                 if len(L) > INVB_KEEP:
                     for k, _ in sorted(L.items(), key=lambda kv2: (-kv2[1]['wins'], kv2[1].get('at') or 0))[INVB_KEEP:]: L.pop(k, None)
             if KV_URL:

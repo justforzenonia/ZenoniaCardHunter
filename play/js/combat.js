@@ -1349,6 +1349,7 @@ function layerSelect(world, a, input) {
   a.layerSel = a.layerSel || [false, false, false, false];
   const req = a.selReq || []; a.selReq = null;
   let changed = false;
+  const trio = () => a.layerSel[0] && a.layerSel[1] && a.layerSel[2], had = trio();
   for (let i = 0; i < 4; i++) {
     if (!(i < 3 ? input.spell[i] : input.fsel) && !req[i]) continue;
     if (i < 3) {
@@ -1363,6 +1364,14 @@ function layerSelect(world, a, input) {
     a.layerSel[i] = !a.layerSel[i]; changed = true;
   }
   if (changed) world.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: '#ffffff' });   // the HUD shows what is picked
+  // (2026-12-07, the user: "when layer is active and all 3 abilities are used add on the fusion ability also", then "Auto-add when
+  // Q+E+R picked"): the pick that completes Q, E and R adds this Layer's fusion card too, so the LAYERED ×4 ends in the FUSION
+  // BLADE. Only when the trio is completed: C still drops it again by hand, and it is spent once a Layer as before.
+  if (changed && !had && trio() && !a.layerSel[3] && a.fusion && !a.fusionUsed) {
+    a.layerSel[3] = true;
+    floatText(world, a.x, a.y - 52, 'Fusion card joins', '#ffd23f', 8);
+    world.rings.push({ x: a.x, y: a.y, r: 22, t: -80, col: '#ffd23f' });
+  }
   return false;   // picking never interrupts what the hero is doing
 }
 function layeredPicks(a) {
@@ -1391,7 +1400,10 @@ function castLayered(world, a) {
   const C = 700 + n * 120, R = 28 + n * 8;
   a.state = 'cast'; setAnim(a, 'cast', true); a.castLen = 450; a.invuln = Math.max(a.invuln || 0, C + 300);
   world.circles.push({ x: tp.x, y: tp.y, t: 0, dur: C + 500, r: R, layer: true });
-  const title = { str: `LAYERED ×${n} — ` + picks.map(p => p.name).join(' + '), col: '#ffffff', t: C + 1800, team: a.team, big: true };
+  // (2026-12-07, the user: "the same way you did Ki bomb word font and affect i want for layer and a Cool one for the x4": the
+  // title is drawn by drawLayeredShout, hud.js: the big words, the cards' names under them, each card's element colour)
+  const title = { str: `LAYERED ×${n}`, sub: picks.map(p => p.name).join(' + '), cols: picks.map(p => ELEMENTS[p.el].col), col: ELEMENTS[picks[0].el].col,
+    t: C + 1800, life: C + 1800, team: a.team, big: true, cannon: n / 4, layered: n };
   world.spellName = title;
   // each card rises as an element sigil around the circle, then fires
   picks.forEach((p, k) => {
@@ -1411,6 +1423,8 @@ function castLayered(world, a) {
     const ang = Math.random() * Math.PI * 2, d = R + rand(10, 40), col = ELEMENTS[picks[i % n].el].col;
     world.particles.push({ x: tp.x + Math.cos(ang) * d, y: tp.y - 10 + Math.sin(ang) * d * 0.45, vx: -Math.cos(ang) * d * 1.6, vy: -Math.sin(ang) * d * 0.7, t: -rand(0, C * 0.6), life: 520, col, size: rand(1.2, 2.4), streak: true, drag: 0.97 });
   }
+  // (LAYERED x4: time stops just before the blast for the anime finisher's cut-in, layerfinisher.js; the blast lands as it ends)
+  if (n >= 4 && typeof layerFinisherStart === 'function') world.timers.push({ t: C - 40, fn: () => { if (!a.dead) layerFinisherStart(world, a, picks, target && !target.dead ? target : tp); } });
   world.timers.push({ t: C, fn: () => {
     if (a.dead) return;
     world.flash = { t: 0, dur: 380, col: '#ffffff' };

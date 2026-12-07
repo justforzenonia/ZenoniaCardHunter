@@ -352,8 +352,13 @@ function touchOn() {
     { const g = cv.getBoundingClientRect(); if (g.height) TOUCH.hintFloor = VH - Math.max(0, 16 + sb - (innerHeight - g.bottom)) * VH / g.height; }
     // ☰ and ⛶ sit in the gap between the hero panel and the clock (game x ~190-250): at the top right they covered the
     // story and quest trackers (2026-11-08). Placed from the canvas itself, so any phone shape lines up.
+    // (2026-12-07, the user: "menu button overlaps pact and crossing icon": the PACT and CROSS marks, invasion.js, now fill that
+    // gap at game x 184-224. ☰ and ⛶ stand one above the other just right of them, game x 227-252 and y 3-50, sized from the
+    // canvas so they always fit there: clear of the marks, the clock and the lines under it.)
     const r = cv.getBoundingClientRect(), k = r.width / VW;
-    tc.style.setProperty('--tbx', ((r.left + 184 * k) / z) + 'px'); tc.style.setProperty('--tby', ((r.top + 4 * k) / z) + 'px'); };   // (--ct: where the game starts, below any letterbox band, so the left column clears the HUD)   // (a phone is about 390 px tall held sideways; a tablet gets bigger buttons)
+    const bw = Math.min(40 * z, 25 * k), bh = Math.min(32 * z, (47 * k - 3) / 2);
+    tc.style.setProperty('--tbx', ((r.left + 227 * k) / z) + 'px'); tc.style.setProperty('--tby', ((r.top + 3 * k) / z) + 'px');
+    tc.style.setProperty('--tbw', (bw / z) + 'px'); tc.style.setProperty('--tbh', (bh / z) + 'px'); tc.style.setProperty('--tbf', Math.max(9, bh * 0.62 / z) + 'px'); };   // (--ct: where the game starts, below any letterbox band, so the left column clears the HUD)   // (a phone is about 390 px tall held sideways; a tablet gets bigger buttons)
   fit(); addEventListener('resize', fit); TOUCH.refit = fit;
   // (E18, 2026-11-27: a phone turning, its address bar sliding or its keyboard opening changes the visual viewport without always
   // firing resize: the controls re-fit then too, and once more a moment later, when the new size has settled)
@@ -399,7 +404,7 @@ function touchOn() {
     ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(108, 24, 58), { tap: true, pass: tPassOK }),
     // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
     potion: btn('potion', 'POTION', Object.assign(R(240, 158, 42), { fontSize: '9px' }), { tap: true }),
-    menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: '36px', height: '30px' }, { sq: true, tap: true }),
+    menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }, { sq: true, tap: true }),
     bag: btn('bag', 'BAG', L(96), { sq: true, tap: true }), map: btn('map', 'MAP', L(130), { sq: true, tap: true }),
     meal: btn('meal', 'MEALS', L(164), { sq: true, tap: true }), more: null,
   };
@@ -430,7 +435,7 @@ function touchOn() {
     if (id === 'log') b.addEventListener('pointerdown', () => { const G = window.GAME; if (G && !G.menu && G.scene === 'world' && G.world && (typeof unlocked !== 'function' || unlocked(G.profile, 'log'))) G.openMenu(logMenu()); });   // (opens the log at once: a quick X press could be missed)
     moreBtns[id] = b;
   }
-  const full = document.createElement('div'); full.className = 'b sq'; full.innerHTML = '⛶'; Object.assign(full.style, { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)', width: '40px', height: '34px' }); tc.appendChild(full);
+  const full = document.createElement('div'); full.className = 'b sq'; full.innerHTML = '⛶'; Object.assign(full.style, { top: 'calc(var(--tby, 8px) + var(--tbh, 30px) + 3px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }); tc.appendChild(full);
   // (E18, 2026-11-27: no ⛶ where it can do nothing: in the Android app, already full screen, and where the page has no
   // Fullscreen API at all, as on an iPhone's Safari)
   { const d = document.documentElement, native = (() => { try { return !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()); } catch (e) { return false; } })();
@@ -530,8 +535,8 @@ function touchOn() {
     // (was: no stick in menus, 2026-11-27: it covered buttons there and swallowed taps; a tap picks)   // (a talk box only needs OK: the stick covered the speaker's picture, 2026-11-20)
     const corner = !(play && G.scene === 'world');
     if (tc._corner !== corner) { tc._corner = corner;
-      Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)' });
-      Object.assign(full.style, corner ? { top: 'calc(max(6px, env(safe-area-inset-top)) + 38px)', left: 'max(4px, env(safe-area-inset-left))' } : { top: 'var(--tby, 8px)', left: 'calc(var(--tbx, 200px) + 40px)' }); }
+      Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))', width: '36px', height: '30px', fontSize: '', boxSizing: '' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' });
+      Object.assign(full.style, corner ? { top: 'calc(max(6px, env(safe-area-inset-top)) + 38px)', left: 'max(4px, env(safe-area-inset-left))', width: '40px', height: '34px', fontSize: '', boxSizing: '' } : { top: 'calc(var(--tby, 8px) + var(--tbh, 30px) + 3px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }); }
     // (LIST2 item 14: the key letters are gone from the spell buttons; tSpellCopy draws the card there instead)
     // (HELD STICK REPEATS in menus, 2026-11-27: holding a direction moved the choice once; now after 350 ms it steps every 110 ms)
     { const t = performance.now(); if (G && G.menu && held.size) { if (!tc._repT0) tc._repT0 = t; else if (t - tc._repT0 > 350 && t - (tc._repLast || 0) > 110) { tc._repLast = t; for (const k of held) pressed.add(k); } } else tc._repT0 = 0; }

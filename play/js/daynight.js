@@ -200,8 +200,16 @@ function clockSky(w, h, now, pr) {
 }
 function drawClock(now) {
   const pr = GAME.profile; if (!pr) return;
-  const B = CLOCK_BN, { P } = dayPhaseInfo(pr), nk = nightK(pr), ct = clockText(pr), name = (GAME.world && GAME.world.name) || '';
-  const w = Math.round(Math.max(B.minW, Math.min(B.maxW, textW(name, 7.5) + 34))), x = VW / 2 - w / 2, y = B.y, h = B.h;
+  const B = CLOCK_BN, { P } = dayPhaseInfo(pr), nk = nightK(pr), ct = clockText(pr);
+  // (2026-12-07: on touch the ☰ and ⛶ buttons stand at game x 227-252, touch.js; a long area name such as "Verdant Fields ·
+  // Mossy Ford (20/20)" ran under them. There the name fits beside them: a little smaller first, then the area part alone.)
+  let name = (GAME.world && GAME.world.name) || '', ns = 7.5;
+  if (typeof TOUCH !== 'undefined' && TOUCH.on) {
+    const room = (VW / 2 - 256) * 2;
+    if (textW(name, ns) > room) ns = 7;
+    if (textW(name, ns) > room && name.includes(' · ')) name = name.split(' · ').slice(1).join(' · ');
+  }
+  const w = Math.round(Math.max(B.minW, Math.min(B.maxW, textW(name, ns) + 34))), x = VW / 2 - w / 2, y = B.y, h = B.h;
   const sw = w - 30, sx = Math.round(VW / 2 - sw / 2), sy = y + B.skyY;
   // the banner: its plate (with the ribbon's soft shadow), the two gold hairlines, the name, and the time ◆ phase row
   const banner = () => {
@@ -212,13 +220,13 @@ function drawClock(now) {
     const lg = ctx.createLinearGradient(x, 0, x + w, 0);
     lg.addColorStop(0, 'rgba(232,190,100,0)'); lg.addColorStop(0.5, 'rgba(232,190,100,0.9)'); lg.addColorStop(1, 'rgba(232,190,100,0)');
     ctx.fillStyle = lg; ctx.fillRect(x, y, w, 0.8); ctx.fillRect(x, y + h - 0.8, w, 0.8);
-    text(name, VW / 2, y + 7.4, B.ink, 7.5);
+    text(name, VW / 2, y + 7.4, B.ink, ns);
     text(ct, VW / 2 - 16, y + B.rowY, B.ink, 8);
     ctx.fillStyle = B.dia; ctx.save(); ctx.translate(VW / 2 + 4, y + B.rowY); ctx.rotate(Math.PI / 4); ctx.fillRect(-1.6, -1.6, 3.2, 3.2); ctx.restore();
     text(P.name, VW / 2 + 24, y + B.rowY + 0.2, P.col, 7);
   };
   // HUD LAYER: the banner is kept as one picture per name, time and phase (hudbake.js hlBake) and the sky is drawn over it fresh
-  if (!(typeof hlBake === 'function' && hlBake('clock', 'clkG|' + name + '|' + w + '|' + ct + '|' + P.name + '|' + P.col, x - 4, y - 4, w + 8, h + 8, 4, banner))) banner();
+  if (!(typeof hlBake === 'function' && hlBake('clock', 'clkG|' + name + '|' + ns + '|' + w + '|' + ct + '|' + P.name + '|' + P.col, x - 4, y - 4, w + 8, h + 8, 4, banner))) banner();
   ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(clockSky(sw, B.skyH, now, pr), sx, sy); ctx.restore();
   CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
   // the rows under it start here
@@ -237,5 +245,7 @@ function drawClock(now) {
   }
   // hunting in the background for a world to invade: what the last look found (invasion.js invSeekLine)
   { const L = typeof invSeekLine === 'function' && invSeekLine(GAME); if (L) hudTopPlate(L, '#ffd0c8', '#8a2a24'); }
+  // (the Blood Moon, invmore2.js, 2026-12-07)
+  { const L = typeof invmMoonLine === 'function' && invmMoonLine(GAME); if (L) hudTopPlate(L, '#ffb0a8', '#a01a1a'); }
 }
 const rgbaOfClock = (col, a) => { const c = cssRgba(col); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };

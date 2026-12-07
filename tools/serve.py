@@ -114,6 +114,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 sid = (q.get('sid') or [''])[0][:24] or ('anon%d' % random.randrange(1 << 30))
                 want = (q.get('want') or [''])[0][:24]
                 claim = (q.get('claim') or [''])[0] == '1'
+                me = (q.get('me') or [''])[0][:24]
+                for k in [k for k, v in INV_PAIRS.items() if now > v['until']]: del INV_PAIRS[k]
                 for k in [k for k, v in INV_SEEKERS.items() if now - v['seen'] > 8]: del INV_SEEKERS[k]
                 pact = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and k != skip and now - v['seen'] < 30]
                 ready = [(k, I) for k, I in pact if not I.get('busy') and now - I.get('claimed', 0) >= 20
@@ -122,22 +124,45 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     if claim: I['claimed'] = now; INV_SEEKERS.pop(sid, None)
                     return out({ 'room': k, 'seed': I.get('seed'), 'name': I.get('name'), 'lv': I.get('lv') })
                 if want:
+                    B = me and INV_PAIRS.get(tuple(sorted((me, want))))
+                    if B and B.get('done'): return out({ 'error': 'just met', 'wait': int(B['until'] - now) + 1 }, code=404)
                     hit = [(k, I) for k, I in ready if I.get('cid') == want]
-                    if hit: return give(*hit[0])
+                    if hit:
+                        # (a cross back taken: this pair is kept apart for 2 minutes once that hunt ends, /net/invpair; if the end
+                        # is never reported, 8 minutes from now)
+                        if claim and me: INV_PAIRS[tuple(sorted((me, want)))] = { 'until': now + 480, 'done': False }
+                        return give(*hit[0])
                     return out({ 'error': 'that world is not open', 'gone': not any(I.get('cid') == want for k, I in pact) }, code=404)
                 S = INV_SEEKERS.get(sid) or { 'since': now }
-                S.update({ 'lv': lv, 'seen': now, 'not': skip }); INV_SEEKERS[sid] = S
+                S.update({ 'lv': lv, 'seen': now, 'not': skip, 'me': me }); INV_SEEKERS[sid] = S
                 line = sorted(INV_SEEKERS.items(), key=lambda e: e[1]['since'])
                 avail = sorted(ready, key=lambda e: e[1].get('since') or now)
                 for n, (s_id, s_) in enumerate(line):
-                    mine = [e for e in avail if e[0] != s_.get('not')]
-                    if not mine: break
+                    m_ = s_.get('me'); kept = { (a if b == m_ else b) for (a, b) in INV_PAIRS if m_ and m_ in (a, b) }
+                    mine = [e for e in avail if e[0] != s_.get('not') and e[1].get('cid') not in kept]
+                    if not mine: continue   # (nothing here for them, a world they just met included: the next in line may still fit)
                     L = s_['lv']; fit = [e for e in mine if L * 0.9 <= e[1].get('lv', 1) <= L * 1.1 + 20]
                     got = fit[0] if fit else min(mine, key=lambda e: abs(e[1].get('lv', 1) - L))
                     if s_id == sid: return give(*got)
                     avail.remove(got)
                 place = [e[0] for e in line].index(sid) + 1
                 return out({ 'error': 'no open world', 'pact': len(pact), 'ready': len(ready), 'place': place, 'line': len(line) }, code=404)
+            # AFTER A CROSS BACK (2026-12-07, the user: "after 1 cross back same players dont macth for another 2min"): the host
+            # reports each living hunt's end, GET /net/invpair?a=HOSTCID&b=INVADERCID; a pair that met through CROSS BACK is then
+            # kept apart for 2 minutes: neither is matched with the other, and CROSS BACK between them waits (404 'just met', wait s).
+            if u.path == '/net/invpair':
+                a = (q.get('a') or [''])[0][:24]; b = (q.get('b') or [''])[0][:24]; now = time.time()
+                k = tuple(sorted((a, b))); B = INV_PAIRS.get(k)
+                if a and b and B and not B.get('done'): B.update({ 'until': now + 120, 'done': True })
+                return out({ 'ok': True })
+            # THE LIVE COUNT (2026-12-07, the user picked "live count"): GET /net/invcount -> { open, crossing }: worlds open to
+            # invaders right now and hunters searching (asked in the last 8 s). Echoes and champions are never counted.
+            if u.path == '/net/invcount':
+                now = time.time()
+                for k in [k for k, v in INV_SEEKERS.items() if now - v['seen'] > 8]: del INV_SEEKERS[k]
+                opn = sum(1 for k, v in ROOMS.items() if v.get('inv') and now - v['seen'] < 30 and not v['inv'].get('busy')
+                          and not any(now - g['seen'] < 5 and g.get('inv') for g in v['guests'].values()))
+                return out({ 'open': opn, 'crossing': len(INV_SEEKERS) })
             if not R: return out({ 'error': 'no such room' }, code=404)
             if u.path == '/net/invopen' and method == 'POST':
                 try: I = json.loads(body or b'{}')
@@ -404,7 +429,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     #   GET /invboard/list?by=def|inv[&rid=R] -> { top: [10 x { name, lv, n }], n, place, mine } ranked by that count.
     # (an entry from before keeps only its total; its two counts come with the hero's next post, never above that total)
     def _invboard(self, method):
-        import json, time, urllib.parse
+        import json, random, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         n = int(self.headers.get('Content-Length') or 0)
         if n > 4 << 10: self.close_connection = True; return self.send_error(413)
@@ -415,7 +440,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         except Exception: return out({ 'err': 'bad request' }, 400)
         if not isinstance(req, dict): return out({ 'err': 'bad request' }, 400)
         ip, now = market_ip(self), time.time()
-        if u.path == '/invboard/list' and not market_rate('inv_list', ip, now, 60, RANK_LIST_MIN): return out({ 'err': 'Slow down a little: try again in a minute' }, 400)
+        if u.path in ('/invboard/list', '/invboard/echo') and not market_rate('inv_list', ip, now, 60, RANK_LIST_MIN): return out({ 'err': 'Slow down a little: try again in a minute' }, 400)
         if u.path == '/invboard/post' and (not market_rate('inv_post', ip, now, 60, INVB_POST_MIN) or not market_rate('inv_postday', ip, now, 86400, INVB_POST_DAY)):
             return out({ 'err': 'Slow down a little: try again later' }, 400)
         port = self.server.server_address[1]; f = os.path.join(ROOT, 'saves', 'invboard_%d.json' % port)
@@ -441,6 +466,17 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 rid = (q.get('rid') or [''])[0]; me = L.get(rid) if ok_rid(rid) else None
                 return out({ 'top': [{ 'name': e.get('name'), 'lv': e.get('lv'), 'n': e.get(by, 0) } for e in rows], 'n': sum(1 for e in L.values() if e.get(by, 0) > 0),
                              'place': place(L, rid, by) if me and me.get(by, 0) > 0 else 0, 'mine': me.get(by, 0) if me else 0 })
+            # OMINOUS ECHOES (2026-12-07): GET /invboard/echo?lv=L&rid=R -> { name, lv, cls, look } one shared hero (never your own)
+            # whose class and look are known, nearest your level first (a few at random among the nearest), or 404
+            if u.path == '/invboard/echo':
+                try: lv = int((q.get('lv') or ['1'])[0])
+                except ValueError: lv = 1
+                rid = (q.get('rid') or [''])[0]
+                pool = [e for k, e in L.items() if k != rid and e.get('cls') and isinstance(e.get('look'), dict)]
+                if not pool: return out({ 'err': 'none' }, 404)
+                pool.sort(key=lambda e: abs((e.get('lv') or 1) - lv))
+                e = random.choice(pool[:5])
+                return out({ 'name': e.get('name'), 'lv': e.get('lv'), 'cls': e.get('cls'), 'look': e.get('look') })
             if u.path == '/invboard/list':
                 rows = sorted(L.values(), key=lambda e: (-e['wins'], e.get('at') or 0))[:50]
                 rid = (q.get('rid') or [''])[0]
@@ -461,6 +497,14 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if old and wins < old['wins']: wins = old['wins']
                 if old and wins > old['wins'] + INVB_STEP: wins = old['wins'] + INVB_STEP   # (catches up over later posts)
                 E = { 'name': name, 'lv': lv, 'wins': wins, 'at': int(now) }
+                # (the echo's look: a class id and a small flat look, short plain values only; else the old ones stay)
+                cls, look = req.get('cls'), req.get('look')
+                if isinstance(cls, str) and 0 < len(cls) <= 24 and cls.replace('_', '').isalnum(): E['cls'] = cls
+                elif old and old.get('cls'): E['cls'] = old['cls']
+                def plain(v): return (isinstance(v, str) and len(v) <= 32) or (isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e9) or isinstance(v, bool)
+                if isinstance(look, dict) and len(look) <= 24 and all(isinstance(k, str) and len(k) <= 24 and plain(v) for k, v in look.items()) and len(json.dumps(look)) <= 900:
+                    E['look'] = { k: v for k, v in look.items() if k != 'name' }
+                elif old and isinstance(old.get('look'), dict): E['look'] = old['look']
                 for key in ('dl', 'inv'):
                     v = req.get(key)
                     if not isinstance(v, int) or isinstance(v, bool) or not (0 <= v <= INVB_WINS_MAX): v = old.get(key, 0) if old else 0
@@ -723,6 +767,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
 
 import threading, time
 ROOMS, NET_LOCK, NET_IPS = {}, threading.Lock(), None
+INV_PAIRS = {}   # (pairs kept apart after a cross back: (cid, cid) sorted -> {until, done}, /net/invpair)
 INV_SEEKERS = {}   # (the invaders' line: sid -> {lv, since, seen, not}, /net/invfind)
 SHARES = {}   # (moving a hero: code -> (profile bytes, expiry), _save /save/share)
 SAVE_LOCK = threading.Lock()

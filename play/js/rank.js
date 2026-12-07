@@ -74,15 +74,23 @@ async function rankCall(path, body) {
 // three finish lines as pills at the top, and YOUR HERO in a sunken panel at the bottom with the SHARE button. If the game
 // server can't be reached, the list shows the heroes played on this device instead. Text follows the readable-text rule:
 // 7.5 px or more, near-white, on dark backings over the background.
+// THE INVASION BOARDS (2026-12-07, the user: "add the invasion ranking into global ranking also"): two more pills after the three
+// finish lines, DEFENDERS and INVADERS, the same top 10s as the invasion RECORDS (invasion.js INV_BOARDS, tools/serve.py
+// /invboard/list?by=def|inv). SHARE here is the invasion's own one choice (pr.pact.share, invBoardPost); taking a hero off the
+// boards stays in the invasion RECORDS. RG.inv[m.line - 3] is the board while m.line >= 3.
 const RG = { holo: 0.65, sphere: 0.766, tone: null, gx: 150, gy: 132, R: 60, pt: 248, lx: 300, lw: 318, ly: 48, lb: 288, land: null, crystal: 0,
-  pills: [{ x: 300, y: 22, w: 96, h: 16 }, { x: 402, y: 22, w: 84, h: 16 }, { x: 492, y: 22, w: 84, h: 16 }],
-  share: { x: 506, y: 306, w: 100, h: 20 }, labels: ['Sun Sovereign', `Level ${MAX_LV}`, 'Chapter VII'],
+  pills: [{ x: 300, y: 22, w: 74, h: 16 }, { x: 379, y: 22, w: 54, h: 16 }, { x: 438, y: 22, w: 62, h: 16 }, { x: 505, y: 22, w: 58, h: 16 }, { x: 568, y: 22, w: 50, h: 16 }],
+  share: { x: 506, y: 306, w: 100, h: 20 }, labels: ['Sun Sovereign', `Level ${MAX_LV}`, 'Chapter VII', 'Defenders', 'Invaders'], inv: ['def', 'inv'],
   med: [['#ffe08a', '#9a6a10', '#ffd27a'], ['#f0f2fa', '#6a6e80', '#d8dcf0'], ['#f0b888', '#7a4220', '#e0a878']] };
-const rankMenu = () => ({ type: 'rank', line: 0, scroll: 0, online: {}, tried: {}, offline: {}, busy: false, msg: '' });
+const rankMenu = () => ({ type: 'rank', line: 0, scroll: 0, online: {}, tried: {}, offline: {}, inv: {}, busy: false, msg: '' });
+const rankInvBy = m => m.line >= 3 ? RG.inv[m.line - 3] : null;
 const rankFmtTime = ms => { const h = Math.floor((ms || 0) / 3600000), m = Math.floor((ms || 0) / 60000) % 60; return h ? `${h}h ${m}m` : `${m}m`; };
 const rankOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 // the rows to show: the online board, or this device's heroes when the server can't be reached
 function rankData(game, m) {
+  const by = rankInvBy(m);
+  if (by) { const B = m.inv[by]; if (!B || B.state === 'load') return null;
+    return { rows: B.top || [], n: B.n || 0, online: true, inv: by, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' }; }
   const line = RANK.lines[m.line], O = m.online[line];
   if (O && O.top) return { rows: O.top, n: O.n || O.top.length, online: true };
   if (m.offline[line]) { const rows = rankLocal().filter(e => e.line === line).sort((a, b) => a.days - b.days || a.playMs - b.playMs); return { rows, n: rows.length, online: false }; }
@@ -107,6 +115,46 @@ function rankShare(game, m) {
       m.msg = `Shared: you are ${rankOrd(r.place)} on the online board`; delete m.online[line]; m.offline[line] = false; m.busy = false; rankLoad(m, line); })
     .catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
 }
+function rankInvLoad(m, by) {
+  if (typeof invServer !== 'function' || !invServer()) { m.inv[by] = { state: 'off', top: [], msg: 'The hunter boards need a game server' }; return; }
+  const B = m.inv[by] = { state: 'load', top: [] };
+  invBoardCall(`invboard/list?by=${by}&rid=${encodeURIComponent(invRid())}`).then(r => { if (m.inv[by] === B) Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
+    .catch(e => { if (m.inv[by] === B) Object.assign(B, { state: 'err', msg: String(e.message || e) }); });
+}
+function rankInvShare(game, m) {
+  if (m.busy) return;
+  if (typeof invServer !== 'function' || !invServer()) { m.msg = 'The hunter boards need a game server'; return; }
+  const P = invPr(game.profile); m.busy = true; m.msg = 'Sharing…';
+  P.share = true; game.save();
+  invBoardPost(game, () => { m.busy = false; m.msg = ''; m.inv = {}; rankInvLoad(m, rankInvBy(m)); }, err => { m.busy = false; m.msg = err; });
+}
+// (2026-12-07, the user: "Yes, fix it": on a phone the touch BACK button, touch.js, stood over SHARE's right end. With touch on,
+// SHARE narrows a little and slides left to clear BACK and OK, measured from the buttons themselves twice a second; the line beside it shrinks to fit.)
+function rgShareRect() {
+  const B = RG.share; if (typeof TOUCH === 'undefined' || !TOUCH.on) return B;
+  const now = performance.now(); if (RG.shareR && now - RG.shareAt < 500) return RG.shareR;
+  RG.shareAt = now; let x = B.x, w = B.w;
+  try {
+    const c = document.querySelector('canvas').getBoundingClientRect(), k = c.width / VW;
+    for (const e of document.querySelectorAll('#tc .b')) {
+      const t = e.textContent.trim(); if (t !== 'BACK' && t !== 'OK') continue;
+      const r = e.getBoundingClientRect(); if (!r.width) continue;
+      const L = (r.left - c.left) / k, T = (r.top - c.top) / k, Bo = (r.bottom - c.top) / k;
+      if (T < B.y + B.h + 2 && Bo > B.y - 2 && L < x + w + 4) { w = 84; x = Math.min(x, L - 6 - w); }
+    }
+  } catch (e) {}
+  return (RG.shareR = { ...B, x: Math.max(RG.lx + 150, x), w });
+}
+// a line beside SHARE that fits its room at 7 px at the least (touch uses large text): first the part before a " · ", then
+// "to join the board" becomes "to join", then cut with … (rgLine draws it)
+function rgFitText(s, room) {
+  if (textW(s, 7) <= room) return s;
+  if (s.includes(' · ')) { const a = s.split(' · ')[0]; if (textW(a, 7) <= room) return a; s = a; }
+  if (s.endsWith(' the board') && textW(s.slice(0, -10), 7) <= room) return s.slice(0, -10);
+  while (s.length > 4 && textW(s + '…', 7) > room) s = s.slice(0, -1);
+  return s + '…';
+}
+function rgLine(s, x, y, room) { const t = rgFitText(s, room); text(t, x, y, '#ffffff', fitSize(t, room, 8, 7), 'left'); }
 // the rows' places on screen: the top three taller, then as many as fit, from the scroll
 function rankLayout(D, scroll) {
   const out = []; let y = RG.ly;
@@ -116,13 +164,16 @@ function rankLayout(D, scroll) {
 function updateRank(game, m) {
   const k = navInput(); if (k.back) { game.closeMenu(); return; }
   const to = i => { if (i !== m.line) { m.line = i; m.scroll = 0; m.msg = ''; } };
-  if (k.l) to((m.line + 2) % 3); if (k.r) to((m.line + 1) % 3);
-  if (hit('KeyQ')) to((m.line + 2) % 3); if (hit('KeyE') || hit('Tab')) to((m.line + 1) % 3);
+  const NP = RG.pills.length;
+  if (k.l) to((m.line + NP - 1) % NP); if (k.r) to((m.line + 1) % NP);
+  if (hit('KeyQ')) to((m.line + NP - 1) % NP); if (hit('KeyE') || hit('Tab')) to((m.line + 1) % NP);
   RG.pills.forEach((P, i) => { if (clicked(P.x, P.y, P.w, P.h)) to(i); });
-  const line = RANK.lines[m.line]; if (!m.tried[line] && !m.busy) rankLoad(m, line);
+  const by = rankInvBy(m), line = RANK.lines[m.line];
+  if (by) { if (!m.inv[by]) rankInvLoad(m, by); }
+  else if (!m.tried[line] && !m.busy) rankLoad(m, line);
   const D = rankData(game, m), n = D ? D.rows.length : 0, fit = rankLayout(D, m.scroll).length;
   if (k.u) m.scroll = Math.max(0, m.scroll - 1); if (k.d && m.scroll + fit < n) m.scroll++;
-  const B = RG.share; if (clicked(B.x, B.y, B.w, B.h) || k.ok) rankShare(game, m);
+  const B = rgShareRect(); if (clicked(B.x, B.y, B.w, B.h) || k.ok) { if (by) rankInvShare(game, m); else rankShare(game, m); }
 }
 // ---- drawing
 function rgBack(now) {
@@ -327,9 +378,11 @@ function rgPill(P, label, on) {
 const rgBacking = (cx, y, w, h = 15) => { ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, cx - w / 2, y, w, h, 5); ctx.fill(); };
 function drawRank(game, m, now) {
   const pr = game.profile, line = RANK.lines[m.line], D = rankData(game, m), F = (pr.finish || {})[line], { gx, gy, R, pt, lx, lw } = RG;
+  const by = rankInvBy(m), IB = by && typeof INV_BOARDS !== 'undefined' ? INV_BOARDS[by] : null, SB = rgShareRect();
   rgBack(now);
   text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx + 1, 32, 'rgba(0,0,0,0.7)', 15); text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx, 31, '#ffd27a', 15);
-  const sub = D && !D.online ? 'The game server can’t be reached: heroes played here' : `Days from a hero’s first day to ${RANK.sub[line]}`;
+  const sub = by ? (by === 'def' ? 'The most living invaders defeated in their own world' : 'The most successful invasions of other worlds')
+    : D && !D.online ? 'The game server can’t be reached: heroes played here' : `Days from a hero’s first day to ${RANK.sub[line]}`;
   text(sub, gx, 46, '#f0ecff', fitSize(sub, 250, 7.5, 7.5));
   // (the painted base, blended in, same day: "doesn't blend well"; BUILD IT to the mock-up: toned to the scene and lit blue from
   // the globe (rgToned), a shadow and a pool of the beam's light on the floor under it, a soft light spilling over its top)
@@ -344,24 +397,27 @@ function drawRank(game, m, now) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(gx, top + 16); ctx.scale(1, 0.32); ctx.translate(-gx, -(top + 16)); ctx.fillStyle = sp; ctx.beginPath(); ctx.arc(gx, top + 16, 34, 0, 7); ctx.fill(); ctx.restore(); }
     else rgPedestal(gx, pt, now); }
   rgBeam(gx, gy - R * 0.25, RG.crystal || pt, R); rgGlobeArt(gx, gy, R, now, D ? D.n : 0);
-  const cnt = !D ? 'Asking the game server…' : D.online ? `${D.n} hunter${D.n === 1 ? ' has' : 's have'} shared` : `${D.n} hero${D.n === 1 ? '' : 'es'} on this device`;
+  const cnt = !D ? 'Asking the game server…' : by ? (D.err ? 'Board not reached' : `${D.n} hunter${D.n === 1 ? '' : 's'} on this board`)
+    : D.online ? `${D.n} hunter${D.n === 1 ? ' has' : 's have'} shared` : `${D.n} hero${D.n === 1 ? '' : 'es'} on this device`;
   rgBacking(gx, pt + 58, Math.max(124, textW(cnt, 8) + 20)); text(cnt, gx, pt + 66, '#ffffff', 8);
   RG.pills.forEach((P, i) => rgPill(P, RG.labels[i], i === m.line));
   // the list
   const L = rankLayout(D, m.scroll);
   if (!D || !D.rows.length) {
-    const s = !D ? 'Asking the game server…' : D.online ? 'No one has shared a result yet: be the first' : `No hero here has reached ${RANK.names[line]} yet`;
+    const s = !D ? 'Asking the game server…' : D.err ? D.err : by ? 'No one has shared a record yet: be the first'
+      : D.online ? 'No one has shared a result yet: be the first' : `No hero here has reached ${RANK.names[line]} yet`;
     rgBacking(lx + lw / 2, 150, textW(s, 8) + 24, 18); text(s, lx + lw / 2, 159, '#ffffff', 8);
   }
   for (const { i, y, h } of L) {
-    const e = D.rows[i], top = i < 3, me = rankIsMe(pr, line, e, D), M = RG.med[i];
+    const e = D.rows[i], top = i < 3, me = by ? !!(D.place && D.place === i + 1 && invPr(pr).share) : rankIsMe(pr, line, e, D), M = RG.med[i];
     if (top) { const sy = gy - 22 + i * 22, sx = gx + Math.sqrt(Math.max(0, R * R - (sy - gy) ** 2)) + 2;
       rgPixVein([[sx, sy], [262 + i * 8, sy], [262 + i * 8, y + h / 2], [lx, y + h / 2]], M[2], now, i); }
     rgPlate(lx, y, lw, h, me ? '#ffd27a' : top ? hexA(M[2], 0.8) : 'rgba(150,130,230,0.45)', top ? '#2e2648' : '#221c38', top ? '#15112a' : '#120f22');
     if (top) rgMedal(lx + 16, y + h / 2, 10, M, i + 1); else rgSocket(lx + 16, y + h / 2, i + 1);
-    const nm = `${e.name || 'Hero'}${me ? '  (you)' : ''}`, days = `${e.est ? '≤ ' : ''}${e.days} day${e.days === 1 ? '' : 's'}`;
+    const nm = `${e.name || 'Hero'}${me ? '  (you)' : ''}`, days = by ? `${e.n || 0} ${IB ? IB.unit : ''}` : `${e.est ? '≤ ' : ''}${e.days} day${e.days === 1 ? '' : 's'}`;
     text(nm, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), '#ffffff', fitSize(nm, top ? 200 : 76, top ? 9 : 8.5, 7.5), 'left');
-    if (top) text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)} played`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
+    if (by) text(top ? `Level ${e.lv || 1}` : `Lv ${e.lv || 1}`, top ? lx + 34 : lx + 116, top ? y + 22 : y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
+    else if (top) text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)} played`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
     else text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)}`, lx + 116, y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
     text(days, lx + lw - 12, y + h / 2 + 0.5, top ? M[2] : '#ffd27a', top ? 11 : 9, 'right');
   }
@@ -370,16 +426,22 @@ function drawRank(game, m, now) {
   const py = 296; lvcInset(lx, py, lw, 40, 6);
   ctx.strokeStyle = 'rgba(232,190,100,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, lx + 0.5, py + 0.5, lw - 1, 39, 6); ctx.stroke();
   text('YOUR HERO', lx + 12, py + 11, '#f0ecff', 7.5, 'left');
-  if (F) {
+  if (by) {
+    const P = invPr(pr), n = IB ? IB.mine(P) : 0, big = `${n} ${IB ? IB.unit : ''}`;
+    text(big, lx + 12, py + 27, '#ffd27a', 14, 'left');
+    const s2 = m.msg || (!n ? (by === 'def' ? 'Defeat one to join' : 'Win one to join') : P.share ? (D && D.place ? `${rankOrd(D.place)} on this board` : 'Not on the board') : 'Not shared yet');
+    rgLine(s2, lx + 18 + textW(big, 14), py + 28, SB.x - 8 - lx - 18 - textW(big, 14));
+  } else if (F) {
     const big = `${F.est ? '≤ ' : ''}${F.days} day${F.days === 1 ? '' : 's'}`, place = pr.rankPlace && pr.rankPlace[line];
     text(big, lx + 12, py + 27, '#ffd27a', 14, 'left');
     const s2 = m.msg || (pr.rankShared && pr.rankShared[line] ? `${place ? rankOrd(place) + ' when shared · ' : 'Shared · '}${rankFmtTime(F.playMs)} played` : `Not shared yet · ${rankFmtTime(F.playMs)} played`);
-    text(s2, lx + 18 + textW(big, 14), py + 28, '#ffffff', fitSize(s2, lw - 140 - textW(big, 14), 8, 7.5), 'left');
-  } else text(m.msg || `Reach ${RANK.names[line]} to join the board`, lx + 12, py + 27, '#ffffff', 8, 'left');
-  const B = RG.share, can = !!F && !m.busy;
+    rgLine(s2, lx + 18 + textW(big, 14), py + 28, SB.x - 8 - lx - 18 - textW(big, 14));
+  } else { const s3 = m.msg || `Reach ${RANK.names[line]} to join the board`; rgLine(s3, lx + 12, py + 27, SB.x - 8 - lx - 12); }
+  const B = SB, can = (by ? typeof invServer === 'function' && invServer() : !!F) && !m.busy;
   rgPlate(B.x, B.y, B.w, B.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
-  text(pr.rankShared && pr.rankShared[line] ? 'SHARE AGAIN' : 'SHARE MY RESULT', B.x + B.w / 2, B.y + B.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', 8);
-  rgBacking(VW / 2, VH - 14, 260, 13); text('←→ finish line · ↑↓ scroll · Enter: share · Esc: close', VW / 2, VH - 7.5, '#ffffff', 7.5);
+  const shl = by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : pr.rankShared && pr.rankShared[line] ? 'SHARE AGAIN' : 'SHARE MY RESULT';
+  text(shl, B.x + B.w / 2, B.y + B.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', fitSize(shl, B.w - 8, 8, 7));
+  rgBacking(VW / 2, VH - 14, 260, 13); text('←→ board · ↑↓ scroll · Enter: share · Esc: close', VW / 2, VH - 7.5, '#ffffff', 7.5);
 }
 // the pause menu: RANKING, under JOURNAL
 // (A9, 2026-11-27: placed and found by id through journal.js pauseRowAdd / pauseRowIdx; a hidden row is never pressed)

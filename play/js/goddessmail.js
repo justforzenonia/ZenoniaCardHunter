@@ -1,0 +1,193 @@
+'use strict';
+// THE GODDESS'S UPDATE LETTER (2026-12-07, the user: "able to ding people while in adventure to update game in a form of a goddess
+// mail she falls down and tells you to update game etc"; when: "both", every new version and a ding sent by hand; the words:
+// "Always the same line"; then BUILD IT).
+// While you are out on an adventure the game reads the website's version.json (tools/build_site.py) every few minutes. When a
+// newer game is out ('build', or for the phone app a newer 'apk_build'), or a new ding was sent (python tools/build_site.py
+// --ding renews 'ding'), Seraphine comes down in a soft beam beside the hero with a music-box chime, says her one line, leaves a
+// letter and rises away. The letter opens with UPDATE (saves and reloads: the web game and the phone app's live copy load the
+// newest build; the app's title card then offers a newer APK) and LATER (puts it back: it stays in the Mailbox, where UPDATE
+// still works). She never comes mid-hunt (an invasion), near a boss, in a menu or a level-up card, and only once for each
+// version or ding (localStorage GDM.seen). Saved on the letter: M.upd = { build, apk } (what it asks you to update to).
+const GDM = { seen: 'zch_gd_seen', first: 40000, every: 300000, gi: 8, line: 'A new version has come, hunter. Update to keep your path clear.',
+  title: 'A new version', from: 'Seraphine', text: 'A newer version of the game is ready. Press UPDATE and it loads at once, your progress kept safe. ' +
+  'If now is not the moment, LATER puts this letter back in your Mailbox.', down: 1600, talk: 4600, up: 1300, safeFor: 2500, test: null };
+GDM.btns = { up: { x: VW / 2 - 132, y: 0, w: 124, h: 20 }, later: { x: VW / 2 + 8, y: 0, w: 124, h: 20 } };
+const gdmNative = () => typeof appIsNative === 'function' && appIsNative();
+// is the version.json answer newer than the game running here?
+function gdmOutdated(info) {
+  if (!info || typeof appBuildNewer !== 'function') return false;
+  const own = window.ZCH_BUILD || '';
+  if (info.build && appBuildNewer(info.build, own)) return true;
+  return gdmNative() && !!info.apk_build && appBuildNewer(info.apk_build, window.ZCH_APK_BUILD || own);
+}
+const gdmKey = info => `${info.build || ''}|${info.apk_build || ''}|${info.ding || ''}`;
+function gdmSeen() { try { return localStorage.getItem(GDM.seen) || ''; } catch (e) { return ''; } }
+// should she come for this answer? Only to a game that is out of date, once for each version; a new ding (its stamp is part of
+// the key) sends her once more to everyone still out of date. A game already on the newest version never sees her.
+const gdmDue = info => !!info && gdmOutdated(info) && gdmSeen() !== gdmKey(info);
+async function gdmFetch() {
+  if (GDM.test) return GDM.test;   // (testing on a local server: no website to ask)
+  if (!window.ZCH_SITE || !window.ZCH_BUILD) return null;
+  try { return await (await fetch(`${window.ZCH_SITE}version.json?t=${Date.now()}`, { cache: 'no-store' })).json(); } catch (e) { return null; }
+}
+// a calm moment on an adventure: no menu, no hunt, no boss close by, no level-up card, the hero up and about
+function gdmCalm(game) {
+  const w = game.world, p = w && w.player;
+  if (game.scene !== 'world' || !w || !p || game.menu || game.levelFx || game.holeBanner || p.dead || p.hp <= 0) return false;
+  if (typeof invLive === 'function' && invLive(game)) return false;
+  if (game.net && game.net.duel) return false;
+  if (w.interior) return false;
+  return !w.actors.some(a => a.boss && !a.dead && !a.ally && Math.hypot(a.x - p.x, a.y - p.y) < 320);
+}
+const GDS = { next: 0, busy: false, info: null, calm: 0, vis: null };
+// ---------------------------------------------------------------- asking the website, waiting for a calm moment
+function gdmTick(game, dt) {
+  const now = performance.now();
+  if (game.scene !== 'world') { GDS.calm = 0; return; }
+  if (!GDS.next) GDS.next = now + GDM.first;
+  if (!GDS.info && !GDS.busy && now >= GDS.next) {
+    GDS.busy = true; GDS.next = now + GDM.every;
+    gdmFetch().then(info => { GDS.busy = false; if (gdmDue(info)) GDS.info = info; }).catch(() => { GDS.busy = false; });
+  }
+  if (GDS.vis) { gdmVisitTick(game, dt, now); return; }
+  if (!GDS.info) return;
+  GDS.calm = gdmCalm(game) ? GDS.calm + dt : 0;
+  if (GDS.calm >= GDM.safeFor) gdmBegin(game, GDS.info, now);
+}
+function gdmBegin(game, info, now) {
+  const p = game.world.player, w = game.world;
+  try { localStorage.setItem(GDM.seen, gdmKey(info)); } catch (e) {}
+  // she lands beside the hero, on the side with more room
+  const side = p.x + 28 < w.bounds.x1 - 20 ? 1 : -1;
+  GDS.vis = { at: now, info, x: p.x + side * 26, y: p.y, letter: null, sent: false, motes: [] };
+  GDS.info = null; GDS.calm = 0;
+  [784, 988, 1175].forEach((f, i) => setTimeout(() => typeof letterNote === 'function' && letterNote(f, 0.035), i * 220));
+}
+function gdmVisitTick(game, dt, now) {
+  const V = GDS.vis, t = now - V.at, T1 = GDM.down, T2 = T1 + GDM.talk;
+  if (t >= T2 && !V.sent) {
+    V.sent = true;
+    const M = sendMail(game, { title: GDM.title, from: GDM.from, text: GDM.text });
+    if (M) { M.upd = { build: V.info.build || '', apk: V.info.apk_build || '' }; game.save(); V.letter = M; }
+    [880, 784].forEach((f, i) => setTimeout(() => typeof letterNote === 'function' && letterNote(f, 0.03), i * 200));
+  }
+  if (t >= T2 + GDM.up) {
+    GDS.vis = null;
+    // the letter opens if all is still calm; if not, it waits in the Mailbox
+    if (V.letter && gdmCalm(game) && typeof mailMenu === 'function') { const m = mailMenu(); m.open = letterOpen(game, [V.letter]); m.gdm = true; game.openMenu(m); }
+  }
+}
+// ---------------------------------------------------------------- drawing her
+function gdmDraw(game, now) {
+  const V = GDS.vis, w = game.world; if (!V || !w || game.scene !== 'world') return;
+  const t = now - V.at, T1 = GDM.down, T2 = T1 + GDM.talk, T3 = T2 + GDM.up;
+  const cam = cameraFor(w, w.player), Z = w.zoom || ZOOM;
+  const ease = k => 1 - Math.pow(1 - Math.max(0, Math.min(1, k)), 3);
+  // height above the ground: falling softly in, floating, then rising away
+  const fall = 1 - ease(t / T1), rise = t > T2 ? Math.pow(Math.min(1, (t - T2) / GDM.up), 2) : 0;
+  const hy = 150 * fall + 160 * rise + 3 + Math.sin(now / 420) * 1.5;
+  const beam = t < T1 ? Math.min(1, t / 300) : t < T2 ? 1 - 0.4 * Math.min(1, (t - T1) / 600) : 0.6 * (1 - Math.min(1, (t - T2) / GDM.up));
+  const fade = t > T2 ? 1 - Math.min(1, (t - T2) / GDM.up) : Math.min(1, t / 250);
+  ctx.save(); resetView(); ctx.scale(Z, Z); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
+  try {
+    // a narrow soft beam where she comes down
+    if (beam > 0.01) {
+      const g = ctx.createLinearGradient(0, V.y - 170, 0, V.y + 4);
+      g.addColorStop(0, 'rgba(255,240,190,0)'); g.addColorStop(0.7, `rgba(255,240,190,${0.22 * beam})`); g.addColorStop(1, `rgba(255,246,214,${0.34 * beam})`);
+      ctx.fillStyle = g; ctx.fillRect(V.x - 9, V.y - 170, 18, 174);
+      ctx.fillStyle = `rgba(255,240,190,${0.25 * beam})`; ctx.beginPath(); ctx.ellipse(V.x, V.y + 1, 12, 4, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    // a few drifting motes
+    if (V.motes.length < 10 && t < T2 && Math.random() < 0.15) V.motes.push({ x: V.x + (Math.random() - 0.5) * 16, y: V.y - Math.random() * 30, at: now });
+    V.motes = V.motes.filter(m => now - m.at < 1400);
+    for (const m of V.motes) { const a = (now - m.at) / 1400; ctx.fillStyle = `rgba(255,236,170,${0.8 * (1 - a)})`; ctx.fillRect(Math.round(m.x), Math.round(m.y - a * 14), 1, 1); }
+    ctx.globalAlpha = fade; ctx.imageSmoothingEnabled = false;
+    drawGoddessSprite(GDM.gi, V.x, V.y - hy, 1, now, V.x < w.player.x ? 3 : 1);
+  } finally { ctx.restore(); }
+  // her line, in a dark box over her head (screen space, readable)
+  if (t > T1 - 200 && t < T2 + 200) {
+    const a = Math.min(1, (t - T1 + 200) / 300) * (t > T2 ? Math.max(0, 1 - (t - T2) / 200) : 1);
+    const sx = (V.x - cam.x) * Z, sy = (V.y - hy - cam.y) * Z - 34;
+    const lines = mailWrap(GDM.line, 7.5, 200, 3), lw = Math.max(...lines.map(l => textW(l, 7.5))) + 16, lh = lines.length * 10 + 16;
+    const bx = Math.max(6, Math.min(VW - lw - 6, sx - lw / 2)), by = Math.max(6, sy - lh);
+    ctx.save(); ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(20,14,10,0.9)'; rrect(ctx, bx, by, lw, lh, 5); ctx.fill();
+    ctx.strokeStyle = '#d8b060'; ctx.lineWidth = 1; rrect(ctx, bx + 0.5, by + 0.5, lw - 1, lh - 1, 5); ctx.stroke();
+    text('Seraphine', bx + 8, by + 7, '#e8be64', 7, 'left');
+    lines.forEach((l, i) => text(l, bx + 8, by + 18 + i * 10, '#fff4d8', 7.5, 'left'));
+    ctx.restore();
+  }
+}
+// ---------------------------------------------------------------- her letter: UPDATE and LATER
+const gdmDone = M => !!(M && M.upd && window.ZCH_BUILD && !appBuildNewer(M.upd.build, window.ZCH_BUILD) && !(gdmNative() && M.upd.apk && appBuildNewer(M.upd.apk, window.ZCH_APK_BUILD || window.ZCH_BUILD)));
+function gdmUpdateNow(game) {
+  try { localStorage.removeItem('zch_update_later'); } catch (e) {}
+  try { game.save(); } catch (e) {}
+  game.toast('Updating…', '#ffe9a8');
+  setTimeout(() => location.reload(), 500);
+}
+// (her letter is shorter than a gift letter: no gifts to show, so no empty middle)
+const GDL = { x: VW / 2 - 155, y: 86, w: 310, h: 188 };
+function gdmLetterBtns() { const y = GDL.y + GDL.h - 34; GDM.btns.up.y = y; GDM.btns.later.y = y; return GDM.btns; }
+{
+  const base = updateLetter;
+  updateLetter = (game, m) => {
+    const L = m.open, M0 = L && L.list.length === 1 && L.list[0];
+    if (!M0 || !M0.upd) return base(game, m);
+    const k = navInput(), B = gdmLetterBtns(), done = gdmDone(M0);
+    const close = () => { m.open = null; if (m.gdm) game.closeMenu(); };
+    if (k.back || (mouse.click && !clicked(GDL.x, GDL.y, GDL.w, GDL.h))) { mouse.click = false; close(); return; }
+    if (done) { if (k.ok || btnHit(B.later) || btnHit(B.up)) close(); return; }
+    if (k.ok || btnHit(B.up)) { gdmUpdateNow(game); close(); return; }
+    if (btnHit(B.later)) close();
+  };
+  const baseDraw = drawLetter;
+  drawLetter = (game, m, now) => {
+    const L = m.open, M0 = L && L.list.length === 1 && L.list[0];
+    if (!M0 || !M0.upd) return baseDraw(game, m, now);
+    gdmDrawLetter(game, M0, now);
+  };
+}
+function gdmDrawLetter(game, M, now) {
+  const X = GDL, pr = game.profile, done = gdmDone(M), B = gdmLetterBtns();
+  ctx.fillStyle = 'rgba(6,4,12,0.62)'; ctx.fillRect(0, 0, VW, VH);
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 10 * RES; ctx.shadowOffsetY = 3 * RES;
+  const bg = ctx.createLinearGradient(0, X.y, 0, X.y + X.h); bg.addColorStop(0, '#2c2016'); bg.addColorStop(1, '#1a120c');
+  ctx.fillStyle = bg; rrect(ctx, X.x, X.y, X.w, X.h, 6); ctx.fill(); ctx.restore();
+  ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 1.2; rrect(ctx, X.x + 0.6, X.y + 0.6, X.w - 1.2, X.h - 1.2, 6); ctx.stroke();
+  ctx.strokeStyle = 'rgba(232,190,100,0.35)'; ctx.lineWidth = 0.8; rrect(ctx, X.x + 4, X.y + 4, X.w - 8, X.h - 8, 4); ctx.stroke();
+  mailSeal(VW / 2, X.y + 2, 12, !done, now);
+  const name = (pr.look && pr.look.name) || 'Hunter', lx = X.x + 20;
+  text(M.title, VW / 2, X.y + 24, '#ffe9a8', 8);
+  let y = X.y + 40;
+  text(`Dear ${name},`, lx, y, '#e8be64', 7.5, 'left'); y += 12;
+  const body = done ? 'You have the newest version already. Thank you for keeping your path clear, hunter.' : M.text;
+  const lines = mailWrap(body, 7, X.w - 40, 6);
+  lines.forEach((ln, i) => text(ln, lx, y + i * 10, '#f0e8d4', 7, 'left')); y += lines.length * 10 + 4;
+  text(`— ${M.from}`, X.x + X.w - 20, y, '#e8be64', 7.5, 'right');
+  // her picture, small, in a soft glow
+  const py = X.y + X.h - 44, gl = ctx.createRadialGradient(VW / 2, py - 14, 2, VW / 2, py - 14, 30);
+  gl.addColorStop(0, 'rgba(255,236,170,0.35)'); gl.addColorStop(1, 'rgba(255,236,170,0)'); ctx.fillStyle = gl; ctx.fillRect(VW / 2 - 30, py - 46, 60, 60);
+  ctx.save(); ctx.imageSmoothingEnabled = false; drawGoddessSprite(GDM.gi, VW / 2, py + Math.sin(now / 500), 1, now); ctx.restore();
+  const btn = (R, label, lit) => {
+    const hov = mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h;
+    ctx.fillStyle = hov ? 'rgba(70,48,24,0.95)' : 'rgba(42,28,16,0.95)'; rrect(ctx, R.x, R.y, R.w, R.h, 5); ctx.fill();
+    ctx.strokeStyle = lit ? '#ffd27a' : '#a08a60'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke();
+    text(label, R.x + R.w / 2, R.y + R.h / 2 + 0.4, '#ffe9a8', 7);
+  };
+  if (done) btn({ x: VW / 2 - 62, y: B.up.y, w: 124, h: 20 }, 'CLOSE (Enter)', true);
+  else { btn(B.up, 'UPDATE (Enter)', true); btn(B.later, 'LATER', false); }
+  text(done ? 'Esc: close' : 'Esc: later (the letter stays in your Mailbox)', VW / 2, X.y + X.h - 8, '#9a917c', 7);
+}
+// ---------------------------------------------------------------- hooks
+{
+  const base = updateWorldScene;
+  updateWorldScene = (dt, ...rest) => { const r = base(dt, ...rest); try { if (window.GAME) gdmTick(window.GAME, dt); } catch (e) {} return r; };
+  // (an online co-op guest runs netGuestFrame instead: she visits them too)
+  if (typeof netGuestFrame === 'function') { const baseG = netGuestFrame; netGuestFrame = (game, dt, ...rest) => { const r = baseG(game, dt, ...rest); try { gdmTick(game, dt); } catch (e) {} return r; }; }
+  const baseDraw = drawScene;
+  drawScene = (now, ...rest) => { const r = baseDraw(now, ...rest); try { if (window.GAME && GDS.vis) gdmDraw(window.GAME, now); } catch (e) {} return r; };
+}
+// a test hook: gdmTest() sends her down at the next calm moment, as a new version would (on any server)
+function gdmTest(info) { GDM.test = info || { build: 'test-29991231235959', ding: '' }; try { localStorage.removeItem(GDM.seen); } catch (e) {} GDS.next = 1; GDS.info = null; }

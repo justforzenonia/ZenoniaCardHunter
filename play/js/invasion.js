@@ -846,7 +846,7 @@ function drawInvRecords(game, m, now, P) {
       const y = y0 + i * 12.5;
       if (i % 2 === 0) { ctx.fillStyle = 'rgba(60,10,14,0.35)'; ctx.fillRect(P.x + 14, y - 6, P.w - 28, 12); }
       text(r.k === 's' ? 'Survived' : 'Claimed', P.x + 18, y, r.k === 's' ? '#ffd76a' : '#ff8a7a', 7.5, 'left');
-      text(r.champ ? r.who : r.lv ? `${r.who} (Lv ${r.lv})` : r.who, P.x + 66, y, r.champ ? '#e0b0ff' : '#ffe9d8', 7.5, 'left');
+      text(r.champ ? r.who : r.lv ? `${r.who} (Lv ${r.lv})` : r.who, P.x + 66, y, r.lord ? '#ffd76a' : r.echo ? '#a8b4e0' : r.champ ? '#e0b0ff' : '#ffe9d8', 7.5, 'left');
       text(invAgo(r.at), P.x + 172, y, '#9a8a88', 7, 'left');
       text(`${r.dmg || 0} dmg`, P.x + P.w - 18, y, '#c9b0a8', 7, 'right');
     });
@@ -886,6 +886,8 @@ async function invBoardCall(path, body) {
   if (!r.ok) throw new Error((j && j.err) || 'The board could not be reached.');
   return j || {};
 }
+// (the hero's look for their echo in other worlds, invmore2.js: short plain values only, no name: the board has it)
+const invLookFlat = pr => Object.fromEntries(Object.entries(pr.look || {}).filter(([k, v]) => k !== 'name' && ((typeof v === 'string' && v.length <= 32) || (typeof v === 'number' && isFinite(v)) || typeof v === 'boolean')).slice(0, 24));
 const invRid = () => typeof rankRid === 'function' ? rankRid() : 'r' + Math.random().toString(36).slice(2);
 function invBoardLoad(game, m, by) {
   by = INV_BOARDS[by] ? by : 'def';
@@ -908,11 +910,12 @@ function invShareToggle(game, m) {
   invBoardPost(game, () => invBoardLoad(game, m, m.recTab));
 }
 // after each win (and when sharing is switched on): your hero's name, level and wins
-function invBoardPost(game, then) {
+// (fail: the ranking board, rank.js rankInvShare, shows the error on its own screen instead of a toast)
+function invBoardPost(game, then, fail) {
   const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
-  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P), dl: P.defLive || 0, inv: P.wins || 0 })
+  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P), dl: P.defLive || 0, inv: P.wins || 0, cls: String(pr.cls || 0), look: invLookFlat(pr) })
     .then(() => { if (then) then(); })
-    .catch(e => { if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
+    .catch(e => { if (fail) { fail(String(e.message || e)); return; } if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
 }
 // the records' foot: a BACK button (for touch) and the keys
 const invRecBack = P => ({ x: P.x + 10, y: P.y + P.h - 17, w: 46, h: 13 });
@@ -1441,10 +1444,11 @@ function invSearch(game, m) {
 // (peek: only look, holding nothing: CROSS BACK's card asks every 2 s whether the invader's world is open yet, invmore.js)
 function invFind(game, want, peek) {
   invCid(game.profile);
-  const q = 'invfind?lv=' + (game.profile.lv || 1) + (peek ? '' : '&claim=1') + '&sid=' + INV_SID + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
+  // (me: your own world's id, so the server keeps you apart from a hunter you just met through CROSS BACK, 2 minutes)
+  const q = 'invfind?lv=' + (game.profile.lv || 1) + (peek ? '' : '&claim=1') + '&sid=' + INV_SID + '&me=' + encodeURIComponent(invCid(game.profile)) + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
   return fetch(srvUrl('net/' + q)).then(r => r.json().catch(() => ({})).then(j => {
     if (r.ok && j && j.room) { if (!peek) game.invLook = { at: performance.now(), pact: null, ready: 1 }; return j; }
-    if (want) return Promise.reject(j && j.gone ? 'gone' : 'closed');
+    if (want) return Promise.reject(j && j.wait ? { wait: j.wait } : j && j.gone ? 'gone' : 'closed');
     game.invLook = { at: performance.now(), pact: j && j.pact != null ? j.pact : null, ready: (j && j.ready) || 0, place: (j && j.place) || 0, line: (j && j.line) || 0 };
     return Promise.reject(r.status);
   }), e => { game.invLook = { at: performance.now(), err: true }; return Promise.reject(e); });
@@ -1672,7 +1676,7 @@ function invHuntRing(x, y, t) {
 // THE SPOILS (2026-12-02): the hunt's end, with what you were given (game.invSpoils, set by invPay / invLoserSeal)
 function invDrawSpoils(game, D, me) {
   const won = (D.winner === 'h') === (me === 'h'), S = game.invSpoils && performance.now() - game.invSpoils.at < INV.end + 3000 ? game.invSpoils : null;
-  const extra = S ? [S.first && S.won ? ['first win today: seals doubled', '#ff8a7a'] : null, S.gear ? [`the champion dropped ${S.gear}`, '#ffd27a'] : null, S.mile ? [S.mile, '#e0b0ff'] : null].filter(Boolean) : [];
+  const extra = S ? [S.first && S.won ? ['first win today: seals doubled', '#ff8a7a'] : null, S.gear ? [`the champion dropped ${S.gear}`, '#ffd27a'] : null, S.mile ? [S.mile, '#e0b0ff'] : null, S.note ? [S.note, '#ffb0a8'] : null].filter(Boolean) : [];
   const x = VW / 2, h = (S ? 40 : 26) + extra.length * 10, y = VH - 78 - h, w = 240;
   ctx.fillStyle = '#0a0306'; rrect(ctx, x - w / 2, y, w, h, 4); ctx.fill();
   ctx.strokeStyle = 'rgba(255,74,58,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - w / 2 + 0.4, y + 0.4, w - 0.8, h - 0.8, 4); ctx.stroke();
@@ -1723,7 +1727,9 @@ function invFoe(game) {
       text(D.why || '', x, y + 12, '#c9b0a8', 7);
       return;
     }
-    text(`${D.host}`, x - w / 2 + 8, y - 1, '#ffd76a', 7.5, 'left'); text(`${D.name}`, x + w / 2 - 8, y - 1, '#ff8a7a', 7.5, 'right');
+    // (each name keeps clear of the clock: a long one, such as a Fallen Lord's, ends in … instead of running under it)
+    const nmax = w / 2 - 8 - textW('00:00', 9) / 2 - 6, fit = s => { s = String(s || ''); if (textW(s, 7.5) <= nmax) return s; while (s.length > 1 && textW(s + '…', 7.5) > nmax) s = s.slice(0, -1); return s.trimEnd() + '…'; };
+    text(fit(D.host), x - w / 2 + 8, y - 1, '#ffd76a', 7.5, 'left'); text(fit(D.name), x + w / 2 - 8, y - 1, '#ff8a7a', 7.5, 'right');
     const held = D.pause || (me === 'i' && game.invQuiet);
     text(mm(Math.max(0, Math.ceil(D.t / 1000))), x, y - 1, held ? '#9a8a88' : D.t < 30000 ? '#ff6a5a' : '#ffe9d8', 9);
     const tot = D.dmg.h + D.dmg.i, bw = w - 16, hw = tot > 0 ? Math.round(bw * D.dmg.h / tot) : Math.round(bw / 2);

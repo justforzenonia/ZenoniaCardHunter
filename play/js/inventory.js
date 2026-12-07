@@ -668,7 +668,7 @@ function drawInventory(game, m, now) {
     // J5: / finds a card by name (cardsearch.js); J3: rank A+ cards ask in a panel instead of X twice
     cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell · P: auto-sell',
     bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
-    stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV})`,
+    stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV}, ${RESET_MAX} times)`,
     ki: 'Enter / click the button: put Ki on the Layer button, or go back to Layer',
     titles: '↑↓ choose a title · Enter / click WEAR: wear it or take it off · Y: the full Titles screen',
     layer: m.col === 1 ? '↑↓ choose a skill · Enter / click UP: spend this layer\'s XP · ← back to the layers' : '↑↓ choose · Enter / click: use this layer · → its mastery',
@@ -1188,7 +1188,12 @@ function statAutoSpend(game) {
   game.refreshPlayer(); game.save(); game.toast(`${n} point${n === 1 ? '' : 's'} spent for your class`, '#ffd27a');
   return n;
 }
-const RESET_LV = 50;   // stat points can be reset (free) from this level on
+// (2026-12-07, the user: "make reset from 50 to 100 and able to do it only 2 times": the reset opens at level 100 and each hero has
+// RESET_MAX of them (pr.statResets counts the ones used). It asks for a second press within RESET_CONFIRM ms, so one stray R or
+// tap never spends a reset, and a hero with no points spent is told so instead of losing one.)
+const RESET_LV = 100;   // stat points can be reset (free) from this level on
+const RESET_MAX = 2, RESET_CONFIRM = 3000;
+const resetsLeft = pr => Math.max(0, RESET_MAX - (pr.statResets || 0));
 function spendPoint(game, id) {
   const pr = game.profile;
   if (statPoints(pr) <= 0) { game.toast('No stat points left — level up to earn more', '#ff8a8a'); return; }
@@ -1222,8 +1227,12 @@ function updateStatsTab(game, m) {
     } }
   { const A = STAT_AUTO.btn; if (statPoints(pr) > 0 && (hit('KeyV') || clicked(A.x, A.y, A.w, A.h))) { statAutoSpend(game); return; } }
   if (hit('KeyR') || clicked(STAT_RESET.x, STAT_RESET.y, STAT_RESET.w, STAT_RESET.h)) {
+    const left = resetsLeft(pr), spent = Object.values(pr.attr || {}).some(v => v > 0), now = performance.now();
     if ((pr.lv || 1) < RESET_LV) game.toast(`Stat reset unlocks at level ${RESET_LV} — you are level ${pr.lv || 1}`, '#ff9a8a');
-    else { pr.attr = {}; game.save(); game.toast('Stat points refunded', '#c9c1a8'); }
+    else if (!left) game.toast(`No stat resets left — each hero has ${RESET_MAX}`, '#ff9a8a');
+    else if (!spent) game.toast('No points spent yet — nothing to reset', '#c9c1a8');
+    else if (!(m.resetAsk && now - m.resetAsk < RESET_CONFIRM)) { m.resetAsk = now; game.toast(`Press Reset (R) again to refund every point · ${left} of ${RESET_MAX} resets left`, '#ffd27a'); }
+    else { m.resetAsk = 0; pr.attr = {}; pr.statResets = (pr.statResets || 0) + 1; game.save(); const l = resetsLeft(pr); game.toast(`Stat points refunded · ${l ? `${l} reset${l > 1 ? 's' : ''} left` : 'that was your last reset'}`, '#c9c1a8'); }
   }
 }
 function drawStatsPage(game, m, now) {
@@ -1253,9 +1262,10 @@ function drawStatsPage(game, m, now) {
   });
   // (the totals the points give are on the character sheet, which previews the next point: charsheet.js)
   const B = STAT_RESET;
-  const open = (pr.lv || 1) >= RESET_LV;
-  ctx.fillStyle = open ? 'rgba(120,60,30,0.25)' : 'rgba(90,80,70,0.18)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
-  ink(open ? '↺ Reset points' : `🔒 Reset at Lv ${RESET_LV}`, B.x + B.w / 2, B.y + B.h / 2 + 0.5, open ? '#7a2a1a' : 'rgba(90,60,30,0.55)', 7, 'center');
+  const left = resetsLeft(pr), open = (pr.lv || 1) >= RESET_LV && left > 0, ask = m.resetAsk && performance.now() - m.resetAsk < RESET_CONFIRM;
+  ctx.fillStyle = ask ? 'rgba(200,90,40,0.45)' : open ? 'rgba(120,60,30,0.25)' : 'rgba(90,80,70,0.18)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
+  const lab = (pr.lv || 1) < RESET_LV ? `🔒 Reset at Lv ${RESET_LV}` : !left ? 'No resets left' : ask ? 'Press again' : `↺ Reset (${left} left)`;
+  ink(lab, B.x + B.w / 2, B.y + B.h / 2 + 0.5, open ? '#7a2a1a' : 'rgba(90,60,30,0.55)', 7, 'center');
   if (statPoints(pr) > 0) { const A = STAT_AUTO.btn; ctx.fillStyle = `rgba(230,170,40,${0.35 + 0.15 * Math.sin(performance.now() / 300)})`; rrect(ctx, A.x, A.y, A.w, A.h, 4); ctx.fill(); text('✦ Auto spend (V)', A.x + A.w / 2, A.y + A.h / 2 + 0.5, '#ffe9a8', 7); }   // (statAutoSpend)
   else ink(`Level ${pr.lv || 1}: ${POINTS_PER_LV} points per level`, PAGE_L.x + 18, B.y + B.h / 2 + 0.5, INK_SOFT, 6.8, 'left', false);
 }

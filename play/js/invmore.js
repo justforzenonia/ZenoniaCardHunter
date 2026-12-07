@@ -165,6 +165,8 @@ function invmGateArrow(game, D, now) {
     return r;
   };
 }
+// (seconds as m:ss, for the 2 minutes two hunters are kept apart after a cross back)
+const invmWaitText = sec => { const n = Math.max(1, Math.ceil(sec)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
 function invmBack(game) {
   const B = game && game.profile && game.profile.pact && game.profile.pact.back;
   return B && B.cid && Date.now() < B.until ? B : null;
@@ -177,7 +179,7 @@ function invmCrossBack(game, m) {
     m.state = 'found'; m.found = r; m.t = 0; invSound('arrive');
   }).catch(e => {
     m.backBusy = false;
-    game.toast(e === 'gone' ? `${B.name}'s world is closed now (their pact is not open)` : `${B.name} is not out in their world right now. Try again in a moment`, '#ffb07a');
+    game.toast(e && e.wait ? `You just met ${B.name}: you can cross back again in ${invmWaitText(e.wait)}` : e === 'gone' ? `${B.name}'s world is closed now (their pact is not open)` : `${B.name} is not out in their world right now. Try again in a moment`, '#ffb07a');
   });
 }
 {
@@ -218,7 +220,7 @@ const INVM_CARD = game => {
   const D = invLive(game), w = 214; let h = 22, y = VH - 78 - h;
   if (D && D.phase === 'over') {
     const S = game.invSpoils && performance.now() - game.invSpoils.at < INV.end + 3000 ? game.invSpoils : null;
-    const n = S ? [S.first && S.won, S.gear, S.mile].filter(Boolean).length : 0, top = VH - 78 - ((S ? 40 : 26) + n * 10);
+    const n = S ? [S.first && S.won, S.gear, S.mile, S.note].filter(Boolean).length : 0, top = VH - 78 - ((S ? 40 : 26) + n * 10);
     h = 18; y = top - 3 - h;
     if (y < VH - 154 && game.invGodLine) y = VH - 188 - 3 - h;
   }
@@ -234,13 +236,13 @@ function invmCardTick(game, dt) {
   const C = invmCardOn(game), B = invmBack(game); if (!C) return;
   if ((C.ask -= dt) <= 0 && !C.busy) {
     C.ask = 2000; C.busy = true;
-    invFind(game, B.cid, true).then(() => { C.open = true; }, () => { C.open = false; }).finally(() => { C.busy = false; });
+    invFind(game, B.cid, true).then(() => { C.open = true; C.wait = 0; }, e => { C.open = false; C.wait = e && e.wait ? performance.now() + e.wait * 1000 : 0; }).finally(() => { C.busy = false; });
   }
   const R = INVM_CARD(game), tap = clicked(R.x, R.y, R.w, R.h);
   if (tap) mouse.click = false;
   if (!(tap || (C.open && hit('KeyB')))) return;
   if (C.open) consume('KeyB');
-  if (!C.open) { game.toast(`${B.name} is still on their way home. The card lights up when their world opens`, '#ffb07a'); return; }
+  if (!C.open) { game.toast(C.wait > performance.now() ? `You just met ${B.name}: you can cross back again in ${invmWaitText((C.wait - performance.now()) / 1000)}` : `${B.name} is still on their way home. The card lights up when their world opens`, '#ffb07a'); return; }
   if (C.going) return;
   C.going = true;
   invFind(game, B.cid).then(r => {
@@ -258,7 +260,8 @@ function invmCardDraw(game, now) {
   // (a thin bar along its foot runs down over the 90 s it stays)
   ctx.fillStyle = 'rgba(255,74,58,0.45)'; ctx.fillRect(R.x + 4, R.y + R.h - 3, Math.round((R.w - 8) * left), 1);
   const touch = typeof TOUCH === 'object' && TOUCH.on;
-  text(lit ? `CROSS BACK${touch ? '' : ' (B)'} · ${B.name}'s world is open` : `CROSS BACK · waiting for ${B.name}'s world…`, R.x + R.w / 2, R.y + Math.round(R.h / 2) - 1, lit ? '#ffffff' : '#c9a8a0', 7.5);
+  const wt = !lit && C.wait > performance.now() ? invmWaitText((C.wait - performance.now()) / 1000) : '';
+  text(lit ? `CROSS BACK${touch ? '' : ' (B)'} · ${B.name}'s world is open` : wt ? `CROSS BACK · you just met · again in ${wt}` : `CROSS BACK · waiting for ${B.name}'s world…`, R.x + R.w / 2, R.y + Math.round(R.h / 2) - 1, lit ? '#ffffff' : '#c9a8a0', 7.5);
 }
 {
   const uw = updateWorldScene;

@@ -57,11 +57,17 @@ const DOG_GOLD = 'sepia(0.55) saturate(2) hue-rotate(-10deg) brightness(1.12)'; 
 const DRAKE = { stages: [{ name: 'Old Bone', need: 0 }, { name: 'Pup', need: 3, scale: 0.85, h: 19, mul: 0.8, show: 2, glow: DOG_GOLD }, { name: 'Good Dog', need: 20, scale: 1.25, h: 19, mul: 1.2, show: 2.5, glow: DOG_GOLD }, { name: 'Great Dog', need: 60, scale: 1.7, h: 19, mul: 1.7, show: 3, glow: `${DOG_GOLD} drop-shadow(0 0 2px rgba(255,214,120,0.9))` }],
   food: { frostberry: ['ice', 1], emberroot: ['fire', 1], stormcorn: ['storm', 1], galeleaf: ['storm', 1], moonflower: ['ice', 3], dragonfruit: ['fire', 8] }, per: 0.02, casts: 0.01, minCast: 0.5 };
 const drakeStage = P => DRAKE.stages.reduce((n, s, i) => ((P.grown || 0) >= s.need ? i : n), 0);
+// THE BONE'S CLOCK (2026-12-07, the user: "give old bone a counter of 30min real time to unlock to its dog form", then BUILD IT):
+// 30 real minutes after the bone came (P.boneAt; running while the game is closed too) a dog comes for it, as three rare crops
+// would. Crops still call it sooner. A bone from before this has its 30 minutes from the first time this game sees it.
+const BONE_MS = 30 * 60000;
+const boneLeft = P => Math.max(0, (P.boneAt || Date.now()) + BONE_MS - Date.now());
+const boneText = ms => { const n = Math.ceil(ms / 1000), m = Math.floor(n / 60); return m >= 1 ? `${m}:${String(n % 60).padStart(2, '0')}` : `0:${String(n).padStart(2, '0')}`; };
 const drakeHatched = P => drakeStage(P) > 0;
 const drakeDiet = (P, k) => (P.diet && P.diet[k]) || 0;
 function giveDrakeEgg(game) {
-  const pr = game.profile; if (pr.drake || !petRoom(game)) return; pr.drake = { lv: 1, xp: 0, pts: 1, sk: {}, card: null, grown: 0, diet: {} };
-  game.toast('AN OLD BONE! Press N and bring rare crops to call a dog to it', '#ffd25a');
+  const pr = game.profile; if (pr.drake || !petRoom(game)) return; pr.drake = { lv: 1, xp: 0, pts: 1, sk: {}, card: null, grown: 0, diet: {}, boneAt: Date.now() };
+  game.toast('AN OLD BONE! A dog comes for it in 30 minutes, or sooner with rare crops (N)', '#ffd25a');
 }
 // F on the golden dog's page: the smallest rare crop you carry. False when there is nothing to do here (it can eat ordinary food)
 function feedDrake(game) {
@@ -391,7 +397,7 @@ function drawPetPage(game, m, now) {
   goldTitle(Dr ? Sn.name.toUpperCase() : `${petEvo(P).name} ${petWord(m.kind)}`.toUpperCase(), cx, PU_L.y + 116, 11, now);
   // the mood line: what is going on with it right now
   const hp = d ? d.hp / d.maxHp : P.dead ? 0 : 1;
-  const mood = egg ? ['Waiting. Bring rare crops and a dog may come', '#ffd27a'] : P.dead ? ['😢 It has fallen — revive it below', '#ff8a8a'] : P.formT > 0 ? [`🔥 TRANSFORMED! ${Math.ceil(P.formT / 60000)} min left`, '#ffa060']
+  const mood = egg ? [`A dog comes for it in ${boneText(boneLeft(P))}, or sooner with rare crops`, '#ffd27a'] : P.dead ? ['😢 It has fallen — revive it below', '#ff8a8a'] : P.formT > 0 ? [`🔥 TRANSFORMED! ${Math.ceil(P.formT / 60000)} min left`, '#ffa060']
     : P.hunger <= 0 ? ['😣 Starving! It is losing HP', '#ff8a8a'] : P.hunger < 30 ? ['🥺 Hungry — feed it!', '#ffb060'] : hp < 0.4 ? ['🤕 Hurt — keep it fed', '#ffb060']
     : P.formCd > 0 ? [`😴 Resting after its transformation (${Math.ceil(P.formCd / 60000)} min)`, '#b8a8e8'] : ['😊 Happy and ready to fight!', '#8fffb0'];
   petInk(mood[0], cx, PU_L.y + 128, mood[1], 7.5, 'center');
@@ -524,6 +530,7 @@ function revivePet(game, kind = 'pet') {
 function petTick(game, w, dt) { for (const k of petsOf(game.profile)) petTickOne(game, w, dt, k); }
 function petTickOne(game, w, dt, kind) {
   const pr = game.profile, P = petOf(pr, kind); if (!P || P.dead) return;
+  if (kind === 'drake' && !drakeHatched(P)) { boneTick(game, w, P); return; }
   if (P.formCd > 0) P.formCd -= dt;
   if (P.formT > 0 && (P.formT -= dt) <= 0) petRevert(game, w, P);
   const d = petActor(w, kind); if (!d) return;
@@ -612,9 +619,21 @@ function drawHoleCompass(w, now) {
   text(s, lx, ly + 0.3, '#ecd8ff', 6);
 }
 
+// the bone's 30 minutes: when they are up (out in the world, so the dog can walk up), the Pup comes, as fed crops bring it
+function boneTick(game, w, P) {
+  if (!P.boneAt) { P.boneAt = Date.now(); game.save(); }
+  if (boneLeft(P) > 0 || !w || !w.player || game.scene !== 'world') return;
+  P.grown = Math.max(P.grown || 0, DRAKE.stages[1].need);
+  game.toast('A dog comes for the bone! A Pup joins you', '#ffd25a');
+  respawnDog(game, 'drake');
+  const d = petActor(w, 'drake'); if (d) w.rings.push({ x: d.x, y: d.y, r: 40, t: 0, col: '#ffd25a' }, { x: d.x, y: d.y, r: 24, t: -120, col: '#ffffff' });
+  game.save();
+}
+
 // ---- the dog's own HUD button, left of the skill bar: a round gold socket with the hound in it, its HP as the outer
 // ring and its hunger as the inner one, its level, the N key; greyed with REVIVE when it has fallen. Click: PARTNER.
-const DOG_BTN = { x: 142, y: VH - 39, yUp: VH - 66, r: 14 };
+// (yUp was VH - 66: the N key touched the level slot's violet ring, the user: "dog hud icon overlaps level card button 4", 2026-12-07)
+const DOG_BTN = { x: 142, y: VH - 39, yUp: VH - 73, r: 14 };
 function drawDogButton(game, now) { petsOf(game.profile).forEach((k, i) => drawPetButton(game, now, k, i)); }
 function drawPetButton(game, now, kind, slot) {
   const pr = game.profile, P = petOf(pr, kind), w = game.world; if (!P || !w || game.menu) return;
@@ -631,12 +650,16 @@ function drawPetButton(game, now, kind, slot) {
   // HP (outer) and hunger (inner) rings
   const ring = (rr, frac, col, wd) => { ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = wd; ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.stroke();
     if (frac > 0) { ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(x, y, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, frac)); ctx.stroke(); } };
-  ring(r + 1, hp, hp > 0.3 ? '#5ad84a' : '#ff5a4a', 2.2); ring(r - 2.2, P.hunger / 100, P.hunger > 30 ? '#ffb040' : '#ff6a3a', 1.6);
+  const bone = kind === 'drake' && !drakeHatched(P);
+  if (bone) ring(r + 1, 1 - boneLeft(P) / BONE_MS, '#ffd25a', 2.2);   // (the Old Bone: one gold ring filling over its 30 minutes)
+  else { ring(r + 1, hp, hp > 0.3 ? '#5ad84a' : '#ff5a4a', 2.2); ring(r - 2.2, P.hunger / 100, P.hunger > 30 ? '#ffb040' : '#ff6a3a', 1.6); }
   // the hound
   ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 3.5, 0, Math.PI * 2); ctx.clip();
   if (P.dead) ctx.filter = 'grayscale(1) brightness(0.6)'; else if (kind === 'wolf') ctx.filter = WOLF_FILTER; else if (kind === 'drake' && drakeHatched(P)) ctx.filter = DRAKE.stages[drakeStage(P)].glow;
   if (kind === 'drake' && !drakeHatched(P)) drawDrakeEgg(x, y, 0.62); else monsterPreview(DOG_SP, x - 10, y - 11, 20, 20, 0, 0, 'idle'); ctx.restore();   // (a still portrait: it doesn't breathe)
   if (P.dead) { text('REVIVE', x, y + 1, '#ff9a8a', 5.5); }
+  // (the time left, on a dark strip across the bone's foot)
+  if (bone) { const t = boneText(boneLeft(P)), tw = textW(t, 7) + 4; ctx.fillStyle = 'rgba(14,8,4,0.88)'; rrect(ctx, x - tw / 2, y + 2, tw, 9, 2); ctx.fill(); text(t, x, y + 6.6, '#ffe9a8', 7); }
   if (hov) { ctx.strokeStyle = `rgba(255,240,180,${0.6 + 0.3 * Math.sin(now / 200)})`; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r + 4.5, 0, Math.PI * 2); ctx.stroke(); }
   // level badge and key
   ctx.fillStyle = '#302014'; ctx.beginPath(); ctx.arc(x + r - 1, y - r + 2, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.8; ctx.stroke();

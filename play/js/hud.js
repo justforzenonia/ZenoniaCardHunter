@@ -853,6 +853,24 @@ function drawCannonShout(s, now) {
   ctx.save(); ctx.globalAlpha = fade; ctx.translate(x, y); const sc = (1 + 0.15 * pw) * (1 + (0.6 + pw) * slam); ctx.scale(sc, sc);
   cannonLetters(s.str, 9.5, s.col, 0.5 + 0.6 * pw, (0.2 + 1 * pw) * Math.max(0, 1 - age / 700), now); ctx.restore();
 }
+// THE LAYERED SKILL'S WORDS (2026-12-07, the user: "the same way you did Ki bomb word font and affect i want for layer and a Cool
+// one for the x4"). ×1 to ×3 are drawn like the Ki Bomb's shout: a dark band, a glow behind it for each picked card in its
+// element's colour, the pixel letters slamming in and trembling (bigger, wider and harder with each card), and the cards' names
+// under them. ×4, every card and the fusion card, has its own finisher: speed lines, 四層 ("four layers") cut in gold above
+// the words, and the words in white with four glowing ghosts of them, one in each card's colour, circling in from apart until they
+// settle behind the white; the names under them in gold. (combat.js castLayered sets world.spellName.layered)
+function drawLayeredShout(s, now) {
+  const age = s.life - s.t, x = VW / 2, y = 84, slam = Math.max(0, 1 - age / 150), fade = Math.min(1, s.t / 300), n = s.layered;
+  const cols = s.cols && s.cols.length ? s.cols : [s.col], calm = Math.max(0.25, 1 - age / 900);
+  // (x4: the plain call-out while the circle builds; the anime finisher takes over just before the blast, layerfinisher.js)
+  const pw = n / 4;
+  cannonBand(x, y, 195, 0.72 * fade);
+  cols.forEach((c, i) => cannonGlow(x + (i - (cols.length - 1) / 2) * 60, y, 110 + 40 * n, c, (0.18 + 0.08 * n) * calm * fade));
+  ctx.save(); ctx.globalAlpha = fade; ctx.translate(x, y); const sc = (1 + 0.08 * n) * (1 + (0.6 + pw) * slam); ctx.scale(sc, sc);
+  cannonLetters(s.str, 9.5 + 0.5 * n, s.col, 0.5 + 0.3 * n, (0.2 + 0.35 * n) * Math.max(0, 1 - age / 700), now); ctx.restore();
+  if (s.sub) { ctx.save(); ctx.globalAlpha = fade; text(s.sub, x, y + 19, '#f0ecff', Math.max(7, fitSize(s.sub, 380, 8, 7))); ctx.restore(); }
+}
+{ const base = drawCannonShout; drawCannonShout = (s, now) => s && s.layered ? drawLayeredShout(s, now) : base(s, now); }
 // STILL COOLING DOWN: pressing a spell whose card is on cooldown gives that card a quick side-to-side shake (a quarter-second);
 // READY AGAIN: the moment its cooldown ends, the card brightens and sends out a soft white ring
 {

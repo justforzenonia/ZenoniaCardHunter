@@ -467,6 +467,8 @@ function invEnd(game, winner, why) {
   if (p) p.invuln = Math.max(p.invuln || 0, 2500);
   if (a) { a.invDone = true; a.invuln = 1e9; }
   const pr = game.profile, P = invPr(pr); P.fights++;
+  // (defLive: living invaders only, for the DEFENDERS board; the user, 2026-12-07: "only live")
+  if (hostWon && !D.champ) P.defLive = (P.defLive || 0) + 1;
   if (hostWon) { P.survived++; invLog(pr, { k: 's', who: D.name, lv: D.ilv, champ: !!D.champ, dmg: D.dmg.h }); invPay(game, pr, true, !!D.champ); } else invLoserSeal(game, pr);
   // (two champions in a row beating you make the next one gentler: invChampStart)
   if (D.champ) P.champLoss = hostWon ? 0 : (P.champLoss || 0) + 1;
@@ -778,10 +780,10 @@ function invRecBtn(P, hot, k) {
 }
 function invRecOpen(game, m) { m.rec = true; m.recTab = m.recTab || 'wins'; invSound('seal'); }
 // TWO TOP 10s (2026-12-07, the user: "add ranking top 10 most defeated invaders and onther one for most succesful invades"): the
-// one HUNTERS board (total wins) became DEFENDERS (the most invaders defeated in their own world, champions too) and INVADERS (the
+// one HUNTERS board (total wins) became DEFENDERS (the most living invaders defeated in their own world; Fallen Champions don't count, the user: "only live") and INVADERS (the
 // most successful invasions), each a top 10 (tools/serve.py /invboard/list?by=def|inv). Sharing is still one choice for both.
 const INV_REC_TABS = [['wins', 'WINS'], ['def', 'DEFENDERS'], ['inv', 'INVADERS'], ['shrine', 'SEAL SHRINE']];
-const INV_BOARDS = { def: { col: 'DEFEATED', what: 'most invaders defeated', mine: P => P.survived || 0, unit: 'defeated' }, inv: { col: 'INVADED', what: 'most successful invasions', mine: P => P.wins || 0, unit: 'won' } };
+const INV_BOARDS = { def: { col: 'DEFEATED', what: 'most living invaders defeated', mine: P => P.defLive || 0, unit: 'defeated' }, inv: { col: 'INVADED', what: 'most successful invasions', mine: P => P.wins || 0, unit: 'won' } };
 const invIsBoard = id => !!INV_BOARDS[id];
 const invRecTabs = P => { const w = Math.floor((P.w - 36 - 6) / INV_REC_TABS.length); return INV_REC_TABS.map(([id, nm], i) => ({ id, nm, x: P.x + 18 + i * (w + 2), y: P.y + 74, w, h: 15 })); };
 function invRecTab(game, m, id) {
@@ -908,7 +910,7 @@ function invShareToggle(game, m) {
 // after each win (and when sharing is switched on): your hero's name, level and wins
 function invBoardPost(game, then) {
   const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
-  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P), def: P.survived || 0, inv: P.wins || 0 })
+  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P), dl: P.defLive || 0, inv: P.wins || 0 })
     .then(() => { if (then) then(); })
     .catch(e => { if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
 }

@@ -399,7 +399,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     #   GET  /invboard/list[?rid=R]                    -> { top: [{ name, lv, wins }], n, place }  (place: that rid's, 0 if not on it)
     #   POST /invboard/post { rid, name, lv, wins }    -> { ok, place }  ·  POST /invboard/post { rid, off: true } -> { ok } (taken off)
     # TWO TOP 10s (2026-12-07, the user: "add ranking top 10 most defeated invaders and onther one for most succesful invades"):
-    # a post also carries def (invaders defeated in your own world, champions too) and inv (successful invasions), and
+    # a post also carries dl (living invaders defeated in your own world; no Fallen Champions, the user: "only live") and inv
+    # (successful invasions), and (by=def reads dl; the first day's def, champions included, is no longer read)
     #   GET /invboard/list?by=def|inv[&rid=R] -> { top: [10 x { name, lv, n }], n, place, mine } ranked by that count.
     # (an entry from before keeps only its total; its two counts come with the hero's next post, never above that total)
     def _invboard(self, method):
@@ -435,6 +436,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 except Exception: L = {}
             by = (q.get('by') or [''])[0]
             if u.path == '/invboard/list' and by in ('def', 'inv'):
+                by = 'dl' if by == 'def' else by
                 rows = sorted([e for e in L.values() if e.get(by, 0) > 0], key=lambda e: (-e.get(by, 0), e.get('at') or 0))[:10]
                 rid = (q.get('rid') or [''])[0]; me = L.get(rid) if ok_rid(rid) else None
                 return out({ 'top': [{ 'name': e.get('name'), 'lv': e.get('lv'), 'n': e.get(by, 0) } for e in rows], 'n': sum(1 for e in L.values() if e.get(by, 0) > 0),
@@ -459,7 +461,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if old and wins < old['wins']: wins = old['wins']
                 if old and wins > old['wins'] + INVB_STEP: wins = old['wins'] + INVB_STEP   # (catches up over later posts)
                 E = { 'name': name, 'lv': lv, 'wins': wins, 'at': int(now) }
-                for key in ('def', 'inv'):
+                for key in ('dl', 'inv'):
                     v = req.get(key)
                     if not isinstance(v, int) or isinstance(v, bool) or not (0 <= v <= INVB_WINS_MAX): v = old.get(key, 0) if old else 0
                     if old and key in old:

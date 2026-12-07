@@ -2230,6 +2230,9 @@ function hlBake(slot, key, x, y, w, h, pad, draw) {
 // snapshot carries it to the invader's screen. The rest of the duel code is untouched.
 const INV = { minLv: 10, time: 300000, cool: 180000, fall: 2600, fallZ: 100, goal: 100, rp: 15, gold: lv => 40 + lv * 6, end: 6500, minGap: 520, col: '#ff4a3a', dark: '#5a0c14' };
 const invPr = pr => pr.pact || (pr.pact = { survived: 0, wins: 0, fights: 0, seals: 0 });
+// (2026-12-07) who you are to the server's line and to CROSS BACK: a seeker id for this page, a crossing id kept in the save
+const INV_SID = 's' + Math.random().toString(36).slice(2, 12);
+function invCid(pr) { const P = invPr(pr); if (!P.cid) P.cid = 'c' + Math.random().toString(36).slice(2, 14); return P.cid; }
 const invServer = () => !window.ZCH_STATIC || (typeof srvBase === 'function' && !!srvBase());
 // the hunt on now: an online invader's (game.net.duel) or a Fallen Champion's (game.invChamp, no network needed)
 const invLive = game => { if (!game) return null; const D = game.net && game.net.duel; if (D && D.inv) return D; const C = game.invChamp; return C && C.inv ? C : null; };
@@ -2275,7 +2278,7 @@ function invAnnounce(game) {
   const N = game.net, I = game.inv; if (!N || N.role !== 'host' || !I) return;
   const busy = invBusy(game);
   I.sentBusy = busy; I.sentAt = performance.now();
-  netApi('invopen?room=' + N.room, { lv: game.profile.lv || 1, name: netName(game.profile), seed: WORLD_SEED, busy }).catch(() => {});
+  netApi('invopen?room=' + N.room, { lv: game.profile.lv || 1, name: netName(game.profile), seed: WORLD_SEED, busy, cid: invCid(game.profile) }).catch(() => {});
 }
 // (quiet: the saved choice put back at the start of an ADVENTURE, with no sound or toast)
 function invOpen(game, quiet) {
@@ -3563,7 +3566,7 @@ function drawInvTile(game, T, on, now) {
   // the title and its line
   if (on && !locked) goldText('INVADE', x + 84 + goldTextW('INVADE', 17) / 2, y + T.h / 2 - 14, 17, { spacing: 2, glow: hexA(col, 0.7) });
   else text('INVADE', x + 84, y + T.h / 2 - 14, locked ? '#8a826e' : '#ff8a7a', 16, 'left');
-  const sub = seeking ? `Hunting in the background${'.'.repeat(1 + Math.floor(now / 500) % 3)}` : 'Cross into a hunter\'s world and claim victory';
+  const sub = seeking ? `Crossing worlds${'.'.repeat(1 + Math.floor(now / 500) % 3)}` : 'Cross into a hunter\'s world and claim victory';
   hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + T.h / 2 + 6 + i * 10, locked ? '#8a826e' : seeking ? '#ff8a7a' : on ? '#ffe0d8' : '#c9a8a0', 7.5, 'left', false));
   if (on && !locked) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,4,8,0.75)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, '#ff8a7a', 8); }
   // (below Lv 10: the level plate across the foot, as on the hub's other locked tiles)
@@ -3618,12 +3621,38 @@ function drawInvTile(game, T, on, now) {
 function invFindMenu(game) { const m = { type: 'invfind', t: 0, msg: '', state: 'look' }; invSearch(game, m); return m; }
 function invSearch(game, m) {
   m.state = 'look'; m.msg = ''; m.t = 0;
-  netApi('invfind?lv=' + (game.profile.lv || 1) + '&claim=1' + invNotMine(game), undefined).then(r => {
+  invFind(game).then(r => {
     if (game.menu !== m) return;
     m.state = 'found'; m.found = r; m.t = 0;
     invSound('arrive');
   }).catch(() => { if (game.menu !== m) return; m.state = invPr(game.profile).seek ? 'seeking' : 'none'; m.t = 0; });
 }
+// ask the server for a world (2026-12-07): a found world, or { none, pact, ready } (pact: worlds online with a pact, ready: open
+// right now), kept in game.invLook for the status line
+function invFind(game, want) {
+  invCid(game.profile);
+  const q = 'invfind?lv=' + (game.profile.lv || 1) + '&claim=1&sid=' + INV_SID + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
+  return fetch(srvUrl('net/' + q)).then(r => r.json().catch(() => ({})).then(j => {
+    if (r.ok && j && j.room) { game.invLook = { at: performance.now(), pact: null, ready: 1 }; return j; }
+    if (want) return Promise.reject(j && j.gone ? 'gone' : 'closed');
+    game.invLook = { at: performance.now(), pact: j && j.pact != null ? j.pact : null, ready: (j && j.ready) || 0, place: (j && j.place) || 0, line: (j && j.line) || 0 };
+    return Promise.reject(r.status);
+  }), e => { game.invLook = { at: performance.now(), err: true }; return Promise.reject(e); });
+}
+// the line under the clock while you hunt in the background: that it is looking, and what the last look found
+function invSeekLine(game) {
+  const pr = game && game.profile; if (!pr || !pr.pact || !pr.pact.seek || game.scene !== 'world' || invLive(game)) return '';
+  const S = game.invSeek, L = game.invLook;
+  if (S && S.go) return '';
+  if (!invSeekOk(game)) return '⚔ Invade search paused (a fight, a menu or friends here)';
+  if (!L) return '⚔ Crossing worlds…';
+  if (L.err) return '⚔ Crossing worlds · the game server is not answering';
+  if (L.pact == null) return '⚔ Crossing worlds…';
+  if (!L.pact) return '⚔ Crossing worlds · no pact world online yet';
+  if (L.ready && L.place > 1) return `⚔ Crossing worlds · ${invOrd(L.place)} in line for ${L.ready} open world${L.ready === 1 ? '' : 's'}`;
+  return `⚔ Crossing worlds · ${L.pact} pact world${L.pact === 1 ? '' : 's'} online, none open (indoors or mid-hunt)`;
+}
+const invOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 // (never your own world, when your pact has opened one)
 const invNotMine = game => (game.net && game.net.role === 'host' && game.net.room ? '&not=' + game.net.room : '');
 // (the records sit in the middle of the INVADE screen)
@@ -3652,7 +3681,7 @@ function updateInvFind(game, m, dt) {
 // the screen's buttons, tappable
 function invFindBtns(m) {
   const ids = m.state === 'look' ? ['rec', 'back'] : m.state === 'none' ? ['seek', 'rec', 'back'] : m.state === 'seeking' ? ['search', 'stop', 'rec', 'back'] : ['rec', 'back'];
-  const names = { seek: 'HUNT IN THE BACKGROUND', search: 'SEARCH NOW', stop: 'STOP SEARCHING', rec: 'RECORDS', back: 'BACK' }, gap = 6;
+  const names = { seek: 'CROSS WORLDS', search: 'SEARCH NOW', stop: 'STOP CROSSING', rec: 'RECORDS', back: 'BACK' }, gap = 6;
   const wd = id => Math.max(50, Math.ceil(textW(names[id], 7.5)) + 16);
   const tot = ids.reduce((s, id) => s + wd(id), 0) + gap * (ids.length - 1); let x = Math.round(VW / 2 - tot / 2);
   return ids.map(id => { const w = wd(id), B = { id, name: names[id], x, y: Math.round(VH / 2 + 62), w, h: 18 }; x += w + gap; return B; });
@@ -3671,8 +3700,11 @@ function drawInvFind(game, m, now) {
   if (m.state === 'look') { text('Searching for a world to cross into', cx, cy + 40, '#e8d8d0', 9); dots(); }
   else if (m.state === 'found') { text(`A world has opened: ${m.found.name || 'a hunter'} (Lv ${m.found.lv || '?'})`, cx, cy + 40, '#ffe0d0', 9); text('Crossing over…', cx, cy + 56, '#ff8a7a', 8); }
   else if (m.state === 'offline') text('Invading needs a game server (SETTINGS > GAME SERVER).', cx, cy + 40, '#e8d8d0', 9);
-  else if (m.state === 'seeking') { text('You are hunting in the background.', cx, cy + 36, '#ffe0d0', 9); text('Keep playing: the first world that opens takes you in, after a 5 s warning.', cx, cy + 50, '#c9a8a0', 7.5); }
-  else { text('No world is open to invaders right now.', cx, cy + 36, '#e8d8d0', 9); text('Hunt in the background: keep playing, and the first world that opens takes you in.', cx, cy + 50, '#c9a8a0', 7.5); }
+  else if (m.state === 'seeking') { text('Crossing worlds.', cx, cy + 36, '#ffe0d0', 9); text('Keep playing: the first world that opens takes you in, after a 5 s warning.', cx, cy + 50, '#c9a8a0', 7.5); }
+  else { text('No world is open to invaders right now.', cx, cy + 36, '#e8d8d0', 9); text('Cross worlds: keep playing, and the first world that opens takes you in.', cx, cy + 50, '#c9a8a0', 7.5); }
+  // (2026-12-07, the user: "change it from backround hunt to Finding prey", then "Crossing Worlds": every word of it reads that now)
+  // (2026-12-07) what the last look saw: a world only opens while its hunter is out in the Wilds or a town, not indoors or on the hub
+  { const L = game.invLook; if ((m.state === 'seeking' || m.state === 'none') && L && L.pact != null) text(L.ready && L.place > 1 ? `You are ${invOrd(L.place)} in line: the hunters before you cross first` : L.pact ? `${L.pact} pact world${L.pact === 1 ? '' : 's'} online now, none open: their hunters are indoors, on the hub or mid-hunt` : 'No pact world online on this server yet', cx, cy + 62, '#e0b0a8', 7); }
   if (m.state !== 'found') {
     for (const B of invFindBtns(m)) {
       const hot = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h, main = B.id === 'seek' || (B.id === 'search' && m.state === 'seeking');
@@ -3681,7 +3713,7 @@ function drawInvFind(game, m, now) {
       text(B.name, B.x + B.w / 2, B.y + 9.5, hot || main ? '#ffffff' : '#e0c8c0', 7.5);
     }
     const touch = typeof TOUCH === 'object' && TOUCH.on;
-    const hint = touch ? 'Tap a choice' : m.state === 'look' ? 'R: records · Esc: back' : m.state === 'none' ? 'Enter: hunt in the background · R: records · Esc: back' : m.state === 'seeking' ? 'Enter: search now · X: stop searching · R: records · Esc: back' : 'R: records · Esc: back';
+    const hint = touch ? 'Tap a choice' : m.state === 'look' ? 'R: records · Esc: back' : m.state === 'none' ? 'Enter: cross worlds · R: records · Esc: back' : m.state === 'seeking' ? 'Enter: search now · X: stop crossing · R: records · Esc: back' : 'R: records · Esc: back';
     text(hint, cx, VH / 2 + 92, '#9a8a88', 7);
   }
   text('Win and claim gold, ranked points and invasion seals · lose and you keep everything, and a seal', cx, VH - 22, '#8a7a78', 7);
@@ -3694,12 +3726,13 @@ function drawInvFind(game, m, now) {
 // you stop it on the INVADE screen; after the hunt you come straight back into your own ADVENTURE (?invback=1).
 // (2026-12-07, the user: "When you pick online is the hunt actively trying to find a world thats online non stop": it asked every
 // 12 s; now every 5 s, the first ask 3 s after you start)
-const INV_SEEK = { every: 5000, first: 3000, warn: 5000, stay: 90000 };
+// (2026-12-07, the line on the server, first come first served: every 2 s, so you keep your place and cross soon after a world opens)
+const INV_SEEK = { every: 2000, first: 1500, warn: 5000, stay: 90000 };
 function invSeekSet(game, on) {
   const P = invPr(game.profile); P.seek = !!on; game.save();
   game.invSeek = { t: INV_SEEK.first, busy: false, go: null };
-  if (on) { game.closeMenu(); invSound('seal'); game.toast('You hunt in the background: keep playing. The first world that opens takes you in', INV.col); }
-  else game.toast('You stopped searching for worlds to invade', '#c9a8a0');
+  if (on) { game.closeMenu(); invSound('seal'); game.toast('Crossing worlds: keep playing. The first world that opens takes you in', INV.col); }
+  else game.toast('You stopped crossing worlds', '#c9a8a0');
 }
 function invSeekOk(game) {
   const pr = game.profile, N = game.net; if (!pr || (pr.lv || 1) < INV.minLv || !invServer()) return false;
@@ -3734,7 +3767,7 @@ function invSeekTick(game, dt) {
   if (!P.seek || !invSeekOk(game)) return;
   if ((S.t -= dt) > 0 || S.busy) return;
   S.t = INV_SEEK.every; S.busy = true;
-  netApi('invfind?lv=' + (game.profile.lv || 1) + '&claim=1' + invNotMine(game), undefined).then(r => {
+  invFind(game).then(r => {
     S.busy = false;
     if (!r || !r.room || !P.seek || !invSeekOk(game) || game.invSeek !== S) return;
     S.go = { found: r, t: INV_SEEK.warn }; invSound('arrive');
@@ -4088,7 +4121,7 @@ function invEvilAura(a, now) {
         const x = 186, y = game.inv ? 25 : 9;
         ctx.fillStyle = 'rgba(10,3,6,0.85)'; rrect(ctx, x - 2, y - 3, 40, 14, 3); ctx.fill();
         invHuntRing(x + 4, y + 4, performance.now() / 400);
-        text('HUNT', x + 24, y + 4, '#ff8a7a', 7);
+        text('CROSS', x + 24, y + 4, '#ff8a7a', 7);
       }
     } catch (e) {}
     return r;

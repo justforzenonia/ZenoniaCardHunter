@@ -309,7 +309,7 @@ invDrawArrival = (D, now) => invgDrawBack(D, now);
 }
 function invgCard(game, D, k) {
   const me = D.champ || (game.net && game.net.role === 'host') ? 'h' : 'i';
-  const tag = me === 'i' ? 'YOUR PREY  ·  you have crossed into their world' : D.champ ? 'FALLEN CHAMPION  ·  sent by the God of War' : 'INVADER  ·  a living hunter', name = me === 'i' ? D.host : D.name;
+  const tag = me === 'i' ? 'YOUR PREY  ·  you have crossed into their world' : D.champ ? `FALLEN ${D.style && typeof INVM_STYLES === 'object' && INVM_STYLES[D.style] ? INVM_STYLES[D.style].tag : 'CHAMPION'}  ·  sent by the God of War` : 'INVADER  ·  a living hunter', name = me === 'i' ? D.host : D.name;
   const bw = Math.min(VW * 0.62, 300), bh = 40, y0 = Math.round(VH * 0.27), x0 = Math.round(-bw + (VW / 2 - bw / 2 + bw) * k);
   ctx.save();
   ctx.fillStyle = 'rgba(12,4,12,0.92)'; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + bw, y0); ctx.lineTo(x0 + bw - 14, y0 + bh); ctx.lineTo(x0, y0 + bh); ctx.fill();

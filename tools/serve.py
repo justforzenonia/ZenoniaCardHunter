@@ -97,28 +97,55 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 ROOMS[code] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': time.time() }
                 return out({ 'room': code })
             # INVASIONS (js/invasion.js, 2026-12-01): a host who signed the Pact of the Gods marks their room open to invaders
-            #   GET /net/invfind?lv=L[&not=ROOM][&claim=1] -> {room, seed, name, lv} a random open world for an invader of level L
+            #   GET /net/invfind?lv=L[&not=ROOM][&claim=1] -> {room, seed, name, lv} the open world waiting longest, for an invader of level L
             #   (404: none). claim=1 (2026-12-04, the background search): the world is held for that invader for 20 s, so two
             #   searching at once never cross into the same world.
             #   POST /net/invopen?room=R {lv, name, seed, busy} -> {ok}   ·   POST /net/invclose?room=R -> {ok}
-            # Level range: an invader of level L reaches hosts from L x 0.9 to L x 1.1 + 20 (never much weaker players).
+            # Level range: an invader of level L reaches hosts from L x 0.9 to L x 1.1 + 20 (never much weaker players); with nobody
+            # in range, the open world nearest their level.
+            # THE LINE (2026-12-07, the user picked "first come, first served both ways"): each searching hunter sends a seeker id
+            # (sid); they wait in INV_SEEKERS, oldest first, and the open worlds go out oldest first: the hunter who has waited
+            # longest gets the world that has waited longest (in their level range, else the nearest level). A hunter who stops
+            # asking for 8 s leaves the line. want=CID (CROSS BACK): that hunter's own world, if it is open, past the line.
             if u.path == '/net/invfind':
                 try: lv = int((q.get('lv') or ['1'])[0])
                 except ValueError: lv = 1
                 skip = (q.get('not') or [''])[0].upper(); now = time.time()
-                open_ = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and not v['inv'].get('busy') and k != skip and now - v['seen'] < 30
-                         and now - v['inv'].get('claimed', 0) >= 20
-                         and lv * 0.9 <= v['inv'].get('lv', 1) <= lv * 1.1 + 20
-                         and not any(now - g['seen'] < 5 and g.get('inv') for g in v['guests'].values())]
-                if not open_: return out({ 'error': 'no open world' }, code=404)
-                k, I = random.choice(open_)
-                if (q.get('claim') or [''])[0] == '1': I['claimed'] = now
-                return out({ 'room': k, 'seed': I.get('seed'), 'name': I.get('name'), 'lv': I.get('lv') })
+                sid = (q.get('sid') or [''])[0][:24] or ('anon%d' % random.randrange(1 << 30))
+                want = (q.get('want') or [''])[0][:24]
+                claim = (q.get('claim') or [''])[0] == '1'
+                for k in [k for k, v in INV_SEEKERS.items() if now - v['seen'] > 8]: del INV_SEEKERS[k]
+                pact = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and k != skip and now - v['seen'] < 30]
+                ready = [(k, I) for k, I in pact if not I.get('busy') and now - I.get('claimed', 0) >= 20
+                         and not any(now - g['seen'] < 5 and g.get('inv') for g in ROOMS[k]['guests'].values())]
+                def give(k, I):
+                    if claim: I['claimed'] = now; INV_SEEKERS.pop(sid, None)
+                    return out({ 'room': k, 'seed': I.get('seed'), 'name': I.get('name'), 'lv': I.get('lv') })
+                if want:
+                    hit = [(k, I) for k, I in ready if I.get('cid') == want]
+                    if hit: return give(*hit[0])
+                    return out({ 'error': 'that world is not open', 'gone': not any(I.get('cid') == want for k, I in pact) }, code=404)
+                S = INV_SEEKERS.get(sid) or { 'since': now }
+                S.update({ 'lv': lv, 'seen': now, 'not': skip }); INV_SEEKERS[sid] = S
+                line = sorted(INV_SEEKERS.items(), key=lambda e: e[1]['since'])
+                avail = sorted(ready, key=lambda e: e[1].get('since') or now)
+                for n, (s_id, s_) in enumerate(line):
+                    mine = [e for e in avail if e[0] != s_.get('not')]
+                    if not mine: break
+                    L = s_['lv']; fit = [e for e in mine if L * 0.9 <= e[1].get('lv', 1) <= L * 1.1 + 20]
+                    got = fit[0] if fit else min(mine, key=lambda e: abs(e[1].get('lv', 1) - L))
+                    if s_id == sid: return give(*got)
+                    avail.remove(got)
+                place = [e[0] for e in line].index(sid) + 1
+                return out({ 'error': 'no open world', 'pact': len(pact), 'ready': len(ready), 'place': place, 'line': len(line) }, code=404)
             if not R: return out({ 'error': 'no such room' }, code=404)
             if u.path == '/net/invopen' and method == 'POST':
                 try: I = json.loads(body or b'{}')
                 except ValueError: I = {}
-                R['inv'] = { 'lv': int(I.get('lv') or 1), 'name': str(I.get('name') or '')[:24], 'seed': I.get('seed'), 'busy': bool(I.get('busy')), 'claimed': (R.get('inv') or {}).get('claimed', 0) }   # (a world held for a searching invader stays held)
+                old = R.get('inv') or {}; busy = bool(I.get('busy'))
+                # (since: when this world last opened to invaders; it starts again each time it closes, indoors, mid-hunt or resting)
+                since = None if busy else (old.get('since') if not old.get('busy') and old.get('since') else time.time())
+                R['inv'] = { 'lv': int(I.get('lv') or 1), 'name': str(I.get('name') or '')[:24], 'seed': I.get('seed'), 'busy': busy, 'claimed': old.get('claimed', 0), 'since': since, 'cid': str(I.get('cid') or '')[:24] }   # (a world held for a searching invader stays held)
                 R['seen'] = time.time(); return out({ 'ok': True })
             if u.path == '/net/invclose' and method == 'POST': R.pop('inv', None); R['seen'] = time.time(); return out({ 'ok': True })
             R['seen'] = time.time(); G = R['guests']
@@ -676,6 +703,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
 
 import threading, time
 ROOMS, NET_LOCK, NET_IPS = {}, threading.Lock(), None
+INV_SEEKERS = {}   # (the invaders' line: sid -> {lv, since, seen, not}, /net/invfind)
 SHARES = {}   # (moving a hero: code -> (profile bytes, expiry), _save /save/share)
 SAVE_LOCK = threading.Lock()
 LIVE, LIVE_WINDOW, LIVE_MAX = {}, 600, 20000   # (playing now: hashed id -> last heard; 10 minutes; at most this many kept)

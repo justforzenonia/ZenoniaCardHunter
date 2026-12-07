@@ -2611,11 +2611,13 @@ if (typeof MAIN_MENU_UPDATE === 'object' && typeof MAIN_MENU_DRAW === 'object') 
 // Where: P or the gold "AUTO" chip (top right of the CHARACTER page) on the BAG and CARDS pages of the inventory, and P in Storage at home.
 // What was sold: a quiet line in the log ("Auto-sold [C] Iron Helm · +136 G"), today's tally in the panel, and SEE SOLD (X)
 // lists each one (kept until the day ends, newest first).
+// CARDS PAY SOULS (2026-12-07, the user's list item 4, "what you think is best"): an auto-sold card is melted, not sold: it pays the
+// Souls melting it at the Big Summon would (bigsummon.js SOUL.per by rank), so spares feed summon coins. Gear still sells for gold.
 const AS = { ui: null, top: 8, keep: 150, B: { x: 100, y: 64, w: 440, h: 272 }, chip: { x: 528, y: 62, w: 58, h: 15 }, loot: 0 };
 function asState(pr) {
   const S = pr.autoSell || (pr.autoSell = { gear: -1, card: -1, keepNew: true, keepSet: true });
   const d = dayNo();
-  if (S.day !== d) { S.day = d; S.sold = []; S.ng = 0; S.nc = 0; S.gold = 0; }
+  if (S.day !== d) { S.day = d; S.sold = []; S.ng = 0; S.nc = 0; S.gold = 0; S.souls = 0; }
   return S;
 }
 // a card of this kind is already yours (in the bag or in Storage at home)
@@ -2638,16 +2640,18 @@ function asWouldSell(game, d) {
   }
   return false;
 }
+// the Souls a card melts into at the Big Summon (bigsummon.js SOUL.per, by rank)
+const asSouls = it => (typeof SOUL !== 'undefined' && SOUL.per[Math.min(SOUL.per.length - 1, it.tier | 0)]) || 1;
 function asSell(game, d) {
   const pr = game.profile, S = asState(pr), it = d.item, card = d.kind === 'card';
-  const g = card ? sellCard(it) : sellGear(it), name = card ? `${cardName(it)} card` : it.name;
-  pr.gold = (pr.gold || 0) + g;
-  if (card) S.nc++; else S.ng++;
-  S.gold += g;
-  S.sold.unshift({ k: card ? 'c' : 'g', n: name, t: it.tier | 0, g, at: Date.now(), i: card ? null : it.icon, sp: card ? it.sp : null, more: card ? asOwnCount(pr, it.sp) : 0 });
+  const name = card ? `${cardName(it)} card` : it.name;
+  const g = card ? asSouls(it) : sellGear(it), pay = card ? `+${g} Souls` : `+${g} G`;
+  if (card) { pr.souls = (pr.souls || 0) + g; S.nc++; S.souls = (S.souls || 0) + g; }
+  else { pr.gold = (pr.gold || 0) + g; S.ng++; S.gold += g; }
+  S.sold.unshift({ k: card ? 'c' : 'g', n: name, t: it.tier | 0, g, s: card ? 1 : 0, at: Date.now(), i: card ? null : it.icon, sp: card ? it.sp : null, more: card ? asOwnCount(pr, it.sp) : 0 });
   if (S.sold.length > AS.keep) S.sold.length = AS.keep;
   if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
-  logAdd(game, `Auto-sold [${RANKS[it.tier | 0]}] ${name} · +${g} G`, '#e8d8a8');
+  logAdd(game, `Auto-${card ? 'melted' : 'sold'} [${RANKS[it.tier | 0]}] ${name} · ${pay}`, card ? '#7ad8b0' : '#e8d8a8');
   if (!card && it.icon != null) logIcon(game, it.icon);
   game.save();
 }
@@ -2669,11 +2673,12 @@ if (typeof netRollTick === 'function') { const base = netRollTick; netRollTick =
 const asOpen = game => { AS.ui = { menu: game.menu, sel: 0, at: performance.now(), sold: null, idle: 0 }; };
 const asRankX = t => AS.B.x + 96 + 34 + t * 26;
 const asRowY = i => AS.B.y + 56 + i * 30;
+const asTally = S => `Today: ${S.ng} gear +${S.gold.toLocaleString('en-US')} G · ${S.nc} cards +${(S.souls || 0).toLocaleString('en-US')} Souls`;
 const asBtn = i => ({ x: VW / 2 - 104 + i * 110, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
 const asIn = (R, x, y) => x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h;
 const asSoldRows = (S, tab) => S.sold.filter(e => !tab || (tab === 1 ? e.k === 'g' : e.k === 'c')).map(e => {
   const d = new Date(e.at), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  return { icon: e.k === 'g' ? e.i : null, card: e.k === 'c' && e.sp ? { sp: e.sp, tier: e.t } : null, name: `[${RANKS[e.t]}] ${e.n}${e.k === 'c' && e.more ? `  (${e.more} kept)` : ''}`, col: rankColor(e.t, 0), right: `${hm}   +${e.g} G` };
+  return { icon: e.k === 'g' ? e.i : null, card: e.k === 'c' && e.sp ? { sp: e.sp, tier: e.t } : null, name: `[${RANKS[e.t]}] ${e.n}${e.k === 'c' && e.more ? `  (${e.more} kept)` : ''}`, col: rankColor(e.t, 0), right: `${hm}   +${e.g}${e.s ? ' Souls' : ' G'}` };
 });
 // true while the panel is up (the screen under it then gets no input)
 function asUpdate(game) {
@@ -2724,7 +2729,7 @@ function asDraw(now) {
   if (U.sold) {
     const m = U.sold, rows = asSoldRows(S, m.tab);
     panelMenu(m, { title: 'AUTO-SOLD TODAY', tabs: [`ALL ${S.ng + S.nc}`, `GEAR ${S.ng}`, `CARDS ${S.nc}`], rows, empty: 'Nothing was auto-sold today.',
-      info: `Today: ${S.ng} gear · ${S.nc} cards · +${S.gold.toLocaleString('en-US')} G`, keys: '←→ tab · ↑↓ scroll · Esc or X: back' }, now);
+      info: asTally(S), keys: '←→ tab · ↑↓ scroll · Esc or X: back' }, now);
     return;
   }
   const B = AS.B;
@@ -2732,7 +2737,7 @@ function asDraw(now) {
   ctx.fillStyle = 'rgba(6,6,14,0.7)'; ctx.fillRect(0, 0, VW, VH);
   drawIronFrame(B, '#3a2a1e', '#1a120c'); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 }, '#2e2218', '#18110b');
   goldTitle('AUTO-SELL', VW / 2, B.y + 24, 13, now);
-  petInk('Found loot at or below the rank you pick is sold at once, for its shop price.', VW / 2, B.y + 42, '#e8dcc0', 7.5, 'center');
+  petInk('Found loot at or below the rank you pick goes at once: gear for gold, cards melt into Souls.', VW / 2, B.y + 42, '#e8dcc0', 7.5, 'center');
   const row = (label, val, i) => {
     const y = asRowY(i), on = U.sel === i, x0 = B.x + 96, off = val < 0;
     petInk(label, B.x + 24, y + 9, on ? '#ffe9a8' : '#e8dcc0', 9, 'left');
@@ -2745,7 +2750,7 @@ function asDraw(now) {
       ctx.strokeStyle = t === val ? '#ffd860' : lit ? hexA(col, 0.8) : 'rgba(200,170,110,0.25)'; ctx.lineWidth = t === val ? 2 : 1; rrect(ctx, x, y, 23, 18, 4); ctx.stroke();
       petInk(RANKS[t], x + 11.5, y + 9.5, lit ? col : '#8a7a66', 7.5, 'center');
     }
-    petInk(off ? 'keeps all' : `sells ${RANKS[0]}–${RANKS[val]}`, asRankX(AS.top + 1) + 2, y + 9.5, off ? '#a89880' : '#ffd27a', 7, 'left');
+    petInk(off ? 'keeps all' : `${i ? 'melts' : 'sells'} ${RANKS[0]}–${RANKS[val]}`, asRankX(AS.top + 1) + 2, y + 9.5, off ? '#a89880' : '#ffd27a', 7, 'left');
     if (on) { ctx.strokeStyle = 'rgba(255,216,96,0.55)'; ctx.lineWidth = 1; rrect(ctx, B.x + 16, y - 4, B.w - 32, 26, 5); ctx.stroke(); }
   };
   row('GEAR', S.gear, 0); row('CARDS', S.card, 1);
@@ -2763,7 +2768,7 @@ function asDraw(now) {
   ['• anything you already carry: worn, locked (L), in your deck or in Storage',
     '• LEVEL cards, fusions, skill cards, socketed gear, an upgrade for you, SSS+',
     '• one-of-a-kind rewards, quest rewards, summons, mail, trades, market buys'].forEach((s, i) => petInk(s, B.x + 28, B.y + 163 + i * 11, '#e8dcc0', 7, 'left'));
-  petInk(`Sold today: ${S.ng} gear · ${S.nc} cards · +${S.gold.toLocaleString('en-US')} G`, B.x + 24, B.y + 212, '#ffd23f', 8, 'left');
+  petInk(`Today: ${asTally(S).slice(7)}`, B.x + 24, B.y + 212, '#ffd23f', 8, 'left');
   petInk('SEE SOLD lists each one', B.x + B.w - 24, B.y + 212, '#c9c1a8', 7, 'right');
   popupButton(Object.assign(asBtn(0), { label: 'DONE [Esc]', primary: true, col: '#ffd27a' }), now);
   popupButton(Object.assign(asBtn(1), { label: 'SEE SOLD [X]', col: '#c8d0de' }), now);

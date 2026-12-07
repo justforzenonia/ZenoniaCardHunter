@@ -176,7 +176,7 @@ const titleStat = (pr, k) => (pr.stats && pr.stats[k]) || 0;
 const maxCardTier = pr => pr.cards.reduce((m, c) => Math.max(m, c.tier || 0), -1);
 const cardsAtLeast = (pr, t) => pr.cards.filter(c => (c.tier || 0) >= t).length;
 const partnerDays = pr => { const P = pr.partner; return P ? (P.fellOn || dayNo()) - (P.since || dayNo()) : 0; };
-const layerMaxed = pr => Object.values(pr.layerM || {}).some(M => LAYER_SK_KEYS.every(k => (M.sk[k] || 0) >= LAYER_SKILLS[k].max));
+const layerMaxed = pr => Object.values(pr.layerM || {}).some(M => LAYER_SK_KEYS.every(k => k === 'army' || (M.sk[k] || 0) >= LAYER_SKILLS[k].max));   // (One Man Army, added 2026-12-07, is not needed: the title keeps its old meaning)
 // [id, name, tier, what to do, progress (pr) → [have, need]]
 const TITLE_LIST = [
   ['novice',      'Novice Hunter',        0, 'Reach level 12',                           pr => [pr.lv, 12]],

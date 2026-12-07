@@ -49,6 +49,7 @@ function heroBuffIcons(a) {
   const out = [], P = window.GAME && GAME.profile, sec = ms => ms / 1000, st = a.status || {};
   if (a.transcend > 0) out.push([layerPal(a).icon, layerPal(a).mote, sec(a.transcend)]);
   if (a.buffAtk > 0) out.push(['⚔', '#8fffd0', sec(a.buffAtk)]);
+  if (a.armyAtk > 0 || a.armyDef > 0) out.push([a.armyAtk > 0 ? '⚔' : '🛡', a.armyAtk > 0 ? '#ffb070' : '#9fe0ff', sec(a.transcend || 0)]);   // One Man Army's buff card
   if (a.heatT > 0) out.push(['🔥', '#ff8a3a', sec(a.heatT)]);
   if (a.sharpT > 0) out.push(['✦', '#fff36b', sec(a.sharpT)]);
   if (a.smokeT > 0) out.push(['☁', '#d8e8e0', sec(a.smokeT)]);

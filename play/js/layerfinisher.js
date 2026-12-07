@@ -21,14 +21,16 @@
 const LF = { bars: 120, inv0: 120, inv1: 200, flash1: 260, open: 260, fly: 220, toCard: 520, onCard: 700, toCircle: 760, onCircle: 900,
   fuse: 1060, push: 1300, tag: 1320, flare: 1700, freeze: 1900, end: 2450, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
   kanji: '四層', violet: '#b884ff', bird: 1.35 };
-function layerFinisherStart(world, a, picks, target) {
+// words (2026-12-07, One Man Army plays this cut-in too, onemanarmy.js): { kanji, tag, stamp } in place of 四層 · LAYERED ×4 and FUSION BLADE
+function layerFinisherStart(world, a, picks, target, words = {}) {
   if (!window.GAME || GAME.world !== world || a !== world.player) return;
   const cols = picks.map(p => ELEMENTS[p.el].col), C = cols.length ? cols : ['#ffffff'], r = rng(Math.floor(Math.random() * 1e6));
   world.finisher = { at: performance.now(), cols: C, hero: a, card: a.fusion || null, cardCv: null,
     frameTr: lfEdgeTraces(r, LF.cw / 2 + 4, LF.ch / 2 + 4, 14, 10, 30, C),
     burstTr: lfStarTraces(r, 0, 10, 34, 90, 230, C),
     rimTr: lfRimTraces(r, LF.cr * 1.25, LF.cr * 0.46, 40, C),
-    x: target ? target.x : a.x + DV[a.dir][0] * 80, y: target ? target.y : a.y + DV[a.dir][1] * 80, sfx: {} };
+    x: target ? target.x : a.x + DV[a.dir][0] * 80, y: target ? target.y : a.y + DV[a.dir][1] * 80, sfx: {},
+    kanji: words.kanji || LF.kanji, tag: words.tag || 'LAYERED ×4', stamp: words.stamp || 'FUSION BLADE' };
   if (world.spellName && world.spellName.layered) world.spellName = null;
   // (hitStop runs down at 1 / HIT_STOP per ms: this freezes the fight for LF.freeze ms)
   world.hitStop = Math.max(world.hitStop || 0, LF.freeze / HIT_STOP);
@@ -236,7 +238,7 @@ function drawLayerFinisher(game, now) {
     if (t >= LF.freeze + 60) { const slam = 1 - lfEase(lfK(t, LF.freeze + 60, LF.freeze + 200));
       cannonBand(VW / 2, 70, 170, 0.75 * fade);
       ctx.save(); ctx.globalAlpha = fade; ctx.translate(VW / 2, 82); ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.scale(1 + 1.2 * slam, 1 + 1.2 * slam);
-      cannonLetters('FUSION BLADE', 12, '#ffd23f', 1.6, 1.2 * (1 - k), now); ctx.restore();
+      cannonLetters(F.stamp || 'FUSION BLADE', 12, '#ffd23f', 1.6, 1.2 * (1 - k), now); ctx.restore();
       lfSound(F, 'blade', () => { lfNote(784, 0.04); setTimeout(() => lfNote(1175, 0.035), 90); }); }
   }
   // 2-5 THE STAGE
@@ -294,10 +296,10 @@ function drawLayerFinisher(game, now) {
     // the words: 四層 · LAYERED ×4 over the card, on a dark ribbon
     if (t >= LF.tag) {
       const sl = 1 - lfEase(lfK(t, LF.tag, LF.tag + 120)), ty = LF.barH + 22;
-      const KP = pixText(LF.kanji, fontPx(16), 700, shadeOf('#ffd23f'), '#ffffff'), lw = [...'LAYERED ×4'].reduce((s2, c) => s2 + textW(c, 11), 0) + 1.4 * 9, tw = KP.w + 8 + lw;
+      const KP = pixText(F.kanji || LF.kanji, fontPx(16), 700, shadeOf('#ffd23f'), '#ffffff'), lw = [...(F.tag || 'LAYERED ×4')].reduce((s2, c) => s2 + textW(c, 11), 0) + 1.4 * 9, tw = KP.w + 8 + lw;
       cannonBand(O.x, ty - 13, tw / 2 + 40, 0.85 * (1 - flare));
       ctx.save(); ctx.globalAlpha = 1 - flare; ctx.translate(O.x, ty); ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.scale(1 + 1.4 * sl, 1 + 1.4 * sl);
-      drawPix(KP, -tw / 2, 0); ctx.translate(-tw / 2 + KP.w + 8 + lw / 2, 1); cannonLetters('LAYERED ×4', 11, '#ffffff', 1.4, 0.5, now); ctx.restore();
+      drawPix(KP, -tw / 2, 0); ctx.translate(-tw / 2 + KP.w + 8 + lw / 2, 1); cannonLetters(F.tag || 'LAYERED ×4', 11, '#ffffff', 1.4, 0.5, now); ctx.restore();
       lfSound(F, 'tag', () => lfNote(659, 0.04));
     }
     // the flare: the screen whitens into the blast

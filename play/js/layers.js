@@ -23,6 +23,8 @@ const LAYER_SKILLS = {
   iron:    { name: 'Iron Bubble',     max: 3, cost: [60, 130, 210],          desc: l => `shield stamina ${100 + 25 * l}${l ? `, refills ${20 * l}% faster` : ''}` },
   sburst:  { name: 'Shield Burst',    max: 3, cost: [80, 160, 260],          desc: l => `let go of a full shield: a ${l ? [0, 100, 140, 180][l] + '% ' : ''}blast round you` },
   recover: { name: 'Recovery',        max: 3, cost: [80, 160, 260],          desc: l => `cooldown ${Math.round(30 * (1 - 0.1 * l))} s · exhausted ${+(LAYER.exhaustDur / 1000 * (1 - 0.25 * l)).toFixed(2)} s` },
+  // ONE MAN ARMY (onemanarmy.js, 2026-12-07): 1000 XP a level, a 10% chance at level 0, +5% a level, 75% at level 13
+  army:    { name: 'One Man Army',    max: 13, cost: Array(13).fill(1000),    desc: l => `${10 + 5 * l}% chance: fusion cards fight above you` },
 };
 const LAYER_SK_KEYS = Object.keys(LAYER_SKILLS);
 const LAYER_UNLOCK = ['burst', 'strike', 'ascend', 'sburst'];   // these do nothing at level 0
@@ -80,8 +82,8 @@ function upgradeLayerSkill(game, el, key) {
 }
 
 // ---- the right-hand page of LAYER: the highlighted element's mastery
-const LSK_ROW = i => ({ x: PAGE_R.x + 12, y: 96 + i * 24, w: PAGE_R.w - 24, h: 22 });   // (nine skills: the shield's three too)
-const LSK_BTN = i => { const R = LSK_ROW(i); return { x: R.x + R.w - 58, y: R.y + 4, w: 52, h: 14 }; };
+const LSK_ROW = i => ({ x: PAGE_R.x + 12, y: 96 + i * 22, w: PAGE_R.w - 24, h: 20 });   // (ten skills: the shield's three and One Man Army too)
+const LSK_BTN = i => { const R = LSK_ROW(i); return { x: R.x + R.w - 58, y: R.y + 3, w: 52, h: 14 }; };
 function updateLayerSkills(game, m) {
   const el = LAYER_CHOICES[m.cur], k = navInput();
   if (!el) { m.col = 0; return false; }

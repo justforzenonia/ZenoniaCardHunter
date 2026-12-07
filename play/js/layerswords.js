@@ -30,7 +30,9 @@ const lsigilCentre = (a, now) => ({ x: a.x + (a.lsigOff || 0), y: a.y - (a.z || 
 // (2026-11-18, the user: "swap swords to cards, the fusion card is what attacks not the swords"): what rests on the circle and flies
 // out are the cards your fusion card was made from, each striking with its own spell (LCARD.k of its power, raised by attack like the
 // Halo's fuel) in its own element.
-const LCARD = { k: 0.25, w: 12, h: 17, max: 4 };
+// (2026-12-07, the user: "those cards only appear when 1 man army is trigered if not it just uses the basic skill of that fusion", BUILD IT):
+// withHalo false: the Guardian Halo no longer brings the fusion card's cards out onto its circle; they come only with One Man Army
+const LCARD = { k: 0.25, w: 12, h: 17, max: 4, withHalo: false };
 const fusionParts = c => !c ? [] : c.fusion ? c.fusion.flatMap(x => x.fusion ? fusionParts(x) : [x]) : [c];
 function lswordRest(a, i, now) {
   const n = (a.lswords && a.lswords.length) || LSWORD.n, c = lsigilCentre(a, now), th = -Math.PI / 2 + (i - (n - 1) / 2) * 0.8, R = LSIGIL.r + 9;
@@ -60,7 +62,7 @@ function lswordsFly(world, a, dt, now) {
   if (a.fblade) return;
   // no fusion circle, no cards: when it ends they fade over LSFADE ms where they are (a flying one keeps drifting along its loop), then go
   // (2026-11-19: they used to vanish mid-flight)
-  if (!a.ghalo) {
+  if (!a.ghalo || !LCARD.withHalo) {
     if (a.lswordsOut) {
       if (!a.lsFade) a.lsFade = now;
       for (const s of a.lswords) if (s.mode === 'fly') { s.u = Math.min(1, s.u + dt / LSWORD.fly); s.hit = true; const q = lswordPos(s, a, now); s.trail.unshift(q); s.trail.length = Math.min(s.trail.length, LSWORD.trail); }

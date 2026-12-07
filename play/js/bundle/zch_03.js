@@ -1666,6 +1666,8 @@ function dealDamage(world, att, def, opts) {
   let dmg = opts.base;
   dmg *= 1 + (AP.brutal || 0) / 100;
   if (att.buffAtk > 0) dmg *= 1.25;
+  if (att.armyAtk > 0) dmg *= 1 + att.armyAtk;      // One Man Army's third card (onemanarmy.js)
+  if (def.armyDef > 0) dmg /= 1 + def.armyDef;
   if (att.chiT > 0) dmg *= chiPower(att.chiLv || 1) + (att.kiPower || 0);   // after a Chi release (chi.js)
   dmg *= seasonDamage(att, def, opts);   // the week's theme (season.js)
   if (opts.el) dmg *= 1 + spellSetBonus(att, opts.el);   // the SPELL SET: a triple +15%, a pair +10% to its element, three different +5% each

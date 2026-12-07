@@ -52,7 +52,7 @@ function hsHolyTick(game) {
 // the card's info page line (inventory.js)
 function hsoulInfo(c) {
   const H = c.hl, L = H.lv || 1;
-  return `A LEVEL card: it has no rank and no limit. It grows from kills made while it is in your deck or spell slots, for ever: an elite counts 3, a Guardian, boss or Alpha 10, a raid boss 50, and each minute of play adds 1 (up to 60 a day) (level ${L}, ${H.k || 0} / ${HSOUL.need(L)} kills to level ${L + 1}; spell power x${hsoulPow(L).toFixed(2)}). It cannot be fused or fed.`;
+  return `A LEVEL card: it has no rank and no limit. It grows from kills made while it is in your deck or spell slots, for ever: an elite counts 3, a Guardian, boss or Alpha 10, a raid boss 50, each minute of play adds 1 (up to 60 a day), and a maxed Layer's XP feeds it (10 XP = 1 kill) (level ${L}, ${H.k || 0} / ${HSOUL.need(L)} kills to level ${L + 1}; spell power x${hsoulPow(L).toFixed(2)}). It cannot be fused or fed.`;
 }
 // its spell: the level rides along (sp.hlv), and past level 5 the power keeps climbing
 const hsoulPow = L => 1 + HSOUL.boost * Math.max(0, Math.min(L, 10) - 5) + 0.05 * Math.max(0, L - 10);

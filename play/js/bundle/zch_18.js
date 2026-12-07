@@ -5240,7 +5240,7 @@ function hsHolyTick(game) {
 // the card's info page line (inventory.js)
 function hsoulInfo(c) {
   const H = c.hl, L = H.lv || 1;
-  return `A LEVEL card: it has no rank and no limit. It grows from kills made while it is in your deck or spell slots, for ever: an elite counts 3, a Guardian, boss or Alpha 10, a raid boss 50, and each minute of play adds 1 (up to 60 a day) (level ${L}, ${H.k || 0} / ${HSOUL.need(L)} kills to level ${L + 1}; spell power x${hsoulPow(L).toFixed(2)}). It cannot be fused or fed.`;
+  return `A LEVEL card: it has no rank and no limit. It grows from kills made while it is in your deck or spell slots, for ever: an elite counts 3, a Guardian, boss or Alpha 10, a raid boss 50, each minute of play adds 1 (up to 60 a day), and a maxed Layer's XP feeds it (10 XP = 1 kill) (level ${L}, ${H.k || 0} / ${HSOUL.need(L)} kills to level ${L + 1}; spell power x${hsoulPow(L).toFixed(2)}). It cannot be fused or fed.`;
 }
 // its spell: the level rides along (sp.hlv), and past level 5 the power keeps climbing
 const hsoulPow = L => 1 + HSOUL.boost * Math.max(0, Math.min(L, 10) - 5) + 0.05 * Math.max(0, L - 10);
@@ -9708,15 +9708,16 @@ const MON_OFF = { every: 2, m: 40 };
 // some HUD parts read the click while they draw). The kept picture is put over the screen every frame. HUD_LAYER.on = false
 // draws the HUD straight onto the screen every frame, as before.
 const HUD_LAYER = { on: true, ms: 50, c: null, g: null, at: -1e9, sig: '', redraws: 0, frames: 0 };
-function hudLayer(now, sig, draw) {
-  const L = HUD_LAYER; if (!L.on) return draw();
+const HUD_LAYER_B = { c: null, g: null, at: -1e9, sig: '', redraws: 0, frames: 0 };   // (the rifts' second half: the trackers)
+function hudLayer(now, sig, draw, L = HUD_LAYER) {
+  if (!HUD_LAYER.on) return draw();
   const W = cv.width, H = cv.height;
   if (!L.c) { L.c = document.createElement('canvas'); L.g = L.c.getContext('2d'); }
   const sized = L.c.width !== W || L.c.height !== H; if (sized) { L.c.width = W; L.c.height = H; }
   const key = sig + '|' + (game.menu ? game.menu.type : '') + '|' + RES + '|' + W + 'x' + H;
   const input = mouse.click || mouse.down || pressed.size > 0 || typed.length > 0;
   L.frames++;
-  if (sized || input || key !== L.sig || now - L.at >= L.ms || now < L.at) {
+  if (sized || input || key !== L.sig || now - L.at >= HUD_LAYER.ms || now < L.at) {
     const g = L.g, keep = ctx;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none'; g.clearRect(0, 0, W, H);
     const t = keep.getTransform(); g.setTransform(t.a, t.b, t.c, t.d, t.e, t.f); g.imageSmoothingEnabled = keep.imageSmoothingEnabled;
@@ -9788,7 +9789,9 @@ function drawScene(now) {
     const hudB = () => {
       if (!game.menu) { const dy = coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; ctx.save(); ctx.translate(0, dy); drawStoryTracker(game, w, now); drawQuestTracker(game, now); ctx.restore(); drawReturnPointer(game, w, now); drawBossBar(game, w, now); }   // (in co-op the trackers sit under Player 2's HUD)
     };
-    if (w.rift) { hudA(); (w.rift.evil ? drawEvilOverlay : w.rift.raid ? drawRaidOverlay : w.rift.tower ? drawTowerOverlay : drawRiftOverlay)(w, now); hudB(); }
+    // (2026-12-07, lag report TDY4F9: rifts still ran at ~26 fps; there the two halves are kept pictures of their own, with the
+    // rift's overlay drawn fresh between them, as before)
+    if (w.rift) { const rs = `${safe}|${game.net ? game.net.role : ''}|${coopOn(game)}|${w.name}|rift`; hudLayer(now, rs, hudA); (w.rift.evil ? drawEvilOverlay : w.rift.raid ? drawRaidOverlay : w.rift.tower ? drawTowerOverlay : drawRiftOverlay)(w, now); hudLayer(now, rs, hudB, HUD_LAYER_B); }
     else hudLayer(now, `${safe}|${!!w.interior}|${!!w.cave}|${game.net ? game.net.role : ''}|${coopOn(game)}|${w.name}`, () => { hudA(); hudB(); });
     // (online: speech bubbles, the duel's names and countdown, the quick-chat and emote wheels, drawn fresh over the HUD each frame)
     if (game.net) { drawNetChatBubbles(game, w, now, cam); drawNetDuelHud(game, now); drawNetChatWheel(game, now); drawNetEmoteWheel(game); drawNetPq(game, w, now); drawNetSpectate(game, w); drawNetFishers(game, w, cam); drawNetRoll(game); }   // (speech bubbles on the screen layer: crisp, not stretched by the camera's zoom)   // a duel's names and countdown, the quick-chat wheel (netduel.js, netparty.js)   // an online guest: the host's panel, and their own fall (net.js)

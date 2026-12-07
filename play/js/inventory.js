@@ -1204,6 +1204,12 @@ function updateStatsTab(game, m) {
   ATTRS.forEach((A, i) => { const B = STAT_PLUS(i), R = STAT_ROW(i); if (clicked(B.x, B.y, B.w, B.h)) { m.cur = i; spendPoint(game, A.id); m.holdT0 = performance.now(); m.holdNext = m.holdT0 + STAT_HOLD.delay; m.holdOn = i; } else if (clicked(R.x, R.y, R.w, R.h)) m.cur = i; });
   // HOLD to keep spending: on a + button (mouse held over it) or on Enter / → held — after a short pause it repeats,
   // faster the longer you hold (one save when you let go, not one per point)
+  // (2026-12-07, the user: "Can hold stat point": on a phone a finger held on + never clicked, the touch layer turns a press held
+  // 450 ms into a long press with no click (touch.js TPRESS). A long press on a + now spends a point and starts the hold there.)
+  if (m.holdOn == null && mouse.down && typeof TPRESS !== 'undefined' && TPRESS.long && TPRESS.id != null) {
+    const i = ATTRS.findIndex((A, j) => { const B = STAT_PLUS(j); return hovered(B.x, B.y, B.w, B.h); });
+    if (i >= 0 && statPoints(pr) > 0) { m.cur = i; spendPoint(game, ATTRS[i].id); m.holdT0 = performance.now() - STAT_HOLD.delay; m.holdNext = performance.now() + STAT_HOLD.start; m.holdOn = i; }
+  }
   { const now = performance.now(), B = m.holdOn != null && STAT_PLUS(m.holdOn), overPlus = B && mouse.down && hovered(B.x, B.y, B.w, B.h);
     const keyHeld = keys.has('Enter') || keys.has('ArrowRight') || keys.has('KeyD');
     if (keyHeld && m.holdOn == null && (k.ok || k.r)) { m.holdOn = -1; m.holdT0 = now; m.holdNext = now + STAT_HOLD.delay; }

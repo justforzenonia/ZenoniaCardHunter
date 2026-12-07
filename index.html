@@ -305,8 +305,12 @@
       if (L && typeof c.now === 'number' && c.now > 0) { L.querySelector('span').textContent = say('playing', c.now); L.hidden = false; }
     }
     document.addEventListener('sitelang', draw);
+    // (2026-12-07, the user: "Takes a while to show how many people played on website": the free server can take 30-60 s to wake.
+    // The last numbers this browser saw show at once, and are written over when the server answers)
+    try { var last = JSON.parse(localStorage.getItem('zch_site_counts') || 'null'); if (last && typeof last.play === 'number') { got = last; draw(); } } catch (e) {}
     fetch(base + 'stats/clicks', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (c) {
-      got = c; draw();
+      if (!c) return; got = c; draw();
+      try { localStorage.setItem('zch_site_counts', JSON.stringify({ play: c.play, download: c.download })); } catch (e) {}
     }).catch(function () {});
   })();
 </script>

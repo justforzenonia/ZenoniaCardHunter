@@ -1484,7 +1484,9 @@ function drawInvFind(game, m, now) {
 // your room. The world it finds is held for you on the server (claim=1, 20 s), a banner warns for INV_SEEK.warn, and then you
 // cross. Esc or a tap on the banner keeps you here (the search waits INV_SEEK.stay, then goes on). The search stays on until
 // you stop it on the INVADE screen; after the hunt you come straight back into your own ADVENTURE (?invback=1).
-const INV_SEEK = { every: 12000, first: 8000, warn: 5000, stay: 90000 };
+// (2026-12-07, the user: "When you pick online is the hunt actively trying to find a world thats online non stop": it asked every
+// 12 s; now every 5 s, the first ask 3 s after you start)
+const INV_SEEK = { every: 5000, first: 3000, warn: 5000, stay: 90000 };
 function invSeekSet(game, on) {
   const P = invPr(game.profile); P.seek = !!on; game.save();
   game.invSeek = { t: INV_SEEK.first, busy: false, go: null };

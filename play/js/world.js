@@ -1766,6 +1766,7 @@ function drawNameplate(a, y, now) {
     alpha = since < B.stay ? 1 : since < B.stay + B.fade ? 1 - (since - B.stay) / B.fade : 0;
     if (p && Math.hypot(p.x - a.x, p.y - a.y) < B.near) alpha = Math.max(alpha, B.nearA);
     if (a.fgUp > 0) alpha = 1;   // (a raised shield always shows its guard)
+    if (a.shield > 0 || a.ward) alpha = 1;   // (2026-12-07: a foe behind a shield or a ward always shows it)
   }
   a.plateA = alpha;
   if (alpha <= 0) { a.plateBox = null; return; }
@@ -1811,6 +1812,21 @@ function drawNameplate(a, y, now) {
     ctx.fillStyle = B.line; pxRound(gx, gyy, gW, gH, 1);
     ctx.fillStyle = '#26365a'; ctx.fillRect(gx + 1, gyy + 1, gi, gH - 2);
     if (gw > 0) { ctx.fillStyle = g < 0.3 ? '#ffb36a' : '#6ad0ff'; ctx.fillRect(gx + 1, gyy + 1, gw, gH - 2); ctx.fillStyle = g < 0.3 ? '#ffe0b8' : '#d8f6ff'; ctx.fillRect(gx + 1, gyy + 1, gw, 1); }
+  }
+  // ENEMY SHIELDS (2026-12-07, the user: "A bar below health showing enemy shields"): a foe's damage shield (a.shield, from a ward
+  // spell, a boss phase or a status; combat.js takes hits off it first) is a white-cyan capsule under the health one (under the
+  // guard capsule when it has one too), as full as the shield is against the biggest it has been since it went up. A WARD (a
+  // guardian you are too low for: no hit lands) is the same capsule full and violet.
+  if (!ally) {
+    if (!(a.shield > 0)) a.shieldPeak = 0; else if (a.shield > (a.shieldPeak || 0)) a.shieldPeak = a.shield;
+    if (a.shield > 0 || a.ward) {
+      const under = (a.fgRoll || a.fgUp > 0) && typeof FOEGUARD !== 'undefined' && !(a.fgBroken > 0);
+      const g = a.ward ? 1 : clamp(a.shield / Math.max(1, a.shieldPeak), 0, 1), sx = x + 3, sy = top + H - 1 + (under ? 4 : 0), sW = W - 6, sH = 5, si = sW - 2, sw = Math.max(1, Math.round(si * g));
+      ctx.fillStyle = B.line; pxRound(sx, sy, sW, sH, 1);
+      ctx.fillStyle = a.ward ? '#2e1e4a' : '#1e3a44'; ctx.fillRect(sx + 1, sy + 1, si, sH - 2);
+      ctx.fillStyle = a.ward ? '#b48cff' : '#bff4ff'; ctx.fillRect(sx + 1, sy + 1, sw, sH - 2);
+      ctx.fillStyle = a.ward ? '#e8d8ff' : '#ffffff'; ctx.fillRect(sx + 1, sy + 1, sw, 1);
+    }
   }
   ctx.restore();
 }

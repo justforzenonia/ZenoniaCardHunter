@@ -1207,6 +1207,12 @@ function updateStatsTab(game, m) {
   ATTRS.forEach((A, i) => { const B = STAT_PLUS(i), R = STAT_ROW(i); if (clicked(B.x, B.y, B.w, B.h)) { m.cur = i; spendPoint(game, A.id); m.holdT0 = performance.now(); m.holdNext = m.holdT0 + STAT_HOLD.delay; m.holdOn = i; } else if (clicked(R.x, R.y, R.w, R.h)) m.cur = i; });
   // HOLD to keep spending: on a + button (mouse held over it) or on Enter / → held — after a short pause it repeats,
   // faster the longer you hold (one save when you let go, not one per point)
+  // (2026-12-07, the user: "Can hold stat point": on a phone a finger held on + never clicked, the touch layer turns a press held
+  // 450 ms into a long press with no click (touch.js TPRESS). A long press on a + now spends a point and starts the hold there.)
+  if (m.holdOn == null && mouse.down && typeof TPRESS !== 'undefined' && TPRESS.long && TPRESS.id != null) {
+    const i = ATTRS.findIndex((A, j) => { const B = STAT_PLUS(j); return hovered(B.x, B.y, B.w, B.h); });
+    if (i >= 0 && statPoints(pr) > 0) { m.cur = i; spendPoint(game, ATTRS[i].id); m.holdT0 = performance.now() - STAT_HOLD.delay; m.holdNext = performance.now() + STAT_HOLD.start; m.holdOn = i; }
+  }
   { const now = performance.now(), B = m.holdOn != null && STAT_PLUS(m.holdOn), overPlus = B && mouse.down && hovered(B.x, B.y, B.w, B.h);
     const keyHeld = keys.has('Enter') || keys.has('ArrowRight') || keys.has('KeyD');
     if (keyHeld && m.holdOn == null && (k.ok || k.r)) { m.holdOn = -1; m.holdT0 = now; m.holdNext = now + STAT_HOLD.delay; }
@@ -2854,16 +2860,28 @@ const layerBoost = a => 1.4 + 0.1 * lsk(a, 'power');
 const layerDur = a => 15000 + 3000 * lsk(a, 'endure');
 const layerCdOf = a => LAYER.cd * (1 - 0.1 * lsk(a, 'recover'));
 const layerExhaust = a => LAYER.exhaustDur * (1 - 0.25 * lsk(a, 'recover'));
+// EXCESS TO THE LEVEL CARDS (2026-12-07, the user: "Any excess layer stat can be give to level cards"): once every skill of a layer
+// is maxed its XP has nothing left to buy, so what it earns (and anything left over) feeds the level cards in your deck and spell
+// slots instead, as kills (hollowsoul.js hsoulGain): LAYER_FEED.per XP = 1 kill. Only your own hero's mastery (a co-op guest's
+// layer stays theirs).
+const LAYER_FEED = { per: 10 };
+const layerAllMax = M => LAYER_SK_KEYS.every(k => M.sk[k] >= LAYER_SKILLS[k].max);
 function gainLayerXp(a, n) {
   if (!a.layerM || !(n > 0)) return;
   const M = layerMastery(a.layerM, layerNow(a)); M.xp += n; M.total += n; a.lxpRun = (a.lxpRun || 0) + n;
+  const G = window.GAME;
+  if (G && G.profile && a.layerM === G.profile.layerM && typeof hsoulGain === 'function' && layerAllMax(M)) {
+    const k = Math.floor(M.xp / LAYER_FEED.per); if (k < 1) return;
+    M.xp -= k * LAYER_FEED.per; a.lxpCards = (a.lxpCards || 0) + k; hsoulGain(G, G.world, k);
+  }
 }
 // the transcendence ended: tell the player what it earned
 function layerRunDone(a) {
   if (!a.layerM || !a.lxpRun || !window.GAME) return;
   const M = layerMastery(a.layerM, a.layerEl), L = LAYER_ELS[a.layerEl];
-  GAME.toast(`${L.name} Layer +${Math.round(a.lxpRun)} XP (${Math.floor(M.xp)} to spend) — Tab ▸ LAYER to upgrade`, L.mote);
-  a.lxpRun = 0; GAME.save();
+  if (a.lxpCards) GAME.toast(`${L.name} Layer maxed: +${Math.round(a.lxpRun)} XP fed your level cards (+${a.lxpCards} kills)`, L.mote);
+  else GAME.toast(`${L.name} Layer +${Math.round(a.lxpRun)} XP (${Math.floor(M.xp)} to spend) — Tab ▸ LAYER to upgrade`, L.mote);
+  a.lxpRun = 0; a.lxpCards = 0; GAME.save();
 }
 function upgradeLayerSkill(game, el, key) {
   const M = layerMastery(game.profile.layerM = game.profile.layerM || {}, el), S = LAYER_SKILLS[key], l = M.sk[key];
@@ -2900,12 +2918,17 @@ function drawLayerSkillsPage(game, m, now) {
   // (2026-11-30, the user: "Divine mastery hard to see earned points": the points were dim 8 px green and a 6.6 px tan line on the dark
   // page. Now a dark plate under the title: the XP to spend big and bright, in the layer's own colour when there is any, and what was
   // earned in all beside it, both at least 7.5 px)
-  { const y0 = 76, h = 17, xp = Math.floor(M.xp), any = xp > 0;
+  { const y0 = 76, h = 17, xp = Math.floor(M.xp), mx = layerAllMax(M), any = xp > 0 || mx;
     ctx.fillStyle = 'rgba(8,6,14,0.78)'; rrect(ctx, P.x + 10, y0, P.w - 20, h, 6); ctx.fill();
     ctx.strokeStyle = any ? '#ffd860' : 'rgba(255,214,120,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, P.x + 10.5, y0 + 0.5, P.w - 21, h - 1, 6); ctx.stroke();
-    text('XP TO SPEND', P.x + 18, y0 + h / 2 + 0.5, '#e8e2cf', 7.5, 'left');
-    text(xp.toLocaleString(), P.x + 18 + textW('XP TO SPEND', 7.5) + 6, y0 + h / 2 + 0.5, any ? '#ffe46a' : '#c9c1a8', 10.5, 'left');
-    text(`earned ${Math.floor(M.total).toLocaleString()} in all`, P.x + P.w - 18, y0 + h / 2 + 0.5, '#bfe6ff', 7.5, 'right'); }
+    if (mx) {   // (every skill maxed: its XP feeds the level cards, gainLayerXp)
+      text('ALL MAXED', P.x + 18, y0 + h / 2 + 0.5, '#ffe46a', 7.5, 'left');
+      text(`XP feeds your level cards · ${LAYER_FEED.per} XP = 1 kill`, P.x + P.w - 18, y0 + h / 2 + 0.5, '#bfe6ff', 7.5, 'right');
+    } else {
+      text('XP TO SPEND', P.x + 18, y0 + h / 2 + 0.5, '#e8e2cf', 7.5, 'left');
+      text(xp.toLocaleString(), P.x + 18 + textW('XP TO SPEND', 7.5) + 6, y0 + h / 2 + 0.5, any ? '#ffe46a' : '#c9c1a8', 10.5, 'left');
+      text(`earned ${Math.floor(M.total).toLocaleString()} in all`, P.x + P.w - 18, y0 + h / 2 + 0.5, '#bfe6ff', 7.5, 'right');
+    } }
   LAYER_SK_KEYS.forEach((key, i) => {
     const S = LAYER_SKILLS[key], l = M.sk[key], R = LSK_ROW(i), B = LSK_BTN(i), max = l >= S.max, cost = S.cost[l], can = !max && M.xp >= cost;
     const locked = LAYER_UNLOCK.includes(key) && !l, sel = m.col === 1 && m.sk === i;

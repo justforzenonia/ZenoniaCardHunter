@@ -613,7 +613,13 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             try: people_add(kind, hashlib.sha256(('zenonia-count:' + dev).encode()).hexdigest()[:24])
             except Exception: return self.send_error(503)
             self.send_response(204); self.send_header('Content-Length', '0'); self.end_headers(); return
-        try: b = json.dumps({ 'play': people_count('play'), 'download': people_count('download'), 'now': live_count() }).encode()
+        # (2026-12-07: the two people counts are kept for CLICKS_CACHE s, so a page view answers at once instead of two Upstash
+        # round trips; 'now' is in memory and always fresh)
+        try:
+            now_t = time.time()
+            if not CLICKS_CACHE_V or now_t - CLICKS_CACHE_V[0] > CLICKS_CACHE:
+                CLICKS_CACHE_V[:] = [now_t, people_count('play'), people_count('download')]
+            b = json.dumps({ 'play': CLICKS_CACHE_V[1], 'download': CLICKS_CACHE_V[2], 'now': live_count() }).encode()
         except Exception: return self.send_error(503)
         self.send_response(200); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 
@@ -677,6 +683,7 @@ def live_mark(h):
     now = time.time(); LIVE[h] = now
     if len(LIVE) > LIVE_MAX:
         for k in [k for k, t in LIVE.items() if now - t > LIVE_WINDOW]: LIVE.pop(k, None)
+CLICKS_CACHE, CLICKS_CACHE_V = 60, []   # (GET /stats/clicks: [time, play, download] kept 60 s)
 def live_count():
     now = time.time()
     for k in [k for k, t in LIVE.items() if now - t > LIVE_WINDOW]: LIVE.pop(k, None)

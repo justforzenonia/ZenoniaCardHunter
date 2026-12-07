@@ -527,7 +527,7 @@ const OUTPOST_LAYOUTS = [
 const TOWN_LOOK = [
   { ts: 1, base: 0, tree: [1, 1, 2], flowers: true, filler: 198 }, { ts: 1, base: 0, tree: [1, 1, 2], flowers: true, filler: 198 },
   { ts: 8, base: 104, tree: [201, 0, 1], flowers: false, filler: 105, sand: 29, sandRim: ['rgba(255,110,30,0.22)', '#7a5040'], pathTint: 'rgba(255,120,40,0.16)' },
-  { ts: 6, base: 11, tree: [40, 1, 1], flowers: false, filler: 12, sand: 11, sandRim: ['rgba(140,160,210,0.25)', '#ffffff'], pathTint: 'rgba(80,100,160,0.2)' },
+  { ts: 6, base: 11, tree: [40, 1, 1], flowers: false, filler: 12, cobble: true, sand: 11, sandRim: ['rgba(140,160,210,0.25)', '#ffffff'], pathTint: 'rgba(80,100,160,0.2)' },
   { ts: 3, base: 11, tree: [28, 1, 1], flowers: false, filler: 11, sand: 84, sandRim: ['rgba(160,110,40,0.3)', '#f0d898'], pathTint: null, pondTiles: true },   // (the desert: palms for its ring, packed-sand roads, its pond laid from the desert's own pond tiles)
 ];
 const TOWN_PIECES = [
@@ -556,6 +556,9 @@ const ORIG_TOWNS = {
     farm: { clear: [4, 5, 20, 11], at: [5, 5], trees: [4, 5, 20, 14] }, well: [20, 7], stone: [16, 24], square: [22.5, 25.5, 5, 3], drop: ['7:1'],
     // the butcher (worldgen.js butcherHouse): the original town's own butcher's shop, 13:9, its meat sign part of its picture
     butcher: { own: [13, 9] },
+    // nudge: [bank, fi, source x, dx px] a picture moved sideways, its solid tiles and door with it (2026-12-07, the user: "houses
+    // overlapping in town"): the house by the Inn stood 16 px inside the Inn's wider picture
+    nudge: [[13, 2, 536, -16]],
     // sink: boxes [x0, y0, x1, y1] (cropped map tiles) turned to lake, with everything standing in them (2026-11-20, the user circled
     // them: "remove those areas"): the west islet with the tent camp and its plank bridge, and the south bank reached down the stairs.
     // waterAt: a lake cell to copy the water from. stairsShut: the cliff cells the stairs ran down, made solid again.
@@ -584,6 +587,12 @@ const ORIG_TOWNS = {
     // the butcher (worldgen.js butcherHouse): the village has no spare house, so a cottage 13:5 is built for him on the grass between
     // the field and the Armorer, Item Shop and Inn, its door opening south toward them
     butcher: { at: [9, 22] },
+    // shopAt: a shop's own cottage moved to [bx, by] (2026-12-07, the user: "houses overlapping in town"): the Armorer's stood
+    // behind the Item Shop with its door under the shop's roof; it now stands beside the butcher's, a tile apart, its door on the
+    // same walk. A pine fills the yard it left.
+    shopAt: { armor: [13, 22] }, plantAt: [[3, 25]],
+    // dojoShift: the Dojo picture moved this many px (its wider picture ran 5 px into the Weapon Shop)
+    dojoShift: -6,
     // the bridges land on the village's own ways out: west at the top (rows 3-6), east across the middle (rows 13-17); both used to aim at row 9 and the east one cut through the cliff (2026-11-20)
     crossW: [3, 6], crossE: [13, 17],
     // the Dojo in the other towns' dojo hall (13:1), not the village's small red hall (2026-11-20, the user: "doesnt look like a dojo from other towns")
@@ -593,10 +602,14 @@ const ORIG_LAYOUT = {};
 function origLayout(i) {
   if (ORIG_LAYOUT[i]) return ORIG_LAYOUT[i];
   const O = ORIG_TOWNS[i], S = WG_MAPS[O.src]; if (!S) return null;
-  const door = o => { const f = objFrame(o[0], o[1]); return { bank: +o[0], fi: o[1], bx: (o[2] + f[4] + f[2] / 2 - 8) / WG_T, by: (o[3] + f[5] + f[3]) / WG_T - O.top }; };
+  const nud = o => ((O.nudge || []).find(n => +o[0] === n[0] && o[1] === n[1] && o[2] === n[2]) || [0, 0, 0, 0])[3];
+  const door = o => { const f = objFrame(o[0], o[1]); return { bank: +o[0], fi: o[1], bx: (o[2] + nud(o) + f[4] + f[2] / 2 - 8) / WG_T, by: (o[3] + f[5] + f[3]) / WG_T - O.top }; };
   const pickB = ([b, fi, x]) => S.objB.find(o => +o[0] === b && o[1] === fi && Math.abs(o[2] / WG_T - x) < 1.5);
   const used = new Set(), take = d => { const o = pickB(d); if (o) used.add(o); return o ? door(o) : null; };
-  const home = take(O.home), dojo = take(O.dojo), shops = Object.entries(O.shops).map(([k, d]) => ({ ...OUTPOST_SHOP[k], ...take(d), bank: OUTPOST_SHOP[k].bank, fi: OUTPOST_SHOP[k].fi }));
+  const home = take(O.home), dojo = take(O.dojo), shops = Object.entries(O.shops).map(([k, d]) => {
+    const S = { ...OUTPOST_SHOP[k], ...take(d), bank: OUTPOST_SHOP[k].bank, fi: OUTPOST_SHOP[k].fi }, at = O.shopAt && O.shopAt[k], o = at && pickB(d);
+    if (o) Object.assign(S, { bx: at[0], by: at[1], move: { b: +o[0], fi: o[1], x: o[2], y: o[3] - O.top * WG_T } });   // (shopAt: its own picture, moved; buildOrigTown)
+    return S; });
   const houses = S.objB.filter(o => +o[0] === 13 && !used.has(o) && o[3] / WG_T >= O.top).map(door);
   return (ORIG_LAYOUT[i] = { W: S.w, H: O.rows, road: O.road, spawn: O.spawn, home, dojo, shops, houses, plots: farmRow(O.farm.at[0], O.farm.at[1]), well: O.well, stone: O.stone,
     square: O.square, flowers: 0, pines: 0, lamps: 7, elderRow: O.elderRow, angler: O.angler, orig: true, butcherSpec: O.butcher });
@@ -610,6 +623,17 @@ function buildOrigTown(i) {
   // (stampMap keeps what stands inside by its picture's top corner; a tree whose top pokes above the crop still stands in the town)
   for (const o of S.objB) { const f = objFrame(o[0], o[1]); if (!f || o[3] >= O.top * WG_T || o[3] + f[5] + f[3] <= O.top * WG_T + 4 || drop.has(+o[0] + ':' + o[1])) continue; M.objB.push([o[0], o[1], o[2], o[3] - O.top * WG_T]); }
   if (O.dropAt) M.objB = M.objB.filter(([b, fi, x, y]) => !O.dropAt.some(([db, dx, dy]) => +b === db && x === dx && y + O.top * WG_T === dy));
+  // nudge (ORIG_TOWNS[i].nudge): the picture slides dx px; the solid tiles of its footprint slide with it (whole tiles), and the
+  // tiles it leaves open again unless another building's picture covers them
+  for (const [nb, nf, nx, ndx] of O.nudge || []) {
+    const o = M.objB.find(o => +o[0] === nb && o[1] === nf && o[2] === nx), f = o && objFrame(nb, nf); if (!f) continue;
+    const dt = Math.round(ndx / WG_T), tx0 = Math.floor((o[2] + f[4] + 8) / WG_T), tx1 = Math.floor((o[2] + f[4] + f[2] - 8) / WG_T), ty0 = Math.floor((o[3] + f[5] + 8) / WG_T), ty1 = Math.floor((o[3] + f[5] + f[3] - 1) / WG_T);
+    const under = (tx, ty) => M.objB.some(q => { if (q === o || +q[0] !== 13) return false; const g = objFrame(q[0], q[1]); const px = tx * WG_T + 8, py = ty * WG_T + 8; return g && px >= q[2] + g[4] && px < q[2] + g[4] + g[2] && py >= q[3] + g[5] && py < q[3] + g[5] + g[3]; });
+    const pat = []; for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) pat.push([x, y, M.solid[y * M.w + x]]);
+    for (const [x, y] of pat) if (!under(x, y)) setSolid(M, x, y, 0);
+    for (const [x, y, v] of pat) if (x + dt >= 0 && x + dt < M.w) setSolid(M, x + dt, y, under(x + dt, y) ? 1 : v);
+    o[2] += ndx;
+  }
   if (O.sink) {   // areas turned to lake: the water copied from O.waterAt, solid, and whatever stood there gone (the stairs down to them too)
     const wk = O.waterAt[1] * M.w + O.waterAt[0], wg = M.ground[wk] & 0xff, inBox = (B, tx, ty) => tx >= B[0] && tx <= B[2] && ty >= B[1] && ty <= B[3];
     for (const B of O.sink) for (let y = B[1]; y <= B[3]; y++) for (let x = B[0]; x <= B[2]; x++) { const k = y * M.w + x; if (x < M.w && y < M.h) { M.ground[k] = wg | (1 << 8); M.overlay[k] = 0; M.solid[k] = 1; } }
@@ -653,7 +677,7 @@ function buildOrigTown(i) {
       if (+b === 7 && fi === 1 && Math.abs(cx - dx) < 40 && Math.abs(by - dy) < 40) return false;
       if (+b === 1 && cx > dx + nfr[4] - 4 && cx < dx + nfr[4] + nfr[2] + 4 && by > dy + nfr[5] && by < dy + 12) return false;
       return true; });
-    placeObj(M, nb, nf, dx, dy); D.bank = nb; D.fi = nf;
+    placeObj(M, nb, nf, dx + (O.dojoShift || 0), dy); D.bank = nb; D.fi = nf;
     const wT = Math.round(nfr[2] / WG_T), hT = Math.min(4, Math.round(nfr[3] * 0.55 / WG_T)), bx = Math.round(D.bx), by = Math.round(D.by);
     for (let y = by - hT; y < by; y++) for (let x = bx - Math.floor(wT / 2); x <= bx + Math.floor((wT - 1) / 2); x++) setSolid(M, x, y, 1);
   }
@@ -663,6 +687,29 @@ function buildOrigTown(i) {
     placeObj(M, B.bank, B.fi, B.bx * WG_T + 8, B.by * WG_T);
     for (let y = B.by - hT; y < B.by; y++) for (let x = B.bx - Math.floor(wT / 2); x <= B.bx + Math.floor((wT - 1) / 2); x++) setSolid(M, x, y, 1);
   }
+  // shopAt: a shop's own cottage taken from where it stood (its footprint stays solid: the yard it leaves is closed in) and built
+  // at its new door, solid as the butcher's
+  const added = [];
+  if (V.butcher && V.butcher.add) added.push(V.butcher);
+  for (const S of V.shops) if (S.move) {
+    const { b, fi, x, y } = S.move, f = objFrame(b, fi); M.objB = M.objB.filter(o => !(+o[0] === b && o[1] === fi && o[2] === x && o[3] === y));
+    for (let ty = Math.floor((y + f[5] + 8) / WG_T); ty <= Math.floor((y + f[5] + f[3] - 1) / WG_T); ty++) for (let tx = Math.floor((x + f[4] + 8) / WG_T); tx <= Math.floor((x + f[4] + f[2] - 8) / WG_T); tx++) setSolid(M, tx, ty, 1);
+    const wT = Math.round(f[2] / WG_T), hT = Math.min(4, Math.round(f[3] * 0.55 / WG_T));
+    placeObj(M, b, fi, S.bx * WG_T + 8, S.by * WG_T);
+    for (let ty = S.by - hT; ty < S.by; ty++) for (let tx = S.bx - Math.floor(wT / 2); tx <= S.bx + Math.floor((wT - 1) / 2); tx++) setSolid(M, tx, ty, 1);
+    added.push({ bank: b, fi, bx: S.bx, by: S.by });
+  }
+  // a pine or rock whose picture runs into a built cottage goes (the trunk tile opens): the cottages were dropped on open grass with
+  // the original's trees round them, and a pine half over a roof read as two things stacked
+  if (added.length) {
+    const ab = added.map(B => { const f = objFrame(B.bank, B.fi), x = B.bx * WG_T + 8 + f[4], y = B.by * WG_T + f[5]; return [x, y, x + f[2], y + f[3]]; });
+    M.objB = M.objB.filter(([b, fi, x, y]) => { if (+b !== 1 && +b !== 2) return true; const f = objFrame(b, fi); if (!f) return true;
+      const x0 = x + f[4], y0 = y + f[5], x1 = x0 + f[2], y1 = y0 + f[3];
+      const hit = ab.some(([a0, b0, a1, b1]) => Math.min(x1, a1) - Math.max(x0, a0) > 4 && Math.min(y1, b1) - Math.max(y0, b0) > 4);
+      if (hit) setSolid(M, Math.floor((x0 + f[2] / 2) / WG_T), Math.floor((y1 - 4) / WG_T), 0);
+      return !hit; });
+  }
+  for (const [px, py] of O.plantAt || []) { placeObj(M, TL.tree[0], TL.tree[1], px * WG_T + 8, py * WG_T + 14); setSolid(M, px, py, 1); }
   const blds = M.objB.filter(([b, fi]) => +b === 13 || (+b === 7 && fi === 0)).map(([b, fi, x, y]) => { const f = objFrame(b, fi); return [x + f[4], y + f[5], x + f[4] + f[2], y + f[5] + f[3]]; });
   M.objB = M.objB.filter(([b, fi, x, y]) => { if (+b !== 1) return true; const f = objFrame(b, fi); if (!f) return true;
     const tx0 = x + f[4], ty0 = y + f[5], tx1 = tx0 + f[2], ty1 = ty0 + f[3];
@@ -702,8 +749,21 @@ function buildOrigTown(i) {
   const camp = OUTPOST_CAMP[i] = [tiles[0]]; camp.push(tiles.find(t => Math.hypot(t[0] - camp[0][0], t[1] - camp[0][1]) >= 3) || tiles[1]);
   for (const [x, y] of camp) setSolid(M, x, y, 1);
   M.filler = TL.filler;
+  townOverlapCheck(M);
   WG_MAPS['otown' + i] = M;
   return M;
+}
+// THE OVERLAP CHECK (2026-12-07, the user: "new added houses overlapping in town"): two building pictures (13:*, the Dojo 7:0)
+// running more than 4 px into each other are reported in the console when a town is built, so a layout change that jams a house
+// into another shows at once. M.overlaps keeps the list for tests.
+function townOverlapCheck(M) {
+  const bs = M.objB.filter(([b, fi]) => +b === 13 || (+b === 7 && fi === 0)).map(([b, fi, x, y]) => { const f = objFrame(b, fi); return f && [b + ':' + fi, x + f[4], y + f[5], x + f[4] + f[2], y + f[5] + f[3]]; }).filter(Boolean);
+  M.overlaps = [];
+  for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) { const A = bs[i], B = bs[j];
+    const ox = Math.min(A[3], B[3]) - Math.max(A[1], B[1]), oy = Math.min(A[4], B[4]) - Math.max(A[2], B[2]);
+    if (ox > 4 && oy > 4) M.overlaps.push([A[0], A[1], A[2], B[0], B[1], B[2], ox, oy]); }
+  if (M.overlaps.length) console.warn('town ' + M.name + ': building pictures overlap', JSON.stringify(M.overlaps));
+  return M.overlaps;
 }
 // THE BUTCHER IN EVERY TOWN (2026-12-05, the user: "add butcher in every town"): each outpost's spare cottage 13:5, the same
 // cottage as Hearthvale's butcher (VILLAGE.butcher), becomes its butcher's; failing that, the spare house nearest the farm.
@@ -798,6 +858,7 @@ function buildOutpostMap(i) {
   M.name = OUTPOST_TOWNS[i].name; M.town = true;
   for (let y = 0; y < V.H; y++) for (let x = 0; x < V.W; x++) setTile(M, x, y, TL.base);
   if (TL.sand) { M.sandTile = TL.sand; M.sandRim = TL.sandRim; M.pathTint = TL.pathTint; }
+  if (TL.cobble) M.frostBase = TL.base;   // (Frostmere: its road laid in the snow tileset's cobbles, frostroad.js)
   const hb = V.home, SH = M.sandShapes = [['rect', -2, V.road[0] + 0.4, V.W + 2, V.road[1] - 0.4, 1.4], ['ellipse', ...V.square],
     ['rect', hb.bx - 1.1, hb.by - 0.6, hb.bx + 2.1, V.road[0] + 1, 0.9],
     ...[V.dojo, ...V.shops, ...V.houses].map(S => ['rect', S.bx - 1.1, S.by - 0.6, S.bx + 2.1, V.road[0] + 1, 0.9])];   // a sandy step from each door to the road
@@ -872,6 +933,7 @@ function buildOutpostMap(i) {
   const camp = OUTPOST_CAMP[i] = [tiles[0]]; camp.push(tiles.find(t => Math.hypot(t[0] - camp[0][0], t[1] - camp[0][1]) >= 3));
   for (const [x, y] of camp) setSolid(M, x, y, 1);
   M.filler = TL.filler;
+  townOverlapCheck(M);
   WG_MAPS['otown' + i] = M;
   return M;
 }
@@ -3572,6 +3634,7 @@ function drawNameplate(a, y, now) {
     alpha = since < B.stay ? 1 : since < B.stay + B.fade ? 1 - (since - B.stay) / B.fade : 0;
     if (p && Math.hypot(p.x - a.x, p.y - a.y) < B.near) alpha = Math.max(alpha, B.nearA);
     if (a.fgUp > 0) alpha = 1;   // (a raised shield always shows its guard)
+    if (a.shield > 0 || a.ward) alpha = 1;   // (2026-12-07: a foe behind a shield or a ward always shows it)
   }
   a.plateA = alpha;
   if (alpha <= 0) { a.plateBox = null; return; }
@@ -3617,6 +3680,21 @@ function drawNameplate(a, y, now) {
     ctx.fillStyle = B.line; pxRound(gx, gyy, gW, gH, 1);
     ctx.fillStyle = '#26365a'; ctx.fillRect(gx + 1, gyy + 1, gi, gH - 2);
     if (gw > 0) { ctx.fillStyle = g < 0.3 ? '#ffb36a' : '#6ad0ff'; ctx.fillRect(gx + 1, gyy + 1, gw, gH - 2); ctx.fillStyle = g < 0.3 ? '#ffe0b8' : '#d8f6ff'; ctx.fillRect(gx + 1, gyy + 1, gw, 1); }
+  }
+  // ENEMY SHIELDS (2026-12-07, the user: "A bar below health showing enemy shields"): a foe's damage shield (a.shield, from a ward
+  // spell, a boss phase or a status; combat.js takes hits off it first) is a white-cyan capsule under the health one (under the
+  // guard capsule when it has one too), as full as the shield is against the biggest it has been since it went up. A WARD (a
+  // guardian you are too low for: no hit lands) is the same capsule full and violet.
+  if (!ally) {
+    if (!(a.shield > 0)) a.shieldPeak = 0; else if (a.shield > (a.shieldPeak || 0)) a.shieldPeak = a.shield;
+    if (a.shield > 0 || a.ward) {
+      const under = (a.fgRoll || a.fgUp > 0) && typeof FOEGUARD !== 'undefined' && !(a.fgBroken > 0);
+      const g = a.ward ? 1 : clamp(a.shield / Math.max(1, a.shieldPeak), 0, 1), sx = x + 3, sy = top + H - 1 + (under ? 4 : 0), sW = W - 6, sH = 5, si = sW - 2, sw = Math.max(1, Math.round(si * g));
+      ctx.fillStyle = B.line; pxRound(sx, sy, sW, sH, 1);
+      ctx.fillStyle = a.ward ? '#2e1e4a' : '#1e3a44'; ctx.fillRect(sx + 1, sy + 1, si, sH - 2);
+      ctx.fillStyle = a.ward ? '#b48cff' : '#bff4ff'; ctx.fillRect(sx + 1, sy + 1, sw, sH - 2);
+      ctx.fillStyle = a.ward ? '#e8d8ff' : '#ffffff'; ctx.fillRect(sx + 1, sy + 1, sw, 1);
+    }
   }
   ctx.restore();
 }

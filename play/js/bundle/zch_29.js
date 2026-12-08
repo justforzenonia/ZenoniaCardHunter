@@ -3216,7 +3216,7 @@ function goddessVisit(game, key) {
 // newest build; the app's title card then offers a newer APK) and LATER (puts it back: it stays in the Mailbox, where UPDATE
 // still works). She never comes mid-hunt (an invasion), near a boss, in a menu or a level-up card, and only once for each
 // version or ding (localStorage GDM.seen). Saved on the letter: M.upd = { build, apk } (what it asks you to update to).
-const GDM = { seen: 'zch_gd_seen', first: 40000, every: 300000, gi: 8, line: 'A new version has come, hunter. Update to keep your path clear.',
+const GDM = { seen: 'zch_gd_seen', first: 5000, visitAfter: 40000, every: 300000, gi: 8, line: 'A new version has come, hunter. Update to keep your path clear.',
   title: 'A new version', from: 'Seraphine', text: 'A newer version of the game is ready. Press UPDATE and it loads at once, your progress kept safe. ' +
   'If now is not the moment, LATER puts this letter back in your Mailbox.', down: 1600, talk: 4600, up: 1300, safeFor: 2500, test: null };
 GDM.btns = { up: { x: VW / 2 - 132, y: 0, w: 124, h: 20 }, later: { x: VW / 2 + 8, y: 0, w: 124, h: 20 } };
@@ -3247,20 +3247,21 @@ function gdmCalm(game) {
   if (w.interior) return false;
   return !w.actors.some(a => a.boss && !a.dead && !a.ally && Math.hypot(a.x - p.x, a.y - p.y) < 320);
 }
-const GDS = { next: 0, busy: false, info: null, calm: 0, vis: null };
+const GDS = { next: 0, busy: false, info: null, calm: 0, vis: null, out: null, t0: 0 };
 // ---------------------------------------------------------------- asking the website, waiting for a calm moment
 function gdmTick(game, dt) {
   const now = performance.now();
   if (game.scene !== 'world') { GDS.calm = 0; return; }
-  if (!GDS.next) GDS.next = now + GDM.first;
-  if (!GDS.info && !GDS.busy && now >= GDS.next) {
+  if (!GDS.next) { GDS.next = now + GDM.first; GDS.t0 = now; }
+  if (!GDS.busy && now >= GDS.next) {
     GDS.busy = true; GDS.next = now + GDM.every;
-    gdmFetch().then(info => { GDS.busy = false; if (gdmDue(info)) GDS.info = info; }).catch(() => { GDS.busy = false; });
+    gdmFetch().then(info => { GDS.busy = false; if (info) { GDS.out = gdmOutdated(info) ? info : null; if (!GDS.out) GDS.info = null; } if (gdmDue(info)) GDS.info = info; }).catch(() => { GDS.busy = false; });
   }
   if (GDS.vis) { gdmVisitTick(game, dt, now); return; }
   if (!GDS.info) return;
-  GDS.calm = gdmCalm(game) ? GDS.calm + dt : 0;
-  if (GDS.calm >= GDM.safeFor) gdmBegin(game, GDS.info, now);
+  const tw = game.world, inTownNow = !!(GDS.out && tw && tw.isTown && tw.player && !tw.interior && tw.isTown(tw.player.x));
+  GDS.calm = gdmCalm(game) && !inTownNow ? GDS.calm + dt : 0;
+  if (GDS.calm >= GDM.safeFor && now - GDS.t0 >= GDM.visitAfter) gdmBegin(game, GDS.info, now);
 }
 function gdmBegin(game, info, now) {
   const p = game.world.player, w = game.world;
@@ -3387,6 +3388,47 @@ function gdmDrawLetter(game, M, now) {
   else { btn(B.up, 'UPDATE (Enter)', true); btn(B.later, 'LATER', false); }
   text(done ? 'Esc: close' : 'Esc: later (the letter stays in your Mailbox)', VW / 2, X.y + X.h - 8, '#9a917c', 7);
 }
+// ---------------------------------------------------------------- SHE WAITS IN EVERY TOWN
+// (2026-12-08, the user: "make sure goddess for update appears in all towns until update happens", then BUILD IT)
+// While the website has a newer game than this one (GDS.out, renewed at every check), Seraphine stands beside the waystone of
+// Hearthvale and of each outpost town, floating in a soft beam. Enter (or a tap on her) opens her UPDATE / LATER letter. Once the
+// game is up to date the next check clears GDS.out and she is gone.
+const gdmTownOn = w => !!(GDS.out && !GDS.vis && w && w.overworld && !w.interior && w.player && typeof homeStones === 'function');
+function gdmTownSpots(w) {
+  if (w.gdmSpots) return w.gdmSpots;
+  // (beside each waystone, clear of its name tag; Hearthvale's well stands close by on the right, so she waits a little further out)
+  return (w.gdmSpots = homeStones(w).map(H => { const o = findOpen(w, H.x + (H.town == null ? 74 : 48), H.y + 4); return { x: Math.round(o.x), y: Math.round(o.y) }; }));
+}
+const gdmTownNear = w => gdmTownOn(w) ? gdmTownSpots(w).find(S => Math.hypot(w.player.x - S.x, w.player.y - S.y) < 22) || null : null;
+function gdmTownTalk(game) {
+  const pr = game.profile, info = GDS.out; if (!pr || !info) return;
+  pr.mail = Array.isArray(pr.mail) ? pr.mail : [];
+  let M = pr.mail.find(L => L.upd && L.upd.build === (info.build || '') && L.upd.apk === (info.apk_build || ''));
+  if (!M) { M = sendMail(game, { title: GDM.title, from: GDM.from, text: GDM.text }, true); if (!M) return; M.upd = { build: info.build || '', apk: info.apk_build || '' }; game.save(); }
+  try { localStorage.setItem(GDM.seen, gdmKey(info)); } catch (e) {}
+  GDS.info = null;
+  [784, 988].forEach((f, i) => setTimeout(() => typeof letterNote === 'function' && letterNote(f, 0.03), i * 200));
+  const m = mailMenu(); m.open = letterOpen(game, [M]); m.gdm = true; game.openMenu(m);
+}
+function gdmTownDraw(w, now, items) {
+  const p = w.player;
+  for (const S of gdmTownSpots(w)) {
+    if (Math.abs(S.x - p.x) > 460 || Math.abs(S.y - p.y) > 320) continue;
+    items.push({ y: S.y, draw: () => {
+      const g = ctx.createLinearGradient(0, S.y - 120, 0, S.y + 4);
+      g.addColorStop(0, 'rgba(255,240,190,0)'); g.addColorStop(0.75, 'rgba(255,240,190,0.13)'); g.addColorStop(1, 'rgba(255,246,214,0.22)');
+      ctx.fillStyle = g; ctx.fillRect(S.x - 8, S.y - 120, 16, 124);
+      ctx.fillStyle = 'rgba(255,240,190,0.2)'; ctx.beginPath(); ctx.ellipse(S.x, S.y + 1, 11, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+      const k = Math.floor(now / 260) % 5, my = (now / 40) % 30;
+      ctx.fillStyle = 'rgba(255,236,170,0.7)'; ctx.fillRect(S.x - 5 + k * 2, Math.round(S.y - 6 - my), 1, 1);
+      ctx.save(); ctx.imageSmoothingEnabled = false;
+      drawGoddessSprite(GDM.gi, S.x, S.y - 4 + Math.sin(now / 600) * 1.5, 1, now, p.x < S.x ? 3 : 1);
+      ctx.restore();
+      if (typeof worldTag === 'function') worldTag([['Seraphine', '#ffffff', 7.5], [GDM.title, '#ffe9a8', 7]], S.x, S.y - 40);
+      if (Math.hypot(p.x - S.x, p.y - S.y) < 22) text('Enter: talk to her', S.x, S.y + 12, '#ffe9a8', 7);
+    } });
+  }
+}
 // ---------------------------------------------------------------- hooks
 {
   const base = updateWorldScene;
@@ -3395,9 +3437,14 @@ function gdmDrawLetter(game, M, now) {
   if (typeof netGuestFrame === 'function') { const baseG = netGuestFrame; netGuestFrame = (game, dt, ...rest) => { const r = baseG(game, dt, ...rest); try { gdmTick(game, dt); } catch (e) {} return r; }; }
   const baseDraw = drawScene;
   drawScene = (now, ...rest) => { const r = baseDraw(now, ...rest); try { if (window.GAME && GDS.vis) gdmDraw(window.GAME, now); } catch (e) {} return r; };
+  // (her town spots: drawn with the waystones, and Enter by her before any other town talk)
+  const baseSafe = drawSafePoints;
+  drawSafePoints = (w, now, items) => { const r = baseSafe(w, now, items); try { if (gdmTownOn(w)) gdmTownDraw(w, now, items); } catch (e) {} return r; };
+  const baseHome = homeInteract;
+  homeInteract = (game, w) => { if (gdmTownNear(w)) { gdmTownTalk(game); return true; } return baseHome(game, w); };
 }
 // a test hook: gdmTest() sends her down at the next calm moment, as a new version would (on any server)
-function gdmTest(info) { GDM.test = info || { build: 'test-29991231235959', ding: '' }; try { localStorage.removeItem(GDM.seen); } catch (e) {} GDS.next = 1; GDS.info = null; }
+function gdmTest(info) { GDM.test = info || { build: 'test-29991231235959', ding: '' }; try { localStorage.removeItem(GDM.seen); } catch (e) {} GDS.next = 1; GDS.info = null; GDS.out = null; }
 
 ;
 // ==== js/phonepills.js ====

@@ -2599,9 +2599,10 @@ function drawActor(a, now, opts = {}) {
     const L = layerPal(a);
     if (tr && (!a.banksWhite || a.banksWhiteEl !== a.layerEl)) { a.banksWhite = whiteBanks(a.banks, a.layerEl); a.banksWhiteEl = a.layerEl; }
     const B = tr ? a.banksWhite : a.banks;
-    const order = (weaponBehind(a.cls, a.dir, a.anim) ? [B.weapon, B.body, B.fx] : [B.body, B.weapon, B.fx]).filter(Boolean);
+    const e0 = e, order = (weaponBehind(a.cls, a.dir, a.anim, e0 && e0[0]) ? [B.weapon, B.body, B.fx] : [B.body, B.weapon, B.fx]).filter(Boolean);
     if (B.focus && a.dir === 0) drawFocus(a, B, y, e);
     for (const b of order) {
+      const e = b === B.fx ? fxEntry(e0) : e0;   // (a held blank frame keeps its own effect: style.js fxEntry)
       // ascended: a crisp white rim and a thin glow in the layer's colour; the weapon brightens instead of bleaching
       if (tr && b === B.body && f === 'none') { ctx.save(); ctx.filter = `drop-shadow(0 0 0.6px #ffffff) drop-shadow(0 0 2px rgba(${L.glow},0.9))`; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
       else if (tr && b !== B.body && f === 'none') { ctx.save(); ctx.filter = `saturate(0.45) brightness(1.4) drop-shadow(0 0 2px ${L.mote})`; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
@@ -3446,7 +3447,14 @@ function cameraFor(world, target) {
 // Zenonia 2 heroes hold their weapon across the face when standing, walking or casting, and every hero facing the
 // camera rests it over a shoulder (the Paladin's greatsword would cover his face): draw it behind the body then (it
 // still shows past the body's edges), and in front only while swinging. Facing away, it is always behind.
-const weaponBehind = (cls, dir, anim) => dir === 0 || ((dir === 2 || (CLASSES[cls] && CLASSES[cls].z2)) && !/^(atk|skill)/.test(anim || ''));
+// UP-FACING HILTS (2026-12-08, BUILD IT): facing up the weapon goes behind the hero, but in these swing frames the blade is down in
+// front of him and the hilt in his hands was hidden: [sprite set] -> body frames drawn with the weapon in front
+const WEAPON_FRONT_UP = { 0: new Set([90]), 1: new Set([73, 80]), 2: new Set([70, 73]) };
+const weaponBehind = (cls, dir, anim, frame) => {
+  const C = CLASSES[cls], F = C && WEAPON_FRONT_UP[C.sprite];
+  if (dir === 0 && F && F.has(frame) && /^atk/.test(anim || '') && !C.bodySheet && !C.sheet) return false;
+  return dir === 0 || ((dir === 2 || (C && C.z2)) && !/^(atk|skill)/.test(anim || ''));
+};
 // Monster health bar (below): a bubbly pixel capsule with its label above.
 const PLATE_FONT = FONT;   // nameplates share the game's fantasy serif
 // The health bar over a monster: a bubbly pixel capsule that flashes and bounces when hit and fades a while after; a shield-bearer's guard shows as a small blue capsule under it. Rounded ends and a thick white outline, white lines at 75% and 50%; inside, a juicy fill

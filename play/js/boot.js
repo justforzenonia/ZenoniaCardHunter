@@ -106,7 +106,11 @@
           else { if (one) parts = [one.subarray(0, n)]; const u8 = new Uint8Array(n); let o = 0; for (const p of parts) { u8.set(p, o); o += p.length; } buf = u8.buffer; }
         } else buf = await r.arrayBuffer();
         clearTimeout(timer);
-        if (r.ok && buf.byteLength && (!want || buf.byteLength === want)) { PROG.got[url] = PROG.want[url] = buf.byteLength; progShow(true); GOT[url] = attempt; return buf; }   // only a whole file counts
+        // (2026-12-08, the user's phone: the app runs at https://localhost and fetches the website's files from github.io, another
+        // site. There the browser hides content-encoding but shows content-length, the ZIPPED size, so a whole gzipped file came out
+        // bigger than "want" and every bundle counted as broken: the app fell back to loading single files the website doesn't
+        // have and marked the new build bad. A file cut short is never bigger than its size, so "at least want" still catches it.)
+        if (r.ok && buf.byteLength && (!want || buf.byteLength >= want)) { PROG.got[url] = PROG.want[url] = buf.byteLength; progShow(true); GOT[url] = attempt; return buf; }   // only a whole file counts
       } catch (e) { clearTimeout(timer); }
       PROG.got[url] = 0;
       if (status) status.textContent = `Loading… (retrying ${url.split('/').pop()})`;

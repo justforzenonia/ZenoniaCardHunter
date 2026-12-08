@@ -119,7 +119,7 @@ function castForm(world, a, sp, tp, base, opts, filter, FXA, ahead) {
     },
     dash: (t, speed, f, backward, o) => {
       if (backward) a.dir = (a.dir + 2) % 4;
-      a.dash = { t, speed, hit: new Set(), opts: opts(Object.assign({ base: base * f, launch: 230 }, o)) }; a.invuln = Math.max(a.invuln || 0, t + 40); a.castLen = Math.max(a.castLen || 0, t + 60); a.state = 'cast'; setAnim(a, a.kind === 'player' ? 'atk3' : 'attack');
+      a.dash = { t, speed, hit: new Set(), opts: opts(Object.assign({ base: base * f, launch: 230 }, o)) }; a.invuln = Math.max(a.invuln || 0, t + 40); a.castLen = Math.max(a.castLen || 0, t + 60); a.state = 'cast'; dashSwing(a);   // (the whole swing over the dash: combat.js)
       world.fx.push(FXA(fxDir(sp.fx, a.dir), a.x + DV[a.dir][0] * 40, a.y, 1, { filter }));
     },
     blink: () => {

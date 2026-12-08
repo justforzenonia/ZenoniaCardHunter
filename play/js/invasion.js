@@ -1602,15 +1602,38 @@ function invFindBtns(m) {
   const tot = ids.reduce((s, id) => s + wd(id), 0) + gap * (ids.length - 1); let x = Math.round(VW / 2 - tot / 2);
   return ids.map(id => { const w = wd(id), B = { id, name: names[id], x, y: Math.round(VH / 2 + 62), w, h: 18 }; x += w + gap; return B; });
 }
+// (2026-12-08, BUILD IT) the INVADE screen's figure: a pale kneeling figure in a red spray, from the user's own picture
+// (assets/ui/inv_keeper.png, made by tools/make_inv_keeper.py), in place of the red rings. While crossing, a few of the
+// spray's specks glow brighter and drift slowly from speck to speck.
+const INV_KEEPER = { reds: null };
+function invKeeperDraw(cx, footY, lit, now) {
+  const im = img('assets/ui/inv_keeper.png');
+  if (!im || !im.naturalWidth) return;
+  const x = Math.round(cx - im.naturalWidth / 2), y = Math.round(footY - im.naturalHeight);
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, x, y);
+  if (lit) {
+    if (!INV_KEEPER.reds) {
+      INV_KEEPER.reds = [];
+      try {
+        const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+        const g = c.getContext('2d'); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] && d[i] > 180 && d[i + 1] < 90) INV_KEEPER.reds.push(i / 4);
+      } catch (e) {}
+    }
+    const R = INV_KEEPER.reds, w = im.naturalWidth, step = Math.floor(now / 450);
+    ctx.fillStyle = '#ff9678';
+    for (let k = 0; k < 14 && R.length; k++) {
+      const n = R[((step + k * 7) * 2654435761 >>> 0) % R.length];
+      ctx.fillRect(x + n % w, y + Math.floor(n / w), 1, 1);
+    }
+  }
+  ctx.restore();
+}
 function drawInvFind(game, m, now) {
   ctx.fillStyle = 'rgba(4,1,4,0.94)'; ctx.fillRect(0, 0, VW, VH);
   if (m.rec) { drawInvRecords(game, m, now, INV_FIND_PANEL()); return; }
   const cx = VW / 2, cy = VH / 2 - 20;
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  const pulse = 0.55 + 0.25 * Math.sin(now / 700);
-  for (let a = 0; a < Math.PI * 2; a += 0.02) { ctx.fillStyle = `rgba(255,74,58,${pulse})`; ctx.fillRect(Math.round(cx + Math.cos(a + now / 4000) * 46), Math.round(cy + Math.sin(a + now / 4000) * 14), 1, 1); }
-  for (let a = 0; a < Math.PI * 2; a += 0.03) { ctx.fillStyle = 'rgba(176,20,30,0.8)'; ctx.fillRect(Math.round(cx + Math.cos(a - now / 3000) * 34), Math.round(cy + Math.sin(a - now / 3000) * 10), 1, 1); }
-  ctx.restore();
+  invKeeperDraw(cx, cy + 24, m.state === 'seeking' || m.state === 'look' || m.state === 'found', now);
   text('INVADE', cx, 64, '#ff4a3a', 16);
   const dots = () => { for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, cy + 52, 2, 2); } };
   if (m.state === 'look') { text('Searching for a world to cross into', cx, cy + 40, '#e8d8d0', 9); dots(); }

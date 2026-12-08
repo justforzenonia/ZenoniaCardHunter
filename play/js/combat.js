@@ -102,11 +102,27 @@ function animSpeed(a) {
   if (a.running && a.anim === 'walk') return 1.7;
   const cls = a.kind === 'player' ? CLASSES[a.cls].anim : 1;
   return cls * (1 + fr / 100) * (a.status.freeze ? 0.6 : 1) * (a.transcend > 0 && a.kind === 'player' && lsk(a, 'ascend') ? 1.25 : 1)   // ascended: faster swings
-    * (a.weedsT > 0 ? WEEDS.haste : 1) * (a.heatT > 0 ? 1.2 : 1);
+    * (a.weedsT > 0 ? WEEDS.haste : 1) * (a.heatT > 0 ? 1.2 : 1) * (a.animMul || 1);
 }
 function setAnim(a, name, loop = false) {
   if (a.anim === name && a.loop && loop) return;
-  a.anim = name; a.t = 0; a.loop = loop; a.hitIds.clear(); a.hitLanded = a.hitLanded && name !== 'idle';
+  a.anim = name; a.t = 0; a.loop = loop; a.hitIds.clear(); a.hitLanded = a.hitLanded && name !== 'idle'; a.animMul = 1;
+}
+// FULL ANIMATIONS IN SHORT MOVES (2026-12-08, the user: "i dont think all the characters are using theyre full sprite attack
+// animation"; BUILD IT): a spell's cast ended at 260 ms and a dash card at 320 ms, so the hero's cast (462-990 ms) and swing
+// (396-990 ms) were cut off before their release frames. fitAnim starts the animation and, when it is longer than the move,
+// plays it faster (a.animMul, reset by setAnim) so every frame shows and it ends with the move.
+function fitAnim(a, name, ms, loop = false) {
+  setAnim(a, name, loop);
+  const L = animLen(a, name);
+  if (ms > 0 && L > ms) a.animMul = L / ms;
+}
+// how long a hero's spell cast lasts: the cast animation's own length, at least the old 260 ms and at most 450 ms
+const CAST_FIT = { min: 260, max: 450, dash: 480 };
+// a dash card's swing: the hero's third combo swing, whole, over the dash (at least CAST_FIT.dash ms so a long swing isn't a blur)
+function dashSwing(a) {
+  if (a.kind !== 'player') { setAnim(a, 'attack'); return; }
+  a.castLen = Math.max(a.castLen || 0, CAST_FIT.dash); fitAnim(a, 'atk3', a.castLen);
 }
 function animLen(a, name = a.anim) { return seqDur(animSeq(a, name), animSpeed(a)); }
 function animDone(a) { return !a.loop && a.t >= animLen(a); }
@@ -965,7 +981,9 @@ function castSpell(world, a, sp, link, boost = 1) {
     const fx = DV[a.dir][0], fy = DV[a.dir][1], dx = target.x - a.x, dy = target.y - a.y, along = dx * fx + dy * fy, side = Math.abs(dx * fy - dy * fx);
     if (along <= 0 || side > Math.max(26, along * 0.6)) a.dir = dirTo(dx, dy);
   }
-  a.state = 'cast'; setAnim(a, a.kind === 'player' ? 'cast' : 'attack'); a.castLen = 260; a.hitLanded = false;
+  a.state = 'cast'; a.hitLanded = false;
+  if (a.kind === 'player') { setAnim(a, 'cast'); a.castLen = Math.min(CAST_FIT.max, Math.max(CAST_FIT.min, animLen(a, 'cast'))); fitAnim(a, 'cast', a.castLen); }   // (the whole cast, release pose included)
+  else { setAnim(a, 'attack'); a.castLen = 260; }
   if (boost === 1) world.spellName = { str: sp.name, col: ELEMENTS[el].col, t: 1200, team: a.team };
   if (a.kind === 'player' && !a.pet) {   // a hero's cast: a small sigil at the feet in their Layer's colours (the spell itself keeps its element)
     const HL = heroLayer(a); world.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: HL.bloom }, { x: a.x, y: a.y, r: 9, t: -70, col: HL.inner });
@@ -1014,7 +1032,7 @@ function castSpell(world, a, sp, link, boost = 1) {
       break;
     case 'dash':
       a.dash = { t: 260, speed: 360, hit: new Set(), opts: opts({ launch: 230 }) };
-      a.invuln = 300; a.castLen = 320; setAnim(a, a.kind === 'player' ? 'atk3' : 'attack');
+      a.invuln = 300; a.castLen = 320; dashSwing(a);
       world.fx.push(FXA(fxDir(sp.fx, a.dir), a.x + DV[a.dir][0] * 40, a.y, 1, { filter }));
       break;
     case 'beam': {
@@ -1313,7 +1331,9 @@ function castLayer(world, a) {
   // the Storm (lightning) layer keeps the rainbow circle; the other elements light it in their own colours
   const tint = a.layerEl !== 'lightning' ? [L.body, L.bloom, L.inner, L.mote, L.edge, L.bloom, L.inner, L.body] : null;
   world.circles.push({ x: a.x, y: a.y, t: 0, dur: C + 450, r: LAYER.circle, owner: a, layer: true, tint });
-  world.spellName = { str: `LAYER SKILL — ${L.name.toUpperCase()} TRANSCENDENCE`, col: L.inner, t: C + 1500, team: a.team, big: true };
+  // (look A, 2026-12-08: the element's name big in its own colour, LAYER SKILL · TRANSCENDENCE under it; hud.js drawLayerTitle)
+  world.spellName = { str: `${L.name.toUpperCase()} TRANSCENDENCE`, word: L.name.toUpperCase(), tag: 'LAYER SKILL · TRANSCENDENCE', col: L.bloom, cols: [L.bloom],
+    t: C + 1500, life: C + 1500, team: a.team, big: true, cannon: 0, layerA: true };
   world.timers.push({ t: C, fn: () => layerBurst(world, a) });
   if (typeof layerPowerUp === 'function') layerPowerUp(world, a, C);   // the power-up you can feel: gathering, then the release (layerswords.js)
 }
@@ -1423,7 +1443,9 @@ function castLayered(world, a) {
   world.circles.push({ x: tp.x, y: tp.y, t: 0, dur: C + 500, r: R, layer: true });
   // (2026-12-07, the user: "the same way you did Ki bomb word font and affect i want for layer and a Cool one for the x4": the
   // title is drawn by drawLayeredShout, hud.js: the big words, the cards' names under them, each card's element colour)
-  const title = { str: `LAYERED ×${n}`, sub: picks.map(p => p.name).join(' + '), cols: picks.map(p => ELEMENTS[p.el].col), col: ELEMENTS[picks[0].el].col,
+  // (look A, 2026-12-08, the user: "make sure its using the card names in the attack no need for an = name": the cards' own names
+  // are the big words, each in its element's colour, joined by +; LAYERED ×n sits small under them)
+  const title = { str: picks.map(p => p.name).join(' + '), names: picks.map(p => p.name), tag: `LAYERED ×${n}`, cols: picks.map(p => ELEMENTS[p.el].col), col: ELEMENTS[picks[0].el].col,
     t: C + 1800, life: C + 1800, team: a.team, big: true, cannon: n / 4, layered: n };
   world.spellName = title;
   // each card rises as an element sigil around the circle, then fires

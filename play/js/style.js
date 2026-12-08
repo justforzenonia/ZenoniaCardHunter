@@ -69,6 +69,17 @@ function recolorBank(bank, hairId, outfitId, skinId) {
 const WEAPON_FIX = [[1, [90, 91, 92, 93], -3, -8]];
 for (const [sp, ids, dx, dy] of WEAPON_FIX) for (const W of (D.classes[sp] && D.classes[sp].weapons) || [])
   for (const i of ids) { const f = W.frames[i]; if (f && !f.fixed) { f[4] += dx; f[5] += dy; f.fixed = true; } }
+// ECNE'S OWN MOVES (2026-12-08, the user: "some frames dont even work"; BUILD IT). Her rocket (atk3) was atk2 with one frame
+// changed, and her cast was a somersault through hurt and walk poses (9, 2, 33, 157) which, kept on the ground (groundedCast),
+// flipped her about on the spot. From her own sheet now: the rocket is the bazooka shot of her unused special move (aim, fire,
+// the rocket away, lowering the launcher: skill frames 7, 8, 9, 15, 16), and the cast is just the two-gun volley of her old
+// cast (frames 4-10), standing.
+{ const A = D.classes[4] && D.classes[4].anims;
+  if (A && A.skill && A.cast && !window.ECNE_FIXED) {   // (once: a flag on A itself would show up as an animation)
+    A.atk3 = A.skill.map(s => [7, 8, 9, 15, 16].map((k, j) => [s[k][0], j === 4 ? 132 : 66, s[k][2], s[k][3]]));
+    A.cast = A.cast.map(s => s.slice(4, 11).map(e => [e[0], e[1], e[2], Math.max(e[3], -2)]));
+    window.ECNE_FIXED = true;
+  } }
 const GLOW = {
   arcane: 'hue-rotate(190deg) saturate(1.6) brightness(1.35) drop-shadow(0 0 2px #9fb8ff)',
   spirit: 'hue-rotate(95deg) saturate(1.4) brightness(1.25) drop-shadow(0 0 2px #8fffd0)',
@@ -84,13 +95,17 @@ function holdBlankFrames(anims, frames) {
       out[name] = dirs.map(seq => {
         if (!seq || seq.every(drawn)) return seq;
         let last = seq.find(drawn); if (!last) return seq;
-        return seq.map(e => drawn(e) ? (last = e) : [last[0], e[1], last[2], last[3]]);
+        // (the held entry keeps the blank frame's own number and nudge after it, [4..6], so its effect layer still shows: Daza's
+        // special move has effect-only frames, 54/55, 85/86, 132/133, 172/173; fxEntry below, 2026-12-08)
+        return seq.map(e => drawn(e) ? (last = e) : [last[0], e[1], last[2], last[3], e[0], e[2], e[3]]);
       });
     }
     HELD_ANIMS.set(anims, out);
   }
   return HELD_ANIMS.get(anims);
 }
+// the entry the effect (slash) layer draws: a held blank frame's own one (holdBlankFrames), else the body's
+const fxEntry = e => e && e.length > 6 ? [e[4], e[1], e[5], e[6]] : e;
 // the look you chose in the character maker goes over the class's body (charmake.js)
 function playerBanks(cls, look, wlook) {
   const B0 = classBanks(cls, look, wlook), B = groundedCast(B0), body = look && look.char && charBody(B.body.frames, B.anims, look.char);

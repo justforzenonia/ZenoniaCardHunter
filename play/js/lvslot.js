@@ -76,6 +76,20 @@ function lvCast(game, w, a) {
   if (typeof tpLog === 'function') tpLog(w, sp, '4');
   if (typeof TPRAC === 'object') TPRAC.lv = true;
   try { castSpell(w, a, sp, a.combo > 0 && a.comboT > 0 ? Math.min(10, a.combo) : 0); } finally { if (typeof TPRAC === 'object') TPRAC.lv = false; }
+  lvSkillPose(a);
+}
+// THE HERO'S SPECIAL MOVE (2026-12-08, the user: "i dont think all the characters are using theyre full sprite attack
+// animation"; BUILD IT): every hero sheet has a special move of its own (the 'skill' animation: the Paladin's charging leap,
+// Lu's great slash, Daza's leap, Ecne's bazooka, a power burst for the others) that nothing played. A level card's big cast
+// now plays it, whole, sped up to fit at most LV_POSE.max ms; the hero can't be hurt while it plays (it holds them in place).
+// (heroes on a sheet of their own — Chef Daddy, OmegaKingX, the Archer, the Iron Sentinel — have no such frames: they keep the cast)
+const LV_POSE = { max: 1100 };
+function lvSkillPose(a) {
+  const C = a && CLASSES[a.cls];
+  if (!C || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || C.bodySheet || C.mon) return;
+  const A = actorAnims(a); if (!A.skill || !A.skill.some(s => s && s.length)) return;
+  setAnim(a, 'skill'); const ms = Math.min(LV_POSE.max, animLen(a, 'skill'));
+  a.castLen = Math.max(a.castLen || 0, ms); fitAnim(a, 'skill', ms); a.invuln = Math.max(a.invuln || 0, a.castLen);
 }
 // where the level slot works: out in the world, and in the Training Hall's PRACTICE (2026-12-05, the user: "make sure level
 // cards is also able to be used in training if unlocked"); duels and the other drills keep it resting (levelcast.js)

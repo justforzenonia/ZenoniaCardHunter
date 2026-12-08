@@ -2812,7 +2812,7 @@ const FGUIDE_PAGES = [
     'Pick all three and your fusion card joins too: the LAYERED x4, ending in the FUSION BLADE.',
     'Or, with nothing picked, hold V: your fusion card raises the GUARDIAN HALO, which takes hits for you.',
     'Either way the fusion card works once per Layer; a stronger card hits harder and holds longer.',
-    'ONE MAN ARMY: a chance as you transcend. A x4 cut-in, then the cards fight beside you.'] },
+    'ONE MAN ARMY: a chance as you transcend. A circuit field opens; your cards circle it, and lances hit every foe inside.'] },
 ];
 const FGUIDE = { x: 90, y: 60, w: 460, h: 230, btn: { x: 14, y: 12, w: 132, h: 14 } };   // (top left: clear of the slots and the card grid)
 function fguideOpen(m) { m.guide = { page: 0, t: performance.now() }; }

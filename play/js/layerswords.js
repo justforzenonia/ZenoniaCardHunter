@@ -230,9 +230,9 @@ function layerPowerUp(world, a, C) {
   for (let k = 1; k <= 6; k++) world.timers.push({ t: C * k / 7, fn: () => { world.shake = Math.max(world.shake || 0, 0.6 + k * 0.45); } });   // the rumble builds
   world.timers.push({ t: C, fn: () => {
     if (a.dead) return;
-    world.flash = { t: 0, dur: 360, col: '#ffffff' }; world.shake = Math.max(world.shake || 0, 7); world.hitStop = Math.max(world.hitStop || 0, 110);
+    world.flash = { t: 0, dur: 300, col: '#ffffff' }; world.shake = Math.max(world.shake || 0, 4); world.hitStop = Math.max(world.hitStop || 0, 110);
     for (let k = 0; k < 3; k++) world.rings.push({ x: a.x, y: a.y, r: 40 + k * 34, t: -k * 80, col: k === 1 ? L.bloom : L.mote });
-    for (let i = 0; i < 26; i++) { const an = Math.random() * Math.PI * 2, v = rand(140, 330); world.particles.push({ x: a.x, y: a.y - 16, vx: Math.cos(an) * v, vy: Math.sin(an) * v * 0.65 - 30, t: 0, life: rand(300, 650), col: i % 3 ? L.mote : L.inner, size: rand(1.4, 2.6), streak: true, drag: 0.92 }); }
+    for (let i = 0; i < 16; i++) { const an = Math.random() * Math.PI * 2, v = rand(70, 160); world.particles.push({ x: a.x, y: a.y - 16, vx: Math.cos(an) * v, vy: Math.sin(an) * v * 0.65 - 30, t: 0, life: rand(300, 600), col: i % 3 ? L.mote : L.inner, size: rand(1.2, 2), drag: 0.92 }); }   // (look A: soft square motes, no streaks)
   } });
 }
 // a column of light standing on (x, base): soft across, and soft along its height too, swelling in from the ground and thinning
@@ -249,26 +249,32 @@ function drawLayerPower(a, now) {
   const P = a.lpow; if (!P) return; const e = now - P.t0, C = P.C, end = C + LPOW.release; if (e > end) { a.lpow = null; return; } if (e < 0) return;
   const L = layerPal(a), hx = a.x, hy = a.y - 16, charge = Math.min(1, e / C), out = e > C ? (e - C) / LPOW.release : 0;
   ctx.save();
-  ctx.fillStyle = `rgba(4,2,16,${0.38 * charge * (1 - out)})`; ctx.fillRect(hx - 700, hy - 500, 1400, 1000);   // the world holds its breath
+  // (look A: the Layer circle already dims the world, world.js; this second veil on top of it made the screen near black)
   ctx.globalCompositeOperation = 'lighter';
-  if (e <= C) {   // gathering: motes stream in, the column thickens
-    for (let i = 0; i < LPOW.motes; i++) {
-      const an = i / LPOW.motes * Math.PI * 2 + i * 0.7, q = ((now / 520) + i / LPOW.motes * 3.1) % 1, rr = 90 * (1 - q), x = hx + Math.cos(an) * rr, y = hy + Math.sin(an) * rr * 0.6;
-      ctx.strokeStyle = i % 3 ? L.mote : L.bloom; ctx.globalAlpha = 0.25 + 0.6 * q * charge; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(an) * 7, y + Math.sin(an) * 4.2); ctx.stroke();
+  // (2026-12-08, the user: "redesign the font used for layer its bad" "and effects", picked look A: a soft column of the element's
+  // light on the hero, square pixel motes drifting up off the ground, and a thin double ring on the ground in the element's colours;
+  // the streaks rushing in and the speed lines tearing out are gone)
+  const mote = (x, y, s, col, al) => { ctx.globalAlpha = al; ctx.fillStyle = col; ctx.fillRect(Math.round(x), Math.round(y), s, s); };
+  const rings = (rx, al) => {
+    ctx.lineWidth = 1; ctx.globalAlpha = al; ctx.strokeStyle = L.edge; ctx.beginPath(); ctx.ellipse(hx, a.y + 2, rx, rx / 3, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = al * 0.6; ctx.strokeStyle = L.inner; ctx.beginPath(); ctx.ellipse(hx, a.y + 2, rx + 6, (rx + 6) / 3, 0, 0, Math.PI * 2); ctx.stroke();
+  };
+  if (e <= C) {   // gathering: the column thickens, motes drift up off the ground round the hero, the double ring draws in tight
+    lpowColumn(hx, a.y + 2, 80, 6 + 12 * charge, L.glow, 0.2 + 0.35 * charge);
+    const n = Math.round(6 + 12 * charge);
+    for (let i = 0; i < n; i++) {
+      const q = ((now / 1400) + i * 0.618) % 1, sx = Math.sin(i * 12.9898) * 0.5, x = hx + sx * 36 + Math.sin(q * 5 + i) * 1.5, y = a.y + 2 - q * 64;
+      mote(x, y, i % 4 === 0 ? 2 : 1, i % 3 ? L.mote : '#ffffff', (1 - q) * (0.5 + 0.5 * charge));
     }
-    ctx.globalAlpha = 1;
-    lpowColumn(hx, a.y + 2, 90, 6 + 14 * charge, L.glow, 0.25 + 0.4 * charge);
-    const rg = ctx.createRadialGradient(hx, a.y, 0, hx, a.y, 40 * (1.4 - charge * 0.6)); rg.addColorStop(0, `rgba(${L.glow},${0.5 * charge})`); rg.addColorStop(1, `rgba(${L.glow},0)`); ctx.fillStyle = rg; ctx.beginPath(); ctx.ellipse(hx, a.y, 40, 14, 0, 0, Math.PI * 2); ctx.fill();
-  } else {   // the release: the column shoots into the sky and speed lines tear outward
+    rings(34 - 10 * charge, 0.35 + 0.45 * charge);
+  } else {   // the release: the column shoots into the sky, the double ring opens out and the motes rise faster, then all fade
     const f = 1 - out, up = Math.min(1, out * 3 + 0.3);   // the column shoots up past the top of the screen, fading into the sky long before its end
-    lpowColumn(hx, a.y + 2, 420 * up, 24 * f + 5, L.glow, 0.7 * f);
-    lpowColumn(hx, a.y + 2, 380 * up, 8 * f + 2, cssRgba(L.inner).slice(0, 3).join(','), 0.55 * f);   // (its core in the element's palest colour, not white)
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < 22; i++) {
-      const an = i / 22 * Math.PI * 2 + (i % 3) * 0.13, r0 = 18 + out * 140, r1 = r0 + 26 + (i % 4) * 9;
-      ctx.strokeStyle = i % 2 ? L.mote : L.bloom; ctx.globalAlpha = f * 0.7;
-      ctx.beginPath(); ctx.moveTo(hx + Math.cos(an) * r0, hy + Math.sin(an) * r0 * 0.6); ctx.lineTo(hx + Math.cos(an) * r1, hy + Math.sin(an) * r1 * 0.6); ctx.stroke();
+    lpowColumn(hx, a.y + 2, 420 * up, 20 * f + 5, L.glow, 0.6 * f);
+    lpowColumn(hx, a.y + 2, 380 * up, 7 * f + 2, cssRgba(L.inner).slice(0, 3).join(','), 0.5 * f);   // (its core in the element's palest colour, not white)
+    rings(24 + out * 70, 0.8 * f);
+    for (let i = 0; i < 18; i++) {
+      const q = Math.min(1, out * 1.6 + (i % 6) * 0.05), sx = Math.sin(i * 12.9898) * 0.5, x = hx + sx * 44, y = a.y - 4 - q * 90 - (i % 3) * 6;
+      mote(x, y, i % 4 === 0 ? 2 : 1, i % 3 ? L.mote : '#ffffff', f * (1 - q * 0.6));
     }
   }
   ctx.restore();

@@ -4588,9 +4588,9 @@ function layerPowerUp(world, a, C) {
   for (let k = 1; k <= 6; k++) world.timers.push({ t: C * k / 7, fn: () => { world.shake = Math.max(world.shake || 0, 0.6 + k * 0.45); } });   // the rumble builds
   world.timers.push({ t: C, fn: () => {
     if (a.dead) return;
-    world.flash = { t: 0, dur: 360, col: '#ffffff' }; world.shake = Math.max(world.shake || 0, 7); world.hitStop = Math.max(world.hitStop || 0, 110);
+    world.flash = { t: 0, dur: 300, col: '#ffffff' }; world.shake = Math.max(world.shake || 0, 4); world.hitStop = Math.max(world.hitStop || 0, 110);
     for (let k = 0; k < 3; k++) world.rings.push({ x: a.x, y: a.y, r: 40 + k * 34, t: -k * 80, col: k === 1 ? L.bloom : L.mote });
-    for (let i = 0; i < 26; i++) { const an = Math.random() * Math.PI * 2, v = rand(140, 330); world.particles.push({ x: a.x, y: a.y - 16, vx: Math.cos(an) * v, vy: Math.sin(an) * v * 0.65 - 30, t: 0, life: rand(300, 650), col: i % 3 ? L.mote : L.inner, size: rand(1.4, 2.6), streak: true, drag: 0.92 }); }
+    for (let i = 0; i < 16; i++) { const an = Math.random() * Math.PI * 2, v = rand(70, 160); world.particles.push({ x: a.x, y: a.y - 16, vx: Math.cos(an) * v, vy: Math.sin(an) * v * 0.65 - 30, t: 0, life: rand(300, 600), col: i % 3 ? L.mote : L.inner, size: rand(1.2, 2), drag: 0.92 }); }   // (look A: soft square motes, no streaks)
   } });
 }
 // a column of light standing on (x, base): soft across, and soft along its height too, swelling in from the ground and thinning
@@ -4607,26 +4607,32 @@ function drawLayerPower(a, now) {
   const P = a.lpow; if (!P) return; const e = now - P.t0, C = P.C, end = C + LPOW.release; if (e > end) { a.lpow = null; return; } if (e < 0) return;
   const L = layerPal(a), hx = a.x, hy = a.y - 16, charge = Math.min(1, e / C), out = e > C ? (e - C) / LPOW.release : 0;
   ctx.save();
-  ctx.fillStyle = `rgba(4,2,16,${0.38 * charge * (1 - out)})`; ctx.fillRect(hx - 700, hy - 500, 1400, 1000);   // the world holds its breath
+  // (look A: the Layer circle already dims the world, world.js; this second veil on top of it made the screen near black)
   ctx.globalCompositeOperation = 'lighter';
-  if (e <= C) {   // gathering: motes stream in, the column thickens
-    for (let i = 0; i < LPOW.motes; i++) {
-      const an = i / LPOW.motes * Math.PI * 2 + i * 0.7, q = ((now / 520) + i / LPOW.motes * 3.1) % 1, rr = 90 * (1 - q), x = hx + Math.cos(an) * rr, y = hy + Math.sin(an) * rr * 0.6;
-      ctx.strokeStyle = i % 3 ? L.mote : L.bloom; ctx.globalAlpha = 0.25 + 0.6 * q * charge; ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(an) * 7, y + Math.sin(an) * 4.2); ctx.stroke();
+  // (2026-12-08, the user: "redesign the font used for layer its bad" "and effects", picked look A: a soft column of the element's
+  // light on the hero, square pixel motes drifting up off the ground, and a thin double ring on the ground in the element's colours;
+  // the streaks rushing in and the speed lines tearing out are gone)
+  const mote = (x, y, s, col, al) => { ctx.globalAlpha = al; ctx.fillStyle = col; ctx.fillRect(Math.round(x), Math.round(y), s, s); };
+  const rings = (rx, al) => {
+    ctx.lineWidth = 1; ctx.globalAlpha = al; ctx.strokeStyle = L.edge; ctx.beginPath(); ctx.ellipse(hx, a.y + 2, rx, rx / 3, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = al * 0.6; ctx.strokeStyle = L.inner; ctx.beginPath(); ctx.ellipse(hx, a.y + 2, rx + 6, (rx + 6) / 3, 0, 0, Math.PI * 2); ctx.stroke();
+  };
+  if (e <= C) {   // gathering: the column thickens, motes drift up off the ground round the hero, the double ring draws in tight
+    lpowColumn(hx, a.y + 2, 80, 6 + 12 * charge, L.glow, 0.2 + 0.35 * charge);
+    const n = Math.round(6 + 12 * charge);
+    for (let i = 0; i < n; i++) {
+      const q = ((now / 1400) + i * 0.618) % 1, sx = Math.sin(i * 12.9898) * 0.5, x = hx + sx * 36 + Math.sin(q * 5 + i) * 1.5, y = a.y + 2 - q * 64;
+      mote(x, y, i % 4 === 0 ? 2 : 1, i % 3 ? L.mote : '#ffffff', (1 - q) * (0.5 + 0.5 * charge));
     }
-    ctx.globalAlpha = 1;
-    lpowColumn(hx, a.y + 2, 90, 6 + 14 * charge, L.glow, 0.25 + 0.4 * charge);
-    const rg = ctx.createRadialGradient(hx, a.y, 0, hx, a.y, 40 * (1.4 - charge * 0.6)); rg.addColorStop(0, `rgba(${L.glow},${0.5 * charge})`); rg.addColorStop(1, `rgba(${L.glow},0)`); ctx.fillStyle = rg; ctx.beginPath(); ctx.ellipse(hx, a.y, 40, 14, 0, 0, Math.PI * 2); ctx.fill();
-  } else {   // the release: the column shoots into the sky and speed lines tear outward
+    rings(34 - 10 * charge, 0.35 + 0.45 * charge);
+  } else {   // the release: the column shoots into the sky, the double ring opens out and the motes rise faster, then all fade
     const f = 1 - out, up = Math.min(1, out * 3 + 0.3);   // the column shoots up past the top of the screen, fading into the sky long before its end
-    lpowColumn(hx, a.y + 2, 420 * up, 24 * f + 5, L.glow, 0.7 * f);
-    lpowColumn(hx, a.y + 2, 380 * up, 8 * f + 2, cssRgba(L.inner).slice(0, 3).join(','), 0.55 * f);   // (its core in the element's palest colour, not white)
-    ctx.lineWidth = 1.4;
-    for (let i = 0; i < 22; i++) {
-      const an = i / 22 * Math.PI * 2 + (i % 3) * 0.13, r0 = 18 + out * 140, r1 = r0 + 26 + (i % 4) * 9;
-      ctx.strokeStyle = i % 2 ? L.mote : L.bloom; ctx.globalAlpha = f * 0.7;
-      ctx.beginPath(); ctx.moveTo(hx + Math.cos(an) * r0, hy + Math.sin(an) * r0 * 0.6); ctx.lineTo(hx + Math.cos(an) * r1, hy + Math.sin(an) * r1 * 0.6); ctx.stroke();
+    lpowColumn(hx, a.y + 2, 420 * up, 20 * f + 5, L.glow, 0.6 * f);
+    lpowColumn(hx, a.y + 2, 380 * up, 7 * f + 2, cssRgba(L.inner).slice(0, 3).join(','), 0.5 * f);   // (its core in the element's palest colour, not white)
+    rings(24 + out * 70, 0.8 * f);
+    for (let i = 0; i < 18; i++) {
+      const q = Math.min(1, out * 1.6 + (i % 6) * 0.05), sx = Math.sin(i * 12.9898) * 0.5, x = hx + sx * 44, y = a.y - 4 - q * 90 - (i % 3) * 6;
+      mote(x, y, i % 4 === 0 ? 2 : 1, i % 3 ? L.mote : '#ffffff', f * (1 - q * 0.6));
     }
   }
   ctx.restore();
@@ -6416,7 +6422,7 @@ function castForm(world, a, sp, tp, base, opts, filter, FXA, ahead) {
     },
     dash: (t, speed, f, backward, o) => {
       if (backward) a.dir = (a.dir + 2) % 4;
-      a.dash = { t, speed, hit: new Set(), opts: opts(Object.assign({ base: base * f, launch: 230 }, o)) }; a.invuln = Math.max(a.invuln || 0, t + 40); a.castLen = Math.max(a.castLen || 0, t + 60); a.state = 'cast'; setAnim(a, a.kind === 'player' ? 'atk3' : 'attack');
+      a.dash = { t, speed, hit: new Set(), opts: opts(Object.assign({ base: base * f, launch: 230 }, o)) }; a.invuln = Math.max(a.invuln || 0, t + 40); a.castLen = Math.max(a.castLen || 0, t + 60); a.state = 'cast'; dashSwing(a);   // (the whole swing over the dash: combat.js)
       world.fx.push(FXA(fxDir(sp.fx, a.dir), a.x + DV[a.dir][0] * 40, a.y, 1, { filter }));
     },
     blink: () => {
@@ -7796,7 +7802,7 @@ function netSnapshot(game, w) {
   if (!netShareable(w)) return { at: performance.now(), clock: game.profile.clock, host: sendHost ? game.profile : undefined, gp: profs, away: true, acts: [], fl: [], rw, trades: Object.values(N.trades || {}) };   // (indoors: friends wait outside)
   const acts = w.actors.filter(a => !a.remove && (a.kind === 'player' || a.kind === 'monster' || a.kind === 'npc') && near(a)).map(a => ({
     i: netIdOf(a), k: a.kind, who: a === p ? 'h' : a.netGid || 0, sp: a.sp, tr: a.tier, npc: a.npc, pid: a.heroPartner ? (partnerOf(game.profile) || {}).id : a.netPartner || 0, ppt: a.heroPartner ? (partnerOf(game.profile) || {}).paint : a.netPartner ? a.netPaint : undefined, pet: !!a.pet && !a.heroPartner && !a.netPartner, nb: !!a.npcBody,
-    x: Math.round(a.x), y: Math.round(a.y), z: Math.round(a.z || 0), d: a.dir, an: a.anim, t: Math.round(a.t || 0), lp: a.loop, hp: Math.round(a.hp), mh: a.maxHp, mp: Math.round(a.mp || 0), mm: a.maxMp,
+    x: Math.round(a.x), y: Math.round(a.y), z: Math.round(a.z || 0), d: a.dir, an: a.anim, t: Math.round(a.t || 0), am: a.animMul > 1 ? Math.round(a.animMul * 100) / 100 : undefined, lp: a.loop, hp: Math.round(a.hp), mh: a.maxHp, mp: Math.round(a.mp || 0), mm: a.maxMp,
     dd: !!a.dead, lv: a.kind === 'player' ? a.lv : undefined, lc: a.kind === 'player' ? a.layerChoice : undefined, gq: a.kind === 'player' && a.gstPct < 100 ? a.gstPct : undefined, ct: a.kind === 'player' && a.counterT > 0 ? Math.round(a.counterT) : undefined, cw: a.crushWind > 0 ? Math.round(a.crushWind) : undefined, fg: a.fgUp > 0 ? Math.round(a.fgSt) : undefined, wu: a.kind === 'monster' && a.windup ? [Math.round(a.windup.t), a.windup.small ? 1 : 0] : undefined, ss: a.kind === 'monster' && a.status ? Object.keys(a.status).filter(k => a.status[k]).map(k => { const v = a.status[k], t = typeof v === 'number' ? v : v && v.t; return t > 0 && t < 1e6 ? `${k}:${Math.round(t)}` : k; }).join(',') || undefined : undefined,   /* (with the ms left, so a friend sees the status timer lines: statustimer.js) */ ru: a.rushUntil > performance.now() ? Math.round(a.rushUntil - performance.now()) : undefined, rc: a.rushUntil > performance.now() ? a.rush || 0 : undefined, fr: a.foeRole || undefined, fa: a.arAim > 0 && a.arAt ? [Math.round(a.arAim), Math.round(a.arAt.x), Math.round(a.arAt.y)] : a.shCast > 0 ? [Math.round(a.shCast)] : undefined, fc: a.fcCharge ? [+a.fcCharge.dx.toFixed(3), +a.fcCharge.dy.toFixed(3), Math.round(a.fcCharge.len), a.fcCharge.wind ? Math.round(a.fcCharge.t) : -1] : undefined, lb: a.label || (a.heroPartner ? (partnerOf(game.profile) || {}).name : undefined), mk: a.netGid ? a.marker : undefined, b: !!a.boss, kt: a.kit || undefined, wk: a.wildKit || undefined, sc: a.scale, al: !!a.ally, tc: Math.round(a.transcend || 0), le: a.layerEl, dr: a.driving || null, vd: a.vDir, vl: a.driving ? (a.vLook || (a === p ? [garageOf(game.profile).paint[a.driving], garageOf(game.profile).tint[a.driving]] : undefined)) : undefined, rd: !!a.riding, st: a.state, rh: a.kind === 'player' && a.dead ? Math.round(a.reviveHold || 0) : undefined, nf: sendHost && (a.role || a.wanderer || a.storyNpc) ? netNpcInfo(a) : undefined })).map(netSlim);
   const fl = []; for (const f of w.floats || []) if (!f.netSent) { f.netSent = true; fl.push({ x: Math.round(f.x), y: Math.round(f.y), s: f.str, c: f.col, z: f.size }); }
   const vis = netVisPack(w, near);
@@ -8007,7 +8013,7 @@ function netApply(game, w, S, dt) {   // (w can change: the host went down a bla
       keep.add(s.i); let a = N.acts[s.i];
       if (!a) a = N.acts[s.i] = netMake(game, s, S); if (!a) continue;
       a.tx = s.x; a.ty = s.y; if (s.lv != null) a.lv = s.lv; if (s.mk) a.marker = s.mk;   // (the level on each hero's panel)
-      Object.assign(a, { z: s.z, dir: s.d, anim: s.an, t: s.t, loop: s.lp, hp: s.hp, maxHp: s.mh, dead: s.dd, label: s.lb, layerChoice: s.lc || a.layerChoice, gstPct: s.gq, counterT: s.ct, crushWind: s.cw, fgUp: s.fg != null ? 1 : 0, fgSt: s.fg, windup: s.wu ? { t: s.wu[0], small: !!s.wu[1], net: true } : null, /* (a spell wind-up: the boss telegraph or the small ! chip, foewindup.js; drawn only, the host casts) */ status: s.ss ? Object.fromEntries(s.ss.split(',').map(e => { const [k, ms] = e.split(':'), t = ms ? +ms : 9e9; return [k, k === 'burn' || k === 'poison' ? { t, dps: 0 } : t]; })) : {}, /* (the host's statuses, for the chips by the bar: world.js; placeholders, the host runs them) */ rushUntil: s.ru ? performance.now() + s.ru : 0, rush: s.rc || 0, foeRole: s.fr || null, arAim: s.fr === 'archer' && s.fa ? s.fa[0] : 0, arAt: s.fr === 'archer' && s.fa ? { x: s.fa[1], y: s.fa[2] } : null, shCast: s.fr === 'shaman' && s.fa ? s.fa[0] : 0, fcLane: s.fc ? { dx: s.fc[0], dy: s.fc[1], len: s.fc[2], wind: s.fc[3] >= 0, t: s.fc[3] } : null, boss: s.b, scale: s.sc, transcend: s.tc, layerEl: s.le, driving: s.dr, vDir: s.vd, vLook: s.vl, riding: s.rd, state: s.st });
+      Object.assign(a, { z: s.z, dir: s.d, anim: s.an, t: s.t, animMul: s.am || 1, loop: s.lp, hp: s.hp, maxHp: s.mh, dead: s.dd, label: s.lb, layerChoice: s.lc || a.layerChoice, gstPct: s.gq, counterT: s.ct, crushWind: s.cw, fgUp: s.fg != null ? 1 : 0, fgSt: s.fg, windup: s.wu ? { t: s.wu[0], small: !!s.wu[1], net: true } : null, /* (a spell wind-up: the boss telegraph or the small ! chip, foewindup.js; drawn only, the host casts) */ status: s.ss ? Object.fromEntries(s.ss.split(',').map(e => { const [k, ms] = e.split(':'), t = ms ? +ms : 9e9; return [k, k === 'burn' || k === 'poison' ? { t, dps: 0 } : t]; })) : {}, /* (the host's statuses, for the chips by the bar: world.js; placeholders, the host runs them) */ rushUntil: s.ru ? performance.now() + s.ru : 0, rush: s.rc || 0, foeRole: s.fr || null, arAim: s.fr === 'archer' && s.fa ? s.fa[0] : 0, arAt: s.fr === 'archer' && s.fa ? { x: s.fa[1], y: s.fa[2] } : null, shCast: s.fr === 'shaman' && s.fa ? s.fa[0] : 0, fcLane: s.fc ? { dx: s.fc[0], dy: s.fc[1], len: s.fc[2], wind: s.fc[3] >= 0, t: s.fc[3] } : null, boss: s.b, scale: s.sc, transcend: s.tc, layerEl: s.le, driving: s.dr, vDir: s.vd, vLook: s.vl, riding: s.rd, state: s.st });
       if (s.mp != null) { a.mp = s.mp; a.maxMp = s.mm || a.maxMp; }
       if (s.nf) Object.assign(a, s.nf);
       a.reviveHold = s.rh || 0;   // (the ring over a fallen friend)
@@ -10376,6 +10382,20 @@ function lvCast(game, w, a) {
   if (typeof tpLog === 'function') tpLog(w, sp, '4');
   if (typeof TPRAC === 'object') TPRAC.lv = true;
   try { castSpell(w, a, sp, a.combo > 0 && a.comboT > 0 ? Math.min(10, a.combo) : 0); } finally { if (typeof TPRAC === 'object') TPRAC.lv = false; }
+  lvSkillPose(a);
+}
+// THE HERO'S SPECIAL MOVE (2026-12-08, the user: "i dont think all the characters are using theyre full sprite attack
+// animation"; BUILD IT): every hero sheet has a special move of its own (the 'skill' animation: the Paladin's charging leap,
+// Lu's great slash, Daza's leap, Ecne's bazooka, a power burst for the others) that nothing played. A level card's big cast
+// now plays it, whole, sped up to fit at most LV_POSE.max ms; the hero can't be hurt while it plays (it holds them in place).
+// (heroes on a sheet of their own — Chef Daddy, OmegaKingX, the Archer, the Iron Sentinel — have no such frames: they keep the cast)
+const LV_POSE = { max: 1100 };
+function lvSkillPose(a) {
+  const C = a && CLASSES[a.cls];
+  if (!C || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || C.bodySheet || C.mon) return;
+  const A = actorAnims(a); if (!A.skill || !A.skill.some(s => s && s.length)) return;
+  setAnim(a, 'skill'); const ms = Math.min(LV_POSE.max, animLen(a, 'skill'));
+  a.castLen = Math.max(a.castLen || 0, ms); fitAnim(a, 'skill', ms); a.invuln = Math.max(a.invuln || 0, a.castLen);
 }
 // where the level slot works: out in the world, and in the Training Hall's PRACTICE (2026-12-05, the user: "make sure level
 // cards is also able to be used in training if unlocked"); duels and the other drills keep it resting (levelcast.js)

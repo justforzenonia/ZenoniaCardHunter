@@ -353,10 +353,10 @@ function drawPlayerPreview(cls, look, wlook, anim, dir, x, y, scale, now, center
   ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
   if (B.aura) drawAura(0, 0, B.aura, now);
   if (B.focus && dir === 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // (facing away: behind him)
-  const order = (weaponBehind(cls, dir, anim) ? [B.weapon, B.body, B.fx] : [B.body, B.weapon, B.fx]).filter(Boolean);
+  const order = (weaponBehind(cls, dir, anim, e && e[0]) ? [B.weapon, B.body, B.fx] : [B.body, B.weapon, B.fx]).filter(Boolean);
   for (const b of order) {
     if (b === B.weapon && B.glow) { ctx.save(); ctx.filter = B.glow; drawBankFrame(b, e, 0, 0); ctx.restore(); }
-    else drawBankFrame(b, e, 0, 0);
+    else drawBankFrame(b, b === B.fx ? fxEntry(e) : e, 0, 0);
   }
   if (B.focus && dir !== 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // the orb / tome held in the hand
   ctx.restore();

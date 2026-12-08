@@ -23,8 +23,11 @@ const LAYER_SKILLS = {
   iron:    { name: 'Iron Bubble',     max: 3, cost: [60, 130, 210],          desc: l => `shield stamina ${100 + 25 * l}${l ? `, refills ${20 * l}% faster` : ''}` },
   sburst:  { name: 'Shield Burst',    max: 3, cost: [80, 160, 260],          desc: l => `let go of a full shield: a ${l ? [0, 100, 140, 180][l] + '% ' : ''}blast round you` },
   recover: { name: 'Recovery',        max: 3, cost: [80, 160, 260],          desc: l => `cooldown ${Math.round(30 * (1 - 0.1 * l))} s · exhausted ${+(LAYER.exhaustDur / 1000 * (1 - 0.25 * l)).toFixed(2)} s` },
-  // ONE MAN ARMY (onemanarmy.js, 2026-12-07): 1000 XP a level, a 10% chance at level 0, +5% a level, 75% at level 13
-  army:    { name: 'One Man Army',    max: 13, cost: Array(13).fill(1000),    desc: l => `${10 + 5 * l}% chance: fusion cards fight above you` },
+  // ONE MAN ARMY (onemanarmy.js, 2026-12-07): 300 XP a level (2026-12-08, the user: "cut the upgrade needed for one man army from 1000
+  // to 300"; it was 1000), a 10% chance at level 0, +5% a level, 75% at level 13
+  // (2026-12-08, rebuilt: a circuit field on the ground, the fusion card's cards circling its rim, lances from all round it into every
+  // foe inside; at 13 the field is bigger and fires twice the lances: onemanarmy.js)
+  army:    { name: 'One Man Army',    max: 13, cost: Array(13).fill(300),     desc: l => l >= 13 ? '75% · grand field, 2× lances' : `${10 + 5 * l}% chance: a circuit field of lances` },
 };
 const LAYER_SK_KEYS = Object.keys(LAYER_SKILLS);
 const LAYER_UNLOCK = ['burst', 'strike', 'ascend', 'sburst'];   // these do nothing at level 0

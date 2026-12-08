@@ -860,18 +860,61 @@ function drawCannonShout(s, now) {
 // under them. ×4, every card and the fusion card, has its own finisher: speed lines, 四層 ("four layers") cut in gold above
 // the words, and the words in white with four glowing ghosts of them, one in each card's colour, circling in from apart until they
 // settle behind the white; the names under them in gold. (combat.js castLayered sets world.spellName.layered)
-function drawLayeredShout(s, now) {
-  const age = s.life - s.t, x = VW / 2, y = 84, slam = Math.max(0, 1 - age / 150), fade = Math.min(1, s.t / 300), n = s.layered;
-  const cols = s.cols && s.cols.length ? s.cols : [s.col], calm = Math.max(0.25, 1 - age / 900);
-  // (x4: the plain call-out while the circle builds; the anime finisher takes over just before the blast, layerfinisher.js)
-  const pw = n / 4;
-  cannonBand(x, y, 195, 0.72 * fade);
-  cols.forEach((c, i) => cannonGlow(x + (i - (cols.length - 1) / 2) * 60, y, 110 + 40 * n, c, (0.18 + 0.08 * n) * calm * fade));
-  ctx.save(); ctx.globalAlpha = fade; ctx.translate(x, y); const sc = (1 + 0.08 * n) * (1 + (0.6 + pw) * slam); ctx.scale(sc, sc);
-  cannonLetters(s.str, 9.5 + 0.5 * n, s.col, 0.5 + 0.3 * n, (0.2 + 0.35 * n) * Math.max(0, 1 - age / 700), now); ctx.restore();
-  if (s.sub) { ctx.save(); ctx.globalAlpha = fade; text(s.sub, x, y + 19, '#f0ecff', Math.max(7, fitSize(s.sub, 380, 8, 7))); ctx.restore(); }
+// LOOK A (2026-12-08, the user: "redesign the font used for layer its bad", then picked look A from three mock-ups, "make sure its
+// using the card names in the attack no need for an = name"). The round font set as one string ran letters together (DIVINE read
+// DMNE) and per-letter spacing left uneven holes (LA YER ED), so the words are now laid out letter by letter at an even gap. Every
+// Layer title: a dark band, a soft glow in each card's colour, the big words between two gold rules with a gem at each end, and a
+// small line under them. Transforming: the element's name (DIVINE) over LAYER SKILL · TRANSCENDENCE. Layering: the cards' own
+// names, each in its element's colour, joined by +, over LAYERED ×n; too long for one line, they go on two.
+const LTITLE = { y: 84, size: 20, nameSize: 15, minSize: 10, gap: 0.11, maxW: 300, rule: '#e0a63a', ruleLite: 'rgba(255,233,200,0.5)', gemEdge: '#3a2408', tagCol: '#ffe9c8', slamMs: 150, fadeMs: 300 };
+const LTITLE_EDGE = 'rgba(16,10,6,0.95)';
+// one line of coloured runs [{ t, col }], centred on 0; returns its width (draw false: measure only)
+function ltRun(runs, size, gap, shake, now, draw = true) {
+  const chars = []; for (const r of runs) for (const c of [...r.t]) chars.push({ c, col: r.col, w: textW(c, size) });
+  const tw = chars.reduce((s, q) => s + q.w, 0) + gap * Math.max(0, chars.length - 1);
+  if (draw) { let cx = -tw / 2; chars.forEach((q, i) => { if (q.c !== ' ') drawPix(pixText(q.c, fontPx(size), 700, shadeOf(q.col), LTITLE_EDGE), cx + q.w / 2 + Math.sin(now / 37 + i * 2.1) * shake, Math.cos(now / 29 + i * 1.3) * shake, 'center'); cx += q.w + gap; }); }
+  return tw;
 }
-{ const base = drawCannonShout; drawCannonShout = (s, now) => s && s.layered ? drawLayeredShout(s, now) : base(s, now); }
+function ltGem(dx, dy, r, fill) {   // a small pixel diamond: a dark edge round the card's colour
+  dx = Math.round(dx); dy = Math.round(dy);
+  for (let j = -r; j <= r; j++) { const hw = r - Math.abs(j); ctx.fillStyle = LTITLE.gemEdge; ctx.fillRect(dx - hw - 1, dy + j, hw * 2 + 3, 1); }
+  for (let j = -r + 1; j <= r - 1; j++) { const hw = r - 1 - Math.abs(j); ctx.fillStyle = fill; ctx.fillRect(dx - hw, dy + j, hw * 2 + 1, 1); }
+}
+function drawLayerTitle(s, now) {
+  const T = LTITLE, age = s.life - s.t, x = VW / 2, y = T.y, slam = Math.max(0, 1 - age / T.slamMs), fade = Math.min(1, s.t / T.fadeMs), calm = Math.max(0.3, 1 - age / 900);
+  const cols = s.cols && s.cols.length ? s.cols : [s.col];
+  // the big words: the element's name, or the cards' names; long ones shrink, then go on two lines
+  let lines;
+  if (s.names && s.names.length) {
+    const runsOf = (list, off = 0) => list.flatMap((nm, i) => [...(i ? [{ t: ' + ', col: '#ffffff' }] : []), { t: nm.toUpperCase(), col: cols[off + i] || s.col }]);
+    let size = T.nameSize; const one = runsOf(s.names);
+    while (size > T.minSize && ltRun(one, size, size * T.gap, 0, now, false) > T.maxW) size -= 0.5;
+    if (ltRun(one, size, size * T.gap, 0, now, false) <= T.maxW) lines = [{ runs: one, size }];
+    else { const h = Math.ceil(s.names.length / 2), a = runsOf(s.names.slice(0, h)), b = runsOf(s.names.slice(h), h); size = T.nameSize - 2;
+      while (size > T.minSize && Math.max(ltRun(a, size, size * T.gap, 0, now, false), ltRun(b, size, size * T.gap, 0, now, false)) > T.maxW) size -= 0.5;
+      lines = [{ runs: a, size }, { runs: b, size }]; }
+  } else lines = [{ runs: [{ t: s.word || s.str, col: s.col }], size: T.size }];
+  const lh = lines.map(L => L.size + 3), H = lh.reduce((p, q) => p + q, 0), W = Math.max(...lines.map(L => ltRun(L.runs, L.size, L.size * T.gap, 0, now, false)));
+  const top = y - 10, bot = top + H + 14, hw = Math.min(T.maxW / 2 + 16, W / 2 + 16);
+  cannonBand(x, y + (H - 20) / 2, Math.max(170, hw + 40), 0.78 * fade);
+  cols.forEach((c, i) => cannonGlow(x + (i - (cols.length - 1) / 2) * 70, y + 4, 150, c, 0.26 * calm * fade));
+  ctx.save(); ctx.globalAlpha = fade;
+  // the gold rules and their gems (the first card's colour on the left, the last's on the right)
+  for (const ry of [top - 3, bot - 1]) {
+    ctx.fillStyle = T.rule; ctx.fillRect(Math.round(x - hw), ry, Math.round(hw * 2), 1);
+    ctx.fillStyle = T.ruleLite; ctx.fillRect(Math.round(x - hw + 6), ry + 1, Math.round(hw * 2 - 12), 1);
+    ltGem(x - hw - 3, ry, 3, cols[0]); ltGem(x + hw + 3, ry, 3, cols[cols.length - 1]);
+  }
+  // the words slam in a touch larger and settle, trembling only as they land
+  let ly = top + 4;
+  lines.forEach((L, i) => {
+    ly += lh[i] / 2; ctx.save(); ctx.translate(x, ly); const sc = 1 + 0.35 * slam; ctx.scale(sc, sc);
+    ltRun(L.runs, L.size, L.size * T.gap, 0.8 * slam, now); ctx.restore(); ly += lh[i] / 2;
+  });
+  ctx.save(); ctx.translate(x, bot - 6); ltRun([{ t: s.tag || '', col: T.tagCol }], 7.5, 0.9, 0, now); ctx.restore();
+  ctx.restore();
+}
+{ const base = drawCannonShout; drawCannonShout = (s, now) => s && (s.layered || s.layerA) ? drawLayerTitle(s, now) : base(s, now); }
 // STILL COOLING DOWN: pressing a spell whose card is on cooldown gives that card a quick side-to-side shake (a quarter-second);
 // READY AGAIN: the moment its cooldown ends, the card brightens and sends out a soft white ring
 {

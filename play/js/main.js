@@ -947,7 +947,9 @@ function frame(now) {
 // tidyGridSteps, ~4 s) and the landmark and site checks of every area (landmarks.js lmStaticSteps, ~2 s). Here they are made
 // first, a slice of ZCH_WARM.slice ms at a time with a breath for the loading screen after each (boot.js zchBreathe), and the
 // message under the logo counts them up ("Building the world… 42%"). makeOverworld then finds them made: the same world as before.
-const ZCH_WARM = { slice: 12 };
+// (PHONE START-UP, 2026-12-08: slices of 12 ms, each followed by a ~16 ms breath, left the user's phone waiting more than working;
+// 32 ms slices keep the loading screen moving at about 20 frames a second and cut the breaths by more than half)
+const ZCH_WARM = { slice: 32 };
 async function zchWarmWorld() {
   const breathe = window.zchBreathe || (() => new Promise(r => setTimeout(r, 0))), status = document.getElementById('load');
   const jobs = [], seen = new Set();

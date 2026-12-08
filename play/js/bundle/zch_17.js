@@ -2816,7 +2816,10 @@ function* lmStaticSteps(R) {
   if ((R.tileset === 1 || R.tileset === 201) && typeof GROUND_PX === 'object' && !GROUND_PX[R.map]) {
     const key = R.map, M = MAPS[key];
     if (M && typeof MAP_BG === 'object' && !MAP_BG[key] && typeof renderMapBgSteps === 'function' && typeof MAP_PRE === 'object' && !MAP_PRE.has(M)) {
-      const noObjA = key !== 'arena2', soft = mapSoft(key), P = { gen: renderMapBgSteps(M, noObjA, soft, true), noObjA, soft, c: null };
+      // PHONE START-UP (2026-12-08): only a CPU map is drawn out step by step here (flush = soft). A graphics-card map is not: on the
+      // user's phone each draw-out waited for the graphics card, ~375 waits a map, 32 of the 54 s before the title. Its row steps stay,
+      // and cliffGround's one read below draws it out in a single wait. The same pixels either way.
+      const noObjA = key !== 'arena2', soft = mapSoft(key), P = { gen: renderMapBgSteps(M, noObjA, soft, soft), noObjA, soft, c: null };
       MAP_PRE.set(M, P);
       let r = P.gen.next(); while (!r.done) { yield; r = P.gen.next(); }
       P.c = r.value;

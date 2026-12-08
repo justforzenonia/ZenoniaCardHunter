@@ -21,7 +21,18 @@
 // never pulled along: net.js netGuestInputs) and runs the fight as a special duel (game.net.duel with inv: true), so the
 // snapshot carries it to the invader's screen. The rest of the duel code is untouched.
 const INV = { minLv: 10, time: 300000, cool: 180000, fall: 2600, fallZ: 100, goal: 100, rp: 15, gold: lv => 40 + lv * 6, end: 6500, minGap: 520, col: '#ff4a3a', dark: '#5a0c14' };
-const invPr = pr => pr.pact || (pr.pact = { survived: 0, wins: 0, fights: 0, seals: 0 });
+// THE SEARCH STARTS OFF (2026-12-08, the user: "as soon as i got on invade was active, turn it off, i want to manually do it"):
+// HUNT IN THE BACKGROUND (pr.pact.seek) used to stay on in the save, so it began looking the moment the game opened. Now it only
+// lasts while the game stays open: invSeekSet marks this run in sessionStorage (it lives through a crossing and the way back,
+// which reload the page, but not through closing the game or the app). A save that still says seek with no such mark is put
+// back to off the first time it is looked at here.
+const INV_SEEK_RUN = 'zch_seek_run', INV_SEEK_SEEN = new WeakSet();
+const invSeekThisRun = () => { try { return sessionStorage.getItem(INV_SEEK_RUN) === '1'; } catch (e) { return false; } };
+const invPr = pr => {
+  const P = pr.pact || (pr.pact = { survived: 0, wins: 0, fights: 0, seals: 0 });
+  if (P.seek && !INV_SEEK_SEEN.has(P)) { INV_SEEK_SEEN.add(P); if (!invSeekThisRun()) P.seek = false; }
+  return P;
+};
 // (2026-12-07) who you are to the server's line and to CROSS BACK: a seeker id for this page, a crossing id kept in the save
 const INV_SID = 's' + Math.random().toString(36).slice(2, 12);
 function invCid(pr) { const P = invPr(pr); if (!P.cid) P.cid = 'c' + Math.random().toString(36).slice(2, 14); return P.cid; }
@@ -616,6 +627,8 @@ function invGuestResult(game, v) {
     if (game.invGuest && game.invRes && !game.invRes.left && performance.now() - game.invRes.at > INV.end) {
       game.invRes.left = true;
       if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {});
+      // (the way home's loading screen says how the hunt went: loadscreen.js CROSS)
+      try { const R = game.invRes; sessionStorage.setItem('zch_cross', JSON.stringify({ d: 'home', won: !!R.won, none: !!R.none, why: R.why || '', at: Date.now() })); } catch (e) {}
       location.href = zchHref('index.html?invback=1'); return;
     }
     return base(game, dt);
@@ -1523,19 +1536,38 @@ function invFind(game, want, peek) {
     return Promise.reject(r.status);
   }), e => { game.invLook = { at: performance.now(), err: true }; return Promise.reject(e); });
 }
-// the line under the clock while you hunt in the background: that it is looking, and what the last look found
-function invSeekLine(game) {
-  const pr = game && game.profile; if (!pr || !pr.pact || !pr.pact.seek || game.scene !== 'world' || invLive(game)) return '';
-  const S = game.invSeek, L = game.invLook;
-  if (S && S.go) return '';
-  if (!invSeekOk(game)) return '⚔ Invade search waits (a fight, a menu or friends here)';
-  if (!L) return '⚔ Crossing worlds…';
-  if (L.err) return '⚔ Crossing worlds · the game server is not answering';
-  if (L.pact == null) return '⚔ Crossing worlds…';
-  if (!L.pact) return '⚔ Crossing worlds · no pact world online yet';
-  if (L.ready && L.place > 1) return `⚔ Crossing worlds · ${invOrd(L.place)} in line for ${L.ready} open world${L.ready === 1 ? '' : 's'}`;
-  return `⚔ Crossing worlds · ${L.pact} pact world${L.pact === 1 ? '' : 's'} online, none open (indoors or mid-hunt)`;
+// ONE SIGN FOR THE SEARCH (2026-12-08, the user: "isn't it the same as the crossing symbol, why do we need 2", then BUILD IT to
+// no bar, the CROSS mark showing the state, a tap on it for the reason): the red line under the clock is gone (invSeekLine says
+// nothing; daynight.js still asks). The CROSS mark beside the health shows the state: its lights go round while it searches,
+// stand still and dim while it waits, and turn grey while the game server doesn't answer. A tap or click on it (invSeekTick)
+// says why in a toast. invSeekState gives both: k 'run' / 'wait' / 'err' and the words.
+function invSeekLine() { return ''; }
+function invSeekWhy(game) {
+  const pr = game.profile, N = game.net, w = game.world, p = w && w.player;
+  if (!invServer()) return 'there is no game server here';
+  if (game.invGuest || (N && N.role === 'guest') || netGuestList(game).some(G => !G.inv)) return 'friends are in your world';
+  if (invLive(game) || game.invOmen) return 'a hunt is on';
+  if (game.invPactDue) return 'the pact page is about to open';
+  if (game.scene === 'hub') return game.menu && game.menu.type !== 'hub' ? 'a menu is open' : '';
+  if (game.scene !== 'world') return 'you are not out in the world';
+  if (game.menu) return 'a menu is open';
+  if (!p || p.dead) return 'you are down';
+  if (w.event) return 'an event is playing';
+  if (w.actors.some(a => a !== p && !a.dead && (a.boss || a.guardian || a.lord || a.storyFinal || a.shadowSelf) && Math.hypot(a.x - p.x, a.y - p.y) < INV.champ.bossGap)) return 'a boss is near';
+  return (pr.lv || 1) < INV.minLv ? `it opens at Lv ${INV.minLv}` : 'it will go on in a moment';
 }
+function invSeekState(game) {
+  const S = game.invSeek, L = game.invLook;
+  if (!invSeekOk(game)) return { k: 'wait', why: 'Search paused: ' + invSeekWhy(game) };
+  if (S && S.stayUntil && performance.now() < S.stayUntil) return { k: 'wait', why: 'Search resting: you chose to stay. It goes on in a while' };
+  if (L && L.err) return { k: 'err', why: 'Search waiting: the game server is not answering' };
+  if (!L || L.pact == null) return { k: 'run', why: 'Searching for an open world…' };
+  if (!L.pact) return { k: 'run', why: 'Searching: no pact world online yet' };
+  if (L.ready && L.place > 1) return { k: 'run', why: `Searching: ${invOrd(L.place)} in line for ${L.ready} open world${L.ready === 1 ? '' : 's'}` };
+  return { k: 'run', why: `Searching: ${L.pact} pact world${L.pact === 1 ? '' : 's'} online, none open (indoors or mid-hunt)` };
+}
+// the CROSS mark's place (drawHUD below), for its tap: a little bigger than the mark, for a finger
+const INV_CROSS_BOX = game => { const y = game.inv ? 25 : 9; return { x: 180, y: y - 7, w: 52, h: 22 }; };
 const invOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 // (never your own world, when your pact has opened one)
 const invNotMine = game => (game.net && game.net.role === 'host' && game.net.room ? '&not=' + game.net.room : '');
@@ -1613,7 +1645,9 @@ function drawInvFind(game, m, now) {
 // (2026-12-07, the line on the server, first come first served: every 2 s, so you keep your place and cross soon after a world opens)
 const INV_SEEK = { every: 2000, first: 1500, warn: 5000, stay: 90000 };
 function invSeekSet(game, on) {
-  const P = invPr(game.profile); P.seek = !!on; game.save();
+  const P = invPr(game.profile); P.seek = !!on; INV_SEEK_SEEN.add(P);
+  try { if (on) sessionStorage.setItem(INV_SEEK_RUN, '1'); else sessionStorage.removeItem(INV_SEEK_RUN); } catch (e) {}
+  game.save();
   game.invSeek = { t: INV_SEEK.first, busy: false, go: null };
   if (on) { game.closeMenu(); invSound('seal'); game.toast('Crossing worlds: keep playing. The first world that opens takes you in', INV.col); }
   else game.toast('You stopped crossing worlds', '#c9a8a0');
@@ -1630,6 +1664,8 @@ function invSeekOk(game) {
 function invCross(game, found) {
   try { game.save(); } catch (e) {}
   try { if (game.inv) invShut(game); } catch (e) {}
+  // (the crossing's own loading screen reads this note: loadscreen.js CROSS)
+  try { sessionStorage.setItem('zch_cross', JSON.stringify({ d: 'in', name: found.name || '', lv: found.lv || 0, at: Date.now() })); } catch (e) {}
   location.href = zchHref(`index.html?join=${found.room}&seed=${found.seed}&inv=1`);
 }
 // (below the area name and clock at the top of the world)
@@ -1637,11 +1673,18 @@ const INV_SEEK_BANNER = () => ({ x: Math.round(VW / 2 - 130), y: 50, w: 260, h: 
 function invSeekTick(game, dt) {
   if (!game || !game.profile) return;
   const P = invPr(game.profile), S = game.invSeek || (game.invSeek = { t: INV_SEEK.first, busy: false, go: null });
+  // (a tap or click on the CROSS mark: why it is searching or waiting; the HUD only shows the mark out in the world, menus closed)
+  if (P.seek && !S.go && !game.invGuest && game.scene === 'world' && !game.menu && mouse.click) {
+    const B = INV_CROSS_BOX(game);
+    if (mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h) {
+      mouse.click = false; game.toast(invSeekState(game).why, '#ffb0a0');
+    }
+  }
   if (S.go) {
     if (!P.seek || !invSeekOk(game)) { S.go = null; S.t = INV_SEEK.every; game.toast('The way closed before you crossed. The search goes on', '#ffb07a'); return; }
     const B = INV_SEEK_BANNER();
     if (hit('Escape') || clicked(B.x, B.y, B.w, B.h)) {
-      consume('Escape'); mouse.click = false; S.go = null; S.t = INV_SEEK.stay;
+      consume('Escape'); mouse.click = false; S.go = null; S.t = INV_SEEK.stay; S.stayUntil = performance.now() + INV_SEEK.stay;
       game.toast('You stay in your world. The search goes on in a while', '#c9a8a0'); return;
     }
     S.go.t -= dt;
@@ -1736,12 +1779,14 @@ function invPactScroll(x, y, seal) {
   ctx.globalAlpha = 0.4; p(1, 5, '#ffffff'); ctx.globalAlpha = 1;
 }
 // the HUD's HUNT mark (2026-12-04): the pact page's sky circle in little, with three pale lights going round and a beam down
-function invHuntRing(x, y, t) {
+// (grey: the CROSS mark while the game server doesn't answer)
+function invHuntRing(x, y, t, grey) {
   x = Math.round(x); y = Math.round(y);
   const p = (xx, yy, c) => { ctx.fillStyle = c; ctx.fillRect(xx, yy, 1, 1); };
-  for (let a = 0; a < Math.PI * 2; a += 0.05) p(Math.round(x + Math.cos(a) * 4.5), Math.round(y + Math.sin(a) * 2), '#ff4a3a');
-  for (let k = 0; k < 3; k++) { const a = t + k * 2.09; p(Math.round(x + Math.cos(a) * 4.5), Math.round(y + Math.sin(a) * 2), '#ffd0a0'); }
-  p(x, y - 4, '#ff8a7a'); p(x, y - 3, '#ff4a3a'); p(x, y - 1, '#c0141e');
+  const C = grey ? ['#8a8a8a', '#d0d0d0', '#b4b4b4', '#8a8a8a', '#5a5a5a'] : ['#ff4a3a', '#ffd0a0', '#ff8a7a', '#ff4a3a', '#c0141e'];
+  for (let a = 0; a < Math.PI * 2; a += 0.05) p(Math.round(x + Math.cos(a) * 4.5), Math.round(y + Math.sin(a) * 2), C[0]);
+  for (let k = 0; k < 3; k++) { const a = t + k * 2.09; p(Math.round(x + Math.cos(a) * 4.5), Math.round(y + Math.sin(a) * 2), C[1]); }
+  p(x, y - 4, C[2]); p(x, y - 3, C[3]); p(x, y - 1, C[4]);
 }
 // THE SPOILS (2026-12-02): the hunt's end, with what you were given (game.invSpoils, set by invPay / invLoserSeal)
 function invDrawSpoils(game, D, me) {
@@ -2005,9 +2050,13 @@ function invEvilAura(a, now) {
       // little, its lights going round while the search runs.)
       if (slot === 0 && game && game.profile && invPr(game.profile).seek && !game.invGuest && a === (game.world && game.world.player) && !game.menu) {
         const x = 186, y = game.inv ? 25 : 9;
+        // (its state, ONE SIGN FOR THE SEARCH: lights going round while it searches, still and dim while it waits, grey with no server)
+        const st = invSeekState(game).k;
         ctx.fillStyle = 'rgba(10,3,6,0.85)'; rrect(ctx, x - 2, y - 3, 40, 14, 3); ctx.fill();
-        invHuntRing(x + 4, y + 4, performance.now() / 400);
-        text('CROSS', x + 24, y + 4, '#ff8a7a', 7);
+        ctx.save(); if (st === 'wait') ctx.globalAlpha = 0.4;
+        invHuntRing(x + 4, y + 4, st === 'run' ? performance.now() / 400 : 0, st === 'err');
+        ctx.globalAlpha = 1; text('CROSS', x + 24, y + 4, st === 'err' ? '#b4b4b4' : st === 'wait' ? '#a87068' : '#ff8a7a', 7);
+        ctx.restore();
       }
     } catch (e) {}
     return r;

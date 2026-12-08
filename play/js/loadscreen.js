@@ -26,6 +26,29 @@
 //               changes every 4 s. The planet and beam fade in from faint as the percent rises.
 (function loadScreen() {
   if (document.getElementById('ls')) return;
+  // CROSSING WORLDS (2026-12-08, the user: "crossing needs its own loading to show the player whats happening"): an invasion
+  // crossing reloads the page (invasion.js invCross: ?inv=1; the way home: ?invback=1), and invasion.js leaves a note in
+  // sessionStorage (zch_cross: d 'in' with the host's name and level, or d 'home' with the hunt's result). With a fresh note
+  // that matches the address, this screen says so: CROSSING WORLDS or RETURNING HOME in the invasion red, whose world it is (or how
+  // the hunt went), and the steps in place of the tips (Opening the way, Loading, Building Mira's world, Arriving), the one under
+  // way lit. Everything else is the usual loading screen.
+  const CROSS = (() => {
+    try {
+      const q = new URLSearchParams(location.search), c = JSON.parse(sessionStorage.getItem('zch_cross') || 'null');
+      sessionStorage.removeItem('zch_cross');
+      if (!c || !(Date.now() - c.at < 120000)) return null;
+      if ((c.d === 'in' && q.get('inv') === '1') || (c.d === 'home' && q.get('invback') === '1')) return c;
+    } catch (e) {}
+    return null;
+  })();
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const crossWho = CROSS ? String(CROSS.name || 'a hunter').slice(0, 24) : '';
+  const crossSub = !CROSS ? '' : CROSS.d === 'in' ? `INTO ${crossWho.toUpperCase()}'S WORLD${CROSS.lv ? ' · LV ' + (+CROSS.lv || '?') : ''}`
+    : CROSS.won ? `YOU WON${CROSS.why ? ' · ' + String(CROSS.why).slice(0, 40).toUpperCase() : ''}`
+    : CROSS.none ? (CROSS.why ? String(CROSS.why).slice(0, 48).toUpperCase() : 'NOTHING WON OR LOST')
+    : `THE HUNT IS OVER${CROSS.why ? ' · ' + String(CROSS.why).slice(0, 40).toUpperCase() : ''}`;
+  const crossSteps = !CROSS ? null : CROSS.d === 'in' ? ['Opening the way', 'Loading', `Building ${crossWho}'s world`, 'Arriving']
+    : ['Leaving the hunt', 'Loading', 'Building your world', 'Arriving home'];
   const css = `
   #ls { position: fixed; inset: 0; z-index: 50; overflow: hidden; font-family: 'Fredoka', Tahoma, Verdana, sans-serif; transition: opacity 0.45s;
     background: radial-gradient(ellipse at 50% 42%, #241d44 0%, #120e26 55%, #06050c 100%); }
@@ -84,11 +107,22 @@
     #ls #load { margin-top: 3px; font-size: 14px; min-height: 18px; }
     #ls-tip { margin-top: 4px; font-size: 13px; min-height: 18px; padding: 2px 12px; }
   }`;
-  const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
+  // (crossing: the title in the invasion red, a faint red glow behind the middle, the sub line smaller so a long name fits, the steps)
+  const cssCross = `
+  #ls-red { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, rgba(150,20,24,0.32) 0%, rgba(90,12,20,0.16) 40%, rgba(0,0,0,0) 75%); }
+  #ls.cross #ls-title { color: #ff8a7a; text-shadow: 0 2px 0 #5a0c14, 0 3px 8px rgba(0,0,0,0.75); }
+  #ls.cross #ls-sub { color: #ffe0d8; letter-spacing: 3px; max-width: 92vw; text-align: center; }
+  #ls.cross #ls-tip { color: #c9b8b4; }
+  #ls-tip .st { white-space: nowrap; }
+  #ls-tip .st.on { color: #ffd27a; font-weight: 700; }
+  #ls-tip .st.done { color: #ffb0a0; }
+  #ls-tip .dot { color: #7a5a58; margin: 0 6px; }`;
+  const st = document.createElement('style'); st.textContent = css + (CROSS ? cssCross : ''); document.head.appendChild(st);
   try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => document.fonts.add(f)).catch(() => {}); } catch (e) {}
   const ls = document.createElement('div'); ls.id = 'ls';
+  if (CROSS) ls.className = 'cross';
   ls.innerHTML = `<div id="ls-cards"></div><div id="ls-veil"></div><div id="ls-hex"></div><canvas id="ls-motes"></canvas>
-    <div id="ls-mid"><div id="ls-title">ZENONIA</div><div id="ls-sub">CARD HUNTERS</div>
+    ${CROSS ? '<div id="ls-red"></div>' : ''}<div id="ls-mid"><div id="ls-title">${CROSS ? (CROSS.d === 'in' ? 'CROSSING WORLDS' : 'RETURNING HOME') : 'ZENONIA'}</div><div id="ls-sub">${CROSS ? esc(crossSub) : 'CARD HUNTERS'}</div>
       <div id="ls-art"><div id="ls-planet"><img id="ls-globe" src="assets/rank_globe.png" alt="" draggable="false"><canvas id="ls-life" width="320" height="310"></canvas></div><div id="ls-beam"></div><img id="ls-base" src="assets/rank_pedestal.png" alt=""><img id="ls-hero" alt=""><canvas id="ls-orb"></canvas></div>
       <div id="ls-status"></div><div id="ls-tip"></div></div>
     <div id="ls-pop"><div class="box"><img id="ls-popImg" alt=""><div class="txt"><div class="name" id="ls-popName"></div><div class="meta" id="ls-popMeta"></div>
@@ -147,8 +181,8 @@
     // the tips
     const tips = ['Press K in the hub to see the online ranking', 'Grandpa visits your home every other day', 'Level cards arrive by letter: check your mailbox (M)',
       'Rest at a campfire and the music softens', 'Every monster can drop its card', 'Sleep in your bed to wake up Well Rested', 'Your Layer is ready when its crest shines: press V'];
-    let tipI = Math.floor(Math.random() * tips.length); $('ls-tip').textContent = tips[tipI];
-    const tipT = setInterval(() => { const t = $('ls-tip'); if (!t) return; t.style.opacity = 0; setTimeout(() => { tipI = (tipI + 1) % tips.length; t.textContent = tips[tipI]; t.style.opacity = 1; }, 500); }, 4000);
+    let tipI = Math.floor(Math.random() * tips.length); if (!CROSS) $('ls-tip').textContent = tips[tipI];
+    const tipT = CROSS ? 0 : setInterval(() => { const t = $('ls-tip'); if (!t) return; t.style.opacity = 0; setTimeout(() => { tipI = (tipI + 1) % tips.length; t.textContent = tips[tipI]; t.style.opacity = 1; }, 500); }, 4000);
     // the cards: a card back near the sides flips over to a real card for a while; a tap on it shows its details
     let cards = [];
     const pop = $('ls-pop');
@@ -268,7 +302,7 @@
       return planetK;
     };
     // every frame: the rows drift, the energy ball plays, and the screen goes once the game takes over
-    let last = performance.now(), shown = 0;
+    let last = performance.now(), shown = 0, crossK = -1;
     (function frame(now) {
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
       if (innerWidth !== builtW || innerHeight !== builtH) build();
@@ -280,6 +314,15 @@
       const m = /(\d+)%/.exec(txt), want = /Building/.test(txt) || !load ? 100 : m ? +m[1] : shown;
       shown += (want - shown) * Math.min(1, dt * 6); const f = Math.max(0, Math.min(1, shown / 100));
       const pk = energy(now, dt, f);
+      if (crossSteps) {
+        // (the step under way: the first moments, then the download, then the world being built, then the last stretch to the title)
+        let warm = false; try { warm = performance.getEntriesByName('zch-warm').length > 0; } catch (er) {}
+        const k = warm ? 3 : /Building/.test(txt) ? 2 : m && +m[1] >= 3 ? 1 : 0;
+        if (k !== crossK) {
+          crossK = k;
+          $('ls-tip').innerHTML = crossSteps.map((n, i) => `<span class="st${i < k ? ' done' : i === k ? ' on' : ''}">${i < k ? '✓ ' : ''}${esc(n)}${i === k ? '…' : ''}</span>`).join('<span class="dot">·</span>');
+        }
+      }
       $('ls-beam').style.opacity = String(0.25 + 0.75 * f); $('ls-globe').style.opacity = String((0.25 + 0.75 * f) * 0.86 * Math.max(0.05, pk)); life.style.opacity = String((0.25 + 0.75 * f) * pk);
       if (!load) { clearInterval(tipT); clearInterval(cardT); ls.style.opacity = 0; ls.style.pointerEvents = 'none'; setTimeout(() => ls.remove(), 480); return; }
       requestAnimationFrame(frame);

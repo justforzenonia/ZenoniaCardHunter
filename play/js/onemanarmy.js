@@ -28,6 +28,7 @@ const armyRamp = (a, now) => a.army && a.army.flashed ? Math.min(1, Math.max(0, 
 const armyLerp = (P, r) => P[0] + (P[1] - P[0]) * r;
 // the third card's element: attack for the fierce ones, defence for the steady ones
 const ARMY_ATK_EL = new Set(['fire', 'lightning', 'wind', 'dark', 'poison']);
+const ARMY_MELEE = ['dash', 'pillar', 'quake', 'summon'], ARMY_MAGE = ['bolt', 'beam', 'rain', 'nova'];
 const armyChance = a => Math.min(ARMY.cap, ARMY.base + ARMY.per * lsk(a, 'army'));
 const armyBuff = a => Math.min(ARMY.buffMax, ARMY.buff0 + ARMY.buffStep * Math.floor((a.fightMs || 0) / ARMY.buffEveryMs));
 
@@ -42,8 +43,15 @@ const armyBuff = a => Math.min(ARMY.buffMax, ARMY.buff0 + ARMY.buffStep * Math.f
 }
 function armyStart(world, a) {
   const parts = fusionParts(a.fusion).slice(0, 3); if (parts.length < 2) return;
-  const now = performance.now(), roles = ['atk', 'shot', 'buff'], cy = a.y - (a.z || 0) - 14;
-  a.army = { t0: now, shots: [], step: -1, cards: parts.map((card, i) => ({ card, role: roles[i], sp: cardSpell(card), i, wait: 600 + i * 300, mode: 'intro',
+  // WHO DOES WHAT, AND WHERE (2026-12-08, the user: "the attack melee fusion card in the middle and mage on the left", BUILD IT):
+  // a melee card (its spell a dash, pillar, quake or summon) is the attack card and stands in the middle; a mage card (bolt, beam,
+  // rain or nova) is the shooter, on the left; the last card buffs, on the right. With no card of a kind, the next one in line.
+  const arch = c => (cardSpell(c) || {}).arch, left = parts.slice();
+  const take = kinds => { const j = left.findIndex(c => kinds.includes(arch(c))); return left.splice(j >= 0 ? j : 0, 1)[0]; };
+  const atk = take(ARMY_MELEE), shot = take(ARMY_MAGE), buff = left[0];
+  const order = buff ? [[shot, 'shot'], [atk, 'atk'], [buff, 'buff']] : [[shot, 'shot'], [atk, 'atk']];
+  const now = performance.now(), cy = a.y - (a.z || 0) - 14;
+  a.army = { t0: now, shots: [], step: -1, cards: order.map(([card, role], i) => ({ card, role, sp: cardSpell(card), i, wait: 600 + i * 300, mode: 'intro',
     x: a.x, y: cy, vx: 0, vy: 0, rot: 0, vr: 0, spin: 1, ghosts: [], turnAt: now + ARMY.meet + 2400 + i * 900 })) };
   const n = parts.length + 1, P = layerPal(a);
   // THE CUT-IN (then the user: "the fusion transion is with the trigering of one man army", picked "The big x4 finisher", BUILD IT):
@@ -102,7 +110,7 @@ function armyTick(world, a, dt, now) {
     A.flashed = true; const P = layerPal(a);
     world.rings.push({ x: a.x, y: meetY, r: 10, t: 0, col: '#ffffff' }, { x: a.x, y: meetY, r: 18, t: -90, col: P.mote });
     for (let i = 0; i < 12; i++) { const an = i / 12 * Math.PI * 2; world.particles.push({ x: a.x, y: meetY, vx: Math.cos(an) * 90, vy: Math.sin(an) * 60, t: 0, life: 380, col: i % 2 ? '#ffffff' : '#ffd23f', size: 1.4, drag: 0.9 }); }
-    for (const c of A.cards) { c.mode = 'rest'; c.spin = 1; c.vx = (c.i - (n - 1) / 2) * 120; c.vy = -40; c.vr = (c.i - (n - 1) / 2) * 3; }
+    for (const c of A.cards) { c.mode = 'rest'; c.spin = 1; c.vx = (c.i - 1) * 120; c.vy = -40; c.vr = (c.i - 1) * 3; }
   }
   for (const c of A.cards) {
     c.ghosts = c.ghosts.filter(g => now - g.t < M.ghost); c.ramp = c.role === 'buff' ? 0 : ramp;
@@ -112,7 +120,8 @@ function armyTick(world, a, dt, now) {
       c.spin = 0.62 + 0.38 * Math.cos(th * 1.5);
       continue;
     }
-    const home = armyHome(a, c.i, n, now);
+    // (the slots are always left, middle, right: with two cards the right one stays empty)
+    const home = armyHome(a, c.i, 3, now);
     if (c.mode === 'wind') {   // the attack card draws back and up, tilting away, before it goes
       c.t += dt; const f = c.foe;
       if (!f || f.dead) { c.mode = 'rest'; c.wait = 300; }

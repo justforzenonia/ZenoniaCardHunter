@@ -21,8 +21,10 @@
 //                    FUSION BLADE stamps in; then it all fades
 // Everything is drawn on a small STAGE (card at -LF.sep, circle at +LF.sep, the middle of the screen at 0,0) seen through a
 // moving camera (cam x, y and zoom z); the frozen picture behind is blown up with the same camera, in big pixels.
+// (2026-12-08, the user: "make the fusion a slight bit slower when combining", BUILD IT: card and circle slide together over
+// 300 ms, not 160; everything after moves 140 ms later. Was fuse 1060, push 1300, tag 1320, flare 1700, freeze 1900, end 2450)
 const LF = { bars: 120, inv0: 120, inv1: 200, flash1: 260, open: 260, fly: 220, toCard: 520, onCard: 700, toCircle: 760, onCircle: 900,
-  fuse: 1060, push: 1300, tag: 1320, flare: 1700, freeze: 1900, end: 2450, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
+  fuse: 1200, push: 1440, tag: 1460, flare: 1840, freeze: 2040, end: 2590, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
   kanji: '四層', violet: '#b884ff', bird: 1.35 };
 // WORDS ONLY FOR THE PLAIN x4 (2026-12-07, the user: "remove that and leave just the kanji animation the fusion animation leave it
 // just for one man army"). A LAYERED x4 now plays a short cut-in: the bars, the impact frame, 四層 · LAYERED ×4 slamming in, a
@@ -219,12 +221,10 @@ function drawLayerFinisher(game, now) {
   const w = game.world, F = w && w.finisher; if (!F) return;
   const L = F.lite ? LFW : LF, t = Math.max(0, now - F.at); if (t > L.end) { w.finisher = null; return; }
   const Zw = w.zoom || ZOOM, wcam = cameraFor(w, w.player), O = { x: VW / 2, y: VH / 2 }, cam = F.lite ? { x: 0, y: 0, z: 1 } : lfCam(t), z = cam.z;
-  // 1 IMPACT FRAME: the picture so far, inverted to black and white (hero and foe turn to silhouettes)
-  if (t >= L.inv0 && t < L.inv1) {
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.filter = 'grayscale(1) invert(1) contrast(5)';
-    ctx.drawImage(ctx.canvas, 0, 0); ctx.restore();
-    lfSound(F, 'hit', () => { if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite(); });
-  } else if (t >= L.inv1 && t < L.flash1) { ctx.fillStyle = `rgba(255,255,255,${0.85 * (1 - lfK(t, L.inv1, L.flash1))})`; ctx.fillRect(0, 0, VW, VH); }
+  // 1 THE IMPACT: its sound only now
+  // (2026-12-08, the user: "remove the white/black pause in x4", BUILD IT: the inverted black-and-white frame and the white flash
+  // after it are gone, from the plain x4 and One Man Army both; the sound stays)
+  if (t >= L.inv0) lfSound(F, 'hit', () => { if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite(); });
   // the frozen picture behind, seen through the same camera (blown up in big pixels as it pushes in)
   if (t >= L.toCard && t < L.freeze && (z > 1.01 || Math.abs(cam.x) > 0.5)) {
     const cv0 = ctx.canvas, k = cv0.width / VW;
@@ -355,6 +355,7 @@ const armyRamp = (a, now) => a.army && a.army.flashed ? Math.min(1, Math.max(0, 
 const armyLerp = (P, r) => P[0] + (P[1] - P[0]) * r;
 // the third card's element: attack for the fierce ones, defence for the steady ones
 const ARMY_ATK_EL = new Set(['fire', 'lightning', 'wind', 'dark', 'poison']);
+const ARMY_MELEE = ['dash', 'pillar', 'quake', 'summon'], ARMY_MAGE = ['bolt', 'beam', 'rain', 'nova'];
 const armyChance = a => Math.min(ARMY.cap, ARMY.base + ARMY.per * lsk(a, 'army'));
 const armyBuff = a => Math.min(ARMY.buffMax, ARMY.buff0 + ARMY.buffStep * Math.floor((a.fightMs || 0) / ARMY.buffEveryMs));
 
@@ -369,8 +370,15 @@ const armyBuff = a => Math.min(ARMY.buffMax, ARMY.buff0 + ARMY.buffStep * Math.f
 }
 function armyStart(world, a) {
   const parts = fusionParts(a.fusion).slice(0, 3); if (parts.length < 2) return;
-  const now = performance.now(), roles = ['atk', 'shot', 'buff'], cy = a.y - (a.z || 0) - 14;
-  a.army = { t0: now, shots: [], step: -1, cards: parts.map((card, i) => ({ card, role: roles[i], sp: cardSpell(card), i, wait: 600 + i * 300, mode: 'intro',
+  // WHO DOES WHAT, AND WHERE (2026-12-08, the user: "the attack melee fusion card in the middle and mage on the left", BUILD IT):
+  // a melee card (its spell a dash, pillar, quake or summon) is the attack card and stands in the middle; a mage card (bolt, beam,
+  // rain or nova) is the shooter, on the left; the last card buffs, on the right. With no card of a kind, the next one in line.
+  const arch = c => (cardSpell(c) || {}).arch, left = parts.slice();
+  const take = kinds => { const j = left.findIndex(c => kinds.includes(arch(c))); return left.splice(j >= 0 ? j : 0, 1)[0]; };
+  const atk = take(ARMY_MELEE), shot = take(ARMY_MAGE), buff = left[0];
+  const order = buff ? [[shot, 'shot'], [atk, 'atk'], [buff, 'buff']] : [[shot, 'shot'], [atk, 'atk']];
+  const now = performance.now(), cy = a.y - (a.z || 0) - 14;
+  a.army = { t0: now, shots: [], step: -1, cards: order.map(([card, role], i) => ({ card, role, sp: cardSpell(card), i, wait: 600 + i * 300, mode: 'intro',
     x: a.x, y: cy, vx: 0, vy: 0, rot: 0, vr: 0, spin: 1, ghosts: [], turnAt: now + ARMY.meet + 2400 + i * 900 })) };
   const n = parts.length + 1, P = layerPal(a);
   // THE CUT-IN (then the user: "the fusion transion is with the trigering of one man army", picked "The big x4 finisher", BUILD IT):
@@ -429,7 +437,7 @@ function armyTick(world, a, dt, now) {
     A.flashed = true; const P = layerPal(a);
     world.rings.push({ x: a.x, y: meetY, r: 10, t: 0, col: '#ffffff' }, { x: a.x, y: meetY, r: 18, t: -90, col: P.mote });
     for (let i = 0; i < 12; i++) { const an = i / 12 * Math.PI * 2; world.particles.push({ x: a.x, y: meetY, vx: Math.cos(an) * 90, vy: Math.sin(an) * 60, t: 0, life: 380, col: i % 2 ? '#ffffff' : '#ffd23f', size: 1.4, drag: 0.9 }); }
-    for (const c of A.cards) { c.mode = 'rest'; c.spin = 1; c.vx = (c.i - (n - 1) / 2) * 120; c.vy = -40; c.vr = (c.i - (n - 1) / 2) * 3; }
+    for (const c of A.cards) { c.mode = 'rest'; c.spin = 1; c.vx = (c.i - 1) * 120; c.vy = -40; c.vr = (c.i - 1) * 3; }
   }
   for (const c of A.cards) {
     c.ghosts = c.ghosts.filter(g => now - g.t < M.ghost); c.ramp = c.role === 'buff' ? 0 : ramp;
@@ -439,7 +447,8 @@ function armyTick(world, a, dt, now) {
       c.spin = 0.62 + 0.38 * Math.cos(th * 1.5);
       continue;
     }
-    const home = armyHome(a, c.i, n, now);
+    // (the slots are always left, middle, right: with two cards the right one stays empty)
+    const home = armyHome(a, c.i, 3, now);
     if (c.mode === 'wind') {   // the attack card draws back and up, tilting away, before it goes
       c.t += dt; const f = c.foe;
       if (!f || f.dead) { c.mode = 'rest'; c.wait = 300; }

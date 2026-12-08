@@ -18,8 +18,10 @@
 //                    FUSION BLADE stamps in; then it all fades
 // Everything is drawn on a small STAGE (card at -LF.sep, circle at +LF.sep, the middle of the screen at 0,0) seen through a
 // moving camera (cam x, y and zoom z); the frozen picture behind is blown up with the same camera, in big pixels.
+// (2026-12-08, the user: "make the fusion a slight bit slower when combining", BUILD IT: card and circle slide together over
+// 300 ms, not 160; everything after moves 140 ms later. Was fuse 1060, push 1300, tag 1320, flare 1700, freeze 1900, end 2450)
 const LF = { bars: 120, inv0: 120, inv1: 200, flash1: 260, open: 260, fly: 220, toCard: 520, onCard: 700, toCircle: 760, onCircle: 900,
-  fuse: 1060, push: 1300, tag: 1320, flare: 1700, freeze: 1900, end: 2450, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
+  fuse: 1200, push: 1440, tag: 1460, flare: 1840, freeze: 2040, end: 2590, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
   kanji: '四層', violet: '#b884ff', bird: 1.35 };
 // WORDS ONLY FOR THE PLAIN x4 (2026-12-07, the user: "remove that and leave just the kanji animation the fusion animation leave it
 // just for one man army"). A LAYERED x4 now plays a short cut-in: the bars, the impact frame, 四層 · LAYERED ×4 slamming in, a
@@ -216,12 +218,10 @@ function drawLayerFinisher(game, now) {
   const w = game.world, F = w && w.finisher; if (!F) return;
   const L = F.lite ? LFW : LF, t = Math.max(0, now - F.at); if (t > L.end) { w.finisher = null; return; }
   const Zw = w.zoom || ZOOM, wcam = cameraFor(w, w.player), O = { x: VW / 2, y: VH / 2 }, cam = F.lite ? { x: 0, y: 0, z: 1 } : lfCam(t), z = cam.z;
-  // 1 IMPACT FRAME: the picture so far, inverted to black and white (hero and foe turn to silhouettes)
-  if (t >= L.inv0 && t < L.inv1) {
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.filter = 'grayscale(1) invert(1) contrast(5)';
-    ctx.drawImage(ctx.canvas, 0, 0); ctx.restore();
-    lfSound(F, 'hit', () => { if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite(); });
-  } else if (t >= L.inv1 && t < L.flash1) { ctx.fillStyle = `rgba(255,255,255,${0.85 * (1 - lfK(t, L.inv1, L.flash1))})`; ctx.fillRect(0, 0, VW, VH); }
+  // 1 THE IMPACT: its sound only now
+  // (2026-12-08, the user: "remove the white/black pause in x4", BUILD IT: the inverted black-and-white frame and the white flash
+  // after it are gone, from the plain x4 and One Man Army both; the sound stays)
+  if (t >= L.inv0) lfSound(F, 'hit', () => { if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite(); });
   // the frozen picture behind, seen through the same camera (blown up in big pixels as it pushes in)
   if (t >= L.toCard && t < L.freeze && (z > 1.01 || Math.abs(cam.x) > 0.5)) {
     const cv0 = ctx.canvas, k = cv0.width / VW;

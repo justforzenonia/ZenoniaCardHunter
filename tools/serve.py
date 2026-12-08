@@ -117,7 +117,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 me = (q.get('me') or [''])[0][:24]
                 for k in [k for k, v in INV_PAIRS.items() if now > v['until']]: del INV_PAIRS[k]
                 for k in [k for k, v in INV_SEEKERS.items() if now - v['seen'] > 8]: del INV_SEEKERS[k]
-                pact = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and k != skip and now - v['seen'] < 30]
+                pact = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and k != skip and now - v.get('hseen', v['seen']) < 8
+                        and sum(1 for g in v['guests'].values() if now - g['seen'] < 5) < NET_GUESTS]
                 ready = [(k, I) for k, I in pact if not I.get('busy') and now - I.get('claimed', 0) >= 20
                          and not any(now - g['seen'] < 5 and g.get('inv') for g in ROOMS[k]['guests'].values())]
                 def give(k, I):
@@ -160,7 +161,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if u.path == '/net/invcount':
                 now = time.time()
                 for k in [k for k, v in INV_SEEKERS.items() if now - v['seen'] > 8]: del INV_SEEKERS[k]
-                opn = sum(1 for k, v in ROOMS.items() if v.get('inv') and now - v['seen'] < 30 and not v['inv'].get('busy')
+                opn = sum(1 for k, v in ROOMS.items() if v.get('inv') and now - v.get('hseen', v['seen']) < 8 and not v['inv'].get('busy')
                           and not any(now - g['seen'] < 5 and g.get('inv') for g in v['guests'].values()))
                 return out({ 'open': opn, 'crossing': len(INV_SEEKERS) })
             if not R: return out({ 'error': 'no such room' }, code=404)
@@ -174,6 +175,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 R['seen'] = time.time(); return out({ 'ok': True })
             if u.path == '/net/invclose' and method == 'POST': R.pop('inv', None); R['seen'] = time.time(); return out({ 'ok': True })
             R['seen'] = time.time(); G = R['guests']
+            # (2026-12-08: hseen is when the HOST last called (hello, its keys poll, a snapshot): an invader is only offered a world
+            # whose host spoke in the last 8 s; a guest still polling a room whose host closed the game no longer keeps it 'open')
+            if u.path == '/net/hello' or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST'): R['hseen'] = time.time()
             live = { k: g for k, g in G.items() if time.time() - g['seen'] < 5 }   # (a guest counts as there while their keys keep coming)
             full = len(live) >= NET_GUESTS
             if u.path == '/net/info': return out(None, R['info'][:-1] + b', "full": true}' if full and R['info'].endswith(b'}') else R['info'])

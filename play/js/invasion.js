@@ -88,7 +88,13 @@ function invOpen(game, quiet) {
     game.inv.mine = true;
     addEventListener('pagehide', () => { if (game.net && game.net.room === r.room) navigator.sendBeacon(srvUrl('net/leave?room=' + r.room)); });
     sealed();
-  }).catch(() => { if (game.inv) alone("The game server did not answer: only the God of War's Fallen Champions can come"); });
+  }).catch(() => {
+    if (!game.inv) return;
+    alone("The game server did not answer: only the God of War's Fallen Champions can come");
+    // (2026-12-08: an ONLINE pact tries again every 20 s instead of staying champions-only for the whole trip; quiet, no toasts)
+    const I = game.inv;
+    setTimeout(() => { if (game.inv === I && I.offline && !game.net && game.scene === 'world' && invPr(game.profile).mode === 'on' && !invLive(game)) invOpen(game, true); }, 20000);
+  });
 }
 // the trip is over (the hub, the title): the world is closed to invaders, and the room too if the pact opened it and no friend is in
 function invShut(game) {
@@ -379,6 +385,9 @@ function invTick(game, w, dt, D) {
   // (the invader went silent: the hunt holds still, the timer stopped and nobody hurt, until they are back or INV.grace runs
   // out; D.pause, the seconds left, rides in the snapshot so both screens can say so)
   const G = !D.champ && N && N.guests[D.b], silent = G ? performance.now() - (G.lastIn || 0) : 0;
+  // (2026-12-08: a backstop. The grace is settled by the keys poll (netGuestGone); if that poll itself got stuck the hunt was held
+  // for ever, "waiting 1 s". Now it is settled here a moment after the grace runs out)
+  if (G && silent >= INV.grace + 2000) { netGuestGone(game, D.b); if (invLive(game) === D && D.phase !== 'over') invEnd(game, 'h', `${D.name} fled`); return; }
   D.pause = G && silent >= NET.gone ? Math.max(1, Math.ceil((INV.grace - silent) / 1000)) : 0;
   if (D.pause) {
     p.invuln = Math.max(p.invuln || 0, 400); a.invuln = Math.max(a.invuln || 0, 400); a.vx = a.vy = 0;
@@ -450,8 +459,10 @@ function invSealToast(game) { const t = performance.now(); if (t - (game.invSeal
     if (D && D.b === gid && D.phase !== 'over') invEnd(game, 'h', `${D.name} fled`);
     if (game.inv && game.net && game.net.guests[gid] && game.net.guests[gid].inv) {
       game.inv.done.add(gid);
-      const N = game.net; for (const W of [game.world, game.outside, D && D.world]) if (W && W.actors) W.actors = W.actors.filter(a => a.netGid !== gid);
-      delete N.guests[gid];
+      const N = game.net, Gq = N.guests[gid]; for (const W of [game.world, game.outside, D && D.world]) if (W && W.actors) W.actors = W.actors.filter(a => a.netGid !== gid);
+      // (2026-12-08: the result rides in the next snapshots, which are made for the guests still listed: their place is kept 3 s
+      // so an invader who can still hear the host gets it, instead of being left in that world with no way home but Esc)
+      if (!Gq.leaving) { Gq.leaving = true; setTimeout(() => { if (game.net === N && N.guests[gid] === Gq) delete N.guests[gid]; }, 3000); }
       return;
     }
     return base(game, gid);
@@ -591,10 +602,21 @@ function invGuestResult(game, v) {
       game.invQuiet = quiet >= INV.quiet ? Math.max(1, Math.ceil((INV.grace - quiet) / 1000)) : 0;
       if (quiet >= INV.grace) { game.invQuiet = 0; invGuestResult(game, invNetFine() ? { won: true, why: 'the host was gone too long' } : { won: false, why: 'your connection was lost' }); }
     } else game.invQuiet = 0;
+    // (2026-12-08: once in the hunt, if the host's snapshots stop carrying it for 8 s (the host's game dropped it), go home)
+    if (game.invGuest && N && N.seen && !game.invRes) {
+      if (Dq || (N.duel && N.duel.inv)) game.invGone = 0;
+      else if ((game.invGone = (game.invGone || 0) + dt) > 8000) { game.toast('The hunt ended in that world. Back home', '#ffb07a'); game.invRes = { won: false, why: '', at: performance.now() - INV.end + 2500, none: true }; }
+    }
+    // (2026-12-08, invasion audit: on a phone, Back and the menu button send Esc, which left the hunt at once and counted as fleeing.
+    // Mid-hunt the first press only asks; a second within 3 s leaves)
+    if (game.invGuest && Dq && Dq.phase === 'fight' && !game.invRes && hit('Escape')) {
+      const now = performance.now();
+      if (!game.invEscAt || now - game.invEscAt > 3000) { consume('Escape'); game.invEscAt = now; game.toast('Leave the hunt? Leaving counts as fleeing · press Esc or Back again', '#ffb07a'); }
+    }
     if (game.invGuest && game.invRes && !game.invRes.left && performance.now() - game.invRes.at > INV.end) {
       game.invRes.left = true;
       if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {});
-      location.href = 'index.html?invback=1'; return;
+      location.href = zchHref('index.html?invback=1'); return;
     }
     return base(game, dt);
   };
@@ -627,6 +649,54 @@ document.addEventListener('visibilitychange', () => {
     else if (G.invGuest && !G.invRes) invGuestResult(G, { won: false, why: 'you were away too long' });
   } catch (e) { console.warn('invasion away', e); }
 });
+// ---------------------------------------------------------------- menus don't stop the hunt (2026-12-08)
+// The user: "invasion pauses non-stop". A menu stops the world's own update (main.js), so whenever the HOST opened one (the
+// menu button, a phone's Back, a letter popping up) the invader's screen froze until it closed, and when the INVADER opened one
+// their game stopped fetching the host's world, and on closing it could even call the host gone. Now, mid-hunt:
+//   the host: the world keeps moving under the menu (the host's own hero stands still, the invader plays on)
+//   the invader: snapshots keep coming in under the menu, so the hunt's clock and the host's silence are judged right
+{
+  const base = netHostTick;
+  netHostTick = (game, w, dt) => {
+    const r = base(game, w, dt);
+    try {
+      const N = game.net, D = invLive(game);
+      if (game.menu && game.scene === 'world' && N && N.role === 'host' && D && !D.champ && D.phase !== 'over' && N.guests[D.b] && w === game.world) {
+        const netIn = netGuestInputs(game, w, false, dt);
+        stepWorld(w, dt, a => (a.netGid ? ((netIn && netIn[a.netGid]) || NO_INPUT) : NO_INPUT));
+      }
+    } catch (e) { console.warn('hunt under a menu', e); }
+    return r;
+  };
+}
+{
+  const base = playTick;
+  playTick = (game, dt) => {
+    base(game, dt);
+    try {
+      const N = game.net;
+      if (game.menu && game.invGuest && N && N.role === 'guest' && !N.lost && game.scene === 'world') {
+        if ((N.menuSendT = (N.menuSendT || 0) - dt) <= 0) { N.menuSendT = NET.inSend * 4; N.sentAt = performance.now(); netApi(N.IN, { mx: 0, my: 0, ack: N.ack }).catch(() => {}); }
+        netGuestPoll(game, dt);
+      }
+    } catch (e) {}
+  };
+}
+// the room vanished (the server restarted, or 10 idle minutes alone): the hunt is called off, nothing won or lost, and an ONLINE
+// pact opens a new room a few seconds later instead of quietly staying shut for the rest of the trip (2026-12-08)
+{
+  const base = netRoomLost;
+  netRoomLost = game => {
+    const D = invLive(game), wasInv = !!game.inv;
+    try { if (D && !D.champ) invClear(game); } catch (e) {}
+    const r = base(game);
+    if (wasInv && game.profile && invPr(game.profile).mode === 'on') {
+      game.inv = null;
+      setTimeout(() => { if (!game.inv && !game.net && game.scene === 'world' && invPr(game.profile).mode === 'on') invOpen(game, true); }, 4000);
+    }
+    return r;
+  };
+}
 // ---------------------------------------------------------------- the host can't slip away
 {
   const g = GAME;
@@ -1219,7 +1289,7 @@ function invBackBoot(g) {
   if (window.zchAllRun && !window.zchAllRunDone) { if (!window.zchAllRunHook) window.zchAllRunHook = window.zchAllRun.then(() => { window.zchAllRunDone = true; }); return true; }
   if (!g.world || g.scene !== 'title') return true;
   g.invBackDone = true;
-  try { history.replaceState(null, '', 'index.html'); } catch (e) {}
+  try { history.replaceState(null, '', zchHref('index.html')); } catch (e) {}
   if (!g.saved) return false;
   g.profile = g.saved; g.closeMenu(); g.goAdventure();
   return true;
@@ -1458,7 +1528,7 @@ function invSeekLine(game) {
   const pr = game && game.profile; if (!pr || !pr.pact || !pr.pact.seek || game.scene !== 'world' || invLive(game)) return '';
   const S = game.invSeek, L = game.invLook;
   if (S && S.go) return '';
-  if (!invSeekOk(game)) return '⚔ Invade search paused (a fight, a menu or friends here)';
+  if (!invSeekOk(game)) return '⚔ Invade search waits (a fight, a menu or friends here)';
   if (!L) return '⚔ Crossing worlds…';
   if (L.err) return '⚔ Crossing worlds · the game server is not answering';
   if (L.pact == null) return '⚔ Crossing worlds…';
@@ -1560,7 +1630,7 @@ function invSeekOk(game) {
 function invCross(game, found) {
   try { game.save(); } catch (e) {}
   try { if (game.inv) invShut(game); } catch (e) {}
-  location.href = `index.html?join=${found.room}&seed=${found.seed}&inv=1`;
+  location.href = zchHref(`index.html?join=${found.room}&seed=${found.seed}&inv=1`);
 }
 // (below the area name and clock at the top of the world)
 const INV_SEEK_BANNER = () => ({ x: Math.round(VW / 2 - 130), y: 50, w: 260, h: 40 });

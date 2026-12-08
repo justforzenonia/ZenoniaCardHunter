@@ -7498,7 +7498,19 @@ function drawCoopHud(game, w, now) {
 // it. Each guest's share rides in every snapshot (numbered, resent until that guest says it has it) and lands in the GUEST'S
 // OWN save on their computer.
 const NET = { send: 60, poll: 50, hello: 400, inSend: 50, lerp: 0.35, near: { x: 520, y: 340 }, hostEvery: 2000, gone: 5000, stale: 8000, obEvery: 500, maxGuests: 3 };   // (gone: a guest silent this long has left; stale: a host silent this long is not responding)   // (hostEvery: the host's full profile, for drawing their hero, goes out only this often)
-const netApi = (path, body) => fetch(srvUrl('net/' + path), body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) }).then(r => r.ok ? r.json() : Promise.reject(r.status));
+// (2026-12-08, invasion audit: every call now gives up after a while, so one request lost when a phone swaps Wi-Fi for mobile
+// data can't hold the polling (N.busy) for minutes and freeze the hunt. The frequent calls (keys, snapshots, hellos) give up
+// after 8 s; the rest (opening a room, joining) wait 45 s, long enough for the free server to wake up)
+const NET_TIMEOUT = { fast: 8000, slow: 45000 };
+const netApi = (path, body) => {
+  const ac = typeof AbortController === 'function' ? new AbortController() : null, ms = /^(in|snap|hello)\?/.test(path) ? NET_TIMEOUT.fast : NET_TIMEOUT.slow;
+  const tm = ac ? setTimeout(() => ac.abort(), ms) : 0, opt = body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) };
+  if (ac) opt.signal = ac.signal;
+  return fetch(srvUrl('net/' + path), opt).then(r => r.ok ? r.json() : Promise.reject(r.status)).finally(() => clearTimeout(tm));
+};
+// (2026-12-08: an address in this game, built from the page's own address. In the phone app with a newer website build a <base>
+// tag points relative addresses at the website, and 'index.html?join=...' would leave the app for the phone's browser)
+const zchHref = rel => new URL(rel, location.href).href;
 const netParams = () => new URLSearchParams(location.search);
 // what the guest SEES besides heroes and monsters: loot on the ground and every spell and hit effect, with how long each lives
 // (the same timers as updateEntities in combat.js, so the guest can age them between snapshots)
@@ -7652,7 +7664,8 @@ function netHostTick(game, w, dt) {
   netBossTick(game, w, dt);   // a party boss hunt (netboss.js)
   netPetsTick(game, w, dt);   // each friend's own pets and partner (netpets.js)
   netPlayTick(game, w, dt);   // run requests, fishing, loot rolls (netplay.js)
-  if (N.sendT <= 0) { N.sendT = NET.send; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost); }
+  // (2026-12-08: one snapshot on its way at a time, so a slow upload can't pile them up and starve the polls)
+  if (N.sendT <= 0 && !N.sendBusy) { N.sendT = NET.send; N.sendBusy = true; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost).finally(() => { N.sendBusy = false; }); }
 }
 // a friend is in: they get the lowest free player number (2 to 4) and walk in beside you
 function netGuestJoined(game, gid, prof) {
@@ -7845,7 +7858,7 @@ function netPackJSON(out, w) {
 // ---- GUEST
 function netJoin(game, m) {
   m.msg = 'Looking for the room…';
-  netApi('info?room=' + m.code).then(info => { if (info.full) { m.msg = `Room ${m.code} is full (four players) · if you just left it, try again in a few seconds`; return; } location.href = `index.html?join=${m.code}&seed=${info.seed}`; }).catch(() => { m.msg = `No room ${m.code} here`; });
+  netApi('info?room=' + m.code).then(info => { if (info.full) { m.msg = `Room ${m.code} is full (four players) · if you just left it, try again in a few seconds`; return; } location.href = zchHref(`index.html?join=${m.code}&seed=${info.seed}`); }).catch(() => { m.msg = `No room ${m.code} here`; });
 }
 // on the title screen, after a reload into the host's world (?join=CODE&seed=N): join and start
 function netGuestBoot(game) {
@@ -7859,12 +7872,19 @@ function netGuestBoot(game) {
   game.netBoot = true;
   const pr = game.saved || newProfile(0); game.profile = JSON.parse(JSON.stringify(pr));
   // an INVADER (invasion.js, ?inv=1): the join says so, and the host's game makes them one
-  if (netParams().get('inv') === '1') { game.invGuest = true; game.profile.invasion = 1; }
+  if (netParams().get('inv') === '1') {
+    // (2026-12-08, the user: "when i go back into the game invasion is still active": the crossing's address stays in the tab, so a
+    // reload, or a phone bringing the tab back, crossed into that world again. A crossing is used once: this tab remembers it)
+    let used = null; try { used = sessionStorage.getItem('zch_inv_used'); } catch (e) {}
+    if (used === room) { location.replace(zchHref('index.html')); return true; }
+    try { sessionStorage.setItem('zch_inv_used', room); } catch (e) {}
+    game.invGuest = true; game.profile.invasion = 1;
+  }
   netDataPaths(); game.refreshPlayer = () => {};   // (a guest's hero on screen is the host's copy: nothing to rebuild here)
   game.save = () => { if (game.net) { saveGame(netMine(game)); game.net.profDirty = true; } };   // (only the guest's own profile, with their own clock; the host rebuilds Player 2 from it)
   { const cm = game.closeMenu.bind(game); game.closeMenu = () => { cm(); game.save(); }; }   // (gear or cards changed in a menu: saved and sent)
   for (const k of ['goTown', 'goHub', 'goAdventure', 'goTraining', 'goArena']) game[k] = () => game.toast('Only the host decides where you go · Esc leaves the room', '#ffb07a');   // (a guest stays in the host's world)
-  game.backToTitle = () => { const N = game.net; if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = 'index.html'; };   // (the main menu from the pause screen: leave the room properly)
+  game.backToTitle = () => { const N = game.net; if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); };   // (the main menu from the pause screen: leave the room properly)
   netApi('join?room=' + room, { profile: game.profile }).then(r => {
     const gid = r.gid, IN = `in?room=${room}&gid=${gid}`;
     game.profile.coopLast = { room, at: Date.now() };   // (REJOIN in the menu; saved with the first save below)
@@ -7873,7 +7893,7 @@ function netGuestBoot(game) {
     game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
     addEventListener('pagehide', () => { if (!game.net.lost) navigator.sendBeacon(srvUrl(`net/leave?who=guest&gid=${gid}&room=${room}`)); });   // (closing the tab steps out of the room at once)
     setInterval(() => { const M = game.net; if (M && !M.lost && performance.now() - (M.sentAt || 0) > 900) { M.sentAt = performance.now(); netApi(IN, { mx: 0, my: 0, ack: M.ack }).catch(() => {}); } }, 1000);   // (a heartbeat while this tab is in the background and draws no frames, so the host doesn't think you left)
-  }).catch(e => { game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : `Room ${room} is gone`, '#ff9a8a'); history.replaceState(null, '', 'index.html'); });
+  }).catch(e => { game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
   delete game.profile.invasion;
   return true;
 }
@@ -7881,7 +7901,7 @@ function netGuestBoot(game) {
 function netGuestFrame(game, dt) {
   const N = game.net, w = game.world; if (!w) return;
   netRollKeys(game); netChatKeys(game); netEmoteKeys(game); netSpectateKeys(game, w);   // the quick-chat and emote wheels first (their Esc only closes them), and whom to watch while down (netparty.js, netquest.js)
-  if (hit('Escape') || N.lost > 2500) { if (!N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = 'index.html'; return; }   // (leaving frees the room for you to rejoin; the host keeps it)
+  if (hit('Escape') || N.lost > 2500) { if (!N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); return; }   // (leaving frees the room for you to rejoin; the host keeps it)
   if (N.lost) { N.lost += dt; return; }
   if (N.wObj && (game.world !== N.wObj || game.scene !== 'world')) { game.world = N.wObj; game.scene = 'world'; game.outside = null; game.toast('Only the host decides where you go · Esc leaves the room', '#ffb07a'); return; }   // (a door, a raid or a ferry tried to take you somewhere on your own)
   if (netGuestTalk(game, w)) { N.sentAt = performance.now(); netApi(N.IN, { mx: 0, my: 0, ack: N.ack }).catch(() => {}); return; }   // (talking or shopping: your hero stands still meanwhile)

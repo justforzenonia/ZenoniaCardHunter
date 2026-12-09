@@ -23,14 +23,17 @@
 //   * the last card of a three-card fusion still buffs attack (fire, lightning, wind, dark, poison) or defence (the rest), +5% and
 //     +1% for every 2 s of fighting, up to +30%
 //   * at level 13 the field is bigger and fires twice the lances (eight a foe; 8 -> 10 beams as the ramp climbs, 2026-12-09)
-const ARMY = { base: 0.10, per: 0.05, cap: 0.75, sc: 1.1,
-  open: 800, ring: 0.6, rx: 130, ry: 62, rxBig: 170, ryBig: 80, nodes: 12, nodesBig: 16, lances: 4, lancesBig: 8,
-  traces: 44, traceMin: 50, traceMax: 170, grow: 260,
+// (2026-12-09, the user: "make One man army cirlce/dome wider area and make the skill from 75% to 100%": the field 1.5x as wide
+// (130x62 -> 195x93, the grand one 170x80 -> 255x120, with more nodes, traces and lattice joints to match; the dome a little lower,
+// 0.8 -> 0.6 of its width, so the grand dome's top stays on screen), and the chance about +6.9% a level: 10% at the start, 100% at 13)
+const ARMY = { base: 0.10, per: 0.9 / 13, cap: 1, sc: 1.1,
+  open: 800, ring: 0.6, rx: 195, ry: 93, rxBig: 255, ryBig: 120, nodes: 16, nodesBig: 22, lances: 4, lancesBig: 8,
+  traces: 66, traceMin: 75, traceMax: 255, grow: 390,
   lanceK: 0.1, lanceMs: 160, lanceGap: 70, foeGap: 30, maxFoes: 8, out: 450,
   cardRise: 350, cardGap: 120, cardLift: 14, cardSpin: 0.6,
   buff0: 0.05, buffStep: 0.01, buffEveryMs: 2000, buffMax: 0.30, calm: 8000,
-  domeH: 0.8, domeRings: 4, domeM: 16, domeMBig: 20, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
-  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, domeTraceA: 1.5, domePulseMs: 1400 };
+  domeH: 0.6, domeRings: 4, domeM: 22, domeMBig: 28, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
+  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, beams: 5, domeTraceA: 1.5, domePulseMs: 1400 };
 // THE RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): the volleys keep
 // quickening the whole time the field is out, never flat. t = ms since the field opened, r = 1 - exp(-t / tau) (0 -> 1):
 //   gap(t)  = gapMin + (gap0 - gapMin) * exp(-t / tau) = 250 + 1250 * exp(-t / 20 s)   (1.5 s, ~0.98 s at 10 s, ~0.71 s at 20 s,
@@ -180,9 +183,12 @@ function armyTick(world, a, now) {
   if (now >= A.next) {
     const r = armyRampOf(A, now), gap = armyGapOf(r), k = armyDmgK(r);
     A.next = now + gap;
-    const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = L0 + Math.round(ARMY.beamsUp * r), D = A.dome, RN = ARMY.domeRings;
+    // (2026-12-09, the user, after trying 3 beams +1 a second: "that was a bad idea i can see it causing problems lets make it shoot 5
+    // beams from random directions": every foe takes ARMY.beams (5) at the same moment, each from a random joint of the dome; the
+    // damage still follows the ramp above and counts the base beams, L0)
+    const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = ARMY.beams, D = A.dome, RN = ARMY.domeRings;
     const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
-    const bGap = Math.min(ARMY.lanceGap, gap * 0.6 / L), fGap = Math.min(ARMY.foeGap, gap * 0.3 / ARMY.maxFoes);
+    const bGap = 0, fGap = Math.min(ARMY.foeGap, gap * 0.3 / ARMY.maxFoes);
     const foes = enemiesOf(world, a).filter(o => armyIn(A, o)).sort((p, q) => dist(p, A) - dist(q, A)).slice(0, ARMY.maxFoes);
     foes.forEach((f, fi) => {
       let last = 0;
@@ -191,7 +197,7 @@ function armyTick(world, a, now) {
       // upper rings, now and then the apex), so they cross inside the dome
       const turn = Math.random() * Math.PI * 2, ring0 = Math.floor(Math.random() * RN);
       for (let b = 0; b < L; b++) {
-        const th = turn + b / L * Math.PI * 2, rj = 1 + (ring0 + b) % RN;
+        const th = turn + Math.random() * Math.PI * 2, rj = 1 + Math.floor(Math.random() * RN);
         const ji = rj >= RN ? D.apex : D.rings[rj].reduce((m, q) => angD(D.J[q].th, th) < angD(D.J[m].th, th) ? q : m, D.rings[rj][0]);
         const at = now + b * bGap + fi * fGap, back = ji !== D.apex && Math.sin(D.J[ji].th) <= 0;
         last = at; A.beams.push({ ji, f, at, back, col: A.cols[b % A.cols.length] });

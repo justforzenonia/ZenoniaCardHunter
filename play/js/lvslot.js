@@ -105,6 +105,8 @@ const lvSlotScene = (g, w) => !!g && (g.scene === 'world' || (g.scene === 'arena
   base(a, keysLbl, cx, y, now);
   const g = window.GAME; if (!g || !lvSlotScene(g, g.world) || a !== (g.world && g.world.player)) return;
   const pr = g.profile, c = lvCard(pr), s = SLOT, gap = 5, side = 30 + 3 * s + 2 * gap, x = Math.min(cx - side - 10 - s - 8 - LV.gap, VW / 2 - 154 - s - 8), sy = y;   // (left of the ITEMS bring-back button, beltmove.js DESK_BTN at VW/2 - 154, so they never overlap)
+  // (2026-12-09, the user: "make pet and number 4 lign up": the pet button, pet.js drawPetButton, sits just left of this slot)
+  LV.hud = { x, y: sy, s, t: performance.now() };
   const sp = c && cardSpell(c), t = performance.now(), left = Math.max(0, LV.readyAt - t);
   const mp0 = monsterPreview; if (c) monsterPreview = (spId, bx, by, bw, bh, ...rest) => (spId === c.sp ? lvBlock(c, x, sy, s) : mp0(spId, bx, by, bw, bh, ...rest));   // (the card's block in place of its creature)
   try { skillSlot(x, sy, s, c, sp && sp.el, now, { cd: left > 0 && LV.cdMax ? left / LV.cdMax : 0, cdText: left > 0 ? (left / 1000).toFixed(1) : '', noMp: sp && a.mp < sp.mp,

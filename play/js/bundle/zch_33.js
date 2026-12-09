@@ -350,14 +350,17 @@ function drawLayerFinisher(game, now) {
 //   * the last card of a three-card fusion still buffs attack (fire, lightning, wind, dark, poison) or defence (the rest), +5% and
 //     +1% for every 2 s of fighting, up to +30%
 //   * at level 13 the field is bigger and fires twice the lances (eight a foe; 8 -> 10 beams as the ramp climbs, 2026-12-09)
-const ARMY = { base: 0.10, per: 0.05, cap: 0.75, sc: 1.1,
-  open: 800, ring: 0.6, rx: 130, ry: 62, rxBig: 170, ryBig: 80, nodes: 12, nodesBig: 16, lances: 4, lancesBig: 8,
-  traces: 44, traceMin: 50, traceMax: 170, grow: 260,
+// (2026-12-09, the user: "make One man army cirlce/dome wider area and make the skill from 75% to 100%": the field 1.5x as wide
+// (130x62 -> 195x93, the grand one 170x80 -> 255x120, with more nodes, traces and lattice joints to match; the dome a little lower,
+// 0.8 -> 0.6 of its width, so the grand dome's top stays on screen), and the chance about +6.9% a level: 10% at the start, 100% at 13)
+const ARMY = { base: 0.10, per: 0.9 / 13, cap: 1, sc: 1.1,
+  open: 800, ring: 0.6, rx: 195, ry: 93, rxBig: 255, ryBig: 120, nodes: 16, nodesBig: 22, lances: 4, lancesBig: 8,
+  traces: 66, traceMin: 75, traceMax: 255, grow: 390,
   lanceK: 0.1, lanceMs: 160, lanceGap: 70, foeGap: 30, maxFoes: 8, out: 450,
   cardRise: 350, cardGap: 120, cardLift: 14, cardSpin: 0.6,
   buff0: 0.05, buffStep: 0.01, buffEveryMs: 2000, buffMax: 0.30, calm: 8000,
-  domeH: 0.8, domeRings: 4, domeM: 16, domeMBig: 20, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
-  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, domeTraceA: 1.5, domePulseMs: 1400 };
+  domeH: 0.6, domeRings: 4, domeM: 22, domeMBig: 28, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
+  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, beams: 5, domeTraceA: 1.5, domePulseMs: 1400 };
 // THE RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): the volleys keep
 // quickening the whole time the field is out, never flat. t = ms since the field opened, r = 1 - exp(-t / tau) (0 -> 1):
 //   gap(t)  = gapMin + (gap0 - gapMin) * exp(-t / tau) = 250 + 1250 * exp(-t / 20 s)   (1.5 s, ~0.98 s at 10 s, ~0.71 s at 20 s,
@@ -507,9 +510,12 @@ function armyTick(world, a, now) {
   if (now >= A.next) {
     const r = armyRampOf(A, now), gap = armyGapOf(r), k = armyDmgK(r);
     A.next = now + gap;
-    const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = L0 + Math.round(ARMY.beamsUp * r), D = A.dome, RN = ARMY.domeRings;
+    // (2026-12-09, the user, after trying 3 beams +1 a second: "that was a bad idea i can see it causing problems lets make it shoot 5
+    // beams from random directions": every foe takes ARMY.beams (5) at the same moment, each from a random joint of the dome; the
+    // damage still follows the ramp above and counts the base beams, L0)
+    const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = ARMY.beams, D = A.dome, RN = ARMY.domeRings;
     const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
-    const bGap = Math.min(ARMY.lanceGap, gap * 0.6 / L), fGap = Math.min(ARMY.foeGap, gap * 0.3 / ARMY.maxFoes);
+    const bGap = 0, fGap = Math.min(ARMY.foeGap, gap * 0.3 / ARMY.maxFoes);
     const foes = enemiesOf(world, a).filter(o => armyIn(A, o)).sort((p, q) => dist(p, A) - dist(q, A)).slice(0, ARMY.maxFoes);
     foes.forEach((f, fi) => {
       let last = 0;
@@ -518,7 +524,7 @@ function armyTick(world, a, now) {
       // upper rings, now and then the apex), so they cross inside the dome
       const turn = Math.random() * Math.PI * 2, ring0 = Math.floor(Math.random() * RN);
       for (let b = 0; b < L; b++) {
-        const th = turn + b / L * Math.PI * 2, rj = 1 + (ring0 + b) % RN;
+        const th = turn + Math.random() * Math.PI * 2, rj = 1 + Math.floor(Math.random() * RN);
         const ji = rj >= RN ? D.apex : D.rings[rj].reduce((m, q) => angD(D.J[q].th, th) < angD(D.J[m].th, th) ? q : m, D.rings[rj][0]);
         const at = now + b * bGap + fi * fGap, back = ji !== D.apex && Math.sin(D.J[ji].th) <= 0;
         last = at; A.beams.push({ ji, f, at, back, col: A.cols[b % A.cols.length] });
@@ -653,6 +659,76 @@ function armyDrawBeams(A, now, fade, back) {
     return out;
   };
 }
+
+;
+// ==== js/msgfeed.js ====
+'use strict';
+// THE CORNER FEED (2026-12-09, the user: "words appearing on screen for everything is there a better option", then picked A
+// "with ligned up icons"): out in the world, messages no longer show as lines across the top. They go to a small feed in the
+// bottom-right corner (where the log's feed was, gamelog.js): at most two rows, each a little icon on a dark plate and one short
+// line, every icon in one column, and a row fades after about two seconds. The same words again count up (x2) instead of adding
+// a row. Inside a menu, messages still show at the top as before (they answer what you just did there); guidance toasts
+// (calmpop.js calmPriorityToast: Grandpa's errand, First Steps) keep their place at the top; the hub keeps its news strip.
+// SETTINGS > POP-UPS: Corner (the new default), Few, All. The full history is still the log (X).
+const MSGF = { life: 2000, fade: 400, max: 2, w: 210, rowH: 14, size: 7.5, items: [],
+  // the game's own item icons (the 'items' sheet), picked by the words; the first match wins
+  icons: [
+    [/soul/i, 83], [/\bcards?\b|summon/i, 155], [/\b(coins?|gold|sold|bought)\b|\+\d[\d,]* ?G\b/i, 81],
+    [/harvest|crops?\b|plant|seeds?\b|water|farm|milk|eggs?\b|wool|ripe|tilled/i, 143], [/\b(pets?|hound|wolf|dog|drake|bone)\b/i, 140],
+    [/\blevel\b|\bLv\b|\bexp\b|\bXP\b/i, 138], [/cave|grotto|hollow|door|\bkey\b|ruins/i, 151],
+    [/defeat|boss|monster|elite|black hole|invad|fight|slain|hunt/i, 12], [/crystal|\bore\b|\bgems?\b|mined|gather/i, 86],
+    [/\bheal|\bHP\b|revive|potion/i, 125], [/mail|letter|goddess/i, 133], [/quest|task|challenge|✔|done|found/i, 82]],
+  icon0: 133 };
+const msgfOn = () => (SET.popups || 'feed') === 'feed';
+// (a save from before the corner feed had 'few', the old default: moved to the new default once; a later choice stays)
+if (!SET.feedV) { SET.feedV = 1; if (!SET.popups || SET.popups === 'few') SET.popups = 'feed'; try { setSave(); } catch (e) {} }
+{ const R = SET_ROWS.find(R => R.id === 'popups');
+  if (R) { R.steps = ['feed', 'few', 'all']; R.label = v => (v === 'all' ? 'All' : v === 'few' ? 'Few  (top line)' : 'Corner  (calm)'); } }
+const msgfIcon = s => { for (const [re, i] of MSGF.icons) if (re.test(s)) return i; return MSGF.icon0; };
+function msgfPush(str, col) {
+  const s = String(str), now = performance.now(), L = MSGF.items, same = L.find(e => e.s === s && now - e.t < MSGF.life + MSGF.fade);
+  if (same) { same.n++; same.t = now; same.c = col || same.c; return; }
+  L.push({ s, c: col === 'rainbow' ? '#ffd23f' : col || '#fff', i: msgfIcon(s), n: 1, t: now, y: null, x: 14 });
+  // (a third row: the oldest goes at once, fading out over a short moment)
+  while (L.length > MSGF.max) L.shift();
+}
+// the toasts: a new one, out in the world with no menu open, goes to the feed; the guidance ones stay up top
+{ const base = drawToasts; drawToasts = dt => {
+  const G = window.GAME; if (!G || !G.toasts) return base(dt);
+  const feed = msgfOn() && G.scene === 'world' && !G.menu;
+  const prio = t => t.calmPrio === true || (t.calmPrio == null && typeof CALM_PRIO !== 'undefined' && CALM_PRIO.words.has(String(t.str)));
+  for (const t of G.toasts) if (!t.fed) { t.fed = 1; if (feed && !prio(t)) { t.feed = 1; msgfPush(t.str, t.col); } }
+  if (!G.toasts.some(t => t.feed)) return base(dt);
+  // (the ones sent to the feed are not drawn up top: they age out quietly, the rest are drawn as before)
+  const quiet = G.toasts.filter(t => t.feed); G.toasts = G.toasts.filter(t => !t.feed);
+  try { base(dt); } finally { G.toasts = G.toasts.concat(quiet.filter(t => (t.t += dt || 0) < 3000)); }
+}; }
+// the feed itself, in the log feed's place (the log's own feed of passive lines is not drawn while the corner feed is on)
+{ const base = drawLogFeed; drawLogFeed = (game, now) => {
+  if (!msgfOn()) return base(game, now);
+  const w = game.world; if (!game.profile || !w || game.menu || game.scene !== 'world') return;
+  const t = performance.now(), L = MSGF.items = MSGF.items.filter(e => t - e.t < MSGF.life + MSGF.fade); if (!L.length) return;
+  // (on a phone the corner is under ATTACK, LAYER and the spells: the feed sits left of the buttons, as the log's feed did)
+  const ph = typeof TOUCH !== 'undefined' && TOUCH.on, gR = ph ? 430 : GLOG.right, gB = ph ? 250 : GLOG.bottom, x0 = gR - MSGF.w, S = MSGF.size;
+  L.forEach((e, i) => {
+    const ty = gB - (L.length - 1 - i) * MSGF.rowH, age = t - e.t;
+    e.y = e.y == null ? ty + 6 : e.y + (ty - e.y) * Math.min(1, 0.25);
+    e.x = e.x * 0.75;
+    const a = Math.max(0, Math.min(1, age / 150, (MSGF.life + MSGF.fade - age) / MSGF.fade)); if (a <= 0) return;
+    const cnt = e.n > 1 ? `  ×${e.n}` : '', room = MSGF.w - 22 - textW(cnt, S);
+    let s = e.s; if (textW(s, S) > room) { while (s.length > 4 && textW(s + '…', S) > room) s = s.slice(0, -1); s += '…'; }
+    const str = s + cnt, tw = 20 + textW(str, S) + 6, x = x0 + e.x, y = e.y;
+    ctx.save(); ctx.globalAlpha = a;
+    // the plate: warm cocoa with a soft gold edge, like the message pills; the icon in its own little round well
+    ctx.fillStyle = 'rgba(30,18,12,0.82)'; rrect(ctx, x, y - 6, tw, 12, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,150,0.45)'; ctx.lineWidth = 0.6; rrect(ctx, x + 0.3, y - 5.7, tw - 0.6, 11.4, 5.7); ctx.stroke();
+    ctx.fillStyle = '#0e0806'; ctx.beginPath(); ctx.arc(x + 7, y, 5.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(224,166,58,0.8)'; ctx.lineWidth = 0.7; ctx.stroke();
+    iconCentered('items', e.i, x + 7, y, 9);
+    text(str, x + 15, y + 0.3, e.c, S, 'left');
+    ctx.restore();
+  });
+}; }
 
 ;
 // ==== js/lagfix_xf.js ====

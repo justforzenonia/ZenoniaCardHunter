@@ -501,11 +501,11 @@ function heartWeb(c) {
 //                      first arrive in it this sitting.
 //   ALL                as before.
 // Feedback for something you just did (a key press, a click, a menu) is never sent to the log.
-const CALM = { life: 2200, few: () => (SET.popups || 'few') === 'few',
+const CALM = { life: 2200, few: () => ['few', 'feed'].includes(SET.popups || 'feed'),
   minor: [/^Found /, /^\+\d/, /^★ \+\d+ summon coin/, /^Soulkeeper:/, /^Harvest: one more/, /lights a new node/, /^Weekly challenges: \d/,
     /^Hollow Fragment \d/, /^Elite nearby/, /^New for your Monster Book/, /^★ Your target is near/, /\(upgrade\)$/, / equipped to [QER]$/,
     /Renown/, /^Caught /, /^The net also/, /^☆ Monster of the Day/, /^A treasure chest/, /prowls/, /^New mail/, /^Sent to Storage/] };
-if (!['few', 'all'].includes(SET.popups)) SET.popups = 'few';
+if (!['feed', 'few', 'all'].includes(SET.popups)) SET.popups = 'feed';   // ('feed': the corner feed, msgfeed.js, 2026-12-09)
 { const at = SET_ROWS.findIndex(R => R.id === 'tips');
   SET_ROWS.splice(at >= 0 ? at + 1 : SET_ROWS.length, 0, { id: 'popups', name: 'POP-UPS', steps: ['few', 'all'], label: v => (v === 'all' ? 'All' : 'Few  (calm)') }); }
 // 1. small things to the log (passive ones only: not raised by a key, a click or an open menu)

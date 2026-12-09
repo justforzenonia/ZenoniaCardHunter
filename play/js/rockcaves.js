@@ -236,7 +236,9 @@ const rcFoundIt = (C) => { const pr = window.GAME && GAME.profile; return !!(pr 
     if (!d || !d.rockCave) return zt(game, w, dt, inp);
     if (inp.my >= 0) { w.zoneHold = 0; return false; }
     w.zoneHold = (w.zoneHold || 0) + dt; if (w.zoneHold <= RC.hold) return false; w.zoneHold = 0;
-    if (game.net) { game.toast('The cave is too narrow for a party. Caves are for solo play for now', '#c9c1a8'); return false; }
+    // (2026-12-09, the user: "i had dogs 3 of them and i couldnt eneter i just want to enter with my dogs": opening the invasion pact
+    // makes a host room even alone, invasion.js invOpen, and this refused it. Now only real players in the room keep the door shut)
+    if (game.net && (game.net.role !== 'host' || netGuestList(game).length)) { game.toast('The cave is too narrow for a party. Caves are for solo play for now', '#c9c1a8'); return false; }
     const out = findOpen(w, d.x, d.y + 22);
     rcEnter(game, d.rockCave, 0, { x: out.x, y: out.y - 16 });
     return true;

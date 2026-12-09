@@ -2851,7 +2851,7 @@ const LAYER_SKILLS = {
   // to 300"; it was 1000), a 10% chance at level 0, +5% a level, 75% at level 13
   // (2026-12-08, rebuilt: a circuit field on the ground, the fusion card's cards circling its rim, lances from all round it into every
   // foe inside; at 13 the field is bigger and fires twice the lances: onemanarmy.js)
-  army:    { name: 'One Man Army',    max: 13, cost: Array(13).fill(300),     desc: l => l >= 13 ? '75% · grand field, 2× lances' : `${10 + 5 * l}% chance: a circuit field of lances` },
+  army:    { name: 'One Man Army',    max: 13, cost: Array(13).fill(300),     desc: l => l >= 13 ? '100% · grand field, 2× beams' : `${Math.round(10 + 90 * l / 13)}% chance: a domed field of beams` },
 };
 const LAYER_SK_KEYS = Object.keys(LAYER_SKILLS);
 const LAYER_UNLOCK = ['burst', 'strike', 'ascend', 'sburst'];   // these do nothing at level 0

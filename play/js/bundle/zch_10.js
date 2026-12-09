@@ -1340,7 +1340,10 @@ function drawPetButton(game, now, kind, slot) {
   const pr = game.profile, P = petOf(pr, kind), w = game.world; if (!P || !w || game.menu) return;
   // (2026-11-27, the user: "pet and level card slot over lap": the level slot, lvslot.js, sits where this button was; with a level
   // card set, the button moves up above it, its N key clear of the slot's top edge)
-  const r = DOG_BTN.r, y = typeof lvCard === 'function' && lvCard(pr) ? DOG_BTN.yUp : DOG_BTN.y, x = DOG_BTN.x - slot * 40, d = petActor(w, kind), hp = P.dead ? 0 : d ? d.hp / d.maxHp : 1;
+  // (2026-12-09, the user: "make pet and number 4 lign up": in one row with the level slot, lvslot.js LV.hud, just left of it,
+  // centred on it, whether or not a level card is set; where the slot is not drawn, the old place)
+  const H = typeof LV !== 'undefined' && LV.hud && performance.now() - LV.hud.t < 500 ? LV.hud : null;
+  const r = DOG_BTN.r, y = H ? H.y + H.s / 2 : DOG_BTN.y, x = H ? H.x - 7 - (r + 4) : DOG_BTN.x - slot * 40, d = petActor(w, kind), hp = P.dead ? 0 : d ? d.hp / d.maxHp : 1;
   const hov = Math.hypot(mouse.x - x, mouse.y - y) < r + 3;
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 4 * RES; ctx.shadowOffsetY = 1.5 * RES;

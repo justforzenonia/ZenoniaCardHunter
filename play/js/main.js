@@ -358,7 +358,7 @@ function updateWorldScene(dt) {
   flushPressBuf(w);
   if (game.net) { netRollKeys(game); netChatKeys(game); netEmoteKeys(game); if (isDown('Enter') && netNearDowned(game, w)) pressed.delete('Enter'); }   // online co-op: the quick-chat wheel, and Enter beside a fallen friend revives instead of talking (netparty.js)
   const safe = w.interior ? !w.dojoRoom : !w.cave && !w.rift && inTown(p.x);   // town and houses are peaceful: talk instead of attacking (the Dojo is for fighting; indoors, map coordinates mean nothing to inTown)
-  const calm = safe && !w.rockCave;   // a rock cave is entered like a house (its doors and Enter work as indoors), but it has monsters: you fight there
+  const calm = safe && !w.rockCave && !w.rcRuins;   // a rock cave is entered like a house (its doors and Enter work as indoors), but it has monsters: you fight there
   if (w.dojoRoom && !w.dojo && hit('Enter') && townInteract(game, w)) return;   // the Dojo Master waits: Enter talks (and starts the match)
   if (hit('Tab', 'KeyI')) { game.openMenu(inventoryMenu(game)); return; }
   if (hit('KeyT') && game.net && netTradeKey(game, w)) return;   // trade with a friend beside you (online co-op: nettrade.js)

@@ -1,7 +1,7 @@
 'use strict';
 // THE FARM BOARD: the same iron frame and slate pages as the partner screens. The left page is your farm at a glance (level, XP, the watering can, the Blessing);
 // the right page has three tabs: FARM (today's order and the next plot), SKILLS (what your Farm Points buy) and BUILD (the farmyard).
-const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lettuce'], ['pumpkin', 'carrot', 'wheat']], theme: '#4a9a58', tabs: ['FARM', 'SKILLS', 'BUILD', 'VEHICLES'], tabCol: ['#ffd27a', '#b8ff8a', '#8fd8ff', '#ff9a7a'], tile: { w: 165, h: 41, gap: 4 } };
+const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lettuce'], ['pumpkin', 'carrot', 'wheat']], theme: '#4a9a58', tabs: ['FARM', 'SKILLS', 'BUILD', 'VEHICLES'], tabCol: ['#ffd27a', '#b8ff8a', '#8fd8ff', '#ff9a7a'], tile: { w: 165, h: 34, gap: 3 } };
 // (2026-11-20, the user: "vehicle tab doesnt fit in farm board": the partner screens' PU_TAB is spaced for three tabs, so the
 // fourth ran past the frame; the Farm Board spreads its four evenly over the right page)
 const FB_TAB = i => { const n = FB.tabs.length, w = (PU_R.w - 8) / n - 4; return { x: PU_R.x + 4 + i * (w + 4), y: PU.y - 19, w, h: 19 }; };
@@ -9,7 +9,16 @@ const FARM_KEYS = Object.keys(FARM_SKILLS);
 function farmMenu(town = null) { return { type: 'farm', tab: 0, cur: 0, town }; }
 const fbCount = m => m.tab === 0 ? 2 : m.tab === 1 ? FARM_KEYS.length : m.tab === 3 ? VEHICLE_MODELS.length : YARD_KEYS.length;   // (VEHICLES: vehicles.js)
 const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h: 66 } : { x: PU_R.x + 12, y: PU_R.y + 34, w: PU_R.w - 24, h: 130 };
-const fbSkill = i => ({ x: PU_R.x + 12 + (i % 2) * (FB.tile.w + 6), y: PU_R.y + 32 + Math.floor(i / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h });
+// (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): eight farming skills in four rows, then the
+// two HOME skills (FARM_SKILLS[k].home, listed last) on their own row under a HOME heading, then the Now / Next box
+const fbSkill = i => { const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
+  return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 187 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
+// Auto Seed's KEEP 1 switch (free, any level): a small chip on its tile; K also flips it while Auto Seed is chosen
+const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')); return { x: R.x + R.w - 52, y: R.y + R.h - 13, w: 48, h: 10 }; };
+function fbKeepToggle(game) {
+  const F = farmer(game.profile); F.keepSeed = !F.keepSeed; game.save();
+  game.toast(F.keepSeed ? 'Auto Seed keeps your last seed of each kind' : 'Auto Seed may use your last seed', '#b8ff8a');
+}
 const fbYard = i => ({ x: PU_R.x + 12, y: PU_R.y + 36 + i * 58, w: PU_R.w - 24, h: 52 });
 const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : fbYard(i);
 function fbAct(game, m) {
@@ -17,11 +26,14 @@ function fbAct(game, m) {
   if (m.tab === 0) { if (m.cur === 0) deliverOrder(game); else plotBuy(game, m.town ?? null); return; }
   if (m.tab === 2) { yardBuild(game, YARD_KEYS[m.cur]); return; }
   if (m.tab === 3) { vehAct(game, m); return; }
-  const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key];
+  const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], cost = farmSkCost(key, F.sk[key]);
   if (F.sk[key] >= S.max) { game.toast(`${S.name} is already maxed`, '#c9c1a8'); return; }
   if (F.pts <= 0) { game.toast('No farming points — farm more to reach the next Farm Level', '#ff8a8a'); return; }
-  if (key === 'thumb') for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);   // growth so far counts at the old speed
-  F.pts--; F.sk[key]++; if (key === 'can') F.water++;
+  if (F.pts < cost) { game.toast(`${S.name} needs ${cost} Farm Points — you have ${F.pts}`, '#ff8a8a'); return; }
+  // growth so far counts at the old speed
+  if (key === 'thumb') for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);
+  F.pts -= cost; F.sk[key]++; if (key === 'can') F.water++;
+  if (key === 'sprink') F.sprinkAt = 0;
   if (key === 'hound') adoptPet(game);   // the dog arrives at once
   game.save(); game.toast(`${S.name} → ${F.sk[key]} · ${S.desc(F.sk[key])}`, '#b8ff8a');
 }
@@ -32,6 +44,7 @@ function updateFarmMenu(game, m) {
   if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n; if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
+  if (m.tab === 1) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
   if (k.ok) fbAct(game, m);
 }
 // a framed card, gold-edged when it is the one chosen
@@ -94,17 +107,22 @@ function drawFarmMenu(game, m, now) {
     petInk(P.name, D.x + 60, D.y + 20, P.col || '#f0e6d2', 9.5, 'left'); petInk(P.sub || '', D.x + 60, D.y + 38, '#c8d0e0', 8, 'left', false); if (P.right) text(P.right, D.x + D.w - 12, D.y + 20, P.rightCol || '#ffd23f', 10, 'right');
     petInk(typeof marketCrop === 'function' ? `Market today: ${ITEMS[marketCrop()].name} sells for double at the Grocer` : 'Plant, water, harvest and tend animals for Farm XP', midR, PU_R.y + 256, typeof marketCrop === 'function' ? '#ffd27a' : '#9aa4b8', 7.5, 'center', false);
   } else if (m.tab === 1) {
-    partnerHeading('FARM SKILLS', PU_R.y + 16, now);
+    partnerHeading('FARM SKILLS', PU_R.y + 13, now);
+    { const hy = PU_R.y + 180, hw = textW('HOME', 8) / 2 + 10; ctx.fillStyle = '#7a5a34'; ctx.fillRect(PU_R.x + 16, hy, midR - hw - PU_R.x - 16, 1); ctx.fillRect(midR + hw, hy, PU_R.x + PU_R.w - 16 - midR - hw, 1); petInk('HOME', midR, hy, '#ffd27a', 8, 'center'); }
     FARM_KEYS.forEach((k, i) => {
-      const S = FARM_SKILLS[k], l = F.sk[k], R = fbSkill(i), max = l >= S.max, on = m.cur === i; fbCard(R, on, max ? '#ffd23f' : l ? '#8fffb0' : '#563924'); fbSocket(R.x + 21, R.y + R.h / 2, 15, max ? '#ffd23f' : '#8fffb0', l > 0);
-      if (S.npc) npcRow(S.npc)(R.x + 21, R.y + R.h / 2); else iconCentered('items', homeIcon(S.icon), R.x + 21, R.y + R.h / 2, 18);
-      petInk(S.name, R.x + 42, R.y + 13, on ? '#ffffff' : '#e0e6f0', 8.5, 'left');
-      const w = Math.min(10, (R.w - 56) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 42 + p * (w + 2), R.y + 25, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 42.25 + p * (w + 2), R.y + 25.25, w - 0.5, 5.5); }
-      if (!max && F.pts) { ctx.fillStyle = '#2a6a3a'; rrect(ctx, R.x + R.w - 21, R.y + 5, 16, 11, 3); ctx.fill(); text('+1', R.x + R.w - 13, R.y + 10.5, '#d8ffd8', 7); }
+      const S = FARM_SKILLS[k], l = F.sk[k], R = fbSkill(i), max = l >= S.max, on = m.cur === i, cost = farmSkCost(k, l), cy = R.y + R.h / 2;
+      fbCard(R, on, max ? '#ffd23f' : l ? '#8fffb0' : '#563924'); fbSocket(R.x + 19, cy, 13, max ? '#ffd23f' : '#8fffb0', l > 0);
+      if (S.npc) npcRow(S.npc)(R.x + 19, cy); else iconCentered('items', homeIcon(S.icon), R.x + 19, cy, 16);
+      petInk(S.name, R.x + 38, R.y + 10, on ? '#ffffff' : '#e0e6f0', 8.5, 'left');
+      const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); }
+      if (!max) { const ok = F.pts >= cost; ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 27, R.y + 4, 23, 11, 3); ctx.fill(); text(`${cost} pt`, R.x + R.w - 15.5, R.y + 9.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
+      if (k === 'seed') { const K = fbKeep(), kon = !!F.keepSeed; ctx.fillStyle = kon ? '#24505e' : 'rgba(0,0,0,0.55)'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill(); ctx.strokeStyle = kon ? '#8fd8ff' : '#563924'; ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke(); text(`KEEP 1 ${kon ? 'ON' : 'OFF'}`, K.x + K.w / 2, K.y + K.h / 2 + 0.5, kon ? '#d8f4ff' : '#b8ae96', 7); }
     });
-    const S = FARM_SKILLS[FARM_KEYS[m.cur]], l = F.sk[FARM_KEYS[m.cur]], max = l >= S.max, Y = fbSkill(6).y + (FARM_KEYS.length % 2 ? 0 : FB.tile.h + FB.tile.gap), X = FARM_KEYS.length % 2 ? PU_R.x + 12 + FB.tile.w + 6 : PU_R.x + 12, W = FARM_KEYS.length % 2 ? FB.tile.w : PU_R.w - 24;
+    const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], l = F.sk[key], max = l >= S.max, cost = farmSkCost(key, l), X = PU_R.x + 12, Y = PU_R.y + 226, W = PU_R.w - 24;
     ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, X, Y, W, 41, 5); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, X + 0.5, Y + 0.5, W - 1, 40, 5); ctx.stroke();
-    petInk(`Now: ${S.desc(l)}`.slice(0, 44), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 44), X + 7, Y + 23, '#8fffb0', 7, 'left', false); petInk(max ? 'Fully learned' : F.pts ? 'Enter: spend a point' : 'Level up your farm for points', X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
+    const how = max ? 'Fully learned' : F.pts >= cost ? `Enter: spend ${cost} point${cost > 1 ? 's' : ''}` : `Needs ${cost} Farm Point${cost > 1 ? 's' : ''}: level up your farm`;
+    petInk(`Now: ${S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
+    petInk(key === 'seed' ? `${how} · K: keep last seed ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
     partnerHeading('THE FARMYARD', PU_R.y + 18, now);
     yardRows(pr).forEach((r, i) => {

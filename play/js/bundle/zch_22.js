@@ -68,14 +68,14 @@ const RCAVE_DARK = document.createElement('canvas');
 const RC_DAY = { r: 84, a: 0.9, dy: 16, tint: 0.32 };
 const RC_OUT = { top: 40, foot: 64 };   // the way-out sign's room on screen (2026-12-01): below the top HUD, above the spell bar   // the daylight at the way out: its reach, how much dark it lifts, how far below the exit spot it centres, its glow
 function drawRockCaveDark(w) {
-  const C = w.rockCave, cam = w.cam; if (!C || !cam) return;
+  const C = w.rockCave || w.rcGarden, cam = w.cam; if (!C || !cam) return;
   // (LAG REPORT XFVKAU, 2026-12-07: the veil is a flat colour with soft round holes, so it is drawn at one pixel per game pixel and
   // put down scaled up smoothly: the same look, a quarter or less of the pixels cleared, filled and cut every frame)
   const DR = Math.min(RES, DARK_RES);
   if (RCAVE_DARK.width !== VW * DR) { RCAVE_DARK.width = VW * DR; RCAVE_DARK.height = VH * DR; }
   const g = RCAVE_DARK.getContext('2d'); g.setTransform(DR, 0, 0, DR, 0, 0);
   g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, VW, VH);
-  const dk = rcLook(C.cave).dark; g.fillStyle = `rgba(${dk},${RCAVE.dark})`; g.fillRect(0, 0, VW, VH);
+  const dk = rcLook(C.cave).dark; g.fillStyle = `rgba(${dk},${C.cave && C.cave.garden ? RC_GARDEN.dark : RCAVE.dark})`; g.fillRect(0, 0, VW, VH);
   g.globalCompositeOperation = 'destination-out';
   const Z = w.zoom || ZOOM, hole = (wx, wy, r, a) => {
     const x = (wx - cam.x) * Z, y = (wy - cam.y) * Z; if (x < -r || y < -r || x > VW + r || y > VH + r) return;
@@ -101,7 +101,7 @@ function drawRockCaveDark(w) {
 }
 {
   const dw = drawWorld;
-  drawWorld = (world, cam, bg, now) => { const r = dw(world, cam, bg, now); if (world && world.rockCave) drawRockCaveDark(world); return r; };
+  drawWorld = (world, cam, bg, now) => { const r = dw(world, cam, bg, now); if (world && (world.rockCave || world.rcGarden)) drawRockCaveDark(world); return r; };
 }
 // ================================================================ THE CAVES OUT IN THE WILDS
 // About two areas in five have a cave mouth (the game's own mossy cave mouth, object 016), in the same spot every time
@@ -129,6 +129,67 @@ const rcMark = (pr, k) => { const d = dayNo(); pr.rcDone = pr.rcDone || {}; for 
 // and bottom in px.
 const RC_WALL = { w: 26, stairGap: 3, edge: 2 };
 const RC_BOOK = { list: null };
+// GARDEN CAVES (2026-12-09, the user: "some caves are just a beautiful cave with plants and material"): about one cave in four
+// (seeded, as C.ruins is) is a quiet garden: one floor, no monsters, keeper, traps or hazards, a softer dark, plants in small
+// clusters round a bush, vines at the foot of the rock, soft glow crystals, a little lily pool, and herbs, gold ore and glow
+// crystals to gather with Enter (once a day each; herbs as the Wilds' herb spots give, nodes.js, now and then a Moonflower Seed).
+// Its floor: the dusk woods' own twilight caves and, in the desert, its temple with the pool (no spikes or poison there), else
+// the plain earthy caves with their spike holes, bones and skulls floored over; chests, crates and black spires are taken out. Plants are the game's own objects (never bank
+// 222's moss or bank 18's spires).
+const RC_GARDEN = {
+  share: 0.25, dark: 0.36, tag: 'a quiet garden cave', hello: 'a quiet garden cave. Soft light, green leaves, and herbs, ore and crystal to gather',
+  names: [['Fernlight Grotto', 'Bloomwell Hollow', 'Dewpetal Cave', 'Leafsong Den', 'Bellflower Grotto'], ['Glowpetal Grotto', 'Moonbloom Hollow', 'Starfern Cave', 'Nightlily Den', 'Lumen Garden'],
+          ['Sunpetal Grotto', 'Emberbloom Hollow', 'Warmleaf Cave', 'Honeyfern Den', 'Amberbloom Garden'], ['Snowbell Grotto', 'Frostfern Hollow', 'Winterbloom Cave', 'Icepetal Den', 'Hearthleaf Garden'],
+          ['Oasis Grotto', 'Palmshade Hollow', 'Sandlily Cave', 'Duneflower Den', 'Mirage Garden']],
+  maps: { 1: ['op001', 'op004', 'op072', 'op074', 'op149'], 4: ['od049'], any: ['oc087', 'oc040'] },
+  strip: new Set([3, 17, 18, 322]), bare: { 2: { ground: [130, 39, 40], overlay: [13] }, 202: { overlay: [129, 95] } },
+  look: { crystals: [['264', 15], ['264', 16], ['264', 17], ['264', 18], ['264', 19]], decor: [], glow: '#a8f0d0', dark: '6,14,12', mote: '230,255,200' },
+  lightsN: 5, clusters: 9, perCluster: [3, 6], scatter: 16, vines: 6, vineGap: 44, flowerGap: 9,
+  bushes: [['202', 5], ['011', 1], ['001', 3], ['043', 0], ['202', 0]],
+  flowers: [['202', 8], ['066', 1], ['066', 2]],
+  vine: [['202', 3], ['202', 4]],
+  pool: [[0, 0, '226', 3, 1], [-13, 3, '226', 3, 0], [12, 4, '226', 3, 0], [2, 9, '226', 2, 0]],
+  nodes: [['herb', 3], ['ore', 2], ['crystal', 2]], art: { herb: ['202', 1], ore: ['242', 1], crystal: ['264', 16] },
+  glow: { herb: '#b8ffc8', ore: '#ffd27a', crystal: '#c8a8ff' }, herbN: [2, 3], seed: 0.15,
+  col: { hello: '#bff0c8', herb: '#a8f0c0', ore: '#ffd27a', crystal: '#c8a8ff', all: '#bff0c8' },
+};
+// THE WAY IN MUST WORK (2026-12-09, the user: "some caves cant enter"): a cave goes only where the hero can stand across the
+// whole door (RC_DOOR.side either side of its middle, inside the band zoneDoorNear reads) and walk from there out to the area's
+// ground (a small walk on an RC_DOOR.step grid through the map's reach, round anything solid, out to RC_DOOR.far). Whatever
+// stands in the door's approach (its width plus RC_DOOR.margin, from the face's foot down RC_DOOR.bot) goes, measured by its
+// real collision box (or, with none, by its picture's foot); camps, chests and bridges stay, and count as in the way.
+const RC_DOOR = { hw: 16, margin: 6, top: 2, bot: 30, stand: [2, 6, 12, 18], side: 8, far: 72, room: 104, step: 4 };
+const rcKeepObj = o => !!(o.ground || o.chest || o.rcChest || o.mimic || (o.bank === '046' && (o.fi === 2 || o.fi === 3)) || (typeof TENT !== 'undefined' && TENT.banks && TENT.banks[`${o.bank}:${o.fi}`]));
+function rcDoorTest(w, fx, fb) {
+  const Q = RC_DOOR, m = w.map, x0 = fx - Q.hw - Q.margin, x1 = fx + Q.hw + Q.margin, y0 = fb - Q.top, y1 = fb + Q.bot, clear = [], near = [];
+  if (!m || !m.reach) return { ok: false, clear, why: 'no map' };
+  for (const o of w.objects || []) {
+    if (Math.abs(o.x - fx) > Q.room + 120) continue;
+    const b = o.box, rec = b ? null : objRec(o.bank, o.fi), foot = o.bottom != null ? o.bottom : o.y;
+    const inBox = !!b && b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0;
+    const inPic = !b && !!rec && o.x + rec[4] < x1 && o.x + rec[4] + rec[2] > x0 && foot > fb - 4 && foot < y1;
+    if ((inBox || inPic) && !rcKeepObj(o)) { clear.push(o); continue; }
+    if (b && b.x < fx + Q.room + 8 && b.x + b.w > fx - Q.room - 8 && b.y < fb + Q.room + 8 && b.y + b.h > fb - 8) near.push(b);
+  }
+  const can = (x, y) => mapReach(m, x, y) && !mapSolidAt(m, x - 4, y) && !mapSolidAt(m, x + 4, y) && !near.some(b => x > b.x - 3 && x < b.x + b.w + 3 && y > b.y && y < b.y + b.h + 2);
+  const ys = [-Q.side, 0, Q.side].map(dx => Q.stand.find(dy => can(fx + dx, fb + dy)));
+  if (ys.some(v => v === undefined)) return { ok: false, clear, why: 'no room at the door' };
+  const sx = fx, sy = fb + ys[1], S = Q.step, seen = new Set(['0,0']), q = [[sx, sy]];
+  for (let i = 0; i < q.length; i++) {
+    const [x, y] = q[i]; if (Math.hypot(x - sx, y - sy) >= Q.far) return { ok: true, clear, at: { x: sx, y: sy } };
+    for (const [dx, dy] of [[S, 0], [-S, 0], [0, S], [0, -S]]) {
+      const nx = x + dx, ny = y + dy, k = `${(nx - sx) / S},${(ny - sy) / S}`;
+      if (seen.has(k) || Math.abs(nx - fx) > Q.room || ny < fb - Q.top || ny > fb + Q.room) continue;
+      seen.add(k); if (can(nx, ny)) q.push([nx, ny]);
+    }
+  }
+  return { ok: false, clear, why: 'walled in' };
+}
+function rcDoorClear(w, list) {
+  if (!list || !list.length) return; const gone = new Set(list), O = w.objects || [];
+  for (let i = O.length - 1; i >= 0; i--) if (gone.has(O[i])) O.splice(i, 1);
+  w._grid = null;
+}
 function rcCaves(w) {
   if (w._rcCaves) return w._rcCaves; const out = [], seen = new Set();
   for (const P of (typeof PLAT !== 'undefined' ? PLAT.list : [])) {
@@ -139,13 +200,20 @@ function rcCaves(w) {
       if (cols.length) break;
     }
     if (!cols.length) continue;
-    const c = cols[Math.floor(r() * cols.length)], fb = (P.y + P.h) * T, ft = (P.y + P.h - P.f) * T, fx = (c + 1) * T;
-    if (!mapReach(w.map, fx, fb + 8) || w.blocked(fx, fb + 8)) continue;
+    const fb = (P.y + P.h) * T, ft = (P.y + P.h - P.f) * T, c0 = Math.floor(r() * cols.length);
+    // (2026-12-09, the user: "some caves cant enter": the seeded column must pass rcDoorTest; if it does not, the next columns
+    // along the same face are tried before this plateau is given up)
+    let fx = 0, test = null;
+    for (let k = 0; k < cols.length && !test; k++) { const x = (cols[(c0 + k) % cols.length] + 1) * T, t = rcDoorTest(w, x, fb); if (t.ok) { fx = x; test = t; } }
+    if (!test) continue;
+    rcDoorClear(w, test.clear);
     seen.add(ri);
-    const names = RC.names[R.zone] || RC.names[0], used = out.filter(o => o.zone === R.zone).map(o => o.name);
+    // (the seeded draws keep their old order, column, name, ruins, so every older cave keeps its name; the garden draw comes last)
+    const names = RC.names[R.zone] || RC.names[0], ni = Math.floor(r() * names.length), ruins = r() < RC.ruinsShare, garden = r() < RC_GARDEN.share;
+    const list = garden ? RC_GARDEN.names[R.zone] || RC_GARDEN.names[0] : names, used = out.filter(o => o.zone === R.zone).map(o => o.name);
     // (2026-11-08: no two caves in one land share a name: from the seeded pick, the next free name; all used: "II", "III"...)
-    const pickName = i0 => { for (let k = 0; k < names.length; k++) { const nm = names[(i0 + k) % names.length]; if (!used.includes(nm)) return nm; } let n = 2; while (used.includes(names[i0] + ' ' + ['', '', 'II', 'III', 'IV', 'V', 'VI'][n])) n++; return names[i0] + ' ' + (['', '', 'II', 'III', 'IV', 'V', 'VI'][n] || n); };
-    out.push({ ri, zone: R.zone, ts: MAPS[P.map] && MAPS[P.map].tileset, x: fx, y: fb + 4, fx, ft, fb, name: pickName(Math.floor(r() * names.length)), ruins: r() < RC.ruinsShare, key: 'rc' + ri });
+    const pickName = i0 => { for (let k = 0; k < list.length; k++) { const nm = list[(i0 + k) % list.length]; if (!used.includes(nm)) return nm; } let n = 2; while (used.includes(list[i0] + ' ' + ['', '', 'II', 'III', 'IV', 'V', 'VI'][n])) n++; return list[i0] + ' ' + (['', '', 'II', 'III', 'IV', 'V', 'VI'][n] || n); };
+    out.push({ ri, zone: R.zone, ts: MAPS[P.map] && MAPS[P.map].tileset, x: fx, y: fb + 4, fx, ft, fb, name: pickName(ni % list.length), ruins: ruins && !garden, garden, kind: garden ? 'garden' : 'cave', key: 'rc' + ri });
   }
   RC_BOOK.list = out;   // (kept for the Journal's CAVES page, which may open indoors)
   return (w._rcCaves = out);
@@ -159,9 +227,8 @@ const rcFoundIt = (C) => { const pr = window.GAME && GAME.profile; return !!(pr 
     const base = zd(w); if (!w.overworld || w.interior || w.home || !w.map || w.map.w < 200) return base;   // (the hero's home counts as overworld: no caves in there)
     const doors = [];
     for (const C of rcCaves(w)) {
-      // (nothing standing right in front of the hole: a flower bush or rock from the plateau's dressing)
-      const O = w.objects || []; for (let i = O.length - 1; i >= 0; i--) { const o = O[i]; if (Math.abs(o.x - C.fx) < 18 && (o.bottom || o.y) > C.fb - 4 && (o.bottom || o.y) < C.fb + 22) O.splice(i, 1); }
-      doors.push({ get x() { return rcFoundIt(C) ? C.x : -1e9; }, y: C.y, rockCave: C, key: C.key, label: `${C.name}` });   // (hidden, not found yet: its door is "far away", so no name tag and no way in)
+      // (what stood in front of the hole was cleared when the cave was placed: rcCaves, rcDoorClear, 2026-12-09)
+      doors.push({ get x() { return rcFoundIt(C) ? C.x : -1e9; }, y: C.y, rockCave: C, key: C.key, label: C.garden ? `${C.name} · ${RC_GARDEN.tag}` : `${C.name}` });   // (hidden, not found yet: its door is "far away", so no name tag and no way in)
     }
     return (w._rcAll = base.concat(doors));
   };
@@ -181,7 +248,9 @@ const rcFoundIt = (C) => { const pr = window.GAME && GAME.profile; return !!(pr 
 // a floor's map, built once and kept (MAPS[rc<ri>_<floor>])
 function rcMap(C, f) {
   const key = `${C.key}_${f}`; if (MAPS[key]) return key;
-  const M = MAPS[key] = buildRockCave(rcHash(key), { name: C.name }), r = seededRng(rcHash(key + 'd')), W = M.w;
+  const M = MAPS[key] = C.garden ? rcGardenBase(C, key) : buildRockCave(rcHash(key), { name: C.name }), r = seededRng(rcHash(key + 'd')), W = M.w;
+  // (2026-12-09) the original cave maps place the fire lands' black spires (bank 18): the user never wants them anywhere
+  if (M.objB) M.objB = M.objB.filter(o => +o[0] !== 18);
   const open = (x, y) => M.reach[y * W + x] && M.open(x, y);
   const roomy = (x, y) => open(x, y) && open(x - 1, y) && open(x + 1, y) && open(x, y - 1) && open(x, y + 1);   // (room on every side, so nothing placed here shuts a path)
   const ex = M.entry[0] / T | 0, ey = M.entry[1] / T | 0, dx0 = M.deep[0] / T | 0, dy0 = M.deep[1] / T | 0;
@@ -197,6 +266,7 @@ function rcMap(C, f) {
   };
   const put = (bank, fi, cx, by, solid) => { const rec = objRec(bank, fi); if (!rec) return; M.objB.push([+bank, fi, Math.round(cx - rec[4] - rec[2] / 2), Math.round(by - rec[5] - rec[3]), solid ? 1 : 0]); };
   M.rcLights = []; M.rcNodes = [];
+  if (C.garden) { rcGardenDress(C, M, r, take, put, open); return key; }
   for (let n = 0; n < 5; n++) { const s = take(); if (!s) break; const Lk = rcLook(C), [b, fi] = Lk.crystals[Math.floor(r() * Lk.crystals.length)]; put(b, fi, s[0] * T + 8, s[1] * T + 14, 1); M.rcLights.push({ x: s[0] * T + 8, y: s[1] * T, r: 44, a: 0.7, glow: Lk.glow }); }
   for (const kind of ['ore', 'crystal']) {
     const s = take(); if (!s) continue; const x = s[0] * T + 8, y = s[1] * T + 14;
@@ -217,6 +287,80 @@ function rcMap(C, f) {
     }
   }
   return key;
+}
+// a garden cave's floor (2026-12-09): one of RC_GARDEN.maps, its spike holes, bones and skulls floored over (RC_GARDEN.bare),
+// its chests, crates and spires out
+function rcGardenBase(C, key) {
+  const G = RC_GARDEN, have = L => (L || []).filter(k => D.world.maps[k]), own = have(G.maps[C.zone]), pool = own.length ? own : have(G.maps.any);
+  let M = null;
+  if (pool.length && typeof ocaveBuild === 'function') { try { M = ocaveBuild(pool[(C.ri * 7) % pool.length], C.name); } catch (e) { console.warn('garden cave', e); } }
+  if (!M) M = buildRockCave(rcHash(key), { name: C.name });
+  const B = G.bare[M.tileset];
+  if (B) for (let i = 0; i < M.w * M.h; i++) {
+    if (B.ground && B.ground.includes(M.ground[i])) M.ground[i] = RCAVE.floor;
+    if (B.overlay && !M.solid[i] && B.overlay.includes(M.overlay[i])) M.overlay[i] = 0;
+  }
+  M.objB = (M.objB || []).filter(o => !G.strip.has(+o[0]));
+  M.rcGarden = true;
+  return M;
+}
+// a garden cave's dressing (2026-12-09), all from the cave's own seed: soft glow crystals, the things to gather, a little lily
+// pool, plants in small clusters round a bush, single flowers along the tunnels, vines at the foot of the rock; nothing close
+// to the way in
+function rcGardenDress(C, M, r, take, put, open) {
+  const G = RC_GARDEN, one = L => L[Math.floor(r() * L.length)], px = s => [s[0] * T + 8, s[1] * T + 14], big = [], small = [];
+  const ex = M.entry[0], ey = M.entry[1], clearOf = (x, y, L, d) => !L.some(([a, b]) => Math.hypot(a - x, b - y) < d);
+  for (let n = 0; n < G.lightsN; n++) {
+    const s = take(); if (!s) break; const [x, y] = px(s), [b, fi] = one(G.look.crystals);
+    put(b, fi, x, y, 1); big.push([x, y]); M.rcLights.push({ x, y: y - 12, r: 46, a: 0.75, glow: G.look.glow });
+  }
+  for (const [kind, n] of G.nodes) for (let k = 0; k < n; k++) {
+    const s = take(); if (!s) break; const [x, y] = px(s), [b, fi] = G.art[kind];
+    put(b, fi, x, y, 0); big.push([x, y]); M.rcNodes.push({ kind, x, y, n: M.rcNodes.length }); M.rcLights.push({ x, y: y - 12, r: 36, a: 0.7, glow: G.glow[kind] });
+  }
+  const ps = take();
+  if (ps) { const [x, y] = px(ps); for (const [dx, dy, b, fi, sol] of G.pool) put(b, fi, x + dx, y + dy, sol); big.push([x, y]); M.rcLights.push({ x, y: y - 4, r: 40, a: 0.6, glow: '#9fd8ff' }); }
+  for (let n = 0; n < G.clusters; n++) {
+    const s = take(); if (!s) break; const [x, y] = px(s), [b, fi] = one(G.bushes); put(b, fi, x, y, 1); big.push([x, y]);
+    const want = G.perCluster[0] + Math.floor(r() * (G.perCluster[1] - G.perCluster[0] + 1));
+    for (let k = 0, t = 0; k < want && t < 24; t++) {
+      const fx = x + Math.round((r() * 2 - 1) * 24), fy = y + Math.round((r() * 2 - 1) * 14);
+      if (!open(Math.floor(fx / T), Math.floor((fy - 2) / T)) || Math.hypot(fx - ex, fy - ey) < 44 || !clearOf(fx, fy, big, 14) || !clearOf(fx, fy, small, G.flowerGap)) continue;
+      const [fb, ffi] = one(G.flowers); put(fb, ffi, fx, fy, 0); small.push([fx, fy]); k++;
+    }
+  }
+  const cells = [];
+  for (let y = 2; y < M.h - 1; y++) for (let x = 1; x < M.w - 1; x++) if (open(x, y) && open(x - 1, y) && open(x + 1, y)) cells.push([x, y]);
+  for (let n = 0, t = 0; n < G.scatter && t < 240 && cells.length; t++) {
+    const [cx, cy] = cells[Math.floor(r() * cells.length)], x = cx * T + 3 + Math.floor(r() * 10), y = cy * T + 10 + Math.floor(r() * 5);
+    if (Math.hypot(x - ex, y - ey) < 44 || !clearOf(x, y, big, 14) || !clearOf(x, y, small, 18)) continue;
+    const [b, fi] = one(G.flowers); put(b, fi, x, y, 0); small.push([x, y]); n++;
+  }
+  const walls = [], vines = [];
+  for (let y = 3; y < M.h - 2; y++) for (let x = 2; x < M.w - 2; x++) if (open(x, y) && open(x - 1, y) && open(x + 1, y) && !M.open(x, y - 1)) walls.push([x, y]);
+  for (let n = 0, t = 0; n < G.vines && t < 80 && walls.length; t++) {
+    const i = Math.floor(r() * walls.length), [wx, wy] = walls[i]; walls.splice(i, 1);
+    const x = wx * T + 8, y = wy * T + 6;
+    if (Math.hypot(x - ex, y - ey) < 48 || !clearOf(x, y + 8, big, 16) || !clearOf(x, y, small, 22) || !clearOf(x, y, vines, G.vineGap)) continue;
+    const [b, fi] = one(G.vine); put(b, fi, x, y, 0); small.push([x, y]); vines.push([x, y]); n++;
+  }
+}
+// gathering in a garden cave (2026-12-09): herbs as the Wilds' herb spots give (nodes.js nodeGather: a crop, a craft herb, now and
+// then a Moonflower Seed), gold ore and glow crystals as a rock cave's, each with a craft material (craft.js craftNode)
+function rcGardenGather(game, w, N, z) {
+  const pr = game.profile, G = RC_GARDEN, mat = kind => (typeof craftNode === 'function' ? craftNode(pr, kind, z) : '');
+  let s;
+  if (N.kind === 'herb') {
+    const id = typeof NODES !== 'undefined' ? pick(NODES.crops) : 'berry', n = G.herbN[0] + Math.floor(Math.random() * (G.herbN[1] - G.herbN[0] + 1));
+    addItem(pr, id, n); s = `You gather herbs: +${n} ${(typeof ITEMS !== 'undefined' && ITEMS[id] && ITEMS[id].name) || id}${mat('herb')}`;
+    if (Math.random() < G.seed) { addItem(pr, 'seed_moonflower', 1); s += ' and a Moonflower Seed'; }
+  } else if (N.kind === 'ore') { const g = RC.ore.gold(z); pr.gold = (pr.gold || 0) + g; s = `You chip at the gold ore: +${g} G${mat('ore')}`; }
+  else { const g = RC.crystal.gold(z); pr.gold = (pr.gold || 0) + g; pr.coins = (pr.coins || 0) + RC.crystal.coins; s = `A glow crystal comes loose: +${RC.crystal.coins} coin, +${g} G${mat('ore')}`; }
+  if (typeof seasonGain === 'function' && typeof NODES !== 'undefined') seasonGain(game, NODES.seasonPts);
+  // (all gathered today: the cave is marked done, so the Journal's CAVES page and the radar show it dimmed)
+  const M = MAPS[w.door.key];
+  if ((M.rcNodes || []).every(Q => rcToday(pr, `${w.door.key}:${Q.n}`))) { rcMark(pr, w.rcGarden.cave.key); s += ' · all gathered here today'; }
+  game.toast(s, G.col[N.kind] || G.col.all);
 }
 // going in, or down a floor (from inside: out and straight back in to the next floor, so leaving always lands at the mouth)
 function rcEnter(game, C, f, at) {
@@ -257,7 +401,15 @@ function rcSpawn(game, w, door) {
     const r = eh(game, door), w = game.world;
     if (door && (door.role === 'rockcave' || door.role === 'rcruins') && w && w.interior) {
       w.actors = w.actors.filter(a => a.role !== door.role);
-      const M = MAPS[door.key]; w.peaceful = false; w.name = door.place;
+      const M = MAPS[door.key]; w.name = door.place;
+      // a garden cave (2026-12-09): w.rcGarden in place of w.rockCave, so main.js and touch.js treat it as calm (as indoors, no
+      // fighting) and the traps, hazards, crates and cave map leave it be; no monsters, no keeper
+      if (door.role === 'rockcave' && door.rcCave && door.rcCave.garden) {
+        w.peaceful = true; w.ifit = null; w.rcGarden = { key: door.key, cave: door.rcCave, floor: 0, lights: M.rcLights || [] };
+        if (game.toast) game.toast(`${door.rcCave.name}: ${RC_GARDEN.hello}`, RC_GARDEN.col.hello);
+        return r;
+      }
+      w.peaceful = false;
       if (door.role === 'rockcave') w.rockCave = { key: door.key, cave: door.rcCave, floor: door.rcFloor || 0, lights: M.rcLights || [] };
       else w.rcRuins = { cave: door.rcCave };
       if (door.rcCave) rcSpawn(game, w, door);
@@ -268,19 +420,21 @@ function rcSpawn(game, w, door) {
 // each frame inside: the stairs, the archway, gathering, the keeper
 function rcTick(game, w, dt = 16) {
   rcAmbient(game, w, dt);
-  const C = w.rockCave || w.rcRuins; if (!C || !C.cave || game.menu) return;
+  const C = w.rockCave || w.rcRuins || w.rcGarden; if (!C || !C.cave || game.menu) return;
   const p = w.player, M = MAPS[w.door.key], pr = game.profile; if (!p || p.dead) return;
-  if (w.rockCave) {
+  if (w.rockCave || w.rcGarden) {
     if (M.rcStairs && Math.hypot(p.x - M.rcStairs.x, p.y - M.rcStairs.y) < 12) { const f = C.floor + 1; rcEnter(game, C.cave, f); game.toast(`Down the stairs: Floor ${f + 1}`, '#c8d8ff'); return; }
     if (M.rcArch && Math.abs(p.x - M.rcArch.x) < 14 && Math.abs(p.y - M.rcArch.y) < 12 && hit('ArrowUp', 'KeyW')) { rcRuinsEnter(game, C.cave); game.toast('An old temple, buried under the rock. The air is warm and still', '#ffd27a'); return; }
     const N = (M.rcNodes || []).find(N => Math.hypot(p.x - N.x, p.y - N.y) < RC.reach);
-    if (N && hit('Enter')) {
-      consume('Enter'); const k = `${w.door.key}:${N.n}`;
-      if (rcToday(pr, k)) { game.toast(N.kind === 'ore' ? 'Picked clean today. More will show tomorrow' : 'Its glow is spent for today', '#c9c1a8'); return; }
+    // (in a garden cave the attack keys do nothing, so J, F and Space gather too)
+    if (N && (hit('Enter') || (w.rcGarden && hit('KeyJ', 'KeyF', 'Space')))) {
+      consume('Enter'); if (w.rcGarden) consume('KeyJ', 'KeyF', 'Space'); const k = `${w.door.key}:${N.n}`;
+      if (rcToday(pr, k)) { game.toast(N.kind === 'ore' ? 'Picked clean today. More will show tomorrow' : N.kind === 'herb' ? 'Picked for today. More will grow by tomorrow' : 'Its glow is spent for today', '#c9c1a8'); return; }
       rcMark(pr, k); const z = C.cave.zone;
-      if (N.kind === 'ore') { const g = RC.ore.gold(z); pr.gold = (pr.gold || 0) + g; let s = `+${g} G`; if (Math.random() < RC.ore.coin) { pr.coins = (pr.coins || 0) + 1; s += ' · +1 coin'; } game.toast(`You chip at the gold ore: ${s}`, '#ffd23f'); }
+      if (w.rcGarden) rcGardenGather(game, w, N, z);
+      else if (N.kind === 'ore') { const g = RC.ore.gold(z); pr.gold = (pr.gold || 0) + g; let s = `+${g} G`; if (Math.random() < RC.ore.coin) { pr.coins = (pr.coins || 0) + 1; s += ' · +1 coin'; } game.toast(`You chip at the gold ore: ${s}`, '#ffd23f'); }
       else { const g = RC.crystal.gold(z); pr.gold = (pr.gold || 0) + g; pr.coins = (pr.coins || 0) + RC.crystal.coins; game.toast(`A glow crystal comes loose: +${RC.crystal.coins} coin, +${g} G`, '#c8a8ff'); }
-      for (let i = 0; i < 10; i++) w.particles.push({ x: N.x, y: N.y - 8, vx: rand(-40, 40), vy: rand(-70, -20), t: 0, life: rand(300, 600), col: N.kind === 'ore' ? '#ffd23f' : '#d8c8ff', size: 2, drag: 0.92 });
+      for (let i = 0; i < 10; i++) w.particles.push({ x: N.x, y: N.y - 8, vx: rand(-40, 40), vy: rand(-70, -20), t: 0, life: rand(300, 600), col: N.kind === 'ore' ? '#ffd23f' : N.kind === 'herb' ? '#c8ffd8' : '#d8c8ff', size: 2, drag: 0.92 });
       game.save(); return;
     }
   }
@@ -292,6 +446,10 @@ function rcTick(game, w, dt = 16) {
 {
   const t = dojoTick;
   dojoTick = (game, w, dt) => { rcTick(game, w, dt); if (game.world !== w) return; return t(game, w, dt); };
+  // (a garden cave is calm, so Enter first talks to whoever is near, main.js; beside a thing to gather it gathers instead, even
+  // with your partner or pet at your heels, 2026-12-09)
+  const ti = townInteract;
+  townInteract = (game, w) => { const p = w && w.player, M = w && w.rcGarden && w.door && MAPS[w.door.key]; if (M && p && (M.rcNodes || []).some(N => Math.hypot(p.x - N.x, p.y - N.y) < RC.reach)) return false; return ti(game, w); };
   const oc = openChest;   // a cave chest: shut while its keeper is up, with its own loot (props.js would roll the loot of the overworld area under the same x)
   openChest = (world, o) => {
     if (!o.rcChest) return oc(world, o);
@@ -311,19 +469,19 @@ function rcTick(game, w, dt = 16) {
 }
 // the crystals' glow and the prompts by the ore, crystal and archway (over the darkness, in screen space)
 function drawRcFront(w, now) {
-  const C = w.rockCave || w.rcRuins, cam = w.cam; if (!C || !cam || !w.door) return;
+  const C = w.rockCave || w.rcRuins || w.rcGarden, cam = w.cam; if (!C || !cam || !w.door) return;
   const Z = w.zoom || ZOOM, M = MAPS[w.door.key], p = w.player, pr = GAME.profile, S = (x, y) => [(x - cam.x) * Z, (y - cam.y) * Z];
   resetView(); ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (const L of (w.rockCave && M.rcLights) || []) {
+  for (const L of ((w.rockCave || w.rcGarden) && M.rcLights) || []) {
     if (!L.glow) continue; const [x, y] = S(L.x, L.y), r = 16 * Z * (1 + 0.08 * Math.sin(now / 600 + L.x)); if (x < -40 || y < -40 || x > VW + 40 || y > VH + 40) continue;
     const rg = ctx.createRadialGradient(x, y, 0, x, y, r); rg.addColorStop(0, L.glow + '55'); rg.addColorStop(1, L.glow + '00'); ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
   if (!p || GAME.menu) return;
   const say = (wx, wy, s) => { const [x, y] = S(wx, wy); text(s, x, y, '#ffe9a8', 7); };
-  if (w.rockCave) {
+  if (w.rockCave || w.rcGarden) {
     const N = (M.rcNodes || []).find(N => Math.hypot(p.x - N.x, p.y - N.y) < RC.reach);
-    if (N) say(N.x, N.y + 10, rcToday(pr, `${w.door.key}:${N.n}`) ? (N.kind === 'ore' ? 'picked clean today' : 'glow spent today') : N.kind === 'ore' ? 'Enter: chip the gold ore' : 'Enter: take the glow crystal');
+    if (N) say(N.x, N.y + 10, rcToday(pr, `${w.door.key}:${N.n}`) ? (N.kind === 'ore' ? 'picked clean today' : N.kind === 'herb' ? 'picked for today' : 'glow spent today') : N.kind === 'ore' ? 'Enter: chip the gold ore' : N.kind === 'herb' ? 'Enter: gather the herbs' : 'Enter: take the glow crystal');
     if (M.rcArch && Math.abs(p.x - M.rcArch.x) < 30 && Math.abs(p.y - M.rcArch.y) < 30) say(M.rcArch.x, M.rcArch.y + 12, '▲ Ancient Ruins');
     // the stairs down: a small sign over them, bobbing, on a dark backing, whenever they are on screen
     if (M.rcStairs) { const [x, y] = S(M.rcStairs.x, M.rcStairs.y - 26 + Math.sin(now / 420) * 1.5);
@@ -351,7 +509,7 @@ function drawRcFront(w, now) {
 }
 {
   const dw = drawWorld;
-  drawWorld = (world, cam, bg, now) => { const r = dw(world, cam, bg, now); if (world && (world.rockCave || world.rcRuins)) drawRcFront(world, now); return r; };
+  drawWorld = (world, cam, bg, now) => { const r = dw(world, cam, bg, now); if (world && (world.rockCave || world.rcRuins || world.rcGarden)) drawRcFront(world, now); return r; };
 }
 
 // FINDING CAVES: the first time you come near a cave mouth it goes in your finds (pr.rcFound[key] = 1) with a soft note and a
@@ -362,6 +520,10 @@ function drawRcFront(w, now) {
 const RC_FIND = { near: 56, coin: 1, tumble: 800 };
 function rcFindTick(game, w) {
   const pr = game.profile, p = w.player; if (!pr || !p || !w.overworld || w.interior || w.home || !w._rcCaves) return;
+  // (2026-12-09, testing "some caves cant enter": a prop, bone or bush placed after the caves were laid out could stand in a
+  // doorway again, so the way in is cleared once more every 2 s while the hero is near)
+  const tNow = performance.now();
+  for (const C of w._rcCaves) if (Math.abs(p.x - C.fx) < 220 && Math.abs(p.y - C.fb) < 220 && !(tNow - (C.clearAt || 0) < 2000)) { C.clearAt = tNow; rcDoorClear(w, rcDoorTest(w, C.fx, C.fb).clear); }
   for (const C of w._rcCaves) {
     if ((pr.rcFound && pr.rcFound[C.key]) || Math.abs(p.x - C.x) > RC_FIND.near || p.y - C.y > RC_FIND.near || p.y < C.ft) continue;
     (pr.rcFound = pr.rcFound || {})[C.key] = 1; pr.coins = (pr.coins || 0) + RC_FIND.coin;
@@ -369,13 +531,17 @@ function rcFindTick(game, w) {
     for (let i = 0; i < 14; i++) w.particles.push({ x: C.fx + rand(-12, 12), y: C.fb - rand(2, 18), vx: rand(-40, 40), vy: rand(-30, 4), t: 0, life: rand(400, 800), col: C.zone === 3 ? '#e8f0ff' : '#c8b898', size: rand(2, 4), puff: true });
     if (typeof SFX !== 'undefined' && SFX.notice) SFX.notice();
     const n = Object.keys(pr.rcFound).length;
-    game.toast(`You found a cave: ${C.name}${C.ruins ? ' (something old lies deep inside)' : ''} · +${RC_FIND.coin} coin · ${n} found`, '#c8d8ff');
+    game.toast(`You found a cave: ${C.name}${C.garden ? ` · ${RC_GARDEN.tag}` : C.ruins ? ' (something old lies deep inside)' : ''} · +${RC_FIND.coin} coin · ${n} found`, '#c8d8ff');
     game.save(); break;
   }
 }
 {
   const zt = zoneDoorTick;
   zoneDoorTick = (game, w, dt, inp) => { zoneDoors(w); rcFindTick(game, w); return zt(game, w, dt, inp); };
+  // (2026-12-09, the user: "some caves cant enter": main.js can return before the camps' door check in a frame, events, black
+  // holes; finding a cave is checked after every overworld update too, so standing at a hidden cave's door always finds it)
+  const uo = updateOverworld;
+  updateOverworld = (game, w, dt) => { const r = uo(game, w, dt); try { if (w && w.overworld && !w.interior && !w.home) { zoneDoors(w); rcFindTick(game, w); } } catch (e) {} return r; };
   for (const B of [{ id: 'spelunker', name: 'Spelunker', tier: 2, need: 10, how: 'Find 10 caves', prog: pr => Object.keys(pr.rcFound || {}).length, pas: ['regen', 'crit'] },
                    { id: 'keepersfriend', name: "Keeper's Friend", tier: 3, need: 10, how: 'Rest 10 cave keepers or ruins guardians', prog: pr => pr.rcKeepers || 0, pas: ['barrier', 'brutal', 'regen'] }]) {
     const t = { id: B.id, name: B.name, tier: B.tier, how: B.how, prog: pr => [B.prog(pr), B.need] };
@@ -393,10 +559,10 @@ const RC_LOOKS = [
   { crystals: [['292', 0], ['292', 0], ['264', 18]], decor: [['242', 2, 1], ['293', 1, 1]], glow: '#ffb07a', dark: '18,9,6', mote: '255,200,150' },
   { crystals: [['264', 0], ['264', 2], ['264', 4], ['264', 8], ['264', 11]], decor: [['264', 13, 1], ['264', 14, 1]], glow: '#bfe8ff', dark: '6,12,26', mote: '240,248,255', snow: true },
 ];
-const rcLook = C => RC_LOOKS[Math.max(0, Math.min(RC_LOOKS.length - 1, (C && C.zone) || 0))];
+const rcLook = C => C && C.garden ? RC_GARDEN.look : RC_LOOKS[Math.max(0, Math.min(RC_LOOKS.length - 1, (C && C.zone) || 0))];
 const RC_DRIP = { gap: [6000, 11000], notes: [784, 880, 988, 1175], vol: 0.018 };
 function rcAmbient(game, w, dt) {
-  const C = w.rockCave; if (!C || !w.player) return;
+  const C = w.rockCave || w.rcGarden; if (!C || !w.player) return;
   C.dripT = (C.dripT == null ? 3000 : C.dripT) - dt; if (C.dripT > 0) return;
   C.dripT = rand(...RC_DRIP.gap);
   const p = w.player, M = MAPS[w.door.key];
@@ -412,7 +578,7 @@ function rcAmbient(game, w, dt) {
 {
   const df = drawRcFront;
   drawRcFront = (w, now) => {
-    const r = df(w, now), C = w.rockCave, cam = w.cam, p = w.player; if (!C || !cam || !p) return r;
+    const r = df(w, now), C = w.rockCave || w.rcGarden, cam = w.cam, p = w.player; if (!C || !cam || !p) return r;
     const Lk = rcLook(C.cave), Z = w.zoom || ZOOM, cx = (p.x - cam.x) * Z, cy = (p.y - 12 - cam.y) * Z, R = RCAVE.light * 0.75;
     resetView(); ctx.save();
     for (let i = 0; i < 16; i++) {
@@ -596,7 +762,7 @@ if (typeof JOURNAL !== 'undefined') JOURNAL.splice(2, 0, { id: 'caves', title: '
 // rooms entered like a house never ran it, so a broken crate stayed whole and could be walked onto)
 {
   const ui = updateInterior;
-  updateInterior = (game, w, dt, inp) => { if ((w.rockCave || w.rcRuins) && typeof updateProps === 'function') updateProps(w, dt); return ui(game, w, dt, inp); };
+  updateInterior = (game, w, dt, inp) => { if ((w.rockCave || w.rcRuins || w.rcGarden) && typeof updateProps === 'function') updateProps(w, dt); return ui(game, w, dt, inp); };
 }
 // A PARTNER'S HINT (2026-11-08): hidden caves are plain cliff, so when you pass close to one (RC_HINT.near, from in front of the
 // cliff) your partner, or else your pet, says a quiet line in a speech bubble, once per cave each session. With no one along,
@@ -620,6 +786,23 @@ function rcHintTick(game, w) {
   const zt = zoneDoorTick;
   zoneDoorTick = (game, w, dt, inp) => { try { rcHintTick(game, w); } catch (e) {} return zt(game, w, dt, inp); };
 }
+// TEST HELPERS (2026-12-09), for the console: rcAudit() lists every cave of this world (from outdoors, or the world outside when
+// indoors) with whether its way in works now (rcDoorTest on today's objects); rcGardenGo(n) walks straight into the n-th garden
+// cave. Neither saves nor marks anything found.
+window.rcAudit = () => {
+  const g = window.GAME, w = g && g.world && (g.world.interior ? g.outside : g.world); if (!w || !w.overworld || w.home) return 'Step out into the Wilds first';
+  zoneDoors(w); const pr = g.profile || {};
+  const rows = rcCaves(w).map(C => { const t = rcDoorTest(w, C.fx, C.fb); return { key: C.key, name: C.name, zone: C.zone, kind: C.garden ? 'garden' : C.ruins ? 'cave + ruins' : 'cave', reachable: t.ok && !t.clear.length, why: t.ok ? (t.clear.length ? 'something stands in front' : '') : t.why, found: !!(pr.rcFound && pr.rcFound[C.key]), x: C.x, y: C.y }; });
+  console.table(rows); return rows;
+};
+window.rcGardenGo = (n = 0) => {
+  const g = window.GAME; if (!g || !g.world) return 'no game';
+  if (g.world.interior) exitHouse(g);
+  const w = g.world; if (!w.overworld || w.home) return 'Step out into the Wilds first';
+  zoneDoors(w); const L = rcCaves(w).filter(C => C.garden), C = L[n]; if (!C) return `no garden cave ${n} (${L.length} in this world)`;
+  const out = findOpen(w, C.x, C.y + 22); rcEnter(g, C, 0, { x: out.x, y: out.y - 16 }); g.menu = null;
+  return `${C.name} (${C.key}, zone ${C.zone}): ${L.length} garden caves in this world`;
+};
 
 ;
 // ==== js/origcaves.js ====
@@ -2582,7 +2765,9 @@ drawGoddess = (game, m, now) => {
     tg.addColorStop(0, on ? '#ffd860' : '#4a3220'); tg.addColorStop(1, on ? '#b8740f' : '#2e1e12'); ctx.fillStyle = tg; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill();
     ctx.strokeStyle = on ? '#fff0b8' : 'rgba(201,168,90,0.55)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
     if (on) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,236,170,${0.10 + 0.06 * Math.sin(now / 500)})`; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.restore(); }
-    text(t, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? '#ffffff' : '#ffe9a8', 8.5); });
+    // (with five tabs, OFFERING added (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess"), a long label shrinks to fit, never under 7 px)
+    const tsz = Math.max(7, Math.min(8.5, 8.5 * (B.w - 6) / Math.max(1, textW(t, 8.5))));
+    text(t, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? '#ffffff' : '#ffe9a8', tsz); });
   if (tab !== 2) { const s = fmtG(pr.gold || 0), w = textW(s, 8) + 26; gdPill(F.x + F.w - 16 - w, F.y + F.h - 72, w, 16, 'rgba(0,0,0,0.35)', 'rgba(255,210,63,0.4)'); gdCoin(F.x + F.w - 16 - w + 9, F.y + F.h - 64, 4.5); text(s, F.x + F.w - 24, F.y + F.h - 63.5, '#ffd23f', 8, 'right'); text('your gold', F.x + F.w - 22 - w, F.y + F.h - 63.5, '#a8987a', 7, 'right'); }
   if (tab === 0) {
     const e = goddessWeapon(pr, S), g = e.g, y0 = F.y + 46, stats = gearLines(g).filter(q => !q.startsWith('✧')), rc = rankColor(g.tier, now);

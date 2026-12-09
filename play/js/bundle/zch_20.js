@@ -496,7 +496,7 @@ function touchOn() {
     const open = id => (typeof unlocked === 'function' && pr ? unlocked(pr, id) : true);
     // a peaceful place (town, a house; not the dojo or a rock cave): the attack keys only talk there, so the phone shows TALK
     // alone instead of an ATTACK that does the same thing (and spells, block and Layer, which do nothing there). 2026-11-08
-    const w = G && G.world, hp = w && w.player, calm = play && G.scene === 'world' && !!hp && (w.interior ? !w.dojoRoom && !w.rockCave : !w.cave && !w.rift && typeof inTown === 'function' && inTown(hp.x));
+    const w = G && G.world, hp = w && w.player, calm = play && G.scene === 'world' && !!hp && (w.interior ? !w.dojoRoom && !w.rockCave && !w.rcRuins : !w.cave && !w.rift && typeof inTown === 'function' && inTown(hp.x));
     for (const id of ['atk', 's0', 's1', 's2']) show(ui[id], play && !calm); show(ui.dash, play);
     show(ui.block, play && !calm && open('block')); show(ui.layer, play && !calm && open('layer'));
     show(ui.talk, play && G.scene === 'world');

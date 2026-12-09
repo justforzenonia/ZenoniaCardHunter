@@ -211,7 +211,9 @@ drawGoddess = (game, m, now) => {
     tg.addColorStop(0, on ? '#ffd860' : '#4a3220'); tg.addColorStop(1, on ? '#b8740f' : '#2e1e12'); ctx.fillStyle = tg; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill();
     ctx.strokeStyle = on ? '#fff0b8' : 'rgba(201,168,90,0.55)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
     if (on) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,236,170,${0.10 + 0.06 * Math.sin(now / 500)})`; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.restore(); }
-    text(t, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? '#ffffff' : '#ffe9a8', 8.5); });
+    // (with five tabs, OFFERING added (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess"), a long label shrinks to fit, never under 7 px)
+    const tsz = Math.max(7, Math.min(8.5, 8.5 * (B.w - 6) / Math.max(1, textW(t, 8.5))));
+    text(t, B.x + B.w / 2, B.y + B.h / 2 + 0.5, on ? '#ffffff' : '#ffe9a8', tsz); });
   if (tab !== 2) { const s = fmtG(pr.gold || 0), w = textW(s, 8) + 26; gdPill(F.x + F.w - 16 - w, F.y + F.h - 72, w, 16, 'rgba(0,0,0,0.35)', 'rgba(255,210,63,0.4)'); gdCoin(F.x + F.w - 16 - w + 9, F.y + F.h - 64, 4.5); text(s, F.x + F.w - 24, F.y + F.h - 63.5, '#ffd23f', 8, 'right'); text('your gold', F.x + F.w - 22 - w, F.y + F.h - 63.5, '#a8987a', 7, 'right'); }
   if (tab === 0) {
     const e = goddessWeapon(pr, S), g = e.g, y0 = F.y + 46, stats = gearLines(g).filter(q => !q.startsWith('✧')), rc = rankColor(g.tier, now);

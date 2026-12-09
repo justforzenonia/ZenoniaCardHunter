@@ -1,5 +1,5 @@
 'use strict';
-(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_32.js'] = 1;
+(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_33.js'] = 1;
 // ==== js/layerfinisher.js ====
 'use strict';
 // THE LAYERED ×4 FINISHER (2026-12-07). The user: "that doesnt look like a finishing anime style Finisher", BUILD IT to a first
@@ -342,17 +342,30 @@ function drawLayerFinisher(game, now) {
 //     the way round), and they all go round at one speed, so they stay apart and never stack
 //   * every foe inside the field takes a volley of four lances from four sides of the rim, one after another; a volley comes every
 //     1.5 s at first and quickens to every 0.6 s over 12 s. One blow per foe per volley (the lances' sum), so the sounds stay calm
+//   * THE DOME (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): a see-through pixel lattice dome
+//     stands on the field (back half with the ground, front half in lateDraw), rising from the rim as the field opens and sinking
+//     on armyEnd; it glows brighter as the ramp climbs. The lances became beams: from the dome's apex and lattice joints straight
+//     down onto each foe, a white core with an edge in a card's colour, a small flash where it starts and a small ring where it
+//     lands, 120 ms each. The volleys keep quickening for the whole cast (ARMY_RAMP below), and the beams a foe grow 4 -> 6
 //   * the last card of a three-card fusion still buffs attack (fire, lightning, wind, dark, poison) or defence (the rest), +5% and
 //     +1% for every 2 s of fighting, up to +30%
-//   * at level 13 the field is bigger and fires twice the lances (eight a foe)
+//   * at level 13 the field is bigger and fires twice the lances (eight a foe; 8 -> 10 beams as the ramp climbs, 2026-12-09)
 const ARMY = { base: 0.10, per: 0.05, cap: 0.75, sc: 1.1,
   open: 800, ring: 0.6, rx: 130, ry: 62, rxBig: 170, ryBig: 80, nodes: 12, nodesBig: 16, lances: 4, lancesBig: 8,
   traces: 44, traceMin: 50, traceMax: 170, grow: 260,
   lanceK: 0.1, lanceMs: 160, lanceGap: 70, foeGap: 30, maxFoes: 8, out: 450,
   cardRise: 350, cardGap: 120, cardLift: 14, cardSpin: 0.6,
-  buff0: 0.05, buffStep: 0.01, buffEveryMs: 2000, buffMax: 0.30, calm: 8000 };
-// the volleys quicken the longer the field is out (the old cards' ramp, kept)
-const ARMY_RAMP = { ms: 12000, every: [1500, 600] };
+  buff0: 0.05, buffStep: 0.01, buffEveryMs: 2000, buffMax: 0.30, calm: 8000,
+  domeH: 0.8, domeRings: 4, domeM: 16, domeMBig: 20, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
+  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, domeTraceA: 1.5, domePulseMs: 1400 };
+// THE RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): the volleys keep
+// quickening the whole time the field is out, never flat. t = ms since the field opened, r = 1 - exp(-t / tau) (0 -> 1):
+//   gap(t)  = gapMin + (gap0 - gapMin) * exp(-t / tau) = 250 + 1250 * exp(-t / 20 s)   (1.5 s, ~0.98 s at 10 s, ~0.71 s at 20 s,
+//             ~0.53 s at 30 s, ~0.42 s at 40 s, -> 0.25 s)
+//   damage a volley is scaled by k(t) = (gap(t) / gap0) * (1 + (dps - 1) * r), so damage per second = k / gap is
+//   (1 + 1.5 * r) / gap0: it starts as before (k = 1 at t = 0) and rises smoothly to at most 2.5x at the fastest rate.
+//   The beams a foe rise with r too (+ARMY.beamsUp), but the damage counts only the base beams (ARMY.lances / lancesBig).
+const ARMY_RAMP = { tau: 20000, gap0: 1500, gapMin: 250, dps: 2.5 };
 const ARMY_ATK_EL = new Set(['fire', 'lightning', 'wind', 'dark', 'poison']);
 const armyChance = a => Math.min(ARMY.cap, ARMY.base + ARMY.per * lsk(a, 'army'));
 const armyBig = a => lsk(a, 'army') >= LAYER_SKILLS.army.max;
@@ -380,7 +393,7 @@ function armyStart(world, a) {
     traces: lfStarTraces(r, 0, 0, ARMY.traces, ARMY.traceMin, ARMY.traceMax * rx / ARMY.rx, cols.concat([LF.violet])),
     nodes: Array.from({ length: N }, (_, i) => { const an = i / N * Math.PI * 2 + 0.13; return { x: Math.cos(an) * rx, y: Math.sin(an) * ry, col: cols[i % n] }; }),
     cards: parts.map((card, i) => ({ card, sp: cardSpell(card), i, a0: start[i], col: cols[i] })),
-    buff: n >= 3 ? parts[2] : null };
+    buff: n >= 3 ? parts[2] : null, dome: armyDomeMake(big), beams: [] };
   a.armyGone = null;
   world.spellName = { str: 'ONE MAN ARMY', word: 'ONE MAN ARMY', tag: `FUSION ×${n + 1} · ${big ? 'GRAND ' : ''}CIRCUIT FIELD`, col: '#ffd23f', cols,
     t: 1800, life: 1800, team: a.team, big: true, cannon: 0, layerA: true };
@@ -391,7 +404,87 @@ function armyEnd(a) {
   a.army = null; a.armyAtk = 0; a.armyDef = 0;
 }
 const armyIn = (A, o) => ((o.x - A.x) / A.rx) ** 2 + ((o.y - A.y) / A.ry) ** 2 < 1;
-const armyRampOf = (A, now) => Math.min(1, Math.max(0, (now - A.t0 - ARMY.open) / ARMY_RAMP.ms));
+// the ramp r (0 -> 1, never flat), the volley gap and the damage scale: see ARMY_RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on")
+const armyRampOf = (A, now) => 1 - Math.exp(-Math.max(0, now - A.t0 - ARMY.open) / ARMY_RAMP.tau);
+const armyGapOf = r => ARMY_RAMP.gapMin + (ARMY_RAMP.gap0 - ARMY_RAMP.gapMin) * (1 - r);
+const armyDmgK = r => armyGapOf(r) / ARMY_RAMP.gap0 * (1 + (ARMY_RAMP.dps - 1) * r);
+// the dome's lattice (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): rings of joints from the rim
+// (ring 0) up to the apex, every other ring turned half a step so the links make a hex-like net. Joints are kept as angles (th
+// round the field, ph up from the rim) and placed each frame by armyDomePts, so the dome can rise and sink
+function armyDomeMake(big) {
+  const R = ARMY.domeRings, M0 = big ? ARMY.domeMBig : ARMY.domeM, J = [], rings = [], E = [];
+  for (let j = 0; j < R; j++) {
+    const ph = j * Math.PI / 2 / R, m = Math.max(4, Math.round(M0 * Math.cos(ph))), ring = [];
+    for (let i = 0; i < m; i++) { ring.push(J.length); J.push({ th: (i + (j % 2) * 0.5) / m * Math.PI * 2 + 0.13, ph, j }); }
+    rings.push(ring);
+  }
+  const apex = J.length; J.push({ th: Math.PI / 2, ph: Math.PI / 2, j: R });
+  const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
+  const up = J.map(() => []);
+  const link = (p, q) => E.push({ p, q, front: Math.sin(J[p].th) + Math.sin(J[q].th) > 0 || q === apex });
+  for (let j = 0; j < R; j++) {
+    const ring = rings[j];
+    // the ring's own links (not on the rim, which the field already draws)
+    if (j > 0) ring.forEach((p, i) => link(p, ring[(i + 1) % ring.length]));
+    if (j === R - 1) { ring.forEach(p => { link(p, apex); up[p].push(apex); }); continue; }
+    // up to the two nearest joints of the ring above
+    for (const p of ring) rings[j + 1].map(q => [angD(J[p].th, J[q].th), q]).sort((u, v) => u[0] - v[0]).slice(0, 2).forEach(u => { link(p, u[1]); up[p].push(u[1]); });
+  }
+  // the magic circle flowing up the dome (2026-12-09, the user: "same magic circle is flowing through the dome and beams can be seen from inside dome because the beams are firing from every direction inside that dome"): circuit
+  // traces from every other rim joint climb the lattice to the apex (turning left or right at each ring), each with a pulse of
+  // light running up it, so the dome reads as the ground's circle carried on upward
+  const traces = rings[0].filter((p, i) => i % 2 === 0).map((p0, ti) => {
+    const path = [p0]; let cur = p0, k = ti;
+    while (cur !== apex && up[cur].length) { cur = up[cur][k % up[cur].length]; k = k * 7 + 3; path.push(cur); }
+    return { path, ph: (ti * 0.37) % 1 };
+  });
+  return { J, E, apex, rings, traces };
+}
+// how far the dome stands: rising over ARMY.domeRise as the field opens, sinking with the fade after armyEnd
+const armyDomeS = (A, now, fade) => { const u = Math.min(1, Math.max(0, (now - A.t0 - ARMY.domeAt) / ARMY.domeRise)); return (1 - (1 - u) * (1 - u)) * fade; };
+function armyDomePts(A, s) {
+  const H = ARMY.domeH * A.rx * s;
+  return A.dome.J.map(P => ({ x: A.x + Math.cos(P.th) * Math.cos(P.ph) * A.rx, y: A.y + Math.sin(P.th) * Math.cos(P.ph) * A.ry - Math.sin(P.ph) * H, front: Math.sin(P.th) > 0 || P.j === ARMY.domeRings }));
+}
+// a 1 px pixel line, added to the current path as squares (no smoothing over the pixel art)
+function armyPxLine(x0, y0, x1, y1, ox, oy) {
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+  for (let i = 0; i <= n; i++) ctx.rect(Math.round(x0 + (x1 - x0) * i / n) + (ox || 0), Math.round(y0 + (y1 - y0) * i / n) + (oy || 0), 1, 1);
+}
+// one half of the dome: thin violet links and light points at the joints, faint, brighter as the ramp climbs
+function armyDrawDome(A, now, fade, front) {
+  const D = A.dome; if (!D) return;
+  const s = armyDomeS(A, now, fade); if (s <= 0.02) return;
+  const r = armyRampOf(A, now), al = armyLerp(ARMY.domeA, r) * Math.min(1, s * 1.4), P = armyDomePts(A, s);
+  ctx.save();
+  ctx.globalAlpha = al; ctx.fillStyle = LF.violet; ctx.beginPath();
+  for (const e of D.E) if (e.front === front) armyPxLine(P[e.p].x, P[e.p].y, P[e.q].x, P[e.q].y);
+  ctx.fill();
+  // the circuit traces over the lattice, a little brighter, alternating violet and the cards' colours, and their pulses
+  if (D.traces) D.traces.forEach((T, ti) => {
+    const col = ti % 2 ? A.cols[(ti >> 1) % A.cols.length] : LF.violet, n = T.path.length - 1;
+    ctx.globalAlpha = Math.min(1, al * ARMY.domeTraceA); ctx.fillStyle = col; ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const p = P[T.path[i]], q = P[T.path[i + 1]];
+      if ((D.J[T.path[i + 1]].j === ARMY.domeRings ? true : p.front || q.front) === front) armyPxLine(p.x, p.y, q.x, q.y);
+    }
+    ctx.fill();
+    const u = ((now / ARMY.domePulseMs + T.ph) % 1) * n, si = Math.min(n - 1, Math.floor(u)), f = u - si;
+    const p = P[T.path[si]], q = P[T.path[si + 1]], seg = D.J[T.path[si + 1]].j === ARMY.domeRings || p.front || q.front;
+    if (seg === front) {
+      const x = Math.round(p.x + (q.x - p.x) * f), y = Math.round(p.y + (q.y - p.y) * f);
+      ctx.globalAlpha = Math.min(1, al * 2.6); ctx.fillStyle = col; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3);
+      ctx.globalAlpha = Math.min(1, al * 3.2); ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, 1, 1);
+    }
+  });
+  ctx.fillStyle = '#ffffff';
+  P.forEach((p, i) => {
+    if (p.front !== front || D.J[i].j === 0) return;
+    ctx.globalAlpha = Math.min(1, al + 0.2 + 0.12 * Math.sin(now / 320 + i * 1.7));
+    ctx.fillRect(Math.round(p.x), Math.round(p.y), 1, 1);
+  });
+  ctx.restore();
+}
 // every frame for every player (wrapped round layerSwordsTick, which combat.js calls each frame)
 {
   const lt = layerSwordsTick;
@@ -409,23 +502,36 @@ const armyRampOf = (A, now) => Math.min(1, Math.max(0, (now - A.t0 - ARMY.open) 
 }
 function armyTick(world, a, now) {
   const A = a.army;
-  // a volley: every foe inside (the nearest first, at most ARMY.maxFoes) takes lances from evenly spread nodes, one after another
+  // a volley: every foe inside (the nearest first, at most ARMY.maxFoes) takes beams from the dome's apex and joints, one after
+  // another, spread over at most 90% of the gap so the volleys never pile up as they quicken (2026-12-09)
   if (now >= A.next) {
-    A.next = now + armyLerp(ARMY_RAMP.every, armyRampOf(A, now));
-    const N = A.nodes.length, L = A.big ? ARMY.lancesBig : ARMY.lances, step = N / L;
+    const r = armyRampOf(A, now), gap = armyGapOf(r), k = armyDmgK(r);
+    A.next = now + gap;
+    const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = L0 + Math.round(ARMY.beamsUp * r), D = A.dome, RN = ARMY.domeRings;
+    const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
+    const bGap = Math.min(ARMY.lanceGap, gap * 0.6 / L), fGap = Math.min(ARMY.foeGap, gap * 0.3 / ARMY.maxFoes);
     const foes = enemiesOf(world, a).filter(o => armyIn(A, o)).sort((p, q) => dist(p, A) - dist(q, A)).slice(0, ARMY.maxFoes);
     foes.forEach((f, fi) => {
       let last = 0;
-      for (let k = 0; k < L; k++) { const ni = (Math.round(k * step) + fi * 2) % N, at = now + k * ARMY.lanceGap + fi * ARMY.foeGap; last = at + ARMY.lanceMs; A.lances.push({ ni, f, at }); }
-      A.hits.push({ f, at: last, n: L });
+      // beams from every direction (2026-12-09, the user: "same magic circle is flowing through the dome and beams can be seen from inside dome because the beams are firing from every direction inside that dome"): each from a
+      // joint spread evenly round the dome (with a random turn per foe), on a different ring each time (low side joints, the
+      // upper rings, now and then the apex), so they cross inside the dome
+      const turn = Math.random() * Math.PI * 2, ring0 = Math.floor(Math.random() * RN);
+      for (let b = 0; b < L; b++) {
+        const th = turn + b / L * Math.PI * 2, rj = 1 + (ring0 + b) % RN;
+        const ji = rj >= RN ? D.apex : D.rings[rj].reduce((m, q) => angD(D.J[q].th, th) < angD(D.J[m].th, th) ? q : m, D.rings[rj][0]);
+        const at = now + b * bGap + fi * fGap, back = ji !== D.apex && Math.sin(D.J[ji].th) <= 0;
+        last = at; A.beams.push({ ji, f, at, back, col: A.cols[b % A.cols.length] });
+      }
+      A.hits.push({ f, at: last + 30, n: L0, k });
     });
   }
   A.hits = A.hits.filter(H => {
     if (now < H.at) return true;
-    if (H.f && !H.f.dead) armyHit(world, a, H.f, H.n);
+    if (H.f && !H.f.dead) armyHit(world, a, H.f, H.n, H.k);
     return false;
   });
-  A.lances = A.lances.filter(l => now < l.at + ARMY.lanceMs * 1.6);
+  A.beams = A.beams.filter(l => now < l.at + ARMY.beamMs + ARMY.beamRing);
   // the last card's buff, set every frame from the fight clock; a small word each time it grows a step
   if (A.buff && now - A.t0 > ARMY.open) {
     const el = (cardSpell(A.buff) || {}).el, v = armyBuff(a), atk = ARMY_ATK_EL.has(el); a.armyAtk = atk ? v : 0; a.armyDef = atk ? 0 : v;
@@ -433,11 +539,12 @@ function armyTick(world, a, now) {
     if (step !== A.step) { A.step = step; const p = armyCardPos(A, A.cards[2], now); floatText(world, p.x, p.y - 26, `+${step}% ${atk ? 'ATK' : 'DEF'}`, atk ? '#ffb070' : '#9fe0ff', 7); }
   }
 }
-// one blow a volley: the lances' share each, from the cards' spells, in the first card's element
-function armyHit(world, a, foe, n) {
+// one blow a volley: the base beams' share each, from the cards' spells, in the first card's element; k is the ramp's damage
+// scale (armyDmgK: damage per second rises to at most 2.5x as the volleys quicken, 2026-12-09)
+function armyHit(world, a, foe, n, k) {
   const A = a.army || {}, cards = A.cards || [], pw = cards.length ? cards.reduce((s, c) => s + ((c.sp && c.sp.power) || 10), 0) / cards.length : 10;
   const el = (cards[0] && cards[0].sp && cards[0].sp.el) || layerPal(a).dmg;
-  dealDamage(world, a, foe, { base: pw * (1 + (a.atk || 10) / 40) * ARMY.lanceK * n, el, spell: true, status: true, pop: 120, push: 12, capMax: LAYER.capChain });
+  dealDamage(world, a, foe, { base: pw * (1 + (a.atk || 10) / 40) * ARMY.lanceK * n * (k || 1), el, spell: true, status: true, pop: 120, push: 12, capMax: LAYER.capChain });
   const f = vfxAt(EX(el, 'impact_small'), foe.x, foe.y - 10, 0.45); if (f) world.fx.push(f);
 }
 // the fight clock: any blow between a hero and a foe keeps it running
@@ -478,6 +585,8 @@ function armyDrawGround(a, now) {
       ctx.globalAlpha = 0.5 * k; ctx.strokeStyle = A.cols[0]; ctx.beginPath(); ctx.ellipse(cx, cy, A.rx + 3, A.ry + 1.5, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
     if (grow >= 1) for (const N of A.nodes) { lfPad(cx + N.x, cy + N.y, '#ffffff', fade); lfPad(cx + N.x, cy + N.y - 1, N.col, 0.9 * fade); }
+    // the back half of the dome, behind everyone (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on")
+    armyDrawDome(A, now, fade, false);
   } finally { LFZ.z = z; }
   for (const c of A.cards) { const P = armyCardPos(A, c, now); if (!P.front) armyDrawCard(A, c, P, now, fade * 0.85); }   // the far cards, behind everyone
   const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => armyDrawLate(A, performance.now(), fade));
@@ -494,19 +603,47 @@ function armyDrawCard(A, c, P, now, al) {
   lcardBlit(c.card, 0, 0, Math.cos(P.an) * 0.18, P.rise * al, 1, now); ctx.restore();
 }
 function armyDrawLate(A, now, fade) {
-  for (const c of A.cards) { const P = armyCardPos(A, c, now); if (P.front) armyDrawCard(A, c, P, now, fade); }   // the near cards, in front
-  for (const l of A.lances) {   // a short bright lance running in from its node along a faint guide line, a small ring where it lands
-    const u = (now - l.at) / ARMY.lanceMs; if (u < 0 || !l.f) continue;
-    const N = A.nodes[l.ni], x = A.x + N.x, y = A.y + N.y, fx = l.f.x, fy = l.f.y - 10;
-    const head = Math.min(1, u), tail = Math.max(0, u - 0.35), al = (u > 1 ? Math.max(0, 1 - (u - 1) / 0.6) : 1) * fade;
-    const hx = x + (fx - x) * head, hy = y + (fy - y) * head, tx = x + (fx - x) * tail, ty = y + (fy - y) * tail;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
-    ctx.globalAlpha = 0.25 * al; ctx.strokeStyle = N.col; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(fx, fy); ctx.stroke();
-    ctx.globalAlpha = 0.5 * al; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy); ctx.stroke();
-    ctx.globalAlpha = al; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(hx, hy); ctx.stroke(); ctx.restore();
-    lfPad(x, y, '#ffffff', al);
-    if (u >= 1 && u < 1.4) { const q = (u - 1) / 0.4; ctx.save(); ctx.globalAlpha = (1 - q) * fade; ctx.strokeStyle = N.col; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(fx, fy, 3 + 7 * q, 1.5 + 3.5 * q, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  // the beams from the back of the dome, then the front half of the dome over them, then the beams from the front, so the
+  // beams read as inside the dome (2026-12-09)
+  armyDrawBeams(A, now, fade, true);
+  armyDrawDome(A, now, fade, true);
+  armyDrawBeams(A, now, fade, false);
+  // the near cards, in front
+  for (const c of A.cards) { const P = armyCardPos(A, c, now); if (P.front) armyDrawCard(A, c, P, now, fade); }
+}
+// the beams (2026-12-09, they replace the lances): from a dome joint straight down onto the foe, a crisp white core (2 px at
+// first, then 1) with a 1 px edge in a card's colour each side, a small plus of light where it starts and a small pixel ring
+// where it lands; ARMY.beamMs each. No shake, no flash over the screen
+function armyDrawBeams(A, now, fade, back) {
+  if (!A.beams || !A.beams.length || !A.dome) return;
+  const P = armyDomePts(A, armyDomeS(A, now, 1));
+  ctx.save();
+  for (const b of A.beams) {
+    const u = now - b.at; if (u < 0 || !b.f || !!b.back !== back) continue;
+    const S = P[b.ji], x0 = Math.round(S.x), y0 = Math.round(S.y), x1 = Math.round(b.f.x), y1 = Math.round(b.f.y - 2);
+    if (u < ARMY.beamMs) {
+      const al = Math.min(1, (ARMY.beamMs - u) / 40) * fade, wide = u < 50, vert = Math.abs(y1 - y0) >= Math.abs(x1 - x0);
+      const ox = vert ? 1 : 0, oy = vert ? 0 : 1, cw = wide ? 2 : 1;
+      ctx.globalAlpha = 0.85 * al; ctx.fillStyle = b.col; ctx.beginPath();
+      armyPxLine(x0, y0, x1, y1, -ox, -oy); armyPxLine(x0, y0, x1, y1, ox * cw, oy * cw); ctx.fill();
+      ctx.globalAlpha = al; ctx.fillStyle = '#ffffff'; ctx.beginPath();
+      armyPxLine(x0, y0, x1, y1, 0, 0); if (wide) armyPxLine(x0, y0, x1, y1, ox, oy); ctx.fill();
+      if (u < ARMY.beamFlash) {
+        const q = 1 - u / ARMY.beamFlash; ctx.globalAlpha = q * fade; ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x0 - 1, y0, 3, 1); ctx.fillRect(x0, y0 - 1, 1, 3);
+        ctx.globalAlpha = 0.7 * q * fade; ctx.fillStyle = b.col;
+        ctx.fillRect(x0 - 2, y0, 1, 1); ctx.fillRect(x0 + 2, y0, 1, 1); ctx.fillRect(x0, y0 - 2, 1, 1); ctx.fillRect(x0, y0 + 2, 1, 1);
+      }
+    }
+    const rt = ARMY.beamMs + ARMY.beamRing;
+    if (u < rt) {
+      const q = u / rt, rx = 2 + 6 * q, ry = 1 + 3 * q;
+      ctx.globalAlpha = (1 - q) * 0.9 * fade; ctx.fillStyle = b.col; ctx.beginPath();
+      for (let i = 0; i < 16; i++) { const an = i / 16 * Math.PI * 2; ctx.rect(Math.round(x1 + Math.cos(an) * rx), Math.round(b.f.y + Math.sin(an) * ry), 1, 1); }
+      ctx.fill();
+    }
   }
+  ctx.restore();
 }
 {
   const dj = drawJourney;
@@ -589,4 +726,4 @@ function lagfixWarmTilesets() {
 setTimeout(() => { try { lagfixWarmTilesets(); } catch (e) {} }, 4500);
 
 ;
-//# sourceMappingURL=zch_32.js.map
+//# sourceMappingURL=zch_33.js.map

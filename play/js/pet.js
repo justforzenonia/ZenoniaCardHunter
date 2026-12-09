@@ -223,7 +223,11 @@ function bowlTabRows(pr, P) {
 // ---- the PARTNER screen (N): the inventory's iron frame with two slate pages. Left: the partner on a lit pedestal, how it
 // is doing (a mood line), HP / hunger / XP bars, its stats, the skill points to spend and a big FEED button. Right: three
 // tabs — SKILLS (a 3×3 grid of tiles and one panel saying what the chosen skill does, with LEARN), CARD and FOOD BAG.
-function petMenu(kind) { return { type: 'pet', cur: 0, scroll: 0, tab: 0, kind: kind || petsOf(GAME.profile)[0] || 'pet' }; }
+// (2026-12-09) with no kind given (the N key, main.js) and more than one pet, the PETS picker opens instead (petHudMenu, below)
+function petMenu(kind) {
+  if (!kind && petsOf(GAME.profile).length > 1) return petHudMenu(GAME.profile);
+  return { type: 'pet', cur: 0, scroll: 0, tab: 0, kind: kind || petLastOf(GAME.profile) || 'pet' };
+}
 // its card list, in the order the SORT button chose (pr.petSort: 0 rank high to low, 1 rank low to high, 2 name A to Z)
 const PET_SORTS = ['RANK ▼', 'RANK ▲', 'NAME A–Z'];
 const petCards = pr => { const L = pr.cards.filter(c => !c.fusion), k = pr.petSort || 0;
@@ -264,6 +268,8 @@ function petAct(game, m, P) {
 function updatePetMenu(game, m) {
   const pr = game.profile, P = petOf(pr, m.kind), both = petsOf(pr);
   if (!P) { game.closeMenu(); return; }
+  // (2026-12-09) the HUD's one pet button shows the pet you last worked on
+  if (pr.petLast !== m.kind) { pr.petLast = m.kind; game.save(); }
   const k = navInput();
   if (k.back || hit('KeyN')) { game.closeMenu(); return; }
   if (both.length > 1 && (hit('Tab') || clicked(PU_SWAP.x, PU_SWAP.y, PU_SWAP.w, PU_SWAP.h))) { m.kind = both[(both.indexOf(m.kind) + 1) % both.length]; m.cur = 0; m.scroll = 0; return; }
@@ -634,7 +640,26 @@ function boneTick(game, w, P) {
 // ring and its hunger as the inner one, its level, the N key; greyed with REVIVE when it has fallen. Click: PARTNER.
 // (yUp was VH - 66: the N key touched the level slot's violet ring, the user: "dog hud icon overlaps level card button 4", 2026-12-07)
 const DOG_BTN = { x: 142, y: VH - 39, yUp: VH - 73, r: 14 };
-function drawDogButton(game, now) { petsOf(game.profile).forEach((k, i) => drawPetButton(game, now, k, i)); }
+// ONE PET BUTTON (2026-12-09, the user: "leave 1 pet icon and clicking it brings the menu where you can choose who to work on"):
+// it sits in the first slot and shows the pet you last opened (pr.petLast; the first pet if that one is gone). With more pets:
+// a count badge, the green dot when any of them has points, a small ! when another has fallen or is starving, and a click
+// (or N) opens the PETS picker (type 'petpick', below)
+const petLastOf = pr => { const L = petsOf(pr); return pr && L.includes(pr.petLast) ? pr.petLast : L[0]; };
+function petHudMenu(pr) {
+  const L = petsOf(pr); ppkReg();
+  return L.length > 1 ? { type: 'petpick', cur: Math.max(0, L.indexOf(petLastOf(pr))) } : petMenu(L[0]);
+}
+function drawDogButton(game, now) { ppkReg(); const k = petLastOf(game.profile); if (k) drawPetButton(game, now, k, 0); }
+// the pet's round portrait: clipped inside radius r - 3.5 around (x, y); greyed when it has fallen (the HUD button and the picker)
+function petPortrait(P, kind, x, y, r) {
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.beginPath(); ctx.arc(x, y, r - 3.5, 0, Math.PI * 2); ctx.clip();
+  if (P.dead) ctx.filter = 'grayscale(1) brightness(0.6)'; else if (kind === 'wolf') ctx.filter = WOLF_FILTER; else if (kind === 'drake' && drakeHatched(P)) ctx.filter = DRAKE.stages[drakeStage(P)].glow;
+  // (a still portrait: it doesn't breathe)
+  if (kind === 'drake' && !drakeHatched(P)) drawDrakeEgg(x, y, 0.62); else monsterPreview(DOG_SP, x - 10, y - 11, 20, 20, 0, 0, 'idle');
+  ctx.restore();
+}
+// a pet that needs you: fallen, or starving (the Old Bone does not eat)
+const petNeedsYou = P => P.dead || (P.hunger <= 0 && !(P.kind === 'drake' && !drakeHatched(P)));
 function drawPetButton(game, now, kind, slot) {
   const pr = game.profile, P = petOf(pr, kind), w = game.world; if (!P || !w || game.menu) return;
   // (2026-11-27, the user: "pet and level card slot over lap": the level slot, lvslot.js, sits where this button was; with a level
@@ -654,9 +679,7 @@ function drawPetButton(game, now, kind, slot) {
   if (bone) ring(r + 1, 1 - boneLeft(P) / BONE_MS, '#ffd25a', 2.2);   // (the Old Bone: one gold ring filling over its 30 minutes)
   else { ring(r + 1, hp, hp > 0.3 ? '#5ad84a' : '#ff5a4a', 2.2); ring(r - 2.2, P.hunger / 100, P.hunger > 30 ? '#ffb040' : '#ff6a3a', 1.6); }
   // the hound
-  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r - 3.5, 0, Math.PI * 2); ctx.clip();
-  if (P.dead) ctx.filter = 'grayscale(1) brightness(0.6)'; else if (kind === 'wolf') ctx.filter = WOLF_FILTER; else if (kind === 'drake' && drakeHatched(P)) ctx.filter = DRAKE.stages[drakeStage(P)].glow;
-  if (kind === 'drake' && !drakeHatched(P)) drawDrakeEgg(x, y, 0.62); else monsterPreview(DOG_SP, x - 10, y - 11, 20, 20, 0, 0, 'idle'); ctx.restore();   // (a still portrait: it doesn't breathe)
+  petPortrait(P, kind, x, y, r);
   if (P.dead) { text('REVIVE', x, y + 1, '#ff9a8a', 5.5); }
   // (the time left, on a dark strip across the bone's foot)
   if (bone) { const t = boneText(boneLeft(P)), tw = textW(t, 7) + 4; ctx.fillStyle = 'rgba(14,8,4,0.88)'; rrect(ctx, x - tw / 2, y + 2, tw, 9, 2); ctx.fill(); text(t, x, y + 6.6, '#ffe9a8', 7); }
@@ -664,9 +687,103 @@ function drawPetButton(game, now, kind, slot) {
   // level badge and key
   ctx.fillStyle = '#302014'; ctx.beginPath(); ctx.arc(x + r - 1, y - r + 2, 5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.8; ctx.stroke();
   text(String(P.lv), x + r - 1, y - r + 2.4, '#ffe9a8', 5);
-  if (P.pts > 0) { ctx.fillStyle = `rgba(143,255,176,${0.7 + 0.3 * Math.sin(now / 200)})`; ctx.beginPath(); ctx.arc(x - r + 1, y - r + 2, 2.5, 0, Math.PI * 2); ctx.fill(); }   // points to spend
+  // points to spend (on any of your pets: the picker shows which)
+  const all = petsOf(pr).map(k => petOf(pr, k));
+  if (all.some(Q => Q.pts > 0)) { ctx.fillStyle = `rgba(143,255,176,${0.7 + 0.3 * Math.sin(now / 200)})`; ctx.beginPath(); ctx.arc(x - r + 1, y - r + 2, 2.5, 0, Math.PI * 2); ctx.fill(); }
+  if (all.length > 1) {
+    // how many pets you have, on a small plate in the level badge's colours (bottom right)
+    const cs = String(all.length), cw = Math.max(9, textW(cs, 7) + 4), cx = x + r + 1, cy = y + r - 1;
+    ctx.fillStyle = '#302014'; rrect(ctx, cx - cw / 2, cy - 4.5, cw, 9, 2.5); ctx.fill(); ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.8; rrect(ctx, cx - cw / 2 + 0.4, cy - 4.1, cw - 0.8, 8.2, 2.2); ctx.stroke();
+    text(cs, cx, cy + 0.3, '#ffe9a8', 7);
+    // another pet has fallen or is starving: a small, quiet ! at the bottom left (the picker says which)
+    if (all.some(Q => Q !== P && petNeedsYou(Q))) {
+      const wx = x - r - 1, wy = y + r - 1;
+      ctx.fillStyle = '#302014'; ctx.beginPath(); ctx.arc(wx, wy, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#ff9a7a'; ctx.lineWidth = 0.8; ctx.stroke();
+      text('!', wx, wy + 0.3, '#ffb09a', 7);
+    }
+  }
   if (!slot) keyGem('N', x - 4, y + r + 5);
-  if (clicked(x - r - 4, y - r - 4, (r + 4) * 2, (r + 4) * 2)) game.openMenu(petMenu(kind));
+  if (clicked(x - r - 4, y - r - 4, (r + 4) * 2, (r + 4) * 2)) game.openMenu(petHudMenu(pr));
+}
+
+// ---- THE PETS PICKER (2026-12-09, the user: "leave 1 pet icon and clicking it brings the menu where you can choose who to work
+// on"): a small panel in the confirm popup's look (confirmask.js), one row per pet: its portrait, name, kind and level, HP and
+// hunger bars, the green dot for points, and a note when it has fallen, is hungry, or is still a bone. W S / arrows and Enter,
+// a click or tap on a row: that pet's page (and the HUD button shows it from then on). Esc, N, CLOSE or a click outside: closes.
+// Test from the console (with two pets or more): GAME.openMenu(petHudMenu(GAME.profile))
+const PPK_ROWH = 36;
+function ppkBox(n) { const w = 320, h = 70 + n * PPK_ROWH; return { x: Math.round((VW - w) / 2), y: Math.round((VH - h) / 2), w, h }; }
+const ppkRow = (B, i) => ({ x: B.x + 16, y: B.y + 36 + i * PPK_ROWH, w: B.w - 32, h: PPK_ROWH - 3 });
+const ppkClose = B => ({ x: VW / 2 - 49, y: B.y + B.h - 28, w: 98, h: 18, label: 'CLOSE [Esc]', col: '#c8d0de' });
+const ppkKind = k => k === 'wolf' ? 'Wolf' : k === 'drake' ? 'Golden Dog' : 'Hound';
+const ppkName = P => P.kind === 'drake' ? DRAKE.stages[drakeStage(P)].name : `${petEvo(P).name} ${ppkKind(P.kind)}`;
+function updatePetPick(game, m) {
+  const pr = game.profile, L = petsOf(pr);
+  if (L.length < 2) { game.closeMenu(); if (L.length) game.openMenu(petMenu(L[0])); return; }
+  const B = ppkBox(L.length), k = navInput(), C = ppkClose(B);
+  m.cur = clamp(m.cur || 0, 0, L.length - 1);
+  const go = i => { pr.petLast = L[i]; game.save(); game.closeMenu(); game.openMenu(petMenu(L[i])); };
+  if (k.back || hit('KeyN') || clicked(C.x, C.y, C.w, C.h)) { game.closeMenu(); return; }
+  if (k.u) m.cur = (m.cur + L.length - 1) % L.length;
+  if (k.d) m.cur = (m.cur + 1) % L.length;
+  // (the pointer over a row chooses it, so Enter after a hover opens what the eye sees)
+  for (let i = 0; i < L.length; i++) {
+    const R = ppkRow(B, i);
+    if (puHover(R)) m.cur = i;
+    if (clicked(R.x, R.y, R.w, R.h)) { go(i); return; }
+  }
+  if (k.ok) { go(m.cur); return; }
+  if (mouse.click && !clicked(B.x, B.y, B.w, B.h)) game.closeMenu();
+}
+// a thin flat bar: dark track, the fill in its colour
+function ppkBar(x, y, w, k, col) {
+  ctx.fillStyle = '#160f09'; ctx.fillRect(x, y, w, 5);
+  if (k > 0) { ctx.fillStyle = col; ctx.fillRect(x + 1, y + 1, Math.max(1, (w - 2) * Math.min(1, k)), 3); }
+  ctx.strokeStyle = '#5a4630'; ctx.lineWidth = 0.6; ctx.strokeRect(x + 0.3, y + 0.3, w - 0.6, 4.4);
+}
+function drawPetPick(game, m, now) {
+  const pr = game.profile, L = petsOf(pr); if (L.length < 2) return;
+  const B = ppkBox(L.length), w = game.world;
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,6,14,0.7)'; ctx.fillRect(0, 0, VW, VH);
+  drawIronFrame(B, '#3a2a1e', '#1a120c'); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 }, '#2e2218', '#18110b');
+  goldTitle('PETS', VW / 2, B.y + 22, 12, now);
+  L.forEach((kind, i) => {
+    const P = petOf(pr, kind), R = ppkRow(B, i), on = i === m.cur, cy = R.y + R.h / 2;
+    const d = petActor(w, kind), hp = P.dead ? 0 : d ? d.hp / d.maxHp : 1, bone = kind === 'drake' && !drakeHatched(P);
+    ctx.fillStyle = on ? 'rgba(255,216,96,0.12)' : 'rgba(0,0,0,0.28)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
+    ctx.strokeStyle = on ? '#ffd860' : '#6a5440'; ctx.lineWidth = on ? 1.2 : 0.9; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke();
+    // the portrait in a small gold-rimmed well, as on the HUD button
+    const px = R.x + 18, pr2 = 14;
+    ctx.fillStyle = '#8a5210'; ctx.beginPath(); ctx.arc(px, cy, pr2 - 1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = P.dead ? '#2a2430' : '#1e140c'; ctx.beginPath(); ctx.arc(px, cy, pr2 - 2.4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#e0a63a'; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(px, cy, pr2 - 1, 0, Math.PI * 2); ctx.stroke();
+    petPortrait(P, kind, px, cy, pr2);
+    if (P.pts > 0) { ctx.fillStyle = `rgba(143,255,176,${0.7 + 0.3 * Math.sin(now / 200)})`; ctx.beginPath(); ctx.arc(px - pr2 + 3, cy - pr2 + 4, 2.5, 0, Math.PI * 2); ctx.fill(); }
+    // name, then kind and level (and the points to spend)
+    const tx = R.x + 38;
+    petInk(ppkName(P), tx, cy - 6, on ? '#ffe9a8' : '#f0e6d2', 9);
+    petInk(`${ppkKind(kind)} · Lv ${P.lv}${P.pts > 0 ? ` · ${P.pts} pt${P.pts > 1 ? 's' : ''}` : ''}`, tx, cy + 7, P.pts > 0 ? '#8fffb0' : '#f0e6d2', 7.5);
+    // the right side: HP and hunger bars (the bone: its time), a note under them
+    const bx = R.x + R.w - 70, bw = 62, lx = bx - 4;
+    if (bone) {
+      petInk('BONE', lx, cy - 7, '#ffd25a', 7, 'right'); ppkBar(bx, cy - 9.5, bw, 1 - boneLeft(P) / BONE_MS, '#ffd25a');
+      petInk(`a dog comes in ${boneText(boneLeft(P))}`, R.x + R.w - 8, cy + 7, '#ffe9a8', 7, 'right');
+    } else {
+      petInk('HP', lx, cy - 9, '#f0e6d2', 7, 'right'); ppkBar(bx, cy - 11.5, bw, hp, hp > 0.3 ? '#5ad84a' : '#ff5a4a');
+      petInk('FOOD', lx, cy - 1, '#f0e6d2', 7, 'right'); ppkBar(bx, cy - 3.5, bw, P.hunger / 100, P.hunger > 30 ? '#ffb040' : '#ff6a3a');
+      const note = P.dead ? ['REVIVE', '#ff9a8a'] : P.hunger <= 0 ? ['starving', '#ff9a8a'] : P.hunger < 30 ? ['hungry', '#ffb060'] : null;
+      if (note) petInk(note[0], R.x + R.w - 8, cy + 9, note[1], 7, 'right');
+    }
+  });
+  popupButton(ppkClose(B), now);
+  ctx.restore();
+}
+// (pet.js loads before main.js, where the menu tables live: they are filled in at the first use, from the HUD button and petHudMenu)
+function ppkReg() {
+  if (MAIN_MENU_UPDATE.petpick) return;
+  MAIN_MENU_UPDATE.petpick = (g, m2, d) => updatePetPick(g, m2, d);
+  MAIN_MENU_DRAW.petpick = (g, m2, t) => drawPetPick(g, m2, t);
 }
 
 // let a pet go: it leaves for good (its card goes back to your collection), and its place is free for another

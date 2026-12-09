@@ -1220,16 +1220,30 @@ const CROPS = {
   moonflower: { grow: 3 * 864e5, yield: [2, 3], col: '#bfe0ff', long: true, xp: 150 }, dragonfruit: { grow: 7 * 864e5, yield: [1, 2], col: '#ff3a8a', long: true, xp: 400 },
 };
 // Farming stats: one point per Farm Level, spent at the Farm Board. Farm XP comes from planting, watering and harvests.
+// (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): the old list had three watering skills, two growth
+// skills and two yield rolls. Now eight farming skills that each do something different, then the two HOME ones. The ids
+// thumb / can / soak / harvest are kept (other files read sk.soak through wetMs, pet.js reads sk.autoEat); spout and saver
+// were folded into can and harvest. cost(l) = Farm Points for the next level (default 1). Saves from before are refunded
+// once (farmer(), FARM_SK_V).
 const FARM_SKILLS = {
-  thumb:   { name: 'Green Thumb',       icon: 17, max: 10, desc: l => `Crops grow ${l * 10}% faster` },
-  soak:    { name: 'Deep Soak',         icon: 23, max: 10, desc: l => `Watered soil stays wet ${Math.round(wetMs(l) / 1000)} s` },
-  can:     { name: 'Big Watering Can',  icon: 23, max: 10, desc: l => `The can holds ${4 + l} waterings` },
-  spout:   { name: 'Wide Spout',        icon: 23, max: 3,  desc: l => `One fill waters up to ${1 + 2 * l} plots in a row` },
-  harvest: { name: 'Bountiful Harvest', icon: 0,  max: 10, desc: l => `${l * 10}% chance of +1 crop, ${l * 4}% of +2` },
-  saver:   { name: 'Seed Saver',        icon: 5,  max: 10, desc: l => `${25 + l * 7}% chance of seeds back` },
-  hound:   { name: 'Loyal Hound',       npc: '100', max: 1,  desc: l => l ? 'Your dog fights at your side (N)' : 'Grandpa brings your dog back: it fights, casts a card' },
-  autoEat: { name: 'Auto Feast',        icon: 11, max: 5,  desc: l => !l ? 'Off' : `Eats below ${autoEatAt(l)} hunger${l >= 5 ? ', keeps SNACK + MEAL up' : l >= 3 ? ', keeps SNACK up' : ''}` },
+  thumb:   { name: 'Green Thumb',   icon: 43, max: 10, desc: l => `Crops grow ${l * 10}% faster` },
+  can:     { name: 'Watering Can',  icon: 23, max: 9,  desc: l => `Holds ${4 + l} waterings · each waters ${1 + 2 * canReach(l)} plot${canReach(l) ? 's in a row' : ''}` },
+  soak:    { name: 'Rain Charm',    icon: 35, max: 5,  desc: l => `Soil stays wet ${Math.round(wetMs(l) / 60000)} min${l >= 5 ? ' · morning rain waters every plot' : ''}` },
+  harvest: { name: 'Rich Harvest',  icon: 0,  max: 10, desc: l => `+1 crop ${l * 10}% · +2 crops ${l * 4}% · seeds back ${25 + l * 7}%` },
+  seed:    { name: 'Auto Seed',     icon: 5,  max: 2,  cost: l => 2 + l, desc: l => !l ? 'Off' : l === 1 ? 'Replants a plot from your bag as you harvest it' : 'Replants plots you or Auto Harvest pick' },
+  sprink:  { name: 'Auto Water',    icon: 36, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `Sprinklers every ${sprinkMin(l)} min water ${l >= 5 ? 'every dry plot' : `${sprinkPlots(l)} dry plots`}` },
+  reap:    { name: 'Auto Harvest',  icon: 27, max: 3,  cost: l => 2 + l, desc: l => ['Off', 'Picks ripe crops as you walk past', 'Picks the whole field when near it or home', 'Also gathers all ripe crops each game morning'][l] },
+  gold:    { name: 'Golden Crops',  icon: 21, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `${l * 3}% a harvest has a gold-star crop: 3x its price in G` },
+  hound:   { name: 'Loyal Hound',   npc: '100', home: true, max: 1, desc: l => l ? 'Your dog fights at your side (N)' : 'Grandpa brings your dog back: it fights, casts a card' },
+  autoEat: { name: 'Auto Feast',    icon: 11, home: true, max: 5, desc: l => !l ? 'Off' : `Eats below ${autoEatAt(l)} hunger${l >= 5 ? ', keeps SNACK + MEAL up' : l >= 3 ? ', keeps SNACK up' : ''}` },
 };
+const farmSkCost = (k, l) => (FARM_SKILLS[k].cost ? FARM_SKILLS[k].cost(l) : 1);
+// Watering Can: every third level the fill reaches one more plot each side (lv 3, 6, 9: 3, 5, 7 plots)
+const canReach = l => Math.min(3, Math.floor((l || 0) / 3));
+// Auto Water: minutes between sprinkles, and how many dry plots each one waters (level 5: all of them)
+const sprinkMin = l => [0, 5, 4, 3, 3, 2][l] || 2;
+const sprinkPlots = l => [0, 3, 5, 8, 12, 999][l] || 0;
+const FARM_SK_V = 2;
 const autoEatAt = l => 10 + l * 10;
 // AUTO FEAST (Farm Board skill): once a second, out in the world, eat something when hunger runs low — the plain food
 // that fills you best without going far past full (meals are saved for their buffs) — and from level 3 keep the SNACK
@@ -1252,10 +1266,23 @@ function autoEatTick(game, w, dt) {
     if (best) { eat(best); return; }
   }
 }
-const wetMs = l => 720000 + l * 60000, DRY_GROW = 0.25, LONG_WET = 864e5;
+const wetMs = l => 720000 + (l || 0) * 120000, DRY_GROW = 0.25, LONG_WET = 864e5;
 const farmXpNeed = lv => 20 + lv * 15;
 function farmer(pr) {
-  const F = pr.farmer = pr.farmer || { lv: 1, xp: 0, pts: 0, sk: {}, water: 4 };
+  const F = pr.farmer = pr.farmer || { lv: 1, xp: 0, pts: 0, sk: {}, water: 4, skv: FARM_SK_V };
+  F.sk = F.sk || {};
+  // (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): a save from before the new skill list gets every
+  // point it spent on farming skills back (Loyal Hound and Auto Feast are unchanged and stay), and one message says so
+  // (farmSkillTick). Growth so far is tallied at the old Green Thumb speed first.
+  if (F.skv !== FARM_SK_V) {
+    F.skv = FARM_SK_V;
+    for (const P of pr.farm || []) if (P && P.crop && CROPS[P.crop] && P.t != null) settlePlot(P, pr);
+    let back = 0;
+    for (const k of ['thumb', 'soak', 'can', 'spout', 'harvest', 'saver']) { back += F.sk[k] || 0; F.sk[k] = 0; }
+    delete F.sk.spout; delete F.sk.saver;
+    if (back) { F.pts = (F.pts || 0) + back; F.renewed = 1; }
+    F.water = Math.min(F.water ?? 4, 4);
+  }
   for (const k in FARM_SKILLS) F.sk[k] = F.sk[k] || 0;
   return F;
 }
@@ -1345,36 +1372,15 @@ function plotInteract(game, i) {
   }
   if (!P.crop) { game.openMenu(plantMenu(i)); return; }
   const k = plotProgress(P, pr), grow = CROPS[P.crop].grow;
-  if (k >= 1) {   // harvest
-    const [a, b] = CROPS[P.crop].yield, sk = F.sk, r = Math.random();
-    let n = a + Math.floor(Math.random() * (b - a + 1));
-    if (r < sk.harvest * 0.04) n += 2; else if (r < sk.harvest * 0.14) n += 1;
-    if (built(pr, 'silo')) n++;
-    if (P.fert) n++;
-    if (Math.random() < hoeBonus(pr)) n++;   // a better hoe from the Workshop turns up more
-    addItem(pr, P.crop, n); seasonHarvest(game, P.crop); farm[i] = { tilled: true };   // the soil stays tilled: plant again straight away
-    let extra = '';
-    if (!CROPS[P.crop].long && Math.random() < 0.25 + sk.saver * 0.07) { const sid = 'seed_' + P.crop, m = 1 + (Math.random() < 0.3); addItem(pr, sid, m); extra = ` + ${m} ${ITEMS[sid].name}`; }
-    const hot = typeof marketCrop === 'function' && marketCrop() === P.crop;   // (today's market crop sells for double: farmrow.js)
-    game.toast(`Harvested ${n} × ${ITEMS[P.crop].name}${extra}! (${hot ? `worth ${n * ITEMS[P.crop].sell * MARKET.mul} G at the store today: in demand!` : `worth ${n * ITEMS[P.crop].sell} G, or cook it`})`, '#8fffb0');
-    if (Math.random() < 0.06 + sk.harvest * 0.005) {   // GOLDEN HARVEST: a monster card turns up in the soil
-      const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
-      game.pickup({ kind: 'card', item: makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3))) });
-      game.toast('GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
-      for (let k = 0; k < 3; k++) w.rings.push({ x: c.x, y: c.y, r: 16 + k * 10, t: -k * 90, col: '#ffd23f' });
-    }
-    farmXp(game, CROPS[P.crop].xp || 3 + Math.round(grow / 60000) * 2); game.save();
-    w.rings.push({ x: c.x, y: c.y, r: 20, t: 0, col: '#8fffb0' });
-    return;
-  }
+  if (k >= 1) { harvestPlot(game, i); return; }
   const left = (grow - plotGrown(P, pr)) / plotMul(P, pr);
   if (plotWet(P)) { game.toast(`${ITEMS[P.crop].name} — ${timeLeft(left)} of growing left · soil wet for ${timeLeft(P.wet - Date.now())}`, '#c8e8a0'); return; }
   if (F.water <= 0) { game.toast('Your watering can is empty — refill it at the lake shore, just south of the farm', '#9fd8ff'); return; }
   settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(F.sk.soak)); F.water--;
-  // WIDE SPOUT (Farm Board skill): the same fill also waters up to `spout` dry, growing plots on each side, in the same row of
-  // the same field, stopping at a gap (rough ground, an empty, wet, ripe or locked plot)
+  // WATERING CAN (Farm Board skill): the same fill also waters up to canReach dry, growing plots on each side, in the same row
+  // of the same field, stopping at a gap (rough ground, an empty, wet, ripe or locked plot)
   let more = 0;
-  for (const dir of [-1, 1]) for (let s = 1; s <= (F.sk.spout || 0); s++) {
+  for (const dir of [-1, 1]) for (let s = 1; s <= canReach(F.sk.can); s++) {
     const j = i + dir * s, Q = farm[j], cj = farmPlots()[j];
     if (!Q || !Q.crop || !cj || cj.town !== c.town || Math.abs(cj.y - c.y) > 2 || plotLocked(pr, j) || !plotOpen(pr, j) || plotWet(Q) || plotProgress(Q, pr) >= 1) break;
     settlePlot(Q, pr); Q.wet = Date.now() + (CROPS[Q.crop].long ? LONG_WET : wetMs(F.sk.soak)); more++;
@@ -1384,10 +1390,120 @@ function plotInteract(game, i) {
   game.toast(`Watered the ${ITEMS[P.crop].name.toLowerCase()}${more ? ` and ${more} more` : ''} · can ${F.water}/${canCap(pr)}`, '#9fd8ff');
   w.rings.push({ x: c.x, y: c.y, r: 18, t: 0, col: '#7ac8ff' }, { x: c.x, y: c.y, r: 10, t: -100, col: '#ffffff' });
 }
+// HARVEST ONE PLOT (Enter on a ripe plot, the row harvest in farmrow.js, a friend's help in netfarm.js, and Auto Harvest with
+// auto = true: no per-plot message or save, the caller sums them up). Returns how many crops went into the bag.
+// (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): Rich Harvest (extra crops and seeds back in
+// one track), Golden Crops and Auto Seed are rolled here. The harvest message keeps its exact wording: farmrow.js reads it.
+function harvestPlot(game, i, auto = false) {
+  const pr = game.profile, farm = farmOf(pr), P = farm[i], F = farmer(pr), c = plotCentre(i), w = game.world, crop = P.crop, grow = CROPS[crop].grow;
+  const onMap = !!(w && w.overworld && !w.interior), note = farmNote(game);
+  const [a, b] = CROPS[crop].yield, sk = F.sk, r = Math.random();
+  let n = a + Math.floor(Math.random() * (b - a + 1));
+  if (r < sk.harvest * 0.04) n += 2; else if (r < sk.harvest * 0.14) n += 1;
+  if (built(pr, 'silo')) n++;
+  if (P.fert) n++;
+  // a better hoe from the Workshop turns up more
+  if (Math.random() < hoeBonus(pr)) n++;
+  // the soil stays tilled: plant again straight away
+  addItem(pr, crop, n); seasonHarvest(game, crop); farm[i] = { tilled: true };
+  let extra = '';
+  if (!CROPS[crop].long && Math.random() < 0.25 + sk.harvest * 0.07) { const sid = 'seed_' + crop, m = 1 + (Math.random() < 0.3); addItem(pr, sid, m); extra = ` + ${m} ${ITEMS[sid].name}`; }
+  // GOLDEN CROPS: a gold-star crop, bought on the spot for three times its price (paid in gold, so no new item kind)
+  if (sk.gold && Math.random() < sk.gold * 0.03) {
+    const g = ITEMS[crop].sell * 3; pr.gold = (pr.gold || 0) + g; note.gold += g; note.goldN++;
+    if (onMap) for (let k = 0; k < 2; k++) w.rings.push({ x: c.x, y: c.y, r: 12 + k * 8, t: -k * 80, col: '#ffd23f' });
+  }
+  // AUTO SEED: the same crop goes straight back in from a matching seed in your bag
+  if (sk.seed >= (auto ? 2 : 1) && autoReplant(game, i, crop)) note.seed[crop] = (note.seed[crop] || 0) + 1;
+  if (!auto) {
+    // (today's market crop sells for double: farmrow.js)
+    const hot = typeof marketCrop === 'function' && marketCrop() === crop;
+    game.toast(`Harvested ${n} × ${ITEMS[crop].name}${extra}! (${hot ? `worth ${n * ITEMS[crop].sell * MARKET.mul} G at the store today: in demand!` : `worth ${n * ITEMS[crop].sell} G, or cook it`})`, '#8fffb0');
+  }
+  // GOLDEN HARVEST: a monster card turns up in the soil
+  if (Math.random() < 0.06 + sk.harvest * 0.005) {
+    const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
+    game.pickup({ kind: 'card', item: makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3))) });
+    game.toast('GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
+    if (onMap) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x, y: c.y, r: 16 + k * 10, t: -k * 90, col: '#ffd23f' });
+  }
+  farmXp(game, CROPS[crop].xp || 3 + Math.round(grow / 60000) * 2);
+  if (!auto) game.save();
+  if (onMap) w.rings.push({ x: c.x, y: c.y, r: 20, t: 0, col: '#8fffb0' });
+  return n;
+}
+// AUTO SEED's planting: plantRow's own plot and fertilizer, from a seed_<crop> in the bag. With KEEP 1 on (the Farm Board
+// toggle) the last seed of a kind is never used.
+function autoReplant(game, i, crop) {
+  const pr = game.profile, F = farmer(pr), sid = 'seed_' + crop;
+  if (!ITEMS[sid] || ITEMS[sid].crop !== crop || plotLocked(pr, i) || !plotOpen(pr, i)) return false;
+  if (itemCount(pr, sid) <= (F.keepSeed ? 1 : 0)) return false;
+  addItem(pr, sid, -1);
+  const fresh = farmOf(pr)[i] = { tilled: true, crop, grown: 0, t: Date.now(), wet: 0 };
+  fertilize(pr, fresh); farmXp(game, 2);
+  return true;
+}
+// what Auto Seed and Golden Crops did since the last second, told once (a whole row harvest gives one message, not one a plot)
+const farmNote = game => game.farmNote || (game.farmNote = { seed: {}, gold: 0, goldN: 0 });
+function farmNoteFlush(game) {
+  const N = game.farmNote; if (!N) return; game.farmNote = null;
+  const sn = Object.values(N.seed).reduce((t, v) => t + v, 0);
+  if (sn) game.toast(`Replanted ${sn}: ${Object.entries(N.seed).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0');
+  if (N.goldN) game.toast(`Golden Crops! ${N.goldN} gold-star crop${N.goldN > 1 ? 's' : ''} sold for ${N.gold} G`, '#ffd23f');
+}
+// THE FARM SKILLS THAT WORK ON THEIR OWN, once a second wherever you are (from ripeTick):
+//   RAIN CHARM at its top level: a light rain waters every growing plot once each game morning
+//   AUTO WATER: every few minutes the sprinklers water the dry, growing plots
+//   AUTO HARVEST: ripe crops go into your bag as you walk past (lv 1), from the whole field when you are at it or at home
+//   (lv 2), and every ripe crop anywhere once each game morning (lv 3)
+// (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc")
+function farmSkillTick(game) {
+  const pr = game.profile, F = farmer(pr), sk = F.sk, w = game.world, now = Date.now(), day = pr.day || 0;
+  if (F.renewed) { delete F.renewed; game.toast('Farm skills were renewed — your points are back', '#b8ff8a'); game.save(); }
+  if (!pr.farm) { farmNoteFlush(game); return; }
+  const open = i => !plotLocked(pr, i) && plotOpen(pr, i);
+  const growing = (P, i) => P && P.crop && CROPS[P.crop] && open(i) && plotProgress(P, pr) < 1;
+  const water = P => { settlePlot(P, pr); P.wet = Math.max(P.wet || 0, now + (CROPS[P.crop].long ? LONG_WET : wetMs(sk.soak))); };
+  let saved = false;
+  if (sk.soak >= FARM_SKILLS.soak.max && F.rainDay !== day && typeof dayPhase === 'function' && dayPhase(pr) < DAY.dusk) {
+    F.rainDay = day; let n = 0;
+    pr.farm.forEach((P, i) => { if (growing(P, i)) { water(P); n++; } });
+    if (n) { game.toast(`Rain Charm: a light morning rain watered ${n} plot${n > 1 ? 's' : ''}`, '#9fd8ff'); saved = true; }
+  }
+  if (sk.sprink) {
+    if (!F.sprinkAt || F.sprinkAt > now + 6e5) F.sprinkAt = now + sprinkMin(sk.sprink) * 60000;
+    if (now >= F.sprinkAt) {
+      F.sprinkAt = now + sprinkMin(sk.sprink) * 60000; let n = 0;
+      pr.farm.forEach((P, i) => { if (n < sprinkPlots(sk.sprink) && growing(P, i) && !plotWet(P)) { water(P); n++; } });
+      if (n) { game.toast(`The sprinklers watered ${n} dry plot${n > 1 ? 's' : ''}`, '#9fd8ff'); saved = true; }
+    }
+  }
+  if (sk.reap) {
+    const p = w && w.player, onMap = !!(w && w.overworld && !w.interior && p), home = !!(w && w.home), morning = sk.reap >= 3 && F.reapDay !== day;
+    if (morning) F.reapDay = day;
+    const pickIt = [];
+    pr.farm.forEach((P, i) => {
+      if (!P || !P.crop || !CROPS[P.crop] || !open(i) || plotProgress(P, pr) < 1) return;
+      const c = plotCentre(i), near = onMap && Math.hypot(p.x - c.x, p.y - c.y) < (sk.reap >= 2 ? 260 : 40);
+      if (near || morning || (sk.reap >= 2 && home)) pickIt.push(i);
+    });
+    if (pickIt.length) {
+      const got = {};
+      for (const i of pickIt) { const crop = pr.farm[i].crop; got[crop] = (got[crop] || 0) + harvestPlot(game, i, true); }
+      game.toast(`Auto Harvest: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')} into your bag`, '#8fffb0');
+      saved = true;
+    }
+  }
+  farmNoteFlush(game);
+  if (saved) game.save();
+}
 // When a planted crop ripens (checked once a second, wherever you are), say so — a message and the CROPS READY tip.
 function ripeTick(game, dt) {
   game.ripeT = (game.ripeT || 0) + dt; if (game.ripeT < 1000) return; game.ripeT = 0;
-  const pr = game.profile; if (!pr.farm) return;
+  const pr = game.profile;
+  // the self-working farm skills and the renewed-skills message (2026-12-09)
+  farmSkillTick(game);
+  if (!pr.farm) return;
   millTick(pr);
   const ripe = [];
   pr.farm.forEach(P => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
@@ -3585,7 +3701,7 @@ function drawCurio(game, m, now) {
 'use strict';
 // THE FARM BOARD: the same iron frame and slate pages as the partner screens. The left page is your farm at a glance (level, XP, the watering can, the Blessing);
 // the right page has three tabs: FARM (today's order and the next plot), SKILLS (what your Farm Points buy) and BUILD (the farmyard).
-const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lettuce'], ['pumpkin', 'carrot', 'wheat']], theme: '#4a9a58', tabs: ['FARM', 'SKILLS', 'BUILD', 'VEHICLES'], tabCol: ['#ffd27a', '#b8ff8a', '#8fd8ff', '#ff9a7a'], tile: { w: 165, h: 41, gap: 4 } };
+const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lettuce'], ['pumpkin', 'carrot', 'wheat']], theme: '#4a9a58', tabs: ['FARM', 'SKILLS', 'BUILD', 'VEHICLES'], tabCol: ['#ffd27a', '#b8ff8a', '#8fd8ff', '#ff9a7a'], tile: { w: 165, h: 34, gap: 3 } };
 // (2026-11-20, the user: "vehicle tab doesnt fit in farm board": the partner screens' PU_TAB is spaced for three tabs, so the
 // fourth ran past the frame; the Farm Board spreads its four evenly over the right page)
 const FB_TAB = i => { const n = FB.tabs.length, w = (PU_R.w - 8) / n - 4; return { x: PU_R.x + 4 + i * (w + 4), y: PU.y - 19, w, h: 19 }; };
@@ -3593,7 +3709,16 @@ const FARM_KEYS = Object.keys(FARM_SKILLS);
 function farmMenu(town = null) { return { type: 'farm', tab: 0, cur: 0, town }; }
 const fbCount = m => m.tab === 0 ? 2 : m.tab === 1 ? FARM_KEYS.length : m.tab === 3 ? VEHICLE_MODELS.length : YARD_KEYS.length;   // (VEHICLES: vehicles.js)
 const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h: 66 } : { x: PU_R.x + 12, y: PU_R.y + 34, w: PU_R.w - 24, h: 130 };
-const fbSkill = i => ({ x: PU_R.x + 12 + (i % 2) * (FB.tile.w + 6), y: PU_R.y + 32 + Math.floor(i / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h });
+// (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): eight farming skills in four rows, then the
+// two HOME skills (FARM_SKILLS[k].home, listed last) on their own row under a HOME heading, then the Now / Next box
+const fbSkill = i => { const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
+  return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 187 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
+// Auto Seed's KEEP 1 switch (free, any level): a small chip on its tile; K also flips it while Auto Seed is chosen
+const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')); return { x: R.x + R.w - 52, y: R.y + R.h - 13, w: 48, h: 10 }; };
+function fbKeepToggle(game) {
+  const F = farmer(game.profile); F.keepSeed = !F.keepSeed; game.save();
+  game.toast(F.keepSeed ? 'Auto Seed keeps your last seed of each kind' : 'Auto Seed may use your last seed', '#b8ff8a');
+}
 const fbYard = i => ({ x: PU_R.x + 12, y: PU_R.y + 36 + i * 58, w: PU_R.w - 24, h: 52 });
 const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : fbYard(i);
 function fbAct(game, m) {
@@ -3601,11 +3726,14 @@ function fbAct(game, m) {
   if (m.tab === 0) { if (m.cur === 0) deliverOrder(game); else plotBuy(game, m.town ?? null); return; }
   if (m.tab === 2) { yardBuild(game, YARD_KEYS[m.cur]); return; }
   if (m.tab === 3) { vehAct(game, m); return; }
-  const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key];
+  const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], cost = farmSkCost(key, F.sk[key]);
   if (F.sk[key] >= S.max) { game.toast(`${S.name} is already maxed`, '#c9c1a8'); return; }
   if (F.pts <= 0) { game.toast('No farming points — farm more to reach the next Farm Level', '#ff8a8a'); return; }
-  if (key === 'thumb') for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);   // growth so far counts at the old speed
-  F.pts--; F.sk[key]++; if (key === 'can') F.water++;
+  if (F.pts < cost) { game.toast(`${S.name} needs ${cost} Farm Points — you have ${F.pts}`, '#ff8a8a'); return; }
+  // growth so far counts at the old speed
+  if (key === 'thumb') for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);
+  F.pts -= cost; F.sk[key]++; if (key === 'can') F.water++;
+  if (key === 'sprink') F.sprinkAt = 0;
   if (key === 'hound') adoptPet(game);   // the dog arrives at once
   game.save(); game.toast(`${S.name} → ${F.sk[key]} · ${S.desc(F.sk[key])}`, '#b8ff8a');
 }
@@ -3616,6 +3744,7 @@ function updateFarmMenu(game, m) {
   if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n; if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
+  if (m.tab === 1) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
   if (k.ok) fbAct(game, m);
 }
 // a framed card, gold-edged when it is the one chosen
@@ -3678,17 +3807,22 @@ function drawFarmMenu(game, m, now) {
     petInk(P.name, D.x + 60, D.y + 20, P.col || '#f0e6d2', 9.5, 'left'); petInk(P.sub || '', D.x + 60, D.y + 38, '#c8d0e0', 8, 'left', false); if (P.right) text(P.right, D.x + D.w - 12, D.y + 20, P.rightCol || '#ffd23f', 10, 'right');
     petInk(typeof marketCrop === 'function' ? `Market today: ${ITEMS[marketCrop()].name} sells for double at the Grocer` : 'Plant, water, harvest and tend animals for Farm XP', midR, PU_R.y + 256, typeof marketCrop === 'function' ? '#ffd27a' : '#9aa4b8', 7.5, 'center', false);
   } else if (m.tab === 1) {
-    partnerHeading('FARM SKILLS', PU_R.y + 16, now);
+    partnerHeading('FARM SKILLS', PU_R.y + 13, now);
+    { const hy = PU_R.y + 180, hw = textW('HOME', 8) / 2 + 10; ctx.fillStyle = '#7a5a34'; ctx.fillRect(PU_R.x + 16, hy, midR - hw - PU_R.x - 16, 1); ctx.fillRect(midR + hw, hy, PU_R.x + PU_R.w - 16 - midR - hw, 1); petInk('HOME', midR, hy, '#ffd27a', 8, 'center'); }
     FARM_KEYS.forEach((k, i) => {
-      const S = FARM_SKILLS[k], l = F.sk[k], R = fbSkill(i), max = l >= S.max, on = m.cur === i; fbCard(R, on, max ? '#ffd23f' : l ? '#8fffb0' : '#563924'); fbSocket(R.x + 21, R.y + R.h / 2, 15, max ? '#ffd23f' : '#8fffb0', l > 0);
-      if (S.npc) npcRow(S.npc)(R.x + 21, R.y + R.h / 2); else iconCentered('items', homeIcon(S.icon), R.x + 21, R.y + R.h / 2, 18);
-      petInk(S.name, R.x + 42, R.y + 13, on ? '#ffffff' : '#e0e6f0', 8.5, 'left');
-      const w = Math.min(10, (R.w - 56) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 42 + p * (w + 2), R.y + 25, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 42.25 + p * (w + 2), R.y + 25.25, w - 0.5, 5.5); }
-      if (!max && F.pts) { ctx.fillStyle = '#2a6a3a'; rrect(ctx, R.x + R.w - 21, R.y + 5, 16, 11, 3); ctx.fill(); text('+1', R.x + R.w - 13, R.y + 10.5, '#d8ffd8', 7); }
+      const S = FARM_SKILLS[k], l = F.sk[k], R = fbSkill(i), max = l >= S.max, on = m.cur === i, cost = farmSkCost(k, l), cy = R.y + R.h / 2;
+      fbCard(R, on, max ? '#ffd23f' : l ? '#8fffb0' : '#563924'); fbSocket(R.x + 19, cy, 13, max ? '#ffd23f' : '#8fffb0', l > 0);
+      if (S.npc) npcRow(S.npc)(R.x + 19, cy); else iconCentered('items', homeIcon(S.icon), R.x + 19, cy, 16);
+      petInk(S.name, R.x + 38, R.y + 10, on ? '#ffffff' : '#e0e6f0', 8.5, 'left');
+      const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); }
+      if (!max) { const ok = F.pts >= cost; ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 27, R.y + 4, 23, 11, 3); ctx.fill(); text(`${cost} pt`, R.x + R.w - 15.5, R.y + 9.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
+      if (k === 'seed') { const K = fbKeep(), kon = !!F.keepSeed; ctx.fillStyle = kon ? '#24505e' : 'rgba(0,0,0,0.55)'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill(); ctx.strokeStyle = kon ? '#8fd8ff' : '#563924'; ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke(); text(`KEEP 1 ${kon ? 'ON' : 'OFF'}`, K.x + K.w / 2, K.y + K.h / 2 + 0.5, kon ? '#d8f4ff' : '#b8ae96', 7); }
     });
-    const S = FARM_SKILLS[FARM_KEYS[m.cur]], l = F.sk[FARM_KEYS[m.cur]], max = l >= S.max, Y = fbSkill(6).y + (FARM_KEYS.length % 2 ? 0 : FB.tile.h + FB.tile.gap), X = FARM_KEYS.length % 2 ? PU_R.x + 12 + FB.tile.w + 6 : PU_R.x + 12, W = FARM_KEYS.length % 2 ? FB.tile.w : PU_R.w - 24;
+    const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], l = F.sk[key], max = l >= S.max, cost = farmSkCost(key, l), X = PU_R.x + 12, Y = PU_R.y + 226, W = PU_R.w - 24;
     ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, X, Y, W, 41, 5); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, X + 0.5, Y + 0.5, W - 1, 40, 5); ctx.stroke();
-    petInk(`Now: ${S.desc(l)}`.slice(0, 44), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 44), X + 7, Y + 23, '#8fffb0', 7, 'left', false); petInk(max ? 'Fully learned' : F.pts ? 'Enter: spend a point' : 'Level up your farm for points', X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
+    const how = max ? 'Fully learned' : F.pts >= cost ? `Enter: spend ${cost} point${cost > 1 ? 's' : ''}` : `Needs ${cost} Farm Point${cost > 1 ? 's' : ''}: level up your farm`;
+    petInk(`Now: ${S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
+    petInk(key === 'seed' ? `${how} · K: keep last seed ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
     partnerHeading('THE FARMYARD', PU_R.y + 18, now);
     yardRows(pr).forEach((r, i) => {
@@ -9575,7 +9709,7 @@ function updateWorldScene(dt) {
   flushPressBuf(w);
   if (game.net) { netRollKeys(game); netChatKeys(game); netEmoteKeys(game); if (isDown('Enter') && netNearDowned(game, w)) pressed.delete('Enter'); }   // online co-op: the quick-chat wheel, and Enter beside a fallen friend revives instead of talking (netparty.js)
   const safe = w.interior ? !w.dojoRoom : !w.cave && !w.rift && inTown(p.x);   // town and houses are peaceful: talk instead of attacking (the Dojo is for fighting; indoors, map coordinates mean nothing to inTown)
-  const calm = safe && !w.rockCave;   // a rock cave is entered like a house (its doors and Enter work as indoors), but it has monsters: you fight there
+  const calm = safe && !w.rockCave && !w.rcRuins;   // a rock cave is entered like a house (its doors and Enter work as indoors), but it has monsters: you fight there
   if (w.dojoRoom && !w.dojo && hit('Enter') && townInteract(game, w)) return;   // the Dojo Master waits: Enter talks (and starts the match)
   if (hit('Tab', 'KeyI')) { game.openMenu(inventoryMenu(game)); return; }
   if (hit('KeyT') && game.net && netTradeKey(game, w)) return;   // trade with a friend beside you (online co-op: nettrade.js)

@@ -11,6 +11,9 @@
 // lists each one (kept until the day ends, newest first).
 // CARDS PAY SOULS (2026-12-07, the user's list item 4, "what you think is best"): an auto-sold card is melted, not sold: it pays the
 // Souls melting it at the Big Summon would (bigsummon.js SOUL.per by rank), so spares feed summon coins. Gear still sells for gold.
+// GIVE CARDS (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess"): GIVE CARDS (G) in the panel, and the OFFERING
+// tab at any goddess shrine, open a CARD PICK list: tick many cards at once and give them to the goddess for the same Souls.
+// (the code is at the end of this file: asGive*)
 const AS = { ui: null, top: 8, keep: 150, B: { x: 100, y: 64, w: 440, h: 272 }, chip: { x: 528, y: 62, w: 58, h: 15 }, loot: 0 };
 function asState(pr) {
   const S = pr.autoSell || (pr.autoSell = { gear: -1, card: -1, keepNew: true, keepSet: true });
@@ -72,7 +75,8 @@ const asOpen = game => { AS.ui = { menu: game.menu, sel: 0, at: performance.now(
 const asRankX = t => AS.B.x + 96 + 34 + t * 26;
 const asRowY = i => AS.B.y + 56 + i * 30;
 const asTally = S => `Today: ${S.ng} gear +${S.gold.toLocaleString('en-US')} G · ${S.nc} cards +${(S.souls || 0).toLocaleString('en-US')} Souls`;
-const asBtn = i => ({ x: VW / 2 - 104 + i * 110, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
+// (three buttons: DONE, SEE SOLD, GIVE CARDS 2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess")
+const asBtn = i => ({ x: VW / 2 - 159 + i * 110, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
 const asIn = (R, x, y) => x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h;
 const asSoldRows = (S, tab) => S.sold.filter(e => !tab || (tab === 1 ? e.k === 'g' : e.k === 'c')).map(e => {
   const d = new Date(e.at), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -91,10 +95,13 @@ function asUpdate(game) {
     if (nav.back || hit('KeyX', 'KeyP')) U.sold = null;
     eat(); return true;
   }
+  // the CARD PICK list (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess")
+  if (U.give) { asGiveUpdate(game, U); eat(); return true; }
   const k = navInput(), close = () => { AS.ui = null; game.save(); };
   let done = false;
   if (k.back || hit('KeyP')) done = true;
   else if (hit('KeyX')) U.sold = { tab: 0, cur: 0, scroll: 0 };
+  else if (hit('KeyG')) asGiveOpen(game, 'auto');
   else if (k.u) U.sel = U.sel >= 2 ? 1 : Math.max(0, U.sel - 1);
   else if (k.d) U.sel = U.sel < 2 ? U.sel + 1 : U.sel;
   else if ((k.l || k.r) && U.sel >= 2) U.sel = U.sel === 2 ? 3 : 2;
@@ -113,17 +120,28 @@ function asUpdate(game) {
     else if (asIn({ x: AS.B.x + 270, y: AS.B.y + 116, w: 150, h: 20 }, mx, my)) { S.keepSet = S.keepSet === false; U.sel = 3; }
     else if (asIn(asBtn(0), mx, my)) done = true;
     else if (asIn(asBtn(1), mx, my)) U.sold = { tab: 0, cur: 0, scroll: 0 };
+    else if (asIn(asBtn(2), mx, my)) asGiveOpen(game, 'auto');
     else if (!asIn(AS.B, mx, my)) done = true;
   }
   eat();
   if (done) close();
   return true;
 }
+// a tick box and its label (x, y: the box's top left)
+function asTick(x, y, on, sel, label) {
+  ctx.fillStyle = sel ? '#5a4630' : '#24180f'; rrect(ctx, x, y, 12, 12, 3); ctx.fill();
+  ctx.strokeStyle = sel ? '#ffd860' : '#c9a85a'; ctx.lineWidth = 1; rrect(ctx, x, y, 12, 12, 3); ctx.stroke();
+  if (on) petInk('✓', x + 6, y + 6.5, '#8fffd0', 8, 'center');
+  if (label) petInk(label, x + 18, y + 6.5, sel ? '#ffe9a8' : '#f0e6d2', 7.5, 'left');
+}
 function asDraw(now) {
   const U = AS.ui, g = window.GAME; if (!U) return;
   // (a screen whose update is not wrapped here would never answer it: after a few silent frames it closes)
-  if (!g || g.menu !== U.menu || !g.profile || ++U.idle > 4) { AS.ui = null; return; }
+  // (while the confirm panel, confirmask.js, is up over this screen, the screen's update is skipped: that is not silence)
+  const asking = typeof ZASK !== 'undefined' && ZASK.cur && ZASK.cur.menu === U.menu;
+  if (!g || g.menu !== U.menu || !g.profile || (!asking && ++U.idle > 4)) { AS.ui = null; return; }
   const pr = g.profile, S = asState(pr);
+  if (U.give) { asGiveDraw(g, U, now); asZAskOnTop(now); return; }
   if (U.sold) {
     const m = U.sold, rows = asSoldRows(S, m.tab);
     panelMenu(m, { title: 'AUTO-SOLD TODAY', tabs: [`ALL ${S.ng + S.nc}`, `GEAR ${S.ng}`, `CARDS ${S.nc}`], rows, empty: 'Nothing was auto-sold today.',
@@ -153,12 +171,7 @@ function asDraw(now) {
   };
   row('GEAR', S.gear, 0); row('CARDS', S.card, 1);
   const ty = B.y + 120;
-  const tick = (x, on, sel, label) => {
-    ctx.fillStyle = sel ? '#5a4630' : '#24180f'; rrect(ctx, x, ty, 12, 12, 3); ctx.fill();
-    ctx.strokeStyle = sel ? '#ffd860' : '#c9a85a'; ctx.lineWidth = 1; rrect(ctx, x, ty, 12, 12, 3); ctx.stroke();
-    if (on) petInk('✓', x + 6, ty + 6.5, '#8fffd0', 8, 'center');
-    petInk(label, x + 18, ty + 6.5, sel ? '#ffe9a8' : '#f0e6d2', 7.5, 'left');
-  };
+  const tick = (x, on, sel, label) => asTick(x, ty, on, sel, label);
   tick(B.x + 24, S.keepNew !== false, U.sel === 2, "Keep a card kind I don't own yet");
   tick(B.x + 274, S.keepSet !== false, U.sel === 3, 'Keep set pieces');
   ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, B.x + 20, B.y + 140, B.w - 40, 58, 4); ctx.fill();
@@ -170,8 +183,269 @@ function asDraw(now) {
   petInk('SEE SOLD lists each one', B.x + B.w - 24, B.y + 212, '#c9c1a8', 7, 'right');
   popupButton(Object.assign(asBtn(0), { label: 'DONE [Esc]', primary: true, col: '#ffd27a' }), now);
   popupButton(Object.assign(asBtn(1), { label: 'SEE SOLD [X]', col: '#c8d0de' }), now);
-  petInk('↑↓ row · ←→ rank · Enter tick · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
+  popupButton(Object.assign(asBtn(2), { label: 'GIVE CARDS [G]', col: '#ffc8e8' }), now);
+  petInk('↑↓ row · ←→ rank · Enter tick · G give cards · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
   ctx.restore();
+}
+// ---------------------------------------------------------------- GIVE CARDS TO THE GODDESS
+// CARD PICK (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess"; paid in Souls, the user agreed).
+// Opened by GIVE CARDS (G) in the AUTO-SELL panel, or from the OFFERING tab of her screen at any goddess shrine. One row per stack
+// of the same card at the same rank; tick many, say how many of each, give them all at once. She pays what melting them pays
+// (asSouls: bigsummon.js SOUL.per by rank). Never offered: LEVEL cards, fusions and fused cards, skill and arcana cards, legends,
+// awakened, engraved or reskinned cards, SSS+, and any card the save points at outside the card lists (deck, spell keys, loadouts,
+// locks, the fusion: bigsummon.js soulKeptUids). ALL SPARES ticks every copy but your best of each kind, as MELT SPARES does.
+// Giving asks once (confirmask.js zAsk) when rank S or better is among them; the gifts join today's list in SEE SOLD.
+const ASG = { y0: 76, rowH: 19, rows: 7, rare: 6, fy: 48 };
+function asGivable(c, kept) {
+  if (!c || !c.uid || !c.sp || c.hl || c.fusion || c.fused || c.legend || c.aw || c.eng || c.skin || (c.skinOwn && c.skinOwn.length)) return false;
+  const sp = SPECIES[c.sp];
+  if (!sp || sp.chef || sp.arcana || sp.ki || (c.tier | 0) > AS.top) return false;
+  return !kept.has(c.uid);
+}
+function asGiveStacks(pr) {
+  const kept = typeof soulKeptUids === 'function' ? soulKeptUids(pr) : new Set([...(pr.deck || []), ...(pr.spells || []), ...(pr.deckLock || []), pr.fusion]);
+  const all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])].filter(Boolean);
+  // (the best copy of each kind, counting the cards in use too: ALL SPARES never gives it)
+  const best = {}; for (const c of all) if (c.sp && (!best[c.sp] || (c.tier | 0) > (best[c.sp].tier | 0))) best[c.sp] = c;
+  const map = new Map();
+  for (const c of all) {
+    if (!asGivable(c, kept)) continue;
+    const key = c.sp + ':' + (c.tier | 0);
+    let st = map.get(key);
+    if (!st) map.set(key, st = { key, sp: c.sp, tier: c.tier | 0, name: cardName(c), cards: [], per: asSouls(c) });
+    st.cards.push(c);
+  }
+  const out = [...map.values()];
+  for (const st of out) { st.n = st.cards.length; st.own = asOwnCount(pr, st.sp); st.spare = st.n - (st.cards.includes(best[st.sp]) ? 1 : 0); }
+  return out.sort((a, b) => b.tier - a.tier || a.name.localeCompare(b.name));
+}
+// the rows shown (the rank filter applied); the stacks are worked out again at most every 0.4 s, and at once after a gift
+function asGiveRows(pr, V) {
+  const now = performance.now();
+  if (!V.list || now - V.lt > 400) { V.list = asGiveStacks(pr); V.lt = now; }
+  return V.f < 0 ? V.list : V.list.filter(st => st.tier <= V.f);
+}
+const asGiveCount = (V, st) => Math.min(st.n, V.pick[st.key] | 0);
+function asGiveTotals(V, rows) {
+  let n = 0, souls = 0;
+  for (const st of rows) { const k = asGiveCount(V, st); n += k; souls += k * st.per; }
+  return { n, souls };
+}
+// from: 'auto' (the AUTO-SELL panel: Esc goes back to it) or 'goddess' (her OFFERING tab: Esc closes the list)
+function asGiveOpen(game, from) {
+  const V = { from, sel: 0, scroll: 0, f: -1, pick: {}, list: null, lt: 0, at: performance.now() };
+  if (from === 'goddess' || !AS.ui) AS.ui = { menu: game.menu, sel: 0, at: performance.now(), sold: null, idle: 0 };
+  AS.ui.give = V; AS.ui.at = performance.now(); mouse.wheel = 0;
+}
+const asGiveRowY = k => AS.B.y + ASG.y0 + k * ASG.rowH;
+const asGiveRankX = t => AS.B.x + 98 + t * 26;
+const asGiveMinus = y => ({ x: AS.B.x + 16 + 238, y: y + 1, w: 16, h: ASG.rowH - 4 });
+const asGivePlus = y => ({ x: AS.B.x + 16 + 284, y: y + 1, w: 16, h: ASG.rowH - 4 });
+function asGiveBtn(i) {
+  const y = AS.B.y + AS.B.h - 42, x = AS.B.x + 16;
+  return [{ x, y, w: 84, h: 18 }, { x: x + 90, y, w: 64, h: 18 }, { x: x + 160, y, w: 172, h: 18 }, { x: x + 338, y, w: 70, h: 18 }][i];
+}
+function asGiveToggle(V, st) { V.pick[st.key] = asGiveCount(V, st) > 0 ? 0 : st.spare > 0 ? st.spare : st.n; }
+function asGiveSpares(game, V, rows) {
+  V.pick = {}; let n = 0;
+  for (const st of rows) if (st.spare > 0) { V.pick[st.key] = st.spare; n += st.spare; }
+  if (!n) game.toast('No spares here: each kind is down to your best copy', '#c9c1a8');
+}
+function asGiveFilter(V, f) {
+  V.f = f; V.sel = 0; V.scroll = 0;
+  // (a stack the filter hides is no longer picked, so GIVE never takes a card you cannot see)
+  if (f >= 0) for (const k in V.pick) if ((parseInt(k.split(':')[1], 10) | 0) > f) delete V.pick[k];
+}
+function asGiveUpdate(game, U) {
+  const V = U.give, pr = game.profile, rows = asGiveRows(pr, V), n = rows.length, k = navInput();
+  if (performance.now() - V.at < 150) { mouse.wheel = 0; return; }
+  let moved = false;
+  const step = (st, d) => { V.pick[st.key] = clamp(asGiveCount(V, st) + d, 0, st.n); };
+  if (k.back) { if (V.from === 'goddess') { AS.ui = null; game.save(); } else U.give = null; mouse.wheel = 0; return; }
+  if (hit('KeyG')) asGive(game, U);
+  else if (hit('KeyQ')) asGiveSpares(game, V, rows);
+  else if (hit('KeyC')) V.pick = {};
+  else if (hit('KeyR')) asGiveFilter(V, V.f >= AS.top ? -1 : V.f + 1);
+  else if (k.u && n) { V.sel = Math.max(0, V.sel - 1); moved = true; }
+  else if (k.d && n) { V.sel = Math.min(n - 1, V.sel + 1); moved = true; }
+  else if (n && (k.l || hit('Minus', 'NumpadSubtract'))) step(rows[V.sel], -1);
+  else if (n && (k.r || hit('Equal', 'NumpadAdd'))) step(rows[V.sel], 1);
+  else if (k.ok && n) asGiveToggle(V, rows[V.sel]);
+  else if (mouse.click) {
+    const mx = mouse.x, my = mouse.y, B = AS.B;
+    if (asIn({ x: B.x + 62, y: B.y + ASG.fy, w: 30, h: 16 }, mx, my)) asGiveFilter(V, -1);
+    for (let t = 0; t <= AS.top; t++) if (asIn({ x: asGiveRankX(t), y: B.y + ASG.fy, w: 23, h: 16 }, mx, my)) asGiveFilter(V, t);
+    for (let j = 0; j < ASG.rows; j++) {
+      const i = V.scroll + j, st = rows[i], y = asGiveRowY(j); if (!st) break;
+      if (!asIn({ x: B.x + 16, y, w: B.w - 32, h: ASG.rowH - 2 }, mx, my)) continue;
+      V.sel = i;
+      if (asIn(asGiveMinus(y), mx, my)) step(st, -1);
+      else if (asIn(asGivePlus(y), mx, my)) step(st, 1);
+      else asGiveToggle(V, st);
+    }
+    if (asIn(asGiveBtn(0), mx, my)) asGiveSpares(game, V, rows);
+    else if (asIn(asGiveBtn(1), mx, my)) V.pick = {};
+    else if (asIn(asGiveBtn(2), mx, my)) asGive(game, U);
+    else if (asIn(asGiveBtn(3), mx, my)) { if (V.from === 'goddess') { AS.ui = null; game.save(); } else U.give = null; return; }
+  }
+  // the wheel, or a finger dragged on a phone (touch.js turns the drag into wheel steps), scrolls the list
+  const top = Math.max(0, n - ASG.rows);
+  if (mouse.wheel) { V.scroll = clamp(V.scroll + Math.sign(mouse.wheel), 0, top); mouse.wheel = 0; V.sel = clamp(V.sel, V.scroll, V.scroll + ASG.rows - 1); }
+  V.sel = clamp(V.sel, 0, Math.max(0, n - 1));
+  if (moved) V.scroll = clamp(V.scroll, Math.max(0, V.sel - ASG.rows + 1), V.sel);
+  V.scroll = clamp(V.scroll, 0, top);
+}
+// give the picked cards (sure: the confirm panel was answered YES)
+function asGive(game, U, sure) {
+  if (sure && (AS.ui !== U || !U.give)) return;
+  const V = U.give, pr = game.profile, rows = asGiveRows(pr, V), take = [];
+  for (const st of rows) { const k = asGiveCount(V, st); if (k > 0) take.push([st, k]); }
+  const { n, souls } = asGiveTotals(V, rows);
+  if (!n) { game.toast('Tick the cards to give first: Enter, or tap a row', '#c9c1a8'); return; }
+  const rare = take.filter(([st]) => st.tier >= ASG.rare);
+  if (rare.length && !sure && typeof zAsk === 'function') {
+    const names = rare.slice(0, 2).map(([st, k]) => `${st.name} (${RANKS[st.tier]})${k > 1 ? ` ×${k}` : ''}`).join(', ') + (rare.length > 2 ? ` and ${rare.length - 2} more` : '');
+    zAsk({ title: 'GIVE THESE CARDS?', name: `${n} card${n > 1 ? 's' : ''} to the goddess for ${souls.toLocaleString('en-US')} Souls`, nameCol: '#7ad8b0',
+      lines: [`Rank S and up among them: ${names}.`, 'Given cards do not come back.'], yes: 'GIVE', no: 'KEEP', col: '#7ad8b0', onYes: () => asGive(game, U, true) });
+    return;
+  }
+  const gone = new Set(), S = asState(pr), at = Date.now();
+  for (const [st, k] of take) st.cards.slice(0, k).forEach(c => gone.add(c.uid));
+  pr.cards = (pr.cards || []).filter(c => !c || !gone.has(c.uid));
+  if (pr.storage && pr.storage.cards) pr.storage.cards = pr.storage.cards.filter(c => !c || !gone.has(c.uid));
+  pr.souls = (pr.souls || 0) + souls; S.nc += n; S.souls = (S.souls || 0) + souls;
+  for (const [st, k] of take) S.sold.unshift({ k: 'c', n: `${st.name} card${k > 1 ? ` ×${k}` : ''} · given`, t: st.tier, g: k * st.per, s: 1, at, i: null, sp: st.sp, more: asOwnCount(pr, st.sp) });
+  if (S.sold.length > AS.keep) S.sold.length = AS.keep;
+  V.pick = {}; V.list = null;
+  const w = game.world, p = w && w.player; if (p && w.rings) w.rings.push({ x: p.x, y: p.y - 8, r: 22, t: 0, col: '#ffc8e8' });
+  [784, 988, 1175].forEach((f, i) => setTimeout(() => typeof letterNote === 'function' && letterNote(f, 0.03), i * 200));
+  if (typeof logAdd === 'function') logAdd(game, `Given to the goddess: ${n} card${n > 1 ? 's' : ''} · +${souls.toLocaleString('en-US')} Souls`, '#7ad8b0');
+  game.toast(`The goddess accepts ${n} card${n > 1 ? 's' : ''} · +${souls.toLocaleString('en-US')} Souls`, '#ffc8e8');
+  game.save();
+}
+// a line cut with an ellipsis to fit maxW at size px
+function asFit(str, maxW, size) { let L = String(str); while (L.length > 3 && textW(L, size) > maxW) L = L.slice(0, -2) + '…'; return L; }
+function asGiveDraw(game, U, now) {
+  const V = U.give, pr = game.profile, rows = asGiveRows(pr, V), B = AS.B, n = rows.length, T = asGiveTotals(V, rows);
+  ctx.save();
+  ctx.fillStyle = 'rgba(6,6,14,0.7)'; ctx.fillRect(0, 0, VW, VH);
+  drawIronFrame(B, '#3a2a1e', '#1a120c'); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 }, '#2e2218', '#18110b');
+  // Seraphine in the top right corner, in a soft glow
+  const gx = B.x + B.w - 30, gy = B.y + 66;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const gl = ctx.createRadialGradient(gx, gy - 18, 2, gx, gy - 18, 26); gl.addColorStop(0, `rgba(255,224,190,${0.26 + 0.05 * Math.sin(now / 700)})`); gl.addColorStop(1, 'rgba(255,200,232,0)');
+  ctx.fillStyle = gl; ctx.fillRect(gx - 28, gy - 46, 56, 56); ctx.restore();
+  ctx.imageSmoothingEnabled = false;
+  if (typeof drawGoddessSprite === 'function') drawGoddessSprite(8, gx, gy + Math.sin(now / 800) * 1, 1, now);
+  goldTitle('GIVE TO THE GODDESS', VW / 2, B.y + 24, 13, now);
+  petInk('Tick the cards to give: she pays the Souls each one would melt into.', VW / 2, B.y + 39, '#e8dcc0', 7.5, 'center');
+  // the rank filter
+  const fy = B.y + ASG.fy, all = V.f < 0;
+  petInk('RANKS', B.x + 24, fy + 8.5, '#e8dcc0', 8, 'left');
+  ctx.fillStyle = all ? '#5a4630' : '#24180f'; rrect(ctx, B.x + 62, fy, 30, 16, 4); ctx.fill();
+  ctx.strokeStyle = all ? '#ffd860' : 'rgba(200,170,110,0.35)'; ctx.lineWidth = 1; rrect(ctx, B.x + 62, fy, 30, 16, 4); ctx.stroke();
+  petInk('ALL', B.x + 77, fy + 8.5, all ? '#ffe9a8' : '#c9c1a8', 7.5, 'center');
+  for (let t = 0; t <= AS.top; t++) {
+    const x = asGiveRankX(t), lit = all || t <= V.f, col = rankColor(t, 0);
+    ctx.fillStyle = lit ? hexA(col, 0.32) : '#1c130c'; rrect(ctx, x, fy, 23, 16, 4); ctx.fill();
+    ctx.strokeStyle = t === V.f ? '#ffd860' : lit ? hexA(col, 0.8) : 'rgba(200,170,110,0.25)'; ctx.lineWidth = t === V.f ? 2 : 1; rrect(ctx, x, fy, 23, 16, 4); ctx.stroke();
+    petInk(RANKS[t], x + 11.5, fy + 8.5, lit ? col : '#8a7a66', 7.5, 'center');
+  }
+  petInk(all ? 'every rank' : `${RANKS[0]}–${RANKS[V.f]} only`, asGiveRankX(AS.top + 1) + 2, fy + 8.5, '#ffd27a', 7, 'left');
+  // the column heads and the rows
+  const x0 = B.x + 16, hy = B.y + ASG.y0 - 6;
+  [['CARD', x0 + 46, 'left'], ['RANK', x0 + 180, 'center'], ['OWN', x0 + 212, 'left'], ['GIVE', x0 + 269, 'center'], ['EACH', x0 + 306, 'left'], ['SOULS', x0 + 400, 'right']].forEach(([s, x, a]) => petInk(s, x, hy, '#c9b89a', 7, a));
+  if (!n) petInk(all ? 'No cards to give: each one is in use, locked, or one of a kind.' : 'No cards to give at these ranks.', VW / 2, asGiveRowY(3), '#c9c1a8', 8, 'center');
+  for (let j = 0; j < ASG.rows; j++) {
+    const i = V.scroll + j, st = rows[i]; if (!st) break;
+    const y = asGiveRowY(j), h = ASG.rowH - 2, cy = y + h / 2, sel = i === V.sel, k = asGiveCount(V, st), col = rankColor(st.tier, 0);
+    ctx.fillStyle = k > 0 ? 'rgba(122,216,176,0.12)' : j % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.24)'; rrect(ctx, x0, y, B.w - 32, h, 4); ctx.fill();
+    if (sel) { ctx.strokeStyle = 'rgba(255,216,96,0.75)'; ctx.lineWidth = 1; rrect(ctx, x0 + 0.5, y + 0.5, B.w - 33, h - 1, 4); ctx.stroke(); }
+    asTick(x0 + 6, cy - 6, k > 0, sel, '');
+    monsterPreview(st.sp, x0 + 22, y, 18, h, st.tier, now);
+    petInk(asFit(st.name, 124, 8), x0 + 46, cy + 0.5, sel ? '#ffe9a8' : '#f4ecd8', 8, 'left');
+    petInk(RANKS[st.tier], x0 + 180, cy + 0.5, col, 8, 'center');
+    petInk(`×${st.own}`, x0 + 212, cy + 0.5, '#e8dcc0', 7.5, 'left');
+    for (const [R, s] of [[asGiveMinus(y), '−'], [asGivePlus(y), '+']]) {
+      const hov = asIn(R, mouse.x, mouse.y);
+      ctx.fillStyle = hov ? '#5a4630' : '#24180f'; rrect(ctx, R.x, R.y, R.w, R.h, 3); ctx.fill();
+      ctx.strokeStyle = 'rgba(200,170,110,0.55)'; ctx.lineWidth = 1; rrect(ctx, R.x, R.y, R.w, R.h, 3); ctx.stroke();
+      petInk(s, R.x + R.w / 2, R.y + R.h / 2 + 0.5, '#ffe9a8', 8, 'center');
+    }
+    petInk(`${k}/${st.n}`, x0 + 269, cy + 0.5, k > 0 ? '#8fffd0' : '#c9c1a8', 7.5, 'center');
+    petInk(`+${st.per}`, x0 + 306, cy + 0.5, '#9ff0d0', 7.5, 'left');
+    petInk(k > 0 ? `+${(k * st.per).toLocaleString('en-US')}` : '—', x0 + 400, cy + 0.5, k > 0 ? '#ffd27a' : '#8a7a66', 8, 'right');
+  }
+  // a thin scroll bar when the list is longer than the window
+  if (n > ASG.rows) {
+    const ty = asGiveRowY(0), th = ASG.rows * ASG.rowH - 2, bh = Math.max(12, th * ASG.rows / n), by = ty + (th - bh) * V.scroll / Math.max(1, n - ASG.rows);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(B.x + B.w - 14, ty, 3, th);
+    ctx.fillStyle = '#c9a85a'; ctx.fillRect(B.x + B.w - 14, by, 3, bh);
+  }
+  const iy = B.y + B.h - 56;
+  petInk(`Your Souls: ${(pr.souls || 0).toLocaleString('en-US')}`, B.x + 24, iy, '#9ff0d0', 7.5, 'left');
+  if (n > ASG.rows) petInk(`${V.scroll + 1}–${Math.min(n, V.scroll + ASG.rows)} of ${n} · wheel or drag to scroll`, B.x + B.w - 24, iy, '#c9c1a8', 7, 'right');
+  else if (n) petInk(`${n} kind${n > 1 ? 's' : ''} you could give`, B.x + B.w - 24, iy, '#c9c1a8', 7, 'right');
+  popupButton(Object.assign(asGiveBtn(0), { label: 'ALL SPARES [Q]', col: '#8fffd0' }), now);
+  popupButton(Object.assign(asGiveBtn(1), { label: 'CLEAR [C]', col: '#c8d0de' }), now);
+  popupButton(Object.assign(asGiveBtn(2), { label: `GIVE (${T.n} card${T.n === 1 ? '' : 's'} · +${T.souls.toLocaleString('en-US')} Souls)`, primary: T.n > 0, col: '#ffc8e8' }), now);
+  popupButton(Object.assign(asGiveBtn(3), { label: 'BACK [Esc]', col: '#c8d0de' }), now);
+  petInk('↑↓ card · ←→ or −/+ how many · Enter tick · R rank · G give · Esc back', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
+  ctx.restore();
+}
+// the confirm panel (confirmask.js) draws under this panel in the toast layer: draw it once more on top (its idle count kept)
+function asZAskOnTop(now) {
+  if (typeof ZASK === 'undefined' || !ZASK.cur || typeof drawZAsk !== 'function') return;
+  drawZAsk(now); if (ZASK.cur) ZASK.cur.idle--;
+}
+// HER OFFERING TAB: at every goddess shrine, a tab after HER HEART (heart.js) that opens the same CARD PICK list
+const AS_OFFER = GD.tabs.push('OFFERING') - 1;
+const asOfferBtn = () => ({ x: gdX0() + gdW() / 2 - 80, y: GD.y + GD.h - 66, w: 160, h: 22 });
+{
+  const base = updateGoddess;
+  updateGoddess = (game, m, ...a) => {
+    // (the confirm panel and the list come first: while either is up, her screen gets no input)
+    if (typeof zAskUpdate === 'function' && zAskUpdate(game)) return;
+    if (asUpdate(game)) return;
+    const tab = m.tab || 0;
+    // (HER HEART's own E / right goes back to the first tab: from it, E now steps on to this one)
+    if (tab === AS_OFFER - 1 && (hit('KeyE', 'Tab', 'ArrowRight', 'KeyD'))) { m.tab = AS_OFFER; m.cur = 0; return; }
+    if (tab !== AS_OFFER) return base(game, m, ...a);
+    if (typeof goddessStone === 'function' && !goddessStone(game, m)) { game.closeMenu(); return; }
+    const k = navInput();
+    if (k.back) { game.closeMenu(); return; }
+    if (hit('KeyE', 'Tab') || k.r) { m.tab = 0; m.cur = 0; return; }
+    if (hit('KeyQ') || k.l) { m.tab = AS_OFFER - 1; m.cur = 0; return; }
+    for (let i = 0; i < GD.tabs.length; i++) { const T = gdTab(i); if (clicked(T.x, T.y, T.w, T.h)) { m.tab = i; m.cur = 0; return; } }
+    const B = asOfferBtn();
+    if (k.ok || hit('KeyG') || clicked(B.x, B.y, B.w, B.h)) asGiveOpen(game, 'goddess');
+  };
+}
+{
+  const base = drawGoddess;
+  drawGoddess = (game, m, now) => {
+    if ((m.tab || 0) !== AS_OFFER) return base(game, m, now);
+    // (the store's key hints have three tabs: this one gets its own, as HER HEART does)
+    { const t0 = text; text = (s, ...a) => t0(s === undefined ? 'Q / E tabs · Enter choose cards · Esc leave' : s, ...a); try { base(game, m, now); } finally { text = t0; } }
+    const pr = game.profile; if (!pr || (typeof goddessStone === 'function' && !goddessStone(game, m))) return;
+    const x0 = gdX0(), W = gdW(), y0 = GD.y + 46;
+    ctx.save(); ctx.fillStyle = '#1c120c'; ctx.fillRect(x0 - 4, y0 - 4, W + 8, GD.h - 54);
+    text('AN OFFERING', x0 + 6, y0 + 10, '#ffd8ec', 10.5, 'left');
+    const per = typeof SOUL !== 'undefined' ? SOUL.per : [1, 2, 4, 8, 15, 30];
+    wrap(`Bring her the cards you can spare. She takes each one for the Souls it would melt into: F ${per[0]}, E ${per[1]}, D ${per[2]}, C ${per[3]}, B ${per[4]}, A ${per[5]}, S ${per[6] || '—'} and up. Tick as many as you like; your best copy of each kind can stay with you.`, W - 16, 7.5)
+      .slice(0, 6).forEach((l, i) => text(l, x0 + 6, y0 + 28 + i * 11, '#e8dccb', 7.5, 'left'));
+    text('Never offered: LEVEL cards, fusions, skill cards,', x0 + 6, y0 + 102, '#c9b89a', 7, 'left');
+    text('and cards in your deck, on a spell key or locked.', x0 + 6, y0 + 112, '#c9b89a', 7, 'left');
+    // what you could give now (worked out once a second: it reads the whole save)
+    const O = m.asOffer && now - m.asOffer.t < 1000 ? m.asOffer : (m.asOffer = (() => { const L = asGiveStacks(pr); return { t: now, n: L.reduce((s, st) => s + st.spare, 0), v: L.reduce((s, st) => s + st.spare * st.per, 0) }; })());
+    const py = y0 + 126;
+    ctx.fillStyle = 'rgba(0,0,0,0.32)'; rrect(ctx, x0, py, W, 34, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,200,232,0.45)'; ctx.lineWidth = 1; rrect(ctx, x0 + 0.5, py + 0.5, W - 1, 33, 6); ctx.stroke();
+    text(O.n ? `Spares you could give: ${O.n} card${O.n > 1 ? 's' : ''} · +${O.v.toLocaleString('en-US')} Souls` : 'No spares right now: each kind is down to your best copy', x0 + W / 2, py + 11, O.n ? '#ffd8ec' : '#c9c1a8', 8);
+    text(`Your Souls: ${(pr.souls || 0).toLocaleString('en-US')}`, x0 + W / 2, py + 24, '#9ff0d0', 8);
+    popupButton(Object.assign(asOfferBtn(), { label: 'CHOOSE CARDS [Enter]', primary: true, col: '#ffc8e8' }), now);
+    ctx.restore();
+  };
 }
 // the panel draws over every menu, under the toasts
 { const base = drawToasts; drawToasts = (dt, ...a) => { try { asDraw(performance.now()); } catch (e) { console.warn('autosell', e); AS.ui = null; } return base(dt, ...a); }; }

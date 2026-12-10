@@ -3183,7 +3183,8 @@ function drawWorld(world, cam, bg, now) {
   const skyView = world.overworld && bg && bg.chunks && skyInView(cam, vw);
   if (skyView) drawSkyBelow(cam, now);
   ctx.save();
-  const sx = world.shake ? rand(-world.shake, world.shake) : 0, sy = world.shake ? rand(-world.shake, world.shake) : 0;
+  // (2026-12-10, the user: "reduce pause screen/screen shake by 80%": the shake moves the view a fifth as far, SHAKE_K)
+  const sk = (world.shake || 0) * SHAKE_K, sx = sk ? rand(-sk, sk) : 0, sy = sk ? rand(-sk, sk) : 0;
   ctx.scale(Z, Z);
   ctx.translate(Math.round(-cam.x + sx), Math.round(-cam.y + sy));
   wSnap();   // (NATIVE RESOLUTION: the origin on a whole screen pixel, and the seam overlap for this scale)

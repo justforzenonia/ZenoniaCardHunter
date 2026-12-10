@@ -360,7 +360,7 @@ const ARMY = { base: 0.10, per: 0.9 / 13, cap: 1, sc: 1.1,
   cardRise: 350, cardGap: 120, cardLift: 14, cardSpin: 0.6,
   buff0: 0.05, buffStep: 0.01, buffEveryMs: 2000, buffMax: 0.30, calm: 8000,
   domeH: 0.6, domeRings: 4, domeM: 22, domeMBig: 28, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
-  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, beams: 5, domeTraceA: 1.5, domePulseMs: 1400 };
+  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, beams: 1, beamSpread: 150, domeTraceA: 1.5, domePulseMs: 1400 };
 // THE RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): the volleys keep
 // quickening the whole time the field is out, never flat. t = ms since the field opened, r = 1 - exp(-t / tau) (0 -> 1):
 //   gap(t)  = gapMin + (gap0 - gapMin) * exp(-t / tau) = 250 + 1250 * exp(-t / 20 s)   (1.5 s, ~0.98 s at 10 s, ~0.71 s at 20 s,
@@ -515,7 +515,9 @@ function armyTick(world, a, now) {
     // damage still follows the ramp above and counts the base beams, L0)
     const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = ARMY.beams, D = A.dome, RN = ARMY.domeRings;
     const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
-    const bGap = 0, fGap = Math.min(ARMY.foeGap, gap * 0.3 / ARMY.maxFoes);
+    // (2026-12-10, the user: "one man army shoot 1 beam at a time": one beam a foe each volley, from a random spot on the dome,
+    // and the foes' beams one after another across 90% of the gap, at most ARMY.beamSpread ms apart, so they never fire together)
+    const bGap = 0, nF = Math.max(1, Math.min(ARMY.maxFoes, enemiesOf(world, a).filter(o => armyIn(A, o)).length)), fGap = Math.min(ARMY.beamSpread, gap * 0.9 / nF);
     const foes = enemiesOf(world, a).filter(o => armyIn(A, o)).sort((p, q) => dist(p, A) - dist(q, A)).slice(0, ARMY.maxFoes);
     foes.forEach((f, fi) => {
       let last = 0;

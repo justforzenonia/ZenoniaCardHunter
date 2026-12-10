@@ -686,7 +686,9 @@ const DASH = { speed: 420, dur: 170, iframes: 260, cd: 2000, escapeArena: 8000 }
 const inArenaWorld = w => !!(window.GAME && GAME.scene === 'arena' && GAME.world === w);
 function dashEscape(world, a) { if (inArenaWorld(world)) a.dashCd = a.dashCdMax = DASH.escapeArena; breakFree(world, a); }
 // Blocking: hold to guard against hits from the front. Melee is cut to 20%, spells to 50%, no stagger.
-const HIT_STOP = 0.4;   // every impact freeze lasts this share of its listed time (main.js stepWorld)
+// (2026-12-10, the user: "reduce pause screen/screen shake by 80%": 0.4 -> 0.08, every freeze a fifth as long as before; SHAKE_K
+// is the same cut for the screen shake, world.js drawWorld)
+const HIT_STOP = 0.08, SHAKE_K = 0.2;   // every impact freeze lasts this share of its listed time (main.js stepWorld)
 const GUARD = { perfect: 180, melee: 0.2, spell: 0, stagger: 700, reflectStun: 1400 };   // (spells are deflected: no damage through a guard)
 // dashing out of hitstun / a juggle / a knockdown: back on your feet with a burst of light
 function breakFree(world, a) {

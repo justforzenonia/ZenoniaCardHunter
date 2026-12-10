@@ -76,7 +76,8 @@ const asRankX = t => AS.B.x + 96 + 34 + t * 26;
 const asRowY = i => AS.B.y + 56 + i * 30;
 const asTally = S => `Today: ${S.ng} gear +${S.gold.toLocaleString('en-US')} G · ${S.nc} cards +${(S.souls || 0).toLocaleString('en-US')} Souls`;
 // (three buttons: DONE, SEE SOLD, GIVE CARDS 2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess")
-const asBtn = i => ({ x: VW / 2 - 159 + i * 110, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
+// (four since 2026-12-10: SELL BAG [B], the user: "auto sell also includes inventory")
+const asBtn = i => ({ x: VW / 2 - 210 + i * 106, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
 const asIn = (R, x, y) => x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h;
 const asSoldRows = (S, tab) => S.sold.filter(e => !tab || (tab === 1 ? e.k === 'g' : e.k === 'c')).map(e => {
   const d = new Date(e.at), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -102,6 +103,7 @@ function asUpdate(game) {
   if (k.back || hit('KeyP')) done = true;
   else if (hit('KeyX')) U.sold = { tab: 0, cur: 0, scroll: 0 };
   else if (hit('KeyG')) asGiveOpen(game, 'auto');
+  else if (hit('KeyB')) asBagSell(game, U);
   else if (k.u) U.sel = U.sel >= 2 ? 1 : Math.max(0, U.sel - 1);
   else if (k.d) U.sel = U.sel < 2 ? U.sel + 1 : U.sel;
   else if ((k.l || k.r) && U.sel >= 2) U.sel = U.sel === 2 ? 3 : 2;
@@ -121,6 +123,7 @@ function asUpdate(game) {
     else if (asIn(asBtn(0), mx, my)) done = true;
     else if (asIn(asBtn(1), mx, my)) U.sold = { tab: 0, cur: 0, scroll: 0 };
     else if (asIn(asBtn(2), mx, my)) asGiveOpen(game, 'auto');
+    else if (asIn(asBtn(3), mx, my)) asBagSell(game, U);
     else if (!asIn(AS.B, mx, my)) done = true;
   }
   eat();
@@ -176,7 +179,7 @@ function asDraw(now) {
   tick(B.x + 274, S.keepSet !== false, U.sel === 3, 'Keep set pieces');
   ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, B.x + 20, B.y + 140, B.w - 40, 58, 4); ctx.fill();
   petInk('NEVER SOLD', B.x + 28, B.y + 150, '#8fffd0', 7.5, 'left');
-  ['• anything you already carry: worn, locked (L), in your deck or in Storage',
+  ['• what you wear, locked (L), in your deck or in Storage (SELL BAG: bag spares only)',
     '• LEVEL cards, fusions, skill cards, socketed gear, an upgrade for you, SSS+',
     '• one-of-a-kind rewards, quest rewards, summons, mail, trades, market buys'].forEach((s, i) => petInk(s, B.x + 28, B.y + 163 + i * 11, '#e8dcc0', 7, 'left'));
   petInk(`Today: ${asTally(S).slice(7)}`, B.x + 24, B.y + 212, '#ffd23f', 8, 'left');
@@ -184,8 +187,11 @@ function asDraw(now) {
   popupButton(Object.assign(asBtn(0), { label: 'DONE [Esc]', primary: true, col: '#ffd27a' }), now);
   popupButton(Object.assign(asBtn(1), { label: 'SEE SOLD [X]', col: '#c8d0de' }), now);
   popupButton(Object.assign(asBtn(2), { label: 'SELL CARDS [G]', col: '#ffc8e8' }), now);
-  petInk('↑↓ row · ←→ rank · Enter tick · G give cards · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
+  popupButton(Object.assign(asBtn(3), { label: 'SELL BAG [B]', col: '#ffe9a8' }), now);
+  petInk('↑↓ row · ←→ rank · Enter tick · G sell cards · B sell bag · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
   ctx.restore();
+  // (SELL BAG's confirm, 2026-12-10, over this panel)
+  asZAskOnTop(now);
 }
 // ---------------------------------------------------------------- GIVE CARDS TO THE GODDESS
 // CARD PICK (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess"; paid in Souls, the user agreed).
@@ -499,4 +505,54 @@ if (typeof updateStorage === 'function') {
     if (!m.findOn && hit('KeyP')) { consume('KeyP'); m.confirm = null; asOpen(game); return; }
     return base(game, m, ...a);
   };
+}
+
+// ---------------------------------------------------------------- SELL BAG
+// (2026-12-10, the user: "auto sell also includes inventory", then chose a button): SELL BAG (B) in the AUTO-SELL panel sells what
+// is ALREADY in your bag by the same rules as a pickup: gear at or below the gear rank (never what you or your partner wear, a locked
+// piece, a set piece while KEEP SETS is ticked, a socketed piece or an upgrade), and the spare cards at or below the card rank (your
+// best copy of each kind, cards in use, locked cards, LEVEL cards and fusions stay; cards in Storage at home are not touched).
+// One confirm says what goes and what it pays; each sale is listed in SEE SOLD and the log.
+function asBagPlan(pr) {
+  const S = asState(pr), gl = pr.gearLock || [], worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean));
+  const gear = S.gear < 0 ? [] : (pr.gear || []).filter(g => g && (g.tier | 0) <= Math.min(S.gear, AS.top) && !worn.has(g.uid) && !gl.includes(g.uid)
+    && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)) && !(g.set && S.keepSet !== false) && !g.sock && !(typeof isUpgrade === 'function' && isUpgrade(pr, g)));
+  const bag = new Set((pr.cards || []).filter(Boolean).map(c => c.uid)), cards = [];
+  if (S.card >= 0) for (const st of asGiveStacks(pr)) {
+    if (st.tier > Math.min(S.card, AS.top) || st.spare <= 0) continue;
+    const best = st.n - st.spare;
+    // (the stack's own best copy, when it holds one, stays: it is the first card that is the best of its kind)
+    const keep = new Set(best ? [st.cards.reduce((m, c) => ((c.tier | 0) > (m.tier | 0) ? c : m), st.cards[0]).uid] : []);
+    const sell = st.cards.filter(c => bag.has(c.uid) && !keep.has(c.uid)).slice(0, st.spare);
+    if (sell.length) cards.push({ st, sell });
+  }
+  const gold = gear.reduce((t, g) => t + sellGear(g), 0), nc = cards.reduce((t, x) => t + x.sell.length, 0), souls = cards.reduce((t, x) => t + x.sell.length * x.st.per, 0);
+  return { S, gear, cards, gold, nc, souls };
+}
+function asBagSell(game, U, sure) {
+  if (sure && AS.ui !== U) return;
+  const pr = game.profile, P = asBagPlan(pr), S = P.S;
+  if (S.gear < 0 && S.card < 0) { game.toast('Set a rank for gear or cards first: they say what SELL BAG may sell', '#c9c1a8'); return; }
+  if (!P.gear.length && !P.nc) { game.toast('Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
+  const what = [P.gear.length ? `${P.gear.length} gear · +${P.gold.toLocaleString('en-US')} G` : '', P.nc ? `${P.nc} card${P.nc > 1 ? 's' : ''} · +${P.souls.toLocaleString('en-US')} Souls` : ''].filter(Boolean).join('  and  ');
+  if (!sure && typeof zAsk === 'function') {
+    zAsk({ title: 'SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8',
+      lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, cards ${S.card < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.card, AS.top)]} (your best copy of each stays)`}.`,
+        'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
+      yes: 'SELL', no: 'KEEP', col: '#ffd27a', onYes: () => asBagSell(game, U, true) });
+    return;
+  }
+  const at = Date.now(), goneG = new Set(P.gear), goneC = new Set();
+  for (const g of P.gear) S.sold.unshift({ k: 'g', n: g.name, t: g.tier | 0, g: sellGear(g), s: 0, at, i: g.icon, sp: null, more: 0 });
+  for (const x of P.cards) { x.sell.forEach(c => goneC.add(c.uid)); S.sold.unshift({ k: 'c', n: `${x.st.name} card${x.sell.length > 1 ? ` ×${x.sell.length}` : ''}`, t: x.st.tier, g: x.sell.length * x.st.per, s: 1, at, i: null, sp: x.st.sp, more: asOwnCount(pr, x.st.sp) - x.sell.length }); }
+  if (S.sold.length > AS.keep) S.sold.length = AS.keep;
+  pr.gear = (pr.gear || []).filter(g => !goneG.has(g));
+  pr.cards = (pr.cards || []).filter(c => !c || !goneC.has(c.uid));
+  if (pr.deck) pr.deck = pr.deck.filter(u => !goneC.has(u));
+  pr.gold = (pr.gold || 0) + P.gold; pr.souls = (pr.souls || 0) + P.souls;
+  S.ng += P.gear.length; S.gold += P.gold; S.nc += P.nc; S.souls = (S.souls || 0) + P.souls;
+  if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
+  logAdd(game, `Sold from your bag: ${what}`, '#ffe9a8');
+  game.toast(`Sold from your bag: ${what}`, '#ffe9a8');
+  game.save();
 }

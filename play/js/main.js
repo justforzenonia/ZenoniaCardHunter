@@ -933,6 +933,9 @@ function frame(now) {
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)
   else if (game.scene === 'arena') updateArenaScene(dt);
   frameReset();   // (core.js: no leftover filter or blend from the last frame)
+  // BOUNCING NAME TAGS (2026-12-13): the tags placed last frame are forgotten here, as each drawn frame starts (hud.js WTAG),
+  // so a tag never dodges its own old copy when two frames are drawn between screen refreshes
+  if (typeof WTAG !== 'undefined') WTAG.rects.length = 0;
   drawScene(now);
   const mm = game.menu;
   if (mm) MAIN_MENU_DRAW[mm.type](game, mm, now);

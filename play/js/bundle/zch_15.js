@@ -1002,6 +1002,9 @@ function hudPill0(P, col, label, tc, ty, hov) {
 // lines: [[text, colour, size], ...] stacked downward from y (the first line's middle), one pill behind them all
 // NO PILE-UPS (2026-11-20, the user: "make sure nothing overlaps"): townsfolk standing close had their names drawn over each other
 // (Duskhollow's square). Each frame remembers the tags already drawn; a tag that would cover one moves up, clear of it.
+// BOUNCING NAME TAGS (2026-12-13): the list is now emptied as each drawn frame starts (main.js frame). Clearing it only on its
+// own screen-refresh timer let a second frame drawn before that clear (online tests drive extra frames) see every tag's old copy,
+// so each tag jumped up for a frame and fell back. The timer below stays only as a safety net for drawing done outside frame().
 const WTAG = { rects: [], tries: 4 };
 (function wtagFrame() { WTAG.rects.length = 0; requestAnimationFrame(wtagFrame); })();
 function worldTag(lines, x, y) {

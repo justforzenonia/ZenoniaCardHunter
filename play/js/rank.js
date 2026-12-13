@@ -553,7 +553,8 @@ function drawRank(game, m, now) {
   }; }
 // ON THE HUB (2026-11-27, the user: "ranking is also in the HUB menu"; BUILD IT to a globe button beside the mail seal):
 // a small still globe of light, RANKING (K) under it; K, a click or a tap opens the ranking, Esc comes back to the hub.
-const RANK_HUB = { x: VW - 76, y: 22, r: 12, hit: { x: VW - 104, y: 4, w: 56, h: 44 } };
+// (2026-12-13: moved 11 px left so the three hub labels, NEWS, RANKING and MAIL, sit apart with even gaps)
+const RANK_HUB = { x: VW - 87, y: 22, r: 12, hit: { x: VW - 115, y: 4, w: 56, h: 44 } };
 // (the icon, same day: the user said the first one, a flat blue ball, "looks ugly"; they picked A of three mock-ups: the ranking
 // screen in small, a globe of light projected from a crystal on a tiny gold-rimmed dais. They then painted it from a prompt:
 // assets/rank_icon.png, its black background keyed out (source in tools/art/rankicon). rkHubIcon is the drawn stand-in.)
@@ -581,7 +582,7 @@ function drawHubRank(now) {
   const im = img('assets/rank_icon.png'), S = hov ? 33 : 31;   // (the user's own painting, from their Gemini prompt; until it loads, the drawn one)
   if (im && im.complete && im.naturalWidth) { ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(im, x - S / 2, y - 1 - S / 2, S, S); ctx.restore(); }
   else { ctx.save(); ctx.translate(x, y - 3); if (hov) ctx.scale(1.08, 1.08); rkHubIcon(0, 0, now); ctx.restore(); }
-  ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, x - 27, y + r + 3, 54, 11, 4); ctx.fill();
+  { const lw = textW('RANKING (K)', 7.5) + 8; ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, x - lw / 2, y + r + 3, lw, 11, 4); ctx.fill(); }
   text('RANKING (K)', x, y + r + 8.8, '#ffffff', 7.5);
 }
 { const dh = drawHub; drawHub = (game, m, now) => { dh(game, m, now); if (game.profile) drawHubRank(now); };

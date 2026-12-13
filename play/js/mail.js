@@ -83,7 +83,7 @@ function drawHubMail(game, now) {
     ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 0.8; rrect(ctx, bx + 0.4, by + 0.4, w - 0.8, 10.2, 5); ctx.stroke();
     text(s, bx + w / 2, by + 5.8, '#ffffff', 7);
   }
-  ctx.fillStyle = 'rgba(8,6,16,0.7)'; rrect(ctx, S.x - 17, S.y + S.r + 3, 34, 10, 4); ctx.fill();
+  { const lw = textW('MAIL (M)', 7) + 8; ctx.fillStyle = 'rgba(8,6,16,0.7)'; rrect(ctx, S.x - lw / 2, S.y + S.r + 3, lw, 10, 4); ctx.fill(); }
   text('MAIL (M)', S.x, S.y + S.r + 8.3, n > 0 ? '#ffe9a8' : '#c9c1a8', 7);
 }
 {

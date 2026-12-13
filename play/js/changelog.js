@@ -13,7 +13,7 @@
 //   ON THE HUB  a small scroll with gold rods beside RANKING, its count the updates not read yet.
 // (On this PC's test server the list still holds 'next': it shows first, as "Not out yet", so the wording can be checked in game.)
 const NEWS = { url: 'assets/changelog.json', seen: 'zch_news_seen', list: null, busy: false, told: false,
-  hub: { x: VW - 124, y: 22, r: 12, hit: { x: VW - 148, y: 4, w: 48, h: 44 } },
+  hub: { x: VW - 147, y: 22, r: 12, hit: { x: VW - 171, y: 4, w: 48, h: 44 } },
   kinds: { new: ['NEW', '#1c4a2a', '#9affb4'], changed: ['CHANGED', '#1c3460', '#a6d8ff'], fixed: ['FIXED', '#54400e', '#ffdc80'], removed: ['REMOVED', '#561c1c', '#ffaca0'] },
   P: { x: 96, y: 34, w: 448, h: 296 } };
 const NEWS_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -128,14 +128,19 @@ function newsScroll(x, y, hov, now) {
 function drawHubNews(game, now) {
   if (!NEWS.list) newsLoad();
   const S = NEWS.hub, H = S.hit, n = newsUnread(), hov = mouse.x >= H.x && mouse.x < H.x + H.w && mouse.y >= H.y && mouse.y < H.y + H.h;
-  newsScroll(S.x, S.y - 1, hov, now);
+  // NEWS ICON (2026-12-13, the user's painted scroll on a crystal stand, tools/art/newsicon): drawn like the RANKING icon beside
+  // it, 31 px across and 33 when hovered, on the same line; the drawn scroll stands in until the picture loads
+  const im = img('assets/news_icon.png'), IS = hov ? 33 : 31;
+  if (im && im.complete && im.naturalWidth) { ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(im, S.x - IS / 2, S.y - 1 - IS / 2, IS, IS); ctx.restore(); }
+  else newsScroll(S.x, S.y - 1, hov, now);
   if (n > 0) {   // the count, as the mail seal shows it
     const s = String(n), w = Math.max(11, textW(s, 7) + 6), bx = S.x + 6, by = S.y - S.r - 1;
     ctx.fillStyle = '#b8323a'; rrect(ctx, bx, by, w, 11, 5.5); ctx.fill();
     ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 0.8; rrect(ctx, bx + 0.4, by + 0.4, w - 0.8, 10.2, 5); ctx.stroke();
     text(s, bx + w / 2, by + 5.8, '#ffffff', 7);
   }
-  ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, S.x - 22, S.y + S.r + 3, 44, 11, 4); ctx.fill();
+  // (the label's backing fits its words, so NEWS, RANKING and MAIL never run into each other: 2026-12-13)
+  { const lw = textW('NEWS (N)', 7.5) + 8; ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, S.x - lw / 2, S.y + S.r + 3, lw, 11, 4); ctx.fill(); }
   text('NEWS (N)', S.x, S.y + S.r + 8.8, n > 0 ? '#ffe9a8' : '#ffffff', 7.5);
 }
 { const dh = drawHub; drawHub = (game, m, now) => { dh(game, m, now); if (game.profile) drawHubNews(game, now); };

@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-13",
+   "build": "1.0.0-20261213014326",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Dogs have a second skill tree, ELDER: nine new skills that open at Lv 30, 45 and 60"
+    },
+    {
+     "kind": "new",
+     "text": "Your dog's Transformation has an ON / OFF switch: pick Transformation on its SKILLS tab"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-13",
    "build": "1.0.0-20261213000425",
    "items": [
     {

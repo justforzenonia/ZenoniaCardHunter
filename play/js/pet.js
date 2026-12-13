@@ -21,6 +21,8 @@
 //                   then rests for 12 in-game hours
 // Saved on the profile as pr.pet = { lv, xp, pts, sk: { opener, focus, fangs, coat, hide, light, transform }, card,
 //   bowl: { itemId: n }, layerUses, formT (ms of the form left), formCd (ms until it can transform again) }.
+//   (2026-12-13) also the Elder tree's skills in sk (guard, nose, swift, wind, mastery, warm, share, long, howl), formOff (the
+//   Transformation switch is off) and windCd (ms until Second Wind is ready again).
 
 const DOG_SP = 'n100';
 const PET_SKILLS = {
@@ -35,11 +37,24 @@ const PET_SKILLS = {
   transform: { name: 'Transformation', max: 1, need: 100,
     desc: (l, P) => l ? 'turns into its card\'s character: your stats + Beast Soul layer · 1 day, 12 h rest'
       : `locked · use Layer ${PET_FORM.uses} times with it beside you (${Math.min(PET_FORM.uses, (P && P.layerUses) || 0)}/${PET_FORM.uses})` },
+  // THE ELDER TREE (2026-12-13, the user: "doogs max there skill tree before 30 add neew skill tree to the dogs", then BUILD IT):
+  // the first tree costs 41 points and a dog earns one a level, so it filled by Lv 41 with nothing left to Lv 99. A second
+  // 3x3 tree on its own ELDER tab, a row opening at Lv 30 (Great), 45 and 60 (Dire); the same points. 45 more, so both fill near Lv 86.
+  guard:   { name: 'Loyal Guard', max: 5, tree: 2, lv: 30, desc: l => `takes ${l * 4}% of each hit meant for you` },
+  nose:    { name: 'Keen Nose', max: 5, tree: 2, lv: 30, desc: l => `${l * 8}% chance of a second purse of gold from foes falling near it` },
+  swift:   { name: 'Swift Paws', max: 5, tree: 2, lv: 30, desc: l => `runs ${l * 6}% faster and bites ${l * 6}% more often` },
+  wind:    { name: 'Second Wind', max: 5, tree: 2, lv: 45, desc: l => `gets back up at ${petWindPct(l)}% HP when it would fall · once every ${petWindMin(l)} min` },
+  mastery: { name: 'Card Mastery', max: 5, tree: 2, lv: 45, desc: l => `its card spell hits ${l * 8}% harder` },
+  warm:    { name: 'Warm Heart', max: 5, tree: 2, lv: 45, desc: l => `Healing Lick and Quick Mend heal ${l * 10}% more` },
+  share:   { name: 'Shared Might', max: 5, tree: 2, lv: 60, desc: l => `you hit ${l * 3}% harder while it is out with you` },
+  long:    { name: 'Long Form', max: 5, tree: 2, lv: 60, desc: l => `transformations last ${l * 10}% longer and the rest is ${l * 8}% shorter` },
+  howl:    { name: 'Moon Howl', max: 5, tree: 2, lv: 60, desc: l => `in a fight, every ${petHowlSec(l)} s a soft howl slows the foes near it for ${(1.5 + l * 0.2).toFixed(1)} s` },
 };
+const petWindPct = l => 20 + l * 6, petWindMin = l => 11 - l, petHowlSec = l => 16 - l * 2;
 // the transformation: one in-game day (DAY.len) long, then 12 in-game hours to rest; in a fight there is a
 // PET_FORM.chance each second that it happens
 const PET_FORM = { uses: 100, chance: 0.05, dur: () => DAY.len, cd: () => DAY.len / 2, boost: 1.4, col: '#ff6a2a', glow: '255,110,50', mote: '#ffc07a' };
-const PET_KEYS = Object.keys(PET_SKILLS);
+const PET_ALL_KEYS = Object.keys(PET_SKILLS), PET_KEYS = PET_ALL_KEYS.filter(k => !PET_SKILLS[k].tree), PET_KEYS2 = PET_ALL_KEYS.filter(k => PET_SKILLS[k].tree === 2);
 // TWO PARTNERS: pr.pet (the hound) and pr.wolf (the Loyal Wolf, from the well quest, wellquest.js) are the same system
 // and both walk with you. An actor says which it is in petKind; the wolf is the hound's sprite in winter colours, leaner
 // and harder-biting.
@@ -89,7 +104,7 @@ const petHealPct = l => 3 + l * 3, petHealSec = l => 11 - l;   // Healing Lick: 
 const petXpNeed = lv => 12 + lv * 10;
 function petOf(pr, kind = 'pet') {
   if (!pr || !pr[kind]) return null;   // (no profile yet on the title screen)
-  const P = pr[kind]; P.kind = kind; P.sk = P.sk || {}; for (const k of PET_KEYS) P.sk[k] = P.sk[k] || 0;
+  const P = pr[kind]; P.kind = kind; P.sk = P.sk || {}; for (const k of PET_ALL_KEYS) P.sk[k] = P.sk[k] || 0;
   if (P.hunger == null) P.hunger = 100;
   return P;
 }
@@ -106,7 +121,7 @@ function petStats(P) {
   const lv = P.lv, sk = P.sk;
   const W = P.kind === 'wolf', Dr = P.kind === 'drake', St = Dr ? DRAKE.stages[drakeStage(P)] : null, m = St && St.mul || petEvo(P).mul;
   return { hp: Math.round((120 + lv * 28) * (1 + sk.coat * 0.15) * (W ? 0.8 : 1) * m * (1 + (Dr ? drakeDiet(P, 'ice') * DRAKE.per : 0))), atk: (5 + lv * 1.3) * (1 + sk.fangs * 0.12) * (W ? 1.35 : 1) * m * (1 + (Dr ? drakeDiet(P, 'fire') * DRAKE.per : 0)), def: lv * 0.8, guard: Math.min(0.8, sk.coat * 0.05 + sk.hide * 0.06),
-    opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
+    swift: 1 + (sk.swift || 0) * 0.06, opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
 }
 // the dog's sprite has only idle and walk: its bite and its tumble reuse those frames (memoised on the bank)
 function fullAnims(bank) {
@@ -123,9 +138,9 @@ function spawnDog(world, owner, kind) {
   const a = baseActor('monster', owner.team, owner.x + (St ? 30 : wolf ? 18 : -18), owner.y + 6);
   Object.assign(a, {
     sp: DOG_SP, evoGlow: St ? St.glow : petEvo(P).glow, tier: Math.min(9, Math.floor(P.lv / 5)), plist: [], passives: {}, pet: S, petLv: P.lv, petKind: kind, wolf,
-    maxHp: S.hp, atk: S.atk, def: S.def, crit: 5, spd: St ? 90 : wolf ? 86 : 78, h: St ? St.h : D.npcs['100'].h || 19, heavy: false, pal: 0, scale: St ? St.scale : (wolf ? 1.3 : 1.15) * petEvo(P).scale,
+    maxHp: S.hp, atk: S.atk, def: S.def, crit: 5, spd: (St ? 90 : wolf ? 86 : 78) * S.swift, h: St ? St.h : D.npcs['100'].h || 19, heavy: false, pal: 0, scale: St ? St.scale : (wolf ? 1.3 : 1.15) * petEvo(P).scale,
     ai: { mode: 'wander', t: 0, tx: owner.x, ty: owner.y, cast: rand(2000, 4000) },
-    spell: card && !card.fusion ? cardSpell(card) : null,
+    spell: card && !card.fusion ? petSpell(card, P) : null,
     ally: true, owner, slot: PET_SLOT[kind] ?? 1.2, home: { x: owner.x, y: owner.y },   // (each its own spot beside you: PET_SLOT)
   });
   a.hp = a.maxHp;
@@ -133,6 +148,8 @@ function spawnDog(world, owner, kind) {
   world.actors.push(a);
   return a;
 }
+// its card's spell, with CARD MASTERY (the Elder tree) on its power
+function petSpell(card, P) { const sp = cardSpell(card), l = P.sk.mastery || 0; return l && sp ? { ...sp, power: sp.power * (1 + l * 0.08) } : sp; }
 // ---- the transformation
 const petFormSp = P => { const pr = GAME.profile, c = P.card && pr.cards.find(x => x.uid === P.card); return c && !c.fusion && charBank(c.sp) ? c.sp : null; };
 function applyPetForm(d, P, owner) {
@@ -145,7 +162,7 @@ function applyPetForm(d, P, owner) {
 }
 function petTransform(game, w, d, P) {
   if (!applyPetForm(d, P, w.player)) return;
-  P.formT = PET_FORM.dur(); d.howlT = 1500;
+  P.formT = PET_FORM.dur() * (1 + (P.sk.long || 0) * 0.1); d.howlT = 1500;
   world_flashForm(w, d);
   game.toast(`Your ${petWord(P.kind)} TRANSFORMS into ${SPECIES[d.sp] ? SPECIES[d.sp].name : 'its card'}! Beast Soul for one day`, PET_FORM.col); game.save();
 }
@@ -154,14 +171,33 @@ function world_flashForm(w, d) {
   for (let i = 0; i < 18; i++) { const an = i / 18 * Math.PI * 2; w.particles.push({ x: d.x, y: d.y - 12, vx: Math.cos(an) * 140, vy: Math.sin(an) * 90, t: 0, life: 520, col: i % 2 ? PET_FORM.col : PET_FORM.mote, size: 2, streak: true, drag: 0.92 }); }
   w.spellName = { str: 'BEAST SOUL — YOUR PARTNER TRANSFORMS', col: PET_FORM.mote, t: 1800, team: d.team, big: true };
 }
-function petRevert(game, w, P) {
-  P.formT = 0; P.formCd = PET_FORM.cd();
+function petRevert(game, w, P, quiet) {
+  P.formT = 0; P.formCd = PET_FORM.cd() * (1 - (P.sk.long || 0) * 0.08);
   const d = petActor(w, P.kind);
   if (d) { w.rings.push({ x: d.x, y: d.y, r: 24, t: 0, col: PET_FORM.mote }); respawnDog(game, P.kind); }
-  game.toast(`Your ${petWord(P.kind)} returns to its own shape — it needs 12 hours before it can transform again`, '#ffd27a'); game.save();
+  if (!quiet) game.toast(`Your ${petWord(P.kind)} returns to its own shape — it needs 12 hours before it can transform again`, '#ffd27a'); game.save();
 }
 // a monster fell while the dog was out: it learns from the fight
-function petKill(game, w, m) { for (const k of petsOf(game.profile)) petKillOne(game, w, m, k); partnerKill(game, w); }
+function petKill(game, w, m) { for (const k of petsOf(game.profile)) petKillOne(game, w, m, k); petNose(game, w, m); partnerKill(game, w); }
+// KEEN NOSE (the Elder tree): a foe falling near it now and then leaves a second purse of gold (one sniff per kill, whichever dog)
+function petNose(game, w, m) {
+  for (const k of petsOf(game.profile)) {
+    const P = petOf(game.profile, k), d = petActor(w, k);
+    if (!P || !d || !P.sk.nose || dist(d, m) > 140 || Math.random() >= P.sk.nose * 0.08) continue;
+    gainGold(game, w, m); floatText(w, m.x, m.y - 36 - (m.z || 0), 'sniffed out!', '#ffd25a', 7); return;
+  }
+}
+// LOYAL GUARD and SHARED STRENGTH (the Elder tree), from combat.js's damage: a share of a hit meant for you goes to a dog
+// beside you (it is left at 1 HP at worst), and you hit harder while one is out
+function petElderDmg(w, att, def, dmg) {
+  const p = w && w.player, pr = window.GAME && GAME.profile; if (!p || !pr || (att !== p && def !== p)) return dmg;
+  for (const k of petsOf(pr)) {
+    const P = petOf(pr, k), d = petActor(w, k); if (!P || !d || P.dead || d.dying) continue;
+    if (att === p && P.sk.share) dmg *= 1 + P.sk.share * 0.03;
+    if (def === p && P.sk.guard && dist(d, p) < 90) { const take = dmg * P.sk.guard * 0.04; dmg -= take; d.hp = Math.max(1, d.hp - take * (1 - (d.pet.guard || 0))); }
+  }
+  return dmg;
+}
 function petKillOne(game, w, m, kind) {
   const pr = game.profile, P = petOf(pr, kind), d = petActor(w, kind); if (!P || !d) return;
   P.xp += 1 + m.tier;
@@ -190,6 +226,11 @@ const isDogFood = id => ITEMS[id] && ['crop', 'food', 'meal'].includes(ITEMS[id]
 const bowlCount = P => Object.values(P.bowl || {}).reduce((s, n) => s + n, 0);
 function petBowlGuard(world, d) {
   const P = window.GAME && petOf(GAME.profile, d.petKind), floor = Math.ceil(d.maxHp * 0.01);
+  // SECOND WIND (the Elder tree): when it would fall it gets back up, once every few minutes
+  if (P && d.hp <= 0 && P.sk.wind && !(P.windCd > 0)) {
+    d.hp = Math.round(d.maxHp * petWindPct(P.sk.wind) / 100); P.windCd = petWindMin(P.sk.wind) * 60000;
+    world.rings.push({ x: d.x, y: d.y, r: 22, t: 0, col: '#ffb8d8' }); floatText(world, d.x, d.y - 40, 'SECOND WIND', '#ffd0e4', 7); return;
+  }
   if (!P || d.hp >= floor || !bowlCount(P)) return;
   const id = Object.keys(P.bowl).filter(k => P.bowl[k] > 0).sort((a, b) => ITEMS[a].sell - ITEMS[b].sell)[0];
   if (--P.bowl[id] <= 0) delete P.bowl[id];
@@ -233,30 +274,43 @@ const PET_SORTS = ['RANK ▼', 'RANK ▲', 'NAME A–Z'];
 const petCards = pr => { const L = pr.cards.filter(c => !c.fusion), k = pr.petSort || 0;
   return L.sort(k === 2 ? (a, b) => cardName(a).localeCompare(cardName(b)) || b.tier - a.tier : k === 1 ? (a, b) => a.tier - b.tier || cardSpell(a).power - cardSpell(b).power : (a, b) => b.tier - a.tier || cardSpell(b).power - cardSpell(a).power); };
 const PU = { x: 26, y: 42, w: 588, h: 298 }, PU_L = { x: 36, y: 50, w: 206, h: 282 }, PU_R = { x: 250, y: 50, w: 354, h: 282 };
-const PU_TABS = [{ col: '#ff9ab8' }, { col: '#9fd8ff' }, { col: '#ffc07a' }];
-const PU_TAB = i => ({ x: PU_R.x + 4 + i * 92, y: PU.y - 19, w: 88, h: 19 });
+// tabs by id: 0 SKILLS, 1 CARD, 2 FOOD BAG, 3 ELDER (the second tree, 2026-12-13); PU_ORDER is the order they stand in, left to right
+const PU_TABS = [{ col: '#ff9ab8' }, { col: '#9fd8ff' }, { col: '#ffc07a' }, { col: '#ffd25a' }], PU_ORDER = [0, 3, 1, 2];
+const PU_TAB = i => ({ x: PU_R.x + 4 + i * 87, y: PU.y - 19, w: 84, h: 19 });
+const puGrid = tab => tab === 0 || tab === 3, puKeys = tab => tab === 3 ? PET_KEYS2 : PET_KEYS;
 const PU_FEED = { x: PU_L.x + 12, y: PU_L.y + 232, w: PU_L.w - 24, h: 22 };
-const PET_SK_ICON = { mend: ['❤', '#ff6a8a'], heal: ['✚', '#5ad88a'], opener: ['⚡', '#ffd23f'], focus: ['◎', '#8fd0ff'], fangs: ['⚔', '#ff8a8a'], coat: ['♥', '#ff9ab8'], hide: ['⛨', '#b8c8ff'], light: ['🍖', '#ffc07a'], transform: ['✪', '#ff6a2a'] };
+const PET_SK_ICON = { mend: ['❤', '#ff6a8a'], heal: ['✚', '#5ad88a'], opener: ['⚡', '#ffd23f'], focus: ['◎', '#8fd0ff'], fangs: ['⚔', '#ff8a8a'], coat: ['♥', '#ff9ab8'], hide: ['⛨', '#b8c8ff'], light: ['🍖', '#ffc07a'], transform: ['✪', '#ff6a2a'],
+  guard: ['🛡', '#9fd8ff'], nose: ['🐾', '#ffd25a'], swift: ['»', '#8fffb0'], wind: ['↺', '#ffb8d8'], mastery: ['✦', '#c8a0ff'], warm: ['❀', '#ff9ab8'], share: ['✊', '#ffa040'], long: ['☾', '#ffa060'], howl: ['♪', '#c8d8ff'] };
 const PU_SWAP = { x: PU_L.x + 84, y: 23, w: 74, h: 15 };
-const PU_ROWH = 26, PU_VIS = { 0: 9, 1: 9, 2: 10 };
+const PU_ROWH = 26, PU_VIS = { 0: 9, 1: 9, 2: 10, 3: 9 };
 const PU_SORT = { x: PU_R.x + PU_R.w - 92, y: PU_R.y + 6 + 9 * PU_ROWH + 1, w: 86, h: 17 };   // the card tab's SORT button, under its 9 rows
 const puRow = (m, i) => ({ x: PU_R.x + 6, y: PU_R.y + 6 + (i - m.scroll) * PU_ROWH, w: PU_R.w - 12, h: PU_ROWH - 2 });
 const PU_TILE = i => ({ x: PU_R.x + 10 + (i % 3) * 113, y: PU_R.y + 10 + Math.floor(i / 3) * 62, w: 107, h: 56 });
 const PU_DETAIL = { x: PU_R.x + 10, y: PU_R.y + 196, w: PU_R.w - 20, h: 76 };
 const PU_LEARN = { x: PU_DETAIL.x + PU_DETAIL.w - 72, y: PU_DETAIL.y + PU_DETAIL.h - 28, w: 64, h: 20 };
-const puCount = (pr, P, tab) => tab === 0 ? PET_KEYS.length : tab === 1 ? petCards(pr).length + 1 : bowlRows(pr).length + 1;
+const puCount = (pr, P, tab) => puGrid(tab) ? puKeys(tab).length : tab === 1 ? petCards(pr).length + 1 : bowlRows(pr).length + 1;
 function learnPetSkill(game, P, key) {
   const S = PET_SKILLS[key];
   if (P.dead) { game.toast(`Revive your ${petWord(P.kind)} first (${PET_REVIVE_FOOD} food)`, '#ff8a8a'); return; }
+  if (key === 'transform' && P.sk.transform) { togglePetForm(game, P); return; }   // learned: its button is the ON / OFF switch
   if (P.sk[key] >= S.max) { game.toast(`${S.name} is already maxed`, '#c9c1a8'); return; }
+  if (S.lv && P.lv < S.lv) { game.toast(`${S.name} opens when your ${petWord(P.kind)} reaches Lv ${S.lv} (it is Lv ${P.lv})`, '#ff8a8a'); return; }
   if (key === 'transform' && (P.layerUses || 0) < PET_FORM.uses) { game.toast(`Transformation is locked — use your Layer with your ${petWord(P.kind)} beside you ${PET_FORM.uses} times (${P.layerUses || 0}/${PET_FORM.uses})`, '#ff8a8a'); return; }
   if (P.pts <= 0) { game.toast(`No skill points — your ${petWord(P.kind)} earns one each time it levels up (monsters falling near it)`, '#ff8a8a'); return; }
   P.pts--; P.sk[key]++; game.toast(`${S.name} → Lv ${P.sk[key]} · ${S.desc(P.sk[key], P)}`, '#ffd27a');
   game.save(); respawnDog(game, P.kind);
 }
+// THE TRANSFORMATION SWITCH (2026-12-13, the user: "on and off button for transformation", then BUILD IT): each partner's own
+// P.formOff. Off, it never transforms; turned off while transformed, it comes back to its own shape now (and rests as usual).
+function togglePetForm(game, P) {
+  P.formOff = !P.formOff;
+  if (P.formOff && P.formT > 0 && game.world) petRevert(game, game.world, P, true);
+  game.toast(P.formOff ? `Transformation OFF: your ${petWord(P.kind)} stays as it is` : `Transformation ON: your ${petWord(P.kind)} may transform in a fight`, P.formOff ? '#c8d0e0' : '#ffa060');
+  game.save();
+}
 function petAct(game, m, P) {
   const pr = game.profile;
-  if (m.tab === 0) learnPetSkill(game, P, PET_KEYS[m.cur]);
+  if (puGrid(m.tab)) learnPetSkill(game, P, puKeys(m.tab)[m.cur]);
   else if (m.tab === 1) {
     if (P.dead) { game.toast(`Revive your ${petWord(P.kind)} first (${PET_REVIVE_FOOD} food)`, '#ff8a8a'); return; }
     const c = m.cur === 0 ? null : petCards(pr)[m.cur - 1];
@@ -280,28 +334,28 @@ function updatePetMenu(game, m) {
   }
   if (m.letGo && performance.now() - m.letGo > 3000) m.letGo = 0;
   const tabTo = t => { m.tab = t; m.cur = 0; m.scroll = 0; };
-  PU_TABS.forEach((_, i) => { const B = PU_TAB(i); if (clicked(B.x, B.y, B.w, B.h)) tabTo(i); });
-  const n = puCount(pr, P, m.tab);
-  if (m.tab === 0) {   // the grid: the arrows walk the tiles, and off either side to the next tab
+  PU_ORDER.forEach((t, i) => { const B = PU_TAB(i); if (clicked(B.x, B.y, B.w, B.h)) tabTo(t); });
+  const n = puCount(pr, P, m.tab), pos = PU_ORDER.indexOf(m.tab), prevTab = PU_ORDER[(pos + 3) % 4], nextTab = PU_ORDER[(pos + 1) % 4];
+  if (puGrid(m.tab)) {   // the grid: the arrows walk the tiles, and off either side to the next tab
     const col = m.cur % 3;
-    if (k.l) { if (col) m.cur--; else tabTo(2); } else if (k.r) { if (col < 2) m.cur++; else tabTo(1); }
+    if (k.l) { if (col) m.cur--; else tabTo(prevTab); } else if (k.r) { if (col < 2) m.cur++; else tabTo(nextTab); }
     else if (k.u && m.cur >= 3) m.cur -= 3; else if (k.d && m.cur < 6) m.cur += 3;
   } else {
-    if (k.l) tabTo((m.tab + 2) % 3); if (k.r) tabTo((m.tab + 1) % 3);
+    if (k.l) tabTo(prevTab); if (k.r) tabTo(nextTab);
     if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(n - 1, m.cur + 1);
   }
   const count = puCount(pr, P, m.tab);
   if (m.tab === 1 && (hit('KeyO') || clicked(PU_SORT.x, PU_SORT.y, PU_SORT.w, PU_SORT.h))) { pr.petSort = ((pr.petSort || 0) + 1) % PET_SORTS.length; m.cur = 0; m.scroll = 0; game.save(); return; }
   // the mouse wheel scrolls the list (2026-11-20, the user: "only 10 card shows up"): the chosen row follows into view
-  if (m.tab !== 0 && mouse.wheel) { m.scroll = clamp(m.scroll + Math.sign(mouse.wheel) * 3, 0, Math.max(0, count - PU_VIS[m.tab])); mouse.wheel = 0;
+  if (!puGrid(m.tab) && mouse.wheel) { m.scroll = clamp(m.scroll + Math.sign(mouse.wheel) * 3, 0, Math.max(0, count - PU_VIS[m.tab])); mouse.wheel = 0;
     m.cur = clamp(m.cur, m.scroll, m.scroll + PU_VIS[m.tab] - 1); }
   m.cur = clamp(m.cur, 0, Math.max(0, count - 1));
   if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + PU_VIS[m.tab]) m.scroll = m.cur - PU_VIS[m.tab] + 1;
   // feed / revive: the big button or F
   if (hit('KeyF') || clicked(PU_FEED.x, PU_FEED.y, PU_FEED.w, PU_FEED.h)) { if (P.dead) revivePet(game, m.kind); else if (!(m.kind === 'drake' && feedDrake(game))) { feedPet(game, false, m.kind); game.save(); } return; }
   m.stack = hit('KeyX');
-  if (m.tab === 0) {   // a click on a tile only chooses it: a point is spent with LEARN or Enter
-    for (let i = 0; i < PET_KEYS.length; i++) { const R = PU_TILE(i); if (clicked(R.x, R.y, R.w, R.h)) { m.cur = i; return; } }
+  if (puGrid(m.tab)) {   // a click on a tile only chooses it: a point is spent with LEARN or Enter
+    for (let i = 0; i < puKeys(m.tab).length; i++) { const R = PU_TILE(i); if (clicked(R.x, R.y, R.w, R.h)) { m.cur = i; return; } }
     if (clicked(PU_LEARN.x, PU_LEARN.y, PU_LEARN.w, PU_LEARN.h)) { petAct(game, m, P); return; }
   } else for (let i = m.scroll; i < Math.min(count, m.scroll + PU_VIS[m.tab]); i++) {
     const R = puRow(m, i);
@@ -364,8 +418,8 @@ function drawPetPage(game, m, now) {
   ctx.fillStyle = T.col; ctx.fillRect(PU_THEME.x + 6, PU_THEME.y + PU_THEME.h - 3, PU_THEME.w - 12, 1.2);
   if (petsOf(pr).length > 1) popupButton({ ...PU_SWAP, label: `Tab: ${petWord(nxt)}`, col: '#9fd8ff' }, now);
   // the tabs stand up from behind the frame, like the inventory's
-  PU_TABS.forEach((t, i) => {
-    const B = PU_TAB(i), on = m.tab === i, tl = i === 2 ? `FOOD BAG (${bowlCount(P)})` : i === 1 ? 'CARD' : 'SKILLS', ty = PU.y - (on ? 19 : 15);
+  PU_ORDER.forEach((id, i) => {
+    const t = PU_TABS[id], B = PU_TAB(i), on = m.tab === id, tl = id === 2 ? `FOOD BAG (${bowlCount(P)})` : id === 1 ? 'CARD' : id === 3 ? 'ELDER' : 'SKILLS', ty = PU.y - (on ? 19 : 15);
     ctx.save(); ctx.shadowColor = on ? hexA(t.col, 0.7) : 'rgba(0,0,0,0.55)'; ctx.shadowBlur = (on ? 6 : 3) * RES;
     const tg = ctx.createLinearGradient(0, ty, 0, ty + 22); tg.addColorStop(0, on ? '#4a5670' : '#422c1c'); tg.addColorStop(1, on ? '#3a2618' : '#24180f');
     ctx.fillStyle = tg; rrect(ctx, B.x, ty, B.w, 24, 4); ctx.fill(); ctx.restore();
@@ -405,7 +459,7 @@ function drawPetPage(game, m, now) {
   const hp = d ? d.hp / d.maxHp : P.dead ? 0 : 1;
   const mood = egg ? [`A dog comes for it in ${boneText(boneLeft(P))}, or sooner with rare crops`, '#ffd27a'] : P.dead ? ['😢 It has fallen — revive it below', '#ff8a8a'] : P.formT > 0 ? [`🔥 TRANSFORMED! ${Math.ceil(P.formT / 60000)} min left`, '#ffa060']
     : P.hunger <= 0 ? ['😣 Starving! It is losing HP', '#ff8a8a'] : P.hunger < 30 ? ['🥺 Hungry — feed it!', '#ffb060'] : hp < 0.4 ? ['🤕 Hurt — keep it fed', '#ffb060']
-    : P.formCd > 0 ? [`😴 Resting after its transformation (${Math.ceil(P.formCd / 60000)} min)`, '#b8a8e8'] : ['😊 Happy and ready to fight!', '#8fffb0'];
+    : P.sk.transform && P.formOff ? ['🐕 Staying as it is (transformation off)', '#c8d0e0'] : P.formCd > 0 ? [`😴 Resting after its transformation (${Math.ceil(P.formCd / 60000)} min)`, '#b8a8e8'] : ['😊 Happy and ready to fight!', '#8fffb0'];
   petInk(mood[0], cx, PU_L.y + 128, mood[1], 7.5, 'center');
   // bars
   const bx = PU_L.x + 12, bw = PU_L.w - 24;
@@ -429,7 +483,7 @@ function drawPetPage(game, m, now) {
   petInk(card ? `casts ${cardSpell(card).name}` : 'no card: it just bites', cx, PU_L.y + 258, '#c8d0e0', 7.5, 'center');
   if (Dr) petInk(St < DRAKE.stages.length - 1 ? `${P.grown || 0} / ${DRAKE.stages[St + 1].need} to ${DRAKE.stages[St + 1].name}` : `Fully grown · HP +${drakeDiet(P, 'ice') * 2}% · ATK +${drakeDiet(P, 'fire') * 2}%`, cx, PU_L.y + 267, '#ffd27a', 7, 'center', false);
   // ---- right page
-  if (m.tab === 0) { PET_KEYS.forEach((_, i) => drawPetSkillTile(P, i, m, now)); drawPetSkillDetail(P, PET_KEYS[m.cur] || PET_KEYS[0], now); }
+  if (puGrid(m.tab)) { const ks = puKeys(m.tab); ks.forEach((key, i) => drawPetSkillTile(P, key, i, m, now)); drawPetSkillDetail(P, ks[m.cur] || ks[0], now); }
   else {
     const n = puCount(pr, P, m.tab);
     for (let i = m.scroll; i < Math.min(n, m.scroll + PU_VIS[m.tab]); i++) {
@@ -456,27 +510,29 @@ function drawPetPage(game, m, now) {
     petInk(m.tab === 1 ? 'Its card is the spell it casts, and the shape it transforms into' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false);
     if (n > PU_VIS[m.tab]) petInk(`${m.scroll + 1}–${Math.min(n, m.scroll + PU_VIS[m.tab])} of ${n}`, PU_R.x + PU_R.w - 10, PU_R.y + PU_R.h - 7, '#9aa4b8', 7, 'right', false);
   }
-  text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);
+  text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : m.tab === 3 ? 'Elder tree: a row opens at Lv 30, 45 and 60 · Enter / LEARN spends a point · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);
 }
 // what a skill can do right now
 function petSkillState(P, key) {
-  const K = PET_SKILLS[key], l = P.sk[key], max = l >= K.max, locked = K.need && !l && (P.layerUses || 0) < K.need;
-  return { K, l, max, locked, can: !max && !locked && P.pts > 0 && !P.dead };
+  const K = PET_SKILLS[key], l = P.sk[key], max = l >= K.max, lvLock = !!K.lv && P.lv < K.lv, locked = (K.need && !l && (P.layerUses || 0) < K.need) || lvLock;
+  return { K, l, max, locked, lvLock, can: !max && !locked && P.pts > 0 && !P.dead };
 }
 // one tile of the grid: its socket, name and paw prints for its level, a pulsing + when a point can go here
-function drawPetSkillTile(P, i, m, now) {
-  const key = PET_KEYS[i], R = PU_TILE(i), { K, l, max, locked, can } = petSkillState(P, key), [ic, col] = PET_SK_ICON[key], sel = m.cur === i;
+function drawPetSkillTile(P, key, i, m, now) {
+  const R = PU_TILE(i), { K, l, max, locked, lvLock, can } = petSkillState(P, key), [ic, col] = PET_SK_ICON[key], sel = m.cur === i;
   ctx.save(); if (sel) { ctx.shadowColor = '#ffcc4a'; ctx.shadowBlur = 5 * RES; }
   const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h); g.addColorStop(0, sel ? '#3a4460' : puHover(R) ? '#503522' : '#422c1c'); g.addColorStop(1, '#24180f');
   ctx.fillStyle = g; rrect(ctx, R.x, R.y, R.w, R.h, 5); ctx.fill(); ctx.restore();
   ctx.strokeStyle = sel ? '#ffd860' : max ? goldFrameGrad(R.y, R.h) : '#4a5468'; ctx.lineWidth = sel ? 1.4 : 0.9; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke();
   puSocket(R.x + 20, R.y + R.h / 2, 14, ic, col, l > 0, locked);
-  petInk(K.name, R.x + 37, R.y + 18, locked ? '#a0a8b8' : '#f4ecd8', K.name.length > 12 ? 7 : 8);
-  if (locked) {   // the unlock progress instead of paw prints
+  petInk(K.name, R.x + 37, R.y + 18, locked ? '#a0a8b8' : '#f4ecd8', K.name.length > 12 || textW(K.name, 8) > (can ? 48 : 64) ? 7 : 8);   // (smaller when the + would touch it)
+  if (lvLock) petInk(`opens at Lv ${K.lv}`, R.x + 38, R.y + 34, '#b8c0d0', 7, 'left', false);   // an Elder row not open yet
+  else if (locked) {   // the unlock progress instead of paw prints
     const k = Math.min(1, (P.layerUses || 0) / K.need); ctx.fillStyle = '#160f09'; rrect(ctx, R.x + 38, R.y + 31, 62, 4, 2); ctx.fill();
     ctx.fillStyle = PET_FORM.col; if (k > 0) { rrect(ctx, R.x + 38, R.y + 31, Math.max(3, 62 * k), 4, 2); ctx.fill(); }
   } else for (let p = 0; p < K.max; p++) pawPrint(R.x + 43 + p * 12, R.y + 34, 1.5, p < l, p < l ? '#ffd25a' : '#5a6478');
-  if (max) petInk('MAX', R.x + R.w - 7, R.y + R.h - 9, '#ffd25a', 7, 'right');
+  if (key === 'transform' && l && P.formOff) petInk('OFF', R.x + R.w - 7, R.y + R.h - 9, '#c8d0e0', 7, 'right');   // the switch is off
+  else if (max) petInk('MAX', R.x + R.w - 7, R.y + R.h - 9, '#ffd25a', 7, 'right');
   else if (can) {
     const pk = 0.7 + 0.3 * Math.sin(now / 220); ctx.save(); ctx.globalAlpha = pk; ctx.fillStyle = '#ffd25a'; ctx.beginPath(); ctx.arc(R.x + R.w - 10, R.y + 10, 6, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     petInk('+', R.x + R.w - 10, R.y + 9.6, '#2a1404', 9, 'center');
@@ -484,7 +540,7 @@ function drawPetSkillTile(P, i, m, now) {
 }
 // the panel under the grid: what the chosen skill does now, what the next level adds, and LEARN
 function drawPetSkillDetail(P, key, now) {
-  const D = PU_DETAIL, { K, l, max, locked, can } = petSkillState(P, key), [ic, col] = PET_SK_ICON[key];
+  const D = PU_DETAIL, { K, l, max, locked, lvLock, can } = petSkillState(P, key), [ic, col] = PET_SK_ICON[key];
   ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, D.x, D.y, D.w, D.h, 5); ctx.fill();
   ctx.strokeStyle = goldFrameGrad(D.y, D.h); ctx.lineWidth = 1; rrect(ctx, D.x + 0.5, D.y + 0.5, D.w - 1, D.h - 1, 5); ctx.stroke();
   puSocket(D.x + 26, D.y + D.h / 2, 19, ic, col, l > 0, locked);
@@ -492,11 +548,13 @@ function drawPetSkillDetail(P, key, now) {
   drawPix(pixText(K.name, fontPx(11), 700, ['#fff6c8', '#ffd25a', '#d08a20'], '#2a1206'), x, D.y + 12, 'left');
   petInk(`Lv ${l} / ${K.max}`, D.x + D.w - 10, D.y + 12, '#c8d0e0', 7.5, 'right');
   const lines = [];
-  if (locked) lines.push([`Unlocks after ${K.need} Layers with it beside you: ${Math.min(K.need, P.layerUses || 0)} / ${K.need}`, '#c8d0e0']);
-  else if (key === 'transform' && l) { lines.push([K.desc(l, P), '#c8d0e0']); lines.push([P.formT > 0 ? `TRANSFORMED: ${Math.ceil(P.formT / 60000)} min left` : P.formCd > 0 ? `Resting: ready in ${Math.ceil(P.formCd / 60000)} min` : 'Ready: it may transform in any fight', '#ffa060']); }
+  if (lvLock) { lines.push([`Opens when it reaches Lv ${K.lv} (now Lv ${P.lv})`, '#c8d0e0']); lines.push([`It will: ${K.desc(1, P)}`, '#9aa4b8']); }
+  else if (locked) lines.push([`Unlocks after ${K.need} Layers with it beside you: ${Math.min(K.need, P.layerUses || 0)} / ${K.need}`, '#c8d0e0']);
+  else if (key === 'transform' && l) { lines.push([K.desc(l, P), '#c8d0e0']); lines.push(P.formOff ? ['OFF: it will not transform', '#c8d0e0'] : [P.formT > 0 ? `TRANSFORMED: ${Math.ceil(P.formT / 60000)} min left` : P.formCd > 0 ? `Resting: ready in ${Math.ceil(P.formCd / 60000)} min` : 'Ready: it may transform in any fight', '#ffa060']); }
   else { if (l) lines.push([`Now: ${K.desc(l, P)}`, '#c8d0e0']); if (!max) lines.push([`${l ? 'Next' : 'Learn it'}: ${K.desc(l + 1, P)}`, '#8fffb0']); }
   let y = D.y + 27;
   for (const [s, c] of lines) for (const t of wrap(s, tw, 7.5)) { petInk(t, x, y, c, 7.5, 'left', false); y += 10; }
+  if (key === 'transform' && l) { popupButton({ ...PU_LEARN, label: P.formOff ? 'FORM: OFF' : 'FORM: ON', primary: !P.formOff, col: P.formOff ? '#9aa4b8' : '#ffa060' }, now); return; }   // the switch
   popupButton({ ...PU_LEARN, label: max ? 'MAXED' : locked ? 'LOCKED' : can ? 'LEARN' : P.dead ? 'REVIVE IT' : 'NO POINTS', primary: can, col: '#ffd860' }, now);
 }
 
@@ -539,6 +597,7 @@ function petTickOne(game, w, dt, kind) {
   if (kind === 'drake' && !drakeHatched(P)) { boneTick(game, w, P); return; }
   if (P.formCd > 0) P.formCd -= dt;
   if (P.formT > 0 && (P.formT -= dt) <= 0) petRevert(game, w, P);
+  if (P.windCd > 0) P.windCd -= dt;
   const d = petActor(w, kind); if (!d) return;
   P.hungerAcc = (P.hungerAcc || 0) + dt;
   const hungerMs = PET_HUNGER_MS / (1 - P.sk.light * 0.15);   // LIGHT EATER
@@ -546,18 +605,29 @@ function petTickOne(game, w, dt, kind) {
   // TRANSFORMATION: now and again in a fight
   P.formRoll = (P.formRoll || 0) + dt;
   if (P.formRoll >= 1000) { P.formRoll = 0;
-    if (P.sk.transform && !(P.formT > 0) && !(P.formCd > 0) && !w.peaceful && nearestEnemy(w, d, 150) && Math.random() < PET_FORM.chance) petTransform(game, w, d, P); }
+    if (P.sk.transform && !P.formOff && !(P.formT > 0) && !(P.formCd > 0) && !w.peaceful && nearestEnemy(w, d, 150) && Math.random() < PET_FORM.chance) petTransform(game, w, d, P); }
   // QUICK MEND: it heals itself every second
-  if (P.sk.mend && d.hp < d.maxHp && !d.dying) d.hp = Math.min(d.maxHp, d.hp + d.maxHp * petMendPct(P.sk.mend) / 100 * dt / 1000);
+  if (P.sk.mend && d.hp < d.maxHp && !d.dying) d.hp = Math.min(d.maxHp, d.hp + d.maxHp * petMendPct(P.sk.mend) / 100 * (1 + (P.sk.warm || 0) * 0.1) * dt / 1000);
   // HEALING LICK: when you are hurt and it is beside you, it licks your wounds — more, and more often, each level
   const hl = P.sk.heal, owner = w.player;
   if (hl && (d.healT = (d.healT || 0) - dt) <= 0 && owner && !owner.dead && owner.hp < owner.maxHp * 0.9 && dist(d, owner) < 90) {
     d.healT = petHealSec(hl) * 1000;
-    const amt = Math.round(owner.maxHp * petHealPct(hl) / 100);
+    const amt = Math.round(owner.maxHp * petHealPct(hl) / 100 * (1 + (P.sk.warm || 0) * 0.1));
     heal(w, owner, amt, true);
     floatText(w, owner.x, owner.y - 46, `+${amt} ♥`, '#8fffb0', 8);
     for (let i = 0; i < 6; i++) w.particles.push({ x: d.x, y: d.y - 10, vx: (owner.x - d.x) * 2 + rand(-20, 20), vy: (owner.y - d.y) * 2 - 40 + rand(-20, 20), t: 0, life: 520, col: i % 2 ? '#ff9ab8' : '#8fffb0', size: 2, drag: 0.92 });
     w.rings.push({ x: owner.x, y: owner.y, r: 18, t: 0, col: '#8fffb0' });
+  }
+  // MOON HOWL (the Elder tree): in a fight, now and then a soft howl that slows the foes near it (not while in Beast Soul, which has its own)
+  const mh = P.sk.howl;
+  if (mh && !d.form && (d.moonT = (d.moonT == null ? petHowlSec(mh) * 1000 : d.moonT) - dt) <= 0) {
+    const foes = enemiesOf(w, d).filter(o => !o.dead && dist(o, d) < 70);
+    if (foes.length) {
+      d.moonT = petHowlSec(mh) * 1000;
+      for (const o of foes) if (o.status) o.status.slow = Math.max(o.status.slow || 0, 1500 + mh * 200);
+      w.rings.push({ x: d.x, y: d.y, r: 40, t: 0, col: '#c8d8ff' });
+      floatText(w, d.x, d.y - 38, '♪ awoo', '#e4ecff', 7);
+    } else d.moonT = 500;
   }
   if (d.form && (d.howlT = (d.howlT || 0) - dt) <= 0) {   // Beast Soul: a howl that blasts the foes around it
     d.howlT = 2200;

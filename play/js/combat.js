@@ -269,6 +269,8 @@ function dealDamage(world, att, def, opts) {
   if (def.transcend > 0) dmg /= layerBoost(def);     // …and +40% defence
   if (att.form) dmg *= PET_FORM.boost;               // the hound's Beast Soul (pet.js)
   if (def.form) dmg /= PET_FORM.boost;
+  // the dog's Elder tree: Loyal Guard and Shared Strength (pet.js)
+  if (typeof petElderDmg === 'function') dmg = petElderDmg(world, att, def, dmg);
   if (att.alphaKey) dmg *= ALPHA.hit;                  // a side area's Alpha (sideareas.js)
   if (def.alphaKey) dmg /= ALPHA.guard;
   if (def.exhausted > 0) dmg *= 1 + LAYER.exhaust;     // exhausted afterwards: +100% damage taken
@@ -849,7 +851,7 @@ function monsterAI(world, m, dt) {
       return;
     }
     if (d < reach + 6 && Math.abs(foe.y - m.y) < 18 + m.h * 0.2) {
-      if (ai.t <= 0) { m.dir = dirTo(foe.x - m.x, foe.y - m.y); m.state = 'attack'; setAnim(m, 'attack'); ai.t = rand(700, 1400) / (1 + m.tier * 0.06); }
+      if (ai.t <= 0) { m.dir = dirTo(foe.x - m.x, foe.y - m.y); m.state = 'attack'; setAnim(m, 'attack'); ai.t = rand(700, 1400) / (1 + m.tier * 0.06) / ((m.pet && m.pet.swift) || 1); }
       else setAnim(m, 'idle', true);
       return;
     }

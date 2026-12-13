@@ -1,0 +1,178 @@
+<!doctype html>
+<!-- THE WEBSITE (2026-11-19): the landing page tools/build_site.py fills in ({{...}}) and puts at the top of the public server,
+     with the game itself in play/. Cozy cocoa and gold like the game's menus, its Fredoka font, and phone-first. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What's new · Zenonia Card Hunters</title>
+<meta name="description" content="A cozy pixel card-hunting RPG. Play free in your browser or on Android, alone or with up to three friends.">
+<meta property="og:title" content="Zenonia Card Hunters">
+<meta property="og:description" content="A cozy pixel card-hunting RPG. Play free in your browser or on Android, alone or with up to three friends.">
+<meta property="og:image" content="site/shot_fight.jpg">
+<meta name="theme-color" content="#1a110b">
+<link rel="icon" href="site/icon_192.png">
+<link rel="apple-touch-icon" href="site/icon_192.png">
+<style>
+  @font-face { font-family: Fredoka; src: url(site/Fredoka.ttf) format('truetype'); font-weight: 300 700; font-display: swap; }
+  :root {
+    --bg: #140d08; --bg2: #1d130c; --panel: #22160f; --panel2: #2c1d13; --line: #4a3322; --line2: #6b4a2e;
+    --gold: #ffd27a; --gold2: #e0a94a; --text: #f3e8d6; --dim: #c9b49a; --sky: #8fd8ff; --mint: #8fffd0; --rose: #ff9a8a;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.6 Fredoka, system-ui, "Segoe UI", sans-serif; }
+  a { color: var(--sky); }
+  img { max-width: 100%; }
+
+  .bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; padding: 8px 16px;
+    background: rgba(26, 17, 11, 0.94); border-bottom: 1px solid var(--line); backdrop-filter: blur(6px); }
+  .bar .name { font-weight: 600; color: var(--gold); text-decoration: none; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+  .bar .name img { width: 28px; height: 28px; border-radius: 7px; }
+  .bar nav { display: flex; gap: 4px; margin-left: auto; overflow-x: auto; }
+  .bar nav a { color: var(--text); text-decoration: none; padding: 4px 10px; border-radius: 999px; font-size: 15px; white-space: nowrap; }
+  .bar nav a:hover { background: var(--panel2); color: var(--gold); }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); white-space: nowrap; }
+  .status i { width: 9px; height: 9px; border-radius: 50%; background: #776655; box-shadow: 0 0 0 2px rgba(0,0,0,.3); }
+  .status.on i { background: var(--mint); box-shadow: 0 0 8px var(--mint); }
+  .status.off i { background: var(--rose); }
+  /* (2026-12-02) the language: the 🌐 button in the bar, and the card that asks on the first visit (site/lang.js) */
+  @font-face { font-family: Baloo2; src: url(site/Baloo2.ttf) format('truetype'); font-weight: 400 800; font-display: swap; }
+  html[data-lang="vi"] body, html[data-lang="vi"] .btn, #langPick [lang="vi"] { font-family: Baloo2, Fredoka, system-ui, sans-serif; }   /* (Fredoka has no Vietnamese marks: Baloo 2, as in the game) */
+  .langbtn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line2);
+    background: var(--panel2); color: var(--text); font: 500 14px Fredoka, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+  .langbtn:hover { border-color: var(--gold2); color: var(--gold); }
+  .langbtn svg { width: 16px; height: 16px; flex: none; }
+  #langPick { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; background: rgba(8, 5, 3, .82); backdrop-filter: blur(4px); }
+  #langPick .lp-card { width: min(460px, 100%); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-x: hidden; overflow-y: auto;
+    scrollbar-color: var(--line2) transparent; scrollbar-width: thin; background: var(--panel); border: 2px solid var(--gold2); border-radius: 16px;
+    padding: 20px 18px 16px; box-shadow: 0 18px 50px rgba(0,0,0,.7); text-align: center; }
+  #langPick h2 { margin: 0; font-size: 24px; }
+  #langPick .lp-en { margin: 2px 0 0; color: var(--dim); font-size: 15px; }
+  #langPick .lp-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 16px 0 10px; }
+  #langPick button { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 10px 8px; border-radius: 12px; cursor: pointer;
+    border: 2px solid var(--line2); background: var(--panel2); color: var(--text); font: 600 18px Fredoka, system-ui, sans-serif; }
+  #langPick button small { font: 400 13px Fredoka, system-ui, sans-serif; color: var(--dim); }
+  #langPick button:hover, #langPick button:focus-visible { border-color: var(--gold2); color: var(--gold); outline: none; }
+  #langPick button.on { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(255,210,122,.35); }
+  #langPick .lp-note { margin: 0; color: var(--dim); font-size: 14px; }
+
+  .hero { position: relative; overflow: hidden; text-align: center; padding: 40px 16px 56px;
+    background: radial-gradient(ellipse at 50% 0%, #3a2414 0%, var(--bg2) 55%, var(--bg) 100%); }
+  .hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .55;
+    background-image: radial-gradient(1.5px 1.5px at 12% 22%, #ffe9b0, transparent), radial-gradient(1px 1px at 28% 64%, #fff, transparent),
+      radial-gradient(1.5px 1.5px at 72% 18%, #ffe9b0, transparent), radial-gradient(1px 1px at 86% 58%, #fff, transparent),
+      radial-gradient(1px 1px at 52% 40%, #ffd27a, transparent), radial-gradient(1.5px 1.5px at 92% 30%, #fff, transparent),
+      radial-gradient(1px 1px at 6% 78%, #ffd27a, transparent), radial-gradient(1px 1px at 40% 12%, #fff, transparent); }
+  .hero .logo { position: relative; width: min(560px, 92vw); filter: drop-shadow(0 6px 18px rgba(0,0,0,.6)); }
+  .hero p.tag { position: relative; max-width: 620px; margin: 6px auto 24px; font-size: clamp(18px, 2.6vw, 22px); color: var(--text); }
+  /* (2026-11-28, the user chose mock-up C: text and one big Play button on the left, a moving reel of real game shots on the right) */
+  .hero-in { position: relative; max-width: 1200px; margin: 0 auto; display: flex; align-items: center; justify-content: center; gap: 44px; }
+  .hero-text { flex: 0 1 490px; display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+  .hero-text .logo { width: min(440px, 92vw); }
+  .hero-text p.tag { margin: 6px 0 18px; font-size: clamp(20px, 2.4vw, 25px); line-height: 1.35; text-shadow: 0 2px 6px #000; }
+  .hero-text p.tag b { color: var(--gold); font-weight: 600; }
+  .btn.play.big { font-size: clamp(20px, 2vw, 24px); padding: 15px 26px; white-space: nowrap; border-width: 3px; border-color: #fff1c4;
+    background: linear-gradient(180deg, #ffe39a, #e0a94a); box-shadow: 0 0 0 4px rgba(0,0,0,.4), 0 8px 30px rgba(255,200,90,.55); animation: playPulse 2.4s ease-in-out infinite; }
+  .btn.play.big svg { width: 28px; height: 28px; }
+  @keyframes playPulse { 50% { box-shadow: 0 0 0 4px rgba(0,0,0,.4), 0 8px 44px rgba(255,210,110,.85); transform: translateY(-2px); } }
+  .live { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 17px; color: var(--mint); }
+  .live[hidden] { display: none; }
+  .live i { width: 9px; height: 9px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 8px var(--mint); animation: liveDot 1.6s ease-in-out infinite; }
+  @keyframes liveDot { 50% { opacity: .35; } }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .badges span { background: rgba(0,0,0,.45); border: 1px solid var(--line2); color: var(--mint); padding: 3px 12px; border-radius: 999px; font-size: 15px; }
+  .btns.sub { margin-top: 16px; justify-content: flex-start; gap: 10px; }
+  .btns.sub .btn { font-size: 15px; padding: 9px 16px; border-radius: 12px; }
+  .btns.sub .btn svg { width: 18px; height: 18px; }
+  .hero-text .small { text-align: left; }
+  .reel { position: relative; flex: 0 1 640px; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000;
+    border: 3px solid var(--gold2); box-shadow: 0 14px 44px rgba(0,0,0,.75), 0 0 0 6px rgba(0,0,0,.45); }
+  .reel img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; animation: reel 20s infinite; }
+  .reel img:nth-child(1) { animation-delay: 0s; } .reel img:nth-child(2) { animation-delay: 4s; } .reel img:nth-child(3) { animation-delay: 8s; }
+  .reel img:nth-child(4) { animation-delay: 12s; } .reel img:nth-child(5) { animation-delay: 16s; }
+  @keyframes reel { 0% { opacity: 0; transform: scale(1.06); } 4% { opacity: 1; } 20% { opacity: 1; } 24% { opacity: 0; transform: scale(1); } 100% { opacity: 0; } }
+  .reel .cap { position: absolute; left: 12px; bottom: 12px; background: rgba(0,0,0,.8); color: var(--gold); padding: 4px 12px; border-radius: 8px; font-size: 15px; }
+  @media (max-width: 920px) {
+    .hero-in { flex-direction: column; gap: 26px; }
+    .hero-text { align-items: center; text-align: center; flex-basis: auto; }
+    .hero-text .small, .hero-text p.tag { text-align: center; }
+    .badges, .btns.sub { justify-content: center; }
+    .reel { width: 100%; flex-basis: auto; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .btn.play.big { animation: none; }
+    .reel img { animation: none; } .reel img:first-child { opacity: 1; }
+  }
+  .btns { position: relative; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 13px 22px; border-radius: 14px; font: 600 18px Fredoka, system-ui, sans-serif;
+    text-decoration: none; border: 2px solid var(--line2); background: var(--panel2); color: var(--text); transition: transform .12s, border-color .12s; }
+  .btn:hover { transform: translateY(-2px); border-color: var(--gold2); }
+  .btn.play { background: linear-gradient(180deg, #ffd27a, #e0a94a); color: #2a1708; border-color: #ffe9b0; box-shadow: 0 6px 20px rgba(224, 169, 74, .35); font-size: 20px; }
+  .btn.discord { background: #3b3f9e; border-color: #6b70e0; color: #fff; }
+  .btn svg { width: 22px; height: 22px; flex: none; }
+  /* (2026-11-26) how many people hit Play / downloaded the app, on the button itself; hidden until the server answers */
+  .btn .cnt { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 14px; font-weight: 600; line-height: 1.4;
+    background: rgba(20, 13, 8, .55); color: var(--gold); white-space: nowrap; }
+  .btn.play .cnt { background: rgba(42, 23, 8, .8); color: #ffe9b0; }
+  .btn .cnt[hidden] { display: none; }
+  .small { position: relative; margin-top: 14px; color: var(--dim); font-size: 14px; }
+  .shot-main { position: relative; display: block; width: min(980px, 100%); margin: 34px auto 0; border-radius: 14px; border: 2px solid var(--line2);
+    box-shadow: 0 18px 50px rgba(0,0,0,.6); }
+
+  main { max-width: 1080px; margin: 0 auto; padding: 0 16px; }
+  section { padding: 48px 0 8px; }
+  h2 { font-size: clamp(26px, 4vw, 34px); color: var(--gold); margin: 0 0 6px; font-weight: 600; }
+  .lead { color: var(--dim); margin: 0 0 22px; max-width: 760px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-bottom: 1px solid var(--line); background: #000; }
+  .card div { padding: 12px 16px 16px; }
+  .card h3 { margin: 0 0 4px; font-size: 20px; color: var(--text); font-weight: 600; }
+  .card p { margin: 0; color: var(--dim); font-size: 15.5px; }
+  video { display: block; width: 100%; border-radius: 14px; border: 2px solid var(--line2); background: #000; }
+
+  .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .step { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .step b { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--gold2); color: #2a1708; margin-bottom: 6px; }
+  .step p { margin: 4px 0 0; color: var(--dim); font-size: 15.5px; }
+  .note { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--panel); border: 1px dashed var(--line2); color: var(--dim); font-size: 15px; }
+
+  /* WHAT'S NEW (2026-12-12): the last three updates (tools/build_site.py news_html, from the game's assets/changelog.json) */
+  .news { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .upd { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .upd h3 { margin: 0 0 8px; font-size: 19px; color: var(--text); font-weight: 600; }
+  .upd h3 .newest { margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: 13px; background: var(--gold2); color: #2a1708; vertical-align: 2px; }
+  .upd ul { list-style: none; margin: 0; padding: 0; }
+  .upd li { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; color: var(--text); font-size: 15.5px; line-height: 1.45; }
+  .k { flex: none; min-width: 76px; text-align: center; padding: 0 8px; border-radius: 6px; font-size: 12.5px; font-weight: 600; letter-spacing: .04em; border: 1px solid; }
+  .k.new { color: #9affb4; background: #1c4a2a; } .k.changed { color: #a6d8ff; background: #1c3460; }
+  .k.fixed { color: #ffdc80; background: #54400e; } .k.removed { color: #ffaca0; background: #561c1c; }
+  footer { margin-top: 56px; padding: 28px 16px 40px; border-top: 1px solid var(--line); text-align: center; color: var(--dim); font-size: 14px; background: var(--bg2); }
+  footer p { max-width: 720px; margin: 6px auto; }
+
+  @media (max-width: 600px) {
+    body { font-size: 16px; }
+    .bar nav a.opt { display: none; }
+    .bar { gap: 8px; }
+    .bar nav a { padding: 4px 7px; }
+    .bar .status > span { display: none; }   /* (just the light on phones, so the menu fits) */
+    .langbtn span { display: none; }   /* (just the globe on phones) */
+    .langbtn { padding: 5px 7px; }
+    .btn { width: 100%; justify-content: center; flex-wrap: wrap; row-gap: 4px; }
+    .btn small { white-space: nowrap; }   /* (the counts wrap under the label instead of squeezing it) */
+    .hero { padding-top: 28px; }
+  }
+</style>
+</head>
+<body>
+<main style="padding-top:12px">
+  <p><a href="./">&larr; Zenonia Card Hunters</a></p>
+  <section id="news">
+    <h2>Every change</h2>
+    <p class="lead">Newest first: every update to the game, as the game's own WHAT'S NEW page lists it.</p>
+    <div class="news"><article class="upd"><h3>13 Dec 2026 <span class=newest>newest</span></h3><ul><li><span class="k new">New</span><span>The ranking now has four groups: Journey, Power, Collection and Hunters</span></li><li><span class="k new">New</span><span>Journey puts the Sun Sovereign, level 100 and Chapter VII on one board, shared with one press</span></li><li><span class="k new">New</span><span>New boards: Ascension, the Abyss Tower and the Ranked Arena under Power, and the Monster Book under Collection</span></li><li><span class="k new">New</span><span>What&#x27;s New: every change to the game, on the hub (N), in the pause menu and on the website</span></li><li><span class="k changed">Changed</span><span>Seraphine&#x27;s update letter now tells you what the new version brings</span></li><li><span class="k changed">Changed</span><span>Auto-sell now sells from your bag too</span></li><li><span class="k changed">Changed</span><span>One Man Army fires one beam at a time, one foe each volley</span></li><li><span class="k changed">Changed</span><span>Screen shake and hit pauses are much gentler</span></li><li><span class="k fixed">Fixed</span><span>Invasions and co-op use a faster connection, so invading is far less laggy</span></li><li><span class="k fixed">Fixed</span><span>Smoother play on phones in the busiest places</span></li></ul></article></div>
+  </section>
+</main>
+</body>
+</html>

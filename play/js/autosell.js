@@ -14,9 +14,25 @@
 // GIVE CARDS (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess"): GIVE CARDS (G) in the panel, and the OFFERING
 // tab at any goddess shrine, open a CARD PICK list: tick many cards at once and give them to the goddess for the same Souls.
 // (the code is at the end of this file: asGive*)
+// BAG ASK (2026-12-12, the user: "the inventpry autosell doesnt work its not selling things in inventory", then BUILD IT 1, 2, 4): closing the
+// panel offers to sell what already matches in the bag (asClose); the SELL BAG button shows that count and lights up; a new or never-set
+// hero starts with the setting last chosen on this device (asLastGet / asLastPut).
 const AS = { ui: null, top: 8, keep: 150, B: { x: 100, y: 64, w: 440, h: 272 }, chip: { x: 528, y: 62, w: 58, h: 15 }, loot: 0 };
+// LAST SETTING (2026-12-12, the user's list item 4): the ranks and ticks you last chose (on any hero) are kept on this device;
+// a new hero, or one whose auto-sell was never set (both OFF and never changed), starts with them instead of OFF.
+const AS_LAST_KEY = 'zenAutoSellLast';
+function asLastGet() {
+  try { const o = JSON.parse(localStorage.getItem(AS_LAST_KEY) || 'null'); return o && typeof o.gear === 'number' && typeof o.card === 'number' ? o : null; } catch (e) { return null; }
+}
+function asLastPut(S) {
+  try { localStorage.setItem(AS_LAST_KEY, JSON.stringify({ gear: S.gear, card: S.card, keepNew: S.keepNew !== false, keepSet: S.keepSet !== false })); } catch (e) {}
+}
 function asState(pr) {
   const S = pr.autoSell || (pr.autoSell = { gear: -1, card: -1, keepNew: true, keepSet: true });
+  if (!S.mine && S.gear < 0 && S.card < 0) {
+    const L = asLastGet();
+    if (L && (L.gear >= 0 || L.card >= 0)) { S.gear = clamp(L.gear | 0, -1, AS.top); S.card = clamp(L.card | 0, -1, AS.top); S.keepNew = L.keepNew !== false; S.keepSet = L.keepSet !== false; S.mine = 1; }
+  }
   const d = dayNo();
   if (S.day !== d) { S.day = d; S.sold = []; S.ng = 0; S.nc = 0; S.gold = 0; S.souls = 0; }
   return S;
@@ -71,7 +87,14 @@ if (typeof netRewards === 'function') { const base = netRewards; netRewards = (.
 if (typeof netRollTick === 'function') { const base = netRollTick; netRollTick = (...a) => { AS.loot++; try { return base(...a); } finally { AS.loot--; } }; }
 
 // ---------------------------------------------------------------- the panel
-const asOpen = game => { AS.ui = { menu: game.menu, sel: 0, at: performance.now(), sold: null, idle: 0 }; };
+const asSig = S => [S.gear, S.card, S.keepNew !== false, S.keepSet !== false].join();
+const asOpen = game => { AS.ui = { menu: game.menu, sel: 0, at: performance.now(), sold: null, idle: 0, was: game.profile ? asSig(asState(game.profile)) : '' }; };
+// what SELL BAG would sell now, worked out again at most every 0.4 s and at once when a rank or tick changes (asBagPlan reads the whole save)
+function asBagNow(pr, U) {
+  const now = performance.now(), sig = asSig(asState(pr));
+  if (!U.plan || U.plan.sig !== sig || now - U.plan.t > 400) { const P = asBagPlan(pr); U.plan = { sig, t: now, n: P.gear.length + P.nc }; }
+  return U.plan.n;
+}
 const asRankX = t => AS.B.x + 96 + 34 + t * 26;
 const asRowY = i => AS.B.y + 56 + i * 30;
 const asTally = S => `Today: ${S.ng} gear +${S.gold.toLocaleString('en-US')} G · ${S.nc} cards +${(S.souls || 0).toLocaleString('en-US')} Souls`;
@@ -98,7 +121,7 @@ function asUpdate(game) {
   }
   // the CARD PICK list (2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess")
   if (U.give) { asGiveUpdate(game, U); eat(); return true; }
-  const k = navInput(), close = () => { AS.ui = null; game.save(); };
+  const k = navInput(), close = () => asClose(game, U);
   let done = false;
   if (k.back || hit('KeyP')) done = true;
   else if (hit('KeyX')) U.sold = { tab: 0, cur: 0, scroll: 0 };
@@ -129,6 +152,20 @@ function asUpdate(game) {
   eat();
   if (done) close();
   return true;
+}
+// closing the panel (2026-12-12, the user: "the inventpry autosell doesnt work its not selling things in inventory", then BUILD IT 1, 2, 4):
+// a changed setting is remembered for new heroes (asLastPut), and when the ranks match things already in the bag, one confirm offers to sell
+// them too. KEEP is remembered for that exact setting and count, so closing again asks nothing until something changes.
+function asClose(game, U) {
+  AS.ui = null;
+  const pr = game.profile; if (!pr) return;
+  const S = asState(pr), sig = asSig(S);
+  if (sig !== U.was) { S.mine = 1; asLastPut(S); }
+  game.save();
+  if (S.gear < 0 && S.card < 0) return;
+  const P = asBagPlan(pr), n = P.gear.length + P.nc, key = `${sig}:${n}`;
+  if (!n || S.keptAsk === key) return;
+  asBagSell(game, null, false, () => { S.keptAsk = key; game.save(); });
 }
 // a tick box and its label (x, y: the box's top left)
 function asTick(x, y, on, sel, label) {
@@ -187,7 +224,9 @@ function asDraw(now) {
   popupButton(Object.assign(asBtn(0), { label: 'DONE [Esc]', primary: true, col: '#ffd27a' }), now);
   popupButton(Object.assign(asBtn(1), { label: 'SEE SOLD [X]', col: '#c8d0de' }), now);
   popupButton(Object.assign(asBtn(2), { label: 'SELL CARDS [G]', col: '#ffc8e8' }), now);
-  popupButton(Object.assign(asBtn(3), { label: 'SELL BAG [B]', col: '#ffe9a8' }), now);
+  // (the count of what SELL BAG would sell right now, lit gold while there is any, 2026-12-12)
+  const nb = asBagNow(pr, U);
+  popupButton(Object.assign(asBtn(3), { label: nb ? `SELL BAG ${nb > 999 ? '999+' : nb} [B]` : 'SELL BAG [B]', col: '#ffe9a8', on: nb > 0 }), now);
   petInk('↑↓ row · ←→ rank · Enter tick · G sell cards · B sell bag · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
   ctx.restore();
   // (SELL BAG's confirm, 2026-12-10, over this panel)
@@ -529,14 +568,15 @@ function asBagPlan(pr) {
   const gold = gear.reduce((t, g) => t + sellGear(g), 0), nc = cards.reduce((t, x) => t + x.sell.length, 0), souls = cards.reduce((t, x) => t + x.sell.length * x.st.per, 0);
   return { S, gear, cards, gold, nc, souls };
 }
-function asBagSell(game, U, sure) {
-  if (sure && AS.ui !== U) return;
+// U: the open panel (null: asked as the panel closed, asClose); onKeep: what KEEP does on that closing confirm
+function asBagSell(game, U, sure, onKeep) {
+  if (sure && U && AS.ui !== U) return;
   const pr = game.profile, P = asBagPlan(pr), S = P.S;
   if (S.gear < 0 && S.card < 0) { game.toast('Set a rank for gear or cards first: they say what SELL BAG may sell', '#c9c1a8'); return; }
   if (!P.gear.length && !P.nc) { game.toast('Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
   const what = [P.gear.length ? `${P.gear.length} gear · +${P.gold.toLocaleString('en-US')} G` : '', P.nc ? `${P.nc} card${P.nc > 1 ? 's' : ''} · +${P.souls.toLocaleString('en-US')} Souls` : ''].filter(Boolean).join('  and  ');
   if (!sure && typeof zAsk === 'function') {
-    zAsk({ title: 'SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8',
+    zAsk({ title: U ? 'SELL FROM YOUR BAG?' : 'ALSO SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8', onNo: onKeep,
       lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, cards ${S.card < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.card, AS.top)]} (your best copy of each stays)`}.`,
         'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
       yes: 'SELL', no: 'KEEP', col: '#ffd27a', onYes: () => asBagSell(game, U, true) });

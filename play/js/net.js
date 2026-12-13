@@ -18,11 +18,21 @@ const NET = { send: 60, poll: 50, hello: 400, inSend: 50, lerp: 0.35, near: { x:
 // after 8 s; the rest (opening a room, joining) wait 45 s, long enough for the free server to wake up)
 const NET_TIMEOUT = { fast: 8000, slow: 45000 };
 const netApi = (path, body) => {
+  // (2026-12-12, invasion lag: a guest's keys and messages go over the fast connection when it is up, netlink.js)
+  if (body !== undefined && typeof netWsIn === 'function') { const sent = netWsIn(path, body); if (sent) return sent; }
   const ac = typeof AbortController === 'function' ? new AbortController() : null, ms = /^(in|snap|hello)\?/.test(path) ? NET_TIMEOUT.fast : NET_TIMEOUT.slow;
   const tm = ac ? setTimeout(() => ac.abort(), ms) : 0, opt = body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) };
   if (ac) opt.signal = ac.signal;
-  return fetch(srvUrl('net/' + path), opt).then(r => r.ok ? r.json() : Promise.reject(r.status)).finally(() => clearTimeout(tm));
+  // (2026-12-13, online stability: every answer and failure is noted, netlink.js netSaw: whether the server is down, a room gone)
+  const saw = (st, j) => { try { if (typeof netSaw === 'function') netSaw(path, st, j); } catch (e) {} };
+  return fetch(srvUrl('net/' + path), opt).then(r => { if (!r.ok) { saw(r.status); return Promise.reject(r.status); } return r.json().then(j => { saw(r.status, j); return j; }); }, e => { saw(0); throw e; }).finally(() => clearTimeout(tm));
 };
+// ONE PART AT A TIME (2026-12-13, online stability): a part of online play that throws is noted once a minute in the console and
+// skipped for that frame, so the rest (keys, snapshots, the hunt) keeps going
+const NET_TRY = {};
+function netTry(name, fn) {
+  try { return fn(); } catch (e) { const now = performance.now(); if (!(now - (NET_TRY[name] || -1e9) < 60000)) { NET_TRY[name] = now; console.warn('online part failed: ' + name, e); } }
+}
 // (2026-12-08: an address in this game, built from the page's own address. In the phone app with a newer website build a <base>
 // tag points relative addresses at the website, and 'index.html?join=...' would leave the app for the phone's browser)
 const zchHref = rel => new URL(rel, location.href).href;
@@ -156,31 +166,57 @@ const netGuestActor = (w, gid) => w && w.actors.find(a => a.netGid === gid && !a
 function netHostTick(game, w, dt) {
   const N = game.net; if (!N || N.role !== 'host') return;
   N.pollT -= dt; N.sendT -= dt; N.helloT -= dt;
-  const lost = e => { if (e === 404 && game.net === N) netRoomLost(game); };   // (the room is gone: the server restarted or it sat idle too long)
+  // (2026-12-13: a room gone because the game server restarted is opened again with the same code, netlink.js netRoomGone)
+  const lost = e => { if (e === 404 && game.net === N) { if (typeof netRoomGone === 'function') netRoomGone(game, N); else netRoomLost(game); } };   // (the room is gone: the server restarted or it sat idle too long)
   if (N.helloT <= 0 && !N.hbusy) {   // (who is in: a new friend can arrive at any time)
     N.helloT = NET.hello; N.hbusy = true;
-    netApi('hello?room=' + N.room).then(list => { if (game.net !== N) return; for (const h of list || []) if (h && h.hello && h.hello.profile && !N.guests[h.gid]) netGuestJoined(game, h.gid, h.hello.profile); }).catch(lost).finally(() => { N.hbusy = false; });
+    // (2026-12-12, invasion lag: friends already in the room are named in 'known', so the server leaves their whole profile out of
+    // the answer (it was 3 KB per friend, 2.5 times a second); 'ws' says which friends are on the fast connection, netlink.js)
+    netApi('hello?room=' + N.room + '&known=' + Object.keys(N.guests).join(',')).then(list => { if (game.net !== N) return; for (const h of list || []) { if (!h) continue; if (N.guests[h.gid]) N.guests[h.gid].ws = !!h.ws; else if (h.hello && h.hello.profile) netGuestJoined(game, h.gid, h.hello.profile); } }).catch(lost).finally(() => { N.hbusy = false; });
   }
   const gs = Object.values(N.guests); if (!gs.length) return;
+  // (the open line, netlink.js: only while friends are in)
+  if (typeof netWsTick === 'function') netWsTick(game, N);
   if (N.pollT <= 0 && !N.busy) {
-    N.pollT = NET.poll; N.busy = true;
+    // (2026-12-12: with the fast connection up, friends' keys come pushed (netlink.js) and this poll only notices who left,
+    // and picks up the keys of a friend still on an older game, four times a second)
+    N.pollT = N.wsUp ? NETWS.inPoll : NET.poll; N.busy = true;
     netApi('in?room=' + N.room).then(map => {
       if (game.net !== N) return; const now = performance.now();
       for (const G of Object.values(N.guests)) {
         const list = map && map[G.gid];
-        if (list === undefined) { netGuestGone(game, G.gid); continue; }   // (they left: Esc or closed the tab)
-        if (list.length) G.lastIn = now; else if (now - G.lastIn > NET.gone) { netGuestGone(game, G.gid); continue; }   // (silent: crashed or lost the network)
-        for (const i of list) { for (const t of i.tm || []) netTradeMsg(game, G.gid, t); for (const d of i.dm || []) netDuelMsg(game, G.gid, d); if (i.ch !== undefined) netChatHeard(game, G.gid, i.ch); if (i.fm) netFarmHelp(game, G.gid); if (i.cx) netPlayMsg(game, G.gid, i.cx); if (i.mx === undefined) continue;   // (a trade move on its own)
-          G.inp = i; if (i.ack) G.rw = G.rw.filter(e => e.n > i.ack); if (i.prof) netGuestProfile(game, G.gid, i.prof); for (const k of ['atk', 'dash', 'layer', 'fsel', 'veh']) if (i[k]) G.edges[k] = true; (i.spell || []).forEach((s, j) => { if (s) G.edges['s' + j] = true; }); }
+        // (2026-12-13: not while the server is down or friends are finding a reopened room, netlink.js netHolding)
+        const held = typeof netHolding === 'function' && netHolding(game);
+        if (list === undefined) { if (!held) netGuestGone(game, G.gid); continue; }   // (they left: Esc or closed the tab)
+        // (silent: crashed or lost the network. 2026-12-13: waited for 15 s, a minute for a friend who said they stepped away
+        // (netlink.js netDropAfter), as phones drop their signal for 5-10 s often)
+        if (list.length) G.lastIn = now; else if (now - G.lastIn > (typeof netDropAfter === 'function' ? netDropAfter(G) : NET.gone) && !held) { netGuestGone(game, G.gid); continue; }
+        for (const i of list) netHostInput(game, G, i);
       }
     }).catch(lost).finally(() => { N.busy = false; });
   }
-  netDuelTick(game, w, dt);   // a friendly duel (netduel.js)
-  netBossTick(game, w, dt);   // a party boss hunt (netboss.js)
-  netPetsTick(game, w, dt);   // each friend's own pets and partner (netpets.js)
-  netPlayTick(game, w, dt);   // run requests, fishing, loot rolls (netplay.js)
+  // (2026-12-13: each part on its own, netTry: one that breaks is noted and skipped, and the rest of the online play goes on)
+  netTry('duel', () => netDuelTick(game, w, dt));   // a friendly duel (netduel.js)
+  netTry('boss', () => netBossTick(game, w, dt));   // a party boss hunt (netboss.js)
+  netTry('pets', () => netPetsTick(game, w, dt));   // each friend's own pets and partner (netpets.js)
+  netTry('play', () => netPlayTick(game, w, dt));   // run requests, fishing, loot rolls (netplay.js)
   // (2026-12-08: one snapshot on its way at a time, so a slow upload can't pile them up and starve the polls)
-  if (N.sendT <= 0 && !N.sendBusy) { N.sendT = NET.send; N.sendBusy = true; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost).finally(() => { N.sendBusy = false; }); }
+  // (2026-12-12: over the fast connection each snapshot is pushed at once; one is skipped only while the last ones are still
+  // leaving a slow phone, so they never pile up)
+  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (N.ws.bufferedAmount < NETWS.maxBuf) N.ws.send(JSON.stringify(netSnapshot(game, w))); }
+  else if (N.sendT <= 0 && !N.sendBusy) { N.sendT = NET.send; N.sendBusy = true; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost).finally(() => { N.sendBusy = false; }); }
+}
+// one message from a friend (their keys, a trade move, a chat line), whichever way it came: the keys poll or the fast connection
+function netHostInput(game, G, i) {
+  if (!i) return;
+  // (2026-12-13: numbered messages, sent until the host has them, each taken once and in order: netlink.js SURE DELIVERY)
+  if (i.sq && typeof netHostOutbox === 'function') netHostOutbox(game, G, i.sq);
+  for (const t of i.tm || []) netTradeMsg(game, G.gid, t); for (const d of i.dm || []) netDuelMsg(game, G.gid, d); if (i.ch !== undefined) netChatHeard(game, G.gid, i.ch); if (i.fm) netFarmHelp(game, G.gid); if (i.cx) netPlayMsg(game, G.gid, i.cx);
+  // (a trade move on its own)
+  if (i.mx === undefined) return;
+  // (an invader's own place on their screen, netlink.js: taken before the keys, so a swing starts where they stood)
+  if (i.px != null && typeof netPredTake === 'function') netPredTake(game, G, i);
+  G.inp = i; if (i.ack) G.rw = G.rw.filter(e => e.n > i.ack); if (i.prof) netGuestProfile(game, G.gid, i.prof); for (const k of ['atk', 'dash', 'layer', 'fsel', 'veh']) if (i[k]) G.edges[k] = true; (i.spell || []).forEach((s, j) => { if (s) G.edges['s' + j] = true; });
 }
 // a friend is in: they get the lowest free player number (2 to 4) and walk in beside you
 function netGuestJoined(game, gid, prof) {
@@ -305,14 +341,19 @@ function netSlim(e) {
 }
 function netSnapshot(game, w) {
   const p = w.player, gs = w.actors.filter(a => a.netGid && !a.remove), heroes = [p, ...gs].filter(Boolean), near = a => heroes.some(h => Math.abs(a.x - h.x) < NET.near.x && Math.abs(a.y - h.y) < NET.near.y);
-  const N = game.net, sendHost = !(N.hostT > 0); if (sendHost) N.hostT = NET.hostEvery; else N.hostT -= NET.send;
+  const N = game.net; let sendHost = !(N.hostT > 0); if (sendHost) N.hostT = NET.hostEvery; else N.hostT -= NET.send;
+  // (2026-12-12: the townsfolk's jobs and lines keep their 2 s round; the profiles below may skip theirs)
+  const sendNf = sendHost;
   const rw = {}; for (const G of netGuestList(game)) rw[G.gid] = G.rw;
-  const profs = sendHost ? Object.fromEntries(netGuestList(game).map(G => [G.gid, G.prof])) : undefined;   // (so each friend can draw the others)
+  let profs = sendHost ? Object.fromEntries(netGuestList(game).map(G => [G.gid, G.prof])) : undefined;   // (so each friend can draw the others)
+  // (2026-12-12, invasion lag: when every friend gets every snapshot (the fast connection), the profiles (10-20 KB) go only
+  // when one changed, netlink.js; friends still on the keys poll get them every 2 s as before)
+  if (sendHost && typeof netProfilesSame === 'function' && netProfilesSame(game, N, profs)) { sendHost = false; profs = undefined; }
   if (!netShareable(w)) return { at: performance.now(), clock: game.profile.clock, host: sendHost ? game.profile : undefined, gp: profs, away: true, acts: [], fl: [], rw, trades: Object.values(N.trades || {}) };   // (indoors: friends wait outside)
   const acts = w.actors.filter(a => !a.remove && (a.kind === 'player' || a.kind === 'monster' || a.kind === 'npc') && near(a)).map(a => ({
     i: netIdOf(a), k: a.kind, who: a === p ? 'h' : a.netGid || 0, sp: a.sp, tr: a.tier, npc: a.npc, pid: a.heroPartner ? (partnerOf(game.profile) || {}).id : a.netPartner || 0, ppt: a.heroPartner ? (partnerOf(game.profile) || {}).paint : a.netPartner ? a.netPaint : undefined, pet: !!a.pet && !a.heroPartner && !a.netPartner, nb: !!a.npcBody,
     x: Math.round(a.x), y: Math.round(a.y), z: Math.round(a.z || 0), d: a.dir, an: a.anim, t: Math.round(a.t || 0), am: a.animMul > 1 ? Math.round(a.animMul * 100) / 100 : undefined, lp: a.loop, hp: Math.round(a.hp), mh: a.maxHp, mp: Math.round(a.mp || 0), mm: a.maxMp,
-    dd: !!a.dead, lv: a.kind === 'player' ? a.lv : undefined, lc: a.kind === 'player' ? a.layerChoice : undefined, gq: a.kind === 'player' && a.gstPct < 100 ? a.gstPct : undefined, ct: a.kind === 'player' && a.counterT > 0 ? Math.round(a.counterT) : undefined, cw: a.crushWind > 0 ? Math.round(a.crushWind) : undefined, fg: a.fgUp > 0 ? Math.round(a.fgSt) : undefined, wu: a.kind === 'monster' && a.windup ? [Math.round(a.windup.t), a.windup.small ? 1 : 0] : undefined, ss: a.kind === 'monster' && a.status ? Object.keys(a.status).filter(k => a.status[k]).map(k => { const v = a.status[k], t = typeof v === 'number' ? v : v && v.t; return t > 0 && t < 1e6 ? `${k}:${Math.round(t)}` : k; }).join(',') || undefined : undefined,   /* (with the ms left, so a friend sees the status timer lines: statustimer.js) */ ru: a.rushUntil > performance.now() ? Math.round(a.rushUntil - performance.now()) : undefined, rc: a.rushUntil > performance.now() ? a.rush || 0 : undefined, fr: a.foeRole || undefined, fa: a.arAim > 0 && a.arAt ? [Math.round(a.arAim), Math.round(a.arAt.x), Math.round(a.arAt.y)] : a.shCast > 0 ? [Math.round(a.shCast)] : undefined, fc: a.fcCharge ? [+a.fcCharge.dx.toFixed(3), +a.fcCharge.dy.toFixed(3), Math.round(a.fcCharge.len), a.fcCharge.wind ? Math.round(a.fcCharge.t) : -1] : undefined, lb: a.label || (a.heroPartner ? (partnerOf(game.profile) || {}).name : undefined), mk: a.netGid ? a.marker : undefined, b: !!a.boss, kt: a.kit || undefined, wk: a.wildKit || undefined, sc: a.scale, al: !!a.ally, tc: Math.round(a.transcend || 0), le: a.layerEl, dr: a.driving || null, vd: a.vDir, vl: a.driving ? (a.vLook || (a === p ? [garageOf(game.profile).paint[a.driving], garageOf(game.profile).tint[a.driving]] : undefined)) : undefined, rd: !!a.riding, st: a.state, rh: a.kind === 'player' && a.dead ? Math.round(a.reviveHold || 0) : undefined, nf: sendHost && (a.role || a.wanderer || a.storyNpc) ? netNpcInfo(a) : undefined })).map(netSlim);
+    dd: !!a.dead, lv: a.kind === 'player' ? a.lv : undefined, lc: a.kind === 'player' ? a.layerChoice : undefined, gq: a.kind === 'player' && a.gstPct < 100 ? a.gstPct : undefined, ct: a.kind === 'player' && a.counterT > 0 ? Math.round(a.counterT) : undefined, cw: a.crushWind > 0 ? Math.round(a.crushWind) : undefined, fg: a.fgUp > 0 ? Math.round(a.fgSt) : undefined, wu: a.kind === 'monster' && a.windup ? [Math.round(a.windup.t), a.windup.small ? 1 : 0] : undefined, ss: a.kind === 'monster' && a.status ? Object.keys(a.status).filter(k => a.status[k]).map(k => { const v = a.status[k], t = typeof v === 'number' ? v : v && v.t; return t > 0 && t < 1e6 ? `${k}:${Math.round(t)}` : k; }).join(',') || undefined : undefined,   /* (with the ms left, so a friend sees the status timer lines: statustimer.js) */ ru: a.rushUntil > performance.now() ? Math.round(a.rushUntil - performance.now()) : undefined, rc: a.rushUntil > performance.now() ? a.rush || 0 : undefined, fr: a.foeRole || undefined, fa: a.arAim > 0 && a.arAt ? [Math.round(a.arAim), Math.round(a.arAt.x), Math.round(a.arAt.y)] : a.shCast > 0 ? [Math.round(a.shCast)] : undefined, fc: a.fcCharge ? [+a.fcCharge.dx.toFixed(3), +a.fcCharge.dy.toFixed(3), Math.round(a.fcCharge.len), a.fcCharge.wind ? Math.round(a.fcCharge.t) : -1] : undefined, lb: a.label || (a.heroPartner ? (partnerOf(game.profile) || {}).name : undefined), mk: a.netGid ? a.marker : undefined, b: !!a.boss, kt: a.kit || undefined, wk: a.wildKit || undefined, sc: a.scale, al: !!a.ally, tc: Math.round(a.transcend || 0), le: a.layerEl, dr: a.driving || null, vd: a.vDir, vl: a.driving ? (a.vLook || (a === p ? [garageOf(game.profile).paint[a.driving], garageOf(game.profile).tint[a.driving]] : undefined)) : undefined, rd: !!a.riding, st: a.state, rh: a.kind === 'player' && a.dead ? Math.round(a.reviveHold || 0) : undefined, nf: sendNf && (a.role || a.wanderer || a.storyNpc) ? netNpcInfo(a) : undefined })).map(netSlim);
   const fl = []; for (const f of w.floats || []) if (!f.netSent) { f.netSent = true; fl.push({ x: Math.round(f.x), y: Math.round(f.y), s: f.str, c: f.col, z: f.size }); }
   const vis = netVisPack(w, near);
   const me = {}; for (const a of gs) { const o = {}; for (const k of NET_ME) if (a[k] !== undefined) o[k] = a[k]; me[a.netGid] = JSON.parse(netPackJSON(o, w)); }
@@ -408,14 +449,15 @@ function netGuestBoot(game) {
     game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
     addEventListener('pagehide', () => { if (!game.net.lost) navigator.sendBeacon(srvUrl(`net/leave?who=guest&gid=${gid}&room=${room}`)); });   // (closing the tab steps out of the room at once)
     setInterval(() => { const M = game.net; if (M && !M.lost && performance.now() - (M.sentAt || 0) > 900) { M.sentAt = performance.now(); netApi(IN, { mx: 0, my: 0, ack: M.ack }).catch(() => {}); } }, 1000);   // (a heartbeat while this tab is in the background and draws no frames, so the host doesn't think you left)
-  }).catch(e => { game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
+  }).catch(e => { game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
   delete game.profile.invasion;
   return true;
 }
 // each guest frame (main.js, in place of the world's own update): send keys, fetch the newest snapshot, move toward it
 function netGuestFrame(game, dt) {
   const N = game.net, w = game.world; if (!w) return;
-  netRollKeys(game); netChatKeys(game); netEmoteKeys(game); netSpectateKeys(game, w);   // the quick-chat and emote wheels first (their Esc only closes them), and whom to watch while down (netparty.js, netquest.js)
+  if (typeof netWsTick === 'function') netWsTick(game, N);
+  netTry('roll', () => netRollKeys(game)); netTry('chat', () => netChatKeys(game)); netTry('emote', () => netEmoteKeys(game)); netTry('watch', () => netSpectateKeys(game, w));   // the quick-chat and emote wheels first (their Esc only closes them), and whom to watch while down (netparty.js, netquest.js)
   if (hit('Escape') || N.lost > 2500) { if (!N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); return; }   // (leaving frees the room for you to rejoin; the host keeps it)
   if (N.lost) { N.lost += dt; return; }
   if (N.wObj && (game.world !== N.wObj || game.scene !== 'world')) { game.world = N.wObj; game.scene = 'world'; game.outside = null; game.toast('Only the host decides where you go · Esc leaves the room', '#ffb07a'); return; }   // (a door, a raid or a ferry tried to take you somewhere on your own)
@@ -428,17 +470,28 @@ function netGuestFrame(game, dt) {
   if (N.sendT <= 0) { N.sendT = NET.inSend; N.sentAt = performance.now(); netApi(N.IN, { mx: pad.mx, my: pad.my, block: pad.block, lh: !!pad.layerHeld, atk: !!H.atk, dash: !!H.dash, layer: !!H.layer, fsel: !!H.fsel, veh: !!H.veh, rv: isDown('Enter'), spell: H.spell || [false, false, false], ack: N.ack, prof: N.profDirty ? netMine(game) : undefined }).catch(() => {}); N.held = {}; N.profDirty = false; }
   netGuestPoll(game, 0);
   if (N.snap) netApply(game, w, N.snap, dt);
-  netGuestTitles(game, dt);   // titles, the party ones too, on your own save (netsocial.js)
+  netTry('titles', () => netGuestTitles(game, dt));   // titles, the party ones too, on your own save (netsocial.js)
   for (const a of w.actors) a.t = (a.t || 0) + dt;
-  netAgeVis(w, dt);
+  netTry('vis', () => netAgeVis(w, dt));
   w.floats = (w.floats || []).filter(f => (f.t += dt) < 900); for (const f of w.floats) { f.y -= dt * 0.03; f.x += (f.vx || 0) * dt / 1000; }
 }
 // fetch the newest snapshot (each guest frame, and the trade window while it is open); the trades in it are kept at once
 // (only answers that bring nothing new count as the host going quiet: a guest tab that sat in the background isn't the host's fault)
 function netGuestPoll(game, dt) {
-  const N = game.net; N.pollT -= dt; if (N.pollT > 0 || N.busy) return;
+  const N = game.net; N.pollT -= dt;
+  // (2026-12-12: on the fast connection the snapshots come pushed, netlink.js; only the host going quiet is watched for here)
+  if (N.wsUp) { if (!N.slow && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } return; }
+  if (N.pollT > 0 || N.busy) return;
   N.pollT = NET.poll; N.busy = true;
-  netApi('snap?room=' + N.room).then(s => { if (s && (!N.snap || s.at !== N.snap.at)) { N.snap = s; N.trades = s.trades || []; N.duel = s.duel || null; N.pqShown = s.pq || []; N.heard = performance.now(); N.slow = false; netTradeOffered(game); netDuelHeard(game, s); netChatFromSnap(game, s); } else if (!N.slow && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } }).catch(e => { if (e === 404 && !N.lost) { N.lost = 1; game.toast('The host closed the room · back to the title', '#ff9a8a'); } }).finally(() => { N.busy = false; });
+  netApi('snap?room=' + N.room).then(s => { if (!netGuestSnap(game, N, s) && !N.slow && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } }).catch(e => { if (e === 404 && !N.lost) { if (typeof netGuestRoomGone === 'function') netGuestRoomGone(game, N, 404); else { N.lost = 1; game.toast('The host closed the room · back to the title', '#ff9a8a'); } } }).finally(() => { N.busy = false; });
+}
+// a new snapshot from the host, polled or pushed: kept as the one to draw (true), or false when it brings nothing new
+function netGuestSnap(game, N, s) {
+  if (!s || (N.snap && s.at === N.snap.at)) return false;
+  // (pushed snapshots can come two in one frame: the words, numbers and sounds of one not drawn yet ride on in the next)
+  const P = N.snap; if (P && P !== N.applied && !P.away && !s.away) { if (P.fl && P.fl.length) s.fl = P.fl.concat(s.fl || []); if (P.sx && P.sx.length) s.sx = P.sx.concat(s.sx || []); }
+  N.snap = s; N.trades = s.trades || []; N.duel = s.duel || null; N.pqShown = s.pq || []; N.heard = performance.now(); N.slow = false; netTradeOffered(game); netDuelHeard(game, s); netChatFromSnap(game, s);
+  return true;
 }
 // a guest hears the duel news, and a challenge addressed to them opens its Y / N box
 function netDuelHeard(game, s) {
@@ -538,7 +591,9 @@ function netApply(game, w, S, dt) {   // (w can change: the host went down a bla
     w.shake = S.shake || 0; w.flash = S.flash; w.spellName = S.spell; w.rift = S.rift || null;
     if (S.ob) netObjApply(game, w, S.ob);
   }
-  for (const a of w.actors) if (a.tx != null) { a.x += (a.tx - a.x) * NET.lerp; a.y += (a.ty - a.y) * NET.lerp; }
+  // (2026-12-12: the easing toward the host's places is by time, not by frame, so a 30 fps phone sees the same glide as a PC)
+  const ease = 1 - Math.pow(1 - NET.lerp, Math.min(100, Math.max(0, dt || 0)) / 16.7);
+  for (const a of w.actors) if (a.tx != null) { a.x += (a.tx - a.x) * ease; a.y += (a.ty - a.y) * ease; }
   if (!w.player) w.player = w.actors[0] || w.player;
 }
 // the guest's share of the fight, into their own save (with their own clock, not the host's)

@@ -79,7 +79,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         def out(obj, raw=None, code=200):
             b = raw if raw is not None else json.dumps(obj).encode()
             self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
-        if u.path == '/net/ping': return out({ 'ok': True })   # a no-op the test harness (tools/test/coop_harness.js __wait) polls to pass time
+        if u.path == '/net/ping': return out({ 'ok': True })
+        # (2026-12-13: which start of this server this is; a game that finds its room gone asks, and a new one means the server
+        # restarted, so it reopens the room or rejoins it instead of giving up, js/netlink.js)
+        if u.path == '/net/boot': return out({ 'boot': NET_BOOT })   # a no-op the test harness (tools/test/coop_harness.js __wait) polls to pass time
         if u.path == '/net/addr':   # this computer's addresses on the home network, for the Log's HOST CODE tab
             global NET_IPS
             if NET_IPS is None:   # (looked up once: the lookup is slow on Windows)
@@ -89,13 +92,16 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             ips = NET_IPS
             return out({ 'ips': ips if self.server.server_address[0] == '0.0.0.0' and not PUBLIC else [], 'port': self.server.server_address[1] })
         with NET_LOCK:
-            for k in [k for k, v in ROOMS.items() if time.time() - v['seen'] > 600]: del ROOMS[k]   # (rooms nobody has touched for 10 minutes close)
+            for k in [k for k, v in ROOMS.items() if time.time() - v['seen'] > 600]: ws_close_room(ROOMS.pop(k))   # (rooms nobody has touched for 10 minutes close)
             if u.path == '/net/host' and method == 'POST':
                 if len(ROOMS) >= ROOMS_MAX: return out({ 'error': 'the server is full, try again soon' }, code=503)
-                code = ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(4))
+                # (2026-12-13, online stability: want=CODE asks for that code back, the host's game reopening its room after this
+                # server restarted, so the friends' and invader's games find it again; given when it is free)
+                want = (q.get('want') or [''])[0].upper()
+                code = want if len(want) == 4 and want.isalpha() and want not in ROOMS else ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(4))
                 while code in ROOMS: code = ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(4))
-                ROOMS[code] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': time.time() }
-                return out({ 'room': code })
+                ROOMS[code] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': time.time(), 'proto': net_proto(body) }
+                return out({ 'room': code, 'boot': NET_BOOT })
             # INVASIONS (js/invasion.js, 2026-12-01): a host who signed the Pact of the Gods marks their room open to invaders
             #   GET /net/invfind?lv=L[&not=ROOM][&claim=1] -> {room, seed, name, lv} the open world waiting longest, for an invader of level L
             #   (404: none). claim=1 (2026-12-04, the background search): the world is held for that invader for 20 s, so two
@@ -117,7 +123,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 me = (q.get('me') or [''])[0][:24]
                 for k in [k for k, v in INV_PAIRS.items() if now > v['until']]: del INV_PAIRS[k]
                 for k in [k for k, v in INV_SEEKERS.items() if now - v['seen'] > 8]: del INV_SEEKERS[k]
-                pact = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and k != skip and now - v.get('hseen', v['seen']) < 8
+                # (2026-12-13: pv/pmin, the hunter's game version: only worlds whose game can play with theirs, net_fits)
+                mine_p = net_proto_q(q)
+                pact = [(k, v['inv']) for k, v in ROOMS.items() if v.get('inv') and k != skip and now - v.get('hseen', v['seen']) < 8 and net_fits(v.get('proto', (1, 1)), mine_p)
                         and sum(1 for g in v['guests'].values() if now - g['seen'] < 5) < NET_GUESTS]
                 ready = [(k, I) for k, I in pact if not I.get('busy') and now - I.get('claimed', 0) >= 20
                          and not any(now - g['seen'] < 5 and g.get('inv') for g in ROOMS[k]['guests'].values())]
@@ -179,16 +187,35 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             # whose host spoke in the last 8 s; a guest still polling a room whose host closed the game no longer keeps it 'open')
             if u.path == '/net/hello' or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST'): R['hseen'] = time.time()
             live = { k: g for k, g in G.items() if time.time() - g['seen'] < 5 }   # (a guest counts as there while their keys keep coming)
-            full = len(live) >= NET_GUESTS
+            # (2026-12-13: a friend whose phone lost its signal keeps their place 20 s, like an invader, so they can come back as the
+            # same player; the host's game waits 15 s for them, js/net.js NET.drop)
+            kept = { k: g for k, g in G.items() if time.time() - g['seen'] < 20 }
+            full = len(kept) >= NET_GUESTS
             if u.path == '/net/info': return out(None, R['info'][:-1] + b', "full": true}' if full and R['info'].endswith(b'}') else R['info'])
             if u.path == '/net/join' and method == 'POST':
                 # (guests who vanished without a word make room; an invader keeps their place 20 s, the hunt's reconnect grace,
                 # js/invasion.js INV.grace, 2026-12-03)
-                for k in [k for k in G if k not in live and not (G[k].get('inv') and time.time() - G[k]['seen'] < 20)]: del G[k]
-                if full: return out({ 'error': 'room full' }, code=409)
-                R['next'] += 1; new = 'g%d' % R['next']
-                G[new] = { 'hello': body, 'inq': [], 'seen': time.time(), 'inv': b'"invasion":1' in body }; return out({ 'ok': True, 'gid': new })   # (inv: an invader, js/invasion.js)
-            if u.path == '/net/hello': return out(None, b'[' + b','.join(b'{"gid":"' + k.encode() + b'","hello":' + g['hello'] + b'}' for k, g in live.items()) + b']')
+                for k in [k for k in G if k not in kept]:
+                    g = G.pop(k)
+                    if g.get('ws'): g['ws'].close()
+                # (2026-12-13: want=GID, a friend coming back after a lost signal or a server restart, gets their own place back)
+                want = (q.get('want') or [''])[0]
+                back = want if want[:1] == 'g' and want[1:].isdigit() and len(want) < 8 else ''
+                if back and back in G:
+                    g = G.pop(back)
+                    if g.get('ws'): g['ws'].close()
+                if full and not back: return out({ 'error': 'room full' }, code=409)
+                # (2026-12-13: games too far apart in version to play together, js/netlink.js NET_PROTO; 426 says update)
+                if not net_fits(R.get('proto', (1, 1)), net_proto(body)): return out({ 'error': 'version', 'host': R.get('proto', (1, 1))[0] }, code=426)
+                if back: new = back; R['next'] = max(R['next'], int(back[1:]))
+                else: R['next'] += 1; new = 'g%d' % R['next']
+                G[new] = { 'hello': body, 'inq': [], 'seen': time.time(), 'inv': b'"invasion":1' in body }   # (inv: an invader, js/invasion.js)
+                return out({ 'ok': True, 'gid': new, 'boot': NET_BOOT, 'hp': list(R.get('proto', (1, 1))) })
+            # (2026-12-12, invasion lag: friends the host already has, named in known=g1,g2, come without their whole profile;
+            # ws:1 marks a friend on the open line, /net/ws)
+            if u.path == '/net/hello':
+                known = set(((q.get('known') or [''])[0]).split(','))
+                return out(None, b'[' + b','.join(b'{"gid":"' + k.encode() + b'"' + (b',"ws":1' if g.get('ws') and g['ws'].open else b'') + (b'' if k in known else b',"hello":' + g['hello']) + b'}' for k, g in live.items()) + b']')
             if u.path == '/net/in' and method == 'POST':
                 g = G.get(gid)
                 if not g: return out({ 'error': 'not in this room' }, code=410)
@@ -197,13 +224,85 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 parts = []
                 for k, g in G.items(): parts.append(b'"' + k.encode() + b'":[' + b','.join(g['inq']) + b']'); g['inq'] = []
                 return out(None, b'{' + b','.join(parts) + b'}')
-            if u.path == '/net/snap' and method == 'POST': R['snap'] = body; return out({ 'ok': True })
+            if u.path == '/net/snap' and method == 'POST':
+                R['snap'] = body
+                for g in G.values():   # (friends on the open line get it pushed, from a host on an older game too)
+                    if g.get('ws'): g['ws'].send(body, latest=True)
+                return out({ 'ok': True })
             if u.path == '/net/snap': return out(None, R['snap'])
             if u.path == '/net/leave' and method == 'POST':
-                if (q.get('who') or [''])[0] == 'guest': G.pop(gid, None)
-                else: ROOMS.pop(room, None)
+                if (q.get('who') or [''])[0] == 'guest':
+                    g = G.pop(gid, None)
+                    if g and g.get('ws'): g['ws'].close()
+                else: ws_close_room(ROOMS.pop(room, None))
                 return out({ 'ok': True })
         return out({ 'error': 'bad request' }, code=400)
+
+    # THE OPEN LINE (2026-12-12, the user: invading "was so laggy it was unplayable"; js/netlink.js). One WebSocket per player
+    # that stays open, so nothing waits to be asked for:
+    #   GET /net/ws?room=R          the host's line: each message from it is a snapshot (kept as /net/snap's, and pushed to every
+    #                               friend on a line); to it come the friends' keys as {"g": GID, "i": keys}
+    #   GET /net/ws?room=R&gid=G    a friend's line: each message from it is their keys (pushed to the host's line, or queued for
+    #                               /net/in when the host has none); to it come the host's snapshots
+    # 'p' is a keep-alive and is dropped. A friend slow to read gets the newest snapshot, not a pile of old ones.
+    def _ws(self):
+        import base64, hashlib, time, urllib.parse
+        u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+        room = (q.get('room') or [''])[0].upper(); gid = (q.get('gid') or [''])[0]
+        key = self.headers.get('Sec-WebSocket-Key', '')
+        if 'websocket' not in (self.headers.get('Upgrade') or '').lower() or not key: return self.send_error(400)
+        with NET_LOCK:
+            R = ROOMS.get(room)
+            if not R or (gid and gid not in R['guests']): return self.send_error(404)
+        accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+        self.close_connection = True
+        # (2026-12-13: messages squeezed when the browser offers it (permessage-deflate): a snapshot is ~75% smaller (5.8 KB to 1.5 KB measured). Each one on
+        # its own (no_context_takeover), so a dropped or skipped snapshot never spoils the next)
+        deflate = 'permessage-deflate' in (self.headers.get('Sec-WebSocket-Extensions') or '')
+        self.send_response(101); self.send_header('Upgrade', 'websocket'); self.send_header('Connection', 'Upgrade'); self.send_header('Sec-WebSocket-Accept', accept)
+        if deflate: self.send_header('Sec-WebSocket-Extensions', 'permessage-deflate; server_no_context_takeover; client_no_context_takeover')
+        self.end_headers(); self.wfile.flush()
+        self.connection.settimeout(WS_IDLE)
+        # (small messages leave at once instead of being held back to be bundled with the next one: ~30 ms each otherwise)
+        try: self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError: pass
+        c = WsConn(self.connection, deflate)
+        with NET_LOCK:
+            R = ROOMS.get(room); g = (R['guests'].get(gid) if R else None) if gid else None
+            if not R or (gid and not g): c.close(); return
+            holder = g if gid else R
+            old = holder.get('ws'); holder['ws'] = c
+            if gid: g['seen'] = time.time()
+        if old: old.close()
+        try:
+            while c.open:
+                op, data = ws_read(self.rfile, BODY_MAX, c)
+                if op is None: break
+                if data == b'p': continue
+                now = time.time()
+                with NET_LOCK:
+                    R = ROOMS.get(room)
+                    if not R: break
+                    if not gid and R.get('ws') is not c: break
+                    R['seen'] = now
+                    if not gid:
+                        R['hseen'] = now; R['snap'] = data
+                        for g in R['guests'].values():
+                            if g.get('ws'): g['ws'].send(data, latest=True)
+                    else:
+                        g = R['guests'].get(gid)
+                        if not g or g.get('ws') is not c: break
+                        g['seen'] = now
+                        h = R.get('ws')
+                        if h and h.open: h.send(b'{"g":"' + gid.encode() + b'","i":' + data + b'}')
+                        else: g['inq'].append(data); g['inq'] = g['inq'][-60:]
+        except (OSError, ValueError): pass
+        finally:
+            c.close()
+            with NET_LOCK:
+                R = ROOMS.get(room)
+                holder = R and (R['guests'].get(gid) if gid else R)
+                if holder and holder.get('ws') is c: holder.pop('ws', None)
 
     # A COPY OF THE SAVE ON DISK: the game keeps its save in the browser's storage, which has come back empty after app restarts.
     # Each save is also posted here and written to saves/slot_<port>.json (the previous one kept as .bak), and the game reads it
@@ -368,6 +467,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     def _rank(self, method):
         import json, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
+        if u.path in ('/rank/journey', '/rank/score'): return self._rank2(method, u, q)
         n = int(self.headers.get('Content-Length') or 0)
         if n > 8 << 10: self.close_connection = True; return self.send_error(413)
         body = self.rfile.read(n) if n else b''
@@ -422,6 +522,120 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if rid not in L: return out({ 'ok': True, 'place': len(L) + 1 })
             mine = L[rid]; place = 1 + sum(1 for e in L.values() if (e['days'], e.get('playMs') or 0) < (mine['days'], mine.get('playMs') or 0))
             return out({ 'ok': True, 'place': place })
+
+    # THE RANKING IN FOUR GROUPS (2026-12-12, a player: "the first 3 leaderboard categories have quite a bit of overlap", asking for
+    # Ascension, card collection, Tower and PvP; the user picked four groups, BUILD IT). js/rank.js.
+    #   JOURNEY  the three finish lines above as one board: a hero is ranked by how many of the three it has reached, then by the
+    #            days to the last of them, then play time. It reads the same saved lines (zch_rank), so old results still count.
+    #     GET  /rank/journey[?rid=R]  -> { top: [{ name, cls, playMs, story|lv100|ch6: { days, est } }], n, place }
+    #     POST /rank/journey { rid, name, cls, lines: { story|lv100|ch6: { days, playMs, est } } } -> { ok, place }
+    #   SCORES   one number each, higher is better, a tie goes to whoever reached it first (Upstash key zch_score):
+    #            asc (Ascension level), tower (best Abyss Tower floor), arena (best Ranked Arena RP, against CPU rivals),
+    #            book (Monster Book pages, out of tot).
+    #     GET  /rank/score?board=B[&rid=R] -> { board, top: [{ name, cls, lv, n, tot }], n, place, mine }
+    #     POST /rank/score { rid, board, name, cls, lv, n, tot, playMs } -> { ok, place }
+    def _rank2(self, method, u, q):
+        import json, time
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 8 << 10: self.close_connection = True; return self.send_error(413)
+        body = self.rfile.read(n) if n else b''
+        def out(obj, code=200):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        try: req = json.loads(body, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c))) if body else {}
+        except Exception: return out({ 'err': 'bad request' }, 400)
+        if not isinstance(req, dict): return out({ 'err': 'bad request' }, 400)
+        ip, now = market_ip(self), time.time()
+        if method == 'GET' and not market_rate('rank_list', ip, now, 60, RANK_LIST_MIN): return out({ 'err': 'Slow down a little: try again in a minute' }, 400)
+        if method == 'POST' and (not market_rate('rank_post', ip, now, 60, RANK_POST_MIN) or not market_rate('rank_postday', ip, now, 86400, RANK_POST_DAY)):
+            return out({ 'err': 'Slow down a little: try again later' }, 400)
+        rid = req.get('rid') if method == 'POST' else (q.get('rid') or [''])[0]
+        ok_rid = isinstance(rid, str) and 8 <= len(rid) <= 40 and all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in rid)
+        port = self.server.server_address[1]
+        with MARKET_LOCK:
+            global RANK_MEM, SCORE_MEM
+            if u.path == '/rank/journey':
+                f = os.path.join(ROOT, 'saves', 'rank_%d.json' % port)
+                if KV_URL:
+                    if RANK_MEM is None:
+                        try: v = kv(['GET', 'zch_rank'])
+                        except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
+                        RANK_MEM = json.loads(v) if v else {}
+                    R = RANK_MEM
+                else:
+                    try: R = json.loads(open(f, 'rb').read())
+                    except Exception: R = {}
+                if method == 'POST':
+                    if not ok_rid: return out({ 'err': 'bad entry' }, 400)
+                    lines = req.get('lines')
+                    if not isinstance(lines, dict) or not lines or any(k not in RANK_LINES for k in lines): return out({ 'err': 'bad entry' }, 400)
+                    Es = {}
+                    for line, v in lines.items():
+                        if not isinstance(v, dict): return out({ 'err': 'bad entry' }, 400)
+                        E = rank_entry({ 'rid': rid, 'name': req.get('name'), 'cls': req.get('cls'), 'days': v.get('days'), 'playMs': v.get('playMs'), 'est': v.get('est') })
+                        if isinstance(E, str): return out({ 'err': E }, 400)
+                        Es[line] = E
+                    known = any(rid in (R.get(line) or {}) for line in RANK_LINES)
+                    if not known and not market_rate('rank_new', ip, now, 86400, RANK_NEW_DAY): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
+                    changed = False
+                    for line, E in Es.items():
+                        L = R.setdefault(line, {}); old = L.get(rid)
+                        if not old or (E['days'], E['playMs']) < (old['days'], old.get('playMs') or 0):
+                            L[rid] = { 'name': E['name'], 'cls': E['cls'], 'days': E['days'], 'playMs': E['playMs'], 'at': int(now), 'est': E['est'] }; changed = True
+                        elif old.get('name') != E['name'] or old.get('cls') != E['cls']: old['name'], old['cls'] = E['name'], E['cls']; changed = True
+                    if changed:
+                        rank_trim(R)
+                        if KV_URL:
+                            try: kv(['SET', 'zch_rank', json.dumps(R)])
+                            except Exception as e: print('rank not saved to the database:', e, flush=True)
+                        else:
+                            os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+                            with open(tmp, 'w', encoding='utf-8') as o: json.dump(R, o)
+                            os.replace(tmp, f)
+                rows = rank_journey(R)
+                place = next((i + 1 for i, (k, _) in enumerate(rows) if k == rid), 0) if ok_rid else 0
+                if method == 'POST': return out({ 'ok': True, 'place': place })
+                return out({ 'top': [e for _, e in rows[:50]], 'n': len(rows), 'place': place })
+            # the score boards
+            board = str(req.get('board') if method == 'POST' else (q.get('board') or [''])[0])
+            if board not in SCORE_MAX: return out({ 'err': 'bad board' }, 400)
+            f = os.path.join(ROOT, 'saves', 'score_%d.json' % port)
+            if KV_URL:
+                if SCORE_MEM is None:
+                    try: v = kv(['GET', 'zch_score'])
+                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
+                    SCORE_MEM = json.loads(v) if v else {}
+                S = SCORE_MEM
+            else:
+                try: S = json.loads(open(f, 'rb').read())
+                except Exception: S = {}
+            L = S.setdefault(board, {})
+            order = lambda e: (-e.get('n', 0), e.get('at') or 0)
+            def place():
+                if not ok_rid or rid not in L: return 0
+                me = order(L[rid]); return 1 + sum(1 for e in L.values() if order(e) < me)
+            if method == 'GET':
+                rows = sorted(L.values(), key=order)[:50]
+                me = L.get(rid) if ok_rid else None
+                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot') } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
+            E = score_entry(board, req)
+            if isinstance(E, str): return out({ 'err': E }, 400)
+            if not ok_rid: return out({ 'err': 'bad entry' }, 400)
+            old = L.get(rid)
+            if not old and not market_rate('score_new', ip, now, 86400, RANK_NEW_DAY * 4): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
+            # (a score only goes up; the time is when this number was first reached, for the tie)
+            at = int(now) if not old or E['n'] > old.get('n', 0) else old.get('at') or int(now)
+            if old and E['n'] < old.get('n', 0): E['n'] = old['n']
+            E['at'] = at; L[rid] = E
+            if len(L) > SCORE_KEEP:
+                for k, _ in sorted(L.items(), key=lambda kv2: order(kv2[1]))[SCORE_KEEP:]: L.pop(k, None)
+            if KV_URL:
+                try: kv(['SET', 'zch_score', json.dumps(S)])
+                except Exception as e: print('score boards not saved to the database:', e, flush=True)
+            else:
+                os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as o: json.dump(S, o)
+                os.replace(tmp, f)
+            return out({ 'ok': True, 'place': place() })
 
     # THE HUNTERS BOARD (js/invasion.js RECORDS, 2026-12-02): invasion wins (survived + claimed), only for heroes whose player chose
     # to share. One entry per device id (rid). Kept in saves/invboard_<port>.json (the hosted server: the Upstash key zch_invboard).
@@ -575,6 +789,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/market/'): return self._market('GET')
         if self.path.startswith('/rank/'): return self._rank('GET')
         if self.path.startswith('/invboard/'): return self._invboard('GET')
+        if self.path.split('?')[0] == '/net/ws': return self._ws()
         if self.path.startswith('/net/'): return self._net('GET')
         if self.path.split('?')[0] == '/lag/get': return self._lag('GET')
         if self.path.split('?')[0] in ('/save', '/save/list', '/save/archive', '/save/share'): return self._save('GET')
@@ -883,6 +1098,50 @@ def rank_trim(R):   # each finish line keeps its best RANK_KEEP (fewest days, th
             for k, _ in drop: del L[k]   # (in place: the caller still holds this line's dict)
 
 
+RANK_LINES = ('story', 'lv100', 'ch6')
+
+
+def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most lines reached, then fewest days to the last, then play
+    J = {}
+    for line in RANK_LINES:
+        for rid, e in (R.get(line) or {}).items():
+            if not isinstance(e, dict): continue
+            j = J.setdefault(rid, { 'name': e.get('name'), 'cls': e.get('cls'), 'playMs': 0, '_at': 0 })
+            j[line] = { 'days': e.get('days') or 0, 'est': bool(e.get('est')) }
+            j['playMs'] = max(j['playMs'], e.get('playMs') or 0)
+            if (e.get('at') or 0) >= j['_at']: j['name'], j['cls'], j['_at'] = e.get('name'), e.get('cls'), e.get('at') or 0
+    key = lambda j: (-sum(1 for l in RANK_LINES if l in j), max(j[l]['days'] for l in RANK_LINES if l in j), j['playMs'])
+    rows = sorted(J.items(), key=lambda kv2: key(kv2[1]))
+    for _, j in rows: j.pop('_at', None)
+    return rows
+
+
+# the score boards (2026-12-12): the most each may hold, and the least play time one step of it takes (a loose check: a number far
+# beyond what that much play could earn is turned down). Each keeps its best SCORE_KEEP heroes.
+SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000 }
+SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000 }
+SCORE_KEEP = 300
+SCORE_MEM = None
+
+
+def score_entry(board, req):   # a posted score -> its clean fields, or the words saying why it was turned down
+    nv, lv, pm = req.get('n'), req.get('lv'), req.get('playMs')
+    isint = lambda v: isinstance(v, int) and not isinstance(v, bool)
+    if not isint(nv) or not (0 <= nv <= SCORE_MAX[board]): return 'bad entry'
+    if not isint(lv) or not (1 <= lv <= 999): return 'bad entry'
+    if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
+    if nv * SCORE_MS[board] > pm + 60000: return 'bad entry'
+    if board == 'asc' and nv and lv < 100: return 'bad entry'
+    E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
+    if board == 'book':
+        tot = req.get('tot')
+        if not isint(tot) or not (1 <= tot <= SCORE_MAX['book']) or nv > tot: return 'bad entry'
+        E['tot'] = tot
+    if rank_rude(E['name']): return 'Please share with a kinder hero name'
+    if rank_rude(E['cls']): E['cls'] = ''
+    return E
+
+
 def people_add(kind, h):   # one person's hashed id into the never-expiring play or download count (Upstash, or memory on a PC)
     if KV_URL: kv(['PFADD', 'people:' + kind, h])
     else: STATS_MEM.setdefault('people:' + kind, set()).add(h)
@@ -1165,6 +1424,126 @@ def funnel_html(now=None):
 
 ROOMS_MAX, SHARES_MAX = 300, 2000   # (public server: open rooms and waiting hero codes at once)
 NET_GUESTS = 3   # (four players in a room: the host and three friends)
+NET_BOOT = '%x' % (int.from_bytes(os.urandom(6), 'big'))   # (this start of the server, /net/boot)
+
+
+# GAME VERSIONS (2026-12-13, js/netlink.js NET_PROTO): each game says which online version it speaks (v) and the oldest it can
+# still play with (min). Games from before this say nothing: version 1.
+def net_proto(body):
+    try:
+        import json
+        p = json.loads(body or b'{}').get('proto') or {}
+        return (int(p.get('v') or 1), int(p.get('min') or 1))
+    except (ValueError, AttributeError, TypeError):
+        return (1, 1)
+
+
+def net_proto_q(q):
+    try: return (int((q.get('pv') or ['1'])[0]), int((q.get('pmin') or ['1'])[0]))
+    except ValueError: return (1, 1)
+
+
+def net_fits(a, b):   # two games can play together when each is at least the other's oldest
+    return a[0] >= b[1] and b[0] >= a[1]
+
+# THE OPEN LINE's plumbing (NoCache._ws, 2026-12-12)
+import collections, socket, struct, zlib
+WS_SQUEEZE, WS_LEVEL = 200, 5   # (messages this big or bigger are squeezed, at this zlib level: quick, most of the gain)
+WS_IDLE = 120   # (seconds a line may stay silent before it is closed; the game sends a keep-alive every 20 s)
+
+
+class WsConn:
+    """One open line. send() never waits on the network: a writer thread of its own does the sending."""
+    def __init__(self, sock, deflate=False):
+        self.sock, self.open, self.q, self.latest, self.deflate = sock, True, collections.deque(), None, deflate
+        self.cv = threading.Condition()
+        threading.Thread(target=self._write, daemon=True).start()
+
+    def send(self, data, latest=False, op=1):
+        with self.cv:
+            if not self.open: return
+            if latest:
+                # (a slow reader gets the newest snapshot only; one carrying the profiles is never dropped: the game sends those
+                # only when they change, js/netlink.js)
+                if self.latest is not None and b'"host":{' in self.latest: self.q.append((1, self.latest))
+                self.latest = data
+            else:
+                if len(self.q) >= 200: self.q.popleft()
+                self.q.append((op, data))
+            self.cv.notify()
+
+    def close(self):
+        with self.cv:
+            if not self.open: return
+            self.open = False; self.cv.notify()
+        try: self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError: pass
+
+    def _write(self):
+        while True:
+            with self.cv:
+                while self.open and not self.q and self.latest is None: self.cv.wait()
+                if not self.open: return
+                items = list(self.q); self.q.clear()
+                if self.latest is not None: items.append((1, self.latest)); self.latest = None
+            try:
+                for op, d in items: self.sock.sendall(ws_frame(d, op, self.deflate and op == 1 and len(d) >= WS_SQUEEZE))
+            except OSError:
+                self.close(); return
+
+
+def ws_frame(d, op=1, squeeze=False):
+    b0 = 0x80 | op
+    if squeeze:
+        co = zlib.compressobj(WS_LEVEL, zlib.DEFLATED, -15)
+        z = co.compress(d) + co.flush(zlib.Z_SYNC_FLUSH)
+        d = z[:-4] if z.endswith(b'\x00\x00\xff\xff') else z
+        b0 |= 0x40
+    n = len(d)
+    if n < 126: return struct.pack('!BB', b0, n) + d
+    if n < 65536: return struct.pack('!BBH', b0, 126, n) + d
+    return struct.pack('!BBQ', b0, 127, n) + d
+
+
+def ws_read(f, most, c):
+    """The next whole message from a line as (opcode, bytes), answering pings on the way; (None, None) once it closed."""
+    def rd(k):
+        b = f.read(k) if k else b''
+        if len(b) < k: raise EOFError
+        return b
+    parts, first, size, squeezed = [], None, 0, False
+    try:
+        while True:
+            h = rd(2)
+            fin, op, n = h[0] & 0x80, h[0] & 0x0f, h[1] & 0x7f
+            if n == 126: n = struct.unpack('!H', rd(2))[0]
+            elif n == 127: n = struct.unpack('!Q', rd(8))[0]
+            if n > most or size + n > most: return None, None
+            mask = rd(4) if h[1] & 0x80 else b''
+            d = rd(n)
+            # (the browser masks what it sends: undone with one big number, fast even for a 20 KB snapshot)
+            if mask and n: d = (int.from_bytes(d, 'big') ^ int.from_bytes((mask * (n // 4 + 1))[:n], 'big')).to_bytes(n, 'big')
+            if op == 8: return None, None
+            if op == 9: c.send(d, op=10); continue
+            if op == 10: continue
+            if op != 0: first, parts, size, squeezed = op, [], 0, bool(h[0] & 0x40)
+            parts.append(d); size += n
+            if fin:
+                d = b''.join(parts)
+                if squeezed:
+                    if not c.deflate: return None, None
+                    dz = zlib.decompressobj(-15); d = dz.decompress(d + b'\x00\x00\xff\xff', most)
+                    if dz.unconsumed_tail: return None, None
+                return first, d
+    except EOFError:
+        return None, None
+
+
+def ws_close_room(R):   # a room closed: its lines too
+    if not R: return
+    if R.get('ws'): R['ws'].close()
+    for g in R['guests'].values():
+        if g.get('ws'): g['ws'].close()
 
 
 class Server(http.server.ThreadingHTTPServer):
@@ -1182,4 +1561,17 @@ if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     port = int(args[0]) if args else int(os.environ.get('PORT') or 8766)   # (Render says which port in $PORT)
     host = '0.0.0.0' if '--lan' in sys.argv else '127.0.0.1'   # --lan: let other computers on your home network join online co-op
+    # STAYING AWAKE (2026-12-13, online stability): Render's free plan puts the server to sleep after 15 minutes with no visitors,
+    # and the first player then waited ~18 s (invasions and rooms timed out). GitHub's scheduled ping (keepawake.yml) asks every 10
+    # minutes but GitHub runs it only every 1-2 hours, so the server now visits its own address every 10 minutes. Render gives the
+    # address (RENDER_EXTERNAL_URL); one server awake all month is 744 of the free plan's 750 hours.
+    self_url = os.environ.get('RENDER_EXTERNAL_URL', '').rstrip('/')
+    if PUBLIC and self_url:
+        import threading, time, urllib.request
+        def stay_awake():
+            while True:
+                time.sleep(600)
+                try: urllib.request.urlopen(self_url + '/health', timeout=60).read()
+                except Exception: pass
+        threading.Thread(target=stay_awake, daemon=True).start()
     Server((host, port), functools.partial(NoCache, directory=os.path.join(ROOT, 'www') if PUBLIC else ROOT)).serve_forever()

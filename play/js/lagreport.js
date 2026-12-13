@@ -86,6 +86,8 @@ function lagAfter(now, work) {
   const castPrev = LAG.castPrev; LAG.castPrev = LAG.castNow;
   // (a hidden page or a long pause, like the phone sleeping, is not lag)
   if (!gap || gap > 3000 || document.hidden) { LAG.castNow = ''; return; }
+  // (the frame after a heat and graphics probe waited for that probe: not counted, lagProbe below)
+  if (LAGP.skip) { LAGP.skip = false; LAG.castNow = ''; return; }
   LAG.frames++; LAG.recMs += gap;
   // (the screen's refresh rate: the median browser frame gap, worked out every 2 s; the game's own frame() work, drawn frames only)
   LAG.gaps.push(gap); if (LAG.gaps.length > 120) LAG.gaps.shift();
@@ -114,12 +116,53 @@ function lagAfter(now, work) {
   }
   LAG.castNow = '';
 }
+// ---------------------------------------------------------------- heat and graphics probes
+// (2026-12-12, after reports CDHWUX + WKBECS: the phone's slow places had little of the game's own work, so the time went to the
+// phone's drawing or to the phone slowing itself down when warm. Every LAGP.every ms, just after a drawn frame:
+//   cpu: a fixed sum timed. It takes the same time all session unless the phone slows its processor (heat, power saving).
+//   gpu: one pixel of the frame just drawn copied out. That has to wait until the graphics chip has finished the frame, so it is
+//        about how long the phone takes to draw a frame after the game hands it over.
+//   with the place, the fps of the last second, monsters alive, the battery (charging, level) and the browser's own pressure
+//   reading where it has one. The frame after a probe waited for it, so it is left out of the counts.)
+const LAGP = { every: 10000, at: 0, max: 240, list: [], g: null, bat: null, pres: '', skip: false, sink: 0 };
+try { if (navigator.getBattery) navigator.getBattery().then(b => { LAGP.bat = b; }, () => {}); } catch (e) {}
+try {
+  if (typeof PressureObserver === 'function') {
+    const o = new PressureObserver(L => { const r = L[L.length - 1]; if (r) LAGP.pres = r.state; });
+    const q = o.observe('cpu'); if (q && q.catch) q.catch(() => {});
+  }
+} catch (e) {}
+function lagCpuBench() {
+  let x = 1; const t = performance.now();
+  for (let i = 0; i < 20000; i++) x = (x * 48271 + i) % 2147483647;
+  const ms = performance.now() - t; LAGP.sink = x; return ms;
+}
+function lagGpuProbe() {
+  if (typeof cv === 'undefined' || !cv.width) return -1;
+  if (!LAGP.g) { const c = document.createElement('canvas'); c.width = c.height = 1; LAGP.g = c.getContext('2d', { willReadFrequently: true }); }
+  const t = performance.now();
+  LAGP.g.drawImage(cv, cv.width >> 1, cv.height >> 1, 1, 1, 0, 0, 1, 1); LAGP.g.getImageData(0, 0, 1, 1);
+  return performance.now() - t;
+}
+function lagProbe() {
+  const now = performance.now(), G = window.GAME;
+  if (!LAG.on || !LAG.drew || document.hidden || now - LAGP.at < LAGP.every || !G || G.scene === 'title') return;
+  LAGP.at = now;
+  const cpu = lagCpuBench(), gpu = lagGpuProbe(); LAGP.skip = true;
+  const w = G.world, E = { t: Math.round(now - LAG.t0), cpu: +cpu.toFixed(2), gpu: +gpu.toFixed(1), at: LAG.key, zone: LAG.zone, fps: LAG.sec.fps };
+  if (w && G.scene !== 'hub') { let m = 0; for (const a of w.actors || []) if (a.kind === 'monster' && !a.dead) m++; E.mon = m; }
+  const B = LAGP.bat; if (B) { E.chg = B.charging ? 1 : 0; E.lvl = Math.round(B.level * 100); }
+  if (LAGP.pres) E.pr = LAGP.pres;
+  const L = LAGP.list; L.push(E);
+  // (full: every second one of the older half goes, so a long session keeps its whole length, more thinly further back)
+  if (L.length > LAGP.max) { const h = L.length >> 1; LAGP.list = L.slice(0, h).filter((e, i) => i % 2 === 0).concat(L.slice(h)); }
+}
 {
   const base = frame;
   frame = now => {
     if (!LAG.on) return base(now);
     const t = performance.now(); LAG.drew = false;
-    try { return base(now); } finally { try { lagAfter(now, performance.now() - t); } catch (e) {} }
+    try { return base(now); } finally { try { lagAfter(now, performance.now() - t); lagProbe(); } catch (e) {} }
   };
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { LAG.drew = true; return ef(...a); }; }
@@ -194,6 +237,7 @@ function lagChip(on) {
 }
 // ---------------------------------------------------------------- on / off (the settings row only changes SET.lagRec: looked at twice a second)
 function lagReset() {
+  LAGP.list = []; LAGP.at = 0; LAGP.skip = false;
   Object.assign(LAG, { gaps: [], works: [], hz: 0, hzAt: 0, t0: performance.now(), recMs: 0, runs: 1, ring: [], idle: [], long: [], heap: [], by: {}, zones: {}, frames: 0, drawn: 0, hitches: 0, h60: 0, h100: 0, worst: 0, workMax: 0, code: null, copyNext: false });
 }
 function lagStart(quiet) {
@@ -232,6 +276,9 @@ function lagRestore() {
     const R = S.r, sh = -(R.recMs || 0) - 1000;
     lagReset();
     const move = L => (L || []).map(e => Object.assign({}, e, { t: (e.t || 0) + sh }));
+    // (the summary keeps work and holes as per-frame averages: back to totals, so new frames add to them rightly)
+    for (const O of [R.sum.byScene || {}, R.sum.byZone || {}]) for (const k in O) { const C = O[k]; C.wk = (C.wk || 0) * (C.f || 0); C.holes = (C.holes || 0) * (C.f || 0); }
+    LAGP.list = move(R.probes);
     Object.assign(LAG, { recMs: R.recMs || 0, runs: (R.runs || 1) + 1, ring: move(R.hitches), idle: move(R.idle), long: move(R.long), by: R.sum.byScene || {}, zones: R.sum.byZone || {},
       frames: R.sum.frames || 0, drawn: R.sum.drawn || 0, hitches: R.sum.hitches || 0, h60: R.sum.over60 || 0, h100: R.sum.over100 || 0, worst: R.sum.worst || 0, workMax: R.sum.workMax || 0 });
     return true;
@@ -253,6 +300,7 @@ function lagReport() {
       worst: Math.round(LAG.worst), workMax: +LAG.workMax.toFixed(1), hz: LAG.hz, fpsCap: SET.fps === 30 ? 30 : 60, fpsNow: LAG.sec.fps, workMed: lagPct(LAG.works, 0.5), workP90: lagPct(LAG.works, 0.9), hitchMs: LAG.hitchMs, idleLong: LAG.idle.length, longTasks: LAG.long.length, longTaskApi: !!LAG.obs,
       byScene: round(LAG.by), byZone: round(LAG.zones) },
     hitches: LAG.ring.slice(), idle: LAG.idle.slice(), long: LAG.long.slice(), heap: LAG.heap.slice(),
+    probes: LAGP.list.slice(), probeEvery: LAGP.every, pressureApi: typeof PressureObserver === 'function', batteryApi: !!LAGP.bat,
   };
   // (2026-11-30, after report YUF3UZ: the ground painter's steps of each kind, world.js BG_TUNE: [size now, steps, slowest ms], so
   // a long idle job can be traced to the step behind it)
@@ -261,7 +309,7 @@ function lagReport() {
   try { const E = JSON.parse(localStorage.getItem('zch_rifterr') || '[]'); if (E.length) rep.riftErr = E; } catch (e) {}
   // (the server takes 200 KB at most: the oldest hitches go first)
   let s = JSON.stringify(rep);
-  while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); s = JSON.stringify(rep); }
+  while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); rep.probes = rep.probes.filter((e, i) => i % 3 !== 0); s = JSON.stringify(rep); }
   return rep;
 }
 // (a percentile of a list of times, in ms with one decimal)

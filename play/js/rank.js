@@ -78,43 +78,102 @@ async function rankCall(path, body) {
 // finish lines, DEFENDERS and INVADERS, the same top 10s as the invasion RECORDS (invasion.js INV_BOARDS, tools/serve.py
 // /invboard/list?by=def|inv). SHARE here is the invasion's own one choice (pr.pact.share, invBoardPost); taking a hero off the
 // boards stays in the invasion RECORDS. RG.inv[m.line - 3] is the board while m.line >= 3.
-const RG = { holo: 0.65, sphere: 0.766, tone: null, gx: 150, gy: 132, R: 60, pt: 248, lx: 300, lw: 318, ly: 48, lb: 288, land: null, crystal: 0,
-  pills: [{ x: 300, y: 22, w: 74, h: 16 }, { x: 379, y: 22, w: 54, h: 16 }, { x: 438, y: 22, w: 62, h: 16 }, { x: 505, y: 22, w: 58, h: 16 }, { x: 568, y: 22, w: 50, h: 16 }],
-  share: { x: 506, y: 306, w: 100, h: 20 }, labels: ['Sun Sovereign', `Level ${MAX_LV}`, 'Chapter VII', 'Defenders', 'Invaders'], inv: ['def', 'inv'],
+// FOUR GROUPS (2026-12-12, a player: "the first 3 leaderboard categories have quite a bit of overlap", asking for Ascension, card
+// collection, Tower and PvP, and that new ones shouldn't "overload the leaderboard screen"; the user picked mock-up B, BUILD IT).
+// Four group pills at the top, JOURNEY · POWER · COLLECTION · HUNTERS, and under a group with more than one board a small row of
+// chips for its boards, so a new board joins a group's row and the top never grows:
+//   JOURNEY     the three finish lines as one board (tools/serve.py /rank/journey): each hero's days to the Sun Sovereign, level
+//               100 and Chapter VII as three stamps, ranked by how many are reached, then the days to the last of them. One SHARE
+//               sends all the lines reached (the saved results and the old per-line boards still read).
+//   POWER       Ascension (pr.asc.lv), Tower (pr.tower.best), Arena (pr.pvp best RP, against CPU rivals): /rank/score
+//   COLLECTION  the Monster Book (book.js pr.book pages out of every species): /rank/score board=book
+//   HUNTERS     Invaders and Defenders, the invasion boards as before (invasion.js INV_BOARDS, /invboard/)
+// A score board's SHARE sends your number as it is now; SHARE AGAIN sends a newer one. ←→ (or Q / E) change the group, Tab the board.
+const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
+const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
+const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
+const RK_BOARDS = {
+  journey: { chip: 'Journey', sub: 'Days to the story’s end, level 100 and Chapter VII' },
+  asc: { chip: 'Ascension', sub: `Ascension levels earned past level ${MAX_LV}`, mine: pr => (pr.asc && pr.asc.lv) || 0, fmt: n => `Ascension ${n}`, need: `Earn an Ascension level past level ${MAX_LV} to join` },
+  tower: { chip: 'Tower', sub: 'The highest Abyss Tower floor cleared', mine: pr => (pr.tower && pr.tower.best) || 0, fmt: n => `Floor ${n}`, need: 'Clear a floor of the Abyss Tower to join' },
+  arena: { chip: 'Arena', sub: 'The best Ranked Arena points, against CPU rivals', mine: pr => pr.pvp ? Math.max(pr.pvp.best || 0, pr.pvp.rp || 0) : 0, fmt: n => `${n} RP`, need: 'Win a Ranked Arena match to join' },
+  book: { chip: 'Monster Book', sub: 'Monster Book pages: every species defeated', mine: pr => rkBookPages(pr), tot: rkBookTot, fmt: (n, t) => t ? `${n} / ${t}` : `${n} pages`, need: 'Defeat a monster to fill your first page' },
+  inv: { chip: 'Invaders', sub: 'The most successful invasions of other worlds', inv: true },
+  def: { chip: 'Defenders', sub: 'The most living invaders defeated in their own world', inv: true },
+};
+const RK_STAMP = { story: 'Sun', lv100: `Lv${MAX_LV}`, ch6: 'VII' };
+const RG = { holo: 0.65, sphere: 0.766, tone: null, gx: 150, gy: 132, R: 60, pt: 248, lx: 300, lw: 318, ly: 48, lyChips: 60, lb: 288, land: null, crystal: 0,
+  pills: [0, 1, 2, 3].map(i => ({ x: 300 + i * 81, y: 22, w: 75, h: 16 })), chipY: 41, chipH: 13,
+  share: { x: 506, y: 306, w: 100, h: 20 },
   med: [['#ffe08a', '#9a6a10', '#ffd27a'], ['#f0f2fa', '#6a6e80', '#d8dcf0'], ['#f0b888', '#7a4220', '#e0a878']] };
-const rankMenu = () => ({ type: 'rank', line: 0, scroll: 0, online: {}, tried: {}, offline: {}, inv: {}, busy: false, msg: '' });
-const rankInvBy = m => m.line >= 3 ? RG.inv[m.line - 3] : null;
+const rankMenu = () => ({ type: 'rank', g: 0, sub: {}, scroll: 0, J: null, S: {}, inv: {}, busy: false, msg: '' });
+const rankBoard = m => { const G = RK_GROUPS[m.g] || RK_GROUPS[0]; return G.boards[Math.min(G.boards.length - 1, m.sub[m.g] || 0)]; };
+const rankInvBy = m => { const b = rankBoard(m); return RK_BOARDS[b].inv ? b : null; };
+const rankListTop = m => RK_GROUPS[m.g].boards.length > 1 ? RG.lyChips : RG.ly;
+// (the journey's list stops a little higher: its stamps' key sits under it, beside the scroll count)
+const rankListBot = m => rankBoard(m) === 'journey' ? RG.lb - 5 : RG.lb;
+// the chips under the group pills, right-aligned under them
+function rankChips(m) {
+  const G = RK_GROUPS[m.g]; if (G.boards.length < 2) return [];
+  const ws = G.boards.map(b => textW(RK_BOARDS[b].chip, 7.5) + 14), gap = 4; let x = RG.lx + RG.lw - ws.reduce((a, b) => a + b, 0) - gap * (ws.length - 1);
+  return G.boards.map((b, i) => { const r = { b, i, x, y: RG.chipY, w: ws[i], h: RG.chipH }; x += ws[i] + gap; return r; });
+}
 const rankFmtTime = ms => { const h = Math.floor((ms || 0) / 3600000), m = Math.floor((ms || 0) / 60000) % 60; return h ? `${h}h ${m}m` : `${m}m`; };
 const rankOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
-// the rows to show: the online board, or this device's heroes when the server can't be reached
+const rkName = pr => (pr.look && pr.look.name) || 'Hero';
+const rkCls = pr => (CLASSES[pr.cls] || {}).name || '';
+// a journey's order: most lines reached, then the days to the last of them, then play time (the server's rank_journey)
+const rkJourneyKey = e => { const d = RANK.lines.filter(l => e[l]).map(l => e[l].days); return [-d.length, d.length ? Math.max(...d) : 0, e.playMs || 0]; };
+const rkCmp = (a, b) => { const A = rkJourneyKey(a), B = rkJourneyKey(b); return A[0] - B[0] || A[1] - B[1] || A[2] - B[2]; };
+// this device's heroes, as journeys (when the game server can't be reached)
+function rankLocalJourneys() {
+  const H = {};
+  for (const e of rankLocal()) { const j = H[e.hero] = H[e.hero] || { hero: e.hero, name: e.name, cls: e.cls, playMs: 0 }; j[e.line] = { days: e.days, est: !!e.est }; j.playMs = Math.max(j.playMs, e.playMs || 0); }
+  return Object.values(H).sort(rkCmp);
+}
+// the rows to show
 function rankData(game, m) {
-  const by = rankInvBy(m);
-  if (by) { const B = m.inv[by]; if (!B || B.state === 'load') return null;
-    return { rows: B.top || [], n: B.n || 0, online: true, inv: by, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' }; }
-  const line = RANK.lines[m.line], O = m.online[line];
-  if (O && O.top) return { rows: O.top, n: O.n || O.top.length, online: true };
-  if (m.offline[line]) { const rows = rankLocal().filter(e => e.line === line).sort((a, b) => a.days - b.days || a.playMs - b.playMs); return { rows, n: rows.length, online: false }; }
-  return null;
+  const b = rankBoard(m);
+  if (RK_BOARDS[b].inv) { const B = m.inv[b]; if (!B || B.state === 'load') return null;
+    return { rows: B.top || [], n: B.n || 0, online: true, inv: b, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' }; }
+  const B = b === 'journey' ? m.J : m.S[b]; if (!B || B.state === 'load') return null;
+  if (b === 'journey' && B.state !== 'ok') { const rows = rankLocalJourneys(); return { rows, n: rows.length, online: false, place: 0, err: '' }; }
+  return { rows: B.top || [], n: B.n || 0, online: true, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' };
 }
-function rankIsMe(pr, line, e, D) {
-  const F = (pr.finish || {})[line]; if (!F) return false;
+function rankIsMe(game, m, e, D, i) {
+  const pr = game.profile;
+  if (D.inv) return !!(D.place && D.place === i + 1 && invPr(pr).share);
   if (!D.online) return e.hero === rankHeroId(pr);
-  return !!(pr.rankShared && pr.rankShared[line]) && e.name === ((pr.look && pr.look.name) || 'Hero') && e.days === F.days;
+  return !!D.place && D.place === i + 1;
 }
-function rankLoad(m, line) {
-  if (m.busy) return; m.busy = true; m.tried[line] = true; m.msg = '';
-  rankCall(`rank/list?line=${line}`).then(r => { if (r.err) { m.offline[line] = true; m.msg = r.err; } else m.online[line] = r; })
-    .catch(() => { m.offline[line] = true; }).finally(() => { m.busy = false; });
+function rankLoad(m, b) {
+  const into = B => { if (b === 'journey') m.J = B; else m.S[b] = B; }, B = { state: 'load', top: [] }; into(B);
+  const path = b === 'journey' ? `rank/journey?rid=${encodeURIComponent(rankRid())}` : `rank/score?board=${b}&rid=${encodeURIComponent(rankRid())}`;
+  rankCall(path).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err }); else Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
+    .catch(() => Object.assign(B, { state: 'err', msg: 'The game server can’t be reached' }));
 }
 function rankShare(game, m) {
-  const pr = game.profile, line = RANK.lines[m.line], F = (pr.finish || {})[line];
-  if (!F) { m.msg = `Reach ${RANK.names[line]} first`; return; }
-  if (m.busy) return; m.busy = true; m.msg = 'Sharing…';
-  rankCall('rank/post', { rid: rankRid(), name: (pr.look && pr.look.name) || 'Hero', cls: (CLASSES[pr.cls] || {}).name || '', line, days: F.days, playMs: F.playMs, est: !!F.est })
-    .then(r => { if (r.err) { m.msg = r.err; return; } pr.rankShared = pr.rankShared || {}; pr.rankShared[line] = true; pr.rankPlace = pr.rankPlace || {}; pr.rankPlace[line] = r.place; game.save();
-      m.msg = `Shared: you are ${rankOrd(r.place)} on the online board`; delete m.online[line]; m.offline[line] = false; m.busy = false; rankLoad(m, line); })
-    .catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
+  const pr = game.profile, b = rankBoard(m); if (m.busy) return;
+  let body;
+  if (b === 'journey') {
+    const F = pr.finish || {}, lines = {}; for (const l of RANK.lines) if (F[l]) lines[l] = { days: F[l].days, playMs: F[l].playMs, est: !!F[l].est };
+    if (!Object.keys(lines).length) { m.msg = 'Reach the Sun Sovereign, level 100 or Chapter VII first'; return; }
+    body = ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines }];
+  } else {
+    const K = RK_BOARDS[b], n = K.mine(pr); if (!n) { m.msg = K.need; return; }
+    body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0) }];
+  }
+  m.busy = true; m.msg = 'Sharing…';
+  rankCall(...body).then(r => {
+    if (r.err) { m.msg = r.err; return; }
+    pr.rankShared = pr.rankShared || {}; pr.rankPlace = pr.rankPlace || {};
+    if (b === 'journey') { for (const l of Object.keys(body[1].lines)) pr.rankShared[l] = true; } else pr.rankShared[b] = body[1].n;
+    pr.rankPlace[b] = r.place; game.save();
+    m.msg = r.place ? `Shared: you are ${rankOrd(r.place)} on this board` : 'Shared'; rankLoad(m, b);
+  }).catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
 }
+// has this hero shared on board b (for the journey: any of its lines)?
+const rankShared = (pr, b) => { const S = pr.rankShared || {}; return b === 'journey' ? RANK.lines.some(l => S[l]) : !!S[b]; };
 function rankInvLoad(m, by) {
   if (typeof invServer !== 'function' || !invServer()) { m.inv[by] = { state: 'off', top: [], msg: 'The hunter boards need a game server' }; return; }
   const B = m.inv[by] = { state: 'load', top: [] };
@@ -156,24 +215,27 @@ function rgFitText(s, room) {
 }
 function rgLine(s, x, y, room) { const t = rgFitText(s, room); text(t, x, y, '#ffffff', fitSize(t, room, 8, 7), 'left'); }
 // the rows' places on screen: the top three taller, then as many as fit, from the scroll
-function rankLayout(D, scroll) {
-  const out = []; let y = RG.ly;
-  for (let i = scroll; D && i < D.rows.length; i++) { const h = i < 3 ? 30 : 23; if (y + h > RG.lb) break; out.push({ i, y, h }); y += h + 5; }
+function rankLayout(D, scroll, ly = RG.ly, lb = RG.lb) {
+  const out = []; let y = ly;
+  for (let i = scroll; D && i < D.rows.length; i++) { const h = i < 3 ? 30 : 23; if (y + h > lb) break; out.push({ i, y, h }); y += h + 5; }
   return out;
 }
 function updateRank(game, m) {
   const k = navInput(); if (k.back) { game.closeMenu(); return; }
-  const to = i => { if (i !== m.line) { m.line = i; m.scroll = 0; m.msg = ''; } };
-  const NP = RG.pills.length;
-  if (k.l) to((m.line + NP - 1) % NP); if (k.r) to((m.line + 1) % NP);
-  if (hit('KeyQ')) to((m.line + NP - 1) % NP); if (hit('KeyE') || hit('Tab')) to((m.line + 1) % NP);
-  RG.pills.forEach((P, i) => { if (clicked(P.x, P.y, P.w, P.h)) to(i); });
-  const by = rankInvBy(m), line = RANK.lines[m.line];
-  if (by) { if (!m.inv[by]) rankInvLoad(m, by); }
-  else if (!m.tried[line] && !m.busy) rankLoad(m, line);
-  const D = rankData(game, m), n = D ? D.rows.length : 0, fit = rankLayout(D, m.scroll).length;
+  const to = (g, s) => { s = s || 0; if (g !== m.g || s !== (m.sub[g] || 0)) { m.g = g; m.sub[g] = s; m.scroll = 0; m.msg = ''; } };
+  const NG = RK_GROUPS.length, cur = m.sub[m.g] || 0;
+  if (k.l || hit('KeyQ')) to((m.g + NG - 1) % NG, m.sub[(m.g + NG - 1) % NG]);
+  if (k.r || hit('KeyE')) to((m.g + 1) % NG, m.sub[(m.g + 1) % NG]);
+  // (Tab walks every board: the next one in the group, then on to the next group)
+  if (hit('Tab')) { if (cur + 1 < RK_GROUPS[m.g].boards.length) to(m.g, cur + 1); else to((m.g + 1) % NG, 0); }
+  RG.pills.forEach((P, i) => { if (clicked(P.x, P.y, P.w, P.h)) to(i, m.sub[i]); });
+  for (const C of rankChips(m)) if (clicked(C.x, C.y, C.w, C.h)) to(m.g, C.i);
+  const b = rankBoard(m);
+  if (RK_BOARDS[b].inv) { if (!m.inv[b]) rankInvLoad(m, b); }
+  else if (!(b === 'journey' ? m.J : m.S[b])) rankLoad(m, b);
+  const D = rankData(game, m), n = D ? D.rows.length : 0, fit = rankLayout(D, m.scroll, rankListTop(m), rankListBot(m)).length;
   if (k.u) m.scroll = Math.max(0, m.scroll - 1); if (k.d && m.scroll + fit < n) m.scroll++;
-  const B = rgShareRect(); if (clicked(B.x, B.y, B.w, B.h) || k.ok) { if (by) rankInvShare(game, m); else rankShare(game, m); }
+  const B = rgShareRect(); if (clicked(B.x, B.y, B.w, B.h) || k.ok) { if (RK_BOARDS[b].inv) rankInvShare(game, m); else rankShare(game, m); }
 }
 // ---- drawing
 function rgBack(now) {
@@ -376,13 +438,31 @@ function rgPill(P, label, on) {
   text(label, x + w / 2, y + h / 2 + 0.5, on ? '#ffffff' : '#f0ecff', fitSize(label, w - 10, 8, 7.5));
 }
 const rgBacking = (cx, y, w, h = 15) => { ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, cx - w / 2, y, w, h, 5); ctx.fill(); };
+// a chip under the group pills: the board's name, the chosen one lit gold
+function rgChip(C, on) {
+  const { x, y, w, h } = C;
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x + 1, y + 1.5, w, h, 3); ctx.fill();
+  ctx.fillStyle = on ? '#463878' : 'rgba(22,18,40,0.95)'; rrect(ctx, x, y, w, h, 3); ctx.fill();
+  ctx.strokeStyle = on ? '#ffd27a' : 'rgba(170,150,255,0.5)'; ctx.lineWidth = on ? 1 : 0.7; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 3); ctx.stroke();
+  text(RK_BOARDS[C.b].chip, x + w / 2, y + h / 2 + 0.5, on ? '#ffe8a0' : '#f0ecff', 7.5);
+}
+// a journey's three stamps, right-aligned at x1: the days to each finish line, gold when reached, a dash when not yet
+function rgStamps(e, x1, cy) {
+  let x = x1;
+  for (const l of [...RANK.lines].reverse()) {
+    const F = e[l], s = F ? `${RK_STAMP[l]} ${F.est ? '≤' : ''}${F.days}d` : `${RK_STAMP[l]} –`, w = textW(s, 7.5) + 8;
+    ctx.fillStyle = F ? 'rgba(70,52,18,0.95)' : 'rgba(20,16,36,0.95)'; rrect(ctx, x - w, cy - 6, w, 12, 3); ctx.fill();
+    ctx.strokeStyle = F ? '#ffd27a' : 'rgba(150,140,190,0.55)'; ctx.lineWidth = 0.7; rrect(ctx, x - w + 0.5, cy - 5.5, w - 1, 11, 3); ctx.stroke();
+    text(s, x - w / 2, cy + 0.5, F ? '#ffe6a8' : '#d8d2ec', 7.5); x -= w + 3;
+  }
+  return x;
+}
 function drawRank(game, m, now) {
-  const pr = game.profile, line = RANK.lines[m.line], D = rankData(game, m), F = (pr.finish || {})[line], { gx, gy, R, pt, lx, lw } = RG;
-  const by = rankInvBy(m), IB = by && typeof INV_BOARDS !== 'undefined' ? INV_BOARDS[by] : null, SB = rgShareRect();
+  const pr = game.profile, b = rankBoard(m), K = RK_BOARDS[b], D = rankData(game, m), { gx, gy, R, pt, lx, lw } = RG;
+  const by = K.inv ? b : null, IB = by && typeof INV_BOARDS !== 'undefined' ? INV_BOARDS[by] : null, SB = rgShareRect(), ly = rankListTop(m);
   rgBack(now);
   text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx + 1, 32, 'rgba(0,0,0,0.7)', 15); text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx, 31, '#ffd27a', 15);
-  const sub = by ? (by === 'def' ? 'The most living invaders defeated in their own world' : 'The most successful invasions of other worlds')
-    : D && !D.online ? 'The game server can’t be reached: heroes played here' : `Days from a hero’s first day to ${RANK.sub[line]}`;
+  const sub = D && !D.online ? 'The game server can’t be reached: heroes played here' : K.sub;
   text(sub, gx, 46, '#f0ecff', fitSize(sub, 250, 7.5, 7.5));
   // (the painted base, blended in, same day: "doesn't blend well"; BUILD IT to the mock-up: toned to the scene and lit blue from
   // the globe (rgToned), a shadow and a pool of the beam's light on the floor under it, a soft light spilling over its top)
@@ -397,55 +477,73 @@ function drawRank(game, m, now) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(gx, top + 16); ctx.scale(1, 0.32); ctx.translate(-gx, -(top + 16)); ctx.fillStyle = sp; ctx.beginPath(); ctx.arc(gx, top + 16, 34, 0, 7); ctx.fill(); ctx.restore(); }
     else rgPedestal(gx, pt, now); }
   rgBeam(gx, gy - R * 0.25, RG.crystal || pt, R); rgGlobeArt(gx, gy, R, now, D ? D.n : 0);
-  const cnt = !D ? 'Asking the game server…' : by ? (D.err ? 'Board not reached' : `${D.n} hunter${D.n === 1 ? '' : 's'} on this board`)
-    : D.online ? `${D.n} hunter${D.n === 1 ? ' has' : 's have'} shared` : `${D.n} hero${D.n === 1 ? '' : 'es'} on this device`;
+  const cnt = !D ? 'Asking the game server…' : D.err ? 'Board not reached' : D.online ? `${D.n} hunter${D.n === 1 ? '' : 's'} on this board` : `${D.n} hero${D.n === 1 ? '' : 'es'} on this device`;
   rgBacking(gx, pt + 58, Math.max(124, textW(cnt, 8) + 20)); text(cnt, gx, pt + 66, '#ffffff', 8);
-  RG.pills.forEach((P, i) => rgPill(P, RG.labels[i], i === m.line));
+  RG.pills.forEach((P, i) => rgPill(P, RK_GROUPS[i].name, i === m.g));
+  for (const C of rankChips(m)) rgChip(C, C.b === b);
   // the list
-  const L = rankLayout(D, m.scroll);
+  const L = rankLayout(D, m.scroll, ly, rankListBot(m));
   if (!D || !D.rows.length) {
-    const s = !D ? 'Asking the game server…' : D.err ? D.err : by ? 'No one has shared a record yet: be the first'
-      : D.online ? 'No one has shared a result yet: be the first' : `No hero here has reached ${RANK.names[line]} yet`;
-    rgBacking(lx + lw / 2, 150, textW(s, 8) + 24, 18); text(s, lx + lw / 2, 159, '#ffffff', 8);
+    const s = !D ? 'Asking the game server…' : D.err ? D.err : D.online ? 'No one has shared yet: be the first' : 'No hero here has reached a finish line yet';
+    rgBacking(lx + lw / 2, ly + 100, textW(s, 8) + 24, 18); text(s, lx + lw / 2, ly + 109, '#ffffff', 8);
   }
   for (const { i, y, h } of L) {
-    const e = D.rows[i], top = i < 3, me = by ? !!(D.place && D.place === i + 1 && invPr(pr).share) : rankIsMe(pr, line, e, D), M = RG.med[i];
+    const e = D.rows[i], top = i < 3, me = rankIsMe(game, m, e, D, i), M = RG.med[i];
     if (top) { const sy = gy - 22 + i * 22, sx = gx + Math.sqrt(Math.max(0, R * R - (sy - gy) ** 2)) + 2;
       rgPixVein([[sx, sy], [262 + i * 8, sy], [262 + i * 8, y + h / 2], [lx, y + h / 2]], M[2], now, i); }
     rgPlate(lx, y, lw, h, me ? '#ffd27a' : top ? hexA(M[2], 0.8) : 'rgba(150,130,230,0.45)', top ? '#2e2648' : '#221c38', top ? '#15112a' : '#120f22');
     if (top) rgMedal(lx + 16, y + h / 2, 10, M, i + 1); else rgSocket(lx + 16, y + h / 2, i + 1);
-    const nm = `${e.name || 'Hero'}${me ? '  (you)' : ''}`, days = by ? `${e.n || 0} ${IB ? IB.unit : ''}` : `${e.est ? '≤ ' : ''}${e.days} day${e.days === 1 ? '' : 's'}`;
+    const nm = `${e.name || 'Hero'}${me ? '  (you)' : ''}`;
+    if (b === 'journey') {
+      // the three stamps on the right; the name and class fit the room left of them
+      const sx = rgStamps(e, lx + lw - 8, y + h / 2 + 0.5), room = sx - 6 - (lx + 34);
+      text(nm, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), '#ffffff', fitSize(nm, top ? room : Math.min(76, room), top ? 9 : 8.5, 7.5), 'left');
+      if (top) { const s2 = `${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)} played`; text(s2, lx + 34, y + 22, '#e8e4f8', fitSize(s2, room, 7.5, 7), 'left'); }
+      else if (e.cls && sx - 6 - (lx + 116) > 24) text(e.cls, lx + 116, y + h / 2 + 0.5, '#e8e4f8', fitSize(e.cls, sx - 6 - (lx + 116), 7.5, 7), 'left');
+      continue;
+    }
+    const val = by ? `${e.n || 0} ${IB ? IB.unit : ''}` : K.fmt(e.n || 0, e.tot);
     text(nm, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), '#ffffff', fitSize(nm, top ? 200 : 76, top ? 9 : 8.5, 7.5), 'left');
-    if (by) text(top ? `Level ${e.lv || 1}` : `Lv ${e.lv || 1}`, top ? lx + 34 : lx + 116, top ? y + 22 : y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
-    else if (top) text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)} played`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
-    else text(`${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)}`, lx + 116, y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
-    text(days, lx + lw - 12, y + h / 2 + 0.5, top ? M[2] : '#ffd27a', top ? 11 : 9, 'right');
+    const lvs = by || !e.cls ? '' : ` · ${e.cls}`;
+    if (top) text(`Level ${e.lv || 1}${lvs}`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
+    else text(`Lv ${e.lv || 1}`, lx + 116, y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
+    text(val, lx + lw - 12, y + h / 2 + 0.5, top ? M[2] : '#ffd27a', top ? 11 : 9, 'right');
   }
+  if (b === 'journey' && D && D.rows.length) { const s = `${RK_STAMP.story} = the Sun Sovereign · ${RK_STAMP.ch6} = Chapter VII`; rgBacking(lx + textW(s, 7.5) / 2 + 4, RG.lb - 2, textW(s, 7.5) + 12, 10); text(s, lx + 4 + textW(s, 7.5) / 2, RG.lb + 3, '#f0ecff', 7.5); }
   if (D && (m.scroll > 0 || (L.length && L[L.length - 1].i < D.rows.length - 1))) text(`${m.scroll > 0 ? '▲ ' : ''}${L.length ? L[0].i + 1 : 0}–${L.length ? L[L.length - 1].i + 1 : 0} of ${D.rows.length}${L.length && L[L.length - 1].i < D.rows.length - 1 ? ' ▼' : ''}`, lx + lw, RG.lb + 3, '#f0ecff', 7.5, 'right');
   // your hero
   const py = 296; lvcInset(lx, py, lw, 40, 6);
   ctx.strokeStyle = 'rgba(232,190,100,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, lx + 0.5, py + 0.5, lw - 1, 39, 6); ctx.stroke();
   text('YOUR HERO', lx + 12, py + 11, '#f0ecff', 7.5, 'left');
+  const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : 'Shared';
+  let big = '', s2 = '', can = false;
   if (by) {
-    const P = invPr(pr), n = IB ? IB.mine(P) : 0, big = `${n} ${IB ? IB.unit : ''}`;
-    text(big, lx + 12, py + 27, '#ffd27a', 14, 'left');
-    const s2 = m.msg || (!n ? (by === 'def' ? 'Defeat one to join' : 'Win one to join') : P.share ? (D && D.place ? `${rankOrd(D.place)} on this board` : 'Not on the board') : 'Not shared yet');
-    rgLine(s2, lx + 18 + textW(big, 14), py + 28, SB.x - 8 - lx - 18 - textW(big, 14));
-  } else if (F) {
-    const big = `${F.est ? '≤ ' : ''}${F.days} day${F.days === 1 ? '' : 's'}`, place = pr.rankPlace && pr.rankPlace[line];
-    text(big, lx + 12, py + 27, '#ffd27a', 14, 'left');
-    const s2 = m.msg || (pr.rankShared && pr.rankShared[line] ? `${place ? rankOrd(place) + ' when shared · ' : 'Shared · '}${rankFmtTime(F.playMs)} played` : `Not shared yet · ${rankFmtTime(F.playMs)} played`);
-    rgLine(s2, lx + 18 + textW(big, 14), py + 28, SB.x - 8 - lx - 18 - textW(big, 14));
-  } else { const s3 = m.msg || `Reach ${RANK.names[line]} to join the board`; rgLine(s3, lx + 12, py + 27, SB.x - 8 - lx - 12); }
-  const B = SB, can = (by ? typeof invServer === 'function' && invServer() : !!F) && !m.busy;
-  rgPlate(B.x, B.y, B.w, B.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
-  const shl = by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : pr.rankShared && pr.rankShared[line] ? 'SHARE AGAIN' : 'SHARE MY RESULT';
-  text(shl, B.x + B.w / 2, B.y + B.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', fitSize(shl, B.w - 8, 8, 7));
-  rgBacking(VW / 2, VH - 14, 260, 13); text('←→ board · ↑↓ scroll · Enter: share · Esc: close', VW / 2, VH - 7.5, '#ffffff', 7.5);
+    const P = invPr(pr), n = IB ? IB.mine(P) : 0; big = `${n} ${IB ? IB.unit : ''}`;
+    s2 = m.msg || (!n ? (by === 'def' ? 'Defeat one to join' : 'Win one to join') : P.share ? (D && D.place ? `${rankOrd(D.place)} on this board` : 'Not on the board') : 'Not shared yet');
+    can = typeof invServer === 'function' && invServer();
+  } else if (b === 'journey') {
+    const F = pr.finish || {}, got = RANK.lines.filter(l => F[l]);
+    if (got.length) { const last = got.reduce((a, l) => F[l].days >= F[a].days ? l : a), f = F[last];
+      big = `${f.est ? '≤ ' : ''}${f.days} day${f.days === 1 ? '' : 's'}`;
+      s2 = m.msg || `${rankShared(pr, b) ? placeLine() : 'Not shared yet'} · to ${RANK.names[last].replace(/^The /, 'the ')} · ${got.length} of 3 reached`; can = true; }
+    else s2 = m.msg || 'Reach the Sun Sovereign, level 100 or Chapter VII to join';
+  } else {
+    const n = K.mine(pr);
+    if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (rankShared(pr, b) ? placeLine() : 'Not shared yet'); can = true; }
+    else s2 = m.msg || K.need;
+  }
+  if (big) { text(big, lx + 12, py + 27, '#ffd27a', fitSize(big, 150, 14, 10), 'left'); const bw = Math.min(150, textW(big, 14)); rgLine(s2, lx + 18 + bw, py + 28, SB.x - 8 - lx - 18 - bw); }
+  else rgLine(s2, lx + 12, py + 27, SB.x - 8 - lx - 12);
+  can = can && !m.busy;
+  rgPlate(SB.x, SB.y, SB.w, SB.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
+  const shl = by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : rankShared(pr, b) ? 'SHARE AGAIN' : 'SHARE MY RESULT';
+  text(shl, SB.x + SB.w / 2, SB.y + SB.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', fitSize(shl, SB.w - 8, 8, 7));
+  const keys = '←→ group · Tab: board · ↑↓ scroll · Enter: share · Esc: close';
+  rgBacking(VW / 2, VH - 14, textW(keys, 7.5) + 20, 13); text(keys, VW / 2, VH - 7.5, '#ffffff', 7.5);
 }
 // the pause menu: RANKING, under JOURNAL
 // (A9, 2026-11-27: placed and found by id through journal.js pauseRowAdd / pauseRowIdx; a hidden row is never pressed)
-{ pauseRowAdd({ id: 'rank', title: 'RANKING', sub: 'The online board: days to reach the end game', col: RANK.col }, { after: 'journal' });
+{ pauseRowAdd({ id: 'rank', title: 'RANKING', sub: 'The online boards: journey, power, collection, hunters', col: RANK.col }, { after: 'journal' });
   const up = updatePause;
   updatePause = (game, m, dt) => {
     if (!m.view) { const i = pauseRowIdx('rank');

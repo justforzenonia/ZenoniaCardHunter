@@ -517,7 +517,7 @@ function updateActor(world, a, dt, input) {
     // (2026-12-02: a duellist, invasions too, is held at 1 HP by poison and burn as by blows, and that ends the duel; before,
     // a poison tick could take them to 0 and kill them)
     if (s[k].acc >= 1) { const d = Math.floor(s[k].acc); s[k].acc -= d; a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); floatText(world, a.x, a.y - 30 - a.z, String(d), k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
-    if (s[k].t <= 0) delete s[k];
+    if (s[k] && s[k].t <= 0) delete s[k];
   }
   // anything left at 0 HP (burn/poison ticks, regen rounding) falls over and dies instead of standing around
   if (!a.dead && (a.hp <= 0.5 || a.dying) && a.state !== 'air') {   // (poison or hunger can finish anyone off)

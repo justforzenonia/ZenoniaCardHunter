@@ -398,8 +398,11 @@ function invTick(game, w, dt, D) {
   const G = !D.champ && N && N.guests[D.b], silent = G ? performance.now() - (G.lastIn || 0) : 0;
   // (2026-12-08: a backstop. The grace is settled by the keys poll (netGuestGone); if that poll itself got stuck the hunt was held
   // for ever, "waiting 1 s". Now it is settled here a moment after the grace runs out)
-  if (G && silent >= INV.grace + 2000) { netGuestGone(game, D.b); if (invLive(game) === D && D.phase !== 'over') invEnd(game, 'h', `${D.name} fled`); return; }
-  D.pause = G && silent >= NET.gone ? Math.max(1, Math.ceil((INV.grace - silent) / 1000)) : 0;
+  // (2026-12-13, online stability: while the game server itself is down or restarting, and both games are finding each other
+  // again, nobody fled: the hunt holds still with the time left to wait, netlink.js netHolding; past it the hunt is called off)
+  const held = !!G && typeof netHolding === 'function' && netHolding(game);
+  if (G && !held && silent >= INV.grace + 2000) { netGuestGone(game, D.b); if (invLive(game) === D && D.phase !== 'over') invEnd(game, 'h', `${D.name} fled`); return; }
+  D.pause = held ? Math.max(1, Math.ceil(netHoldLeft(game) / 1000)) : G && silent >= NET.gone ? Math.max(1, Math.ceil((INV.grace - silent) / 1000)) : 0;
   if (D.pause) {
     p.invuln = Math.max(p.invuln || 0, 400); a.invuln = Math.max(a.invuln || 0, 400); a.vx = a.vy = 0;
     p.duelId = a.duelId = D.id; p.duelLive = a.duelLive = true;
@@ -462,6 +465,8 @@ function invSealToast(game) { const t = performance.now(); if (t - (game.invSeal
     // counts as fleeing; meanwhile invTick holds the hunt still. One who said goodbye (Esc, closed the game) while still sending
     // keys is gone at once, as before.
     if (D && !D.champ && D.b === gid && D.phase !== 'over' && G0 && G0.inv) {
+      // (2026-12-13: the game server down or restarting, netlink.js: not fled, the hunt waits)
+      if (typeof netHolding === 'function' && netHolding(game)) return;
       const silent = performance.now() - (G0.lastIn || 0);
       if (silent >= NET.gone && silent < INV.grace) return;
       // (past the grace: if it was the host's own connection that failed, the invader has it)
@@ -610,8 +615,11 @@ function invGuestResult(game, v) {
     const Dq = N && N.duel && N.duel.inv ? N.duel : null;
     if (game.invGuest && Dq && Dq.phase === 'fight' && !game.invRes && N.heard) {
       const quiet = performance.now() - N.heard;
-      game.invQuiet = quiet >= INV.quiet ? Math.max(1, Math.ceil((INV.grace - quiet) / 1000)) : 0;
-      if (quiet >= INV.grace) { game.invQuiet = 0; invGuestResult(game, invNetFine() ? { won: true, why: 'the host was gone too long' } : { won: false, why: 'your connection was lost' }); }
+      // (2026-12-13: while the game server is down or both games are finding each other again (netlink.js), the wait is longer
+      // and nobody loses by it)
+      const held = typeof netHolding === 'function' && netHolding(game);
+      game.invQuiet = quiet >= INV.quiet ? Math.max(1, Math.ceil((held ? netHoldLeft(game) : INV.grace - quiet) / 1000)) : 0;
+      if (quiet >= INV.grace && !held) { game.invQuiet = 0; invGuestResult(game, invNetFine() ? { won: true, why: 'the host was gone too long' } : { won: false, why: 'your connection was lost' }); }
     } else game.invQuiet = 0;
     // (2026-12-08: once in the hunt, if the host's snapshots stop carrying it for 8 s (the host's game dropped it), go home)
     if (game.invGuest && N && N.seen && !game.invRes) {
@@ -1528,7 +1536,7 @@ function invSearch(game, m) {
 function invFind(game, want, peek) {
   invCid(game.profile);
   // (me: your own world's id, so the server keeps you apart from a hunter you just met through CROSS BACK, 2 minutes)
-  const q = 'invfind?lv=' + (game.profile.lv || 1) + (peek ? '' : '&claim=1') + '&sid=' + INV_SID + '&me=' + encodeURIComponent(invCid(game.profile)) + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
+  const q = 'invfind?lv=' + (game.profile.lv || 1) + (typeof NET_PROTO !== 'undefined' ? '&pv=' + NET_PROTO.v + '&pmin=' + NET_PROTO.min : '') + (peek ? '' : '&claim=1') + '&sid=' + INV_SID + '&me=' + encodeURIComponent(invCid(game.profile)) + (want ? '&want=' + encodeURIComponent(want) : '') + invNotMine(game);
   return fetch(srvUrl('net/' + q)).then(r => r.json().catch(() => ({})).then(j => {
     if (r.ok && j && j.room) { if (!peek) game.invLook = { at: performance.now(), pact: null, ready: 1 }; return j; }
     if (want) return Promise.reject(j && j.wait ? { wait: j.wait } : j && j.gone ? 'gone' : 'closed');

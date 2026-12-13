@@ -138,6 +138,16 @@
   .step p { margin: 4px 0 0; color: var(--dim); font-size: 15.5px; }
   .note { margin-top: 14px; padding: 12px 16px; border-radius: 12px; background: var(--panel); border: 1px dashed var(--line2); color: var(--dim); font-size: 15px; }
 
+  /* WHAT'S NEW (2026-12-12): the last three updates (tools/build_site.py news_html, from the game's assets/changelog.json) */
+  .news { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+  .upd { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  .upd h3 { margin: 0 0 8px; font-size: 19px; color: var(--text); font-weight: 600; }
+  .upd h3 .newest { margin-left: 8px; padding: 1px 9px; border-radius: 999px; font-size: 13px; background: var(--gold2); color: #2a1708; vertical-align: 2px; }
+  .upd ul { list-style: none; margin: 0; padding: 0; }
+  .upd li { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; color: var(--text); font-size: 15.5px; line-height: 1.45; }
+  .k { flex: none; min-width: 76px; text-align: center; padding: 0 8px; border-radius: 6px; font-size: 12.5px; font-weight: 600; letter-spacing: .04em; border: 1px solid; }
+  .k.new { color: #9affb4; background: #1c4a2a; } .k.changed { color: #a6d8ff; background: #1c3460; }
+  .k.fixed { color: #ffdc80; background: #54400e; } .k.removed { color: #ffaca0; background: #561c1c; }
   footer { margin-top: 56px; padding: 28px 16px 40px; border-top: 1px solid var(--line); text-align: center; color: var(--dim); font-size: 14px; background: var(--bg2); }
   footer p { max-width: 720px; margin: 6px auto; }
 
@@ -163,6 +173,7 @@
     <a class="opt" href="play/" data-click="play" data-t="nav_play">Play</a>
     <a href="play/guide/" data-t="nav_guide">How to Play</a>
     <a href="cards.html" data-t="nav_cards">Cards</a>
+    <a href="#news">What's new</a>
     <a class="opt" href="#android" data-t="nav_android">Android</a>
     <a class="opt" href="#community" data-t="nav_community">Community</a>
   </nav>
@@ -196,6 +207,13 @@
 </header>
 
 <main>
+  <section id="news">
+    <h2>What's new</h2>
+    <p class="lead">The game changes often. Here is what the latest updates brought; the game shows the same list under NEWS on the hub.</p>
+    <div class="news"><article class="upd"><h3>13 Dec 2026 <span class=newest>newest</span></h3><ul><li><span class="k new">New</span><span>The ranking now has four groups: Journey, Power, Collection and Hunters</span></li><li><span class="k new">New</span><span>Journey puts the Sun Sovereign, level 100 and Chapter VII on one board, shared with one press</span></li><li><span class="k new">New</span><span>New boards: Ascension, the Abyss Tower and the Ranked Arena under Power, and the Monster Book under Collection</span></li><li><span class="k new">New</span><span>What&#x27;s New: every change to the game, on the hub (N), in the pause menu and on the website</span></li><li><span class="k changed">Changed</span><span>Seraphine&#x27;s update letter now tells you what the new version brings</span></li><li><span class="k changed">Changed</span><span>Auto-sell now sells from your bag too</span></li><li><span class="k changed">Changed</span><span>One Man Army fires one beam at a time, one foe each volley</span></li><li><span class="k changed">Changed</span><span>Screen shake and hit pauses are much gentler</span></li><li><span class="k fixed">Fixed</span><span>Invasions and co-op use a faster connection, so invading is far less laggy</span></li><li><span class="k fixed">Fixed</span><span>Smoother play on phones in the busiest places</span></li></ul></article></div>
+    
+  </section>
+
   <section id="features">
     <h2 data-t="feat_h">What you can do</h2>
     <p class="lead" data-t="feat_lead">Hunt monsters for their cards, build a deck that fits how you fight, and grow from a nobody into a legend at your own pace.</p>

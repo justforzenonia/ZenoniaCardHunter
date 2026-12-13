@@ -60,8 +60,17 @@ function tidyOverlaps(w) {
   for (const o of w.objects) {
     if (z2.some(([a, b]) => o.x >= a && o.x < b)) { keep.push(o); continue; }
     if (o.ground || o.draw || TIDY.skip.has(o.bank) || o.hoard || o.chest) { keep.push(o); continue; }
-    const r = objRec(o.bank, o.fi); if (!r || r[3] < TIDY.minH || !tidyBad(G, o, r, 0, 0, subs)) { keep.push(o); continue; }
-    const s = shifts.find(([dx, dy]) => !tidyBad(G, o, r, dx, dy, subs) && solidAt(o.x + dx, (o.bottom ?? o.y) + dy - 4));
+    // (LAG REPORTS CDHWUX + WKBECS, 2026-12-12: an object from the maps (world.js OW_PLAN, OW_SRC) is checked once; what was found is
+    // kept on its plan entry, E.tidy, for the next build: 'ok', 'gone', or the slide { s }. The grid and the pictures never change and
+    // the walls only ever open, so a slide that still lands on a wall is still the first that works, and one left out stays out;
+    // a slide whose wall has opened since is looked for again, as before)
+    const E = typeof OW_SRC !== 'undefined' ? OW_SRC.get(o) : null, K = E ? E.tidy : null;
+    if (K === 'ok') { keep.push(o); continue; }
+    const r = objRec(o.bank, o.fi);
+    if (!K && (!r || r[3] < TIDY.minH || !tidyBad(G, o, r, 0, 0, subs))) { if (E) E.tidy = 'ok'; keep.push(o); continue; }
+    const fits = ([dx, dy]) => !tidyBad(G, o, r, dx, dy, subs) && solidAt(o.x + dx, (o.bottom ?? o.y) + dy - 4);
+    const s = K === 'gone' ? null : K && K.s && solidAt(o.x + K.s[0], (o.bottom ?? o.y) + K.s[1] - 4) ? K.s : shifts.find(fits);
+    if (E) E.tidy = s ? { s } : 'gone';
     if (s) {
       const [dx, dy] = s; o.x += dx; o.y += dy; if (o.bottom != null) o.bottom += dy; if (o.sortY != null) o.sortY += dy;
       if (o.box) { o.box.x += dx; o.box.y += dy; }

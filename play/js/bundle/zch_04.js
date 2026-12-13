@@ -4912,6 +4912,49 @@ function openBareWalls(w) {
   }
   w.bareOpened = n;
 }
+// THE OVERWORLD'S OWN OBJECTS, WORKED OUT ONCE (LAG REPORTS CDHWUX + WKBECS, 2026-12-12, then BUILD IT): makeOverworld runs every
+// time the world is entered from the hub (ADVENTURE), and making its ~44,000 objects from the maps and testing each one (the map's
+// edge, the boardwalks, the bridges, the river, the decks, the water) was about half of its ~0.5 s on this PC, 1.5-3 s on the
+// user's phone and tablet, a freeze each time. Those answers never change, so they are kept here: each object as the maps made it,
+// with what is to be done with it. Every build makes fresh copies (owClone) and still asks what can change: whether it stands
+// solid on the map as it is now (autoSolid), the temple's chest and the heaps of gold (by the day), and the openings under the
+// bridges, in the same order as before.
+let OW_PLAN = null;
+const owClone = t => { const o = Object.assign({}, t); if (t.box) o.box = Object.assign({}, t.box); return o; };
+// (each copy's plan entry, for tidyworld.js: what tidyOverlaps found for that object is kept on the entry, E.tidy)
+const OW_SRC = new WeakMap();
+function owPlan() {
+  if (OW_PLAN) return OW_PLAN;
+  const P = [];
+  const onBridge = (x, y) => WILDS.bridges.some(b => b && x >= b.x0 * T - 14 && x <= (b.x1 + 1) * T + 14 && y >= b.y * T - 24 && y <= (b.y + bridgeRows(b)) * T + 64);
+  for (const r of REGIONS) for (const [bank, fi, x, y] of regMap(r).objB) {
+    if (edgeExit(regMap(r), bank, fi, x, y)) continue;   // no doorways leading off the map's edge
+    const o = makeMapObject([bank, wholeTree(bank, fi), x + r.ox * T, y + r.oy * T]);
+    if (!o || (r.zone >= 0 && o.chest)) continue;   // wild treasure only appears at random
+    if (o.bank === '259' && o.fi === 1) continue;   // the Sun Temple's solid-black filler: without the temple wall in front of it, it was a black hole in the floor
+    // the Sun Temple map's own chest (263:0) was only a picture, tucked under a pillar's base: now a real chest out in the aisle, refilled each in-game day (props.js templeChest)
+    if (o.bank === '263' && o.fi === 0) { P.push({ k: 'temple', o }); continue; }
+    const hoard = o.bank === '253' && o.fi === 1;   // (the heaps of gold: asked at every build, before the tests below, as before)
+    if ((r.subs || []).some(u => overBoardwalk(o, u))) { if (hoard) P.push({ k: 'skip', o, hoard }); continue; }   // nothing standing on (or hanging over) the boardwalk to a side area
+    if (onBridge(o.x, o.bottom)) { P.push({ k: 'open', o, hoard }); continue; }
+    if (inRiverAt(o.x, o.bottom - 2)) { if (hoard) P.push({ k: 'skip', o, hoard }); continue; }
+    // (isDeckObject worked out once for both tests below: lag report HF5FUT)
+    const deck = isDeckObject(regMap(r), bank, fi, x, y);
+    if (!deck && onRiverBridge(o)) { P.push({ k: 'open', o, hoard }); continue; }   // nothing standing over a crossing's deck
+    if (r.zone >= 0 && bank === 26) { if (hoard) P.push({ k: 'skip', o, hoard }); continue; }   // the maps' stone blocks: the Wilds have mini bosses instead
+    let lily = false;
+    { const M = regMap(r), rec = objRec(o.bank, o.fi), lx = Math.floor((o.x - r.ox * T) / T), ly = Math.floor((o.bottom - 2 - r.oy * T) / T);   // lily pads, floating logs:
+      if (rec && rec[2] <= 40 && rec[3] <= 26 && lx >= 0 && ly >= 0 && lx < M.w && ly < M.h && waterTile(M.tileset, (M.ground[ly * M.w + lx] & 0xff) - 1)) lily = true; }
+    P.push({ k: 'obj', o, hoard, deck, solid: !deck && r.zone >= 0, lily });
+  }
+  for (const r of REGIONS) for (const u of r.subs || []) for (const [bank, fi, x, y] of MAPS[u.map].objB) {   // stacked maps' trees, rocks, houses…
+    const o = makeMapObject([bank, wholeTree(bank, fi), x + u.ox * T, y + u.oy * T]);
+    if (!o || o.chest || bank === 26 || overBoardwalk(o, u)) continue;
+    const deck = isDeckObject(MAPS[u.map], bank, fi, x, y);
+    P.push({ k: 'obj', o, hoard: false, deck, solid: !deck, lily: false });
+  }
+  return (OW_PLAN = P);
+}
 function makeOverworld(game, spawn) {
   const map = { w: WILDS.w, h: WILDS.h, solid: WILDS.solid, reach: WILDS.reach };
   const w = newWorld({ x0: 0, y0: 0, x1: WILDS.w * T, y1: WILDS.h * T });
@@ -4919,33 +4962,18 @@ function makeOverworld(game, spawn) {
   w.bg = OVERWORLD_BG || (OVERWORLD_BG = renderOverworldBg());
   w.decorBehind = (W, now) => { drawRivers(W, now); drawFarm(W, now); };
   w.bgX = 0; w.bgY = 0;
-  const onBridge = (x, y) => WILDS.bridges.some(b => b && x >= b.x0 * T - 14 && x <= (b.x1 + 1) * T + 14 && y >= b.y * T - 24 && y <= (b.y + bridgeRows(b)) * T + 64);
   w.objects = [];
-  for (const r of REGIONS) for (const [bank, fi, x, y] of regMap(r).objB) {
-    if (edgeExit(regMap(r), bank, fi, x, y)) continue;   // no doorways leading off the map's edge
-    const o = makeMapObject([bank, wholeTree(bank, fi), x + r.ox * T, y + r.oy * T]);
-    if (!o || (r.zone >= 0 && o.chest)) continue;   // wild treasure only appears at random
-    if (o.bank === '259' && o.fi === 1) continue;   // the Sun Temple's solid-black filler: without the temple wall in front of it, it was a black hole in the floor
-    // the Sun Temple map's own chest (263:0) was only a picture, tucked under a pillar's base: now a real chest out in the aisle, refilled each in-game day (props.js templeChest)
-    if (o.bank === '263' && o.fi === 0) { const c = templeChest(game, o); if (c) w.objects.push(c); continue; }
-    if (o.bank === '253' && o.fi === 1 && !makeHoard(game, o)) continue;   // the Sun Temple's heaps of gold: treasure to take (props.js); gone once taken today
-    if ((r.subs || []).some(u => overBoardwalk(o, u))) continue;   // nothing standing on (or hanging over) the boardwalk to a side area
-    if (onBridge(o.x, o.bottom)) { openUnder(map, o); continue; }   // (whatever stood there leaves no invisible wall)
-    if (inRiverAt(o.x, o.bottom - 2)) continue;
-    // (isDeckObject worked out once for both tests below: lag report HF5FUT)
-    const deck = isDeckObject(regMap(r), bank, fi, x, y);
-    if (!deck && onRiverBridge(o)) { openUnder(map, o); continue; }   // nothing standing over a crossing's deck
-    if (r.zone >= 0 && bank === 26) continue;   // the maps' stone blocks: the Wilds have mini bosses instead   // trees of a map's edge wall that the river now covers
-    if (deck) { o.ground = true; o.box = null; }   // bridges & decks: walked on, drawn under you
-    else if (r.zone >= 0) autoSolid(o, map);
-    { const M = regMap(r), rec = objRec(o.bank, o.fi), lx = Math.floor((o.x - r.ox * T) / T), ly = Math.floor((o.bottom - 2 - r.oy * T) / T);   // lily pads, floating logs:
-      if (rec && rec[2] <= 40 && rec[3] <= 26 && lx >= 0 && ly >= 0 && lx < M.w && ly < M.h && waterTile(M.tileset, (M.ground[ly * M.w + lx] & 0xff) - 1)) o.box = null; }   // small things on water don't block
-    w.objects.push(o);
-  }
-  for (const r of REGIONS) for (const u of r.subs || []) for (const [bank, fi, x, y] of MAPS[u.map].objB) {   // stacked maps' trees, rocks, houses…
-    const o = makeMapObject([bank, wholeTree(bank, fi), x + u.ox * T, y + u.oy * T]);
-    if (!o || o.chest || bank === 26 || overBoardwalk(o, u)) continue;
-    if (isDeckObject(MAPS[u.map], bank, fi, x, y)) { o.ground = true; o.box = null; } else autoSolid(o, map);
+  // (LAG REPORTS CDHWUX + WKBECS, 2026-12-12: the maps' own objects come from OW_PLAN, worked out once: owPlan above)
+  for (const E of owPlan()) {
+    if (E.k === 'temple') { const c = templeChest(game, owClone(E.o)); if (c) w.objects.push(c); continue; }
+    const o = E.hoard || E.k === 'obj' ? owClone(E.o) : E.o;
+    if (E.hoard && !makeHoard(game, o)) continue;   // the Sun Temple's heaps of gold: treasure to take (props.js); gone once taken today
+    if (E.k === 'skip') continue;   // (a heap of gold that a later test leaves out: asked, as before, and left out)
+    if (E.k === 'open') { openUnder(map, o); continue; }   // (whatever stood on a bridge or a crossing's deck leaves no invisible wall)
+    if (E.deck) { o.ground = true; o.box = null; }   // bridges & decks: walked on, drawn under you
+    else if (E.solid) autoSolid(o, map);
+    if (E.lily) o.box = null;   // small things on water don't block
+    if (E.k === 'obj') OW_SRC.set(o, E);
     w.objects.push(o);
   }
   edgeForest(w);

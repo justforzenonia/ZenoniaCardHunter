@@ -7828,7 +7828,7 @@ function netHostTick(game, w, dt) {
   // (2026-12-08: one snapshot on its way at a time, so a slow upload can't pile them up and starve the polls)
   // (2026-12-12: over the fast connection each snapshot is pushed at once; one is skipped only while the last ones are still
   // leaving a slow phone, so they never pile up)
-  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (N.ws.bufferedAmount < NETWS.maxBuf) N.ws.send(JSON.stringify(netSnapshot(game, w))); }
+  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (N.ws.bufferedAmount < NETWS.maxBuf) netWsSnap(N, JSON.stringify(netSnapshot(game, w))); }
   else if (N.sendT <= 0 && !N.sendBusy) { N.sendT = NET.send; N.sendBusy = true; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost).finally(() => { N.sendBusy = false; }); }
 }
 // one message from a friend (their keys, a trade move, a chat line), whichever way it came: the keys poll or the fast connection

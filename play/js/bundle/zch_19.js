@@ -37,9 +37,9 @@ function netWsTick(game, N) {
   netWsOpen(game, N);
 }
 function netWsOpen(game, N) {
-  const path = N.role === 'host' ? `ws?room=${N.room}` : `ws?room=${N.room}&gid=${N.gid}`;
+  const path = (N.role === 'host' ? `ws?room=${N.room}` : `ws?room=${N.room}&gid=${N.gid}`) + (NETZ.ok ? '&z=1' : '');
   let ws; try { ws = new WebSocket(netWsUrl(path)); } catch (e) { N.wsOff = true; return; }
-  N.ws = ws; N.wsUp = false;
+  N.ws = ws; N.wsUp = false; N.wsZ = false; ws.binaryType = 'arraybuffer';
   const gone = () => game.net !== N;
   // (left the room, or a newer line replaced this one: closed. Now and then a one-letter keep-alive, so the line isn't cut while
   // the game is quiet, a host's tab in the background)
@@ -52,8 +52,19 @@ function netWsOpen(game, N) {
     if (gone() || N.ws !== ws) return;
     // (invasion.js: a game whose own line keeps answering knows its connection is fine)
     if (typeof INV_NET !== 'undefined') INV_NET.ok = performance.now();
+    // (2026-12-13: a squeezed snapshot, unsqueezed in turn, so they stay in order: NETZ)
+    if (typeof ev.data !== 'string') {
+      if (N.role !== 'guest') return;
+      N.zIn = (N.zIn || Promise.resolve()).then(() => netUnsqueeze(ev.data)).then(t => {
+        if (gone() || N.ws !== ws) return;
+        const m = JSON.parse(t); if (N.snap && m.at < N.snap.at) return;
+        netGuestSnap(game, N, m);
+      }).catch(e => console.warn('net line', e));
+      return;
+    }
     try {
       const m = JSON.parse(ev.data);
+      if (m && m.z === 1 && m.at === undefined) { N.wsZ = true; return; }
       if (N.role === 'host') { const G = m && N.guests[m.g]; if (G) { G.lastIn = performance.now(); NETR.okAt = G.lastIn; netHostInput(game, G, m.i); } }
       else netGuestSnap(game, N, m);
     } catch (e) { console.warn('net line', e); }
@@ -68,6 +79,21 @@ function netWsOpen(game, N) {
     // doesn't knock on the server all at once the moment it comes back)
     N.wsRetryAt = performance.now() + Math.min(NETWS.retryMax, NETWS.retry * Math.pow(2, N.wsFails - 1)) * (0.75 + Math.random() * 0.5);
   };
+}
+// SQUEEZED SNAPSHOTS (2026-12-13, the user: "yes, add it"): the line's own squeezing (permessage-deflate) never reached players,
+// as Render's proxy drops it, so the host's game squeezes each snapshot itself (raw deflate, the browser's own CompressionStream)
+// and sends it as a binary message: a 5.8 KB snapshot goes as about 1.5 KB. The server (tools/serve.py, z=1) unsqueezes one copy
+// for games that can't and for the requests fallback, and passes the squeezed one on to friends whose game can. Small ones
+// (under NETZ.min characters) go as they are. Done one after another (zOut), so they leave in order; with more than NETZ.queue
+// waiting, the next goes unsqueezed rather than late.
+const NETZ = { min: 400, queue: 3, ok: (() => { try { new CompressionStream('deflate-raw'); new DecompressionStream('deflate-raw'); return true; } catch (e) { return false; } })() };
+const netSqueeze = t => new Response(new Blob([t]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer();
+const netUnsqueeze = b => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+function netWsSnap(N, t) {
+  const ws = N.ws; if (!ws) return;
+  if (!N.wsZ || t.length < NETZ.min || (N.zWait || 0) >= NETZ.queue) { if (!N.zWait) ws.send(t); else N.zOut = N.zOut.then(() => { if (ws.readyState === 1) ws.send(t); }); return; }
+  N.zWait = (N.zWait || 0) + 1;
+  N.zOut = (N.zOut || Promise.resolve()).then(() => netSqueeze(t)).then(b => { if (ws.readyState === 1) ws.send(b); }, () => { if (ws.readyState === 1) ws.send(t); }).finally(() => { N.zWait--; });
 }
 // net.js netApi: a guest's keys and messages go down the line when it is up (null: send them the old way)
 function netWsIn(path, body) {
@@ -423,7 +449,7 @@ document.addEventListener('visibilitychange', () => {
       if (N.role === 'guest') netApi(N.IN, { mx: 0, my: 0, brb: 1, ack: N.ack }).catch(() => {});
       else if (N.role === 'host' && game.world && Object.keys(N.guests).length) {
         N.brb = true; const S = netSnapshot(game, game.world);
-        if (N.wsUp) N.ws.send(JSON.stringify(S)); else netApi('snap?room=' + N.room, S).catch(() => {});
+        if (N.wsUp) netWsSnap(N, JSON.stringify(S)); else netApi('snap?room=' + N.room, S).catch(() => {});
       }
       return;
     }

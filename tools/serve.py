@@ -249,6 +249,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         import base64, hashlib, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         room = (q.get('room') or [''])[0].upper(); gid = (q.get('gid') or [''])[0]
+        # (2026-12-13: z=1, a game that squeezes and unsqueezes snapshots itself (binary messages, raw deflate): Render's proxy drops
+        # the line's own squeezing (permessage-deflate), so the games do it. Told so by a first message {"z":1})
+        gz = (q.get('z') or [''])[0] == '1'
         key = self.headers.get('Sec-WebSocket-Key', '')
         if 'websocket' not in (self.headers.get('Upgrade') or '').lower() or not key: return self.send_error(400)
         with NET_LOCK:
@@ -266,7 +269,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         # (small messages leave at once instead of being held back to be bundled with the next one: ~30 ms each otherwise)
         try: self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError: pass
-        c = WsConn(self.connection, deflate)
+        c = WsConn(self.connection, deflate); c.z = gz
         with NET_LOCK:
             R = ROOMS.get(room); g = (R['guests'].get(gid) if R else None) if gid else None
             if not R or (gid and not g): c.close(); return
@@ -274,11 +277,21 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             old = holder.get('ws'); holder['ws'] = c
             if gid: g['seen'] = time.time()
         if old: old.close()
+        if gz: c.send(b'{"z":1}')
         try:
             while c.open:
                 op, data = ws_read(self.rfile, BODY_MAX, c)
                 if op is None: break
                 if data == b'p': continue
+                # (a squeezed snapshot from the host: unsqueezed once here, for games that can't and for the requests fallback)
+                packed = None
+                if op == 2:
+                    if gid: continue
+                    try:
+                        dz = zlib.decompressobj(-15); plain = dz.decompress(data, BODY_MAX)
+                        if dz.unconsumed_tail: continue
+                    except zlib.error: continue
+                    packed, data = data, plain
                 now = time.time()
                 with NET_LOCK:
                     R = ROOMS.get(room)
@@ -287,8 +300,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     R['seen'] = now
                     if not gid:
                         R['hseen'] = now; R['snap'] = data
+                        keep = b'"host":{' in data
                         for g in R['guests'].values():
-                            if g.get('ws'): g['ws'].send(data, latest=True)
+                            w_ = g.get('ws')
+                            if not w_: continue
+                            if packed is not None and w_.z: w_.send(packed, latest=True, op=2, keep=keep)
+                            else: w_.send(data, latest=True, keep=keep)
                     else:
                         g = R['guests'].get(gid)
                         if not g or g.get('ws') is not c: break
@@ -1455,18 +1472,18 @@ WS_IDLE = 120   # (seconds a line may stay silent before it is closed; the game 
 class WsConn:
     """One open line. send() never waits on the network: a writer thread of its own does the sending."""
     def __init__(self, sock, deflate=False):
-        self.sock, self.open, self.q, self.latest, self.deflate = sock, True, collections.deque(), None, deflate
+        self.sock, self.open, self.q, self.latest, self.deflate, self.z = sock, True, collections.deque(), None, deflate, False
         self.cv = threading.Condition()
         threading.Thread(target=self._write, daemon=True).start()
 
-    def send(self, data, latest=False, op=1):
+    def send(self, data, latest=False, op=1, keep=None):
         with self.cv:
             if not self.open: return
             if latest:
                 # (a slow reader gets the newest snapshot only; one carrying the profiles is never dropped: the game sends those
-                # only when they change, js/netlink.js)
-                if self.latest is not None and b'"host":{' in self.latest: self.q.append((1, self.latest))
-                self.latest = data
+                # only when they change, js/netlink.js. keep: said by the caller, for a squeezed one)
+                if self.latest is not None and self.latest[2]: self.q.append(self.latest[:2])
+                self.latest = (op, data, (b'"host":{' in data) if keep is None else keep)
             else:
                 if len(self.q) >= 200: self.q.popleft()
                 self.q.append((op, data))
@@ -1485,7 +1502,7 @@ class WsConn:
                 while self.open and not self.q and self.latest is None: self.cv.wait()
                 if not self.open: return
                 items = list(self.q); self.q.clear()
-                if self.latest is not None: items.append((1, self.latest)); self.latest = None
+                if self.latest is not None: items.append(self.latest[:2]); self.latest = None
             try:
                 for op, d in items: self.sock.sendall(ws_frame(d, op, self.deflate and op == 1 and len(d) >= WS_SQUEEZE))
             except OSError:

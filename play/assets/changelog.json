@@ -1,6 +1,16 @@
 {
  "released": [
   {
+   "date": "2026-12-20",
+   "build": "1.0.0-20261220000034",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "The Hooded Blade now faces the way he walks: going left or right, he no longer looks backwards"
+    }
+   ]
+  },
+  {
    "date": "2026-12-19",
    "build": "1.0.0-20261219215338",
    "items": [

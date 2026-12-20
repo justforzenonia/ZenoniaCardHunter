@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hunter's Codex · Zenonia Card Hunters Wiki</title>
+<meta name="description" content="The player wiki for Zenonia Card Hunters: every card, level card, hero, monster and zone, read from the game itself, plus the full how-to-play guide.">
+<meta name="theme-color" content="#100c31">
+<link rel="icon" href="img/icon.png">
+<link rel="apple-touch-icon" href="img/icon.png">
+<link rel="stylesheet" href="wiki.css?v=d11d3cf3">
+</head>
+<body>
+<div class="cardbg" id="cardbg" aria-hidden="true"><div class="rows" id="cardRows"></div><div class="veil"></div><div class="hex"></div></div>
+<a class="skip" href="#main" onclick="document.getElementById('main').focus();return false">Skip to the page</a>
+<header class="top">
+  <a class="brand" href="#home" aria-label="Hunter's Codex home">
+    <img src="img/logo.png" alt="Zenonia Card Hunters" width="132" height="44">
+    <span class="brand-tag">Wiki</span>
+  </a>
+  <nav class="nav" aria-label="Wiki sections">
+    <a href="#home" data-nav="home">Home</a>
+    <a href="#heroes" data-nav="heroes">Heroes</a>
+    <a href="#cards" data-nav="cards">Cards</a>
+    <a href="#level" data-nav="level">Level cards</a>
+    <a href="#monsters" data-nav="monsters">Monsters</a>
+    <a href="#world" data-nav="world">World</a>
+    <a href="#guide" data-nav="guide">Guide</a>
+  </nav>
+  <button class="search-btn" id="searchBtn" type="button" aria-label="Search the wiki (press /)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+    <span>Search</span><kbd>/</kbd>
+  </button>
+</header>
+<main id="main" tabindex="-1"></main>
+<footer class="foot" id="foot"></footer>
+<div class="search" id="search" hidden>
+  <div class="search-box" role="dialog" aria-modal="true" aria-label="Search the wiki">
+    <div class="search-row">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M15.5 15.5 21 21" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+      <input id="q" type="search" placeholder="Cards, monsters, heroes, guide topics…" autocomplete="off" spellcheck="false" enterkeyhint="go" aria-label="Search">
+      <button type="button" class="search-x" id="searchClose" aria-label="Close search">Esc</button>
+    </div>
+    <div class="search-res" id="searchRes" role="listbox"></div>
+  </div>
+</div>
+<div class="zoom" id="zoom" hidden><img alt=""></div>
+<script src="data.js?v=817ce9de"></script>
+<script src="wiki.js?v=3ecb6143"></script>
+</body>
+</html>

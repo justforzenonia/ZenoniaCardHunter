@@ -337,7 +337,7 @@ for (const [k, S] of Object.entries(INVM_STYLES)) INVM_FILTER[k] = `sepia(1) hue
 // an echo comes for 1 champion in 4, a Blood Moon is 1 night in 6, town guards are heroes of the game's own Paladin class, the
 // titles are Gatekeeper and Worldwalker (Worldbreaker is already a milestone title), a Fallen Lord is 1 champion in 12 and leaves
 // a piece of gear for sure.
-//   1 LIVE COUNT     the INVADE screen and the pact page: "3 worlds open · 2 hunters crossing now" (serve.py /net/invcount; real
+//   1 LIVE COUNT     the INVADE screen (not the pact page since 2026-12-19): "3 worlds open · 2 hunters crossing now" (serve.py /net/invcount; real
 //                    players only, never echoes or champions)
 //   2 ECHOES         an ominous echo of a real shared hero (serve.py /invboard/echo: name, level, class and look) comes in place
 //                    of a champion: grey and washed out, flickering, through a GLITCHING door (strips slip sideways, red and
@@ -376,13 +376,8 @@ const invmCountLine = C => `${C.open} world${C.open === 1 ? '' : 's'} open  ·  
     try { if (!m.rec) { const C = invmCount(game); if (C) text(invmCountLine(C), VW / 2, 80, '#ffb8a8', 7.5); } } catch (e) {}
     return r;
   };
-  const dp = drawInvPact;
-  drawInvPact = (game, m, now) => {
-    const r = dp(game, m, now);
-    // (in the pact page's empty line between its words and the goal; it fades in with the panel, never over the gate's opening)
-    try { if (!m.rec && typeof INVP === 'object' && INVP.panel) { const C = invmCount(game), P = INVP.panel; const k = Math.max(0, Math.min(1, ((m.t || 0) - INVP.panelIn) / 600)); if (C && k > 0) { ctx.save(); ctx.globalAlpha = k; text(invmCountLine(C), P.x + P.w / 2, P.y + 69, '#ffb8a8', 7.5); ctx.restore(); } } } catch (e) {}
-    return r;
-  };
+  // (2026-12-19, tester: the pact page's "N worlds open · M hunters crossing now" read like an invitation to invade others,
+  // when the page only asks whether others may invade YOU. The count stays on the INVADE screen and is gone from the pact page.)
 }
 
 // ---------------------------------------------------------------- 3 the Blood Moon

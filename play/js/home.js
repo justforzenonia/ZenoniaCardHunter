@@ -254,6 +254,8 @@ function hungerTick(game, w, dt) {
   const pr = game.profile, p = w.player; if (!pr || !p) return;
   if (pr.hunger == null) pr.hunger = 80;
   mealTick(game, w, dt);
+  // (2026-12-19, tester) X or a tap beside a growing crop: dig it up
+  digTick(game);
   ripeTick(game, dt);
   const out = w.cave || w.rift || (w.overworld && !inTown(p.x));
   // idle (not moving or fighting for 3 s): hunger drains at a third of the pace
@@ -520,6 +522,8 @@ function harvestPlot(game, i, auto = false) {
 // toggle) the last seed of a kind is never used.
 function autoReplant(game, i, crop) {
   const pr = game.profile, F = farmer(pr), sid = 'seed_' + crop;
+  // (2026-12-19, tester: "auto seed can't be turned off") the Farm Board's AUTO ON/OFF switch (farmboard.js): off plants nothing
+  if (F.autoSeedOff) return false;
   if (!ITEMS[sid] || ITEMS[sid].crop !== crop || plotLocked(pr, i) || !plotOpen(pr, i)) return false;
   if (itemCount(pr, sid) <= (F.keepSeed ? 1 : 0)) return false;
   addItem(pr, sid, -1);
@@ -527,6 +531,74 @@ function autoReplant(game, i, crop) {
   fertilize(pr, fresh); farmXp(game, 2);
   return true;
 }
+// DIG UP A GROWING CROP (2026-12-19, tester: stuck replanting Emberroot, and a planted plot could never be cleared). Beside a
+// planted plot that is not ripe yet a small "X  Dig up" bubble shows over its prompt; X, or a click or tap on the bubble, asks
+// once (confirmask.js zAsk: "Dig up the Emberroot? The seed is lost") and YES takes the crop out, leaving the soil tilled and
+// empty for other seeds. X is the log's key in the world (main.js), so the log gives way only while such a plot is beside you
+// (the log pill and the phone's LOG button still open it), and before the log unlocks (unlocks.js takes X out) X still digs.
+// The ask rides on a 'plant' menu with dig set (updatePlant).
+const DIG = { pend: null, btn: null, hooked: false, h: 13 };
+// the farm furniture whose Enter comes before a plot's (drawFarm uses the same test for its prompt)
+const atFarmFurniture = w => nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w);
+// the plot beside you that can be dug up, or -1 (never a friend's farm in online co-op: a guest sees the host's fields)
+function digSpot(game) {
+  const w = game && game.world, pr = game && game.profile;
+  if (!w || !pr || !w.overworld || w.interior || w.home || (game.net && game.net.role === 'guest') || atFarmFurniture(w)) return -1;
+  const i = nearPlot(w), P = i >= 0 ? farmOf(pr)[i] : null;
+  return P && P.crop && CROPS[P.crop] && !plotLocked(pr, i) && plotOpen(pr, i) && plotProgress(P, pr) < 1 ? i : -1;
+}
+const digMenu = i => ({ type: 'plant', plot: i, dig: true, asked: false, cur: 0, scroll: 0 });
+function digPlot(game, i) {
+  const pr = game.profile, farm = farmOf(pr), P = farm[i], w = game.world;
+  if (!P || !P.crop || plotProgress(P, pr) >= 1) return;
+  const name = ITEMS[P.crop].name; farm[i] = { tilled: true }; game.save();
+  game.toast(`Dug up the ${name} · the plot is tilled and empty: plant something new (Enter)`, '#d8a070');
+  const c = plotCentre(i); if (w && w.rings) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x + (k - 1) * 8, y: c.y + 2, r: 8, t: -k * 70, col: '#c88a5a' });
+}
+// the confirm, asked once the carrier menu is open (zAsk keeps the menu it was opened over)
+function digAsk(game, m) {
+  const pr = game.profile, P = farmOf(pr)[m.plot];
+  if (!P || !P.crop || typeof zAsk !== 'function') { game.closeMenu(); return; }
+  const name = ITEMS[P.crop].name, close = () => { if (game.menu === m) game.closeMenu(); };
+  zAsk({ title: 'DIG UP THIS CROP?', name: `Dig up the ${name}? The seed is lost.`, nameCol: '#ffe9a8', lines: ['The plot stays tilled and empty, ready for other seeds.'],
+    yes: 'DIG UP', no: 'KEEP IT', col: '#d8a070', onYes: () => { close(); digPlot(game, m.plot); }, onNo: close });
+}
+// once a frame in the world (hungerTick): a click or tap on the bubble opens the ask. The first time, X is hooked in: the world
+// update (main.js, loaded after this file) is wrapped once, outermost, so X beside a growing plot opens the ask before the
+// unlock gate or the log read it (the way pats.js hooks Enter at a resting campfire)
+function digTick(game) {
+  if (!DIG.hooked && typeof updateWorldScene === 'function') {
+    DIG.hooked = true; const base = updateWorldScene;
+    updateWorldScene = dt => {
+      const g = window.GAME, i = g && !g.menu && g.scene === 'world' && hit('KeyX') ? digSpot(g) : -1;
+      if (i < 0) return base(dt);
+      pressed.delete('KeyX'); g.openMenu(digMenu(i));
+    };
+  }
+  const B = DIG.btn; if (!B || game.menu || performance.now() - B.at > 250 || !clicked(B.x, B.y, B.w, B.h)) return;
+  if (digSpot(game) !== B.i) return;
+  mouse.click = false; game.openMenu(digMenu(B.i));
+}
+// the bubble, drawn after the whole world (the drawWorld wrapper below) so people and trees never cover it: X on a keycap and
+// "Dig up" on the prompts' own cocoa pill; on a touch screen "Tap: dig up". Its place on screen is kept for the click.
+function drawDigBubble() {
+  const Q = DIG.pend; DIG.pend = null; if (!Q) { DIG.btn = null; return; }
+  const touch = typeof TOUCH !== 'undefined' && TOUCH.on, word = touch ? 'Tap: dig up' : 'Dig up', KS = 7, AS = 7, kw = touch ? 0 : textW('X', KS) + 7, H = DIG.h;
+  const W = (kw ? kw + 4 : 0) + textW(word, AS) + 12, x0 = Math.round(Q.x - W / 2), y0 = Math.round(Q.y - H / 2);
+  ctx.save(); ctx.setTransform(Q.T);
+  ctx.fillStyle = 'rgba(46,28,18,0.78)'; rrect(ctx, x0, y0, W, H, 6.5); ctx.fill();
+  ctx.strokeStyle = 'rgba(216,160,112,0.7)'; ctx.lineWidth = 0.6; rrect(ctx, x0 + 0.3, y0 + 0.3, W - 0.6, H - 0.6, 6.5); ctx.stroke();
+  if (kw) {
+    const kx = x0 + 4, ky = y0 + 1.5, gr = ctx.createLinearGradient(0, ky, 0, ky + 10); gr.addColorStop(0, 'rgba(110,74,46,0.98)'); gr.addColorStop(1, 'rgba(56,36,22,0.98)');
+    ctx.fillStyle = gr; rrect(ctx, kx, ky, kw, 10, 2.5); ctx.fill(); ctx.strokeStyle = 'rgba(232,190,100,0.85)'; ctx.lineWidth = 0.6; rrect(ctx, kx + 0.3, ky + 0.3, kw - 0.6, 9.4, 2.5); ctx.stroke();
+    text('X', kx + kw / 2, y0 + H / 2 + 0.3, '#ffe9a8', KS);
+  }
+  text(word, x0 + (kw ? kw + 8 : 6), y0 + H / 2 + 0.3, '#ffd8b0', AS, 'left');
+  ctx.restore();
+  const T = Q.T, k = (typeof RES === 'number' && RES > 0 ? RES : 1);
+  DIG.btn = { i: Q.i, x: (T.a * x0 + T.e) / k, y: (T.d * y0 + T.f) / k, w: W * T.a / k, h: H * T.d / k, at: performance.now() };
+}
+{ const dw = drawWorld; drawWorld = (...a) => { DIG.pend = null; try { return dw(...a); } finally { try { drawDigBubble(); } catch (e) { DIG.pend = null; DIG.btn = null; } } }; }
 // what Auto Seed and Golden Crops did since the last second, told once (a whole row harvest gives one message, not one a plot)
 const farmNote = game => game.farmNote || (game.farmNote = { seed: {}, gold: 0, goldN: 0 });
 function farmNoteFlush(game) {
@@ -616,7 +688,8 @@ function lakeInteract(game) {
 // Wet soil uses the darker soil tile; a dry plot with something growing shows a bobbing water drop.
 function drawFarm(w, now) {
   const pr = window.GAME && GAME.profile; if (!pr || !w.overworld) return;
-  const farm = farmOf(pr), atFurniture = nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w), near = atFurniture ? -1 : nearPlot(w), F = farmer(pr);   // Enter opens the board / chest first
+  // (Enter opens the board / chest first)
+  const farm = farmOf(pr), atFurniture = atFarmFurniture(w), near = atFurniture ? -1 : nearPlot(w), F = farmer(pr);
   { const b = spotAt(VILLAGE.board); drawFarmBoard(F, b.x, b.y); } for (const O of OUTPOSTS) { const b = townBoard(O); if (Math.abs(b.x - w.player.x) < 460) drawFarmBoard(F, b.x, b.y); } for (const S of campSpots()) if (Math.abs(S.fire.x - w.player.x) < 460) { drawPantryChest(S.chest); drawCampfire(S.fire, performance.now()); }
   farmPlots().forEach((c, i) => {
     if (Math.abs(c.x - w.player.x) > 460 || Math.abs(c.y - w.player.y) > 300) return;   // (only the field you can see)
@@ -640,10 +713,12 @@ function drawFarm(w, now) {
       const label = plotLocked(pr, i) ? `For sale with the house · ${fmtG(OUTPOSTS[c.town].price)}` : !plotOpen(pr, i) ? 'Locked · unlock at the Farm Board' : !P ? 'Enter: till the soil' : !P.crop ? 'Enter: plant' : plotProgress(P, pr) >= 1 ? 'Enter: harvest' : !plotWet(P) ? `Enter: water  (can ${F.water}/${canCap(pr)})`
         : `${ITEMS[P.crop].name} · ${timeLeft((CROPS[P.crop].grow - plotGrown(P, pr)) / plotMul(P, pr))}`;
       text(label, c.x, c.y - 30, '#ffffff', 7);
+      // (2026-12-19, tester) a growing crop can be dug up: its "X  Dig up" bubble goes above the prompt, drawn after the world
+      if (!GAME.menu && digSpot(GAME) === i) DIG.pend = { i, x: c.x, y: c.y - 45, T: ctx.getTransform() };
     }
   });
   if (nearLake(w) && nearPlot(w) < 0 && !nearTalker(w)) text(`Enter: fill watering can  (${F.water}/${canCap(pr)})`, w.player.x, w.player.y - 38, '#9fe8ff', 7);
-  { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (roast food)', c.x, c.y - 42, '#ffc890', 7); }
+  { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (snacks & meals)', c.x, c.y - 42, '#ffc890', 7); }
   if (nearSpot(w, VILLAGE.well)) { const c = spotAt(VILLAGE.well); text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, c.x, c.y - 40, '#9fd8ff', 7); }
   for (const O of OUTPOSTS) if (Math.hypot(w.player.x - O.well.x, w.player.y - O.well.y) < 26) text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, O.well.x, O.well.y - 40, '#9fd8ff', 7);
   { const c = nearCamp(w, 'chest'), n = pantryCount(pr); if (c) text(`Enter: My Chest${n ? `  (${n} stored)` : ''}`, c.x, c.y - 30, '#ffe9a8', 7); }
@@ -1044,7 +1119,8 @@ function panelMenu(m, spec, now) {
     ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
     text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', 7.5);
   });
-  if (spec.info) text(spec.info, VW / 2, PM.y + PM.h - 18, '#e8e2cf', 7);
+  // (2026-12-19, tester fixes: a meal's info line, with its buff, ran past both sides of the panel; a line too wide now wraps onto two)
+  if (spec.info) { const L = textW(spec.info, 7) > PM.w - 36 ? wrap(spec.info, PM.w - 36, 7).slice(0, 2) : [spec.info]; L.forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - (L.length > 1 ? 22 : 18) + i * 9, '#e8e2cf', 7)); }
   text(spec.keys || '↑↓ choose · Enter select · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 // common list navigation (keys + mouse wheel-free scrolling + clicks). Returns { ok, clickedRow }
@@ -1218,24 +1294,36 @@ const CAMPFIRE_RECIPES = [
   { out: 'prizefillet', n: 1, need: { prizefish: 1 } },
   { out: 'seafeast', n: 1, need: { prizefish: 1, pumpkin: 1, milk: 1 } },
 ];
-function campfireMenu() { return { type: 'campfire', cur: 0, scroll: 0 }; }
+// (2026-12-19, tester: "cooking outdoors") the campfire has two tabs: SNACKS (its own roasts, below) and MEALS (the kitchen's
+// RECIPES, cooked with the kitchen's own step, cookMeal: the same ingredients, dish and chef's stars as the stove indoors).
+// Q / E, ← / →, or a click or tap on a tab switches.
+const CAMP_TABS = ['SNACKS', 'MEALS'];
+function campfireMenu() { return { type: 'campfire', tab: 0, cur: 0, scroll: 0 }; }
+const campList = m => m.tab ? RECIPES : CAMPFIRE_RECIPES;
+// sparks fly up from the fire you are cooking at
+function campSparks(game) {
+  const w = game.world, c = (w && nearCamp(w, 'fire')) || spotAt(VILLAGE.campfire); if (w) for (let k = 0; k < 8; k++) w.particles.push({ x: c.x + rand(-4, 4), y: c.y - 6, vx: rand(-20, 20), vy: rand(-60, -30), t: 0, life: rand(400, 700), col: k % 2 ? '#ffd27a' : '#ff7a2a' });
+}
 function updateCampfire(game, m) {
-  const pr = game.profile, nav = panelNav(m, CAMPFIRE_RECIPES.length, 0), R = CAMPFIRE_RECIPES[m.cur];
+  m.tab = m.tab || 0;
+  const pr = game.profile, nav = panelNav(m, campList(m).length, CAMP_TABS.length), R = campList(m)[m.cur];
   if (nav.back) { game.closeMenu(); return; }
   if (!nav.ok || !R) return;
+  if (m.tab) { if (cookMeal(game, R, ' over the campfire')) campSparks(game); return; }
   if (!canCook(pr, R)) { game.toast('Not enough food for that', '#ff8a8a'); return; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
   addItem(pr, R.out, R.n); game.save();
   game.toast(`Roasted ${ITEMS[R.out].name} over the fire!`, '#ffb060');
-  const w = game.world, c = (w && nearCamp(w, 'fire')) || spotAt(VILLAGE.campfire); if (w) for (let k = 0; k < 8; k++) w.particles.push({ x: c.x + rand(-4, 4), y: c.y - 6, vx: rand(-20, 20), vy: rand(-60, -30), t: 0, life: rand(400, 700), col: k % 2 ? '#ffd27a' : '#ff7a2a' });
+  campSparks(game);
 }
 function drawCampfireMenu(game, m, now) {
-  const pr = game.profile;
-  const rows = CAMPFIRE_RECIPES.map(R => { const F = MEAL_FX[R.out], ok = canCook(pr, R);
+  const pr = game.profile, meals = !!m.tab;
+  const rows = meals ? kitchenRows(pr) : CAMPFIRE_RECIPES.map(R => { const F = MEAL_FX[R.out], ok = canCook(pr, R);
     return { icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · ') + (F ? `  →  ${mealText(F)}` : ''),
       right: ok ? 'ROAST' : '—', rightCol: ok ? '#ffb060' : '#9a917c', dim: !ok }; });
-  const R = CAMPFIRE_RECIPES[m.cur], F = R && MEAL_FX[R.out];
-  panelMenu(m, { title: 'CAMPFIRE', rows, info: R ? `+${ITEMS[R.out].hunger} hunger · SNACK · ${F.name} for ${Math.round(F.dur / 60000)} min` : '', keys: '↑↓ choose · Enter roast · Esc close' }, now);
+  const R = campList(m)[m.cur], F = R && MEAL_FX[R.out];
+  const info = meals ? kitchenInfo(R) : R ? `+${ITEMS[R.out].hunger} hunger · SNACK${F ? ` · ${F.name} for ${Math.round(F.dur / 60000)} min` : ''}` : '';
+  panelMenu(m, { title: 'CAMPFIRE', tabs: CAMP_TABS, rows, info, keys: `Q/E or ←→ ${meals ? 'SNACKS' : 'MEALS'} · ↑↓ choose · Enter ${meals ? 'cook' : 'roast'} · Esc close` }, now);
 }
 // the campfire itself, built from the game's own pieces so it matches the world: two bound logs (object 012) crossed, the game's
 // little flame (object 020 frames 15-18) flickering on them, sparks and smoke rising, a warm glow.
@@ -1265,27 +1353,37 @@ function drawCampfire({ x, y }, now) {
   ctx.globalAlpha = 1;
 }
 const canCook = (pr, R) => Object.entries(R.need).every(([id, n]) => itemCount(pr, id) >= n);
-function updateKitchen(game, m) {
-  const pr = game.profile, nav = panelNav(m, RECIPES.length, 0), R = RECIPES[m.cur];
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok || !R) return;
-  if (!canCook(pr, R)) { game.toast('Missing ingredients', '#ff8a8a'); return; }
+// (2026-12-19, tester: "cooking outdoors") ONE COOKING STEP for the kitchen stove and the campfire's MEALS tab (above): the same
+// ingredients in, the same dish out, the same chef's stars, wherever it is cooked. where: '' at the stove, ' over the campfire'.
+function cookMeal(game, R, where = '') {
+  const pr = game.profile; if (!R) return false;
+  if (!canCook(pr, R)) { game.toast('Missing ingredients', '#ff8a8a'); return false; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
   addItem(pr, R.out, R.n); game.save();
-  game.toast(`Cooked ${ITEMS[R.out].name}!${CLASSES[pr.cls].chef ? ' ★★★★★' : ''}`, '#ffd27a');
+  game.toast(`Cooked ${ITEMS[R.out].name}${where}!${CLASSES[pr.cls].chef ? ' ★★★★★' : ''}`, '#ffd27a');
+  return true;
+}
+// the meal list and its info line, shared by the kitchen and the campfire's MEALS tab
+const kitchenRows = pr => RECIPES.map(R => ({ icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · '), right: canCook(pr, R) ? 'COOK' : '—', rightCol: canCook(pr, R) ? '#8fffb0' : '#7a7468', dim: !canCook(pr, R) }));
+const kitchenInfo = R => R ? `+${ITEMS[R.out].hunger} hunger · ${ITEMS[R.out].desc}` : '';
+function updateKitchen(game, m) {
+  const nav = panelNav(m, RECIPES.length, 0);
+  if (nav.back) { game.closeMenu(); return; }
+  if (nav.ok) cookMeal(game, RECIPES[m.cur]);
 }
 function drawKitchen(game, m, now) {
-  const pr = game.profile;
-  const rows = RECIPES.map(R => ({ icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · '), right: canCook(pr, R) ? 'COOK' : '—', rightCol: canCook(pr, R) ? '#8fffb0' : '#7a7468', dim: !canCook(pr, R) }));
-  const R = RECIPES[m.cur];
-  panelMenu(m, { title: 'KITCHEN', rows, info: R ? `+${ITEMS[R.out].hunger} hunger · ${ITEMS[R.out].desc}` : '', keys: '↑↓ choose · Enter cook · Esc close' }, now);
+  panelMenu(m, { title: 'KITCHEN', rows: kitchenRows(game.profile), info: kitchenInfo(RECIPES[m.cur]), keys: '↑↓ choose · Enter cook · Esc close' }, now);
 }
 
 // ---------------------------------------------------------------- MY CHEST (the food store by the farm)
 // Your bag on the left, My Chest on the right: ←/→ picks a side, ↑/↓ an item, Enter (or a click on the chosen row)
 // moves one to the other side, X the whole stack. STORE ALL / TAKE ALL move every bit of food across. Seeds stay in
 // the bag. The chest is pr.pantry.
-function pantryMenu() { return { type: 'pantry', tab: 0, cur: 0, scroll: 0 }; }
+// (2026-12-19, tester: "My Chest only shows the first rows, the cursor goes past them"): each side scrolls on its own (m.scr):
+// it follows the cursor, the mouse wheel (or a finger dragged on a phone) scrolls the side under the pointer, PgUp / PgDn move a
+// page, and when a side holds more than CH.rows kinds its foot shows "x–y of N" between ▲ / ▼ arrows (a click or tap turns a
+// page). Under the lists the chosen item shows its icon, NAME and counts above its description.
+function pantryMenu() { return { type: 'pantry', tab: 0, cur: 0, scroll: 0, scr: [0, 0] }; }
 const isFood = id => ITEMS[id] && ITEMS[id].kind !== 'seed';
 const pantryCount = pr => Object.values(pr.pantry || {}).reduce((s, n) => s + n, 0);
 const bagFoodCount = pr => Object.keys(pr.items || {}).filter(isFood).reduce((s, id) => s + pr.items[id], 0);
@@ -1293,8 +1391,12 @@ function pantryRows(pr, side) {
   const src = side === 0 ? pr.items || {} : pr.pantry || {};
   return Object.keys(ITEMS).filter(id => isFood(id) && src[id] > 0).map(id => ({ id, n: src[id] }));
 }
-const CH = { x: PM.x + 12, y: PM.y + 34, colW: 192, gap: 12, rowH: 20, rows: 9 };
+const CH = { x: PM.x + 12, y: PM.y + 34, colW: 192, gap: 12, rowH: 19, rows: 8, foot: 14 };
 const chCol = side => CH.x + side * (CH.colW + CH.gap);
+// a side's whole box (header, rows, foot), its ▲ / ▼ page arrows, and the info strip under both
+const chBox = side => ({ x: chCol(side), y: CH.y - 2, w: CH.colW, h: 16 + CH.rows * CH.rowH + CH.foot });
+const chArrow = (side, dn) => ({ x: chCol(side) + (dn ? CH.colW - 26 : 6), y: CH.y + 15 + CH.rows * CH.rowH, w: 20, h: 11 });
+const CH_INFO = { x: PM.x + 12, y: CH.y + 18 + CH.rows * CH.rowH + CH.foot, w: PM.w - 24, h: 38 };
 const PB = { one: { x: PM.x + 12, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'MOVE 1 (Enter)' }, stack: { x: PM.x + 110, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'MOVE STACK (X)' },
   all: { x: PM.x + 216, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'STORE ALL ⇢', col: '#8fffb0' }, take: { x: PM.x + 314, y: PM.y + PM.h - 30, w: 94, h: 18, label: '⇠ TAKE ALL', col: '#9fd8ff' } };
 function pantryMove(pr, id, n, toChest) {
@@ -1304,17 +1406,41 @@ function pantryMove(pr, id, n, toChest) {
   else { pr.pantry[id] -= k; if (pr.pantry[id] <= 0) delete pr.pantry[id]; addItem(pr, id, k); }
   return k;
 }
+// a side's scroll set to `to` (kept in range); on the chosen side the cursor is pulled into what shows
+function pantryScroll(m, side, n, to) {
+  m.scr[side] = clamp(to, 0, Math.max(0, n - CH.rows));
+  if (side === m.tab && n) m.cur = clamp(m.cur, m.scr[side], Math.min(n - 1, m.scr[side] + CH.rows - 1));
+}
 function updatePantry(game, m) {
   const pr = game.profile, k = navInput();
+  m.scr = m.scr || [0, 0];
+  // (wheel turns from before the chest opened don't count)
+  if (!m.wheelOn) { m.wheelOn = true; mouse.wheel = 0; }
   if (k.back) { game.closeMenu(); return; }
-  if (k.l || k.r) { m.tab = k.l ? 0 : 1; m.cur = Math.min(m.cur, Math.max(0, pantryRows(pr, m.tab).length - 1)); }
-  let rows = pantryRows(pr, m.tab), clickMove = false;
-  for (const side of [0, 1]) pantryRows(pr, side).forEach((r, i) => {
-    if (i < CH.rows && clicked(chCol(side), CH.y + 14 + i * CH.rowH, CH.colW, CH.rowH - 2)) { clickMove = m.tab === side && m.cur === i; m.tab = side; m.cur = i; }
-  });
-  rows = pantryRows(pr, m.tab);
+  const len = side => pantryRows(pr, side).length;
+  // ←/→ picks a side; the cursor lands on a row that shows there
+  if (k.l || k.r) { m.tab = k.l ? 0 : 1; const n = len(m.tab); m.cur = n ? clamp(m.cur, m.scr[m.tab], Math.min(n - 1, m.scr[m.tab] + CH.rows - 1)) : 0; }
+  let clickMove = false;
+  for (const side of [0, 1]) {
+    const n = len(side);
+    for (let i = 0; i < CH.rows; i++) {
+      const at = m.scr[side] + i;
+      if (at < n && clicked(chCol(side), CH.y + 14 + i * CH.rowH, CH.colW, CH.rowH - 2)) { clickMove = m.tab === side && m.cur === at; m.tab = side; m.cur = at; }
+    }
+    if (n > CH.rows) for (const dn of [0, 1]) { const A = chArrow(side, dn); if (clicked(A.x, A.y, A.w, A.h)) pantryScroll(m, side, n, m.scr[side] + (dn ? CH.rows : -CH.rows)); }
+  }
+  // the wheel (and a finger dragged on a phone: touch.js) scrolls the side under the pointer, else the chosen side
+  if (mouse.wheel) {
+    let side = m.tab; for (const s of [0, 1]) { const B = chBox(s); if (mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h) side = s; }
+    pantryScroll(m, side, len(side), m.scr[side] + Math.sign(mouse.wheel)); mouse.wheel = 0;
+  }
+  let rows = pantryRows(pr, m.tab);
   if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(Math.max(0, rows.length - 1), m.cur + 1);
+  if (hit('PageDown')) m.cur = Math.min(Math.max(0, rows.length - 1), m.cur + CH.rows); if (hit('PageUp')) m.cur = Math.max(0, m.cur - CH.rows);
+  if (hit('Home')) m.cur = 0; if (hit('End')) m.cur = Math.max(0, rows.length - 1);
   m.cur = clamp(m.cur, 0, Math.max(0, rows.length - 1));
+  // the chosen side follows its cursor
+  m.scr[m.tab] = clamp(m.scr[m.tab], Math.max(0, m.cur - CH.rows + 1), m.cur);
   const r = rows[m.cur], toChest = m.tab === 0, stack = hit('KeyX') || btnHit(PB.stack);
   if (r && (k.ok || clickMove || btnHit(PB.one) || stack)) {
     const n = pantryMove(pr, r.id, stack ? Infinity : 1, toChest);
@@ -1326,45 +1452,70 @@ function updatePantry(game, m) {
     for (const id of Object.keys(src).filter(isFood)) n += pantryMove(pr, id, Infinity, intoChest);
     game.toast(n ? `Moved ${n} food ${intoChest ? 'into My Chest' : 'into your bag'}` : intoChest ? 'No food in your bag' : 'My Chest is empty', '#ffe9a8'); if (n) game.save();
   }
+  // (a list that shrank keeps its scroll in range)
+  for (const side of [0, 1]) m.scr[side] = clamp(m.scr[side], 0, Math.max(0, len(side) - CH.rows));
 }
 function drawPantry(game, m, now) {
-  const pr = game.profile;
+  const pr = game.profile, scr = m.scr || [0, 0];
   ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
   zWindow(PM.x, PM.y, PM.w, PM.h);
   goldText('MY CHEST', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   for (const side of [0, 1]) {
-    const x = chCol(side), rows = pantryRows(pr, side), on = m.tab === side;
-    ctx.fillStyle = on ? 'rgba(255,215,120,0.12)' : 'rgba(0,0,0,0.25)'; rrect(ctx, x, CH.y - 2, CH.colW, CH.rows * CH.rowH + 18, 5); ctx.fill();
-    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.5)'; ctx.lineWidth = on ? 1 : 0.8; rrect(ctx, x + 0.5, CH.y - 1.5, CH.colW - 1, CH.rows * CH.rowH + 17, 5); ctx.stroke();
+    const x = chCol(side), rows = pantryRows(pr, side), on = m.tab === side, Bx = chBox(side), top = Math.min(scr[side] || 0, Math.max(0, rows.length - CH.rows));
+    ctx.fillStyle = on ? 'rgba(255,215,120,0.12)' : 'rgba(0,0,0,0.25)'; rrect(ctx, Bx.x, Bx.y, Bx.w, Bx.h, 5); ctx.fill();
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.5)'; ctx.lineWidth = on ? 1 : 0.8; rrect(ctx, Bx.x + 0.5, Bx.y + 0.5, Bx.w - 1, Bx.h - 1, 5); ctx.stroke();
     text(side ? `MY CHEST  (${pantryCount(pr)})` : `BAG  (${bagFoodCount(pr)})`, x + CH.colW / 2, CH.y + 6, on ? '#ffe9a8' : '#c9c1a8', 7.5);
-    if (!rows.length) text(side ? 'Empty — store food here' : 'No food in your bag', x + CH.colW / 2, CH.y + 60, '#8a8070', 7);
-    rows.slice(0, CH.rows).forEach((r, i) => {
-      const y = CH.y + 14 + i * CH.rowH, sel = on && i === m.cur;
-      ctx.fillStyle = sel ? 'rgba(255,215,120,0.22)' : i % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x + 3, y, CH.colW - 6, CH.rowH - 2, 4); ctx.fill();
+    if (!rows.length) text(side ? 'Empty — store food here' : 'No food in your bag', x + CH.colW / 2, CH.y + 60, '#b8ae96', 7);
+    rows.slice(top, top + CH.rows).forEach((r, k) => {
+      const i = top + k, y = CH.y + 14 + k * CH.rowH, sel = on && i === m.cur;
+      ctx.fillStyle = sel ? 'rgba(255,215,120,0.22)' : k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x + 3, y, CH.colW - 6, CH.rowH - 2, 4); ctx.fill();
       if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, x + 3.5, y + 0.5, CH.colW - 7, CH.rowH - 3, 4); ctx.stroke(); }
       iconCentered('items', itemIcon(r.id), x + 14, y + CH.rowH / 2 - 1, 14);
       text(ITEMS[r.id].name, x + 25, y + CH.rowH / 2 - 0.5, '#f4ecd8', 7, 'left');
       text(`×${r.n}`, x + CH.colW - 10, y + CH.rowH / 2 - 0.5, '#ffd23f', 7, 'right');
       if (sel) text(side ? '⇠' : '⇢', side ? x - 6 : x + CH.colW + 6, y + CH.rowH / 2 - 0.5, `rgba(255,233,168,${0.6 + 0.4 * Math.sin(now / 200)})`, 9);
     });
-    if (rows.length > CH.rows) text(`+${rows.length - CH.rows} more`, x + CH.colW / 2, CH.y + 14 + CH.rows * CH.rowH - 2, '#9a917c', 6);
+    // the foot: "x–y of N" between the page arrows, when there is more than one page
+    if (rows.length > CH.rows) {
+      const fy = CH.y + 14 + CH.rows * CH.rowH + 6.5;
+      text(`${top + 1}–${Math.min(rows.length, top + CH.rows)} of ${rows.length}`, x + CH.colW / 2, fy, '#e0d6bc', 7);
+      for (const dn of [0, 1]) {
+        const A = chArrow(side, dn), can = dn ? top + CH.rows < rows.length : top > 0, hov = mouse.x >= A.x && mouse.x < A.x + A.w && mouse.y >= A.y && mouse.y < A.y + A.h;
+        ctx.fillStyle = can ? (hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)') : 'rgba(0,0,0,0.3)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill();
+        ctx.strokeStyle = can ? '#c89a4a' : 'rgba(201,168,90,0.3)'; ctx.lineWidth = 0.7; rrect(ctx, A.x + 0.4, A.y + 0.4, A.w - 0.8, A.h - 0.8, 3); ctx.stroke();
+        text(dn ? '▼' : '▲', A.x + A.w / 2, A.y + A.h / 2 + 0.3, can ? '#ffe9a8' : '#7a7060', 7);
+      }
+    }
   }
-  // what the chosen item is
-  const r = pantryRows(pr, m.tab)[m.cur];
-  if (r) wrap(ITEMS[r.id].desc, PM.w - 30, 6.2).slice(0, 2).forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - 50 + i * 8, '#c8c0d8', 6.2));
+  // what the chosen item is: its icon, NAME and counts, then its description
+  const r = pantryRows(pr, m.tab)[m.cur], I = CH_INFO;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; rrect(ctx, I.x, I.y, I.w, I.h, 5); ctx.fill();
+  if (r) {
+    const it = ITEMS[r.id], bag = itemCount(pr, r.id), chest = (pr.pantry || {})[r.id] || 0;
+    iconCentered('items', itemIcon(r.id), I.x + 16, I.y + I.h / 2, 20);
+    text(it.name.toUpperCase(), I.x + 32, I.y + 8, '#ffe9a8', 8.5, 'left');
+    text(`Bag ×${bag} · My Chest ×${chest}${it.hunger ? ` · +${it.hunger} hunger` : ''}`, I.x + I.w - 8, I.y + 8, '#ffd23f', 7, 'right');
+    wrap(it.desc || '', I.w - 44, 7).slice(0, 2).forEach((ln, i) => text(ln, I.x + 32, I.y + 19 + i * 10, '#e0dae8', 7, 'left'));
+  } else text(m.tab ? 'My Chest is empty' : 'No food in your bag', VW / 2, I.y + I.h / 2, '#b8ae96', 7);
   for (const B of [PB.one, PB.stack, PB.all, PB.take]) {
     const hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
     ctx.fillStyle = hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill();
     ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 5); ctx.stroke();
-    text(B.label, B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.col || '#f4ecd8', 6.8);
+    text(B.label, B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.col || '#f4ecd8', 7);
   }
-  text('←→ bag / chest · ↑↓ choose · Enter move one across · X move the stack · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 6.5);
+  text('←→ bag / chest · ↑↓ choose · PgUp/PgDn page · Enter move one · X move the stack · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 
 // ---------------------------------------------------------------- planting
 function plantMenu(i) { return { type: 'plant', plot: i, cur: 0, scroll: 0 }; }
 const seedIds = pr => Object.keys(ITEMS).filter(id => ITEMS[id].kind === 'seed' && itemCount(pr, id) > 0);
 function updatePlant(game, m) {
+  // (2026-12-19, tester) DIG UP: this menu only carries the YES / NO ask (confirmask.js); when it is answered the menu closes
+  if (m.dig) {
+    if (!m.asked) { m.asked = true; digAsk(game, m); return; }
+    if (!(typeof zAskUpdate === 'function' && zAskUpdate(game)) && game.menu === m) game.closeMenu();
+    return;
+  }
   const pr = game.profile, list = seedIds(pr), nav = panelNav(m, list.length, 0);
   if (nav.back) { game.closeMenu(); return; }
   if (hit('KeyR') && list[m.cur]) { plantRow(game, m.plot, list[m.cur]); return; }   // R: the whole row
@@ -1396,6 +1547,8 @@ function plantRow(game, i, id) {
   game.toast(`Planted ${n} × ${ITEMS[ITEMS[id].crop].name}${fert ? ` (${fert} fertilized)` : ''} — now water ${n > 1 ? 'them' : 'it'} (Enter)`, '#8fffb0');
 }
 function drawPlant(game, m, now) {
+  // (the dig-up ask draws itself over the world: confirmask.js)
+  if (m.dig) return;
   const pr = game.profile;
   panelMenu(m, { title: `FARM PLOT ${m.plot + 1}`, rows: seedIds(pr).map(id => ({ icon: itemIcon(id), name: ITEMS[id].name, sub: ITEMS[id].desc, right: `×${itemCount(pr, id)}` })),
     empty: 'No seeds — the Grocer in the village sells them.', keys: '↑↓ choose · Enter plant · R plant the row · Esc close' }, now);

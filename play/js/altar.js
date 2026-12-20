@@ -13,7 +13,7 @@ function saltShort(t, p, pr) {
   if (t === 'holy') return p.line.replace('arrives in ', '');
   if (t === 'thanks') return (pr.story && pr.story.done) ? 'on its way' : 'story end';
   if (t === 'twilight') return p.line.replace(' steps', '');
-  if (t === 'star') return (pr.lv || 1) >= MAX_LV ? `Asc ${Math.min(10, (pr.asc && pr.asc.lv) || 0)}/10` : 'Lv ' + MAX_LV + '+';
+  if (t === 'star') return lvPeak(pr) >= MAX_LV ? `Asc ${Math.min(10, (pr.asc && pr.asc.lv) || 0)}/10` : 'Lv ' + MAX_LV + '+';
   if (t === 'moon') return `${Math.min(8, pr.wrWeeks || 0)}/8 wks`;
   return p.line;
 }
@@ -41,7 +41,7 @@ function soulAltarPaths(pr) {
       hint: 'Hold both goddess cards to call her',
       steps: [[d, 'Hold the Fallen Goddess'], [h, 'Hold the Holy Goddess'], [won, 'Beat the Twilight Goddess']],
       line: own('twilight') ? 'yours' : `${n} of 3 steps`, f: own('twilight') ? 1 : n / 3 }; }
-  { const A = (pr.asc && pr.asc.lv) || 0, top = (pr.lv || 1) >= MAX_LV, mailed = !!(pr.mailKeys || {}).starAscendant, o = own('star');
+  { const A = (pr.asc && pr.asc.lv) || 0, top = lvPeak(pr) >= MAX_LV, mailed = !!(pr.mailKeys || {}).starAscendant, o = own('star');
     out.star = { open: top || o, how: 'Climb to Ascension 10 (past the top level): a star comes down to you by letter',
       hint: `A path that starts past level ${MAX_LV}`,
       steps: [[top || o, `Reach level ${MAX_LV}`], [A >= 10 || mailed || o, `Ascension ${Math.min(A, 10)} / 10`], [mailed || o, 'The letter arrives'], [o, 'Take it from the mailbox']],

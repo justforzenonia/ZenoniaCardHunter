@@ -1751,6 +1751,33 @@ const LAG = { hitchMs: 34, idleLongMs: 12, max: 400, maxIdle: 150, maxLong: 150,
   prevNow: 0, prevWork: 0, drew: false, castNow: '', castPrev: '', idleRun: [], lastIdle: null,
   gaps: [], works: [], hz: 0, hzAt: 0,
   key: '-', zone: '-', keyAt: 0, sec: { t: 0, n: 0, fps: 0 }, chip: null, tick: 0, obs: null, code: null, copyNext: false, busy: false };
+// FRAME ERRORS (2026-12-19, after report DK6XA7: the dog page threw on every frame on the player's phone and the report could only
+// show it as 0.8 fps, not which line). Every uncaught error is kept, recording on or off: its message, the top of its stack, the
+// place and menu, how many times and when first and last. The same error counts up instead of filling the list (20 kinds at most).
+// Kept over a restart (localStorage zch_frameerr) and sent with the lag report (rep.frameErr); lag_fetch.py prints them.
+const LAGE = { list: [], max: 20, store: 'zch_frameerr', dirty: false };
+try { LAGE.list = JSON.parse(localStorage.getItem(LAGE.store) || '[]') || []; } catch (e) { LAGE.list = []; }
+function lagErr(err, msg) {
+  try {
+    const m = String(msg || (err && err.message) || err || '?').slice(0, 300);
+    const st = (err && err.stack ? String(err.stack).split('\n').slice(1, 6).map(l => l.trim().replace(/^at /, '').replace(/\?v=[^:]*/, '').replace(/https?:\/\/[^/]+\//, '')) : []).join(' < ').slice(0, 600);
+    const k = m + '|' + (st.split(' < ')[0] || (typeof FRAME_STEP === 'string' ? FRAME_STEP : '')), now = Date.now();
+    let e = LAGE.list.find(x => x.k === k);
+    const G = window.GAME, M = G && G.menu;
+    if (e) { e.n++; e.last = now; }
+    else {
+      e = { k, msg: m, stack: st, n: 1, first: now, last: now, where: (G ? G.scene || '-' : '-') + (M ? ' / menu ' + M.type + (M.tab != null ? ' tab ' + M.tab : '') + (M.kind ? ' ' + M.kind : '') : '') + (typeof FRAME_STEP === 'string' && FRAME_STEP ? ' · in ' + FRAME_STEP : '') };
+      LAGE.list.push(e); if (LAGE.list.length > LAGE.max) LAGE.list.shift();
+      lagErrSave(); return;
+    }
+    LAGE.dirty = true;
+  } catch (x) {}
+}
+function lagErrSave() { LAGE.dirty = false; try { localStorage.setItem(LAGE.store, JSON.stringify(LAGE.list)); } catch (e) {} }
+addEventListener('error', ev => { if (ev && (ev.error || ev.message) && !(ev.target && ev.target !== window)) lagErr(ev.error, ev.message); });
+addEventListener('unhandledrejection', ev => { const r = ev && ev.reason; if (r && (r instanceof Error)) lagErr(r); });
+setInterval(() => { if (LAGE.dirty) lagErrSave(); }, 5000);
+addEventListener('pagehide', () => { if (LAGE.dirty) lagErrSave(); });
 // ---------------------------------------------------------------- the settings rows (DISPLAY, under FRAME RATE)
 {
   const rows = [
@@ -1767,6 +1794,7 @@ function lagRowLabel() {
   if (LAG.copyNext) return 'Press to copy the report';
   if (LAG.code) return `Sent · code ${LAG.code}`;
   if (!LAG.frames) { let e = false; try { e = (localStorage.getItem('zch_rifterr') || '[]').length > 2; } catch (x) {} if (e) return 'A raid error was kept · press to send'; }
+  if (!LAG.frames && LAGE.list.length) return 'An error was kept · press to send';
   if (!LAG.frames) return SET.lagRec ? 'Recording · play a little first' : 'Turn LAG REPORT on first';
   return LAG.hitches ? `${LAG.hitches} slow moment${LAG.hitches === 1 ? '' : 's'} · press to send` : 'Smooth so far · press to send';
 }
@@ -2040,6 +2068,8 @@ function lagReport() {
   try { if (typeof BG_TUNE !== 'undefined') { rep.bgTune = {}; for (const k in BG_TUNE.s) { const s = BG_TUNE.s[k]; rep.bgTune[k] = [s.n, s.steps, +s.worst.toFixed(1)]; } } } catch (e) {}
   // (2026-11-30: the errors the rift guard caught in a raid, the tower or a rift (riftguard.js), so a player's black screen can be traced)
   try { const E = JSON.parse(localStorage.getItem('zch_rifterr') || '[]'); if (E.length) rep.riftErr = E; } catch (e) {}
+  // (2026-12-19: every uncaught error, LAGE above)
+  if (LAGE.list.length) rep.frameErr = LAGE.list.map(({ k, ...e }) => e);
   // (the server takes 200 KB at most: the oldest hitches go first)
   let s = JSON.stringify(rep);
   while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); rep.probes = rep.probes.filter((e, i) => i % 3 !== 0); s = JSON.stringify(rep); }
@@ -2062,7 +2092,7 @@ function lagSend() {
   if (LAG.busy) return;
   // (a caught raid or tower error is worth sending even with nothing recorded: riftguard.js)
   let riftErr = false; try { riftErr = (localStorage.getItem('zch_rifterr') || '[]').length > 2; } catch (e) {}
-  if (!LAG.frames && !riftErr) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
+  if (!LAG.frames && !riftErr && !LAGE.list.length) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
   const body = JSON.stringify(lagReport());
   if (LAG.copyNext) {
     return lagCopy(body).then(ok => { if (ok) LAG.copyNext = false; G.toast(ok ? 'Report copied: paste it in a message' : 'Copying did not work here: try again in a moment', ok ? '#8fffd0' : '#ffb070'); });
@@ -3220,19 +3250,27 @@ function asBagPlan(pr) {
     if (sell.length) cards.push({ st, sell });
   }
   const gold = gear.reduce((t, g) => t + sellGear(g), 0), nc = cards.reduce((t, x) => t + x.sell.length, 0), souls = cards.reduce((t, x) => t + x.sell.length * x.st.per, 0);
-  return { S, gear, cards, gold, nc, souls };
+  // (2026-12-13, the user's 2a: the spare cards at or below the card rank that stay only because they sit in your spell deck or on a
+  // spell key, counted so the confirm can say so; your best copy of each kind is not counted, it stays anyway)
+  let inDeck = 0;
+  if (S.card >= 0) {
+    const use = new Set([...(pr.deck || []), ...(pr.spells || [])]), none = new Set(), best = {};
+    for (const c of [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])]) if (c && c.sp && (!best[c.sp] || (c.tier | 0) > (best[c.sp].tier | 0))) best[c.sp] = c;
+    for (const c of pr.cards || []) if (c && use.has(c.uid) && best[c.sp] !== c && (c.tier | 0) <= Math.min(S.card, AS.top) && asGivable(c, none)) inDeck++;
+  }
+  return { S, gear, cards, gold, nc, souls, inDeck };
 }
 // U: the open panel (null: asked as the panel closed, asClose); onKeep: what KEEP does on that closing confirm
 function asBagSell(game, U, sure, onKeep) {
   if (sure && U && AS.ui !== U) return;
   const pr = game.profile, P = asBagPlan(pr), S = P.S;
   if (S.gear < 0 && S.card < 0) { game.toast('Set a rank for gear or cards first: they say what SELL BAG may sell', '#c9c1a8'); return; }
-  if (!P.gear.length && !P.nc) { game.toast('Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
+  if (!P.gear.length && !P.nc) { game.toast(P.inDeck ? `Nothing to sell: ${P.inDeck} matching card${P.inDeck > 1 ? 's are' : ' is'} in your spell deck, so ${P.inDeck > 1 ? 'they stay' : 'it stays'}` : 'Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
   const what = [P.gear.length ? `${P.gear.length} gear · +${P.gold.toLocaleString('en-US')} G` : '', P.nc ? `${P.nc} card${P.nc > 1 ? 's' : ''} · +${P.souls.toLocaleString('en-US')} Souls` : ''].filter(Boolean).join('  and  ');
   if (!sure && typeof zAsk === 'function') {
     zAsk({ title: U ? 'SELL FROM YOUR BAG?' : 'ALSO SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8', onNo: onKeep,
       lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, cards ${S.card < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.card, AS.top)]} (your best copy of each stays)`}.`,
-        'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
+        P.inDeck ? `Kept: worn, locked, set, socketed, upgrades; ${P.inDeck} card${P.inDeck > 1 ? 's' : ''} in deck.` : 'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
       yes: 'SELL', no: 'KEEP', col: '#ffd27a', onYes: () => asBagSell(game, U, true) });
     return;
   }

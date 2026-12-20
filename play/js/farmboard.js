@@ -14,10 +14,22 @@ const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h
 const fbSkill = i => { const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
   return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 187 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
 // Auto Seed's KEEP 1 switch (free, any level): a small chip on its tile; K also flips it while Auto Seed is chosen
-const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')); return { x: R.x + R.w - 52, y: R.y + R.h - 13, w: 48, h: 10 }; };
+// (2026-12-19, tester fixes: with Large text on a phone "KEEP 1 OFF" ran out of its chip) the chip grows to fit its longest label
+const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')), w = Math.max(48, textW('KEEP 1 OFF', 7) + 5); return { x: R.x + R.w - 4 - w, y: R.y + R.h - 13, w, h: 10 }; };
 function fbKeepToggle(game) {
   const F = farmer(game.profile); F.keepSeed = !F.keepSeed; game.save();
   game.toast(F.keepSeed ? 'Auto Seed keeps your last seed of each kind' : 'Auto Seed may use your last seed', '#b8ff8a');
+}
+// (2026-12-19, tester: "auto seed can't be turned off") Auto Seed's own ON/OFF switch, left of KEEP 1 (free, any level; O also
+// flips it while Auto Seed is chosen). Saved as F.autoSeedOff: a save without it keeps Auto Seed on, as before.
+// It reads AUTO ON / AUTO OFF; where that would run into the level marks (Large text) it is just ON / OFF.
+const fbAuto = () => {
+  const K = fbKeep(), R = fbSkill(FARM_KEYS.indexOf('seed')), long = K.x - 4 - (R.x + 63) >= textW('AUTO OFF', 7) + 5, w = long ? Math.max(44, textW('AUTO OFF', 7) + 5) : textW('OFF', 7) + 8;
+  return { x: K.x - 4 - w, y: K.y, w, h: K.h, long };
+};
+function fbAutoToggle(game) {
+  const F = farmer(game.profile); F.autoSeedOff = !F.autoSeedOff; game.save();
+  game.toast(F.autoSeedOff ? 'Auto Seed is OFF: harvested plots stay empty for you to plant' : 'Auto Seed is ON: harvested plots are replanted from your bag', '#b8ff8a');
 }
 const fbYard = i => ({ x: PU_R.x + 12, y: PU_R.y + 36 + i * 58, w: PU_R.w - 24, h: 52 });
 const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : fbYard(i);
@@ -45,6 +57,8 @@ function updateFarmMenu(game, m) {
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
   if (m.tab === 1) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
+  // (2026-12-19, tester) the AUTO ON/OFF chip: a click or tap, or O while Auto Seed is chosen
+  if (m.tab === 1) { const A = fbAuto(); if (clicked(A.x, A.y, A.w, A.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyO'))) { fbAutoToggle(game); return; } }
   if (k.ok) fbAct(game, m);
 }
 // a framed card, gold-edged when it is the one chosen
@@ -117,12 +131,15 @@ function drawFarmMenu(game, m, now) {
       const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); }
       if (!max) { const ok = F.pts >= cost; ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 27, R.y + 4, 23, 11, 3); ctx.fill(); text(`${cost} pt`, R.x + R.w - 15.5, R.y + 9.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
       if (k === 'seed') { const K = fbKeep(), kon = !!F.keepSeed; ctx.fillStyle = kon ? '#24505e' : 'rgba(0,0,0,0.55)'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill(); ctx.strokeStyle = kon ? '#8fd8ff' : '#563924'; ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke(); text(`KEEP 1 ${kon ? 'ON' : 'OFF'}`, K.x + K.w / 2, K.y + K.h / 2 + 0.5, kon ? '#d8f4ff' : '#b8ae96', 7); }
+      // (2026-12-19, tester) Auto Seed's ON/OFF switch, the same chip look: green when on
+      if (k === 'seed') { const A = fbAuto(), aon = !F.autoSeedOff; ctx.fillStyle = aon ? '#2a6a3a' : 'rgba(0,0,0,0.55)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill(); ctx.strokeStyle = aon ? '#8fffb0' : '#a05a4a'; ctx.lineWidth = 0.7; rrect(ctx, A.x + 0.4, A.y + 0.4, A.w - 0.8, A.h - 0.8, 3); ctx.stroke(); text(`${A.long ? 'AUTO ' : ''}${aon ? 'ON' : 'OFF'}`, A.x + A.w / 2, A.y + A.h / 2 + 0.5, aon ? '#d8ffd8' : '#ffb8a8', 7); }
     });
     const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], l = F.sk[key], max = l >= S.max, cost = farmSkCost(key, l), X = PU_R.x + 12, Y = PU_R.y + 226, W = PU_R.w - 24;
     ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, X, Y, W, 41, 5); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, X + 0.5, Y + 0.5, W - 1, 40, 5); ctx.stroke();
     const how = max ? 'Fully learned' : F.pts >= cost ? `Enter: spend ${cost} point${cost > 1 ? 's' : ''}` : `Needs ${cost} Farm Point${cost > 1 ? 's' : ''}: level up your farm`;
-    petInk(`Now: ${S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
-    petInk(key === 'seed' ? `${how} · K: keep last seed ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
+    petInk(`Now: ${key === 'seed' && l && F.autoSeedOff ? 'switched OFF, harvested plots stay empty' : S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
+    // (2026-12-19, tester) Auto Seed's hint names both of its switches
+    petInk(key === 'seed' ? `${how} · O: Auto Seed ${F.autoSeedOff ? 'OFF' : 'ON'} · K: keep 1 ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
     partnerHeading('THE FARMYARD', PU_R.y + 18, now);
     yardRows(pr).forEach((r, i) => {

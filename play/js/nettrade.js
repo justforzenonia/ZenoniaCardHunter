@@ -66,7 +66,8 @@ function netApplyTrade(game, half) {
   pr.cards = (pr.cards || []).filter(c => !goneC.has(c.uid)); pr.deck = (pr.deck || []).filter(u => !goneC.has(u)); pr.spells = (pr.spells || []).map(u => goneC.has(u) ? null : u);
   pr.gear = (pr.gear || []).filter(g => !goneG.has(g.uid)); for (const s of GEAR_SLOTS) if (pr.eq && goneG.has(pr.eq[s])) pr.eq[s] = null;
   pr.gold = Math.max(0, (pr.gold || 0) - (give.gold || 0)) + (get.gold || 0);
-  for (const c of get.cards || []) { const k = JSON.parse(JSON.stringify(c)); k.uid = uid(); (pr.storage = pr.storage || { cards: [], gear: [] }); if (pr.cards.length >= 120) pr.storage.cards.push(k); else pr.cards.push(k); }
+  // (2026-12-19, tester: a traded card goes to the bag up to CARD_BAG_MAX, core.js; this still said 120 and sent cards to Storage too early)
+  for (const c of get.cards || []) { const k = JSON.parse(JSON.stringify(c)); k.uid = uid(); (pr.storage = pr.storage || { cards: [], gear: [] }); if (pr.cards.length >= CARD_BAG_MAX) pr.storage.cards.push(k); else pr.cards.push(k); }
   for (const g of get.gear || []) { const k = JSON.parse(JSON.stringify(g)); k.uid = uid(); if (pr.gear.length >= 80) (pr.storage = pr.storage || { cards: [], gear: [] }).gear.push(k); else pr.gear.push(k); }
   const n = (get.cards || []).length + (get.gear || []).length;
   const got = [n ? `${n} item${n === 1 ? '' : 's'}` : '', get.gold ? `${get.gold} G` : ''].filter(Boolean).join(' and ') || 'nothing';

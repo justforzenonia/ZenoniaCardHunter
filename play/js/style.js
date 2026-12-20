@@ -133,7 +133,8 @@ function classBanks(cls, look, wlook) {
     // (the base hero's sword hand is on his sword sheet: tools/build_hero_hands.py cuts it out as its own layer)
     // (a hero with a bank of their own — the Archer — has their own frames, both hands and the bow painted in)
     const own = C.bank && window[C.bank];
-    if (own) return { body: { img: own.img, frames: own.frames }, weapon: null, fx: null, anims: own.anims, fist: false,
+    // (Regret keeps the Berserker's slash effects: his frames follow the Berserker's, so pc000_fx lines up — keepFx)
+    if (own) return { body: { img: own.img, frames: own.frames }, weapon: null, fx: C.keepFx ? S.fx : null, anims: own.anims, fist: false,
       glow: null, focus: null, aura: lk.aura && AURAS[lk.aura] && AURAS[lk.aura].swatch || null };
     const hand = C.sprite === 0 ? { img: 'assets/hero_hand.png', frames: S.weapons[0].frames } : null;
     return { body: { img: C.bodySheet, frames: S.body.frames }, weapon: hand, fx: null, anims: { ...S.anims, charge: S.anims.charge || S.anims.cast }, fist: !!C.fist,

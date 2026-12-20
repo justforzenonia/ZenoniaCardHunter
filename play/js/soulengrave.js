@@ -21,10 +21,37 @@ const engFull = E => `${PASSIVES[E.id].name}: ${PASSIVES[E.id].fmt(passiveValue(
   const base = cardPassives;
   cardPassives = c => {
     const P = base(c); if (!c || !c.eng || c.fusion || !PASSIVES[c.eng.id]) return P;
-    return P.concat([{ id: c.eng.id, tier: c.eng.tier, mul: typeof awMul === 'function' ? awMul(c) : 1, trait: `Engraved ${c.eng.trait || PASSIVES[c.eng.id].name}` }]);
+    // (2026-12-19) eng: true marks it, so the cards that bring their own passive list (invcards, regression, puzzle) can keep it
+    return P.concat([{ id: c.eng.id, tier: c.eng.tier, mul: typeof awMul === 'function' ? awMul(c) : 1, trait: `Engraved ${c.eng.trait || PASSIVES[c.eng.id].name}`, eng: true }]);
   };
 }
 { const base = soulSpares; soulSpares = pr => base(pr).filter(c => !c.eng); }
+// WHAT IT CHANGES (2026-12-19, tester: "soul engraving: nothing happens"): the hero's total of that passive before and after, from
+// the game's own sum (profileStats: deck and fusion only, the caps, regeneration and mana only from SSS+, the awakening stars),
+// so the page and the toast can say "Critical 4% → 7%", or calmly why it adds nothing yet.
+// (statsmemo.js keeps one answer per hero while a frame is drawn: it is switched off for this, so the try-on is really worked out)
+function engTotal(pr, id) {
+  const M = typeof PSMEMO === 'object' ? PSMEMO : null, was = M && M.on; if (M) M.on = false;
+  try { return (profileStats(pr).passives || {})[id] || 0; } finally { if (M) M.on = was; }
+}
+const engVal = (id, v) => id === 'mana' ? `${(MANA_FONT_MP * v / 100).toFixed(2)} MP/s` : id === 'regen' ? `${v.toFixed(2)}%/s` : `${Math.round(v)}%`;
+// E: the engraving to set into c's slot, or null for taking the slot's own one off
+function engDiff(pr, c, E) {
+  const keep = c.eng, X = E || keep, id = X && X.id, P = id && PASSIVES[id]; if (!P) return null;
+  let a = 0, b = 0;
+  try { a = engTotal(pr, id); if (E) c.eng = { id: E.id, tier: E.tier, trait: E.trait }; else delete c.eng; b = engTotal(pr, id); }
+  finally { if (keep) c.eng = keep; else delete c.eng; }
+  const inDeck = (pr.deck || []).includes(c.uid) || pr.fusion === c.uid, same = Math.abs(b - a) < 1e-6;
+  const why = !same ? '' : (id === 'regen' || id === 'mana') && (X.tier || 0) < REGEN_TIER ? `${P.name} counts only from SSS+`
+    : !inDeck ? 'Counts only while in your deck' : a >= P.cap - 1e-6 ? `${P.name} is already at its cap` : 'Adds nothing right now';
+  return { id, a, b, why, s: why || `${P.name} ${engVal(id, a)} → ${engVal(id, b)}${E && b >= P.cap - 1e-6 ? ' (cap)' : ''}` };
+}
+// the engraving's own strength on this card, awakening stars included (×1.16 at ★2): the longest wording that fits the width w
+function engOn(E, c, w) {
+  const k = c && c.aw && typeof awMul === 'function' ? awMul(c) : 1, P = PASSIVES[E.id], v = passiveValue(E.id, E.tier) * k, st = k > 1 ? ` ★${c.aw}` : '', mul = k > 1 ? ` ×${k.toFixed(2)}` : '';
+  const opts = [`${P.name}: ${P.fmt(v)}${st}${mul}`, `${P.name}: ${P.fmt(v)}${st}`, `${P.name} ${engVal(E.id, v)}${st}${mul}`, `${P.name} ${engVal(E.id, v)}${st}`];
+  return opts.find(s => ctw(s, 7) <= w) || opts[3];
+}
 
 // ---- the card screen: the CARD rows become Details | Fuse and Awaken | Engrave (the panel grows a row to fit)
 POP.ph += 22;
@@ -67,8 +94,9 @@ function engAct(game, m, c, st, R) {
   if (R.k === 'slot') {
     if (!R.E) { game.toast('The slot is empty: choose an engraving from your shelf below', '#c9c1a8'); return; }
     if (engShelf(pr).length >= ENG.shelf) { game.toast(`Your shelf is full (${ENG.shelf})`, '#ff8a8a'); return; }
-    const go = () => { engShelf(pr).push({ ...R.E, uid: uid() }); delete c.eng; chime([784, 659]); game.toast(`${engName(R.E)} is back on your shelf`, ENG.col); done(); };
-    if (rare(c)) return panel(c, 'TAKE OFF THE ENGRAVING?', [`${engName(R.E)} goes back on your shelf.`, 'The card keeps no extra passive until you set one.'], 'TAKE OFF', go);
+    const d = engDiff(pr, c, null);
+    const go = () => { engShelf(pr).push({ ...R.E, uid: uid() }); delete c.eng; chime([784, 659]); game.toast(`${engName(R.E)} is back on your shelf${d && !d.why ? `: ${d.s}` : ''}`, ENG.col); done(); };
+    if (rare(c)) return panel(c, 'TAKE OFF THE ENGRAVING?', [`${engName(R.E)} goes back on your shelf.`, d && !d.why ? d.s : 'The card keeps no extra passive until you set one.'], 'TAKE OFF', go);
     if (!sure) return ask(`Take ${engName(R.E)} off ${cardName(c)} and put it back on the shelf? Press again`);
     go(); return;
   }
@@ -88,13 +116,15 @@ function engAct(game, m, c, st, R) {
   }
   const cost = ENG.cost(R.E.tier);
   if ((pr.souls || 0) < cost) { game.toast(`Setting ${engName(R.E)} costs ${cost} Souls (you have ${pr.souls || 0})`, '#ff8a8a'); return; }
+  // (2026-12-19) the toast after SET says what changed: "Critical 4% → 7%", or why it adds nothing yet
+  const d = engDiff(pr, c, R.E);
   const go = () => {
     pr.souls -= cost; engShelf(pr).splice(R.i, 1);
     if (c.eng) engShelf(pr).push({ ...c.eng, uid: uid() });
     c.eng = { id: R.E.id, tier: R.E.tier, trait: R.E.trait };
-    m.engr.cur = 0; m.engr.fx = now; chime([659, 784, 880]); game.toast(`${cardName(c)} now carries ${engName(R.E)}`, ENG.col); done();
+    m.engr.cur = 0; m.engr.fx = now; chime([659, 784, 880]); game.toast(`${cardName(c)} now carries ${engName(R.E)}${d ? (d.why ? `. ${d.why}` : `: ${d.s}`) : ''}`, d && d.why ? '#ffc27a' : ENG.col); done();
   };
-  if (rare(c)) return panel(c, 'SET THIS ENGRAVING?', [`${engName(R.E)} goes into its slot for ${cost} Souls (you have ${pr.souls || 0}).`, c.eng ? `${engName(c.eng)} goes back on your shelf. Souls spent do not come back.` : 'Souls spent on it do not come back.'], 'SET', go);
+  if (rare(c)) return panel(c, 'SET THIS ENGRAVING?', [`${engName(R.E)} goes into its slot for ${cost} Souls (you have ${pr.souls || 0}).`, ...(d ? [d.s] : []), c.eng ? `${engName(c.eng)} goes back on your shelf. Souls spent do not come back.` : 'Souls spent on it do not come back.'], 'SET', go);
   if (!sure) return ask(`Set ${engName(R.E)} into ${cardName(c)} for ${cost} Souls${c.eng ? ` (${engName(c.eng)} goes back on the shelf)` : ''}? Press again`);
   go();
 }
@@ -134,7 +164,17 @@ function drawEngrave(game, m, c, st, now) {
   const shelf = rows.slice(2);
   if (!shelf.length) text('Draw out a passive to start', P.x + P.w / 2, engRowY(2), '#8a8270', 7);
   shelf.slice(E.scroll || 0, (E.scroll || 0) + ENG.rows).forEach((R, j) => { const i = 2 + (E.scroll || 0) + j; row(i, engRowY(2 + j), engName(R.E), `${ENG.cost(R.E.tier)}✦`, '#f0e8d4', (pr.souls || 0) >= ENG.cost(R.E.tier) ? '#6affc0' : '#ff8a8a'); });
-  const cur = rows[E.cur]; if (cur && cur.E) text(engFull(cur.E), P.x + P.w / 2, P.y + P.h - 24, '#e8be64', 7);
+  // (2026-12-19) under the shelf: what the chosen engraving is on this card (awakening stars included), and for the slot or a shelf
+  // row what it does to your total, before → after, or calmly why it adds nothing (worked out once a second, not every frame)
+  const cur = rows[E.cur];
+  if (cur && cur.E) {
+    const key = `${E.cur}|${rows.length}|${c.eng ? c.eng.id + c.eng.tier : ''}|${c.aw || 0}|${(pr.deck || []).join()}|${pr.fusion || ''}`;
+    if (cur.k === 'draw') E.pv = null;
+    else if (!E.pv || E.pv.key !== key || now - E.pv.at > 1000) E.pv = { key, at: now, d: engDiff(pr, c, cur.k === 'set' ? cur.E : null) };
+    const w = P.w - 14, d = E.pv && E.pv.d, top = engOn(cur.E, cur.k === 'draw' ? null : c, w);
+    text(top, P.x + P.w / 2, P.y + P.h - (d ? 36 : 24), '#e8be64', fitSize(top, w, 7, 7));
+    if (d) text(d.s, P.x + P.w / 2, P.y + P.h - 24, d.why ? '#ffc27a' : '#6affc0', fitSize(d.s, w, 7.5, 7));
+  }
   text(`${pr.souls || 0} Souls · Esc back`, P.x + P.w / 2, P.y + P.h - 12, '#9a917c', 7);
   const t = E.fx ? now - E.fx : 1e9;
   if (t < 900) { const k = t / 900, cx = POP.x + POP.W / 2, cy = POP.y + POP.H * 0.45; ctx.save(); ctx.globalAlpha = 1 - k; ctx.strokeStyle = ENG.col; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(cx, cy, 18 + k * 60, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }

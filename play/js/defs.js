@@ -326,6 +326,7 @@ const HERO_CARDS = {
   h11: [11, 'Chef Daddy', 'regen', 'Head Chef', ['Flambe', 'nova', 'fire', FX.FLAME]],
   h12: [12, 'OmegaKingX', 'brutal', 'Brawler', ['King Strike', 'dash', 'lightning', FX.LIGHTNING]],
   h13: [13, 'Archer', 'swift', 'Ranger', ['Arrow Rain', 'rain', 'wind', FX.WIND]],
+  h14: [14, 'Regret', 'brutal', 'Hooded Blade', ['Crimson Arc', 'nova', 'dark', FX.VORTEX]],
 };
 for (const [id, [cls, name, sig, trait, [n, a, el, fx]]] of Object.entries(HERO_CARDS)) SPECIES[id] = { name, hero: cls, sig, trait, spell: { n, a, el, fx, icon: 31 } };
 const NPC_CARDS2 = {
@@ -634,6 +635,7 @@ const Z2_GEAR_CHANCE = 0.6;
 const Z2_SUB_SLOT = { 0: 'weapon', 1: 'head', 2: 'body', 3: 'accessory', 4: 'boots', 5: 'trinket', 6: 'trinket', 7: 'accessory', 8: 'accessory', 9: 'trinket' };
 // our class -> Zenonia 2 weapon line (0 swords, 1 pistols, 2 armlets, 3 knuckles)
 const Z2_WEAPON_LINE = [0, 0, 0, 2, 2, 3, 0, 1, 2, 3, 0];
+Z2_WEAPON_LINE[14] = 0;   // Regret finds swords
 const Z2_GEAR = {}, Z2_GOODS = [], Z2_ITEM = {};
 (function buildZ2Items() {
   const groups = {};
@@ -716,8 +718,14 @@ function gearLines(g) {
 }
 
 // ---------- levels ----------
-const MAX_LV = 100;   // (2026-11-26: was 99; the user: "make the level limit 100")
-const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5));
+const MAX_LV = 101;   // (2026-11-26: was 99; the user: "make the level limit 100"; 2026-12-13: 101, REGRESSION, regression.js)
+// (REGRESSION: a hero who went back to level 1 needs twice the EXP for every level: regExpMul, regression.js)
+const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5) * (typeof regExpMul === 'function' ? regExpMul() : 1));
+// REGRESSION (regression.js): a hero who walked through the gate at level 101 keeps the stats of those levels: pr.regress.keep
+// levels count for HP / MP / ATK growth and stat points on top of the level they are now. lvPeak: the highest level they have
+// stood at (for the things that ask whether you ever reached the top: the rank line, the Star card's path).
+const statLv = pr => ((pr && pr.lv) || 1) + ((pr && pr.regress && pr.regress.keep) || 0);
+const lvPeak = pr => (pr && pr.regress && pr.regress.n ? MAX_LV : (pr && pr.lv) || 1);
 const killExp = tier => Math.round(6 * Math.pow(tier + 1, 1.4));
 const LV_GROWTH = { hp: 8, mp: 5, atk: 0.8 };   // per level above 1
 // Stat points: 2 per level (was 5; 2026-11-13, the user's balance pass), spent in the inventory's STATS page. Each point gives
@@ -736,13 +744,13 @@ const attrOf = (pr, id) => (pr.attr && pr.attr[id]) || 0;
 // a save that spent more points than its level now gives (the old 5 a level): every stat keeps its share, scaled down to fit
 function attrFit(pr) {
   if (!pr || !pr.attr) return;
-  const cap = Math.max(0, ((pr.lv || 1) - 1) * POINTS_PER_LV), spent = ATTRS.reduce((s, A) => s + attrOf(pr, A.id), 0);
+  const cap = Math.max(0, (statLv(pr) - 1) * POINTS_PER_LV), spent = ATTRS.reduce((s, A) => s + attrOf(pr, A.id), 0);
   if (spent <= cap) return;
   const k = cap / spent; let left = cap;
   for (const A of ATTRS) { const n = Math.floor(attrOf(pr, A.id) * k); pr.attr[A.id] = n; left -= n; }
   pr.attrFitted = true;
 }
-const statPoints = pr => Math.max(0, ((pr.lv || 1) - 1) * POINTS_PER_LV - ATTRS.reduce((s, A) => s + attrOf(pr, A.id), 0));
+const statPoints = pr => Math.max(0, (statLv(pr) - 1) * POINTS_PER_LV - ATTRS.reduce((s, A) => s + attrOf(pr, A.id), 0));
 
 // ---------- player classes ----------
 // The game ships three player sprite sets; Mage and Summoner reuse a body with their own colours.
@@ -783,6 +791,10 @@ const CLASSES = [
   // reference picture tools/art/archer/reference.png); every combo swing looses an arrow (the third a piercing volley)
   { name: 'Archer', title: 'Ranger', sprite: 0, bodySheet: 'assets/archer.png', bank: 'ARCHER_BODY', style: 'archer', hp: 115, mp: 110, atk: 10, spd: 80, anim: 1.2, weapon: 'Longbow', icon: 18,
     blurb: 'Fights from range: quick arrows, and a piercing three-arrow volley to end each combo.', hair: 'orig', outfit: 'orig' },
+  // ---- Regret (2026-12-19, BUILD IT): Zenonia 2's hooded Regret on the Berserker's body and moves, swinging his own big red
+  // sword (assets/regret.png + regret_body.js, tools/build_regret_sheet.py); the Berserker's slash effects stay (keepFx)
+  { name: 'Regret', title: 'Hooded Blade', sprite: 0, bodySheet: 'assets/regret.png', bank: 'REGRET_BODY', keepFx: true, style: 'melee', hp: 130, mp: 80, atk: 10, spd: 72, anim: 1, weapon: 'Red Greatsword', icon: 0,
+    blurb: 'A hooded swordsman. Swings the great red blade he carries on his back.', hair: 'orig', outfit: 'orig' },
 ];
 // hidden: no longer offered as a new hero (the Martial Artist); a saved hero of that class still plays
 // (2026-11-13, the user: "too many unusable characters"; they chose to keep ten) Iron Sentinel (a monster body with no attack, skill or
@@ -869,8 +881,8 @@ function sumPassives(list) {
 // Full stat block for a player profile (save data)
 const SPD_SOFT = 100, CRIT_CAP = 75;   // (crit: combat.js)
 function profileStats(pr) {
-  const base = CLASS_STATS[pr.cls], lv = pr.lv || 1;
-  const st = { hp: base.hp + LV_GROWTH.hp * (lv - 1), mp: base.mp + LV_GROWTH.mp * (lv - 1), atk: base.atk + Math.round(LV_GROWTH.atk * (lv - 1)),
+  const base = CLASS_STATS[pr.cls], lv = pr.lv || 1, sl = statLv(pr);
+  const st = { hp: base.hp + LV_GROWTH.hp * (sl - 1), mp: base.mp + LV_GROWTH.mp * (sl - 1), atk: base.atk + Math.round(LV_GROWTH.atk * (sl - 1)),
     def: 0, crit: 0, spd: base.spd, look: 0, lv, spellAmp: 0 };
   // spent stat points
   const K = ATTR_K;

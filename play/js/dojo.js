@@ -149,6 +149,12 @@ function endDojoFight(game, w, won) {
     const c = makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10))));
     game.pickup({ kind: 'card', item: c, force: true });
     game.openDialog(DOJO.label, 'Ha! You beat me fair and square. Take my SPIRIT CANNON: gather your spirit, then let it all go at once. Nobody else will ever teach you this.', null);
+  } else if (!(typeof dojoCannon === 'function' ? dojoCannon(pr) : pr.cards.some(c => c.sp === DOJO.card))) {
+    // (2026-12-19, tester: "I sold/lost the Spirit Cannon and can't get it back") a rematch won without the cannon in your cards
+    // or Storage: the Dojo Master teaches it again (same rank rule as the first win), instead of the rematch gold
+    const c = makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10))));
+    game.pickup({ kind: 'card', item: c, force: true });
+    game.openDialog(DOJO.label, 'Again you win! But where is my cannon? Lost it on the road? Hm. Watch closely, then: gather your spirit, and let it all go at once. SPIRIT CANNON is yours again.', null);
   } else {
     pr.gold = (pr.gold || 0) + DOJO.rematchGold;
     game.openDialog(DOJO.label, `Again you win! Here, ${DOJO.rematchGold} G for the lesson. My cannon you already have.`, null);

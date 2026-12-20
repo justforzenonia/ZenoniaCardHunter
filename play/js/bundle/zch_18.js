@@ -501,7 +501,7 @@ function drawMagicCircle(cx, cy, R, ang, a = 1, wheel = true, plate = true) {
     if (plate) { const disc = ctx.createRadialGradient(0, 0, 8, 0, 0, inner); disc.addColorStop(0, '#2a1450'); disc.addColorStop(1, '#08020f'); ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(0, 0, inner, 0, Math.PI * 2); ctx.fill(); }
     ctx.save(); ctx.rotate(ang);
     for (let i = 0; i < n; i++) {   // a slice for each rank, deep at the hub and bright at the rim
-      const col = rankSolid(i), g = ctx.createRadialGradient(0, 0, inner, 0, 0, R); g.addColorStop(0, shadeOf(col)); g.addColorStop(1, col); ctx.fillStyle = g;
+      const col = rankSolid(i), g = ctx.createRadialGradient(0, 0, inner, 0, 0, R); g.addColorStop(0, shadeOf(col)[2]); g.addColorStop(1, col); ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(0, 0, R, i * seg, (i + 1) * seg); ctx.arc(0, 0, inner, (i + 1) * seg, i * seg, true); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(Math.cos(i * seg) * inner, Math.sin(i * seg) * inner); ctx.lineTo(Math.cos(i * seg) * R, Math.sin(i * seg) * R); ctx.stroke();
       ctx.save(); ctx.rotate((i + 0.5) * seg + Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `${RANKS[i].length > 2 ? 8 : 11}px ${FEVER.font}`; ctx.lineJoin = 'round'; ctx.strokeStyle = '#120414'; ctx.lineWidth = 2.5; ctx.strokeText(RANKS[i], 0, -(R - ring / 2)); ctx.fillStyle = '#ffffff'; ctx.fillText(RANKS[i], 0, -(R - ring / 2)); ctx.restore();
@@ -661,7 +661,7 @@ function summonToken(B, T, on, hov, now) {
     ctx.save(); ctx.translate(cx, base - 2 - lift); ctx.rotate(a); drawCardBack(-T.w / 2, -T.h, T.w, T.h, now, hov && on && i === (T.n - 1) / 2 ? { glow: T.col, blur: 10 } : {}); ctx.restore();
   }
   const rw = B.w - 16, ry = base + 1;   // the ribbon (as wide as its own spot: three stand side by side)
-  const rg = ctx.createLinearGradient(0, ry, 0, ry + 13); rg.addColorStop(0, T.col); rg.addColorStop(1, shadeOf(T.col)); ctx.fillStyle = rg;
+  const rg = ctx.createLinearGradient(0, ry, 0, ry + 13); rg.addColorStop(0, T.col); rg.addColorStop(1, shadeOf(T.col)[2]); ctx.fillStyle = rg;
   ctx.beginPath(); ctx.moveTo(cx - rw / 2 - 6, ry); ctx.lineTo(cx + rw / 2 + 6, ry); ctx.lineTo(cx + rw / 2, ry + 6.5); ctx.lineTo(cx + rw / 2 + 6, ry + 13); ctx.lineTo(cx - rw / 2 - 6, ry + 13); ctx.lineTo(cx - rw / 2, ry + 6.5); ctx.closePath(); ctx.fill();
   ctx.strokeStyle = '#fff0b8'; ctx.lineWidth = 0.8; ctx.stroke();
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = `8px ${FEVER.font}`; ctx.strokeStyle = '#10040c'; ctx.lineWidth = 2.5; const s = `${T.label} SUMMON`; ctx.strokeText(s, cx, ry + 7); ctx.fillStyle = '#ffffff'; ctx.fillText(s, cx, ry + 7); ctx.restore();
@@ -1170,6 +1170,8 @@ function hungerTick(game, w, dt) {
   const pr = game.profile, p = w.player; if (!pr || !p) return;
   if (pr.hunger == null) pr.hunger = 80;
   mealTick(game, w, dt);
+  // (2026-12-19, tester) X or a tap beside a growing crop: dig it up
+  digTick(game);
   ripeTick(game, dt);
   const out = w.cave || w.rift || (w.overworld && !inTown(p.x));
   // idle (not moving or fighting for 3 s): hunger drains at a third of the pace
@@ -1436,6 +1438,8 @@ function harvestPlot(game, i, auto = false) {
 // toggle) the last seed of a kind is never used.
 function autoReplant(game, i, crop) {
   const pr = game.profile, F = farmer(pr), sid = 'seed_' + crop;
+  // (2026-12-19, tester: "auto seed can't be turned off") the Farm Board's AUTO ON/OFF switch (farmboard.js): off plants nothing
+  if (F.autoSeedOff) return false;
   if (!ITEMS[sid] || ITEMS[sid].crop !== crop || plotLocked(pr, i) || !plotOpen(pr, i)) return false;
   if (itemCount(pr, sid) <= (F.keepSeed ? 1 : 0)) return false;
   addItem(pr, sid, -1);
@@ -1443,6 +1447,74 @@ function autoReplant(game, i, crop) {
   fertilize(pr, fresh); farmXp(game, 2);
   return true;
 }
+// DIG UP A GROWING CROP (2026-12-19, tester: stuck replanting Emberroot, and a planted plot could never be cleared). Beside a
+// planted plot that is not ripe yet a small "X  Dig up" bubble shows over its prompt; X, or a click or tap on the bubble, asks
+// once (confirmask.js zAsk: "Dig up the Emberroot? The seed is lost") and YES takes the crop out, leaving the soil tilled and
+// empty for other seeds. X is the log's key in the world (main.js), so the log gives way only while such a plot is beside you
+// (the log pill and the phone's LOG button still open it), and before the log unlocks (unlocks.js takes X out) X still digs.
+// The ask rides on a 'plant' menu with dig set (updatePlant).
+const DIG = { pend: null, btn: null, hooked: false, h: 13 };
+// the farm furniture whose Enter comes before a plot's (drawFarm uses the same test for its prompt)
+const atFarmFurniture = w => nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w);
+// the plot beside you that can be dug up, or -1 (never a friend's farm in online co-op: a guest sees the host's fields)
+function digSpot(game) {
+  const w = game && game.world, pr = game && game.profile;
+  if (!w || !pr || !w.overworld || w.interior || w.home || (game.net && game.net.role === 'guest') || atFarmFurniture(w)) return -1;
+  const i = nearPlot(w), P = i >= 0 ? farmOf(pr)[i] : null;
+  return P && P.crop && CROPS[P.crop] && !plotLocked(pr, i) && plotOpen(pr, i) && plotProgress(P, pr) < 1 ? i : -1;
+}
+const digMenu = i => ({ type: 'plant', plot: i, dig: true, asked: false, cur: 0, scroll: 0 });
+function digPlot(game, i) {
+  const pr = game.profile, farm = farmOf(pr), P = farm[i], w = game.world;
+  if (!P || !P.crop || plotProgress(P, pr) >= 1) return;
+  const name = ITEMS[P.crop].name; farm[i] = { tilled: true }; game.save();
+  game.toast(`Dug up the ${name} · the plot is tilled and empty: plant something new (Enter)`, '#d8a070');
+  const c = plotCentre(i); if (w && w.rings) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x + (k - 1) * 8, y: c.y + 2, r: 8, t: -k * 70, col: '#c88a5a' });
+}
+// the confirm, asked once the carrier menu is open (zAsk keeps the menu it was opened over)
+function digAsk(game, m) {
+  const pr = game.profile, P = farmOf(pr)[m.plot];
+  if (!P || !P.crop || typeof zAsk !== 'function') { game.closeMenu(); return; }
+  const name = ITEMS[P.crop].name, close = () => { if (game.menu === m) game.closeMenu(); };
+  zAsk({ title: 'DIG UP THIS CROP?', name: `Dig up the ${name}? The seed is lost.`, nameCol: '#ffe9a8', lines: ['The plot stays tilled and empty, ready for other seeds.'],
+    yes: 'DIG UP', no: 'KEEP IT', col: '#d8a070', onYes: () => { close(); digPlot(game, m.plot); }, onNo: close });
+}
+// once a frame in the world (hungerTick): a click or tap on the bubble opens the ask. The first time, X is hooked in: the world
+// update (main.js, loaded after this file) is wrapped once, outermost, so X beside a growing plot opens the ask before the
+// unlock gate or the log read it (the way pats.js hooks Enter at a resting campfire)
+function digTick(game) {
+  if (!DIG.hooked && typeof updateWorldScene === 'function') {
+    DIG.hooked = true; const base = updateWorldScene;
+    updateWorldScene = dt => {
+      const g = window.GAME, i = g && !g.menu && g.scene === 'world' && hit('KeyX') ? digSpot(g) : -1;
+      if (i < 0) return base(dt);
+      pressed.delete('KeyX'); g.openMenu(digMenu(i));
+    };
+  }
+  const B = DIG.btn; if (!B || game.menu || performance.now() - B.at > 250 || !clicked(B.x, B.y, B.w, B.h)) return;
+  if (digSpot(game) !== B.i) return;
+  mouse.click = false; game.openMenu(digMenu(B.i));
+}
+// the bubble, drawn after the whole world (the drawWorld wrapper below) so people and trees never cover it: X on a keycap and
+// "Dig up" on the prompts' own cocoa pill; on a touch screen "Tap: dig up". Its place on screen is kept for the click.
+function drawDigBubble() {
+  const Q = DIG.pend; DIG.pend = null; if (!Q) { DIG.btn = null; return; }
+  const touch = typeof TOUCH !== 'undefined' && TOUCH.on, word = touch ? 'Tap: dig up' : 'Dig up', KS = 7, AS = 7, kw = touch ? 0 : textW('X', KS) + 7, H = DIG.h;
+  const W = (kw ? kw + 4 : 0) + textW(word, AS) + 12, x0 = Math.round(Q.x - W / 2), y0 = Math.round(Q.y - H / 2);
+  ctx.save(); ctx.setTransform(Q.T);
+  ctx.fillStyle = 'rgba(46,28,18,0.78)'; rrect(ctx, x0, y0, W, H, 6.5); ctx.fill();
+  ctx.strokeStyle = 'rgba(216,160,112,0.7)'; ctx.lineWidth = 0.6; rrect(ctx, x0 + 0.3, y0 + 0.3, W - 0.6, H - 0.6, 6.5); ctx.stroke();
+  if (kw) {
+    const kx = x0 + 4, ky = y0 + 1.5, gr = ctx.createLinearGradient(0, ky, 0, ky + 10); gr.addColorStop(0, 'rgba(110,74,46,0.98)'); gr.addColorStop(1, 'rgba(56,36,22,0.98)');
+    ctx.fillStyle = gr; rrect(ctx, kx, ky, kw, 10, 2.5); ctx.fill(); ctx.strokeStyle = 'rgba(232,190,100,0.85)'; ctx.lineWidth = 0.6; rrect(ctx, kx + 0.3, ky + 0.3, kw - 0.6, 9.4, 2.5); ctx.stroke();
+    text('X', kx + kw / 2, y0 + H / 2 + 0.3, '#ffe9a8', KS);
+  }
+  text(word, x0 + (kw ? kw + 8 : 6), y0 + H / 2 + 0.3, '#ffd8b0', AS, 'left');
+  ctx.restore();
+  const T = Q.T, k = (typeof RES === 'number' && RES > 0 ? RES : 1);
+  DIG.btn = { i: Q.i, x: (T.a * x0 + T.e) / k, y: (T.d * y0 + T.f) / k, w: W * T.a / k, h: H * T.d / k, at: performance.now() };
+}
+{ const dw = drawWorld; drawWorld = (...a) => { DIG.pend = null; try { return dw(...a); } finally { try { drawDigBubble(); } catch (e) { DIG.pend = null; DIG.btn = null; } } }; }
 // what Auto Seed and Golden Crops did since the last second, told once (a whole row harvest gives one message, not one a plot)
 const farmNote = game => game.farmNote || (game.farmNote = { seed: {}, gold: 0, goldN: 0 });
 function farmNoteFlush(game) {
@@ -1532,7 +1604,8 @@ function lakeInteract(game) {
 // Wet soil uses the darker soil tile; a dry plot with something growing shows a bobbing water drop.
 function drawFarm(w, now) {
   const pr = window.GAME && GAME.profile; if (!pr || !w.overworld) return;
-  const farm = farmOf(pr), atFurniture = nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w), near = atFurniture ? -1 : nearPlot(w), F = farmer(pr);   // Enter opens the board / chest first
+  // (Enter opens the board / chest first)
+  const farm = farmOf(pr), atFurniture = atFarmFurniture(w), near = atFurniture ? -1 : nearPlot(w), F = farmer(pr);
   { const b = spotAt(VILLAGE.board); drawFarmBoard(F, b.x, b.y); } for (const O of OUTPOSTS) { const b = townBoard(O); if (Math.abs(b.x - w.player.x) < 460) drawFarmBoard(F, b.x, b.y); } for (const S of campSpots()) if (Math.abs(S.fire.x - w.player.x) < 460) { drawPantryChest(S.chest); drawCampfire(S.fire, performance.now()); }
   farmPlots().forEach((c, i) => {
     if (Math.abs(c.x - w.player.x) > 460 || Math.abs(c.y - w.player.y) > 300) return;   // (only the field you can see)
@@ -1556,10 +1629,12 @@ function drawFarm(w, now) {
       const label = plotLocked(pr, i) ? `For sale with the house · ${fmtG(OUTPOSTS[c.town].price)}` : !plotOpen(pr, i) ? 'Locked · unlock at the Farm Board' : !P ? 'Enter: till the soil' : !P.crop ? 'Enter: plant' : plotProgress(P, pr) >= 1 ? 'Enter: harvest' : !plotWet(P) ? `Enter: water  (can ${F.water}/${canCap(pr)})`
         : `${ITEMS[P.crop].name} · ${timeLeft((CROPS[P.crop].grow - plotGrown(P, pr)) / plotMul(P, pr))}`;
       text(label, c.x, c.y - 30, '#ffffff', 7);
+      // (2026-12-19, tester) a growing crop can be dug up: its "X  Dig up" bubble goes above the prompt, drawn after the world
+      if (!GAME.menu && digSpot(GAME) === i) DIG.pend = { i, x: c.x, y: c.y - 45, T: ctx.getTransform() };
     }
   });
   if (nearLake(w) && nearPlot(w) < 0 && !nearTalker(w)) text(`Enter: fill watering can  (${F.water}/${canCap(pr)})`, w.player.x, w.player.y - 38, '#9fe8ff', 7);
-  { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (roast food)', c.x, c.y - 42, '#ffc890', 7); }
+  { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (snacks & meals)', c.x, c.y - 42, '#ffc890', 7); }
   if (nearSpot(w, VILLAGE.well)) { const c = spotAt(VILLAGE.well); text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, c.x, c.y - 40, '#9fd8ff', 7); }
   for (const O of OUTPOSTS) if (Math.hypot(w.player.x - O.well.x, w.player.y - O.well.y) < 26) text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, O.well.x, O.well.y - 40, '#9fd8ff', 7);
   { const c = nearCamp(w, 'chest'), n = pantryCount(pr); if (c) text(`Enter: My Chest${n ? `  (${n} stored)` : ''}`, c.x, c.y - 30, '#ffe9a8', 7); }
@@ -1960,7 +2035,8 @@ function panelMenu(m, spec, now) {
     ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
     text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', 7.5);
   });
-  if (spec.info) text(spec.info, VW / 2, PM.y + PM.h - 18, '#e8e2cf', 7);
+  // (2026-12-19, tester fixes: a meal's info line, with its buff, ran past both sides of the panel; a line too wide now wraps onto two)
+  if (spec.info) { const L = textW(spec.info, 7) > PM.w - 36 ? wrap(spec.info, PM.w - 36, 7).slice(0, 2) : [spec.info]; L.forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - (L.length > 1 ? 22 : 18) + i * 9, '#e8e2cf', 7)); }
   text(spec.keys || '↑↓ choose · Enter select · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 // common list navigation (keys + mouse wheel-free scrolling + clicks). Returns { ok, clickedRow }
@@ -2134,24 +2210,36 @@ const CAMPFIRE_RECIPES = [
   { out: 'prizefillet', n: 1, need: { prizefish: 1 } },
   { out: 'seafeast', n: 1, need: { prizefish: 1, pumpkin: 1, milk: 1 } },
 ];
-function campfireMenu() { return { type: 'campfire', cur: 0, scroll: 0 }; }
+// (2026-12-19, tester: "cooking outdoors") the campfire has two tabs: SNACKS (its own roasts, below) and MEALS (the kitchen's
+// RECIPES, cooked with the kitchen's own step, cookMeal: the same ingredients, dish and chef's stars as the stove indoors).
+// Q / E, ← / →, or a click or tap on a tab switches.
+const CAMP_TABS = ['SNACKS', 'MEALS'];
+function campfireMenu() { return { type: 'campfire', tab: 0, cur: 0, scroll: 0 }; }
+const campList = m => m.tab ? RECIPES : CAMPFIRE_RECIPES;
+// sparks fly up from the fire you are cooking at
+function campSparks(game) {
+  const w = game.world, c = (w && nearCamp(w, 'fire')) || spotAt(VILLAGE.campfire); if (w) for (let k = 0; k < 8; k++) w.particles.push({ x: c.x + rand(-4, 4), y: c.y - 6, vx: rand(-20, 20), vy: rand(-60, -30), t: 0, life: rand(400, 700), col: k % 2 ? '#ffd27a' : '#ff7a2a' });
+}
 function updateCampfire(game, m) {
-  const pr = game.profile, nav = panelNav(m, CAMPFIRE_RECIPES.length, 0), R = CAMPFIRE_RECIPES[m.cur];
+  m.tab = m.tab || 0;
+  const pr = game.profile, nav = panelNav(m, campList(m).length, CAMP_TABS.length), R = campList(m)[m.cur];
   if (nav.back) { game.closeMenu(); return; }
   if (!nav.ok || !R) return;
+  if (m.tab) { if (cookMeal(game, R, ' over the campfire')) campSparks(game); return; }
   if (!canCook(pr, R)) { game.toast('Not enough food for that', '#ff8a8a'); return; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
   addItem(pr, R.out, R.n); game.save();
   game.toast(`Roasted ${ITEMS[R.out].name} over the fire!`, '#ffb060');
-  const w = game.world, c = (w && nearCamp(w, 'fire')) || spotAt(VILLAGE.campfire); if (w) for (let k = 0; k < 8; k++) w.particles.push({ x: c.x + rand(-4, 4), y: c.y - 6, vx: rand(-20, 20), vy: rand(-60, -30), t: 0, life: rand(400, 700), col: k % 2 ? '#ffd27a' : '#ff7a2a' });
+  campSparks(game);
 }
 function drawCampfireMenu(game, m, now) {
-  const pr = game.profile;
-  const rows = CAMPFIRE_RECIPES.map(R => { const F = MEAL_FX[R.out], ok = canCook(pr, R);
+  const pr = game.profile, meals = !!m.tab;
+  const rows = meals ? kitchenRows(pr) : CAMPFIRE_RECIPES.map(R => { const F = MEAL_FX[R.out], ok = canCook(pr, R);
     return { icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · ') + (F ? `  →  ${mealText(F)}` : ''),
       right: ok ? 'ROAST' : '—', rightCol: ok ? '#ffb060' : '#9a917c', dim: !ok }; });
-  const R = CAMPFIRE_RECIPES[m.cur], F = R && MEAL_FX[R.out];
-  panelMenu(m, { title: 'CAMPFIRE', rows, info: R ? `+${ITEMS[R.out].hunger} hunger · SNACK · ${F.name} for ${Math.round(F.dur / 60000)} min` : '', keys: '↑↓ choose · Enter roast · Esc close' }, now);
+  const R = campList(m)[m.cur], F = R && MEAL_FX[R.out];
+  const info = meals ? kitchenInfo(R) : R ? `+${ITEMS[R.out].hunger} hunger · SNACK${F ? ` · ${F.name} for ${Math.round(F.dur / 60000)} min` : ''}` : '';
+  panelMenu(m, { title: 'CAMPFIRE', tabs: CAMP_TABS, rows, info, keys: `Q/E or ←→ ${meals ? 'SNACKS' : 'MEALS'} · ↑↓ choose · Enter ${meals ? 'cook' : 'roast'} · Esc close` }, now);
 }
 // the campfire itself, built from the game's own pieces so it matches the world: two bound logs (object 012) crossed, the game's
 // little flame (object 020 frames 15-18) flickering on them, sparks and smoke rising, a warm glow.
@@ -2181,27 +2269,37 @@ function drawCampfire({ x, y }, now) {
   ctx.globalAlpha = 1;
 }
 const canCook = (pr, R) => Object.entries(R.need).every(([id, n]) => itemCount(pr, id) >= n);
-function updateKitchen(game, m) {
-  const pr = game.profile, nav = panelNav(m, RECIPES.length, 0), R = RECIPES[m.cur];
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok || !R) return;
-  if (!canCook(pr, R)) { game.toast('Missing ingredients', '#ff8a8a'); return; }
+// (2026-12-19, tester: "cooking outdoors") ONE COOKING STEP for the kitchen stove and the campfire's MEALS tab (above): the same
+// ingredients in, the same dish out, the same chef's stars, wherever it is cooked. where: '' at the stove, ' over the campfire'.
+function cookMeal(game, R, where = '') {
+  const pr = game.profile; if (!R) return false;
+  if (!canCook(pr, R)) { game.toast('Missing ingredients', '#ff8a8a'); return false; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
   addItem(pr, R.out, R.n); game.save();
-  game.toast(`Cooked ${ITEMS[R.out].name}!${CLASSES[pr.cls].chef ? ' ★★★★★' : ''}`, '#ffd27a');
+  game.toast(`Cooked ${ITEMS[R.out].name}${where}!${CLASSES[pr.cls].chef ? ' ★★★★★' : ''}`, '#ffd27a');
+  return true;
+}
+// the meal list and its info line, shared by the kitchen and the campfire's MEALS tab
+const kitchenRows = pr => RECIPES.map(R => ({ icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · '), right: canCook(pr, R) ? 'COOK' : '—', rightCol: canCook(pr, R) ? '#8fffb0' : '#7a7468', dim: !canCook(pr, R) }));
+const kitchenInfo = R => R ? `+${ITEMS[R.out].hunger} hunger · ${ITEMS[R.out].desc}` : '';
+function updateKitchen(game, m) {
+  const nav = panelNav(m, RECIPES.length, 0);
+  if (nav.back) { game.closeMenu(); return; }
+  if (nav.ok) cookMeal(game, RECIPES[m.cur]);
 }
 function drawKitchen(game, m, now) {
-  const pr = game.profile;
-  const rows = RECIPES.map(R => ({ icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · '), right: canCook(pr, R) ? 'COOK' : '—', rightCol: canCook(pr, R) ? '#8fffb0' : '#7a7468', dim: !canCook(pr, R) }));
-  const R = RECIPES[m.cur];
-  panelMenu(m, { title: 'KITCHEN', rows, info: R ? `+${ITEMS[R.out].hunger} hunger · ${ITEMS[R.out].desc}` : '', keys: '↑↓ choose · Enter cook · Esc close' }, now);
+  panelMenu(m, { title: 'KITCHEN', rows: kitchenRows(game.profile), info: kitchenInfo(RECIPES[m.cur]), keys: '↑↓ choose · Enter cook · Esc close' }, now);
 }
 
 // ---------------------------------------------------------------- MY CHEST (the food store by the farm)
 // Your bag on the left, My Chest on the right: ←/→ picks a side, ↑/↓ an item, Enter (or a click on the chosen row)
 // moves one to the other side, X the whole stack. STORE ALL / TAKE ALL move every bit of food across. Seeds stay in
 // the bag. The chest is pr.pantry.
-function pantryMenu() { return { type: 'pantry', tab: 0, cur: 0, scroll: 0 }; }
+// (2026-12-19, tester: "My Chest only shows the first rows, the cursor goes past them"): each side scrolls on its own (m.scr):
+// it follows the cursor, the mouse wheel (or a finger dragged on a phone) scrolls the side under the pointer, PgUp / PgDn move a
+// page, and when a side holds more than CH.rows kinds its foot shows "x–y of N" between ▲ / ▼ arrows (a click or tap turns a
+// page). Under the lists the chosen item shows its icon, NAME and counts above its description.
+function pantryMenu() { return { type: 'pantry', tab: 0, cur: 0, scroll: 0, scr: [0, 0] }; }
 const isFood = id => ITEMS[id] && ITEMS[id].kind !== 'seed';
 const pantryCount = pr => Object.values(pr.pantry || {}).reduce((s, n) => s + n, 0);
 const bagFoodCount = pr => Object.keys(pr.items || {}).filter(isFood).reduce((s, id) => s + pr.items[id], 0);
@@ -2209,8 +2307,12 @@ function pantryRows(pr, side) {
   const src = side === 0 ? pr.items || {} : pr.pantry || {};
   return Object.keys(ITEMS).filter(id => isFood(id) && src[id] > 0).map(id => ({ id, n: src[id] }));
 }
-const CH = { x: PM.x + 12, y: PM.y + 34, colW: 192, gap: 12, rowH: 20, rows: 9 };
+const CH = { x: PM.x + 12, y: PM.y + 34, colW: 192, gap: 12, rowH: 19, rows: 8, foot: 14 };
 const chCol = side => CH.x + side * (CH.colW + CH.gap);
+// a side's whole box (header, rows, foot), its ▲ / ▼ page arrows, and the info strip under both
+const chBox = side => ({ x: chCol(side), y: CH.y - 2, w: CH.colW, h: 16 + CH.rows * CH.rowH + CH.foot });
+const chArrow = (side, dn) => ({ x: chCol(side) + (dn ? CH.colW - 26 : 6), y: CH.y + 15 + CH.rows * CH.rowH, w: 20, h: 11 });
+const CH_INFO = { x: PM.x + 12, y: CH.y + 18 + CH.rows * CH.rowH + CH.foot, w: PM.w - 24, h: 38 };
 const PB = { one: { x: PM.x + 12, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'MOVE 1 (Enter)' }, stack: { x: PM.x + 110, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'MOVE STACK (X)' },
   all: { x: PM.x + 216, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'STORE ALL ⇢', col: '#8fffb0' }, take: { x: PM.x + 314, y: PM.y + PM.h - 30, w: 94, h: 18, label: '⇠ TAKE ALL', col: '#9fd8ff' } };
 function pantryMove(pr, id, n, toChest) {
@@ -2220,17 +2322,41 @@ function pantryMove(pr, id, n, toChest) {
   else { pr.pantry[id] -= k; if (pr.pantry[id] <= 0) delete pr.pantry[id]; addItem(pr, id, k); }
   return k;
 }
+// a side's scroll set to `to` (kept in range); on the chosen side the cursor is pulled into what shows
+function pantryScroll(m, side, n, to) {
+  m.scr[side] = clamp(to, 0, Math.max(0, n - CH.rows));
+  if (side === m.tab && n) m.cur = clamp(m.cur, m.scr[side], Math.min(n - 1, m.scr[side] + CH.rows - 1));
+}
 function updatePantry(game, m) {
   const pr = game.profile, k = navInput();
+  m.scr = m.scr || [0, 0];
+  // (wheel turns from before the chest opened don't count)
+  if (!m.wheelOn) { m.wheelOn = true; mouse.wheel = 0; }
   if (k.back) { game.closeMenu(); return; }
-  if (k.l || k.r) { m.tab = k.l ? 0 : 1; m.cur = Math.min(m.cur, Math.max(0, pantryRows(pr, m.tab).length - 1)); }
-  let rows = pantryRows(pr, m.tab), clickMove = false;
-  for (const side of [0, 1]) pantryRows(pr, side).forEach((r, i) => {
-    if (i < CH.rows && clicked(chCol(side), CH.y + 14 + i * CH.rowH, CH.colW, CH.rowH - 2)) { clickMove = m.tab === side && m.cur === i; m.tab = side; m.cur = i; }
-  });
-  rows = pantryRows(pr, m.tab);
+  const len = side => pantryRows(pr, side).length;
+  // ←/→ picks a side; the cursor lands on a row that shows there
+  if (k.l || k.r) { m.tab = k.l ? 0 : 1; const n = len(m.tab); m.cur = n ? clamp(m.cur, m.scr[m.tab], Math.min(n - 1, m.scr[m.tab] + CH.rows - 1)) : 0; }
+  let clickMove = false;
+  for (const side of [0, 1]) {
+    const n = len(side);
+    for (let i = 0; i < CH.rows; i++) {
+      const at = m.scr[side] + i;
+      if (at < n && clicked(chCol(side), CH.y + 14 + i * CH.rowH, CH.colW, CH.rowH - 2)) { clickMove = m.tab === side && m.cur === at; m.tab = side; m.cur = at; }
+    }
+    if (n > CH.rows) for (const dn of [0, 1]) { const A = chArrow(side, dn); if (clicked(A.x, A.y, A.w, A.h)) pantryScroll(m, side, n, m.scr[side] + (dn ? CH.rows : -CH.rows)); }
+  }
+  // the wheel (and a finger dragged on a phone: touch.js) scrolls the side under the pointer, else the chosen side
+  if (mouse.wheel) {
+    let side = m.tab; for (const s of [0, 1]) { const B = chBox(s); if (mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h) side = s; }
+    pantryScroll(m, side, len(side), m.scr[side] + Math.sign(mouse.wheel)); mouse.wheel = 0;
+  }
+  let rows = pantryRows(pr, m.tab);
   if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(Math.max(0, rows.length - 1), m.cur + 1);
+  if (hit('PageDown')) m.cur = Math.min(Math.max(0, rows.length - 1), m.cur + CH.rows); if (hit('PageUp')) m.cur = Math.max(0, m.cur - CH.rows);
+  if (hit('Home')) m.cur = 0; if (hit('End')) m.cur = Math.max(0, rows.length - 1);
   m.cur = clamp(m.cur, 0, Math.max(0, rows.length - 1));
+  // the chosen side follows its cursor
+  m.scr[m.tab] = clamp(m.scr[m.tab], Math.max(0, m.cur - CH.rows + 1), m.cur);
   const r = rows[m.cur], toChest = m.tab === 0, stack = hit('KeyX') || btnHit(PB.stack);
   if (r && (k.ok || clickMove || btnHit(PB.one) || stack)) {
     const n = pantryMove(pr, r.id, stack ? Infinity : 1, toChest);
@@ -2242,45 +2368,70 @@ function updatePantry(game, m) {
     for (const id of Object.keys(src).filter(isFood)) n += pantryMove(pr, id, Infinity, intoChest);
     game.toast(n ? `Moved ${n} food ${intoChest ? 'into My Chest' : 'into your bag'}` : intoChest ? 'No food in your bag' : 'My Chest is empty', '#ffe9a8'); if (n) game.save();
   }
+  // (a list that shrank keeps its scroll in range)
+  for (const side of [0, 1]) m.scr[side] = clamp(m.scr[side], 0, Math.max(0, len(side) - CH.rows));
 }
 function drawPantry(game, m, now) {
-  const pr = game.profile;
+  const pr = game.profile, scr = m.scr || [0, 0];
   ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
   zWindow(PM.x, PM.y, PM.w, PM.h);
   goldText('MY CHEST', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   for (const side of [0, 1]) {
-    const x = chCol(side), rows = pantryRows(pr, side), on = m.tab === side;
-    ctx.fillStyle = on ? 'rgba(255,215,120,0.12)' : 'rgba(0,0,0,0.25)'; rrect(ctx, x, CH.y - 2, CH.colW, CH.rows * CH.rowH + 18, 5); ctx.fill();
-    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.5)'; ctx.lineWidth = on ? 1 : 0.8; rrect(ctx, x + 0.5, CH.y - 1.5, CH.colW - 1, CH.rows * CH.rowH + 17, 5); ctx.stroke();
+    const x = chCol(side), rows = pantryRows(pr, side), on = m.tab === side, Bx = chBox(side), top = Math.min(scr[side] || 0, Math.max(0, rows.length - CH.rows));
+    ctx.fillStyle = on ? 'rgba(255,215,120,0.12)' : 'rgba(0,0,0,0.25)'; rrect(ctx, Bx.x, Bx.y, Bx.w, Bx.h, 5); ctx.fill();
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.5)'; ctx.lineWidth = on ? 1 : 0.8; rrect(ctx, Bx.x + 0.5, Bx.y + 0.5, Bx.w - 1, Bx.h - 1, 5); ctx.stroke();
     text(side ? `MY CHEST  (${pantryCount(pr)})` : `BAG  (${bagFoodCount(pr)})`, x + CH.colW / 2, CH.y + 6, on ? '#ffe9a8' : '#c9c1a8', 7.5);
-    if (!rows.length) text(side ? 'Empty — store food here' : 'No food in your bag', x + CH.colW / 2, CH.y + 60, '#8a8070', 7);
-    rows.slice(0, CH.rows).forEach((r, i) => {
-      const y = CH.y + 14 + i * CH.rowH, sel = on && i === m.cur;
-      ctx.fillStyle = sel ? 'rgba(255,215,120,0.22)' : i % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x + 3, y, CH.colW - 6, CH.rowH - 2, 4); ctx.fill();
+    if (!rows.length) text(side ? 'Empty — store food here' : 'No food in your bag', x + CH.colW / 2, CH.y + 60, '#b8ae96', 7);
+    rows.slice(top, top + CH.rows).forEach((r, k) => {
+      const i = top + k, y = CH.y + 14 + k * CH.rowH, sel = on && i === m.cur;
+      ctx.fillStyle = sel ? 'rgba(255,215,120,0.22)' : k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x + 3, y, CH.colW - 6, CH.rowH - 2, 4); ctx.fill();
       if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, x + 3.5, y + 0.5, CH.colW - 7, CH.rowH - 3, 4); ctx.stroke(); }
       iconCentered('items', itemIcon(r.id), x + 14, y + CH.rowH / 2 - 1, 14);
       text(ITEMS[r.id].name, x + 25, y + CH.rowH / 2 - 0.5, '#f4ecd8', 7, 'left');
       text(`×${r.n}`, x + CH.colW - 10, y + CH.rowH / 2 - 0.5, '#ffd23f', 7, 'right');
       if (sel) text(side ? '⇠' : '⇢', side ? x - 6 : x + CH.colW + 6, y + CH.rowH / 2 - 0.5, `rgba(255,233,168,${0.6 + 0.4 * Math.sin(now / 200)})`, 9);
     });
-    if (rows.length > CH.rows) text(`+${rows.length - CH.rows} more`, x + CH.colW / 2, CH.y + 14 + CH.rows * CH.rowH - 2, '#9a917c', 6);
+    // the foot: "x–y of N" between the page arrows, when there is more than one page
+    if (rows.length > CH.rows) {
+      const fy = CH.y + 14 + CH.rows * CH.rowH + 6.5;
+      text(`${top + 1}–${Math.min(rows.length, top + CH.rows)} of ${rows.length}`, x + CH.colW / 2, fy, '#e0d6bc', 7);
+      for (const dn of [0, 1]) {
+        const A = chArrow(side, dn), can = dn ? top + CH.rows < rows.length : top > 0, hov = mouse.x >= A.x && mouse.x < A.x + A.w && mouse.y >= A.y && mouse.y < A.y + A.h;
+        ctx.fillStyle = can ? (hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)') : 'rgba(0,0,0,0.3)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill();
+        ctx.strokeStyle = can ? '#c89a4a' : 'rgba(201,168,90,0.3)'; ctx.lineWidth = 0.7; rrect(ctx, A.x + 0.4, A.y + 0.4, A.w - 0.8, A.h - 0.8, 3); ctx.stroke();
+        text(dn ? '▼' : '▲', A.x + A.w / 2, A.y + A.h / 2 + 0.3, can ? '#ffe9a8' : '#7a7060', 7);
+      }
+    }
   }
-  // what the chosen item is
-  const r = pantryRows(pr, m.tab)[m.cur];
-  if (r) wrap(ITEMS[r.id].desc, PM.w - 30, 6.2).slice(0, 2).forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - 50 + i * 8, '#c8c0d8', 6.2));
+  // what the chosen item is: its icon, NAME and counts, then its description
+  const r = pantryRows(pr, m.tab)[m.cur], I = CH_INFO;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)'; rrect(ctx, I.x, I.y, I.w, I.h, 5); ctx.fill();
+  if (r) {
+    const it = ITEMS[r.id], bag = itemCount(pr, r.id), chest = (pr.pantry || {})[r.id] || 0;
+    iconCentered('items', itemIcon(r.id), I.x + 16, I.y + I.h / 2, 20);
+    text(it.name.toUpperCase(), I.x + 32, I.y + 8, '#ffe9a8', 8.5, 'left');
+    text(`Bag ×${bag} · My Chest ×${chest}${it.hunger ? ` · +${it.hunger} hunger` : ''}`, I.x + I.w - 8, I.y + 8, '#ffd23f', 7, 'right');
+    wrap(it.desc || '', I.w - 44, 7).slice(0, 2).forEach((ln, i) => text(ln, I.x + 32, I.y + 19 + i * 10, '#e0dae8', 7, 'left'));
+  } else text(m.tab ? 'My Chest is empty' : 'No food in your bag', VW / 2, I.y + I.h / 2, '#b8ae96', 7);
   for (const B of [PB.one, PB.stack, PB.all, PB.take]) {
     const hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
     ctx.fillStyle = hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill();
     ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 5); ctx.stroke();
-    text(B.label, B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.col || '#f4ecd8', 6.8);
+    text(B.label, B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.col || '#f4ecd8', 7);
   }
-  text('←→ bag / chest · ↑↓ choose · Enter move one across · X move the stack · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 6.5);
+  text('←→ bag / chest · ↑↓ choose · PgUp/PgDn page · Enter move one · X move the stack · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 
 // ---------------------------------------------------------------- planting
 function plantMenu(i) { return { type: 'plant', plot: i, cur: 0, scroll: 0 }; }
 const seedIds = pr => Object.keys(ITEMS).filter(id => ITEMS[id].kind === 'seed' && itemCount(pr, id) > 0);
 function updatePlant(game, m) {
+  // (2026-12-19, tester) DIG UP: this menu only carries the YES / NO ask (confirmask.js); when it is answered the menu closes
+  if (m.dig) {
+    if (!m.asked) { m.asked = true; digAsk(game, m); return; }
+    if (!(typeof zAskUpdate === 'function' && zAskUpdate(game)) && game.menu === m) game.closeMenu();
+    return;
+  }
   const pr = game.profile, list = seedIds(pr), nav = panelNav(m, list.length, 0);
   if (nav.back) { game.closeMenu(); return; }
   if (hit('KeyR') && list[m.cur]) { plantRow(game, m.plot, list[m.cur]); return; }   // R: the whole row
@@ -2312,6 +2463,8 @@ function plantRow(game, i, id) {
   game.toast(`Planted ${n} × ${ITEMS[ITEMS[id].crop].name}${fert ? ` (${fert} fertilized)` : ''} — now water ${n > 1 ? 'them' : 'it'} (Enter)`, '#8fffb0');
 }
 function drawPlant(game, m, now) {
+  // (the dig-up ask draws itself over the world: confirmask.js)
+  if (m.dig) return;
   const pr = game.profile;
   panelMenu(m, { title: `FARM PLOT ${m.plot + 1}`, rows: seedIds(pr).map(id => ({ icon: itemIcon(id), name: ITEMS[id].name, sub: ITEMS[id].desc, right: `×${itemCount(pr, id)}` })),
     empty: 'No seeds — the Grocer in the village sells them.', keys: '↑↓ choose · Enter plant · R plant the row · Esc close' }, now);
@@ -2341,6 +2494,408 @@ function drawWardrobe(game, m, now) { panelMenu(m, { title: 'WARDROBE', rows: wa
 
 // ---------------------------------------------------------------- the Farm Board (farming stats)
 // (the screen itself: farmboard.js)
+
+;
+// ==== js/cardstore.js ====
+'use strict';
+// THE CARD STORAGE SCREEN (2026-12-19, tester: "The card inventory feels too limiting with potentially over 1k cards... I want to
+// move cards around my inventory and storage more fluidly and view a larger number of cards from storage on one screen, more
+// similar to card collection."). The CARDS tab of the Storage chest (home.js storageMenu: type 'storage', tab 0; the chest at home
+// and the co-op home chest) was a text list of 8 rows that could only take one card at a time, and only into a deck with room.
+// It is now two grids side by side, BAG | STORAGE, in the collection's own card faces, the copies of a kind on one tile with a
+// count (8 x 5 = 40 tiles a side).
+//   Tab (or left / right past the edge) picks a side · arrows choose · Enter moves one copy across · Shift+Enter the whole stack
+//   Space ticks a tile, T ticks every tile shown, M moves the ticked ones · X sells (twice; rank A and up asks in a panel)
+//   O sorts (rank / name / newest) · / finds by name · G the GEAR tab (home.js, unchanged) · Esc closes
+//   Mouse and touch: a click picks a tile, a second click on it moves one copy; the buttons do the rest; the wheel scrolls the
+//   side under the pointer, and each side's bar can be dragged.
+// Cards in use never leave the bag (the deck, the spell keys, the fusion, locked, socketed or held by anything else: bigsummon.js
+// soulKeptUids); their tiles are marked. The bag holds CARD_BAG_MAX (core.js) and Storage HOME_STORE_CAP (main.js): a move stops
+// at the limit and says so. Ki cards (ki.js isKi, the Dojo Master's gift) and level cards are never sold here.
+// The inventory's CARDS tab sends a stack's spare copies here from anywhere (M, or "Send to Storage" on the card): cstSendStack.
+const CST = {
+  win: { x: 6, y: 3, w: 628, h: 338 },
+  pan: [{ x: 16, y: 48, w: 300, h: 252 }, { x: 324, y: 48, w: 300, h: 252 }],
+  cols: 8, rows: 5, cw: 35, ch: 46, tw: 31, th: 42, gx: 7, gy: 18,
+  tabs: [{ x: 32, y: 10, w: 66, h: 14 }, { x: 102, y: 10, w: 58, h: 14 }],
+  sort: { x: 18, y: 29, w: 92, h: 14 }, find: { x: 452, y: 29, w: 172, h: 14 },
+  btnY: 316, btnH: 16, gap: 5,
+  sorts: ['rank', 'name', 'newest first'],
+  ok: '#8fffd0', warn: '#ffd27a', dim: '#c9c1a8',
+  ver: 0, memo: new Map(), kept: null, keptPr: null, keptAt: 0, keptVer: -1,
+};
+const CST_WHY = { FUSION: 'your fusion card', SPELL: 'on a spell key', 'IN DECK': 'in your deck', LOCKED: 'locked', 'IN USE': 'in use' };
+const cstState = m => m.cs || (m.cs = { side: 0, cur: [0, 0], scroll: [0, 0], tick: new Set(), tickSide: 0, q: '', pick: null, drag: -1, hov: null });
+function cstStore(pr) { const S = pr.storage = pr.storage || { cards: [], gear: [] }; S.cards = S.cards || []; S.gear = S.gear || []; return S; }
+const cstList = (pr, side) => (side ? cstStore(pr).cards : pr.cards);
+const cstCap = side => (side ? HOME_STORE_CAP : CARD_BAG_MAX);
+const cstSound = () => { try { if (typeof SFX !== 'undefined' && SFX.pin) SFX.pin(); } catch (e) {} };
+// the stack key: the collection's own (inventory.js cardStacks), so a stack here is the same stack there
+const cstKey = c => (c.fusion || c.hl ? c.uid : c.sp + ':' + c.tier + (c.aw ? ':a' + c.aw : '') + (c.eng ? ':e' + c.eng.id + c.eng.tier : '') + (c.skin || (c.skinOwn && c.skinOwn.length) ? ':s' + (c.skin || '') + (c.skinOwn || []).join('') : ''));
+// the uids that must stay in the bag (worked out a few times a second, and again after every move)
+function cstKept(pr) {
+  const now = performance.now();
+  if (!CST.kept || CST.keptPr !== pr || CST.keptVer !== CST.ver || now - CST.keptAt > 700) {
+    const K = typeof soulKeptUids === 'function' ? soulKeptUids(pr) : new Set();
+    for (const u of [...(pr.deck || []), ...(pr.spells || []), ...(pr.deckLock || []), pr.fusion]) if (u) K.add(u);
+    CST.kept = K; CST.keptPr = pr; CST.keptVer = CST.ver; CST.keptAt = now;
+  }
+  return CST.kept;
+}
+function cstWhy(pr, c) {
+  if (pr.fusion === c.uid) return 'FUSION';
+  if ((pr.spells || []).includes(c.uid)) return 'SPELL';
+  if ((pr.deck || []).includes(c.uid)) return 'IN DECK';
+  if ((pr.deckLock || []).includes(c.uid)) return 'LOCKED';
+  return 'IN USE';
+}
+// a side's stacks (q: the FIND words), sorted by pr.storeSort; st.free: the copies that may move (every copy in Storage)
+function cstStacks(pr, side, q) {
+  const list = cstList(pr, side), sort = (pr.storeSort | 0) % 3, K = side ? null : cstKept(pr);
+  const id = side + '|' + (q || '') + '|' + sort, sig = [list, list.length, CST.ver, side ? 0 : CST.keptAt], old = CST.memo.get(id);
+  if (old && old.pr === pr && old.sig.every((v, i) => v === sig[i])) return old.out;
+  const map = new Map(), out = [];
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i]; if (!c) continue;
+    if (q && typeof findMatch === 'function' && !findMatch(cardName(c), q)) continue;
+    const key = cstKey(c); let st = map.get(key);
+    if (!st) { st = { key, cards: [], free: [], last: i }; map.set(key, st); out.push(st); }
+    st.cards.push(c); st.last = i;
+    if (!K || !K.has(c.uid)) st.free.push(c);
+  }
+  for (const st of out) { st.n = st.cards.length; st.c = (K && st.cards.find(c => K.has(c.uid))) || st.cards[0]; st.name = cardName(st.c); }
+  const byRank = (a, b) => (b.c.fusion ? 1 : 0) - (a.c.fusion ? 1 : 0) || (b.c.tier | 0) - (a.c.tier | 0) || a.name.localeCompare(b.name);
+  out.sort(sort === 1 ? (a, b) => a.name.localeCompare(b.name) || (b.c.tier | 0) - (a.c.tier | 0) : sort === 2 ? (a, b) => b.last - a.last : byRank);
+  CST.memo.set(id, { pr, sig, out });
+  if (CST.memo.size > 12) CST.memo.delete(CST.memo.keys().next().value);
+  return out;
+}
+// why a card can't be sold here ('' when it can)
+function cstNoSell(pr, c) {
+  if (typeof isKi === 'function' && isKi(c)) return "The Dojo Master's gift can't be sold";
+  if (c.hl) return 'A level card is sold for Souls from your inventory (X on the card)';
+  if ((pr.deckLock || []).includes(c.uid)) return `${cardName(c)} is locked · L on the CARDS page of your inventory unlocks it`;
+  return '';
+}
+// the ticked stacks (on S.tickSide, searched or not) and every copy in them that may move
+function cstTicked(pr, S) {
+  if (!S.tick.size) return { side: S.tickSide, stacks: [], cards: [] };
+  const stacks = cstStacks(pr, S.tickSide, '').filter(st => S.tick.has(st.key));
+  return { side: S.tickSide, stacks, cards: stacks.flatMap(st => st.free) };
+}
+// move these cards (all on `side`) across, as many as there is room for; returns how many went
+function cstMove(game, side, cards) {
+  const pr = game.profile, St = cstStore(pr);
+  if (!cards.length) return 0;
+  const room = side ? CARD_BAG_MAX - pr.cards.length : HOME_STORE_CAP - St.cards.length;
+  if (room <= 0) {
+    game.toast(side ? `Your bag is full (${pr.cards.length}/${CARD_BAG_MAX}) · store or sell some cards first` : `Storage is full (${St.cards.length}/${HOME_STORE_CAP}) · take some out or sell some first`, CST.warn);
+    return 0;
+  }
+  const go = cards.slice(0, room), out = new Set(go);
+  if (side) {
+    St.cards = St.cards.filter(c => !out.has(c)); pr.cards.push(...go);
+    // (cards coming back are not "new" in the collection)
+    if (typeof invSee === 'function' && pr.invKnown) invSee(pr, go.map(c => c.uid));
+  } else { pr.cards = pr.cards.filter(c => !out.has(c)); St.cards.push(...go); }
+  CST.ver++;
+  const one = new Set(go.map(c => cardName(c))).size === 1, what = go.length === 1 ? cardName(go[0]) : one ? `${go.length} × ${cardName(go[0])}` : `${go.length} cards`;
+  const cnt = side ? `Bag ${pr.cards.length}/${CARD_BAG_MAX}` : `Storage ${St.cards.length}/${HOME_STORE_CAP}`;
+  if (go.length < cards.length) game.toast(`${side ? 'Your bag' : 'Storage'} is full: moved ${go.length} of ${cards.length} · ${cnt}`, CST.warn);
+  else game.toast(`${side ? 'Took out' : 'Stored'} ${what} · ${cnt}`, CST.ok);
+  game.save(); cstSound();
+  return go.length;
+}
+// the inventory's CARDS tab (inventory.js: M, or "Send to Storage" on the card): every copy of the stack that is not in use goes to
+// Storage. It works anywhere: Storage already takes the cards a full bag can't hold, wherever they are found; taking them out
+// stays at the home chest.
+function cstSendStack(game, st) {
+  const pr = game.profile; if (!pr || !st) return 0;
+  CST.keptAt = 0;
+  const K = cstKept(pr), bag = new Set(pr.cards), free = st.cards.filter(c => bag.has(c) && !K.has(c.uid));
+  if (!free.length) { const c = st.cards[0]; game.toast(`${cardName(c)} is ${CST_WHY[cstWhy(pr, c)]}: it stays in your bag`, CST.warn); return 0; }
+  return cstMove(game, 0, free);
+}
+function cstSell(game, m, side, cards, key) {
+  const pr = game.profile, St = cstStore(pr), S = cstState(m), v = cards.reduce((t, c) => t + sellCard(c), 0);
+  const go = () => {
+    const out = new Set(cards);
+    if (side) St.cards = St.cards.filter(c => !out.has(c)); else pr.cards = pr.cards.filter(c => !out.has(c));
+    pr.gold = (pr.gold || 0) + v; CST.ver++; m.confirm = null; S.tick.clear();
+    game.toast(cards.length === 1 ? `Sold ${cardName(cards[0])} for ${v} G` : `Sold ${cards.length} cards for ${v} G`, '#ffd23f'); game.save();
+  };
+  const rare = typeof zAskRare === 'function' ? cards.filter(zAskRare) : [];
+  if (cards.length > 1 && typeof zAsk === 'function') {
+    const kinds = [...new Set(rare.map(c => `${cardName(c)} (${RANKS[c.tier]})`))], names = kinds.slice(0, 2).join(', ') + (kinds.length > 2 ? ` and ${kinds.length - 2} more` : '');
+    zAsk({ title: 'SELL THESE CARDS?', name: `${cards.length} cards for ${v} G`, lines: [rare.length ? `Rank A and up among them: ${names}.` : `They leave your ${side ? 'Storage' : 'bag'}.`, 'This cannot be undone.'], yes: 'SELL', no: 'KEEP', onYes: go });
+  } else if (rare.length && typeof zAsk === 'function') {
+    const c = cards[0];
+    zAsk({ title: 'SELL THIS CARD?', name: `${cardName(c)} (rank ${RANKS[c.tier]})`, lines: [`It is sold for ${v} G and leaves your ${side ? 'Storage' : 'bag'}.`, 'This cannot be undone.'], yes: 'SELL', no: 'KEEP', onYes: go });
+  } else if (m.confirm === key) go();
+  else { m.confirm = key; m.confirmV = v; game.toast(`Press X again to sell ${cardName(cards[0])} for ${v} G`, '#ffd23f'); }
+}
+
+// ---- layout
+const cstCell = (side, i) => { const P = CST.pan[side]; return { x: P.x + CST.gx + (i % CST.cols) * CST.cw, y: P.y + CST.gy + Math.floor(i / CST.cols) * CST.ch }; };
+const cstBar = side => { const P = CST.pan[side]; return { x: P.x + P.w - 10, y: P.y + CST.gy + 3, w: 5, h: CST.rows * CST.ch - 6 }; };
+const cstMaxScroll = n => Math.max(0, Math.ceil(n / CST.cols) - CST.rows);
+function cstScrollTo(S, side, n, s) {
+  const C = CST.cols, R = CST.rows; s = clamp(s, 0, cstMaxScroll(n)); if (s === S.scroll[side]) return;
+  S.cur[side] = clamp(S.cur[side] + (s - S.scroll[side]) * C, s * C, Math.max(0, Math.min(n - 1, (s + R) * C - 1))); S.scroll[side] = s;
+}
+function cstKeepVisible(S, side, n) {
+  const C = CST.cols, R = CST.rows;
+  S.cur[side] = clamp(S.cur[side], 0, Math.max(0, n - 1));
+  const row = Math.floor(S.cur[side] / C);
+  if (row < S.scroll[side]) S.scroll[side] = row;
+  if (row >= S.scroll[side] + R) S.scroll[side] = row - R + 1;
+  S.scroll[side] = clamp(S.scroll[side], 0, cstMaxScroll(n));
+}
+// the buttons along the foot (their labels follow the side you are on)
+function cstButtons(pr, m, S, L) {
+  const side = S.side, st = L[side][S.cur[side]], tk = cstTicked(pr, S), n = tk.cards.length, mine = tk.side === side && S.tick.size;
+  const l = side ? '← ' : '', r = side ? '' : ' →', to = side ? 'TAKE' : 'STORE';
+  const sellKey = m.confirm && String(m.confirm).startsWith('sell:') ? m.confirm : null;
+  const B = [
+    { id: 'one', w: 96, label: `${l}${to} ONE${r} (Enter)`, off: !st },
+    { id: 'stack', w: 122, label: `${l}${to} STACK${r} (Shift+Enter)`, off: !st },
+    { id: 'tick', w: 70, label: st && mine && S.tick.has(st.key) ? 'UNTICK (Space)' : 'TICK (Space)', off: !st },
+    { id: 'all', w: 66, label: 'TICK ALL (T)', off: !L[side].length },
+    { id: 'ticked', w: 112, label: n ? `${tk.side ? '← TAKE' : 'STORE'} ${n} TICKED${tk.side ? '' : ' →'} (M)` : 'MOVE TICKED (M)', off: !n, col: n ? CST.ok : null },
+    { id: 'sell', w: 84, label: sellKey ? `AGAIN: +${m.confirmV || 0} G` : mine && n ? `SELL ${n} (X)` : 'SELL (X)', off: !st && !(mine && n), col: '#ff9a7a' },
+  ];
+  let x = VW / 2 - (B.reduce((t, b) => t + b.w, 0) + CST.gap * (B.length - 1)) / 2;
+  for (const b of B) { b.x = Math.round(x); b.y = CST.btnY; b.h = CST.btnH; x += b.w + CST.gap; }
+  return B;
+}
+
+// ---- input
+function cstUpdate(game, m) {
+  const pr = game.profile, S = cstState(m); cstStore(pr);
+  // FIND (cardsearch.js), as the old list had it: a click or / starts it; while typing, the letters go to it
+  if (typeof findTyping === 'function') {
+    if (findBarClick(m, m.cstFind)) return;
+    if (!m.findOn && (hit('Slash', 'NumpadDivide') || typed.includes('/'))) { findStart(m); return; }
+    if (!m.findOn && m.findQ && hit('Escape')) { findClear(m); pressed.clear(); return; }
+    findTyping(m);
+  }
+  if ((m.findQ || '') !== S.q) { S.q = m.findQ || ''; S.cur = [0, 0]; S.scroll = [0, 0]; S.pick = null; m.confirm = null; }
+  if (!m.cstWheel) { m.cstWheel = true; mouse.wheel = 0; }
+  const q = S.q, L = [cstStacks(pr, 0, q), cstStacks(pr, 1, q)], C = CST.cols, R = CST.rows;
+  // the GEAR tab is the old list (home.js)
+  const T = CST.tabs[1];
+  if (clicked(T.x, T.y, T.w, T.h) || hit('KeyG', 'KeyE')) { m.tab = 1; m.cur = 0; m.scroll = 0; m.confirm = null; mouse.click = false; pressed.clear(); return; }
+  const k = navInput(), shift = isDown('ShiftLeft', 'ShiftRight');
+  if (k.back) { game.closeMenu(); return; }
+  { const O = CST.sort; if (hit('KeyO') || clicked(O.x, O.y, O.w, O.h)) { pr.storeSort = ((pr.storeSort | 0) + 1) % 3; S.cur = [0, 0]; S.scroll = [0, 0]; S.pick = null; mouse.click = false; game.toast(`Cards sorted by ${CST.sorts[pr.storeSort]}`, CST.dim); return; } }
+  // the wheel scrolls the side under the pointer; each side's bar can be dragged
+  if (mouse.wheel) { for (const sd of [0, 1]) { const P = CST.pan[sd]; if (hovered(P.x, P.y, P.w, P.h)) cstScrollTo(S, sd, L[sd].length, S.scroll[sd] + mouse.wheel); } mouse.wheel = 0; }
+  if (!mouse.down) S.drag = -1;
+  else if (S.drag < 0) for (const sd of [0, 1]) { const B = cstBar(sd); if (cstMaxScroll(L[sd].length) > 0 && clicked(B.x - 4, B.y, B.w + 8, B.h)) S.drag = sd; }
+  if (S.drag >= 0) { const B = cstBar(S.drag); cstScrollTo(S, S.drag, L[S.drag].length, Math.round((mouse.y - B.y) / B.h * cstMaxScroll(L[S.drag].length))); S.side = S.drag; mouse.click = false; return; }
+  // keys: Tab or left / right past the edge change side; the arrows, Page Up / Down, Home / End move the cursor
+  let moved = false;
+  if (hit('Tab')) { S.side = 1 - S.side; moved = true; }
+  else {
+    const sd = S.side, n = L[sd].length; let cur = S.cur[sd];
+    const jump = to => { const vr = Math.floor(cur / C) - S.scroll[sd], n2 = L[to].length; S.side = to; S.cur[to] = clamp((S.scroll[to] + Math.max(0, vr)) * C + (to ? 0 : C - 1), 0, Math.max(0, n2 - 1)); };
+    if (k.r) { if (sd === 0 && (cur % C === C - 1 || cur >= n - 1)) jump(1); else cur = Math.min(n - 1, cur + 1); moved = true; }
+    if (k.l) { if (sd === 1 && cur % C === 0) jump(0); else cur = Math.max(0, cur - 1); moved = true; }
+    if (k.u) { cur = Math.max(0, cur - C); moved = true; }
+    if (k.d) { cur = Math.min(Math.max(0, n - 1), cur + C); moved = true; }
+    if (hit('PageDown')) { cur = Math.min(Math.max(0, n - 1), cur + C * R); moved = true; }
+    if (hit('PageUp')) { cur = Math.max(0, cur - C * R); moved = true; }
+    if (hit('Home')) { cur = 0; moved = true; }
+    if (hit('End')) { cur = Math.max(0, n - 1); moved = true; }
+    if (S.side === sd) S.cur[sd] = cur;
+  }
+  if (moved) { S.pick = null; m.confirm = null; }
+  for (const sd of [0, 1]) cstKeepVisible(S, sd, L[sd].length);
+  // a click picks a tile; a second click on the same tile moves one copy across
+  let act = null;
+  for (const sd of [0, 1]) for (let i = 0; i < C * R; i++) {
+    const idx = S.scroll[sd] * C + i; if (idx >= L[sd].length) break;
+    const p = cstCell(sd, i);
+    if (clicked(p.x + 2, p.y + 3, CST.tw, CST.th)) {
+      if (S.pick && S.pick.side === sd && S.pick.key === L[sd][idx].key && S.side === sd && S.cur[sd] === idx) act = 'one';
+      else { S.side = sd; S.cur[sd] = idx; S.pick = { side: sd, key: L[sd][idx].key }; m.confirm = null; }
+      mouse.click = false;
+    }
+  }
+  for (const sd of [0, 1]) { const P = CST.pan[sd]; if (clicked(P.x, P.y, P.w, P.h)) { S.side = sd; mouse.click = false; } }
+  for (const b of cstButtons(pr, m, S, L)) if (clicked(b.x, b.y, b.w, b.h)) { act = b.id; mouse.click = false; }
+  if (!act) {
+    if (k.ok) act = shift ? 'stack' : 'one';
+    else if (hit('Space')) act = 'tick';
+    else if (hit('KeyT')) act = 'all';
+    else if (hit('KeyM')) act = 'ticked';
+    else if (hit('KeyX', 'Delete')) act = 'sell';
+  }
+  if (!act) return;
+  if (act !== 'sell') m.confirm = null;
+  const side = S.side, st = L[side][S.cur[side]];
+  const stuck = s => { const c = s.cards[0]; game.toast(s.n > 1 ? `Every copy of ${s.name} is ${CST_WHY[cstWhy(pr, c)]}: it stays in your bag` : `${s.name} is ${CST_WHY[cstWhy(pr, c)]}: it stays in your bag`, CST.warn); };
+  if (act === 'one' || act === 'stack') {
+    if (!st) return;
+    if (!st.free.length) { stuck(st); return; }
+    cstMove(game, side, act === 'one' ? [st.free[st.free.length - 1]] : st.free.slice());
+    S.pick = null;
+  } else if (act === 'tick') {
+    if (!st) return;
+    if (S.tickSide !== side) { S.tick.clear(); S.tickSide = side; }
+    if (S.tick.has(st.key)) S.tick.delete(st.key); else if (st.free.length) S.tick.add(st.key); else stuck(st);
+  } else if (act === 'all') {
+    if (S.tickSide !== side) { S.tick.clear(); S.tickSide = side; }
+    const can = L[side].filter(s => s.free.length);
+    if (can.length && can.every(s => S.tick.has(s.key))) { for (const s of can) S.tick.delete(s.key); game.toast('Ticks cleared', CST.dim); }
+    else { for (const s of can) S.tick.add(s.key); if (can.length) game.toast(`Ticked ${can.length} kind${can.length > 1 ? 's' : ''} · M moves them across`, CST.dim); }
+  } else if (act === 'ticked') {
+    const tk = cstTicked(pr, S);
+    if (!S.tick.size) { game.toast('Tick tiles first (Space or TICK), then M moves them all across', CST.dim); return; }
+    if (!tk.cards.length) { S.tick.clear(); return; }
+    const went = cstMove(game, tk.side, tk.cards);
+    if (went === tk.cards.length) S.tick.clear();
+  } else if (act === 'sell') {
+    const tk = S.tick.size && S.tickSide === side ? cstTicked(pr, S) : null;
+    let cards = null, why = '';
+    if (tk && tk.cards.length) { cards = tk.cards.filter(c => !cstNoSell(pr, c)); if (!cards.length) why = cstNoSell(pr, tk.cards[0]); }
+    else if (st) {
+      if (!st.free.length) { stuck(st); return; }
+      const ok = st.free.filter(c => !cstNoSell(pr, c));
+      if (ok.length) cards = [ok[ok.length - 1]]; else why = cstNoSell(pr, st.free[0]);
+    }
+    if (why) { m.confirm = null; game.toast(why, CST.warn); return; }
+    if (cards && cards.length) cstSell(game, m, side, cards, `sell:${side}:${tk && tk.cards.length ? 'tick' : st.key}`);
+  }
+}
+
+// ---- drawing
+function cstTile(pr, side, st, x, y, now, sel, ticked) {
+  const w = CST.tw, h = CST.th, c = st.c, stuck = !st.free.length;
+  if (st.n > 1) for (let k = Math.min(2, st.n - 1); k >= 1; k--) { ctx.fillStyle = k === 2 ? 'rgba(60,40,20,0.45)' : 'rgba(60,40,20,0.7)'; rrect(ctx, x + 1 + k * 1.5, y + 1 - k * 1.5, w - 2, h, 3); ctx.fill(); }
+  let badge = '', deck = false;
+  if (!side) {
+    const sp = (pr.spells || []).findIndex(u => u && st.cards.some(x2 => x2.uid === u));
+    badge = st.cards.some(x2 => x2.uid === pr.fusion) ? 'G' : sp >= 0 ? 'QER'[sp] : '';
+    deck = !badge && !stuck && st.cards.some(x2 => (pr.deck || []).includes(x2.uid));
+  }
+  drawCollectionTile(c, x, y, w, h, now, { sel, badge });
+  // a copy of this stack is in your deck (the others can move): a small DECK tag on the portrait
+  if (deck) {
+    const tw = textW('DECK', 7) + 5, tx = x + w - tw - 2, ty = y + h - 22;
+    ctx.fillStyle = 'rgba(10,8,6,0.88)'; rrect(ctx, tx, ty, tw, 9, 2.5); ctx.fill();
+    ctx.strokeStyle = 'rgba(143,255,208,0.7)'; ctx.lineWidth = 0.7; rrect(ctx, tx + 0.35, ty + 0.35, tw - 0.7, 8.3, 2.5); ctx.stroke();
+    text('DECK', tx + tw / 2, ty + 4.8, '#8fffd0', 7);
+  }
+  if (st.cards.some(x2 => (pr.deckLock || []).includes(x2.uid)) && typeof drawLockMark === 'function') drawLockMark(x + 1, y + 10);
+  // every copy in use: a soft veil and a band naming why (it can't move)
+  if (!side && stuck) {
+    const why = cstWhy(pr, st.c);
+    ctx.fillStyle = 'rgba(12,8,4,0.42)'; rrect(ctx, x, y, w, h, 3); ctx.fill();
+    ctx.fillStyle = 'rgba(14,9,5,0.92)'; ctx.fillRect(x + 1, y + h - 13, w - 2, 10);
+    text(why, x + w / 2, y + h - 7.6, why === 'LOCKED' ? '#ffd27a' : why === 'IN USE' ? '#e8dcc0' : '#8fffd0', fitSize(why, w - 3, 7, 6));
+  }
+  if (ticked) {
+    ctx.strokeStyle = '#8fffd0'; ctx.lineWidth = 1.4; rrect(ctx, x - 1, y - 1, w + 2, h + 2, 4); ctx.stroke();
+    ctx.fillStyle = '#123a2a'; rrect(ctx, x - 2, y - 1, 11, 11, 2.5); ctx.fill();
+    ctx.strokeStyle = '#8fffd0'; ctx.lineWidth = 0.9; rrect(ctx, x - 1.5, y - 0.5, 10, 10, 2.5); ctx.stroke();
+    text('✓', x + 3.5, y + 4.7, '#bfffe4', 8);
+  }
+  if (st.n > 1) {
+    const s = `×${st.n}`, cw = textW(s, 7) + 6, cx = x + w / 2 - cw / 2, cy = y - 4;
+    ctx.fillStyle = '#24180f'; rrect(ctx, cx, cy, cw, 9, 3); ctx.fill();
+    ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.7; rrect(ctx, cx + 0.4, cy + 0.4, cw - 0.8, 8.2, 3); ctx.stroke();
+    text(s, cx + cw / 2, cy + 4.7, '#ffe9a8', 7);
+  }
+}
+function cstInfo(pr, side, st) {
+  const c = st.c, parts = [`rank ${RANKS[c.tier | 0]}`, `×${st.n} in your ${side ? 'Storage' : 'bag'}`];
+  if (!side && st.free.length < st.n) parts.push(st.free.length ? `${st.n - st.free.length} in use, ${st.free.length} can move` : `${CST_WHY[cstWhy(pr, c)]}, stays in your bag`);
+  if (typeof isKi === 'function' && isKi(c)) parts.push("the Dojo Master's gift, never sold");
+  else if (c.hl) parts.push('a level card');
+  else parts.push(`${sellCard(c)} G each`);
+  return parts.join(' · ');
+}
+function cstDraw(game, m, now) {
+  const pr = game.profile, S = cstState(m), St = cstStore(pr), q = S.q, L = [cstStacks(pr, 0, q), cstStacks(pr, 1, q)], C = CST.cols, R = CST.rows, W = CST.win;
+  ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+  zWindow(W.x, W.y, W.w, W.h);
+  goldText('STORAGE', VW / 2, W.y + 15, 13, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
+  { const gs = `${pr.gold || 0} G`; text(gs, W.x + W.w - 16, W.y + 15, '#ffd23f', 8, 'right'); iconCentered('items', homeIcon(21), W.x + W.w - 22 - textW(gs, 8), W.y + 15, 11); }
+  // the CARDS / GEAR tabs
+  [`CARDS (${St.cards.length})`, `GEAR (${St.gear.length})`].forEach((t, i) => {
+    const T = CST.tabs[i], on = i === 0, hov = !on && hovered(T.x, T.y, T.w, T.h);
+    ctx.fillStyle = on ? 'rgba(255,215,120,0.25)' : hov ? 'rgba(90,60,30,0.6)' : 'rgba(0,0,0,0.35)'; rrect(ctx, T.x, T.y, T.w, T.h, 4); ctx.fill();
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, T.x + 0.4, T.y + 0.4, T.w - 0.8, T.h - 0.8, 4); ctx.stroke();
+    text(t, T.x + T.w / 2, T.y + T.h / 2 + 0.4, on ? '#ffe9a8' : '#c9c1a8', 7.5);
+  });
+  // SORT, the two counts, FIND
+  { const O = CST.sort, hov = hovered(O.x, O.y, O.w, O.h);
+    ctx.fillStyle = hov ? 'rgba(90,60,30,0.9)' : 'rgba(40,26,14,0.85)'; rrect(ctx, O.x, O.y, O.w, O.h, 4); ctx.fill();
+    ctx.strokeStyle = hov ? '#e8c878' : 'rgba(201,168,90,0.75)'; ctx.lineWidth = 0.8; rrect(ctx, O.x + 0.5, O.y + 0.5, O.w - 1, O.h - 1, 4); ctx.stroke();
+    text(`SORT · ${['RANK', 'NAME', 'NEWEST'][(pr.storeSort | 0) % 3]} (O)`, O.x + O.w / 2, O.y + O.h / 2 + 0.5, '#ffe9a8', 7); }
+  { const a = `Bag ${pr.cards.length}/${CARD_BAG_MAX}`, b = `Storage ${St.cards.length}/${HOME_STORE_CAP}`, sep = '   ·   ', y = CST.sort.y + 7.5;
+    const wa = textW(a, 8), ws = textW(sep, 8), wb = textW(b, 8), x0 = 281 - (wa + ws + wb) / 2;
+    text(a, x0, y, pr.cards.length >= CARD_BAG_MAX ? '#ff9a7a' : '#f4ecd8', 8, 'left'); text(sep, x0 + wa, y, '#9a917c', 8, 'left');
+    text(b, x0 + wa + ws, y, St.cards.length >= HOME_STORE_CAP ? '#ff9a7a' : '#f4ecd8', 8, 'left'); }
+  if (typeof findBar === 'function') { const F = CST.find; m.cstFind = findBar(m, F.x, F.y, F.w, F.h, now, { count: m.findQ || m.findOn ? L[0].length + L[1].length : null, chipW: 40 }); }
+  // the two sides
+  S.hov = null;
+  for (const sd of [0, 1]) {
+    const P = CST.pan[sd], on = S.side === sd, list = L[sd], n = cstList(pr, sd).length, cap = cstCap(sd);
+    ctx.fillStyle = on ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.24)'; rrect(ctx, P.x, P.y, P.w, P.h, 5); ctx.fill();
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.45)'; ctx.lineWidth = on ? 1.1 : 0.8; rrect(ctx, P.x + 0.5, P.y + 0.5, P.w - 1, P.h - 1, 5); ctx.stroke();
+    const name = sd ? 'STORAGE' : 'BAG', nw = textW(name, 8.5);
+    text(name, P.x + 9, P.y + 9.5, on ? '#ffe9a8' : '#c9c1a8', 8.5, 'left');
+    text(`${n}/${cap}`, P.x + 15 + nw, P.y + 9.5, n >= cap ? '#ff9a7a' : '#e8dcc0', 7.5, 'left');
+    const tk = S.tickSide === sd && S.tick.size ? cstTicked(pr, S) : null;
+    text(tk ? `${tk.stacks.length} ticked · ${tk.cards.length} card${tk.cards.length === 1 ? '' : 's'}` : `${list.length} kind${list.length === 1 ? '' : 's'}${q ? ' found' : ''}`, P.x + P.w - 12, P.y + 9.5, tk ? CST.ok : '#bcae94', 7, 'right');
+    for (let i = 0; i < C * R; i++) {
+      const idx = S.scroll[sd] * C + i, p = cstCell(sd, i), x = p.x + 2, y = p.y + 3;
+      if (idx >= list.length) { ctx.strokeStyle = 'rgba(201,168,90,0.14)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, CST.tw - 1, CST.th - 1, 3); ctx.stroke(); continue; }
+      const st = list[idx], hov = hovered(x, y, CST.tw, CST.th);
+      if (hov) S.hov = { side: sd, st };
+      cstTile(pr, sd, st, x, y, now, (on && idx === S.cur[sd]) || hov, S.tickSide === sd && S.tick.has(st.key));
+    }
+    if (!list.length) {
+      const msg = q ? `No names here have "${q}" in them` : sd ? 'Storage is empty' : 'No cards in your bag';
+      text(msg, P.x + P.w / 2, P.y + 110, '#e8dcc0', 8);
+      if (!q) text(sd ? 'Enter or M sends cards here from your bag' : 'Enter or M brings cards back from Storage', P.x + P.w / 2, P.y + 124, '#bcae94', 7);
+    }
+    const max = cstMaxScroll(list.length), B = cstBar(sd);
+    if (max > 0) {
+      const th = Math.max(16, B.h * R / (max + R)), ty = B.y + (B.h - th) * S.scroll[sd] / max, g = ctx.createLinearGradient(B.x, 0, B.x + B.w, 0);
+      g.addColorStop(0, '#fff0b8'); g.addColorStop(0.5, '#e0a832'); g.addColorStop(1, '#8a5a14');
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, B.x, B.y, B.w, B.h, 2.5); ctx.fill(); ctx.fillStyle = g; rrect(ctx, B.x, ty, B.w, th, 2.5); ctx.fill();
+    }
+  }
+  // the line under the sides: the card pointed at (or the cursor's)
+  { const H = S.hov || (L[S.side][S.cur[S.side]] ? { side: S.side, st: L[S.side][S.cur[S.side]] } : null), y = CST.btnY - 8;
+    if (H) {
+      const c = H.st.c, col = rankColor(c.tier | 0, CARD_STILL), nm = H.st.name, sz = 8;
+      text(nm, 20, y, col[0] === '#' ? col : '#ffe9a8', sz, 'left');
+      text('·  ' + cstInfo(pr, H.side, H.st), 26 + textW(nm, sz), y, '#e8e2cf', 7.5, 'left');
+    } }
+  // the buttons, in the panel style
+  for (const b of cstButtons(pr, m, S, L)) {
+    const hov = !b.off && hovered(b.x, b.y, b.w, b.h), armed = b.id === 'sell' && m.confirm && String(m.confirm).startsWith('sell:');
+    ctx.save(); if (b.off) ctx.globalAlpha = 0.5;
+    ctx.fillStyle = armed ? 'rgba(110,40,40,0.95)' : hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, b.x, b.y, b.w, b.h, 5); ctx.fill();
+    ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
+    text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', fitSize(b.label, b.w - 8, 7.5, 7));
+    ctx.restore();
+  }
+  text(m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear'
+    : 'Tab: other side · Enter: move one · Shift+Enter: stack · Space: tick · T: tick all · M: move ticked · X: sell · O: sort · /: find · G: gear · P: auto-sell · Esc: close',
+  VW / 2, W.y + W.h + 9, m.confirm ? '#ffb8a0' : '#c9c1a8', 7);
+}
+
+// ---- the chest's CARDS tab runs this screen; its GEAR tab stays home.js's list
+{
+  const ub = updateStorage, db = drawStorage;
+  updateStorage = (game, m, ...a) => (m && !m.tab && game.profile ? cstUpdate(game, m) : ub(game, m, ...a));
+  drawStorage = (game, m, now, ...a) => (m && !m.tab && game.profile ? cstDraw(game, m, now) : db(game, m, now, ...a));
+}
 
 ;
 // ==== js/rainyday.js ====
@@ -3528,12 +4083,25 @@ function fertilize(pr, P) { if (matHave(pr, M.fert) <= 0) return false; matGive(
 // ---------------------------------------------------------------- the menu
 function craftMenu() { return { type: 'craft', tab: 0, cur: 0, scroll: 0, pick: null }; }
 const crPieces = (pr, U) => pr.gear.filter(g => U.fit(g) && (!U.bag || !Object.values(pr.eq || {}).includes(g.uid)));
+// (2026-12-19, tester: "Sheathe Stone XL vanished from MATERIALS") a late row used to show only while you held its output or a
+// direct ingredient. Now it also stays listed once you have made it (pr.crafted, kept from now on; for older saves a honed piece
+// counts for the stone its rank takes), and it shows when you hold an ingredient of one of its ingredients (one step down the
+// chain: Halcon or Lava Stone for Orcon, so the XL stone). Rows you can't make yet stay greyed.
+const CR_MAKES = {};
+for (const R of CRAFT_LIST[0]) (CR_MAKES[R.out] = CR_MAKES[R.out] || []).push(R);
+const CR_HONE = [M.sheS, M.sheM, M.sheL, M.sheXL];
+function crShown(pr, R) {
+  if (!R.late || matHave(pr, R.out) > 0 || (pr.crafted || {})[R.out]) return true;
+  if (CR_HONE.includes(R.out) && (pr.gear || []).some(g => g.honed && CR_HONE[crBand(g.tier)] === R.out)) return true;
+  return R.need.some(([r]) => matHave(pr, r) > 0 || (CR_MAKES[r] || []).some(S => S.need.some(([q]) => matHave(pr, q) > 0)));
+}
+const crMark = (pr, r) => { (pr.crafted = pr.crafted || {})[r] = true; };
 function craftRows(game, m) {
   const pr = game.profile;
   if (m.pick) return crPieces(pr, m.pick).map(g => { const need = m.pick.need(g); return { ref: g, need, icon: g.icon, name: g.name, sub: need.length ? crNeedText(pr, need) : `${SLOT_LABEL[g.slot]} · rank ${RANKS[g.tier]}`, dim: !crCan(pr, need), col: rankColor(g.tier), right: Object.values(pr.eq || {}).includes(g.uid) ? 'WORN' : '' }; });
   if (m.tab === 4) return CR_BOOK.map(r => ({ icon: matIcon(r), name: `${matName(r)}  ×${matHave(pr, r)}`, sub: `From: ${CR_FROM[r] || 'Crafted'}${craftUses(r) ? `  ·  Makes: ${craftUses(r)}` : ''}`, dim: !matHave(pr, r) }));
   if (m.tab === 2) return CR_UPS.map(U => ({ up: U, icon: U.stone ? matIcon(U.stone) : ITEM2_BASE + (U.icon || (U.id === 'salvage' ? 939 : U.id === 'polish' ? M.supp : M.mirror)), name: U.name, sub: U.desc, right: `${crPieces(pr, U).length} pieces`, rightCol: '#c9c1a8', dim: !crPieces(pr, U).length }));
-  return CRAFT_LIST[m.tab].filter(R => !R.late || matHave(pr, R.out) > 0 || R.need.some(([r]) => matHave(pr, r) > 0)).map(R => ({ recipe: R, icon: R.gear ? (GEAR_SLOTS.includes(R.gear) ? SLOT_GHOST[R.gear] : 0) : matIcon(R.out), name: R.gear ? `${RANKS[R.tier]} ${SLOT_LABEL[R.gear]}` : `${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, col: R.gear ? rankColor(R.tier) : null, sub: crNeedText(pr, R.need), right: R.gold ? `${R.gold} G` : '', rightCol: (pr.gold || 0) >= (R.gold || 0) ? '#ffd23f' : '#ff8a8a', dim: !crCan(pr, R.need, R.gold) }));
+  return CRAFT_LIST[m.tab].filter(R => crShown(pr, R)).map(R => ({ recipe: R, icon: R.gear ? (GEAR_SLOTS.includes(R.gear) ? SLOT_GHOST[R.gear] : 0) : matIcon(R.out), name: R.gear ? `${RANKS[R.tier]} ${SLOT_LABEL[R.gear]}` : `${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, col: R.gear ? rankColor(R.tier) : null, sub: crNeedText(pr, R.need), right: R.gold ? `${R.gold} G` : '', rightCol: (pr.gold || 0) >= (R.gold || 0) ? '#ffd23f' : '#ff8a8a', dim: !crCan(pr, R.need, R.gold) }));
 }
 function craftMake(game, R) {
   const pr = game.profile; if (!crCan(pr, R.need, R.gold || 0)) { game.toast('Missing materials: open the BOOK tab to see where they come from', '#ff8a8a'); return; }
@@ -3541,7 +4109,7 @@ function craftMake(game, R) {
   if (R.gear) {
     const g = makeGear(R.gear, R.tier, pr.cls); if (!g.q) gearQuality(g, 1); if (!g.set && Math.random() < CRAFT.setChance) g.set = pick(Object.keys(GEAR_SETS));
     pr.gear.push(g); game.toast(`Forged ${g.name}${g.set ? ` (${GEAR_SETS[g.set].name} set)` : ''}! It's in your bag`, '#ffd27a');
-  } else { matGive(pr, R.out, R.n || 1); game.toast(`Made ${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, '#ffd27a'); }
+  } else { matGive(pr, R.out, R.n || 1); crMark(pr, R.out); game.toast(`Made ${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, '#ffd27a'); }
   game.save();
 }
 function updateCraft(game, m) {
@@ -3551,7 +4119,8 @@ function updateCraft(game, m) {
   if (!nav.ok || !r) return;
   if (m.pick) {
     if (!crCan(pr, r.need)) { game.toast('Missing materials: open the BOOK tab to see where they come from', '#ff8a8a'); return; }
-    r.need.forEach(([q, n]) => matGive(pr, q, -n)); game.toast(m.pick.apply(pr, r.ref), '#ffd27a'); game.save(); game.refreshPlayer(); return;
+    // (2026-12-19) a stone or scroll used here keeps its recipe listed too (crShown)
+    r.need.forEach(([q, n]) => { matGive(pr, q, -n); crMark(pr, q); }); game.toast(m.pick.apply(pr, r.ref), '#ffd27a'); game.save(); game.refreshPlayer(); return;
   }
   if (r.up) { if (crPieces(pr, r.up).length) { m.pick = r.up; m.cur = 0; m.scroll = 0; } else game.toast('No piece of gear fits that', '#c9c1a8'); return; }
   if (r.recipe) craftMake(game, r.recipe);
@@ -3714,10 +4283,22 @@ const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h
 const fbSkill = i => { const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
   return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 187 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
 // Auto Seed's KEEP 1 switch (free, any level): a small chip on its tile; K also flips it while Auto Seed is chosen
-const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')); return { x: R.x + R.w - 52, y: R.y + R.h - 13, w: 48, h: 10 }; };
+// (2026-12-19, tester fixes: with Large text on a phone "KEEP 1 OFF" ran out of its chip) the chip grows to fit its longest label
+const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')), w = Math.max(48, textW('KEEP 1 OFF', 7) + 5); return { x: R.x + R.w - 4 - w, y: R.y + R.h - 13, w, h: 10 }; };
 function fbKeepToggle(game) {
   const F = farmer(game.profile); F.keepSeed = !F.keepSeed; game.save();
   game.toast(F.keepSeed ? 'Auto Seed keeps your last seed of each kind' : 'Auto Seed may use your last seed', '#b8ff8a');
+}
+// (2026-12-19, tester: "auto seed can't be turned off") Auto Seed's own ON/OFF switch, left of KEEP 1 (free, any level; O also
+// flips it while Auto Seed is chosen). Saved as F.autoSeedOff: a save without it keeps Auto Seed on, as before.
+// It reads AUTO ON / AUTO OFF; where that would run into the level marks (Large text) it is just ON / OFF.
+const fbAuto = () => {
+  const K = fbKeep(), R = fbSkill(FARM_KEYS.indexOf('seed')), long = K.x - 4 - (R.x + 63) >= textW('AUTO OFF', 7) + 5, w = long ? Math.max(44, textW('AUTO OFF', 7) + 5) : textW('OFF', 7) + 8;
+  return { x: K.x - 4 - w, y: K.y, w, h: K.h, long };
+};
+function fbAutoToggle(game) {
+  const F = farmer(game.profile); F.autoSeedOff = !F.autoSeedOff; game.save();
+  game.toast(F.autoSeedOff ? 'Auto Seed is OFF: harvested plots stay empty for you to plant' : 'Auto Seed is ON: harvested plots are replanted from your bag', '#b8ff8a');
 }
 const fbYard = i => ({ x: PU_R.x + 12, y: PU_R.y + 36 + i * 58, w: PU_R.w - 24, h: 52 });
 const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : fbYard(i);
@@ -3745,6 +4326,8 @@ function updateFarmMenu(game, m) {
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
   if (m.tab === 1) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
+  // (2026-12-19, tester) the AUTO ON/OFF chip: a click or tap, or O while Auto Seed is chosen
+  if (m.tab === 1) { const A = fbAuto(); if (clicked(A.x, A.y, A.w, A.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyO'))) { fbAutoToggle(game); return; } }
   if (k.ok) fbAct(game, m);
 }
 // a framed card, gold-edged when it is the one chosen
@@ -3817,12 +4400,15 @@ function drawFarmMenu(game, m, now) {
       const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); }
       if (!max) { const ok = F.pts >= cost; ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 27, R.y + 4, 23, 11, 3); ctx.fill(); text(`${cost} pt`, R.x + R.w - 15.5, R.y + 9.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
       if (k === 'seed') { const K = fbKeep(), kon = !!F.keepSeed; ctx.fillStyle = kon ? '#24505e' : 'rgba(0,0,0,0.55)'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill(); ctx.strokeStyle = kon ? '#8fd8ff' : '#563924'; ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke(); text(`KEEP 1 ${kon ? 'ON' : 'OFF'}`, K.x + K.w / 2, K.y + K.h / 2 + 0.5, kon ? '#d8f4ff' : '#b8ae96', 7); }
+      // (2026-12-19, tester) Auto Seed's ON/OFF switch, the same chip look: green when on
+      if (k === 'seed') { const A = fbAuto(), aon = !F.autoSeedOff; ctx.fillStyle = aon ? '#2a6a3a' : 'rgba(0,0,0,0.55)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill(); ctx.strokeStyle = aon ? '#8fffb0' : '#a05a4a'; ctx.lineWidth = 0.7; rrect(ctx, A.x + 0.4, A.y + 0.4, A.w - 0.8, A.h - 0.8, 3); ctx.stroke(); text(`${A.long ? 'AUTO ' : ''}${aon ? 'ON' : 'OFF'}`, A.x + A.w / 2, A.y + A.h / 2 + 0.5, aon ? '#d8ffd8' : '#ffb8a8', 7); }
     });
     const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], l = F.sk[key], max = l >= S.max, cost = farmSkCost(key, l), X = PU_R.x + 12, Y = PU_R.y + 226, W = PU_R.w - 24;
     ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, X, Y, W, 41, 5); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, X + 0.5, Y + 0.5, W - 1, 40, 5); ctx.stroke();
     const how = max ? 'Fully learned' : F.pts >= cost ? `Enter: spend ${cost} point${cost > 1 ? 's' : ''}` : `Needs ${cost} Farm Point${cost > 1 ? 's' : ''}: level up your farm`;
-    petInk(`Now: ${S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
-    petInk(key === 'seed' ? `${how} · K: keep last seed ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
+    petInk(`Now: ${key === 'seed' && l && F.autoSeedOff ? 'switched OFF, harvested plots stay empty' : S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
+    // (2026-12-19, tester) Auto Seed's hint names both of its switches
+    petInk(key === 'seed' ? `${how} · O: Auto Seed ${F.autoSeedOff ? 'OFF' : 'ON'} · K: keep 1 ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
     partnerHeading('THE FARMYARD', PU_R.y + 18, now);
     yardRows(pr).forEach((r, i) => {
@@ -5366,7 +5952,10 @@ function hsGoldBox(g, x, y, w, h, ap, fill, edge) {
   (edge || ['#0a0100', '#f5dc7a', '#e6c64a', '#9d8546', '#1e0500']).forEach((col, i) => { g.fillStyle = col; g.fillRect(x + i * ap, y + i * ap, w - 2 * i * ap, h - 2 * i * ap); });
   g.fillStyle = fill; g.fillRect(x + 5 * ap, y + 5 * ap, w - 10 * ap, h - 10 * ap);
 }
-function makeHollowCard(theme) { const c = { uid: uid(), sp: HS_SPECIES[theme] || HSOUL.sp, tier: hsoulTier(1), hl: { lv: 1, k: 0 } }; if (theme && theme !== 'dark') c.hl.theme = theme; return c; }
+// (2026-12-19, lead's decision on the tester's "the Heart feels like no value") a kind may start above level 1: HS_START[theme]
+// (the Goddess's Heart: LV 6, one node lit on each of its six lines, heart.js); hl.start notes it, so a lift is done only once
+const HS_START = { heart: 6 };
+function makeHollowCard(theme) { const L = HS_START[theme] || 1, c = { uid: uid(), sp: HS_SPECIES[theme] || HSOUL.sp, tier: hsoulTier(L), hl: { lv: L, k: 0 } }; if (theme && theme !== 'dark') c.hl.theme = theme; if (L > 1) c.hl.start = L; return c; }
 // EACH LEVEL CARD IS UNIQUE (the user): one Fallen Goddess and one Holy Goddess at most, counting cards and Storage
 const hsOwned = (pr, theme) => [...(pr.cards || []), ...((pr.storage || {}).cards || [])].some(c => c && c.hl && hsTheme(c) === (theme || 'dark'));
 // THE HOLY GODDESS comes only by mail, one real calendar month after the save first met this (pr.hsStart: older saves had no

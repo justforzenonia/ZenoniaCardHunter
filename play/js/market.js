@@ -29,7 +29,8 @@ const mktRound = v => { const e = Math.pow(10, Math.max(0, Math.floor(Math.log10
 // the cards and gear you can sell: nothing in use
 function mktSellables(pr, kind) {
   const kept = typeof soulKeptUids === 'function' ? soulKeptUids(pr) : new Set([...(pr.deck || []), ...(pr.spells || []), pr.fusion]);
-  const cards = (pr.cards || []).filter(c => !kept.has(c.uid)).map(c => ({ kind: 'card', it: c }));
+  // (2026-12-19, tester) the Spirit Cannon guard: a Ki card (ki.js isKi), the Dojo Master's gift, is never offered for sale
+  const cards = (pr.cards || []).filter(c => !kept.has(c.uid) && !(typeof isKi === 'function' && isKi(c))).map(c => ({ kind: 'card', it: c }));
   const worn = new Set(GEAR_SLOTS.map(s => pr.eq && pr.eq[s]).filter(Boolean));
   const gear = (pr.gear || []).filter(g => !worn.has(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
   return (kind === 'card' ? cards : kind === 'gear' ? gear : [...cards, ...gear]).sort((a, b) => (b.it.tier || 0) - (a.it.tier || 0));
@@ -40,7 +41,8 @@ function mktTake(pr, kind, it) {   // the item leaves your save
 }
 function mktGive(pr, kind, it) {   // an item joins your save, with a fresh id (in storage when the bag is full)
   const k = JSON.parse(JSON.stringify(it)); k.uid = uid(); pr.storage = pr.storage || { cards: [], gear: [] };
-  if (kind === 'card') { if ((pr.cards || []).length >= 200) pr.storage.cards.push(k); else pr.cards.push(k); }
+  // (2026-12-19, tester: the bag holds CARD_BAG_MAX cards now, core.js; this still said 200 and sent cards to Storage too early)
+  if (kind === 'card') { if ((pr.cards || []).length >= CARD_BAG_MAX) pr.storage.cards.push(k); else pr.cards.push(k); }
   else { if ((pr.gear || []).length >= 80) pr.storage.gear.push(k); else pr.gear.push(k); }
   return k;
 }

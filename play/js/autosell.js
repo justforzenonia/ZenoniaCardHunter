@@ -566,19 +566,27 @@ function asBagPlan(pr) {
     if (sell.length) cards.push({ st, sell });
   }
   const gold = gear.reduce((t, g) => t + sellGear(g), 0), nc = cards.reduce((t, x) => t + x.sell.length, 0), souls = cards.reduce((t, x) => t + x.sell.length * x.st.per, 0);
-  return { S, gear, cards, gold, nc, souls };
+  // (2026-12-13, the user's 2a: the spare cards at or below the card rank that stay only because they sit in your spell deck or on a
+  // spell key, counted so the confirm can say so; your best copy of each kind is not counted, it stays anyway)
+  let inDeck = 0;
+  if (S.card >= 0) {
+    const use = new Set([...(pr.deck || []), ...(pr.spells || [])]), none = new Set(), best = {};
+    for (const c of [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])]) if (c && c.sp && (!best[c.sp] || (c.tier | 0) > (best[c.sp].tier | 0))) best[c.sp] = c;
+    for (const c of pr.cards || []) if (c && use.has(c.uid) && best[c.sp] !== c && (c.tier | 0) <= Math.min(S.card, AS.top) && asGivable(c, none)) inDeck++;
+  }
+  return { S, gear, cards, gold, nc, souls, inDeck };
 }
 // U: the open panel (null: asked as the panel closed, asClose); onKeep: what KEEP does on that closing confirm
 function asBagSell(game, U, sure, onKeep) {
   if (sure && U && AS.ui !== U) return;
   const pr = game.profile, P = asBagPlan(pr), S = P.S;
   if (S.gear < 0 && S.card < 0) { game.toast('Set a rank for gear or cards first: they say what SELL BAG may sell', '#c9c1a8'); return; }
-  if (!P.gear.length && !P.nc) { game.toast('Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
+  if (!P.gear.length && !P.nc) { game.toast(P.inDeck ? `Nothing to sell: ${P.inDeck} matching card${P.inDeck > 1 ? 's are' : ' is'} in your spell deck, so ${P.inDeck > 1 ? 'they stay' : 'it stays'}` : 'Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
   const what = [P.gear.length ? `${P.gear.length} gear · +${P.gold.toLocaleString('en-US')} G` : '', P.nc ? `${P.nc} card${P.nc > 1 ? 's' : ''} · +${P.souls.toLocaleString('en-US')} Souls` : ''].filter(Boolean).join('  and  ');
   if (!sure && typeof zAsk === 'function') {
     zAsk({ title: U ? 'SELL FROM YOUR BAG?' : 'ALSO SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8', onNo: onKeep,
       lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, cards ${S.card < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.card, AS.top)]} (your best copy of each stays)`}.`,
-        'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
+        P.inDeck ? `Kept: worn, locked, set, socketed, upgrades; ${P.inDeck} card${P.inDeck > 1 ? 's' : ''} in deck.` : 'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
       yes: 'SELL', no: 'KEEP', col: '#ffd27a', onYes: () => asBagSell(game, U, true) });
     return;
   }

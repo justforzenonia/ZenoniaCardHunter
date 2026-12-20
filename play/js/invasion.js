@@ -83,9 +83,18 @@ function invAnnounce(game) {
   I.sentBusy = busy; I.sentAt = performance.now();
   netApi('invopen?room=' + N.room, { lv: game.profile.lv || 1, name: netName(game.profile), seed: WORLD_SEED, busy, cid: invCid(game.profile) }).catch(() => {});
 }
+// THE CHAMPIONS' CLOCK (2026-12-19, tester: "offline invaders never come"). The 2-minute grace (champAt), the once-a-minute roll
+// (rollT) and the rest after a hunt (coolUntil) lived on game.inv, and a new game.inv is made on every mode change, every 20 s
+// while an ONLINE pact can't reach the game server, and when the room is lost, so the grace began again and never ended. They
+// live on game.invClock now, kept for the whole trip (the hub and the title clear it); invFresh makes each new game.inv with
+// the rest still owed and the invaders already met, and invKeep saves them as the old one goes.
+function invClock(game) { return game.invClock || (game.invClock = { champAt: null, rollT: 0, coolUntil: 0, done: new Set() }); }
+function invKeep(game) { const I = game.inv; if (!I) return; const C = invClock(game); C.coolUntil = Math.max(C.coolUntil || 0, I.coolUntil || 0); if (I.done) C.done = I.done; }
+function invFresh(game, o) { const C = invClock(game); return Object.assign({ open: true, mine: false, coolUntil: C.coolUntil > performance.now() ? C.coolUntil : 0, done: C.done }, o); }
 // (quiet: the saved choice put back at the start of an ADVENTURE, with no sound or toast)
 function invOpen(game, quiet) {
-  const pr = game.profile; game.inv = { open: true, mine: false, coolUntil: 0, done: new Set() };
+  invKeep(game);
+  const pr = game.profile; game.inv = invFresh(game);
   const sealed = () => { invAnnounce(game); if (quiet) return; invSound('seal'); game.toast('The pact is sealed. Rival hunters may cross into your world', INV.col); };
   // (no game server: only the God of War's Fallen Champions can come, 2026-12-02)
   const alone = msg => { game.inv.offline = true; if (quiet) return; invSound('seal'); game.toast(msg, INV.col); };
@@ -109,7 +118,7 @@ function invOpen(game, quiet) {
 }
 // the trip is over (the hub, the title): the world is closed to invaders, and the room too if the pact opened it and no friend is in
 function invShut(game) {
-  const I = game.inv, N = game.net; if (!I) return; game.inv = null;
+  const I = game.inv, N = game.net; if (!I) return; invKeep(game); game.inv = null;
   if (!N || N.role !== 'host') return;
   netApi('invclose?room=' + N.room, {}).catch(() => {});
   if (I.mine && !netGuestList(game).some(G => !G.inv)) {
@@ -224,12 +233,30 @@ function invChampFrame(game, dt) {
   const I = game.inv, w = game.world, p = w && w.player, now = performance.now();
   if (game.invOmen) { invOmenTick(game, dt); return; }
   if (!(I && I.open) || !p || game.menu || (game.net && (game.net.role === 'guest' || game.net.duel))) return;
-  if (I.champAt == null) I.champAt = now + INV.champ.grace;
-  if (now < I.champAt || now < (I.coolUntil || 0)) return;
+  // (2026-12-19: the grace and the roll are on the trip's clock, invClock, so a new game.inv no longer starts them again)
+  const C = invClock(game);
+  if (C.champAt == null) C.champAt = now + INV.champ.grace;
+  if (now < C.champAt || now < (I.coolUntil || 0)) return;
   if (p.dead || !w.overworld || w.interior || w.cave || w.rift || inTown(p.x) || !invChampCalm(game)) return;
-  if ((I.rollT = (I.rollT || 0) + dt) < INV.champ.roll) return;
-  I.rollT = 0;
+  if ((C.rollT = (C.rollT || 0) + dt) < INV.champ.roll) return;
+  C.rollT = 0;
   if (Math.random() < INV.champ.chance) invOmenStart(game);
+}
+// why no champion can come right now, in a few calm words ('' when one may: the pause menu's THE PACT row shows it, 2026-12-19,
+// tester: "offline invaders never come"). The same checks as invChampFrame, in the same order (the menu itself left out).
+function invChampWhy(game) {
+  const I = game && game.inv, w = game && game.world, p = w && w.player, now = performance.now();
+  if (!(I && I.open) || !p || invLive(game) || game.invOmen || (game.net && (game.net.role === 'guest' || game.net.duel))) return '';
+  const C = invClock(game);
+  if (C.champAt != null && now < C.champAt) return 'Champions wait: the first 2 minutes';
+  if (now < (I.coolUntil || 0)) return 'Champions wait: resting after a hunt';
+  if (p.dead) return 'Champions wait: you are down';
+  if (!w.overworld || w.interior || w.cave || w.rift) return 'Champions wait: only out in the open';
+  if (inTown(p.x)) return 'Champions wait: you are in a town';
+  if (w.event) return 'Champions wait: an event is on';
+  if (p.hp < p.maxHp * INV.champ.hpMin) return 'Champions wait: your HP is low';
+  if (!invChampCalm(game)) return 'Champions wait: a boss is near';
+  return '';
 }
 // THE OMEN (2026-12-02, the user said BUILD IT to "a warning before a champion drops in"): for 5 s the world darkens a little
 // and a heartbeat sounds ("The sky darkens... something is coming"). If the moment stops being quiet (a town, an event, a boss
@@ -712,7 +739,7 @@ document.addEventListener('visibilitychange', () => {
     try { if (D && !D.champ) invClear(game); } catch (e) {}
     const r = base(game);
     if (wasInv && game.profile && invPr(game.profile).mode === 'on') {
-      game.inv = null;
+      invKeep(game); game.inv = null;
       setTimeout(() => { if (!game.inv && !game.net && game.scene === 'world' && invPr(game.profile).mode === 'on') invOpen(game, true); }, 4000);
     }
     return r;
@@ -726,7 +753,7 @@ document.addEventListener('visibilitychange', () => {
     g[k] = function (...a) {
       const D = invLive(this);
       if (D && (D.champ || this.net.role === 'host') && D.phase !== 'over') { invSealToast(this); return; }
-      if (k === 'goHub') { this.invPactDue = 0; invShut(this); }
+      if (k === 'goHub') { this.invPactDue = 0; invShut(this); this.invClock = null; }
       return base.apply(this, a);
     };
   }
@@ -735,7 +762,7 @@ document.addEventListener('visibilitychange', () => {
     const D = invLive(this);
     if (D && (D.champ || (this.net && this.net.role === 'host')) && D.phase !== 'over') invEnd(this, D.b, `${D.host} fled`);
     if (this.invChamp) invClear(this);
-    invShut(this);
+    invShut(this); this.invClock = null;
     return bt.apply(this, a);
   };
 }
@@ -762,19 +789,22 @@ document.addEventListener('visibilitychange', () => {
 // 2026-12-06, the user: make it come back after 2-4 full in-game days instead of 18-30 minutes. A day is DAY.len (daynight.js,
 // 12 minutes of play), so this is 24-48 minutes out in the world. Older saves still waiting on a target below 2 days get a new
 // one in invAskTick (the time they already spent keeps counting).
+// (2026-12-19, tester: "it popped up again and I thought I could invade people". The page came back on that 2-4 day timer and
+// read like an invitation to invade others. Now it is asked ONCE, at the first ADVENTURE from Lv 10, and plainly asks whether
+// others may invade YOU; the choice is changed from then on in the pause menu's THE PACT row. invAskTick no longer counts or
+// opens it; invPactDue is only set by that first ADVENTURE. pr.pact.advMs / nextMs are left alone in old saves.)
 INV.ask = { days: [2, 4], get min() { return this.days[0] * invDayLen(); }, get max() { return this.days[1] * invDayLen(); } };
 function invDayLen() { return typeof DAY === 'object' && DAY.len > 0 ? DAY.len : 720000; }
 const INV_MODES = [
-  { id: 'on', name: 'ONLINE', key: 'KeyY', fill: '#6a0e12', edge: '#ff5a4a', ink: '#ffe0d8', col: '#ffb0a0', say: 'Living hunters and the Fallen Champions may come.' },
-  { id: 'off', name: 'OFFLINE', key: 'KeyO', fill: '#2a1040', edge: '#c08aff', ink: '#f0e0ff', col: '#e0a0ff', say: 'Only the God of War\'s Fallen Champions may come.' },
-  { id: 'none', name: 'NOT TODAY', key: 'KeyN', fill: '#2a2a2a', edge: '#bdbdbd', ink: '#ffffff', col: '#c9b8a8', say: 'Your world stays your own until the pact returns.' },
+  { id: 'on', name: 'ONLINE', key: 'KeyY', fill: '#6a0e12', edge: '#ff5a4a', ink: '#ffe0d8', col: '#ffb0a0', say: 'Real hunters and Fallen Champions may come.' },
+  { id: 'off', name: 'OFFLINE', key: 'KeyO', fill: '#2a1040', edge: '#c08aff', ink: '#f0e0ff', col: '#e0a0ff', say: 'Only Fallen Champions (computer heroes) may come.' },
+  { id: 'none', name: 'NOT TODAY', key: 'KeyN', fill: '#2a2a2a', edge: '#bdbdbd', ink: '#ffffff', col: '#c9b8a8', say: 'Nobody comes. Your world stays your own.' },
 ];
 function invPactMenu() { return { type: 'invpact', t: 0, cur: 0 }; }
 const invNextAsk = () => Math.round(INV.ask.min + Math.random() * (INV.ask.max - INV.ask.min));
 function invPactChoose(game, m, mode) {
   if (m.done) return; m.done = true;
   game.closeMenu();
-  const P = invPr(game.profile); P.advMs = 0; P.nextMs = invNextAsk();
   invSetMode(game, mode);
   game.save();
 }
@@ -785,11 +815,11 @@ function invSetMode(game, mode, quiet) {
   if (mode === 'on') { if (game.inv && !game.inv.offline) return; invShut(game); invOpen(game, quiet); return; }
   invShut(game);
   if (mode === 'off') {
-    game.inv = { open: true, mine: false, offline: true, coolUntil: 0, done: new Set() };
+    game.inv = invFresh(game, { offline: true });
     if (!quiet) { invSound('seal'); game.toast("The pact is sealed offline: only the God of War's Fallen Champions may come", '#e0a0ff'); }
     return;
   }
-  if (!quiet) game.toast('Not today. Your world stays your own until the pact returns', '#c9b89a');
+  if (!quiet) game.toast('Not today. Your world stays your own (pause menu: THE PACT to change it)', '#c9b89a');
 }
 // THE PACT row in the pause menu (2026-12-02, the user said BUILD IT to "a way to close your world mid-trip"): it shows your
 // choice and Enter (or a click on the chosen row) steps ONLINE -> OFFLINE -> NOT TODAY. Never while a rival hunts you.
@@ -803,12 +833,18 @@ function invPauseRowSync(game) {
   const i = L.indexOf(INV_PAUSE_ROW);
   if (want && i < 0) { const at = L.findIndex(o => o.id === 'inv'); L.splice(at >= 0 ? at + 1 : 1, 0, INV_PAUSE_ROW); }
   else if (!want && i >= 0) L.splice(i, 1);
-  if (want) { const M = INV_MODES.find(x => x.id === P.mode) || INV_MODES[2]; INV_PAUSE_ROW.title = `THE PACT: ${M.name}`; INV_PAUSE_ROW.sub = 'Enter: online, offline or not today'; INV_PAUSE_ROW.col = M.col; }
+  if (want) { const M = INV_MODES.find(x => x.id === P.mode) || INV_MODES[2]; INV_PAUSE_ROW.title = `THE PACT: ${M.name}`; INV_PAUSE_ROW.sub = invPauseSub(game); INV_PAUSE_ROW.col = M.col; }
+}
+// (2026-12-19) the row's small line: how to change it, or, while the pact is open but no champion can come, why not
+function invPauseSub(game) {
+  let why = ''; try { why = invChampWhy(game); } catch (e) {}
+  return why || 'Enter: online, offline or not today';
 }
 {
   const base = updatePause;
   updatePause = (game, m, dt) => {
     const i = PAUSE_OPTS.indexOf(INV_PAUSE_ROW);
+    if (i >= 0) INV_PAUSE_ROW.sub = invPauseSub(game);
     if (i >= 0 && !m.view) {
       const B = PAUSE_BTN(i), onIt = m.cur === i, go = (onIt && hit(...KEYS_OK)) || (onIt && clicked(B.x, B.y, B.w, B.h));
       if (go) {
@@ -823,14 +859,8 @@ function invPauseRowSync(game) {
   };
 }
 // the adventure clock: time out in the world (not the hub, not under a page, not mid-hunt) counts toward the page's return
-function invAskTick(game, dt) {
-  const pr = game && game.profile; if (!pr || game.scene !== 'world' || game.menu || game.invPactDue) return;
-  if ((pr.lv || 1) < INV.minLv || (game.net && game.net.role === 'guest') || invLive(game)) return;
-  const P = invPr(pr); if (!P.mode) return;
-  if (P.nextMs == null || P.nextMs < INV.ask.min) P.nextMs = invNextAsk();
-  P.advMs = (P.advMs || 0) + Math.min(dt, 250);
-  if (P.advMs >= P.nextMs) game.invPactDue = performance.now();
-}
+// (2026-12-19: no longer counts; the page is asked once, at the first ADVENTURE from Lv 10. Kept so its callers still work.)
+function invAskTick(game, dt) {}
 const INVP = { panel: { x: 18, y: 46, w: 286, h: 262 }, sky: { x: 0.74, y: 40 }, ground: 236, hero: { x: 0.53, y: 272 }, spot: { x: 0.6, y: 224 }, gap: 96, show: 600, open: 1500, fall: 3900, land: 4300, panelIn: 2800,
   // silBox: the box round the hero (logical px, their feet `foot` from its top) the falling hunter's shape is drawn in (invArt)
   silBox: { w: 200, h: 200, foot: 150 } };
@@ -1271,8 +1301,6 @@ function drawInvPact(game, m, now) {
   // (2026-12-04, the user found words overlapping on a phone: at Large text the "next at 10" note ran over the count and the
   // last line was wider than the page. Each bar's note now has its own line under it, the long line wraps, and the lines sit a
   // little closer to make room.)
-  const lines = [['Something has noticed you.', '#e8d8d0'], ['Others walk this land with red in their eyes.', '#e8d8d0'], ['Open your world, and they will come for you.', '#e8d8d0'], ['', ''], ['Survive 100 invasions, or claim 100 victories', '#ffe2c0'], ['by invading others, and the Gods will bless you.', '#ffe2c0']];
-  lines.forEach(([s, c], i) => { if (s) text(s, cx, P.y + 36 + i * 11, c, 8); });
   const bar = (y, label, n, col, dark, key) => {
     text(label, P.x + 22, y, '#d8c8c0', 7.5, 'left'); text(`${Math.min(n, INV.goal)} / ${INV.goal}`, P.x + P.w - 22, y, col, 7.5, 'right');
     ctx.fillStyle = dark; ctx.fillRect(P.x + 22, y + 6, P.w - 44, 4); ctx.fillStyle = col; ctx.fillRect(P.x + 22, y + 6, Math.round((P.w - 44) * Math.min(1, n / INV.goal)), 4);
@@ -1281,13 +1309,25 @@ function drawInvPact(game, m, now) {
     const nx = INV_MILES.find(M => n < M.n);
     if (nx) text(`next at ${nx.n}: ${INV_MILE_NAMES[key][INV_MILES.indexOf(nx)]}, ${nx.seals} seals`, P.x + P.w - 22, y + 17, key === 's' ? '#b8a080' : '#b88a80', 7, 'right');
   };
-  bar(P.y + 108, 'Invasions survived', PP.survived || 0, '#ffd76a', '#3a2e1a', 's');
-  bar(P.y + 136, 'Victories as an invader', PP.wins || 0, '#ff8a7a', '#3a1e1e', 'i');
-  text('The whole land is your battlefield. Travel and doors', cx, P.y + 167, '#c9a8a0', 7);
-  text('are sealed while a rival hunts you. Nobody loses items.', cx, P.y + 176, '#c9a8a0', 7);
-  const MS = INV_MODES[m.cur] || INV_MODES[0];
-  wrap(MS.id === 'on' && !invServer() ? 'No game server: only the Fallen Champions can come for now.' : MS.say, P.w - 24, 7.5).slice(0, 2).forEach((l, i, L) => text(l, cx, P.y + 189 + i * 9 - (L.length - 1) * 4, MS.col, 7.5));
-  wrap('Your choice holds until the pact returns, in 2 to 4 days of adventure.', P.w - 24, 7).slice(0, 2).forEach((l, i) => text(l, cx, P.y + 201 + i * 9, '#a89890', 7));
+  // (2026-12-19, tester: "I thought it meant I could invade people". The page read like an invitation to invade others, with a
+  // live count of open worlds and "claim 100 victories by invading others". It asks one plain question now: may others invade
+  // YOU? Each choice is one line, the one under the cursor lit. Invading others is the hub's INVADE tile, and the page says so.)
+  text('Open your world to invaders?', cx, P.y + 37, '#ffe6dc', 10);
+  text('Rival hunters may cross into YOUR world and hunt you.', cx, P.y + 51, '#e8d8d0', 7.5);
+  text('(To invade other worlds, use INVADE on the hub.)', cx, P.y + 61, '#b8aca8', 7);
+  INV_MODES.forEach((M, i) => {
+    const y = P.y + 79 + i * 13, on = m.cur === i, x = P.x + 76, room = P.x + P.w - 16 - x;
+    if (on) { ctx.save(); ctx.globalAlpha *= 0.7; ctx.fillStyle = M.fill; rrect(ctx, P.x + 14, y - 6, P.w - 28, 12, 3); ctx.fill(); ctx.restore(); }
+    text(M.name, P.x + 20, y, M.col, 7.5, 'left');
+    const say = M.id === 'on' && !invServer() ? 'No game server here: only Fallen Champions.' : M.say;
+    let fs = 7.5; while (fs > 7 && textW(say, fs) > room) fs -= 0.25;
+    text(say, x, y, on ? '#fff0ea' : '#cbbcb6', fs, 'left');
+  });
+  text('Survive 100 invasions and the Gods will bless you.', cx, P.y + 124, '#ffe2c0', 7.5);
+  bar(P.y + 136, 'Invasions survived', PP.survived || 0, '#ffd76a', '#3a2e1a', 's');
+  text('The whole land is your battlefield. Travel and doors', cx, P.y + 170, '#c9a8a0', 7);
+  text('are sealed while a rival hunts you. Nobody loses items.', cx, P.y + 179, '#c9a8a0', 7);
+  text('You can change this any time: pause menu, THE PACT.', cx, P.y + 198, '#d8c8c0', 7);
   invPactBtns().forEach((B, i) => {
     const on = m.cur === i, M = B.M;
     ctx.fillStyle = on ? M.fill : '#140608'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
@@ -1325,7 +1365,8 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
     try {
       const pr = this.profile, N = this.net;
       if (pr && (pr.lv || 1) >= INV.minLv && !(N && N.role === 'guest') && !this.inv) {
-        // (the first time it asks; after that the saved choice is put back quietly and the page waits for its 2-4 in-game days)
+        // (the first time it asks; after that the saved choice is put back quietly, and it is changed in the pause menu's THE PACT
+        // row: the page no longer comes back on a timer, 2026-12-19)
         const P = invPr(pr);
         if (!P.mode) this.invPactDue = performance.now();
         else if (P.mode !== 'none') invSetMode(this, P.mode, true);
@@ -1680,7 +1721,7 @@ function invSeekSet(game, on) {
   try { if (on) sessionStorage.setItem(INV_SEEK_RUN, '1'); else sessionStorage.removeItem(INV_SEEK_RUN); } catch (e) {}
   game.save();
   game.invSeek = { t: INV_SEEK.first, busy: false, go: null };
-  if (on) { game.closeMenu(); invSound('seal'); game.toast('Crossing worlds: keep playing. The first world that opens takes you in', INV.col); }
+  if (on) { game.closeMenu(); invSound('cross'); game.toast('Crossing worlds: keep playing. The first world that opens takes you in', INV.col); }
   else game.toast('You stopped crossing worlds', '#c9a8a0');
 }
 function invSeekOk(game) {
@@ -2169,6 +2210,51 @@ function invEvilAura(a, now) {
 
 // ---------------------------------------------------------------- sound: a low drone, a heartbeat, the landing thud (Web Audio,
 // quiet, through the effects bus like every other effect)
+// THE CROSSING SOUND (2026-12-19, the user asked for the Re:Zero "Return by Death" sound when pressing the search; that one is the
+// anime's, and the game is shared publicly, so this is an original in its mood, then "Yes, make one"): a soft heartbeat and slow clock
+// ticks under a chord that swells in like time pulling backwards, opening onto a glassy music-box chime with a faint shimmer.
+// Calm, about 3.4 s. It takes any audio context, so tools can render it offline (OfflineAudioContext) exactly as it plays.
+function invCrossSnd(ac, out, t0) {
+  const len = Math.floor(ac.sampleRate * 0.6), nb = ac.createBuffer(1, len, ac.sampleRate), d = nb.getChannelData(0);
+  let seed = 7; for (let i = 0; i < len; i++) { seed = (seed * 16807) % 2147483647; d[i] = seed / 1073741823.5 - 1; }
+  const bus = ac.createGain(); bus.gain.value = 0.9; bus.connect(out);
+  const osc = (type, f0, f1, at, dur, peak, att, dest = bus) => {
+    const o = ac.createOscillator(), g = ac.createGain(); o.type = type;
+    o.frequency.setValueAtTime(f0, t0 + at); if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t0 + at + dur);
+    g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(peak, t0 + at + att); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+    o.connect(g); g.connect(dest); o.start(t0 + at); o.stop(t0 + at + dur + 0.05);
+  };
+  const hiss = (type, f, q, at, dur, peak, att = 0.003) => {
+    const n = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(); n.buffer = nb;
+    fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+    g.gain.setValueAtTime(0.0001, t0 + at); g.gain.exponentialRampToValueAtTime(peak, t0 + at + att); g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+    n.connect(fl); fl.connect(g); g.connect(bus); n.start(t0 + at); n.stop(t0 + at + dur + 0.05);
+  };
+  // the heartbeat (lub-dub, twice, the second softer)
+  // (an upper layer, so phone and tablet speakers, which can't play the low thump, still hear the beat)
+  for (const [at, k] of [[0, 1], [1.0, 0.7]]) {
+    osc('sine', 72, 44, at, 0.26, 0.30 * k, 0.012); osc('sine', 64, 40, at + 0.22, 0.22, 0.20 * k, 0.012);
+    osc('triangle', 150, 95, at, 0.14, 0.07 * k, 0.008); osc('triangle', 132, 85, at + 0.22, 0.12, 0.05 * k, 0.008);
+  }
+  // the clock, slowing as time stops
+  [0.18, 0.52, 0.9, 1.34].forEach((at, i) => { hiss('bandpass', 3400 - i * 300, 9, at, 0.035, 0.05); osc('sine', 1760 - i * 120, 1760 - i * 120, at, 0.05, 0.012, 0.002); });
+  // the backward swell: a soft minor chord rising out of the dark, its filter opening, cut at the top
+  const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.Q.value = 0.7; lp.connect(bus);
+  lp.frequency.setValueAtTime(320, t0); lp.frequency.exponentialRampToValueAtTime(2600, t0 + 1.62);
+  const sw = ac.createGain(); sw.connect(lp);
+  sw.gain.setValueAtTime(0.0001, t0 + 0.1); sw.gain.exponentialRampToValueAtTime(0.07, t0 + 1.6); sw.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.78);
+  for (const [f, det] of [[220, -4], [220, 5], [261.63, 0], [329.63, 3], [440, -2]]) {
+    const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.value = f; o.detune.value = det; o.connect(sw); o.start(t0 + 0.1); o.stop(t0 + 1.85);
+  }
+  hiss('highpass', 2500, 0.5, 0.6, 1.1, 0.02, 1.0);
+  // the chime at the top: two glass bells (each with its out-of-tune partial) and a shimmer of air
+  for (const [f, at, pk] of [[1318.5, 1.6, 0.11], [987.8, 1.62, 0.08], [1975.5, 1.66, 0.05]]) {
+    osc('sine', f, f, at, 1.9, pk, 0.006); osc('sine', f * 2.76, f * 2.76, at, 0.7, pk * 0.25, 0.004);
+  }
+  hiss('bandpass', 6500, 1.2, 1.6, 1.2, 0.025, 0.01);
+  // and a low breath under it, fading away
+  osc('sine', 55, 52, 1.6, 1.8, 0.05, 0.05); osc('sine', 110, 104, 1.6, 1.4, 0.025, 0.05);
+}
 function invSound(kind) {
   try {
     const A = SFX.audio(); if (!A) return; const ac = A.ac, t0 = ac.currentTime, out = A.fx;
@@ -2182,6 +2268,7 @@ function invSound(kind) {
     if (kind === 'drone') { tone(55, 52, 4.2, 0.07, 'sawtooth'); tone(82, 79, 4.2, 0.04, 'sine'); beat(1.2); beat(2.2); beat(3.2); }
     else if (kind === 'arrive') { tone(220, 110, 1.4, 0.05, 'triangle'); beat(0.3); beat(1.1); }
     else if (kind === 'land') { tone(90, 38, 0.5, 0.25, 'sine'); tone(140, 60, 0.3, 0.06, 'triangle', 0.02); }
+    else if (kind === 'cross') invCrossSnd(ac, out, t0 + 0.02);
     else if (kind === 'seal') { tone(110, 55, 1.2, 0.08, 'sawtooth'); beat(0.4); }
     else if (kind === 'win') { tone(392, 392, 0.5, 0.06, 'triangle'); tone(523, 523, 0.7, 0.05, 'triangle', 0.18); }
     else if (kind === 'lose') { tone(196, 98, 1.0, 0.06, 'triangle'); }

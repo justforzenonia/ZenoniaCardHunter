@@ -32,7 +32,7 @@ function drawMagicCircle(cx, cy, R, ang, a = 1, wheel = true, plate = true) {
     if (plate) { const disc = ctx.createRadialGradient(0, 0, 8, 0, 0, inner); disc.addColorStop(0, '#2a1450'); disc.addColorStop(1, '#08020f'); ctx.fillStyle = disc; ctx.beginPath(); ctx.arc(0, 0, inner, 0, Math.PI * 2); ctx.fill(); }
     ctx.save(); ctx.rotate(ang);
     for (let i = 0; i < n; i++) {   // a slice for each rank, deep at the hub and bright at the rim
-      const col = rankSolid(i), g = ctx.createRadialGradient(0, 0, inner, 0, 0, R); g.addColorStop(0, shadeOf(col)); g.addColorStop(1, col); ctx.fillStyle = g;
+      const col = rankSolid(i), g = ctx.createRadialGradient(0, 0, inner, 0, 0, R); g.addColorStop(0, shadeOf(col)[2]); g.addColorStop(1, col); ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(0, 0, R, i * seg, (i + 1) * seg); ctx.arc(0, 0, inner, (i + 1) * seg, i * seg, true); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(Math.cos(i * seg) * inner, Math.sin(i * seg) * inner); ctx.lineTo(Math.cos(i * seg) * R, Math.sin(i * seg) * R); ctx.stroke();
       ctx.save(); ctx.rotate((i + 0.5) * seg + Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `${RANKS[i].length > 2 ? 8 : 11}px ${FEVER.font}`; ctx.lineJoin = 'round'; ctx.strokeStyle = '#120414'; ctx.lineWidth = 2.5; ctx.strokeText(RANKS[i], 0, -(R - ring / 2)); ctx.fillStyle = '#ffffff'; ctx.fillText(RANKS[i], 0, -(R - ring / 2)); ctx.restore();
@@ -192,7 +192,7 @@ function summonToken(B, T, on, hov, now) {
     ctx.save(); ctx.translate(cx, base - 2 - lift); ctx.rotate(a); drawCardBack(-T.w / 2, -T.h, T.w, T.h, now, hov && on && i === (T.n - 1) / 2 ? { glow: T.col, blur: 10 } : {}); ctx.restore();
   }
   const rw = B.w - 16, ry = base + 1;   // the ribbon (as wide as its own spot: three stand side by side)
-  const rg = ctx.createLinearGradient(0, ry, 0, ry + 13); rg.addColorStop(0, T.col); rg.addColorStop(1, shadeOf(T.col)); ctx.fillStyle = rg;
+  const rg = ctx.createLinearGradient(0, ry, 0, ry + 13); rg.addColorStop(0, T.col); rg.addColorStop(1, shadeOf(T.col)[2]); ctx.fillStyle = rg;
   ctx.beginPath(); ctx.moveTo(cx - rw / 2 - 6, ry); ctx.lineTo(cx + rw / 2 + 6, ry); ctx.lineTo(cx + rw / 2, ry + 6.5); ctx.lineTo(cx + rw / 2 + 6, ry + 13); ctx.lineTo(cx - rw / 2 - 6, ry + 13); ctx.lineTo(cx - rw / 2, ry + 6.5); ctx.closePath(); ctx.fill();
   ctx.strokeStyle = '#fff0b8'; ctx.lineWidth = 0.8; ctx.stroke();
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = `8px ${FEVER.font}`; ctx.strokeStyle = '#10040c'; ctx.lineWidth = 2.5; const s = `${T.label} SUMMON`; ctx.strokeText(s, cx, ry + 7); ctx.fillStyle = '#ffffff'; ctx.fillText(s, cx, ry + 7); ctx.restore();

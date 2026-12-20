@@ -699,6 +699,8 @@ function monOffScreen(w, a, heroes) {
 // ---------------------------------------------------------------- drawing
 // the menus that cover the whole screen with their own picture: the world is not drawn under them (drawScene)
 const SCENE_HIDDEN_BY = new Set(['inv']);
+// the events that show the world as a picture of their own: no HUD over them (regression.js: the hand, the gate, the King)
+const HUD_HIDDEN_BY = new Set(['regress', 'rgking']);
 function drawScene(now) {
   const w = game.world;
   ctx.fillStyle = '#160f09'; ctx.fillRect(0, 0, VW, VH);
@@ -751,7 +753,7 @@ function drawScene(now) {
     };
     // (2026-12-07, lag report TDY4F9: rifts still ran at ~26 fps; there the two halves are kept pictures of their own, with the
     // rift's overlay drawn fresh between them, as before)
-    if (w.rift) { const rs = `${safe}|${game.net ? game.net.role : ''}|${coopOn(game)}|${w.name}|rift`; hudLayer(now, rs, hudA); (w.rift.evil ? drawEvilOverlay : w.rift.raid ? drawRaidOverlay : w.rift.tower ? drawTowerOverlay : drawRiftOverlay)(w, now); hudLayer(now, rs, hudB, HUD_LAYER_B); }
+    if (game.menu && HUD_HIDDEN_BY.has(game.menu.type)) { /* (no HUD) */ } else if (w.rift) { const rs = `${safe}|${game.net ? game.net.role : ''}|${coopOn(game)}|${w.name}|rift`; hudLayer(now, rs, hudA); (w.rift.evil ? drawEvilOverlay : w.rift.raid ? drawRaidOverlay : w.rift.tower ? drawTowerOverlay : drawRiftOverlay)(w, now); hudLayer(now, rs, hudB, HUD_LAYER_B); }
     else hudLayer(now, `${safe}|${!!w.interior}|${!!w.cave}|${game.net ? game.net.role : ''}|${coopOn(game)}|${w.name}`, () => { hudA(); hudB(); });
     // (online: speech bubbles, the duel's names and countdown, the quick-chat and emote wheels, drawn fresh over the HUD each frame)
     if (game.net) { drawNetChatBubbles(game, w, now, cam); drawNetDuelHud(game, now); drawNetChatWheel(game, now); drawNetEmoteWheel(game); drawNetPq(game, w, now); drawNetSpectate(game, w); drawNetFishers(game, w, cam); drawNetRoll(game); }   // (speech bubbles on the screen layer: crisp, not stretched by the camera's zoom)   // a duel's names and countdown, the quick-chat wheel (netduel.js, netparty.js)   // an online guest: the host's panel, and their own fall (net.js)
@@ -760,7 +762,7 @@ function drawScene(now) {
     drawLevelUp(game, w, cam, now);
     drawTitleFx(game, now);   // a new title sweeps in
     drawHoleBanner(game, now);
-    if (game.net && game.net.role === 'guest') keyHints(',: chat · Enter: talk · T: trade or duel · Tab: inventory · Esc: leave the room', VH - 11, '#cfe4ff');   // (a guest can't talk or go home from here: net.js)
+    if (game.menu && HUD_HIDDEN_BY.has(game.menu.type)) { /* (no hints) */ } else if (game.net && game.net.role === 'guest') keyHints(',: chat · Enter: talk · T: trade or duel · Tab: inventory · Esc: leave the room', VH - 11, '#cfe4ff');   // (a guest can't talk or go home from here: net.js)
     else if (safe) keyHints('Tab: inventory · Enter: talk · H: back to the Hub', VH - 11);   // (keycaps on a soft pill: hud.js)
     if (!game.menu) { drawMenuCorner(now); drawDevButton(game, now); }
   }
@@ -924,6 +926,16 @@ function frame(now) {
   // (FRAME RATE caps at the chosen rate, 2026-11-27: 60 ran at 90-120 on fast phone screens, hot and hungry for battery)
   if (now - last < (typeof SET !== 'undefined' && SET.fps === 30 ? 29 : 15)) return;   // FRAME RATE 30 (settings.js; phones start there): every other screen frame is skipped, so a phone runs cooler
   const dt = Math.max(0, Math.min(50, now - last)); last = now;
+  // SAFETY NET (2026-12-19, lag report DK6XA7: the dog page threw on every frame on a newer phone Chrome, so endFrameInput was never
+  // reached; the last tap and keys stayed pressed and fired again each frame, flipping the tabs back and forth). A frame that throws
+  // still forgets this frame's taps and keys (the error goes on to the console and the lag report, lagreport.js LAGE).
+  let done = false;
+  try { frameBody(now, dt); done = true; } finally { if (!done) { pressed.clear(); typed.length = 0; mouse.click = false; } }
+}
+// (FRAME_STEP: the step this frame is on, so an error with no stack, like a browser's colour error, still says where: lagreport.js)
+let FRAME_STEP = '';
+function frameBody(now, dt) {
+  FRAME_STEP = 'update';
   if (!game.menu && game.scene === 'hub') game.menu = hubMenu();   // closing Deck / Summon / Versus returns to the hub
   const m = game.menu;
   if (m) {
@@ -936,12 +948,16 @@ function frame(now) {
   // BOUNCING NAME TAGS (2026-12-13): the tags placed last frame are forgotten here, as each drawn frame starts (hud.js WTAG),
   // so a tag never dodges its own old copy when two frames are drawn between screen refreshes
   if (typeof WTAG !== 'undefined') WTAG.rects.length = 0;
+  FRAME_STEP = 'draw world';
   drawScene(now);
   const mm = game.menu;
+  FRAME_STEP = 'draw menu';
   if (mm) MAIN_MENU_DRAW[mm.type](game, mm, now);
+  FRAME_STEP = 'reveals and toasts';
   playTick(game, dt);   // the playtime clock (journey.js)
   drawReveals(dt, now);
   drawToasts(dt);
+  FRAME_STEP = '';
   endFrameInput();
 }
 

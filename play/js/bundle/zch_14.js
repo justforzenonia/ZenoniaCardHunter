@@ -834,7 +834,11 @@ const CARD_FRAMES = [
   { src: 'assets/card_frame_epic.png',   ink: '#fff2d8', soft: '#e8d0a0', line: 'rgba(255,230,180,0.25)' },
   { src: 'assets/card_frame_legend.png', ink: '#f4ecff', soft: '#c8b8e8', line: 'rgba(220,200,255,0.25)' },
 ];
-const CF = { W: 230, H: 347, name: [26, 17, 178, 39], orb: [199, 29, 15], rank: [124, 44, 210, 52], art: [57, 65, 173, 179], type: [24, 194, 208, 206], fx: [24, 213, 206, 296], fx2: [24, 296, 140, 326], pow: [146, 300, 177, 312], mp: [180, 300, 211, 312], cd: [146, 315, 211, 327] };
+// (2026-12-19, the user: "the wording top isnt centered and the element circle isnt either") measured from each frame's pixels:
+// nameMid/nameW, the name plate's open middle between its corner flourishes (plate x 18-178, flourishes end at 36 and start at 161);
+// sock, each frame's element socket [centre x, centre y, radius] in CARD_FRAMES order (iron, steel, gold, obsidian)
+const CF = { W: 230, H: 347, name: [26, 17, 178, 39], nameMid: 99, nameW: 124, rankY: 47, rankLab: [134.5, 30], rankVal: [171, 32], orb: [199, 29, 15],
+  sock: [[199.3, 29.8, 15.2], [200, 29.1, 14.2], [200.2, 29.3, 13.7], [199.6, 29.2, 14]], rank: [124, 44, 210, 52], art: [57, 65, 173, 179], type: [24, 194, 208, 206], fx: [24, 213, 206, 296], fx2: [24, 296, 140, 326], pow: [146, 300, 177, 312], mp: [180, 300, 211, 312], cd: [146, 315, 211, 327] };
 // small card text: the game's text never draws below 8 px, so smaller sizes are drawn at 8 and scaled down
 // (ct draws, ctw measures — both true to the size asked for)
 const ctw = (str, size, bold = true) => size >= 7.3 ? textW(str, size, bold) : textW(str, 8, bold) * size / 8;
@@ -877,15 +881,24 @@ function drawCardFrameArt(c, x0, y0, w0, h0, now, opt) {
     if (t === 9) { ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.18; ctx.fillStyle = holo(now); ctx.fillRect(ax, ay, aw, ah); }   // SSS+: a holographic sheen
     ctx.restore(); }
   // the name, in the card-title lettering, on its bar (opt.bare: none of the card's words, for a card too small to read them)
-  if (!opt.bare) { const [, ny, , nh] = B(CF.name), mid = x + w / 2, room = (x + (CF.name[2] - 2) * k - mid) * 2; cardNameText(cardName(c), mid, ny + nh / 2, room, Math.max(4.5, 15 * k), t, now); }   // centred on the card (in line with the art), clear of the orb
+  if (!opt.bare) { const [, ny, , nh] = B(CF.name), mid = x + CF.nameMid * k, room = CF.nameW * k; cardNameText(cardName(c), mid, ny + nh / 2, room, Math.max(4.5, 15 * k), t, now); }   // centred on the card (in line with the art), clear of the orb
   // the element orb (none on a bare card, the user: "remove the element from top right of card")
-  if (!opt.bare) { const ox = x + CF.orb[0] * k, oy = y + CF.orb[1] * k, orr = CF.orb[2] * k;
-    const g = ctx.createRadialGradient(ox - orr * 0.35, oy - orr * 0.4, 0.5, ox, oy, orr); g.addColorStop(0, '#ffffff'); g.addColorStop(0.35, E[0]); g.addColorStop(1, E[2]);
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(ox, oy, orr * 0.86, 0, Math.PI * 2); ctx.fill();
-    ct(c.fusion ? '✦' : EL_GLYPH[el] || '•', ox, oy + 0.4, '#ffffff', Math.max(4, 15 * k)); }
+  // (2026-12-19, the user: "the element circle color looks like an eye sore... the color doesnt blend with the game/card"; picked
+  // mock-up 2, "the outer rim of the coin dont add that", then "can see a film around the element... remove that film") nothing is
+  // painted over the frame's own socket: only the element's symbol, in the element's colour with its soft glow, centred on the socket
+  // measured for this frame.
+  if (!opt.bare) { const fi = Math.max(0, CARD_FRAMES.indexOf(F)), S = CF.sock[fi], ox = x + S[0] * k, oy = y + S[1] * k;
+    ctx.save(); ctx.shadowColor = E[0]; ctx.shadowBlur = 3 * k * RES; ct(c.fusion ? '✦' : EL_GLYPH[el] || '•', ox, oy + 0.4, E[1], Math.max(4, 13 * k)); ctx.restore(); }
   // the rank strip: the rank in its colour, set right
   // (opt.noRank: no rank, for the cards flying from the fusion circle, layerswords.js)
-  if (!opt.noRank && !opt.bare) { const [rx, ry, rw, rh] = B(CF.rank), str = (c && c.hl ? rankLabel(c) : `RANK ${RANKS[t]}`); const F7 = cardFitCt(str, rw * 0.55, Math.min(rh * 0.95, 8 * k)); ct(F7.str, rx + rw - 12 * k, ry + rh / 2, col, F7.s, 'right'); }   // inside the strip, clear of the frame (7 px at popup size: improvement list E4)
+  // (2026-12-19, the user: "card rank is ontop of the circle", then "there is 2 colum 1 should say rank and on the left should be the
+  // cards rank", then "left says rank right says the cards rank") the rank plate has two cells split by a divider tick at frame x 151:
+  // the left cell (dark inside x 118-151, y 44-50) says RANK (or LEVEL), the right cell (x 153-189, up to where the socket ring cuts in)
+  // holds the card's rank (SSS+, or a level card's level). Each is centred in its cell; measured on all four frames.
+  if (!opt.noRank && !opt.bare) { const [, ry, , rh] = B(CF.rank), lab = c && c.hl ? 'LEVEL' : 'RANK', val = c && c.hl ? String(c.hl.lv || 1) : RANKS[t];
+    const cy = y + CF.rankY * k, fs = Math.min(rh * 0.78, 6.2 * k);
+    const V = cardFitCt(val, CF.rankVal[1] * k, fs); ct(V.str, x + CF.rankVal[0] * k, cy, col, V.s);
+    const L = cardFitCt(lab, CF.rankLab[1] * k, fs); ct(L.str, x + CF.rankLab[0] * k, cy, F.ink === '#2a2014' ? '#f0e8d8' : F.ink, L.s); }
   // the type line: [ element ] and the spell's name
   if (!opt.bare) { const [tx, ty, tw, th] = B(CF.type), base = Math.max(3.4, 7.6 * k);
     let line = c.fusion ? `[ FUSION · ${c.fusion.length} cards ]` : `[ ${ELEMENTS[sp.el].name} / ${sp.sup ? sp.sup.label : ARCH[sp.arch].name} ]  ${sp.name}`;

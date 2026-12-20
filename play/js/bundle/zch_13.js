@@ -554,6 +554,11 @@ function updateCardsTab(game, m) {
   const slot = hit('KeyQ', 'Digit1') ? 0 : hit('KeyE', 'Digit2') ? 1 : hit('KeyR', 'Digit3') ? 2 : -1;
   if (slot >= 0 && !item.fusion && equipSpell(game, item.uid, slot)) game.toast(`${cardName(item)} → spell ${'QER'[slot]}`, '#9fd8ff');
   if (hit('KeyG', 'Space') && item.fusion) { pr.fusion = pr.fusion === item.uid ? null : item.uid; game.save(); }
+  // (2026-12-19, tester: "move cards around my inventory and storage more fluidly") M sends the stack's spare copies, every copy not
+  // in use, to Storage (cardstore.js cstSendStack). It works anywhere: Storage already takes what a full bag can't hold.
+  if (hit('KeyM') && typeof cstSendStack === 'function') { consume('KeyM'); m.confirm = null; cstSendStack(game, stacks[m.cur]); return; }
+  // (2026-12-19, tester) the Spirit Cannon guard: a Ki card (ki.js isKi), the Dojo Master's gift, is never sold
+  if (hit('KeyX', 'Delete') && typeof isKi === 'function' && isKi(item)) { consume('KeyX', 'Delete'); m.confirm = null; game.toast("The Dojo Master's gift can't be sold", '#ffd27a'); return; }
   if (hit('KeyX', 'Delete')) {
     const st = stacks[m.cur], t = spareOf(pr, st) || item;   // discard a spare copy first
     const sell = () => {
@@ -669,7 +674,7 @@ function drawInventory(game, m, now) {
   const hints = {
     deck: 'D: details · Q/E/R: set · X: remove · N / Shift+N: best / focus · H: finish synergy · L: lock · U: undo · O: sort · K: draw pile',   // (N and O: deckplus.js)
     // J5: / finds a card by name (cardsearch.js); J3: rank A+ cards ask in a panel instead of X twice
-    cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell · P: auto-sell',
+    cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell · M: to Storage · P: auto-sell',
     bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
     stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV}, ${RESET_MAX} times)`,
     ki: 'Enter / click the button: put Ki on the Layer button, or go back to Layer',
@@ -1010,9 +1015,10 @@ function sectionHead(str, y) {
   ctx.fillStyle = gl; ctx.fillRect(x + w + 2, y - 0.5, PAGE_R.x + PAGE_R.w - 12 - x - w - 2, 1);
 }
 
+// (2026-12-19, tester: the title said /200; the bag holds CARD_BAG_MAX, core.js)
 function drawCardsPage(game, m, now) {
   const pr = game.profile, stacks = cardStacks(pr), list = stacks.map(st => st.c), G = CARD_GRID;
-  pageHeader(m.fillSlot != null ? `CHOOSE A CARD · SLOT ${m.fillSlot + 1}` : (m.cardEl ? `${ELEMENTS[m.cardEl].name.toUpperCase()} CARDS (${list.length})` : `CARD COLLECTION (${pr.cards.length}/200)`), PAGE_L);
+  pageHeader(m.fillSlot != null ? `CHOOSE A CARD · SLOT ${m.fillSlot + 1}` : (m.cardEl ? `${ELEMENTS[m.cardEl].name.toUpperCase()} CARDS (${list.length})` : `CARD COLLECTION (${pr.cards.length}/${CARD_BAG_MAX})`), PAGE_L);
   if (m.fillSlot != null) ink('Click a card to equip it into that deck slot · Esc: cancel', PAGE_L.x + PAGE_L.w / 2, 82, '#2a7a2a', 7, 'center', false);
   for (let i = 0; i < G.cols * G.rows; i++) {
     const idx = m.scroll * G.cols + i;
@@ -1283,7 +1289,8 @@ function drawStatBadge(n, now) {
 }
 
 // ---------------------------------------------------------------- card popup (opened by a click)
-const POP = { x: VW / 2 - 196, y: 30, W: 190, H: 290, ph: 214, bx: VW / 2 + 6, bw: 140, bh: 20 };
+// (2026-12-19, tester: ph 214 -> 236, room for the Send to Storage row)
+const POP = { x: VW / 2 - 196, y: 30, W: 190, H: 290, ph: 236, bx: VW / 2 + 6, bw: 140, bh: 20 };
 function openMerge(game, m) { m.open = null; game.openMenu(Object.assign(mergeMenu(), { back: m })); }
 // the details drop-down: opened from the popup, it fills the right column with the card's full text
 const DET = { x: POP.bx, y: POP.y + 60, w: VW - 16 - POP.bx, h: VH - 44 - (POP.y + 60) };
@@ -1316,6 +1323,8 @@ function cardPopupButtons(pr, c, m) {
   const sure = m.confirm === (m.stack ? m.stack.key : c.uid);
   // J3: a rank A+ card asks in a panel instead, so its button never says "again"
   add(sure && !(typeof zAskRare === 'function' && zAskRare(c)) ? 'Click again to discard' : (m.stack && m.stack.n > 1 ? 'Discard one copy' : 'Discard'), 'discard', '#ff8a8a', { danger: true, armed: sure, hint: 'X' });
+  // (2026-12-19, tester) the stack's spare copies go to Storage from anywhere (cardstore.js cstSendStack)
+  if (typeof cstSendStack === 'function') add(m.stack && m.stack.n > 1 ? 'Send spares to Storage' : 'Send to Storage', 'store', '#9fe8ff', { hint: 'M' });
   return B;
 }
 function updateCardPopup(game, m) {
@@ -1328,7 +1337,7 @@ function updateCardPopup(game, m) {
   if (!act) {
     if (hit('Enter', 'Space')) act = c.fusion ? 'fusion' : 'deck';
     else if (hit('KeyQ', 'Digit1')) act = 'spell0'; else if (hit('KeyE', 'Digit2')) act = 'spell1'; else if (hit('KeyR', 'Digit3')) act = 'spell2';
-    else if (hit('KeyG')) act = 'fusion'; else if (hit('KeyX', 'Delete')) act = 'discard';
+    else if (hit('KeyG')) act = 'fusion'; else if (hit('KeyX', 'Delete')) act = 'discard'; else if (hit('KeyM')) act = 'store';
     else if (hit('KeyD', 'Tab')) act = 'details';
     else if (mouse.click && !clicked(POP.x, POP.y, POP.W, POP.H) && !(m.details && clicked(DET.x, DET.y - 30, DET.w, DET.h + 50))) act = 'close';   // click outside closes
   }
@@ -1354,6 +1363,15 @@ function updateCardPopup(game, m) {
     const slot = +act[5];
     const t = st.cards.find(x => pr.spells.includes(x.uid)) || inDeck[0] || spare;
     if (equipSpell(game, t.uid, slot)) game.toast(`${cardName(c)} → spell ${'QER'[slot]}`, '#9fd8ff');
+  } else if (act === 'store') {
+    // (2026-12-19, tester) to Storage; the popup follows its stack, or closes when no copy is left in the bag
+    if (typeof cstSendStack === 'function' && cstSendStack(game, st)) {
+      const i = cardStacks(pr).findIndex(s => s.key === st.key);
+      if (i < 0) { m.open = null; m.details = false; m.cur = Math.max(0, Math.min(m.cur, cardStacks(pr).length - 1)); } else m.open = m.cur = i;
+    }
+  } else if (act === 'discard' && typeof isKi === 'function' && isKi(spare || c)) {
+    // (2026-12-19, tester) the Spirit Cannon guard: a Ki card is never discarded
+    m.confirm = null; game.toast("The Dojo Master's gift can't be sold", '#ffd27a');
   } else if (act === 'discard') {   // a spare copy goes first
     const t = spare || c;
     const drop = () => {
@@ -1514,12 +1532,21 @@ function drawCardPopup(game, m, c, now) {
 }
 // the card popup's action panel, in the inventory's own make: the book's iron frame with its riveted steel corners, a slate
 // page inside it, and a thin stripe in the card's rank colour along the top (like the colour stripe on the page tabs)
+// (2026-12-19, the user: "the boarder for the information that appears on the right doesnt blend into the game"; picked mock-up C)
+// it wears the inventory book's own make (booktech.js): the gold rim with the rune corners, and the book's dark glass page with
+// its faint hex lattice, but no circuit traces (they would run under the rows). The rank stripe stays along the top.
 function popupPanel(x, y, w, h, col, now) {
-  drawIronFrame({ x, y, w, h });
-  drawSlatePage({ x: x + 6, y: y + 6, w: w - 12, h: h - 12 });
+  if (typeof btFrame !== 'function') { drawIronFrame({ x, y, w, h }); drawSlatePage({ x: x + 6, y: y + 6, w: w - 12, h: h - 12 }); }
+  else {
+    btFrame({ x, y, w, h });
+    const P = { x: x + 6, y: y + 6, w: w - 12, h: h - 12 }, pg = ctx.createLinearGradient(0, P.y, 0, P.y + P.h);
+    pg.addColorStop(0, '#1a1530'); pg.addColorStop(1, '#0c0a1a'); ctx.fillStyle = pg; rrect(ctx, P.x, P.y, P.w, P.h, 5); ctx.fill();
+    btHex(P, 0.05);
+    ctx.strokeStyle = 'rgba(232,190,100,0.35)'; ctx.lineWidth = 0.7; rrect(ctx, P.x + 2, P.y + 2, P.w - 4, P.h - 4, 4); ctx.stroke();
+  }
   ctx.fillStyle = col && col[0] === '#' ? col : '#ffd23f'; ctx.fillRect(x + 22, y + 7, w - 44, 1.6);
 }
-const POP_ICON = { details: '❖', deck: '+', pickslot: '+', undeck: '−', fusion: '✦', merge: '⚗', discard: '✖', close: '✕' };
+const POP_ICON = { details: '❖', deck: '+', pickslot: '+', undeck: '−', fusion: '✦', merge: '⚗', discard: '✖', close: '✕', store: '→' };
 // a popup button, made like the inventory's page tabs: a steel plate with a colour stripe in its action's colour. The main
 // action wears the gold rim of the open tab; Discard stays quiet until you point at it (or have clicked it once), then
 // turns red; spell slots are steel keycaps (gold-rimmed when this card sits in that slot).

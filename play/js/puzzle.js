@@ -318,8 +318,9 @@ HS_POWER_SETS.portrait = [
   [10, 'The whole picture', L => 'the whole picture lands round you, growing every level', L => 1 + L * 0.08, 1],
 ];
 { const base = cardSpell; cardSpell = c => { const s = base(c); if (s && c && c.sp === PZC.sp) { s.name = 'Piece by Piece'; s.el = PZC.el; } return s; }; }
+// (2026-12-19, tester: "soul engraving: nothing happens") its own list no longer drops an engraving (soulengrave.js, eng: true)
 { const base = cardPassives; cardPassives = c => c && c.sp === PZC.sp ? [['crit', 'Perfect Fit'], ['mana', 'Patient Hands'], ['regen', 'Quiet Evening'], ['last', 'The Last Piece']]
-  .map(([id, trait]) => ({ id, tier: c.tier, mul: PZC.mul, trait })) : base(c); }
+  .map(([id, trait]) => ({ id, tier: c.tier, mul: PZC.mul, trait })).concat(base(c).filter(p => p.eng)) : base(c); }
 // ITS OWN FRAMES (2026-11-30, the user: "make the portrait its own level Card", "has to fit the theme Puzzle look"; of the puzzle
 // mock-ups they took B, "Night puzzle box", and drew it with Gemini). Gemini's pictures are kept as drawn: a violet night cut into
 // gold-seamed jigsaw pieces, one piece lifted out and floating over its hole, and the art window shaped as one big jigsaw piece

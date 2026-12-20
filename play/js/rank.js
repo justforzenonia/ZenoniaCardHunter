@@ -33,7 +33,7 @@ const rankDays = (pr, at) => Math.max(1, dayNo(at) - dayNo(rankBorn(pr)) + 1);
 const rankHeroId = pr => pr.heroId || (pr.heroId = 'h' + Math.round(rankBorn(pr)).toString(36) + (pr.cls || ''));   // (from the hero's first day, so it stays the same even before the save is written)
 function rankReached(pr, line) {
   if (line === 'story') return !!(pr.story && pr.story.done);
-  if (line === 'lv100') return (pr.lv || 1) >= MAX_LV;
+  if (line === 'lv100') return lvPeak(pr) >= MAX_LV;   // (regression.js: a hero who went back to level 1 reached it)
   // G8: the last story chapter (the last in CHAPTERS, Chapter VI) is complete and so is Chapter VII · Homecoming (homecoming.js)
   if (line === 'ch6') {
     if (typeof CHAPTERS === 'undefined' || !CHAPTERS.length || !pr.story) return false;
@@ -62,7 +62,21 @@ function rankTick(game) {
 }
 setInterval(() => { try { if (window.GAME) rankTick(GAME); } catch (e) {} }, 1000);
 // the online board
-const rankRid = () => { try { let r = localStorage.getItem(RANK.ridKey); if (!r) { r = 'r' + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem(RANK.ridKey, r); } return r; } catch (e) { return 'r' + Math.random().toString(36).slice(2); } };
+const rankNewRid = () => 'r' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+const rankDevRid = () => { try { let r = localStorage.getItem(RANK.ridKey); if (!r) { r = rankNewRid(); localStorage.setItem(RANK.ridKey, r); } return r; } catch (e) { return null; } };
+// (2026-12-19, tester: "I pressed it twice and it doesn't update my score, it adds a new entry... add a unique id for a save")
+// The id now lives in the save itself (pr.rankId), so a hero keeps one row on every board (the invasion boards too, invRid) on any
+// device, slot or after the browser's storage is cleared. A hero who already shared keeps the id this device used for them, so their
+// rows stay theirs; a hero who never shared gets a fresh id of their own (no longer the slot's, which a new hero in that slot used to take over).
+const rankRid = () => {
+  const pr = typeof GAME === 'object' && GAME && GAME.profile;
+  if (pr && /^[A-Za-z0-9_-]{8,40}$/.test(pr.rankId || '')) return pr.rankId;
+  const shared = pr && (Object.keys(pr.rankShared || {}).length || (pr.pact && pr.pact.share));
+  if (!pr) return rankDevRid() || rankNewRid();
+  pr.rankId = (shared && rankDevRid()) || rankNewRid();
+  try { if (GAME.save) GAME.save(); } catch (e) {}
+  return pr.rankId;
+};
 async function rankCall(path, body) {
   const r = await fetch(typeof srvUrl === 'function' ? srvUrl(path) : path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   if (!r.ok && r.status !== 400) throw new Error('http ' + r.status); return r.json();

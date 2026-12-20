@@ -41,11 +41,12 @@ const REST = { after: 15000, foe: 300, t: 0, x: 0, y: 0, on: false };
   };
 }
 {
+  // (the Court of the Devoured's spirits stand guard and never doze, regression.js)
   const da = drawActor;
   drawActor = (a, now, opts) => {
     const r = da(a, now, opts);
     const G = window.GAME, p = G && G.world && G.world.player;
-    if (REST.on && p && a.ally && !a.dead && !a.riding && (a.owner === p || a.heroPartner)) {
+    if (REST.on && p && a.ally && !a.dead && !a.riding && !a.rgCourt && (a.owner === p || a.heroPartner)) {
       const top = a.y - (a.h || 26) * (a.scale || 1) - 2;
       for (let i = 0; i < 2; i++) {   // two z's, each rising and fading on its own beat
         const seed = typeof a.id === 'number' ? a.id : String(a.id || a.sp || '').length, k = ((now / 1600) + i * 0.5 + seed * 0.13) % 1;   // (ids aren't always numbers: a NaN here made text() throw)

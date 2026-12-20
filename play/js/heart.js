@@ -68,8 +68,35 @@ HS_LADDERS.heart = HEART.branches.map((B, i) => [i + 1, B.name]);
 HS_POWER_SETS.heart = HEART.branches.map((B, i) => [i + 1, `${B.name} line`, L => `+${+(heartOnLine(L, i) * B.per).toFixed(1)}${B.unit} (${heartOnLine(L, i)} nodes)`, null, 0]);
 { const base = cardSpell; cardSpell = c => { const s = base(c); if (s && c && c.hl && c.hl.theme === 'heart') { s.name = 'Passive web'; s.el = 'holy'; s.hholy = true; } return s; }; }
 const heartCard = pr => pr && pr.heartSlot && [...(pr.cards || []), ...((pr.storage || {}).cards || [])].find(c => c && c.uid === pr.heartSlot && c.hl) || null;
-// THE PASSIVES, on top of everything else
-{ const base = profileStats; profileStats = pr => { const st = base(pr), c = heartCard(pr); if (c) { const L = c.hl.lv || 1; HEART.branches.forEach((B, i) => { const n = heartOnLine(L, i) * B.per; if (n && B.apply) B.apply(st, n); }); } return st; }; }
+// (2026-12-19) the old profileStats hook is gone: no line has had an apply() since the lines became Fortune, Bounty and the rest
+// (2026-11-27), so it did nothing; the six effects are hooked at the end of this file (heartBonus).
+// IT STARTS AT LV 6 (2026-12-19, lead's decision on the tester's "500,000 Souls and it feels like no value"; price unchanged): a new
+// Heart is made at LV 6 (hollowsoul.js HS_START), one node lit on each of the six lines. A Heart from before, below LV 6, is
+// lifted to LV 6 once (its kills toward the next level are kept: they are always below the 500 LV 6 needs); hl.start marks it
+// done, so a Heart sold for Souls (levelsell.js, reborn at LV 1) is not lifted again.
+const HEART_START = (typeof HS_START === 'object' && HS_START.heart) || 6;
+const heartLift = { at: 0, pr: null };
+function heartLiftCheck(game) {
+  const pr = game && game.profile, now = performance.now(); if (!pr || (heartLift.pr === pr && now - heartLift.at < 5000)) return; heartLift.pr = pr; heartLift.at = now;
+  for (const c of [...(pr.cards || []), ...((pr.storage || {}).cards || [])]) {
+    if (!c || !c.hl || c.hl.theme !== 'heart' || c.hl.start) continue;
+    const H = c.hl; H.start = HEART_START;
+    if ((H.lv || 1) >= HEART_START) continue;
+    H.lv = HEART_START; H.k = Math.min(H.k || 0, HSOUL.need(HEART_START) - 1); c.tier = hsoulTier(H.lv);
+    if (game.toast) game.toast("The Goddess's Heart now beats at LV 6: one node lit on each of its six lines", HEART.col);
+    if (game.save) game.save();
+  }
+}
+{ const ok = collectionTick; collectionTick = game => { const r = ok(game); heartLiftCheck(game); return r; }; }
+// WHAT IT GIVES, IN PLAIN WORDS (2026-12-19, tester): each line's share at level L, the next node (its line, before → after, the
+// level it lights at), the kills to go, and why it is not working when it is not in its slot (heartWarn), for the store and its screen
+const heartLineVal = (L, i) => +(heartOnLine(L, i) * HEART.branches[i].per).toFixed(1);
+function heartNextNode(L) { const lv = heartNextAt(L), i = heartNodes(L) % HEART.branches.length; return { lv, B: HEART.branches[i], a: heartLineVal(L, i), b: heartLineVal(lv, i) }; }
+const heartNextLine = L => { const N = heartNextNode(L); return `Next node at LV ${N.lv}: ${N.B.name} +${N.a}% → +${N.b}%`; };
+function heartWarn(pr) {
+  if (!pr || heartCard(pr) || !(pr[HEART.key] || hsOwned(pr, 'heart'))) return '';
+  return hsOwned(pr, 'heart') ? 'Not in its slot: it gives nothing. Set it on the ∞ LEVEL tab' : "Open the goddess's letter in your mailbox to set the Heart";
+}
 // IT GROWS from every kill, like a level card in the deck
 { const base = hsoulGain; hsoulGain = (game, w, n) => {
   base(game, w, n); const pr = game.profile, c = heartCard(pr); if (!c || !(n > 0) || (pr.deck || []).includes(c.uid)) return;
@@ -118,9 +145,17 @@ const heartBuyBtn = () => ({ x: gdX0() + gdW() - 132, y: GD.y + GD.h - 62, w: 12
   drawHollowMini(c, x0, y0, 96, 140, now, own ? {} : { dim: false });
   const tx = x0 + 106, tw = W - 110;
   text("THE GODDESS'S HEART", tx, y0 + 10, '#ffd8ec', 10.5, 'left');
-  wrap('A level card with no rank. It sits in its own Heart slot and is never cast: six lines of light grow outward from it, Vigor, Might, Focus, Guard, Keen and Grace, and every few levels a new node lights on one of them, for good.', tw, 7.5)
-    .slice(0, 7).forEach((l, i) => text(l, tx, y0 + 28 + i * 11, '#e8dccb', 7.5, 'left'));
-  text('One of a kind. It grows with every kill, for ever.', tx, y0 + 112, '#c9b89a', 7, 'left');
+  // (2026-12-19, tester: "it feels like no value") the old words named lines it never had (Vigor, Might...): now it says plainly
+  // what it gives (at LV 6 when you buy it, or now), the next node, the kills to go, and a warning when it is not working
+  wrap('A level card with no rank, never cast. From its own Heart slot it helps everything else: six lines of light, and every few levels a new node lights on one of them, for good.', tw, 7.5)
+    .slice(0, 4).forEach((l, i) => text(l, tx, y0 + 26 + i * 10, '#e8dccb', 7.5, 'left'));
+  const hc = heartCard(pr), hL = hc ? hc.hl.lv || 1 : HEART_START, warn = heartWarn(pr);
+  text(hc ? `WHAT IT GIVES NOW · LV ${hL}` : own ? 'WHAT IT WILL GIVE' : `IT ARRIVES AT LV ${hL} AND GIVES`, tx, y0 + 70, '#ffd8ec', 7.5, 'left');
+  HEART.branches.forEach((Br, i) => { const v = heartLineVal(hL, i), s = `${Br.name} +${v}${Br.unit}`, x = tx + (i % 2) * (tw / 2), y = y0 + 82 + (i >> 1) * 10;
+    text(s, x, y, v ? '#ffe8f2' : '#8a7a84', fitSize(s, tw / 2 - 4, 7, 7), 'left'); });
+  text(heartNextLine(hL), tx, y0 + 116, '#ffc8e0', 7, 'left');
+  text(hc ? `${(hc.hl.k || 0).toLocaleString()} / ${HSOUL.need(hL).toLocaleString()} kills to LV ${hL + 1} · grows while in its slot` : 'One of a kind. It grows from every kill while in its slot.', tx, y0 + 127, '#c9b89a', 7, 'left');
+  if (warn) { ctx.fillStyle = 'rgba(60,30,10,0.85)'; rrect(ctx, tx - 4, y0 + 134, tw + 4, 14, 3); ctx.fill(); text(warn, tx, y0 + 141, '#ffc27a', fitSize(warn, tw - 4, 7.5, 7), 'left'); }
   const s = `${(pr.souls || 0).toLocaleString()} Souls`; text(s, tx, GD.y + GD.h - 50, '#9ff0d0', 8, 'left');
   const B = heartBuyBtn(), can = (pr.souls || 0) >= HEART.price;
   ctx.fillStyle = own ? 'rgba(40,60,50,0.9)' : can ? 'rgba(110,40,80,0.95)' : 'rgba(40,24,30,0.9)'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill();
@@ -290,7 +325,7 @@ function drawHeart(game, m, now) {
   const ink = c ? hsInk(c) : HS_INK.heart, t = now - (m.t0 || -1e9), E = (a, d) => heartEase(t, a, d);
   heartDepth(B, cx, cy, ink, now, { core: E(350, 450), out: E(700, 450), orb: [0, 1, 2].map(i => E(1050 + i * 180, 420)), t });
   ctx.save(); ctx.globalAlpha = E(0, 400); goldText("THE GODDESS'S HEART", VW / 2, PM.y + 10, 13, { spacing: 2, glow: hexA(ink.mid, 0.5) }); ctx.restore();
-  if (!c) { text(`Not yours yet: the goddess sells her heart for ${HEART.price.toLocaleString()} Souls (her store, HER HEART tab)`, VW / 2, cy + 74, '#e8dccb', 8); text('Esc: close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7); return; }
+  if (!c) { const warn = heartWarn(pr); if (warn) { const ww = ctw(warn, 8) + 20; ctx.fillStyle = 'rgba(20,10,6,0.9)'; rrect(ctx, VW / 2 - ww / 2, cy + 66, ww, 16, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,194,122,0.5)'; ctx.lineWidth = 1; rrect(ctx, VW / 2 - ww / 2 + 0.5, cy + 66.5, ww - 1, 15, 4); ctx.stroke(); } text(warn || `Not yours yet: the goddess sells her heart for ${HEART.price.toLocaleString()} Souls (her store, HER HEART tab)`, VW / 2, cy + 74, warn ? '#ffc27a' : '#e8dccb', 8); text('Esc: close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7); return; }
   const L = c.hl.lv || 1, nB = HEART.branches.length;
   HEART.branches.forEach((Br, b) => {
     const Rt = heartRoute(cx, cy, b, nB), lit = heartOnLine(L, b), at = 1500 + b * 110, lp = E(at, 420), tp = E(at + 330, 280);   // (this line runs out, then its tile opens)
@@ -303,8 +338,10 @@ function drawHeart(game, m, now) {
     if (tp > 0) { ctx.save(); ctx.globalAlpha = tp; ctx.translate(Rt.tile.x, Rt.tile.y); ctx.scale(0.85 + 0.15 * tp, 0.85 + 0.15 * tp); ctx.translate(-Rt.tile.x, -Rt.tile.y); heartTile(Br, lit, Rt.tile, ink, now, b); ctx.restore(); }
   });
   { const h = E(0, 450); ctx.save(); ctx.globalAlpha = h; ctx.translate(cx, cy); ctx.scale(0.6 + 0.4 * h, 0.6 + 0.4 * h); ctx.translate(-cx, -cy); heartHub(c, cx, cy, ink, now); ctx.restore(); }   // (the medallion rises first)
-  const nx = heartNextAt(L); ctx.save(); ctx.globalAlpha = E(2250, 400);
-  text(`${heartNodes(L)} nodes lit · the next lights at level ${nx} · ${(c.hl.k || 0).toLocaleString()} / ${HSOUL.need(L).toLocaleString()} kills`, VW / 2, PM.y + PM.h - 4, '#e8e2cf', 7);
+  ctx.save(); ctx.globalAlpha = E(2250, 400);
+  // (2026-12-19) the next node in plain words (its line, before → after), then the level, the kills to go and the nodes lit
+  text(heartNextLine(L), VW / 2, PM.y + PM.h - 15, '#ffc8e0', 7.5);
+  text(`LV ${L} · ${(c.hl.k || 0).toLocaleString()} / ${HSOUL.need(L).toLocaleString()} kills to LV ${L + 1} · ${heartNodes(L)} nodes lit`, VW / 2, PM.y + PM.h - 4, '#e8e2cf', 7);
   ctx.restore(); text(t < HEART_ANIM.end ? 'Any key: skip' : 'Its passives always count, from its own slot · Esc: close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 // the pause menu: HEART, under ASCENSION

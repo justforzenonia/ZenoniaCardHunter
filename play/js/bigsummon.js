@@ -20,8 +20,12 @@ const MILE = { s: 300, ss: 600 };   // miles for a card of your choice at S, or 
 const SOUL_BTN = { melt: { x: 22, y: 316, w: 40, h: 34, cx: 42, cy: 328, col: '#5ae0a8', key: 'KeyM' }, coin: { x: 70, y: 316, w: 40, h: 34, cx: 90, cy: 328, col: '#ffc21f', key: 'KeyB' } };
 const overBox = B => mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
 // every card id the save points at outside the card lists themselves (deck, spell keys, loadouts, locks, the fusion…)
+// (2026-12-13, the user: "cards i still have in inventory still arnt being sold": lists that only remember what you have SEEN are not use.
+// pr.invKnown, invextras.js's NEW-dot list, holds every card you have looked at, so every card looked kept and auto-sell's SELL BAG,
+// MELT SPARES, SELL CARDS, the market and engraving found no spares. glog is the activity log's text.)
+const SOUL_NOT_USE = new Set(['cards', 'storage', 'invKnown', 'glog']);
 function soulKeptUids(pr) {
-  const rest = {}; for (const k in pr) if (k !== 'cards' && k !== 'storage') rest[k] = pr[k];
+  const rest = {}; for (const k in pr) if (!SOUL_NOT_USE.has(k)) rest[k] = pr[k];
   return new Set(JSON.stringify(rest).match(/u[0-9a-z]{4,}/g) || []);
 }
 function soulSpares(pr) {

@@ -36,7 +36,10 @@ function hsGoldBox(g, x, y, w, h, ap, fill, edge) {
   (edge || ['#0a0100', '#f5dc7a', '#e6c64a', '#9d8546', '#1e0500']).forEach((col, i) => { g.fillStyle = col; g.fillRect(x + i * ap, y + i * ap, w - 2 * i * ap, h - 2 * i * ap); });
   g.fillStyle = fill; g.fillRect(x + 5 * ap, y + 5 * ap, w - 10 * ap, h - 10 * ap);
 }
-function makeHollowCard(theme) { const c = { uid: uid(), sp: HS_SPECIES[theme] || HSOUL.sp, tier: hsoulTier(1), hl: { lv: 1, k: 0 } }; if (theme && theme !== 'dark') c.hl.theme = theme; return c; }
+// (2026-12-19, lead's decision on the tester's "the Heart feels like no value") a kind may start above level 1: HS_START[theme]
+// (the Goddess's Heart: LV 6, one node lit on each of its six lines, heart.js); hl.start notes it, so a lift is done only once
+const HS_START = { heart: 6 };
+function makeHollowCard(theme) { const L = HS_START[theme] || 1, c = { uid: uid(), sp: HS_SPECIES[theme] || HSOUL.sp, tier: hsoulTier(L), hl: { lv: L, k: 0 } }; if (theme && theme !== 'dark') c.hl.theme = theme; if (L > 1) c.hl.start = L; return c; }
 // EACH LEVEL CARD IS UNIQUE (the user): one Fallen Goddess and one Holy Goddess at most, counting cards and Storage
 const hsOwned = (pr, theme) => [...(pr.cards || []), ...((pr.storage || {}).cards || [])].some(c => c && c.hl && hsTheme(c) === (theme || 'dark'));
 // THE HOLY GODDESS comes only by mail, one real calendar month after the save first met this (pr.hsStart: older saves had no

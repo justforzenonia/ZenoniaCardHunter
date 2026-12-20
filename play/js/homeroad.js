@@ -78,7 +78,12 @@ function roadRows(game) {
 function roadHere(game) {
   const w = roadWorld(game), p = w && w.player; if (!p || !w.overworld) return null;
   if (game.world && game.world.interior) return null;
-  if (typeof inTown === 'function' && inTown(p.x)) return 'home';
+  // (2026-12-19, tester: "Hearthvale says YOU ARE HERE in another town and won't let me travel") inTown() is true in every
+  // outpost town too, so they all counted as Hearthvale. An outpost town is now its own waystone's row (or nothing, if that
+  // waystone isn't found yet), and only Hearthvale itself, the east end of the map, is 'home'.
+  const O = typeof outpostAt === 'function' ? outpostAt(p.x) : null;
+  if (O) return 't' + O.i;
+  if (typeof TOWN_OX === 'number' && p.x >= TOWN_OX - 4) return 'home';
   for (const S of (typeof midStones === 'function' ? midStones(w) : [])) if (Math.hypot(S.x - p.x, S.y - p.y) < 90) return 'm' + S.key;
   for (const S of safePoints(w)) if (S && Math.hypot(S.x - p.x, S.y - p.y) < 90) return 's' + S.z;
   for (const H of homeStones(w)) if (H.town != null && Math.hypot(H.x - p.x, H.y - p.y) < 90) return 't' + H.town;

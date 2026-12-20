@@ -599,6 +599,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                         if not old or (E['days'], E['playMs']) < (old['days'], old.get('playMs') or 0):
                             L[rid] = { 'name': E['name'], 'cls': E['cls'], 'days': E['days'], 'playMs': E['playMs'], 'at': int(now), 'est': E['est'] }; changed = True
                         elif old.get('name') != E['name'] or old.get('cls') != E['cls']: old['name'], old['cls'] = E['name'], E['cls']; changed = True
+                    if rank_dedupe(R): changed = True
                     if changed:
                         rank_trim(R)
                         if KV_URL:
@@ -608,6 +609,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                             os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                             with open(tmp, 'w', encoding='utf-8') as o: json.dump(R, o)
                             os.replace(tmp, f)
+                # (a GET clears doubled rows from what it shows; they leave the stored board at the next share)
+                if method != 'POST': R = json.loads(json.dumps(R)); rank_dedupe(R)
                 rows = rank_journey(R)
                 place = next((i + 1 for i, (k, _) in enumerate(rows) if k == rid), 0) if ok_rid else 0
                 if method == 'POST': return out({ 'ok': True, 'place': place })
@@ -1116,6 +1119,29 @@ def rank_trim(R):   # each finish line keeps its best RANK_KEEP (fewest days, th
 
 
 RANK_LINES = ('story', 'lv100', 'ch6')
+
+
+# (2026-12-19, tester: "I pressed share twice and it added a new entry instead of updating my score") the id used to live on the
+# device only, so a hero shared from a new device, slot or cleared storage came back as a second row. The game now keeps the id in
+# the save; this clears the rows already doubled: a row whose name and class match another's, and whose every line is also on that
+# other row with the same days (the other has at least as many lines), is the same hero shared twice and is dropped.
+def rank_dedupe(R):
+    rows = {}
+    for line in RANK_LINES:
+        for rid, e in (R.get(line) or {}).items():
+            if isinstance(e, dict): rows.setdefault(rid, {})[line] = e
+    gone = set()
+    for a, A in rows.items():
+        for b, B in rows.items():
+            if a == b or b in gone or len(B) < len(A): continue
+            ea, eb = next(iter(A.values())), next(iter(B.values()))
+            if (ea.get('name'), ea.get('cls')) != (eb.get('name'), eb.get('cls')): continue
+            if all(line in B and B[line].get('days') == A[line].get('days') for line in A):
+                if len(B) == len(A) and (max(e.get('at') or 0 for e in B.values()), b) < (max(e.get('at') or 0 for e in A.values()), a): continue
+                gone.add(a); break
+    for rid in gone:
+        for line in RANK_LINES: (R.get(line) or {}).pop(rid, None)
+    return bool(gone)
 
 
 def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most lines reached, then fewest days to the last, then play

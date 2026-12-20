@@ -116,12 +116,25 @@ function fertilize(pr, P) { if (matHave(pr, M.fert) <= 0) return false; matGive(
 // ---------------------------------------------------------------- the menu
 function craftMenu() { return { type: 'craft', tab: 0, cur: 0, scroll: 0, pick: null }; }
 const crPieces = (pr, U) => pr.gear.filter(g => U.fit(g) && (!U.bag || !Object.values(pr.eq || {}).includes(g.uid)));
+// (2026-12-19, tester: "Sheathe Stone XL vanished from MATERIALS") a late row used to show only while you held its output or a
+// direct ingredient. Now it also stays listed once you have made it (pr.crafted, kept from now on; for older saves a honed piece
+// counts for the stone its rank takes), and it shows when you hold an ingredient of one of its ingredients (one step down the
+// chain: Halcon or Lava Stone for Orcon, so the XL stone). Rows you can't make yet stay greyed.
+const CR_MAKES = {};
+for (const R of CRAFT_LIST[0]) (CR_MAKES[R.out] = CR_MAKES[R.out] || []).push(R);
+const CR_HONE = [M.sheS, M.sheM, M.sheL, M.sheXL];
+function crShown(pr, R) {
+  if (!R.late || matHave(pr, R.out) > 0 || (pr.crafted || {})[R.out]) return true;
+  if (CR_HONE.includes(R.out) && (pr.gear || []).some(g => g.honed && CR_HONE[crBand(g.tier)] === R.out)) return true;
+  return R.need.some(([r]) => matHave(pr, r) > 0 || (CR_MAKES[r] || []).some(S => S.need.some(([q]) => matHave(pr, q) > 0)));
+}
+const crMark = (pr, r) => { (pr.crafted = pr.crafted || {})[r] = true; };
 function craftRows(game, m) {
   const pr = game.profile;
   if (m.pick) return crPieces(pr, m.pick).map(g => { const need = m.pick.need(g); return { ref: g, need, icon: g.icon, name: g.name, sub: need.length ? crNeedText(pr, need) : `${SLOT_LABEL[g.slot]} · rank ${RANKS[g.tier]}`, dim: !crCan(pr, need), col: rankColor(g.tier), right: Object.values(pr.eq || {}).includes(g.uid) ? 'WORN' : '' }; });
   if (m.tab === 4) return CR_BOOK.map(r => ({ icon: matIcon(r), name: `${matName(r)}  ×${matHave(pr, r)}`, sub: `From: ${CR_FROM[r] || 'Crafted'}${craftUses(r) ? `  ·  Makes: ${craftUses(r)}` : ''}`, dim: !matHave(pr, r) }));
   if (m.tab === 2) return CR_UPS.map(U => ({ up: U, icon: U.stone ? matIcon(U.stone) : ITEM2_BASE + (U.icon || (U.id === 'salvage' ? 939 : U.id === 'polish' ? M.supp : M.mirror)), name: U.name, sub: U.desc, right: `${crPieces(pr, U).length} pieces`, rightCol: '#c9c1a8', dim: !crPieces(pr, U).length }));
-  return CRAFT_LIST[m.tab].filter(R => !R.late || matHave(pr, R.out) > 0 || R.need.some(([r]) => matHave(pr, r) > 0)).map(R => ({ recipe: R, icon: R.gear ? (GEAR_SLOTS.includes(R.gear) ? SLOT_GHOST[R.gear] : 0) : matIcon(R.out), name: R.gear ? `${RANKS[R.tier]} ${SLOT_LABEL[R.gear]}` : `${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, col: R.gear ? rankColor(R.tier) : null, sub: crNeedText(pr, R.need), right: R.gold ? `${R.gold} G` : '', rightCol: (pr.gold || 0) >= (R.gold || 0) ? '#ffd23f' : '#ff8a8a', dim: !crCan(pr, R.need, R.gold) }));
+  return CRAFT_LIST[m.tab].filter(R => crShown(pr, R)).map(R => ({ recipe: R, icon: R.gear ? (GEAR_SLOTS.includes(R.gear) ? SLOT_GHOST[R.gear] : 0) : matIcon(R.out), name: R.gear ? `${RANKS[R.tier]} ${SLOT_LABEL[R.gear]}` : `${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, col: R.gear ? rankColor(R.tier) : null, sub: crNeedText(pr, R.need), right: R.gold ? `${R.gold} G` : '', rightCol: (pr.gold || 0) >= (R.gold || 0) ? '#ffd23f' : '#ff8a8a', dim: !crCan(pr, R.need, R.gold) }));
 }
 function craftMake(game, R) {
   const pr = game.profile; if (!crCan(pr, R.need, R.gold || 0)) { game.toast('Missing materials: open the BOOK tab to see where they come from', '#ff8a8a'); return; }
@@ -129,7 +142,7 @@ function craftMake(game, R) {
   if (R.gear) {
     const g = makeGear(R.gear, R.tier, pr.cls); if (!g.q) gearQuality(g, 1); if (!g.set && Math.random() < CRAFT.setChance) g.set = pick(Object.keys(GEAR_SETS));
     pr.gear.push(g); game.toast(`Forged ${g.name}${g.set ? ` (${GEAR_SETS[g.set].name} set)` : ''}! It's in your bag`, '#ffd27a');
-  } else { matGive(pr, R.out, R.n || 1); game.toast(`Made ${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, '#ffd27a'); }
+  } else { matGive(pr, R.out, R.n || 1); crMark(pr, R.out); game.toast(`Made ${matName(R.out)}${R.n ? ` ×${R.n}` : ''}`, '#ffd27a'); }
   game.save();
 }
 function updateCraft(game, m) {
@@ -139,7 +152,8 @@ function updateCraft(game, m) {
   if (!nav.ok || !r) return;
   if (m.pick) {
     if (!crCan(pr, r.need)) { game.toast('Missing materials: open the BOOK tab to see where they come from', '#ff8a8a'); return; }
-    r.need.forEach(([q, n]) => matGive(pr, q, -n)); game.toast(m.pick.apply(pr, r.ref), '#ffd27a'); game.save(); game.refreshPlayer(); return;
+    // (2026-12-19) a stone or scroll used here keeps its recipe listed too (crShown)
+    r.need.forEach(([q, n]) => { matGive(pr, q, -n); crMark(pr, q); }); game.toast(m.pick.apply(pr, r.ref), '#ffd27a'); game.save(); game.refreshPlayer(); return;
   }
   if (r.up) { if (crPieces(pr, r.up).length) { m.pick = r.up; m.cur = 0; m.scroll = 0; } else game.toast('No piece of gear fits that', '#c9c1a8'); return; }
   if (r.recipe) craftMake(game, r.recipe);

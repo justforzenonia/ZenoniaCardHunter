@@ -32,7 +32,8 @@ function midStones(w) {
       if (GT) at = findOpen(w, (R.ox + GT.w[0]) * T + 8, (R.oy + GT.w[1]) * T + 8);
       for (let i = 0; i < 400 && !at; i++) {
         const x = (R.ox + R.w * 0.3 + r() * R.w * 0.4) * T, y = (R.oy + 4 + r() * Math.max(2, R.h - 8)) * T;
-        if (mapReach(w.map, x, y) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)
+        // (2026-12-21: never inside a side room, a camp, cache, ruin or Alpha's den: the Dusk Woods stone stood in a den)
+        if (mapReach(w.map, x, y) && !(typeof pocketAt === 'function' && pocketAt(R, x, y)) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)
           && mapReach(w.map, x + 60, y) && !w.blocked(x + 60, y) && !mapSolidAt(w.map, x + 60, y - 12)) at = { x, y };
       }
       if (!at) at = findOpen(w, (R.ox + R.w / 2) * T, (R.oy + R.h / 2) * T);

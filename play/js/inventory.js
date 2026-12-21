@@ -1083,6 +1083,21 @@ function drawGoodsPage(game, m, now) {
     inkWrap(H ? `${H.desc}${H.hunger ? ` · +${H.hunger} hunger · Enter / click again: eat` : ''}` : goodsInfo(e.idx) + (GOODS_USE[e.it.sub] ? ' · Enter / click again: use' : ''), PAGE_L.x + 16, y0 + 22, PAGE_L.w - 32, 7.5, '#2a5a8a', 10);
   }
 }
+// an item in short (2026-12-21, the bag's details): its numbers, and its bonus powers by name only
+function gearShort(g) {
+  const s = g.stats || {}, n = [];
+  if (g.sock) n.push('◆ socketed');
+  if (g.q) n.push(`${'★'.repeat(g.q)} ${GEAR_QUALITY[g.q].name}`);
+  if (s.atk) n.push(`+${s.atk} ATK`);
+  if (s.hp) n.push(`+${s.hp} HP`);
+  if (s.def) n.push(`+${s.def} DEF`);
+  if (s.spd) n.push(`+${s.spd} SPD`);
+  if (s.crit) n.push(`+${s.crit}% CRIT`);
+  if (s.mp) n.push(`+${s.mp} MP`);
+  if (g.dur != null && typeof gearDurMax === 'function') n.push(g.dur <= 0 ? 'BROKEN: half stats' : `Durability ${Math.ceil(g.dur)}/${gearDurMax(g)}`);
+  const p = (g.bonus || []).filter(b => PASSIVES[b.id]).map(b => PASSIVES[b.id].name);
+  return { nums: n.join(' · '), powers: p.length ? `Powers: ${p.join(' · ')}` : '' };
+}
 function drawBagPage(game, m, now) {
   if (m.slotFilter === 'goods') return drawGoodsPage(game, m, now);
   const pr = game.profile, list = sortedGear(pr, m.slotFilter), G = BAG_GRID;
@@ -1098,7 +1113,10 @@ function drawBagPage(game, m, now) {
   const g = list[m.cur];
   const y0 = G.y + G.rows * G.cs + 2;
   ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, PAGE_L.x + 10, y0, PAGE_L.w - 20, PAGE_L.y + PAGE_L.h - y0 - 8, 4); ctx.fill();
-  if (!g || !g.set) {   // (a set piece needs this row for its set; the keys are in the bar below either way)
+  // (2026-12-21, the user: "words are over lapping in bag equipment" / "it gets over lapped ... in phone": on a phone the key strip
+  // at the foot already shows F and G, so this row gives its room to the item's lines; on a computer a set piece takes it too)
+  const keysRow = (!g || !g.set) && !(typeof TOUCH !== 'undefined' && TOUCH.on);
+  if (keysRow) {
     ink(m.slotFilter ? 'click here: show all' : 'F: filter by slot', PAGE_L.x + 14, 304, INK_SOFT, 7);
     ink('G / click: GOODS ▸', PAGE_L.x + PAGE_L.w - 16, 304, '#2a7a2a', 7, 'right');
   }
@@ -1111,9 +1129,18 @@ function drawBagPage(game, m, now) {
     let nm = g.name; if (textW(nm, nsz) > room) { while (nm.length > 1 && textW(nm + '…', nsz) > room) nm = nm.slice(0, -1); nm = nm.trimEnd() + '…'; }
     ink(nm, PAGE_L.x + 16, y0 + 9, INK, nsz);
     ink(rk, PAGE_L.x + PAGE_L.w - 16, y0 + 9, rankColor(g.tier, now), 8, 'right');
-    let yy = inkWrap((g.sock ? ['◆ socketed'] : []).concat(gearLines(g)).join(' · '), PAGE_L.x + 16, y0 + 22, PAGE_L.w - 32, 7.5, '#2a5a8a', 10);
-    if (g.set) yy = inkWrap(setLine(pr, g.set), PAGE_L.x + 16, yy, PAGE_L.w - 32, 6.8, '#7a3ac8', 9);
-    if (cur && cur !== g && yy < 300) { let L = gearLines(cur).slice(0, 3); while (L.length > 1 && textW(`Equipped: ${L.join(' · ')}`, 7, false) > PAGE_L.w - 32) L = L.slice(0, -1); ink(`Equipped: ${L.join(' · ')}`, PAGE_L.x + 16, yy, INK_SOFT, 7, 'left', false); }
+    // (2026-12-21) the lines were the long ones (every bonus power's whole sentence), wrapped with no end: a 4th line ran over the
+    // F / G row, and with a phone's bigger letters a 5th ran out of the box. Now: the numbers on one or two lines, the bonus powers by
+    // name only (their full wording is in ALL STATS, C), the set, then Equipped. Each takes only the lines left above the bottom.
+    const X = PAGE_L.x + 16, W = PAGE_L.w - 32, bottom = keysRow ? 298 : PAGE_L.y + PAGE_L.h - 12;
+    const lh = (sz, base) => base * (typeof setTextPx === 'function' ? setTextPx(fontPx(sz)) / fontPx(sz) : 1);
+    const fit = (y, sz, base) => Math.floor((bottom - y) / lh(sz, base)) + 1;
+    // (on a phone the lines sit a little closer, so a 4th fits: the set, or what you wear now)
+    const big = typeof TOUCH !== 'undefined' && TOUCH.on, LH = big ? 9.2 : 10, S = gearShort(g); let yy = y0 + (big ? 20 : 22);
+    yy = inkWrap(S.nums, X, yy, W, 7.5, '#2a5a8a', LH, { max: Math.max(1, Math.min(2, fit(yy, 7.5, LH))) });
+    if (S.powers && fit(yy, 7.5, LH) >= 1) yy = inkWrap(S.powers, X, yy, W, 7.5, '#7a5a1a', LH, { max: 1 });
+    if (g.set && fit(yy, 7, LH) >= 1) yy = inkWrap(setLine(pr, g.set), X, yy, W, 7, '#7a3ac8', LH, { max: 1 });
+    if (cur && cur !== g && fit(yy, 7, LH) >= 1) inkWrap(`Equipped: ${gearShort(cur).nums}`, X, yy, W, 7, INK_SOFT, LH, { max: 1 });
   }
 }
 

@@ -44,6 +44,7 @@ function csheetStats(pr) {
   } };
 }
 const CSHEET_MAIN = ['hp', 'mp', 'atk', 'def', 'spd', 'crit'];
+const CSHEET_SHORT = { hp: 'HP', mp: 'MP', atk: 'ATK', def: 'DEF', spd: 'SPD', crit: 'CRIT' };   // (a stat box's name when the full one doesn't fit)
 const CSHEET_GROUPS = [
   [['OFFENSE', ['atk', 'patk', 'mamp', 'crit', 'aspd']], ['RECOVERY', ['regen', 'mpregen', 'vamp']], ['MOVEMENT', ['spd', 'move']]],
   [['DEFENSE', ['hp', 'mp', 'def', 'guard', 'dodge', 'shield', 'thorns', 'last']]],
@@ -74,8 +75,16 @@ drawEquipPage = function (game, m, now) {
     const up = pr.gear.some(it => it.slot === slot && it !== g && isUpgrade(pr, it));
     drawGearSlot(g, x, y, EQ_S, now, { up, sel: m.tab === 'bag' && m.slotFilter === slot, slot });
     const lx = x + EQ_S + 4, room = CSHEET.gear.dx - EQ_S - 6;
-    const sl = String(SLOT_LABEL[slot]); ink(csFit(sl.charAt(0) + sl.slice(1).toLowerCase(), room + 4, 7), lx, y + 11, '#d8c8a8', 7, 'left');
-    ink(g ? csFit(g.name, room, 7) : 'empty', lx, y + 23, g ? '#ffffff' : '#a89a80', 7, 'left', false);
+    const sl = String(SLOT_LABEL[slot]), big = typeof TOUCH !== 'undefined' && TOUCH.on;
+    // (2026-12-21: on a phone the bigger letters cut a name to "Swift J…": there it is put on two lines under the slot's name)
+    ink(csFit(sl.charAt(0) + sl.slice(1).toLowerCase(), room + 4, 7), lx, y + (big ? 8 : 11), '#d8c8a8', 7, 'left');
+    if (g && big) {   // (two lines; a word too long for its line is cut with …, so it never runs onto the next slot's icon)
+      const L = wrap(g.name, room, 7); let l2 = L.slice(1).join(' ');
+      const two = [csFit(L[0] || '', room, 7)].concat(l2 ? [csFit(l2, room, 7)] : []);
+      if (L.length > 1 && two[0] !== L[0] && !two[1].endsWith('…')) two[1] = csFit(two[1] + '…', room, 7);
+      two.forEach((s, i) => ink(s, lx, y + 18 + i * 11, '#ffffff', 7, 'left', false));
+    }
+    else ink(g ? csFit(g.name, room, 7) : 'empty', lx, y + 23, g ? '#ffffff' : '#a89a80', 7, 'left', false);
   }
   // main stats: six tiles
   sectionHead('MAIN STATS', CSHEET.tiles.y - 9);
@@ -84,11 +93,22 @@ drawEquipPage = function (game, m, now) {
   CSHEET_MAIN.forEach((id, i) => {
     const x = X0 + (i % 3) * (T.w + T.gap), y = T.y + Math.floor(i / 3) * (T.h + T.gap), [name, v, col] = R[id];
     inset3D(x, y, T.w, T.h);
-    ink(name.replace('Max ', ''), x + 5, y + T.h / 2 + 0.5, '#d8c8a8', 7, 'left', false);
-    ink(String(v), x + T.w - 5, y + T.h / 2 + 0.5, col || '#ffffff', 9.5, 'right');
-    const d = R2 ? parseFloat(R2[id][1]) - parseFloat(v) : 0;
-    if (d) { const vw = textW(String(v), 9.5), ds = (d > 0 ? '+' : '−') + (Math.abs(d) < 10 && Math.abs(d) % 1 ? Math.abs(d).toFixed(1) : Math.round(Math.abs(d))) + (String(v).endsWith('%') ? '%' : '');
-      ink(ds, x + T.w - 9 - vw, y + T.h / 2 + 0.5, d > 0 ? '#8fffa0' : '#ff9a8a', 7.5, 'right'); }
+    // (2026-12-21, the user: the bag "gets over lapped by the menu to the right in phone": with a phone's bigger letters the gain
+    // (+8.6) was drawn over the name, "Atta+8.6". The name, the gain and the value are measured first: the name goes short (ATK)
+    // when they don't fit, and if even that doesn't fit while a gain shows, the gain takes the name's place)
+    const d = R2 ? parseFloat(R2[id][1]) - parseFloat(v) : 0, vw = textW(String(v), 9.5);
+    const ds = d ? (d > 0 ? '+' : '−') + (Math.abs(d) < 10 && Math.abs(d) % 1 ? Math.abs(d).toFixed(1) : Math.round(Math.abs(d))) + (String(v).endsWith('%') ? '%' : '') : '';
+    const dw = ds ? textW(ds, 7.5) + 4 : 0, room = T.w - 10 - vw - dw - 3;
+    let nm = name.replace('Max ', ''); if (textW(nm, 7, false) > room) nm = CSHEET_SHORT[id] || nm;
+    const cy = y + T.h / 2 + 0.5;
+    if (!ds || textW(nm, 7, false) <= room) {
+      ink(csFit(nm, T.w - 14 - vw - dw, 7), x + 5, cy, '#d8c8a8', 7, 'left', false);
+      ink(String(v), x + T.w - 5, cy, col || '#ffffff', 9.5, 'right');
+      if (ds) ink(ds, x + T.w - 9 - vw, cy, d > 0 ? '#8fffa0' : '#ff9a8a', 7.5, 'right');
+    } else {   // (no room for name, gain and value: the short name and the value you would have, ▲ green or ▼ red)
+      ink(CSHEET_SHORT[id] || nm, x + 5, cy, '#d8c8a8', 7, 'left', false);
+      ink((d > 0 ? '▲' : '▼') + String(R2[id][1]), x + T.w - 5, cy, d > 0 ? '#8fffa0' : '#ff9a8a', 9.5, 'right');
+    }
   });
   // passives, two columns, and the ALL STATS button
   const pas = Object.entries(S.st.passives).sort((a, b) => b[1] / PASSIVES[b[0]].cap - a[1] / PASSIVES[a[0]].cap);

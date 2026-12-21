@@ -1124,10 +1124,26 @@ function ocaveEdges(M, keep) {
   const re = rcRuinsEnter;
   rcRuinsEnter = (game, C) => { const M = MAPS['cave' + (C.ri % 4)]; if (M && !M.ocEdges) ocaveEdges(M, M.entry); return re(game, C); };
 }
+// THE DARK PITS (2026-12-21, the user: "dont use those black circles add to exclude list like the fire"): the twilight caves'
+// big dark ovals (bank 214) are not drawn (world.js FIRE_BANKS), so the cells under them that were walled off as a pit open
+// up again where their tile is one of this map's own floor tiles (a wall tile under a pit stays a wall)
+function ocaveOpenPits(M) {
+  const W = M.w, H = M.h, floor = new Set();
+  for (let i = 0; i < W * H; i++) if (!M.solid[i] && !(M.overlay[i] & 0xff)) floor.add(M.ground[i] & 0xff);
+  for (const e of M.objA || []) {
+    if (+e[0] !== 214) continue; const r = objRec('214', e[1]); if (!r) continue;
+    const x0 = e[2] + r[4], y0 = e[3] + r[5];
+    for (let y = Math.max(0, Math.floor(y0 / T)); y <= Math.min(H - 1, Math.floor((y0 + r[3] - 1) / T)); y++)
+      for (let x = Math.max(0, Math.floor(x0 / T)); x <= Math.min(W - 1, Math.floor((x0 + r[2] - 1) / T)); x++) {
+        const i = y * W + x; if (M.solid[i] && !(M.overlay[i] & 0xff) && floor.has(M.ground[i] & 0xff)) M.solid[i] = 0;
+      }
+  }
+}
 function ocaveBuild(src, name) {
   const O = D.world.maps[src], W = O.w, H = O.h, M = blankMap(W, H, O.tileset, 0);
   M.ground = O.ground.slice(); M.overlay = O.overlay.slice(); M.solid = O.solid.slice(); M.filler = O.filler || M.filler;
   M.objA = (O.objA || []).map(o => o.slice()); M.objB = (O.objB || []).map(o => o.slice());
+  ocaveOpenPits(M);
   ocaveFillNotches(M);
   ocaveVoid(M);
   ocaveEdges(M);
@@ -2728,7 +2744,8 @@ function midStones(w) {
       if (GT) at = findOpen(w, (R.ox + GT.w[0]) * T + 8, (R.oy + GT.w[1]) * T + 8);
       for (let i = 0; i < 400 && !at; i++) {
         const x = (R.ox + R.w * 0.3 + r() * R.w * 0.4) * T, y = (R.oy + 4 + r() * Math.max(2, R.h - 8)) * T;
-        if (mapReach(w.map, x, y) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)
+        // (2026-12-21: never inside a side room, a camp, cache, ruin or Alpha's den: the Dusk Woods stone stood in a den)
+        if (mapReach(w.map, x, y) && !(typeof pocketAt === 'function' && pocketAt(R, x, y)) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)
           && mapReach(w.map, x + 60, y) && !w.blocked(x + 60, y) && !mapSolidAt(w.map, x + 60, y - 12)) at = { x, y };
       }
       if (!at) at = findOpen(w, (R.ox + R.w / 2) * T, (R.oy + R.h / 2) * T);

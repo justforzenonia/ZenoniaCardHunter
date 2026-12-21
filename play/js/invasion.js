@@ -53,6 +53,15 @@ Object.assign(INV.champ, { powMin: 0.7, powMax: 1.35, hpMin: 0.6, bossGap: 600, 
 // it stands, gear, titles and blessings included: mirror is how much of each of your stats it takes; skillMin, the least
 // fighting sense it has, whatever your league; gentle, how much softer it is after two champions in a row beat you.)
 Object.assign(INV.champ, { mirror: { hp: 1.05, atk: 1, def: 1, crit: 1, spd: 1, mp: 1, spellAmp: 1, cdr: 1 }, skillMin: 1.2, gentle: 0.9 });
+// HALF A HUNTER (2026-12-21, the user said BUILD IT to "when playing invasion offline make the fallen appear more frequent and
+// make it count for .5 of a real person"). With the pact sealed OFFLINE (game.inv.offline) the once-a-minute roll is offMul times
+// as likely (1 in 6 becomes 1 in 2; a Blood Moon's 1 in 3 becomes certain) and the quiet start is offGrace (1 minute, not 2).
+// worth: every Fallen Champion, online or offline, counts half a living invader: invasions, survived (the 100 goal, the
+// milestone titles, the Seal Armoury letter), the WINS total and the board (posted rounded down). rp went 5 -> 8 (half of 15,
+// rounded up); seals are 1, then 2, then 1 ... (half of 3 on average, champSeal); gold was already half.
+Object.assign(INV.champ, { offMul: 3, offGrace: 60000, worth: 0.5, rp: 8 });
+// a count that can hold a half: 12 or 12.5
+const invNum = n => { n = n || 0; return Number.isInteger(n) ? String(n) : n.toFixed(1); };
 // (grace, 2026-12-03: how long a silent player is waited for before the hunt counts them as gone; quiet: after this long
 // without the host's world, the invader's screen says it is reconnecting)
 INV.grace = 15000; INV.quiet = 3000;
@@ -230,12 +239,12 @@ function invChampFrame(game, dt) {
   if (!(I && I.open) || !p || game.menu || (game.net && (game.net.role === 'guest' || game.net.duel))) return;
   // (2026-12-19: the grace and the roll are on the trip's clock, invClock, so a new game.inv no longer starts them again)
   const C = invClock(game);
-  if (C.champAt == null) C.champAt = now + INV.champ.grace;
+  if (C.champAt == null) C.champAt = now + (I.offline ? INV.champ.offGrace : INV.champ.grace);
   if (now < C.champAt || now < (I.coolUntil || 0)) return;
   if (p.dead || !w.overworld || w.interior || w.cave || w.rift || inTown(p.x) || !invChampCalm(game)) return;
   if ((C.rollT = (C.rollT || 0) + dt) < INV.champ.roll) return;
   C.rollT = 0;
-  if (Math.random() < INV.champ.chance) invOmenStart(game);
+  if (Math.random() < Math.min(1, INV.champ.chance * (I.offline ? INV.champ.offMul : 1))) invOmenStart(game);
 }
 // why no champion can come right now, in a few calm words ('' when one may: the pause menu's THE PACT row shows it, 2026-12-19,
 // tester: "offline invaders never come"). The same checks as invChampFrame, in the same order (the menu itself left out).
@@ -243,7 +252,7 @@ function invChampWhy(game) {
   const I = game && game.inv, w = game && game.world, p = w && w.player, now = performance.now();
   if (!(I && I.open) || !p || invLive(game) || game.invOmen || (game.net && (game.net.role === 'guest' || game.net.duel))) return '';
   const C = invClock(game);
-  if (C.champAt != null && now < C.champAt) return 'Champions wait: the first 2 minutes';
+  if (C.champAt != null && now < C.champAt) return I.offline ? 'Champions wait: the first minute' : 'Champions wait: the first 2 minutes';
   if (now < (I.coolUntil || 0)) return 'Champions wait: resting after a hunt';
   if (p.dead) return 'Champions wait: you are down';
   if (!w.overworld || w.interior || w.cave || w.rift) return 'Champions wait: only out in the open';
@@ -514,10 +523,11 @@ function invEnd(game, winner, why) {
   for (const x of [p, a]) if (x && x.status) { delete x.status.poison; delete x.status.burn; }
   if (p) p.invuln = Math.max(p.invuln || 0, 2500);
   if (a) { a.invDone = true; a.invuln = 1e9; }
-  const pr = game.profile, P = invPr(pr); P.fights++;
+  const pr = game.profile, P = invPr(pr), one = D.champ ? INV.champ.worth : 1;
+  P.fights = (P.fights || 0) + one;
   // (defLive: living invaders only, for the DEFENDERS board; the user, 2026-12-07: "only live")
   if (hostWon && !D.champ) P.defLive = (P.defLive || 0) + 1;
-  if (hostWon) { P.survived++; invLog(pr, { k: 's', who: D.name, lv: D.ilv, champ: !!D.champ, dmg: D.dmg.h }); invPay(game, pr, true, !!D.champ); } else invLoserSeal(game, pr);
+  if (hostWon) { P.survived = (P.survived || 0) + one; invLog(pr, { k: 's', who: D.name, lv: D.ilv, champ: !!D.champ, dmg: D.dmg.h }); invPay(game, pr, true, !!D.champ); } else invLoserSeal(game, pr);
   // (two champions in a row beating you make the next one gentler: invChampStart)
   if (D.champ) P.champLoss = hostWon ? 0 : (P.champLoss || 0) + 1;
   invTune(game, { side: 'h', champ: !!D.champ, won: hostWon, why, dur: INV.time - D.t, dealt: D.dmg.h, taken: D.dmg.i, foeLv: D.ilv, pow: D.pow, skill: D.skill });
@@ -555,7 +565,9 @@ const invToday = () => typeof dayNo === 'function' ? dayNo() : Math.floor(Date.n
 function invPay(game, pr, survived, champ) {
   const P = invPr(pr), g = (champ ? INV.champ.gold : INV.gold)(pr.lv || 1), rp = champ ? INV.champ.rp : INV.rp;
   const first = P.sealDay !== invToday(); P.sealDay = invToday();
-  let seals = (champ ? INV_SEALS.champ : INV_SEALS.player) * (first ? 2 : 1);
+  // (a champion: 1 seal, then 2, then 1 ..., half a living player's 3 on average)
+  if (champ) P.champSeal = !P.champSeal;
+  let seals = (champ ? (P.champSeal ? INV_SEALS.champ : INV_SEALS.champ + 1) : INV_SEALS.player) * (first ? 2 : 1);
   pr.gold = (pr.gold || 0) + g;
   if (typeof pvpOf === 'function') { const V = pvpOf(pr); V.rp = (V.rp || 0) + rp; }
   const S = { won: true, gold: g, rp, first, at: performance.now() };
@@ -568,8 +580,9 @@ function invPay(game, pr, survived, champ) {
     } catch (e) { console.warn('champion gear', e); }
   }
   // (a milestone just reached: its title comes by the titles' own check, its seals here)
-  const key = survived ? 's' : 'i', n = survived ? P.survived : P.wins, M = INV_MILES.find(x => x.n === n);
-  if (M) { seals += M.seals; S.mile = `${n} ${survived ? 'survived' : 'victories'}: the title ${INV_MILE_NAMES[key][INV_MILES.indexOf(M)]}`; }
+  // (a champion moves the count by half, so a milestone is met when the count steps over it, not only onto it)
+  const key = survived ? 's' : 'i', n = survived ? P.survived : P.wins, was = n - (champ && survived ? INV.champ.worth : 1), M = INV_MILES.find(x => was < x.n && n >= x.n);
+  if (M) { seals += M.seals; S.mile = `${M.n} ${survived ? 'survived' : 'victories'}: the title ${INV_MILE_NAMES[key][INV_MILES.indexOf(M)]}`; }
   P.seals = (P.seals || 0) + seals; S.seals = seals;
   game.invSpoils = S;
   invBoardPost(game);
@@ -943,7 +956,7 @@ function drawInvRecords(game, m, now, P) {
   const box = (x, label, n, col) => {
     ctx.fillStyle = 'rgba(40,8,12,0.9)'; rrect(ctx, x, P.y + 32, 118, 34, 3); ctx.fill();
     ctx.strokeStyle = 'rgba(176,36,42,0.7)'; ctx.lineWidth = 0.7; rrect(ctx, x + 0.5, P.y + 32.5, 117, 33, 3); ctx.stroke();
-    text(String(n), x + 59, P.y + 45, col, 13); text(label, x + 59, P.y + 59, '#d8c8c0', 7.5);
+    text(invNum(n), x + 59, P.y + 45, col, 13); text(label, x + 59, P.y + 59, '#d8c8c0', 7.5);
   };
   box(P.x + 18, 'INVASIONS', PP.fights || 0, '#ff8a7a'); box(P.x + P.w - 136, 'WINS', invWinsAll(PP), '#ffd76a');
   for (const B of invRecTabs(P)) {
@@ -1028,7 +1041,7 @@ function invShareToggle(game, m) {
 // (fail: the ranking board, rank.js rankInvShare, shows the error on its own screen instead of a toast)
 function invBoardPost(game, then, fail) {
   const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
-  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: invWinsAll(P), dl: P.defLive || 0, inv: P.wins || 0, cls: String(pr.cls || 0), look: invLookFlat(pr) })
+  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: Math.floor(invWinsAll(P)), dl: P.defLive || 0, inv: P.wins || 0, cls: String(pr.cls || 0), look: invLookFlat(pr) })
     .then(() => { if (then) then(); })
     .catch(e => { if (fail) { fail(String(e.message || e)); return; } if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
 }
@@ -1296,7 +1309,7 @@ function drawInvPact(game, m, now) {
   // last line was wider than the page. Each bar's note now has its own line under it, the long line wraps, and the lines sit a
   // little closer to make room.)
   const bar = (y, label, n, col, dark, key) => {
-    text(label, P.x + 22, y, '#d8c8c0', 7.5, 'left'); text(`${Math.min(n, INV.goal)} / ${INV.goal}`, P.x + P.w - 22, y, col, 7.5, 'right');
+    text(label, P.x + 22, y, '#d8c8c0', 7.5, 'left'); text(`${invNum(Math.min(n, INV.goal))} / ${INV.goal}`, P.x + P.w - 22, y, col, 7.5, 'right');
     ctx.fillStyle = dark; ctx.fillRect(P.x + 22, y + 6, P.w - 44, 4); ctx.fillStyle = col; ctx.fillRect(P.x + 22, y + 6, Math.round((P.w - 44) * Math.min(1, n / INV.goal)), 4);
     // (the milestones: a notch at 10, 25, 50 and 75, lit once reached, and the next one named beside the label)
     for (const M of INV_MILES) { const x = Math.round(P.x + 22 + (P.w - 44) * M.n / INV.goal), got = n >= M.n; ctx.fillStyle = '#0a0204'; ctx.fillRect(x - 2, y + 4, 5, 8); ctx.fillStyle = got ? col : '#6a5a58'; ctx.fillRect(x - 1, y + 5, 3, 6); ctx.fillStyle = got ? '#fff3c0' : '#9a8a88'; ctx.fillRect(x, y + 6, 1, 1); }

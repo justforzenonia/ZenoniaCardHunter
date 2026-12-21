@@ -464,7 +464,9 @@ function objRec(bank, fi = 0, t = null) {
 // Map objects are positioned by their origin; frame offsets place the sprite.
 // No fire in the world: torches & campfires (020), fire pots & braziers (037), flames (051), fireplaces & bonfires (061)
 // and fire pillars (297) are left out of every map.
-const FIRE_BANKS = new Set(['020', '037', '051', '061', '297']);
+// (2026-12-21, the user: "dont use those black circles add to exclude list like the fire": the big dark pits of the original
+// twilight caves (214) are left out too; origcaves.js ocaveOpenPits makes the floor under them walkable)
+const FIRE_BANKS = new Set(['020', '037', '051', '061', '297', '214']);
 function makeMapObject([bank, fi, x, y, solid]) {
   if (FIRE_BANKS.has(pad3(bank))) return null;
   const o = { bank: pad3(bank), fi, x, y };
@@ -1927,6 +1929,10 @@ function mapWorld(key, bounds) {
   const w = newWorld(b);
   w.map = map;
   w.bg = renderMapBg(map);
+  // (2026-12-21, the user: "are some caves just black? with no tiles?": the first visit to a cave whose tiles had not finished
+  // loading drew a floor with no tiles, black till the next visit. The floor is drawn again the moment its tiles arrive.)
+  { const art = map.tileset != null && D.world.tilesets[map.tileset] ? img(D.world.tilesets[map.tileset]) : null, bg0 = w.bg;
+    if (art && !(art.complete && art.naturalWidth)) art.addEventListener('load', () => { if (w.map === map && w.bg === bg0) w.bg = renderMapBg(map); }, { once: true }); }
   w.bgX = 0; w.bgY = 0;
   w.objects = map.objB.map(makeMapObject).filter(Boolean);
   for (const o of w.objects) if (isDeckObject(map, o.bank, o.fi, o.x, o.y)) { o.ground = true; o.box = null; }   // bridges & decks under you

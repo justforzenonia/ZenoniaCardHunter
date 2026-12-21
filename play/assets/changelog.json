@@ -2,6 +2,24 @@
  "released": [
   {
    "date": "2026-12-21",
+   "build": "1.0.0-20261221014907",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Fallen Champions come about three times as often when your pact is OFFLINE"
+    },
+    {
+     "kind": "changed",
+     "text": "Each Fallen Champion counts as half a hunter: half an invasion and half a win toward the 100 and the milestone titles"
+    },
+    {
+     "kind": "changed",
+     "text": "Beating a Fallen Champion now gives 8 ranked points, and its seals go 1, then 2, then 1"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-21",
    "build": "1.0.0-20261221005423",
    "items": [
     {

@@ -4847,9 +4847,21 @@ const SITES = {
   ],
 };
 const SITE_PLAN = {};
+// (2026-12-21, the user: "fix monster camp by safe point") travelling to a waystone dropped you beside a camp's pack (Pinewood Trail,
+// Witchlight Glade). A camp is never pitched within SITES.stoneGap px of a waystone (safe points and the area 5 / area 10 stones):
+// that day it is a quiet cache instead. The stones are worked out here before the sites go in, then forgotten, so their real places
+// (worked out later, around the pieces) are not changed; the few tiles between the two are far inside the gap.
+SITES.stoneGap = 560;
+function siteStones(w) {
+  const keep = [w.safePts, w.midStones], out = [];
+  try { if (typeof safePoints === 'function') out.push(...safePoints(w).filter(Boolean)); if (typeof midStones === 'function') out.push(...midStones(w)); } catch (e) {}
+  w.safePts = keep[0]; w.midStones = keep[1];
+  return out;
+}
+const siteByStone = (stones, at, L) => { const x = (at[0] + L.w / 2) * T, y = (at[1] + L.h / 2) * T; return stones.some(S => Math.hypot(S.x - x, S.y - y) < SITES.stoneGap); };
 const sitePieces = z => SITES.pieces[z] || (z === 4 ? SITES.pieces[2].slice(1) : null);
 function planSites(w) {
-  const r = seededRng(typeof wdSeed === 'function' ? wdSeed(0x517E) : (WORLD_SEED ^ 0x517E) >>> 0), out = [];   // (2026-12-20, wildsdaily.js: a new day's spots and kinds)
+  const r = seededRng(typeof wdSeed === 'function' ? wdSeed(0x517E) : (WORLD_SEED ^ 0x517E) >>> 0), out = [], stones = siteStones(w);   // (2026-12-20, wildsdaily.js: a new day's spots and kinds)
   REGIONS.forEach((R, ri) => {
     if (R.zone == null || R.zone < 0 || R.town || isGoddessTown(R)) return;
     // (the Sunscorch Desert has no pieces of its own: its rooms take the bone field and the broken hall)
@@ -4865,15 +4877,17 @@ function planSites(w) {
         // (2026-12-20: a room's kind is picked again each day, camp, cache or ruin; its banner follows, world.js POCKET_SUB)
         if (q.kind0 === undefined) q.kind0 = q.kind;
         const kq = r(); q.kind = kq < SITES.weights.cache ? 'cache' : kq < SITES.weights.cache + SITES.weights.camp ? 'camp' : 'ruin';
+        if (q.kind === 'camp' && siteByStone(stones, at, L)) q.kind = 'cache';   // (no camp beside a waystone)
         q.name = L.name; out.push({ key: `${ri}:${n}`, ri, i, at, kind: q.kind });
       });
       return;
     }
     for (let n = 0; n < SITES.perArea; n++) {
-      const i = Math.floor(r() * P.length), L = P[i], q = r(), kind = q < SITES.weights.cache ? 'cache' : q < SITES.weights.cache + SITES.weights.camp ? 'camp' : 'ruin';
+      const i = Math.floor(r() * P.length), L = P[i], q = r(); let kind = q < SITES.weights.cache ? 'cache' : q < SITES.weights.cache + SITES.weights.camp ? 'camp' : 'ruin';
       for (let t = 0; t < SITES.tries; t++) {
         const at = landmarkSpot(w, R, L, r); if (!at) break;
         if (taken.some(a => Math.abs(a[0] - at[0]) < L.w + 2 && Math.abs(a[1] - at[1]) < L.h + 2)) continue;
+        if (kind === 'camp' && siteByStone(stones, at, L)) kind = 'cache';   // (no camp beside a waystone)
         taken.push(at); out.push({ key: `${ri}:${n}`, ri, i, at, kind }); break;
       }
     }

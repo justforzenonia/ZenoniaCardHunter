@@ -35,6 +35,8 @@ function cpathFix(game, w) {
   if (M.rcStairs) goals.push(M.rcStairs); if (M.rcChest) goals.push(M.rcChest); if (M.rcArch) goals.push(M.rcArch);
   for (const N of M.rcNodes || []) goals.push({ x: N.x, y: N.y, r: 18 });
   for (const o of w.objects) if (o.rcChest) goals.push({ x: o.x, y: o.bottom + 6, r: 18 });
+  // (2026-12-20) the floor's crates and caches (cavetreasure.js) are places to reach too
+  for (const o of w.objects) if (o.ctreas) goals.push({ x: o.x, y: o.bottom + 6, r: 18 });
   let seen = cpathWalk(w, p.x, p.y), lifted = 0;
   const keep = o => o.rcChest || (M.rcChest && o.chest && Math.abs(o.x - M.rcChest.x) < 40 && Math.abs(o.bottom - M.rcChest.y) < 40);
   for (let round = 0; round < CPATH.rounds; round++) {

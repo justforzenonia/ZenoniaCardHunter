@@ -68,9 +68,11 @@ function butcherRows(game, m) {
     return rows;
   }
   if (m.tab === 1) return [1, BUTCHER.pack].map(k => ({ buy: k, icon, name: `Buy ${k} Raw Meat`, sub: `For campfire cooking and the BUTCHER food cards. You have ${have}.`, right: `${BUTCHER.buy * k} G`, rightCol: gold >= BUTCHER.buy * k ? '#ffd23f' : '#8a6a4a' }));
-  if (!have) return [];
-  const rows = [{ sell: 1, icon, name: 'Sell 1 Raw Meat', sub: `You have ${have}. The Grocer pays ${ITEMS.meat.sell} G, I pay ${BUTCHER.sell} G.`, right: `+${BUTCHER.sell} G`, rightCol: '#ffd23f' }];
+  const rows = [];
+  if (have) rows.push({ sell: 1, icon, name: 'Sell 1 Raw Meat', sub: `You have ${have}. The Grocer pays ${ITEMS.meat.sell} G, I pay ${BUTCHER.sell} G.`, right: `+${BUTCHER.sell} G`, rightCol: '#ffd23f' });
   if (have >= BUTCHER.pack) rows.push({ sell: BUTCHER.pack, icon, name: `Sell ${BUTCHER.pack} Raw Meat`, sub: `You have ${have}. ${BUTCHER.pack} at once.`, right: `+${BUTCHER.sell * BUTCHER.pack} G`, rightCol: '#ffd23f' });
+  // (2026-12-20, farm idea 31) he buys your farmyard's eggs, milk and wool too, a little above the Grocer's price
+  for (const id of ['egg', 'milk', 'wool']) { const n = itemCount(pr, id), each = Math.round(ITEMS[id].sell * 1.2); if (n) rows.push({ goods: id, icon: itemIcon(id), name: `Sell all ${n} ${ITEMS[id].name}`, sub: `The Grocer pays ${ITEMS[id].sell} G each, I pay ${each} G.`, right: `+${each * n} G`, rightCol: '#ffd23f' }); }
   return rows;
 }
 function updateButcher(game, m) {
@@ -87,6 +89,7 @@ function updateButcher(game, m) {
     if ((pr.gold || 0) < price) { game.toast(`Not enough gold (${price} G)`, '#ff8a8a'); return; }
     pr.gold -= price; addItem(pr, 'meat', r.buy); game.toast(`Bought ${r.buy} Raw Meat`, '#ffe9a8'); game.save(); return;
   }
+  if (r.goods) { const n = itemCount(pr, r.goods), each = Math.round(ITEMS[r.goods].sell * 1.2); if (!n) return; addItem(pr, r.goods, -n); pr.gold = (pr.gold || 0) + each * n; game.toast(`Sold ${n} ${ITEMS[r.goods].name} for ${each * n} G`, '#ffd23f'); game.save(); return; }
   if (r.sell) {
     const k = Math.min(r.sell, itemCount(pr, 'meat')); if (!k) return;
     addItem(pr, 'meat', -k); pr.gold = (pr.gold || 0) + BUTCHER.sell * k; game.toast(`Sold ${k} Raw Meat for ${BUTCHER.sell * k} G`, '#ffd23f'); game.save();
@@ -95,7 +98,7 @@ function updateButcher(game, m) {
 function drawButcherMenu(game, m, now) {
   const pr = game.profile, place = butcherPlace(m.town);
   panelMenu(m, { title: `BUTCHER · ${place.toUpperCase()}`, gold: pr.gold || 0, tabs: BUTCHER_TABS, rows: butcherRows(game, m),
-    empty: m.tab === 0 ? 'Lead a wild animal here: Enter beside one in the Wilds' : 'No Raw Meat in your bag to sell.',
+    empty: m.tab === 0 ? 'Lead a wild animal here: Enter beside one in the Wilds' : m.tab === 2 ? 'Nothing to sell: he buys Raw Meat, eggs, milk and wool.' : 'No Raw Meat in your bag to sell.',
     info: `${butcherName(m.town)}: ${BUTCHER.lines[m.town == null ? 0 : m.town + 1] || BUTCHER.lines[0]}`,
     keys: '←→ trade in / buy / sell · ↑↓ choose · Enter confirm · Esc close' }, now);
 }

@@ -212,17 +212,12 @@ function invChampMirror(a, p, k) {
   for (const s of ['atk', 'def']) if (num(p[s])) a[s] = Math.max(1, Math.round(p[s] * M[s] * k));
   for (const s of ['crit', 'spd', 'spellAmp', 'cdr']) if (num(p[s])) a[s] = p[s] * M[s];
 }
-// a quiet moment only: no zone event on, no boss or Guardian near, and the hero not hurt
+// a quiet moment only: no zone event on, and the hero not hurt
+// (2026-12-20, the user: "remove chapion boss restriction also": a boss, Guardian or mini boss nearby no longer keeps a Fallen
+// Champion away; INV.champ.bossGap and miniGap are left unused)
 function invChampCalm(game) {
   const w = game.world, p = w && w.player; if (!p) return false;
-  if (w.event || p.hp < p.maxHp * INV.champ.hpMin) return false;
-  // (a wandering mini boss is in most areas: it only counts when close enough to be a fight)
-  return !w.actors.some(a => {
-    if (a === p || a.dead) return false;
-    const d = Math.hypot(a.x - p.x, a.y - p.y);
-    if (a.miniBoss && !a.guardian && !a.lord) return d < INV.champ.miniGap;
-    return (a.boss || a.guardian || a.lord || a.storyFinal || a.shadowSelf) && d < INV.champ.bossGap;
-  });
+  return !(w.event || p.hp < p.maxHp * INV.champ.hpMin);
 }
 // once a minute, out in the wilds with the pact open and nothing else going on: 1 in 6. Then 5 s of warning (the omen) first.
 // (the practice hunt, FACE A CHAMPION on the INVADE screen, was removed 2026-12-04 at the user's word)
@@ -255,7 +250,6 @@ function invChampWhy(game) {
   if (inTown(p.x)) return 'Champions wait: you are in a town';
   if (w.event) return 'Champions wait: an event is on';
   if (p.hp < p.maxHp * INV.champ.hpMin) return 'Champions wait: your HP is low';
-  if (!invChampCalm(game)) return 'Champions wait: a boss is near';
   return '';
 }
 // THE OMEN (2026-12-02, the user said BUILD IT to "a warning before a champion drops in"): for 5 s the world darkens a little
@@ -1602,7 +1596,6 @@ function invSeekWhy(game) {
   if (game.menu) return 'a menu is open';
   if (!p || p.dead) return 'you are down';
   if (w.event) return 'an event is playing';
-  if (w.actors.some(a => a !== p && !a.dead && (a.boss || a.guardian || a.lord || a.storyFinal || a.shadowSelf) && Math.hypot(a.x - p.x, a.y - p.y) < INV.champ.bossGap)) return 'a boss is near';
   return (pr.lv || 1) < INV.minLv ? `it opens at Lv ${INV.minLv}` : 'it will go on in a moment';
 }
 function invSeekState(game) {
@@ -1708,7 +1701,7 @@ function drawInvFind(game, m, now) {
 }
 // ---------------------------------------------------------------- HUNTING IN THE BACKGROUND
 // While pr.pact.seek is on, the game asks the server for an open world every INV_SEEK.every as you play (the hub, towns and the
-// wilds), never mid-hunt, in a boss or Guardian fight, in a menu, while the pact page is due or while co-op friends are in
+// wilds), never mid-hunt, in a menu, while the pact page is due or while co-op friends are in
 // your room. The world it finds is held for you on the server (claim=1, 20 s), a banner warns for INV_SEEK.warn, and then you
 // cross. Esc or a tap on the banner keeps you here (the search waits INV_SEEK.stay, then goes on). The search stays on until
 // you stop it on the INVADE screen; after the hunt you come straight back into your own ADVENTURE (?invback=1).
@@ -1730,8 +1723,9 @@ function invSeekOk(game) {
   if (invLive(game) || game.invOmen || game.invPactDue) return false;
   if (game.scene === 'hub') return !game.menu || game.menu.type === 'hub';
   if (game.scene !== 'world' || game.menu) return false;
-  const w = game.world, p = w && w.player; if (!p || p.dead || w.event) return false;
-  return !w.actors.some(a => a !== p && !a.dead && (a.boss || a.guardian || a.lord || a.storyFinal || a.shadowSelf) && Math.hypot(a.x - p.x, a.y - p.y) < INV.champ.bossGap);
+  // (2026-12-20, the user: "remove that restriction": a boss or Guardian nearby no longer pauses the search; Fallen Champions
+  // still keep away from bosses, invChampCalm)
+  const w = game.world, p = w && w.player; return !(!p || p.dead || w.event);
 }
 function invCross(game, found) {
   try { game.save(); } catch (e) {}

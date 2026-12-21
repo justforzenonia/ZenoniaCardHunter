@@ -362,6 +362,14 @@ function drawHUD(a, side, now, label) {
       coinIcon(x + 7, cy + 6, 9); iconCentered('items', homeIcon(21), xg + 8, cy + 6, 9); iconCentered('items', homeIcon(11), xh + 8, cy + 6 - eatHop, 9);
     } else chips();
     if (a.kind === 'player' && GAME.scene === 'world' && !GAME.menu && clicked(xh, cy, 52, 12)) GAME.openMenu(diningMenu());   // click the hunger bar: MEAL TIME
+    // (2026-12-20, farm idea 3) THE WATERING CAN: beside the hunger bar while you are at a farm (near any of your open plots)
+    if (a.kind === 'player' && typeof canHudShown === 'function' && canHudShown(GAME)) {
+      const F = farmer(pr), cap = canCap(pr), xw = chip(52, F.water ? 'rgba(120,200,255,0.6)' : `rgba(255,150,80,${0.6 + 0.25 * Math.sin(now / 300)})`);
+      iconCentered('items', homeIcon(23), xw + 8, cy + 6, 9);
+      ctx.fillStyle = '#05030a'; rrect(ctx, xw + 15, cy + 4, 32, 4, 2); ctx.fill();
+      if (F.water) { ctx.fillStyle = '#58b8e8'; rrect(ctx, xw + 15, cy + 4, Math.max(2, 32 * F.water / cap), 4, 2); ctx.fill(); }
+      for (let k = 1; k < cap; k++) { ctx.fillStyle = 'rgba(5,3,10,0.7)'; ctx.fillRect(Math.round(xw + 15 + 32 * k / cap), cy + 4, 0.6, 4); }
+    }
     const sp = statPoints(pr);
     if (sp > 0) {
       const s = `+${sp} STAT`, cw = textW(s, 6) + 12, x2 = chip(cw, `rgba(255,160,70,${0.6 + 0.3 * Math.sin(now / 250)})`);

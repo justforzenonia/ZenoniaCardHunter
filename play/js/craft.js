@@ -42,7 +42,9 @@ const CRAFT_LIST = [
   null,
   [{ out: M.fert, n: 2, need: [[M.bone, 1], ['wheat', 2]] }, { out: 'feed', n: 3, need: [['wheat', 3], ['carrot', 2]] }, { out: M.lowHoe, need: [[M.bronze, 2], [M.pine, 2]] }, { out: M.midHoe, need: [[M.steel, 2], [M.oak, 2]] }, { out: M.highHoe, need: [[M.adaman, 2], [M.birch, 2]] }, { out: M.magicHoe, need: [[M.orhalcon, 2], [M.willow, 2], [M.fairyD, 2]] },
     { out: 'cheese', need: [['milk', 2], [M.salt, 1]] }, { out: M.spice, need: [['truffle', 1], [M.salt, 1]] }, { out: 'seed_moonflower', need: [['truffle', 1], [M.fairyD, 1], ['berry', 3]] }, { out: 'seed_dragonfruit', need: [['truffle', 2], [M.lava, 1], ['moonflower', 1]] },
-    { out: potionIdx(10), n: 2, need: [[M.herb, 2], [M.bottle, 1]] }, { out: potionIdx(26), n: 2, need: [[M.chive, 2], [M.bottle, 1]] }, { out: 'rope', need: [[M.linenT, 4], ['wool', 1]] }],
+    { out: potionIdx(10), n: 2, need: [[M.herb, 2], [M.bottle, 1]] }, { out: potionIdx(26), n: 2, need: [[M.chive, 2], [M.bottle, 1]] }, { out: 'rope', need: [[M.linenT, 4], ['wool', 1]] },
+    // (2026-12-20, farm idea 35) for Hearthvale's field: they work while they are in your bag (home.js fieldHelpers)
+    { out: 'scarecrow', need: [['wheat', 6], ['wool', 1], [M.pine, 2]] }, { out: 'beebox', need: [[M.oak, 3], ['berry', 4], ['nectarine', 2]] }],
 ];
 const CR_STONES = { [M.impact]: 'brutal', [M.swiftS]: 'swift', [M.wealth]: 'regen', [M.fortune]: 'crit' };
 const crNeedUp = g => { const i = crBand(g.tier); return { alloy: CR_BAND.alloy[i], dust: CR_BAND.dust[i] }; };
@@ -112,7 +114,8 @@ function craftNode(pr, kind, zone) {
 function craftFish(pr, rar) { if (Math.random() >= CRAFT.waterChance) return ''; const r = CRAFT.water[rar] || M.waterP; matGive(pr, r, 1); return r; }
 function craftButcher(pr, n) { matGive(pr, M.thinL, n); matGive(pr, M.bone, n); }
 const hoeBonus = pr => { const H = CRAFT.hoe.find(([r]) => matHave(pr, r) > 0); return H ? H[1] : 0; };
-function fertilize(pr, P) { if (matHave(pr, M.fert) <= 0) return false; matGive(pr, M.fert, -1); P.fert = true; return true; }
+// (2026-12-20, farm bug check) the seed list's FERTILIZER ON/OFF switch (home.js, pr.farmer.fertOff): off keeps it in the bag
+function fertilize(pr, P) { if ((pr.farmer && pr.farmer.fertOff) || matHave(pr, M.fert) <= 0) return false; matGive(pr, M.fert, -1); P.fert = true; return true; }
 // ---------------------------------------------------------------- the menu
 function craftMenu() { return { type: 'craft', tab: 0, cur: 0, scroll: 0, pick: null }; }
 const crPieces = (pr, U) => pr.gear.filter(g => U.fit(g) && (!U.bag || !Object.values(pr.eq || {}).includes(g.uid)));

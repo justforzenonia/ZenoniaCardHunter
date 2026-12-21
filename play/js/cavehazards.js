@@ -25,7 +25,8 @@ Object.assign(PROP_SPEC, {
   ocaveBuild = (src, name) => {
     const M = ob(src, name), P = CHAZ.poison;
     if (M && M.tileset === P.ts) {
-      let n = 0; for (let i = 0; i < M.w * M.h; i++) if (M.solid[i] && P.tiles.has(M.ground[i])) { M.solid[i] = 0; n++; }
+      // (2026-12-20: not on the map's edge, which origcaves.js ocaveEdges closes, or the pool there led off into the void)
+      let n = 0; for (let i = 0; i < M.w * M.h; i++) { const x = i % M.w, y = (i - x) / M.w; if (x === 0 || y === 0 || x === M.w - 1 || y === M.h - 1) continue; if (M.solid[i] && P.tiles.has(M.ground[i])) { M.solid[i] = 0; n++; } }
       if (n) { M.reach = new Uint8Array(M.w * M.h); floodReach(M, M.entry[0] / 16 | 0, M.entry[1] / 16 | 0); M.chazPoison = true; }
     }
     return M;

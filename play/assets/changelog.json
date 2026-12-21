@@ -1,6 +1,96 @@
 {
  "released": [
   {
+   "date": "2026-12-21",
+   "build": "1.0.0-20261221005423",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Chapters V and VI now guide you: an arrow to the next Guardian or the Raid Herald, marks for each Guardian beaten, and a warning when a raid needs a higher level"
+    },
+    {
+     "kind": "fixed",
+     "text": "Ripe crops now show what they are: each ripe plot shows its own crop"
+    },
+    {
+     "kind": "fixed",
+     "text": "Fertilizer ON/OFF switch in the seed list (G or tap), so it stays in your bag when you want"
+    },
+    {
+     "kind": "fixed",
+     "text": "Farm prompts no longer sit on your title, and messages no longer cover the farm menus"
+    },
+    {
+     "kind": "fixed",
+     "text": "Fewer farm messages: prize crops only when they are your best, card finds grouped into one"
+    },
+    {
+     "kind": "fixed",
+     "text": "The farmyard's Coop, Barn, Silo and Water Mill no longer stand on the butcher, the Lake Angler and the garden: they are Farm Board upgrades, and Barn animals graze by the field"
+    },
+    {
+     "kind": "changed",
+     "text": "Crossing worlds keeps searching when a boss is near"
+    },
+    {
+     "kind": "changed",
+     "text": "Fallen Champions can now come even when a boss or Guardian is nearby"
+    },
+    {
+     "kind": "new",
+     "text": "Farm Board: gather all ripe crops (H), three orders to pick from with a bonus for all three in a day, your seeds and hoe on the order page"
+    },
+    {
+     "kind": "new",
+     "text": "Rich soil rows at Farm Levels 15, 25 and 35, Blessing gifts every 10 Farm Levels, and three new farm titles"
+    },
+    {
+     "kind": "new",
+     "text": "On the field: row-ripe chime, watering-can meter, Watering Can reach marks, a Full Field sign, falling Rain Charm rain, sprinklers, rare-crop countdowns, floating Farm XP and a card rising from the soil"
+    },
+    {
+     "kind": "new",
+     "text": "Harvest basket, kept Golden Crops, per-row Auto Seed, seeds back from a dug-up sprout, the dog's seed finds, Silo troughs, Water Mill flour, Scarecrow and Bee Box"
+    },
+    {
+     "kind": "new",
+     "text": "Farm animals have names and hearts, sheep can be brushed, the Coop hatches chicks, and the butcher buys eggs, milk and wool"
+    },
+    {
+     "kind": "new",
+     "text": "My Chest stores crops only with C; the cookbook marks dishes you have never cooked; the Grocer shows today's market crop"
+    },
+    {
+     "kind": "new",
+     "text": "Every home's Farm Board builds its own Coop, Barn, Silo and Water Mill; each town's mill waters its own field and its barn animals graze beside it"
+    },
+    {
+     "kind": "new",
+     "text": "Town farms with all 10 plots open can buy two rows of rich soil, and each field counts its own Full Field bonus"
+    },
+    {
+     "kind": "new",
+     "text": "A new day in the Wilds: each area's mood and favourite monsters change daily, visitors wander in from other lands, and the road may hold a chest, a lost satchel, a sleeping pack or a golden butterfly"
+    },
+    {
+     "kind": "changed",
+     "text": "The TRAVEL window is clearer: one road list of every waystone and Travel Point, the place you pick always in view, and safe points open it too"
+    },
+    {
+     "kind": "new",
+     "text": "Garden caves are almost all food now, with a chest of seeds at the heart of each once a day, and sometimes a fast mimic that spills 10 to 30 food and seeds"
+    },
+    {
+     "kind": "new",
+     "text": "Rare dungeon caves: a campfire to rest and cook on floor 2, pocket caches behind push blocks, Deep Relics for the Workshop, a secret vault on the last floor, and an old tablet with its land's tales (Journal: CAVE TALES)"
+    },
+    {
+     "kind": "fixed",
+     "text": "Dungeon caves tidied: nothing stands in walls or seals a corridor, each land's caves use their own props, and monsters there and in the Ancient Ruins give EXP, gold and loot again"
+    }
+   ]
+  },
+  {
    "date": "2026-12-20",
    "build": "1.0.0-20261220000034",
    "items": [

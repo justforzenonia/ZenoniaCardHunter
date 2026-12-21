@@ -51,7 +51,7 @@ function tpTick(game, w) {
     if (Math.abs(S.x - p.x) > 400 || pr.travelPts[S.key] || !tpNear(w, S, TP.touch)) continue;
     pr.travelPts[S.key] = true; game.save();
     w.rings.push({ x: S.x, y: S.y, r: 50, t: 0, col: TP.col }, { x: S.x, y: S.y, r: 30, t: -120, col: '#ffffff' });
-    game.toast(`TRAVEL POINT found: ${ZONES[S.z].name} · area ${S.k + 1} — travel here from any waystone`, TP.col);
+    game.toast(`WAYSTONE found: ${placeOf(S.x).name} in the ${ZONES[S.z].name}. Open TRAVEL at any waystone to come back`, TP.col);
   }
 }
 // the goddess's one weapon, made the first time you visit her (for the class you play then) and kept
@@ -100,7 +100,10 @@ function drawGoddess(game, m, now) {
       if (Math.abs(S.x - p.x) > 460 || Math.abs(S.y - p.y) > 320) continue;
       const lit = !!got[S.key], G = GODDESSES[S.gi];
       items.push({ y: S.y, draw: () => {
-        drawWaystone(S.x, S.y, TP.col, lit, now, 'TRAVEL POINT', lit ? `${ZONES[S.z].name} · area ${S.k + 1}` : 'touch it to unlock', typeof goddessCardFace === 'function' ? (W, H) => goddessCardFace(S.gi, W, H, now, lit) : null);
+        // (in a goddess haven the name tag sits beside the card: above it, it was pushed up under the shop signs and the clock, 2026-12-21)
+        const sub = lit ? placeOf(S.x).name : 'touch it to add it to TRAVEL', haven = (WG_MAPS[S.R.map] || {}).goddessTown;
+        const tag = haven ? { dx: -(Math.max(textW('WAYSTONE', 7.5), textW(sub, 7)) / 2 + 24), dy: -33 } : null;
+        drawWaystone(S.x, S.y, TP.col, lit, now, 'WAYSTONE', sub, typeof goddessCardFace === 'function' ? (W, H) => goddessCardFace(S.gi, W, H, now, lit) : null, tag);
         if (lit && tpNear(w, S)) text('Enter: Travel', S.x, S.y + 12, '#ffe9a8', 7);
       } });
       if (typeof goddessDrawItems === 'function') { goddessDrawItems(w, S, now, items); continue; }   // (the goddess herself, in her garden: goddess.js)
@@ -121,6 +124,7 @@ function drawGoddess(game, m, now) {
       if (got[S.key] && tpNear(w, S)) { game.openMenu(travelMenu()); return true; }
       if (tpGoddessNear(w, S)) { game.openMenu(goddessMenu(S.key)); return true; }
     }
+    if (typeof nearSafeStone === 'function' && nearSafeStone(w, pr)) { game.openMenu(travelMenu()); return true; }   // a found safe point's waystone (2026-12-21)
     return false;
   };
   const hi = homeInteract;
@@ -150,7 +154,7 @@ function drawGoddess(game, m, now) {
     for (const a of w.actors) if (a.ally && a.owner === p) { a.x = p.x + rand(-20, 20); a.y = p.y + 10; }
     w.region = regionIndexAt(p.x); w.name = regionName(w.region);
     w.rings.push({ x: p.x, y: p.y, r: 34, t: 0, col: TP.col }, { x: p.x, y: p.y, r: 20, t: -120, col: '#ffffff' });
-    game.toast(`Travelled to the ${ZONES[S.z].name} · area ${S.k + 1}`, TP.col);
+    game.toast(`Travelled to ${placeOf(S.x).name} in the ${ZONES[S.z].name}`, TP.col);
   };
 }
 // ---- the journey map's markers (travel points, shrines, the next story goal) are drawn by drawJourneyMenu in journey.js since the map became a parchment chart (2026-11-20)

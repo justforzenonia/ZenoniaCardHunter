@@ -131,20 +131,40 @@ function drawJournal(game, m, now) {
   if (st === 'locked') { text('Finish the chapters before it to read this one.', X + W / 2, JN.y + 150, '#9a917c', 8); return; }
   text(C.title, X + 4, JN.y + 48, '#ffd23f', 9, 'left');
   text(`Given by the ${C.giver.name}`, X + 4, JN.y + 60, '#a8a0b8', 6.5, 'left');
+  // 2026-12-20 (the user: the journal's lines overlapped on a phone): every line is measured at the size it is drawn (textW
+  // grows with Large text; 7.3 draws the same 8 px letters as the old 6.6 but wrapLines measures it truly), rows sit further
+  // apart when the letters are taller, a step is cut with "…" before its reward instead of running into it, and the step you
+  // are on gets a second row: its reward (and, for a guided step, where to go: chapters.js storyGuide)
+  const k = typeof setTextPx === 'function' ? setTextPx(fontPx(7)) / fontPx(7) : 1, ROW = Math.max(13, 11.5 * k), IL = Math.max(9, 8.5 * k);
+  const cut = (s, size, maxW) => { if (textW(s, size) <= maxW) return s; while (s.length > 3 && textW(s + '…', size) > maxW) s = s.slice(0, -1); return s.replace(/[\s,.;:·-]+$/, '') + '…'; };
   let y = JN.y + 72;
-  for (const ln of wrapLines(C.intro[0], W - 16, 6.6, true).slice(0, 3)) { text(ln, X + 4, y, '#d8d0c0', 6.6, 'left'); y += 9; }
+  const intro = wrapLines(C.intro[0], W - 16, 7.3, true);
+  intro.slice(0, 3).forEach((ln, i) => { text(i === 2 && intro.length > 3 ? cut(ln + '…', 7.3, W - 16) : ln, X + 4, y, '#d8d0c0', 7.3, 'left'); y += IL; });
   y += 6;
   const cur = st === 'now' ? S.step : st === 'done' ? C.steps.length : -1;
-  if (st === 'next') { text(`▶ Talk to the ${C.giver.name}${C.giver.town == null ? ' in Hearthvale' : ''} to begin`, X + 4, y, '#ffd23f', 7.5, 'left'); y += 14; }
+  if (st === 'next') { text(cut(`▶ Talk to the ${C.giver.name}${C.giver.town == null ? ' in Hearthvale' : ''} to begin`, 7.5, W - 8), X + 4, y, '#ffd23f', 7.5, 'left'); y += ROW + 1; }
   C.steps.forEach((s, i) => {
     if (y > JN.y + JN.h - 34) return;
-    const done = i < cur, now2 = i === cur, col = done ? '#8fffd0' : now2 ? '#ffffff' : '#7a7488';
-    let line = stepText(s, C); if (now2 && s.prog) { const [a, b] = s.prog(pr, S); line += `  ${a}/${b}`; } else if (now2 && s.need) line += `  ${Math.min(S.n, s.need)}/${s.need}`;
-    text(done ? '✔' : now2 ? '▶' : '·', X + 8, y, col, 7.5); text(line, X + 18, y, col, 7, 'left');
+    const done = i < cur, now2 = i === cur, col = done ? '#8fffd0' : now2 ? '#ffffff' : '#a8a2b8';
+    const G = now2 && typeof storyGuide === 'function' ? storyGuide(pr, s, game.world && game.world.overworld ? game.world : null, C) : null;
+    let line = G ? G.line : stepText(s, C); if (now2 && !G && s.prog) { const [a, b] = s.prog(pr, S); line += `  ${a}/${b}`; } else if (now2 && !G && s.need) line += `  ${Math.min(S.n, s.need)}/${s.need}`;
+    // (a step's "Trial 2 of 2: …" is not a key hint: on touch a menu line "label: text" whose label holds a key, here the digits,
+    // gets tap-key rings (touch.js); a no-break space after the colon keeps the look and skips that)
+    line = line.replace(/: /g, ':\u00a0');
     const R = s.reward || {}, bits = [R.exp && `${R.exp} EXP`, R.gold && `${R.gold} G`, R.coins && `${R.coins} coins`, R.card != null && `${RANKS[R.card]} card`].filter(Boolean).join(' · ');
-    if (bits) text(bits, X + W, y, done ? '#5a8a70' : '#a89070', 6, 'right');
-    y += 13;
+    text(done ? '✔' : now2 ? '▶' : '·', X + 8, y, col, 7.5);
+    if (now2) {
+      // the step you are on: its whole line, then its reward (and where to go) on a row of its own
+      text(cut(line, 7.3, W - 20), X + 18, y, col, 7.3, 'left'); y += ROW - 2;
+      if (G) { text(cut(G.hint, 7, W - 20), X + 18, y, G.hintCol || '#ffe9a8', 7, 'left'); y += ROW - 2; }
+      if (bits) { text(cut(`Reward: ${bits}`, 6, W - 20), X + 18, y, '#d8b880', 6, 'left'); y += ROW - 2; }
+      y += 3; return;
+    }
+    const bw = bits ? textW(bits, 6) + 10 : 0;
+    text(cut(line, 7.3, W - 20 - bw), X + 18, y, col, 7.3, 'left');
+    if (bits) text(bits, X + W, y, done ? '#7aaa90' : '#b8a080', 6, 'right');
+    y += ROW;
   });
-  if (st === 'done') text(m.cur === 3 ? 'The Sun Sovereign has fallen.' : 'Chapter complete.', X + W / 2, JN.y + JN.h - 26, '#8fffd0', 8);
+  if (st === 'done') text(m.cur === 3 ? 'The Sun Sovereign has fallen.' : 'Chapter complete.', X + W / 2, Math.min(y + 6, JN.y + JN.h - 40), '#8fffd0', 8);
   text('↑↓ choose · Esc: close', VW / 2, JN.y + JN.h - 10, '#9a917c', 6.5);
 }

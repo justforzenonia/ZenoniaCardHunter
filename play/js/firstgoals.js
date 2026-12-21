@@ -123,7 +123,7 @@ const fgoalCoopDy = game => { try { return coopOn(game) || (game.net && (game.ne
 function fgoalDraw(game, now) {
   const pr = game.profile, S = pr.fgoals, n = FGOAL.steps.filter(s => S.done[s.id]).length, N = FGOAL.steps.length;
   // the top: under the story tracker, the side list (waitchip.js gathers its lowest line), the calendar chip and the Mail pill
-  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 50 : 24;
+  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 24 + storyTrackerH(game) : 24;
   if (typeof WCHIP === 'object') {
     if (isFinite(WCHIP.low)) y = Math.max(y, WCHIP.low + 9);
     if (WCHIP.rect && performance.now() - WCHIP.at < 60) y = Math.max(y, WCHIP.rect.y - fgoalCoopDy(game) + WCHIP.rect.h + 4);

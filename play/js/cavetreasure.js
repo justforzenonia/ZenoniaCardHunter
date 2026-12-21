@@ -43,11 +43,20 @@ function ctreasLay(game, w, door) {
     cells.push({ x, y });
   }
   const placed = [];
+  // (2026-12-20, the dungeon cave survey: 4 floors had a crate or cache in a pocket nobody could reach, walled in by the map's own
+  // pieces; the spot was checked on the tiles only) the floor is walked from the way in through the objects, push blocks and
+  // breakable crates counted as passable (they can be moved), and a spot must be reachable from that walk
+  let seen = null;
+  if (typeof cpathWalk === 'function') {
+    const all = w.objects; w.objects = all.filter(o => !o.push && !o.breakable); w._grid = null;
+    try { seen = cpathWalk(w, M.entry[0], M.entry[1] - 2); } finally { w.objects = all; w._grid = null; }
+  }
   const put = (bank, k) => {
     for (let tries = 0; tries < 40 && cells.length; tries++) {
       const c = cells[Math.floor(R() * cells.length)];
       if (placed.concat(taken).some(q => Math.hypot(q.x - c.x, q.y - c.y) < CTREAS.gap)) continue;
       if (w.blocked(c.x, c.y)) continue;
+      if (seen && !cpathCan(seen, c.x, c.y + 6, 10)) continue;
       placed.push(c); const id = `${key}_${bank === 3 ? 'c' : 'r'}${k}`; if (rcToday(pr, id)) return;   // (the spot stays used, so the others keep theirs)
       const rec = objRec(String(bank).padStart(3, '0'), 0); if (!rec) return;
       const o = makeMapObject([bank, 0, Math.round(c.x - rec[4] - rec[2] / 2), Math.round(c.y + 4 - rec[5] - rec[3]), 1]); if (!o) return;

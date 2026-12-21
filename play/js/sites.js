@@ -16,7 +16,7 @@ const SITES = {
 const SITE_PLAN = {};
 const sitePieces = z => SITES.pieces[z] || (z === 4 ? SITES.pieces[2].slice(1) : null);
 function planSites(w) {
-  const r = seededRng((WORLD_SEED ^ 0x517E) >>> 0), out = [];
+  const r = seededRng(typeof wdSeed === 'function' ? wdSeed(0x517E) : (WORLD_SEED ^ 0x517E) >>> 0), out = [];   // (2026-12-20, wildsdaily.js: a new day's spots and kinds)
   REGIONS.forEach((R, ri) => {
     if (R.zone == null || R.zone < 0 || R.town || isGoddessTown(R)) return;
     // (the Sunscorch Desert has no pieces of its own: its rooms take the bone field and the broken hall)
@@ -29,6 +29,9 @@ function planSites(w) {
         if (q.kind === 'den') return;
         const i = Math.floor(r() * P.length), L = P[i];
         const at = [R.ox + q.x0 + Math.floor((q.x1 - q.x0 + 1 - L.w) / 2), R.oy + q.y0 + Math.floor((q.y1 - q.y0 + 1 - L.h) / 2)];
+        // (2026-12-20: a room's kind is picked again each day, camp, cache or ruin; its banner follows, world.js POCKET_SUB)
+        if (q.kind0 === undefined) q.kind0 = q.kind;
+        const kq = r(); q.kind = kq < SITES.weights.cache ? 'cache' : kq < SITES.weights.cache + SITES.weights.camp ? 'camp' : 'ruin';
         q.name = L.name; out.push({ key: `${ri}:${n}`, ri, i, at, kind: q.kind });
       });
       return;
@@ -45,7 +48,7 @@ function planSites(w) {
   return out;
 }
 function placeSites(w) {
-  const plan = SITE_PLAN[WORLD_SEED] || (SITE_PLAN[WORLD_SEED] = typeof lmSearch === 'function' ? lmSearch(() => planSites(w)) : planSites(w)), pr = window.GAME && GAME.profile, today = dayNo(), done = (pr && pr.sites) || {};
+  const pk = WORLD_SEED + ':' + (typeof wdDay === 'function' ? wdDay() : 0), plan = SITE_PLAN[pk] || (SITE_PLAN[pk] = typeof lmSearch === 'function' ? lmSearch(() => planSites(w)) : planSites(w)), pr = window.GAME && GAME.profile, today = dayNo(), done = (pr && pr.sites) || {};
   w.sites = [];
   // (2026-12-03, lag report HF5FUT: each of the ~130 pieces used to look through all ~36,000 objects of the Wilds for the ones making
   // way for it, ~150 ms in all on a PC. Now the ground of every piece is known first, each object is checked only against the pieces

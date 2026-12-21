@@ -3212,8 +3212,10 @@ function spawnMonster(w, zi, initial, Rforce) {
     // Zenonia 2 lands are home to Zenonia 2 monsters (and the other way round), with a little crossover
     const own = (R.gen ? Math.random() < 0.5 : (R.tileset >= 200) === (Math.random() < 0.8)) ? Z.mobs2 || Z.mobs : Z.mobs;   // generated areas: half and half
     // each area has its own favourite species (seeded by the area), so neighbouring areas feel different
-    const mob = own.filter(id => D.monsters[id]), fav = mob[(R.ox * 7 + R.oy) % mob.length];
-    const sp = Math.random() < 0.4 ? fav : pick(mob);
+    const mob = own.filter(id => D.monsters[id]), fav = mob[(R.ox * 7 + R.oy + (typeof wdFavShift === 'function' ? wdFavShift(R) : 0)) % mob.length];
+    // (2026-12-20, wildsdaily.js: the favourite changes each day, and an area with visitors today gets a few from the zone next door)
+    const vis = q === R && typeof wdVisitor === 'function' ? wdVisitor(R) : null;
+    const sp = vis && Math.random() < WDAILY.visitShare ? vis.sp : Math.random() < 0.4 ? fav : pick(mob);
     const side = q === R ? 0 : q.below ? SIDE.rankDown : SIDE.rankUp;   // a side area: the heights are gentler, the depths deadlier
     // (2026-12-04, POCKETS: the road's monsters are the easy ones; a room off it holds a rank tougher, and the shiny and giant ones
     // turn up only there, as an MMO keeps its rares off the road)

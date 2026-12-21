@@ -44,8 +44,8 @@ function homePointSpot(w, pr) { const D = homePointDoor(pr); if (!D) return null
 function homeMenu() { return { type: 'homepoint', cur: 0, scroll: 0 }; }
 function homeMenuRows(game) {
   const pr = game.profile, cur = homePointOf(pr), rows = [{ go: true, draw: HOUSE_ROW, name: `Teleport home · ${homePlace(pr)}`, sub: 'Into your home point', right: 'GO', rightCol: '#9fe8ff' }];
-  rows.push({ point: null, name: 'Hearthvale', sub: cur == null ? 'Your home point' : 'Make this your home point', right: cur == null ? '★ HOME' : 'SET', rightCol: cur == null ? '#ffd23f' : '#8fffb0' });
-  OUTPOSTS.forEach((O, i) => { if (ownsTownHome(pr, i)) rows.push({ point: i, name: `${O.name} house`, sub: cur === i ? 'Your home point' : 'Make this your home point', right: cur === i ? '★ HOME' : 'SET', rightCol: cur === i ? '#ffd23f' : '#8fffb0' }); });
+  rows.push({ point: null, draw: HOUSE_ROW, name: 'Hearthvale house', sub: cur == null ? 'Your home point' : 'Make this your home point', right: cur == null ? '★ HOME' : 'SET', rightCol: cur == null ? '#ffd23f' : '#8fffb0' });
+  OUTPOSTS.forEach((O, i) => { if (ownsTownHome(pr, i)) rows.push({ point: i, draw: HOUSE_ROW, name: `${O.name} house`, sub: cur === i ? 'Your home point' : 'Make this your home point', right: cur === i ? '★ HOME' : 'SET', rightCol: cur === i ? '#ffd23f' : '#8fffb0' }); });
   if (rows.length === 2) rows.push({ none: true, name: 'Buy a house in an outpost town', sub: 'Each zone\'s far town sells one: then it can be your home point', right: '', rightCol: '#c9c1a8' });
   // your car: which house it waits by (vehicles.js vehHouse), once you have a car and more than one house
   const G = typeof garageOf === 'function' && garageOf(pr), V = G && G.cur && G.owned[G.cur] && vehModel(G.cur);
@@ -69,5 +69,7 @@ function updateHomePoint(game, m) {
   game.toast(`Home point: ${homePlace(pr)}. You wake and teleport here from now on`, '#ffd27a'); game.save();
 }
 function drawHomePoint(game, m, now) {
-  panelMenu(m, { title: 'HOME', rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}`, keys: '↑↓ choose · Enter · Esc: close' }, now);
+  // (2026-12-21: the home point explained, and the key hint on a dark pill: it sat bare under the window, over the skill bar)
+  panelMenu(m, { title: 'HOME', rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}. You wake there, and GO HOME takes you there`, keys: ' ' }, now);
+  keyHints('↑↓: choose · Enter: go or set · Esc: close', PM.y + PM.h + 10);
 }

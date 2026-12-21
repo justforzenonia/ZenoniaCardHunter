@@ -390,14 +390,30 @@ function onSlate(col) {
   const n = parseInt(col.slice(1, 7), 16), L = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
   return (SLATE_INK[col] = L < 0.3 ? mixCol(col, '#ffffff', 0.74) : L < 0.55 ? mixCol(col, '#ffffff', 0.45) : col);
 }
-function inkWrap(str, x, y, w, size, col, lineH) {
-  ctx.font = `400 ${fontPx(size)}px ${FONT}`;
-  let line = '', yy = y;
+// ink without the slate lift, for the pages still drawn on parchment (the quest board): the dark parchment inks as they are
+function inkRaw(str, x, y, col = INK, size = 9, align = 'left', bold = true) {
+  drawPix(pixText(String(str), fontPx(size), bold ? 700 : 400, [col, col, col], null), x, y, align);
+}
+// 2026-12-20 (the user: the quest board's lines overlapped on a phone): lines are measured at the size they are drawn
+// (textW grows with Large text, as pixText does; the old ctx.measureText did not, so a "fitting" line ran off its note), and
+// they sit further apart when Large text makes the letters taller. opt: { max: lines at most (the last cut with "…"),
+// w2: the width for the lines after the first (to clear a button), raw: parchment ink (inkRaw) }
+function inkWrap(str, x, y, w, size, col, lineH, opt = {}) {
+  const k = typeof setTextPx === 'function' ? setTextPx(fontPx(size)) / fontPx(size) : 1, LH = lineH * k, put = opt.raw ? inkRaw : ink;
+  const fits = (s, n) => textW(s, size, false) <= (n > 0 && opt.w2 ? opt.w2 : w);
+  const out = []; let line = '';
   for (const word of trSplit(str)) {
     const t = line ? line + trSp() + word : word;
-    if (ctx.measureText(t).width > w && line) { ink(line, x, yy, col, size, 'left', false); yy += lineH; line = word; } else line = t;
+    if (!fits(t, out.length) && line) { out.push(line); line = word; } else line = t;
   }
-  if (line) { ink(line, x, yy, col, size, 'left', false); yy += lineH; }
+  if (line) out.push(line);
+  if (opt.max && out.length > opt.max) {
+    let s = out.slice(opt.max - 1).join(trSp()); out.length = opt.max - 1;
+    while (s.length > 2 && !fits(s + '…', out.length)) s = s.slice(0, -1);
+    out.push(s.replace(/[\s,.;:·-]+$/, '') + '…');
+  }
+  let yy = y;
+  for (const l of out) { put(l, x, yy, col, size, 'left', false); yy += LH; }
   return yy;
 }
 

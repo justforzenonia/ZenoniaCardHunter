@@ -26,7 +26,7 @@ function drawMimicTell(o, rec, now) {
 // opened or struck: the chest becomes a monster
 function wakeMimic(world, o) {
   o.remove = true; o.box = null;
-  const R = regionAt(o.x), z = R && R.zone >= 0 ? R.zone : 0, Z = ZONES[z], tier = Math.min(9, Z.ranks[1]);
+  const R = o.mzone != null ? { zone: o.mzone } : regionAt(o.x), z = R && R.zone >= 0 ? R.zone : 0, Z = ZONES[z], tier = Math.min(9, Z.ranks[1]);
   const sp = Z.mobs.find(id => D.monsters[id]) || Object.keys(D.monsters)[0];   // (any monster's frames for the shared code; it draws itself)
   const m = baseActor('monster', 1, o.x, o.bottom - 2);
   Object.assign(m, {
@@ -35,6 +35,9 @@ function wakeMimic(world, o) {
     mm: { st: 'wake', t: MIMIC.wake }, ai: { mode: 'hunt', t: 0, tx: o.x, ty: o.bottom, cast: 1e9 }, spell: null, home: { x: o.x, y: o.bottom },
   });
   m.hp = m.maxHp;
+  // (2026-12-20) a food cave's mimic (rockcaves.js RC_FOOD): mfast times as quick on its feet and with its bite, and that much
+  // harder a bite; mfood: it drops food and seeds (rcFoodLoot)
+  if (o.mfast) { m.mfast = o.mfast; m.mfood = !!o.mfood; m.spd = MIMIC.hop * o.mfast; m.mm.t = MIMIC.wake / o.mfast; }
   world.actors.push(m);
   world.shake = Math.max(world.shake, 4);
   world.rings.push({ x: o.x, y: o.bottom - 6, r: 26, t: 0, col: '#c04aff' }, { x: o.x, y: o.bottom - 6, r: 14, t: -100, col: '#ff3a3a' });
@@ -45,31 +48,32 @@ function wakeMimic(world, o) {
 // quick hops toward you, a short wind-up, one lunging bite, a brief rest; repeat
 function mimicAI(world, m, dt) {
   const p = world.player, S = m.mm; if (!p) return;
+  const K = m.mfast || 1, WU = MIMIC.windup / K, HOP = MIMIC.hop * K, BEAT = MIMIC.beat / K, BITE = 220 / K;
   const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
   S.t -= dt; m.vx = m.vy = 0;
   if (Math.abs(dx) > 2) m.dir = dx > 0 ? 1 : 3;
   if (S.st === 'wake') { if (S.t <= 0) { S.st = 'chase'; S.t = 0; } return; }
   if (S.st === 'chase') {
     if (p.dead || d > MIMIC.sight) return;
-    if (d < MIMIC.reach + MIMIC.near) { S.st = 'windup'; S.t = MIMIC.windup; m.windupT = MIMIC.windup; return; }
-    const hop = (performance.now() / MIMIC.beat) % 1 < 0.5;   // it moves in hops
-    if (hop) moveBy(world, m, dx / d * MIMIC.hop * dt / 1000 * 2, dy / d * MIMIC.hop * dt / 1000 * 2);
+    if (d < MIMIC.reach + MIMIC.near) { S.st = 'windup'; S.t = WU; m.windupT = WU; return; }
+    const hop = (performance.now() / BEAT) % 1 < 0.5;   // it moves in hops
+    if (hop) moveBy(world, m, dx / d * HOP * dt / 1000 * 2, dy / d * HOP * dt / 1000 * 2);
     return;
   }
   if (S.st === 'windup') {
     m.windupT = S.t;
-    if (S.t <= 0) { S.st = 'bite'; S.t = 220; S.dx = dx / (d || 1); S.dy = dy / (d || 1); S.hit = false; }
+    if (S.t <= 0) { S.st = 'bite'; S.t = BITE; S.dx = dx / (d || 1); S.dy = dy / (d || 1); S.hit = false; }
     return;
   }
   if (S.st === 'bite') {   // the lunge: it covers ground fast and snaps once
-    moveBy(world, m, S.dx * MIMIC.lunge * dt / 220, S.dy * MIMIC.lunge * dt / 220);
+    moveBy(world, m, S.dx * MIMIC.lunge * dt / BITE, S.dy * MIMIC.lunge * dt / BITE);
     if (!S.hit && Math.hypot(p.x - m.x, p.y - m.y) < MIMIC.reach && !p.dead) {
       S.hit = true;
-      dealDamage(world, m, p, { base: p.maxHp * MIMIC.bite, pctMax: MIMIC.bite, melee: true, push: 70, launch: 0, pop: 0 });
+      dealDamage(world, m, p, { base: p.maxHp * MIMIC.bite * K, pctMax: MIMIC.bite * K, melee: true, push: 70, launch: 0, pop: 0 });
       world.shake = Math.max(world.shake, 5);
       if (p === world.player && !p.dead) mimicCurse(world, p);
     }
-    if (S.t <= 0) { S.st = 'rest'; S.t = MIMIC.rest; }
+    if (S.t <= 0) { S.st = 'rest'; S.t = MIMIC.rest / K; }
     return;
   }
   if (S.st === 'rest' && S.t <= 0) { S.st = 'chase'; S.t = 0; }
@@ -78,8 +82,8 @@ function mimicAI(world, m, dt) {
 // the awake mimic: the chest, bigger, its lid flapping as it hops; gaping with a red glow while it winds up;
 // teeth and a tongue when it bites
 function drawMimic(a, y, now) {
-  const S = a.mm || {}, k = MIMIC.scale;
-  const fi = S.st === 'bite' ? 4 : S.st === 'windup' ? (S.t < MIMIC.windup * 0.5 ? 3 : 2) : S.st === 'wake' ? 1 : ((now / MIMIC.beat) % 1 < 0.5 ? 1 : 0);
+  const S = a.mm || {}, k = MIMIC.scale, K = a.mfast || 1, WU = MIMIC.windup / K;
+  const fi = S.st === 'bite' ? 4 : S.st === 'windup' ? (S.t < WU * 0.5 ? 3 : 2) : S.st === 'wake' ? 1 : ((now / (MIMIC.beat / K)) % 1 < 0.5 ? 1 : 0);
   const rec = objRec('003', fi); if (!rec) return;
   const shake = S.st === 'windup' ? Math.sin(now / 25) * 1.2 : 0;
   const hopY = S.st === 'chase' && (now / 260) % 1 < 0.5 ? -Math.sin(((now / 260) % 0.5) * 2 * Math.PI) * 4 : 0;
@@ -87,7 +91,7 @@ function drawMimic(a, y, now) {
   ctx.save();
   ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(a.x, y, w * 0.45, 3, 0, 0, Math.PI * 2); ctx.fill();
   if (a.flashT > 0) ctx.filter = 'brightness(2.2)';
-  else if (S.st === 'windup') ctx.filter = `drop-shadow(0 0 ${2 + (1 - S.t / MIMIC.windup) * 4}px #ff2a2a)`;
+  else if (S.st === 'windup') ctx.filter = `drop-shadow(0 0 ${2 + (1 - S.t / WU) * 4}px #ff2a2a)`;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(img(D.objects.img), rec[0], rec[1], rec[2], rec[3], Math.round(x), Math.round(top), w, h);
   ctx.filter = 'none';
@@ -107,6 +111,7 @@ function drawMimic(a, y, now) {
 
 // beaten: the treasure it was guarding, and then some
 function mimicLoot(game, w, m) {
+  if (m.mfood && typeof rcFoodLoot === 'function') return rcFoodLoot(game, w, m);   // a food cave's mimic (rockcaves.js)
   propDrop(w, m.x, m.y + 6, true);
   w.drops.push({ kind: 'coin', item: { tier: 9 }, x: m.x + 10, y: m.y + 4 });
   const g = 40 + m.tier * 60; game.profile.gold = (game.profile.gold || 0) + g;

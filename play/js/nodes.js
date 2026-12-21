@@ -7,7 +7,7 @@ const NODES = {
   art: [{ herb: [66, 0], ore: [2, 0] }, { herb: [43, 0], ore: [2, 0] }, { herb: [286, 2], ore: [293, 1] }, { herb: [45, 1], ore: [50, 1] }],
 };
 function nodesFor(w, ri) {
-  const R = REGIONS[ri], r = seededRng((WORLD_SEED ^ (ri * 7919 + 0x90DE)) >>> 0), A = NODES.art[R.zone], out = [];
+  const R = REGIONS[ri], r = seededRng(typeof wdSeed === 'function' ? wdSeed(ri * 7919 + 0x90DE) : (WORLD_SEED ^ (ri * 7919 + 0x90DE)) >>> 0), A = NODES.art[R.zone], out = [];
   for (let n = 0, t = 0; n < NODES.perArea && t < 300; t++) {
     const x = (R.ox + 2 + r() * (R.w - 4)) * T, y = (R.oy + 3 + r() * (R.h - 5)) * T, kind = n % 2 ? 'ore' : 'herb';
     if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y + 8) || inRiverAt(x, y)) continue;

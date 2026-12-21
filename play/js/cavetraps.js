@@ -34,7 +34,11 @@ function ctrapPlace(w, door) {
   const objs = (w.objects || []).map(o => [o.x, o.bottom != null ? o.bottom : o.y]);
   // the cave's own decorations (rockcaves.js M.objB: rocks, stalagmites, logs, crystals), as the boxes they are drawn in
   const boxes = [...(M.objB || []), ...(M.objA || [])].map(([b, fi, x0, y0]) => { const rec = objRec(String(b).padStart(3, '0'), fi); return rec ? [x0 + rec[4], y0 + rec[5], rec[2], rec[3]] : null; }).filter(Boolean);
-  const ok = (x, y) => !avoid.some(([P, d]) => P && Math.hypot(x - P[0], y - P[1]) < d) && !objs.some(([ox, oy]) => Math.hypot(x - ox, y - oy) < 22);
+  // (2026-12-20, the cave checker: a trap now and then fell in a pocket the hero cannot walk to; only spots reached from the way in,
+  // walking as the hero does, with pushable and breakable things lifted as cavetreasure.js does)
+  let seen = null;
+  if (typeof cpathWalk === 'function' && M.entry) { const keep = w.objects; w.objects = (keep || []).filter(o => !o.push && !o.breakable); w._grid = null; try { seen = cpathWalk(w, M.entry[0], M.entry[1] - 2); } finally { w.objects = keep; w._grid = null; } }
+  const ok = (x, y) => !avoid.some(([P, d]) => P && Math.hypot(x - P[0], y - P[1]) < d) && !objs.some(([ox, oy]) => Math.hypot(x - ox, y - oy) < 22) && (!seen || cpathCan(seen, x, y, 16));
   // each kind's real outline round its foot point: every frame it can show (idle, and the burst / grab), so no rock, crystal or
   // stalagmite (drawn above the traps) ever covers any part of one; 'clearOf' is that outline against the decoration boxes
   const outline = {};

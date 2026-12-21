@@ -26,11 +26,21 @@ const waystonePos = w => w.waystone || (w.waystone = findOpen(w, HOME_DOOR.x + T
 // every travel stone: Hearthvale's, then the one in front of each outpost house (town: its number)
 const homeStones = w => w.homeStones || (w.homeStones = [{ ...waystonePos(w), town: null }, ...OUTPOSTS.map(O => ({ ...findOpen(w, O.stone.x, O.stone.y), town: O.i }))]);
 const nearWaystone = w => w.overworld && !w.interior && homeStones(w).some(H => Math.hypot(w.player.x - H.x, w.player.y - H.y) < 26);
+// (2026-12-21, the user: "teleporter seems hard to understand", then BUILD IT on option A) every stop is now called a WAYSTONE and is
+// named by the place it stands in, as the area banner names it (Haru's Haven, Pinewood Trail), not "Travel Point · area 5"
+function placeOf(x) {
+  const R = typeof regionIndexAt === 'function' ? REGIONS[regionIndexAt(x)] : null;
+  if (!R) return { name: '', stage: '' };
+  if (R.zone < 0) return { name: areaLabel(R), stage: '' };
+  const s = areaStage(R); return { name: areaName(R), stage: `area ${s.i} of ${s.n}` };
+}
+// a found safe point you stand by: Enter opens TRAVEL there too (before, only the town and goddess waystones did)
+const nearSafeStone = (w, pr) => w.overworld && !w.interior && w.player && safePoints(w).some(S => S && pr && pr.safePts && pr.safePts[S.z] && Math.hypot(w.player.x - S.x, w.player.y - S.y) < 26);
 
 // after a fall sends you home: once you have touched a safe point, say that the waystone by the door takes you back to it
 function wakeHint(game) {
   const pr = game.profile, n = pr && pr.safePts ? Object.keys(pr.safePts).length : 0;
-  if (n) game.toast(`The waystone by your door (Enter) takes you back to ${n === 1 ? 'the safe point' : 'any safe point'} you have found`, '#9fe8ff');
+  if (n) game.toast(`The waystone by your door (Enter) opens TRAVEL: go back to any waystone you have found`, '#9fe8ff');
 }
 function safeTick(game, w, dt) {
   if (!w.overworld || w.interior) return;
@@ -38,7 +48,7 @@ function safeTick(game, w, dt) {
   for (const H of homeStones(w)) if (H.town != null && !pr.townStones[H.town] && Math.hypot(p.x - H.x, p.y - H.y) < SAFE.touch) {   // an outpost's stone: found
     pr.townStones[H.town] = true; game.save();
     w.rings.push({ x: H.x, y: H.y, r: 50, t: 0, col: '#ffd27a' }, { x: H.x, y: H.y, r: 30, t: -120, col: '#ffffff' });
-    game.toast(`WAYSTONE found: ${OUTPOSTS[H.town].name} — travel here from any waystone`, '#ffd27a');
+    game.toast(`WAYSTONE found: ${OUTPOSTS[H.town].name}. Open TRAVEL at any waystone to come back`, '#ffd27a');
   }
   for (const S of safePoints(w)) {
     if (!S || Math.abs(S.x - p.x) > 700) continue;
@@ -46,7 +56,7 @@ function safeTick(game, w, dt) {
     if (d < SAFE.touch && !pr.safePts[S.z]) {   // found it
       pr.safePts[S.z] = true; game.save();
       w.rings.push({ x: S.x, y: S.y, r: 50, t: 0, col: SAFE_COLS[S.z % 6] }, { x: S.x, y: S.y, r: 30, t: -120, col: '#ffffff' });
-      game.toast(`SAFE POINT found: ${ZONES[S.z].name} — travel here any time from the Waystone by your front door`, SAFE_COLS[S.z % 6]);
+      game.toast(`WAYSTONE found: ${placeOf(S.x).name}, the ${ZONES[S.z].name}'s safe point. Open TRAVEL at any waystone to come back`, SAFE_COLS[S.z % 6]);
     }
     // the ring keeps monsters out and mends you
     for (const m of w.actors) {
@@ -60,7 +70,7 @@ function safeTick(game, w, dt) {
 // a floating Z card (the card back) over a rune ring; found ones blaze in their zone's colour, unfound ones are grey. Shrines keep a crystal
 const SHRINE_SEAL = { r: 10, k: 0.27, cy: 0.485 };   // its size on the ground, and the emblem's circle on the card back (radius as a share of its width, centre height)
 // (2026-11-30: face, a picture for the card's front instead of the card back: a travel point shows its goddess's card, goddessvisit.js)
-function drawWaystone(x, y, col, lit, now, label, sub, face) {
+function drawWaystone(x, y, col, lit, now, label, sub, face, tag) {
   const bob = Math.sin(now / 500) * 2;
   ctx.save();
   const card = label !== 'SHRINE', cy = y - 20 + bob;
@@ -95,7 +105,7 @@ function drawWaystone(x, y, col, lit, now, label, sub, face) {
   }
   if (lit) { ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const k = ((now / 1400) + i / 4) % 1; ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = col; ctx.fillRect(x - 6 + i * 4, cy + 8 - k * 26, 1.5, 1.5); } }
   ctx.restore();
-  worldTag(sub ? [[label, lit ? '#ffffff' : '#c8c8d0', 7.5], [sub, lit ? col : '#c8c8d0', 7]] : [[label, lit ? '#ffffff' : '#c8c8d0', 7]], x, y - (card ? 61 : 48) + bob);   // (on a soft pill: hud.js worldTag)
+  worldTag(sub ? [[label, lit ? '#ffffff' : '#c8c8d0', 7.5], [sub, lit ? col : '#c8c8d0', 7]] : [[label, lit ? '#ffffff' : '#c8c8d0', 7]], x + (tag ? tag.dx : 0), (tag ? y + tag.dy : y - (card ? 61 : 48)) + bob);   // (on a soft pill: hud.js worldTag; tag: beside the card instead, in a goddess haven)
 }
 function drawSafePoints(w, now, items) {
   if (!w.overworld || w.interior) return;
@@ -103,14 +113,17 @@ function drawSafePoints(w, now, items) {
   for (const S of safePoints(w)) {
     if (!S || Math.abs(S.x - p.x) > 420 || Math.abs(S.y - p.y) > 300) continue;
     const col = SAFE_COLS[S.z % 6], lit = !!got[S.z];
-    items.push({ y: S.y, draw: () => drawWaystone(S.x, S.y, col, lit, now, 'SAFE POINT', lit ? ZONES[S.z].name : 'touch it to unlock') });
+    items.push({ y: S.y, draw: () => {
+      drawWaystone(S.x, S.y, col, lit, now, 'WAYSTONE', lit ? `${placeOf(S.x).name} · safe point` : 'touch it to add it to TRAVEL');
+      if (lit && Math.hypot(p.x - S.x, p.y - S.y) < 26) text('Enter: Travel', S.x, S.y + 12, '#ffe9a8', 7);
+    } });
   }
   const stones = (pr && pr.townStones) || {};
   for (const H of homeStones(w)) {
     if (Math.abs(H.x - p.x) > 420 || Math.abs(H.y - p.y) > 300) continue;
     const lit = H.town == null || !!stones[H.town];
     items.push({ y: H.y, draw: () => {
-      drawWaystone(H.x, H.y, '#ffd27a', lit, now, 'WAYSTONE', H.town == null ? 'travel to a safe point' : lit ? `${OUTPOSTS[H.town].name} · travel` : 'touch it to unlock');
+      drawWaystone(H.x, H.y, '#ffd27a', lit, now, 'WAYSTONE', H.town == null ? 'Hearthvale · travel anywhere' : lit ? OUTPOSTS[H.town].name : 'touch it to add it to TRAVEL');
       if (Math.hypot(p.x - H.x, p.y - H.y) < 26) text('Enter: Travel', H.x, H.y + 12, '#ffe9a8', 7);
     } });
   }
@@ -151,5 +164,5 @@ function travelTo(game, dest) {
   }
   const col = !dest ? '#ffd27a' : dest.town != null ? '#ffd27a' : SAFE_COLS[dest.z % 6];
   w.rings.push({ x: p.x, y: p.y, r: 34, t: 0, col }, { x: p.x, y: p.y, r: 20, t: -120, col: '#ffffff' });
-  game.toast(!dest ? 'Travelled home to Hearthvale' : dest.town != null ? `Travelled to ${OUTPOSTS[dest.town].name}` : `Travelled to the ${ZONES[dest.z].name} safe point`, col);
+  game.toast(!dest ? 'Travelled home to Hearthvale' : dest.town != null ? `Travelled to ${OUTPOSTS[dest.town].name}` : `Travelled to ${placeOf(at.x).name}, the ${ZONES[dest.z].name}'s safe point`, col);
 }

@@ -6,6 +6,17 @@ const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lett
 // fourth ran past the frame; the Farm Board spreads its four evenly over the right page)
 const FB_TAB = i => { const n = FB.tabs.length, w = (PU_R.w - 8) / n - 4; return { x: PU_R.x + 4 + i * (w + 4), y: PU.y - 19, w, h: 19 }; };
 const FARM_KEYS = Object.keys(FARM_SKILLS);
+// (2026-12-20, farm idea 4) GATHER ALL RIPE: at a Farm Board, H (or the green button on the left page) harvests every ripe crop of
+// that board's own field at once, the way Auto Harvest does (one summed-up message; Auto Seed still replants)
+const fbOrdArrow = r => { const C = fbFarmCard(0); return { x: r ? C.x + 130 : C.x + 80, y: C.y + 84, w: 18, h: 14 }; };
+const fbGatherBtn = () => ({ x: PU_L.x + 12, y: PU_L.y + 242, w: PU_L.w - 24, h: 15 });
+const fbRipeHere = (pr, town) => farmPlots().map((c, i) => i).filter(i => farmPlots()[i].town === (town ?? null) && !plotLocked(pr, i) && plotOpen(pr, i) && pr.farm && pr.farm[i] && pr.farm[i].crop && CROPS[pr.farm[i].crop] && plotProgress(pr.farm[i], pr) >= 1);
+function fbGather(game, m) {
+  const pr = game.profile, L = fbRipeHere(pr, m.town); if (!L.length) { game.toast('Nothing is ripe in this field yet', '#c9c1a8'); return; }
+  const got = {}; for (const i of L) { const crop = pr.farm[i].crop; got[crop] = (got[crop] || 0) + harvestPlot(game, i, true); }
+  game.toast(`Gathered ${L.length} plot${L.length > 1 ? 's' : ''}: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0');
+  farmNoteFlush(game); game.save();
+}
 function farmMenu(town = null) { return { type: 'farm', tab: 0, cur: 0, town }; }
 const fbCount = m => m.tab === 0 ? 2 : m.tab === 1 ? FARM_KEYS.length : m.tab === 3 ? VEHICLE_MODELS.length : YARD_KEYS.length;   // (VEHICLES: vehicles.js)
 const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h: 66 } : { x: PU_R.x + 12, y: PU_R.y + 34, w: PU_R.w - 24, h: 130 };
@@ -36,7 +47,7 @@ const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) 
 function fbAct(game, m) {
   const pr = game.profile, F = farmer(pr);
   if (m.tab === 0) { if (m.cur === 0) deliverOrder(game); else plotBuy(game, m.town ?? null); return; }
-  if (m.tab === 2) { yardBuild(game, YARD_KEYS[m.cur]); return; }
+  if (m.tab === 2) { yardBuild(game, YARD_KEYS[m.cur], m.town ?? null); return; }
   if (m.tab === 3) { vehAct(game, m); return; }
   const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], cost = farmSkCost(key, F.sk[key]);
   if (F.sk[key] >= S.max) { game.toast(`${S.name} is already maxed`, '#c9c1a8'); return; }
@@ -56,6 +67,9 @@ function updateFarmMenu(game, m) {
   if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n; if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
+  if (m.tab === 0 && m.cur === 0 && (k.l || k.r)) { const F = farmer(game.profile); farmOrder(game.profile); F.oi = (F.oi + (k.r ? 1 : F.orders.length - 1)) % F.orders.length; farmOrder(game.profile); }
+  if (m.tab === 0) for (const [d, A] of [[-1, fbOrdArrow(0)], [1, fbOrdArrow(1)]]) if (clicked(A.x, A.y, A.w, A.h)) { const F = farmer(game.profile); farmOrder(game.profile); F.oi = (F.oi + d + F.orders.length) % F.orders.length; farmOrder(game.profile); m.cur = 0; return; }
+  if (m.tab !== 3) { const G = fbGatherBtn(); if (hit('KeyH') || (fbRipeHere(game.profile, m.town).length && clicked(G.x, G.y, G.w, G.h))) { fbGather(game, m); return; } }
   if (m.tab === 1) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
   // (2026-12-19, tester) the AUTO ON/OFF chip: a click or tap, or O while Auto Seed is chosen
   if (m.tab === 1) { const A = fbAuto(); if (clicked(A.x, A.y, A.w, A.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyO'))) { fbAutoToggle(game); return; } }
@@ -88,7 +102,8 @@ function drawFarmMenu(game, m, now) {
   ctx.fillStyle = 'rgba(255,240,170,0.9)'; ctx.beginPath(); ctx.arc(A.x + 30, A.y + 24, 9, 0, Math.PI * 2); ctx.fill();
   // (2026-11-20, the user: "i dont know what those are change it to something that represents farming": the little coloured
   // bars are now the game's own crop icons, three rows of them growing in furrows of tilled soil, nodding in the breeze)
-  { const rows = FB.fieldRows, n = 8, step = (A.w - 8) / n;
+  // (2026-12-20, farm idea 17) the more Green Thumb you have learned, the fuller the little field: 5 crops a row, up to 8
+  { const rows = FB.fieldRows, n = 5 + Math.floor((F.sk.thumb || 0) * 3 / 10), step = (A.w - 8) / n;
     for (let r = 0; r < rows.length; r++) {
       const y = A.y + 80 + r * 12; ctx.fillStyle = '#5a3a1e'; ctx.fillRect(A.x + 2, y + 4, A.w - 4, 4); ctx.fillStyle = '#7a5230'; ctx.fillRect(A.x + 2, y + 4, A.w - 4, 1);
       ctx.save(); ctx.imageSmoothingEnabled = false;
@@ -104,10 +119,13 @@ function drawFarmMenu(game, m, now) {
   fbChip(bx, PU_L.y + 182, bw, '✦', F.pts ? `${F.pts} Farm Point${F.pts === 1 ? '' : 's'} to spend` : 'No Farm Points right now', F.pts ? '#8fffb0' : '#9aa4b8');
   const bless = blessingText(F.lv).split(': ')[1] || ''; ctx.fillStyle = 'rgba(70,50,12,0.5)'; rrect(ctx, bx, PU_L.y + 203, bw, 36, 4); ctx.fill(); ctx.strokeStyle = goldFrameGrad(PU_L.y + 203, 36); ctx.lineWidth = 0.9; rrect(ctx, bx + 0.5, PU_L.y + 203.5, bw - 1, 35, 4); ctx.stroke();
   petInk("Farmer's Blessing", cx, PU_L.y + 214, '#ffd27a', 8, 'center'); petInk(bless, cx, PU_L.y + 229, '#f0e6d2', 8, 'center', false);
-  // the field at a glance (Hearthvale's plots and any outpost fields you own): ripe, dry and growing, with the Full Field bonus
-  let rp = 0, dr = 0, gr = 0; (pr.farm || []).forEach(P => { if (!P || !P.crop) return; if (plotProgress(P, pr) >= 1) rp++; else if (plotWet(P)) gr++; else dr++; });
-  if (rp + dr + gr) petInk(`Field: ${rp} ripe · ${dr} dry · ${gr} growing${fullField(pr) ? ' · Full Field +30%' : ''}`, cx, PU_L.y + 250, dr ? '#ffd27a' : rp ? '#8fffb0' : '#c8e8a0', 7.5, 'center', false);
-  else petInk(fullField(pr) ? 'FULL FIELD: +30% growth' : 'Plant 15 plots for a Full Field bonus', cx, PU_L.y + 250, fullField(pr) ? '#8fffb0' : '#b8ae96', 7.5, 'center', false);
+  // this board's field at a glance (2026-12-21: only its own plots): ripe, dry and growing, with its Full Field bonus
+  const ft = m.town ?? null, ff = fullField(pr, ft);
+  let rp = 0, dr = 0, gr = 0; plotsOf(ft).forEach(i => { const P = (pr.farm || [])[i]; if (!P || !P.crop) return; if (plotProgress(P, pr) >= 1) rp++; else if (plotWet(P)) gr++; else dr++; });
+  const rh = fbRipeHere(pr, m.town).length;
+  if (rh) { const G = fbGatherBtn(); popupButton({ ...G, label: `GATHER ${rh} RIPE  [H]`, primary: true, col: '#8fffb0' }, now); }
+  else if (rp + dr + gr) petInk(`Field: ${rp} ripe · ${dr} dry · ${gr} growing${ff ? ' · Full +30%' : ''}`, cx, PU_L.y + 250, dr ? '#ffd27a' : rp ? '#8fffb0' : '#c8e8a0', 7.5, 'center', false);
+  else petInk(ff ? 'FULL FIELD: +30% growth' : `Plant ${fullNeed(ft)} plots for a Full Field bonus`, cx, PU_L.y + 250, ff ? '#8fffb0' : '#b8ae96', 7.5, 'center', false);
   petInk('Tab: next page · Esc: close', cx, PU_L.y + PU_L.h - 12, '#9aa4b8', 7.5, 'center', false);
   // right page
   const O = farmOrder(pr), have = (pr.items || {})[O.crop] || 0, ready = have >= O.n, midR = PU_R.x + PU_R.w / 2;
@@ -115,10 +133,16 @@ function drawFarmMenu(game, m, now) {
     partnerHeading("TODAY'S ORDER", PU_R.y + 18, now);
     const C = fbFarmCard(0); fbCard(C, m.cur === 0, ready ? '#8fffb0' : '#ffb060'); fbSocket(C.x + 40, C.y + 44, 28, ready ? '#8fffb0' : '#ffd27a', true); iconCentered('items', itemIcon(O.crop), C.x + 40, C.y + 44, 34);
     goldTitle(`${O.n} × ${ITEMS[O.crop].name.toUpperCase()}`, C.x + 196, C.y + 18, 12, now); puBar(C.x + 82, C.y + 32, C.w - 96, have / O.n, ready ? '#8fffb0' : '#ffb060', '✓', `You have ${have} of ${O.n}`);
+    { const F2 = farmer(pr), A0 = fbOrdArrow(0), A1 = fbOrdArrow(1); text('◀', A0.x + 9, A0.y + 7, '#ffd27a', 8); text('▶', A1.x + 9, A1.y + 7, '#ffd27a', 8); text(`Order ${F2.oi + 1}/${F2.orders.length}`, (A0.x + A1.x) / 2 + 9, A0.y + 7, '#f0e6d2', 7);
+      petInk(`Today ${ordersToday(F2)}/3 · all 3: +${ORDER3.gold} G`, A1.x + 24, A0.y + 7, ordersToday(F2) >= 3 ? '#8fffb0' : '#9aa4b8', 7, 'left', false); }
     fbChip(C.x + 82, C.y + 50, 80, 200021, `${O.gold} G`, '#ffd23f'); fbChip(C.x + 166, C.y + 50, 62, '●', `${O.coins} coin${O.coins > 1 ? 's' : ''}`, '#ffe08a'); fbChip(C.x + 232, C.y + 50, 84, '★', `${O.xp} Farm XP`, '#8fffb0');
     popupButton({ x: C.x + C.w / 2 - 80, y: C.y + 98, w: 160, h: 22, label: ready ? 'DELIVER [Enter]' : `NEED ${O.n - have} MORE`, primary: ready, col: '#ffc07a' }, now);
     const P = plotRow(pr, m.town ?? null), D = fbFarmCard(1); fbCard(D, m.cur === 1, '#ffd27a'); fbSocket(D.x + 32, D.y + 33, 20, '#ffd27a', true); if (P.draw) P.draw(D.x + 32, D.y + 33); else if (P.icon != null) iconCentered('items', P.icon, D.x + 32, D.y + 33, 26);
     petInk(P.name, D.x + 60, D.y + 20, P.col || '#f0e6d2', 9.5, 'left'); petInk(P.sub || '', D.x + 60, D.y + 38, '#c8d0e0', 8, 'left', false); if (P.right) text(P.right, D.x + D.w - 12, D.y + 20, P.rightCol || '#ffd23f', 10, 'right');
+    // (2026-12-20, farm ideas 8 and 11) your seed bag, in the order card's free band, and the hoe you farm with, at the foot
+    { const S = seedIds(pr).slice(0, 7); petInk(S.length ? 'Seeds:' : 'Seeds: none · the Grocer sells them', C.x + 82, C.y + 76, '#9aa4b8', 7, 'left', false);
+      ctx.save(); ctx.imageSmoothingEnabled = false; S.forEach((id, j) => { const sx = C.x + 118 + j * 30; iconCentered('items', itemIcon(id), sx, C.y + 76, 12); text(String(itemCount(pr, id)), sx + 8, C.y + 78, '#f0e6d2', 7, 'left'); }); ctx.restore(); }
+    { const H = CRAFT.hoe.find(([r]) => matHave(pr, r) > 0); petInk(H ? `Hoe: ${matName(H[0])} · ${Math.round(H[1] * 100)}% chance of one more crop` : 'No hoe yet: craft one at the Workshop for more crops', midR, PU_R.y + 270, H ? '#c8e8a0' : '#9aa4b8', 7, 'center', false); }
     petInk(typeof marketCrop === 'function' ? `Market today: ${ITEMS[marketCrop()].name} sells for double at the Grocer` : 'Plant, water, harvest and tend animals for Farm XP', midR, PU_R.y + 256, typeof marketCrop === 'function' ? '#ffd27a' : '#9aa4b8', 7.5, 'center', false);
   } else if (m.tab === 1) {
     partnerHeading('FARM SKILLS', PU_R.y + 13, now);
@@ -141,10 +165,10 @@ function drawFarmMenu(game, m, now) {
     // (2026-12-19, tester) Auto Seed's hint names both of its switches
     petInk(key === 'seed' ? `${how} · O: Auto Seed ${F.autoSeedOff ? 'OFF' : 'ON'} · K: keep 1 ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
-    partnerHeading('THE FARMYARD', PU_R.y + 18, now);
-    yardRows(pr).forEach((r, i) => {
-      const R = fbYard(i), id = YARD_KEYS[i], has = built(pr, id), B = YARD.builds[id], can = F.lv >= B.lv && (pr.gold || 0) >= B.gold; fbCard(R, m.cur === i, has ? '#ffd23f' : can ? '#8fffb0' : '#563924'); fbSocket(R.x + 28, R.y + R.h / 2, 19, has ? '#ffd23f' : '#8fd8ff', has); r.draw(R.x + 28, R.y + R.h / 2);
-      petInk(B.name, R.x + 56, R.y + 16, m.cur === i ? '#ffffff' : '#e0e6f0', 10, 'left'); petInk(B.desc, R.x + 56, R.y + 29, '#c8d0e0', 7.5, 'left', false); petInk(has ? 'Standing on your farm' : `Needs Farm Level ${B.lv}`, R.x + 56, R.y + 41, has ? '#ffd23f' : F.lv >= B.lv ? '#8fffb0' : '#ff9a8a', 7.5, 'left', false); text(r.right, R.x + R.w - 12, R.y + R.h / 2, r.rightCol, 10, 'right');
+    partnerHeading(m.town == null ? 'THE FARMYARD' : `THE ${OUTPOSTS[m.town].name.toUpperCase()} FARMYARD`, PU_R.y + 18, now);
+    yardRows(pr, m.town ?? null).forEach((r, i) => {
+      const R = fbYard(i), id = YARD_KEYS[i], has = r.has, B = YARD.builds[id], can = r.can; fbCard(R, m.cur === i, has ? '#ffd23f' : can ? '#8fffb0' : '#563924'); fbSocket(R.x + 28, R.y + R.h / 2, 19, has ? '#ffd23f' : '#8fd8ff', has); r.draw(R.x + 28, R.y + R.h / 2);
+      petInk(B.name, R.x + 56, R.y + 16, m.cur === i ? '#ffffff' : '#e0e6f0', 10, 'left'); petInk(B.desc, R.x + 56, R.y + 29, '#c8d0e0', 7.5, 'left', false); petInk(has ? 'Built: working for this farm' : r.sale ? `Buy the house in ${OUTPOSTS[m.town].name} first` : `Needs Farm Level ${B.lv}`, R.x + 56, R.y + 41, has ? '#ffd23f' : !r.sale && F.lv >= B.lv ? '#8fffb0' : '#ff9a8a', 7.5, 'left', false); text(r.right, R.x + R.w - 12, R.y + R.h / 2, r.rightCol, 10, 'right');
     });
   }
 }

@@ -34,6 +34,10 @@ const ITEMS = {
   milk: { name: 'Milk', icon: 48, kind: 'crop', hunger: 14, sell: 45, desc: 'Fresh from the cow.' },
   wool: { name: 'Wool', icon: 49, kind: 'rare', use: 'spin it into thread at the Workshop (Z), or sell it', hunger: 0, sell: 90, desc: 'Soft sheep\'s wool. Spin it into thread at the Workshop.' },
   truffle: { name: 'Truffle', icon: 50, kind: 'rare', use: 'use it at the Workshop (Z), or sell it', hunger: 0, sell: 220, desc: 'Your pig dug it up. Makes rare seeds and spices at the Workshop.' },
+  // (2026-12-20, farm ideas 30 and 35) the Water Mill's flour, and the two Workshop pieces for the field (they work from your bag)
+  flour: { name: 'Flour', icon: 0, kind: 'rare', use: 'bake it into bread at a kitchen', hunger: 0, sell: 25, desc: 'Ground by your Water Mill from three wheat. A kitchen bakes it into two loaves.' },
+  scarecrow: { name: 'Scarecrow', icon: 0, icon2: 241, kind: 'rare', tool: true, use: 'it stands in Hearthvale\'s field while you own one', hunger: 0, sell: 200, desc: 'Keeps the birds off: every crop grows 10% faster.' },
+  beebox: { name: 'Bee Box', icon: 0, icon2: 1032, kind: 'rare', tool: true, use: 'it stands by Hearthvale\'s field while you own one', hunger: 0, sell: 300, desc: 'Bees for the flowers: strawberries, nectarines and pumpkins may give one more, and a jar of honey each morning.' },
   feed: { name: 'Animal Feed', icon: 0, kind: 'rare', use: 'feed it to a farm animal (Enter)', hunger: 0, sell: 30, desc: 'A rich mix. An animal fed on it gives one extra.' },
   cheese: { name: 'Farmhouse Cheese', icon: 48, kind: 'food', hunger: 24, sell: 150, desc: 'Aged and sharp.' },
   // fish (icon2: the game's own Salmon and Smoked Salmon art from the second sheet)
@@ -305,6 +309,10 @@ const CROPS = {
   lettuce: { grow: 240000, yield: [3, 5], col: '#e8ffa8' }, nectarine: { grow: 900000, yield: [2, 3], col: '#ffa47a' },
   moonflower: { grow: 3 * 864e5, yield: [2, 3], col: '#bfe0ff', long: true, xp: 150 }, dragonfruit: { grow: 7 * 864e5, yield: [1, 2], col: '#ff3a8a', long: true, xp: 400 },
 };
+// (2026-12-20, farm idea 24) GOLDEN CROPS are kept: each crop has a Golden one (the crop's own picture), worth three times the
+// price at the store, or a big meal (twice the hunger)
+for (const k of Object.keys(CROPS)) if (!CROPS[k].long && ITEMS[k]) { const I = ITEMS[k];
+  ITEMS['gold_' + k] = { name: 'Golden ' + I.name, icon: I.icon, icon2: I.icon2, kind: 'food', hunger: I.hunger * 2, sell: I.sell * 3, desc: 'A gold-star crop. Three times the price at the store, or a big meal.' }; }
 // Farming stats: one point per Farm Level, spent at the Farm Board. Farm XP comes from planting, watering and harvests.
 // (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): the old list had three watering skills, two growth
 // skills and two yield rolls. Now eight farming skills that each do something different, then the two HOME ones. The ids
@@ -314,12 +322,12 @@ const CROPS = {
 const FARM_SKILLS = {
   thumb:   { name: 'Green Thumb',   icon: 43, max: 10, desc: l => `Crops grow ${l * 10}% faster` },
   can:     { name: 'Watering Can',  icon: 23, max: 9,  desc: l => `Holds ${4 + l} waterings · each waters ${1 + 2 * canReach(l)} plot${canReach(l) ? 's in a row' : ''}` },
-  soak:    { name: 'Rain Charm',    icon: 35, max: 5,  desc: l => `Soil stays wet ${Math.round(wetMs(l) / 60000)} min${l >= 5 ? ' · morning rain waters every plot' : ''}` },
+  soak:    { name: 'Rain Charm',    icon: 35, max: 5,  desc: l => `Soil stays wet ${Math.round(wetMs(l) / 60000)} min${l >= 5 ? ' · a daily rain waters every plot' : ''}` },
   harvest: { name: 'Rich Harvest',  icon: 0,  max: 10, desc: l => `+1 crop ${l * 10}% · +2 crops ${l * 4}% · seeds back ${25 + l * 7}%` },
   seed:    { name: 'Auto Seed',     icon: 5,  max: 2,  cost: l => 2 + l, desc: l => !l ? 'Off' : l === 1 ? 'Replants a plot from your bag as you harvest it' : 'Replants plots you or Auto Harvest pick' },
   sprink:  { name: 'Auto Water',    icon: 36, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `Sprinklers every ${sprinkMin(l)} min water ${l >= 5 ? 'every dry plot' : `${sprinkPlots(l)} dry plots`}` },
   reap:    { name: 'Auto Harvest',  icon: 27, max: 3,  cost: l => 2 + l, desc: l => ['Off', 'Picks ripe crops as you walk past', 'Picks the whole field when near it or home', 'Also gathers all ripe crops each game morning'][l] },
-  gold:    { name: 'Golden Crops',  icon: 21, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `${l * 3}% a harvest has a gold-star crop: 3x its price in G` },
+  gold:    { name: 'Golden Crops',  icon: 21, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `${l * 3}% a harvest has a Golden crop: 3x the price, or a big meal` },
   hound:   { name: 'Loyal Hound',   npc: '100', home: true, max: 1, desc: l => l ? 'Your dog fights at your side (N)' : 'Grandpa brings your dog back: it fights, casts a card' },
   autoEat: { name: 'Auto Feast',    icon: 11, home: true, max: 5, desc: l => !l ? 'Off' : `Eats below ${autoEatAt(l)} hunger${l >= 5 ? ', keeps SNACK + MEAL up' : l >= 3 ? ', keeps SNACK up' : ''}` },
 };
@@ -373,9 +381,12 @@ function farmer(pr) {
   return F;
 }
 const canCap = pr => 4 + farmer(pr).sk.can;
-// a full field (15+ of the 21 plots growing) grows 30% faster on top of Green Thumb
-const fullField = pr => (pr.farm || []).filter(P => P && P.crop).length >= 15;
-const growMul = pr => (1 + farmer(pr).sk.thumb * 0.1) * (fullField(pr) ? 1.3 : 1);
+// a full field grows 30% faster on top of Green Thumb. (2026-12-21, outpost farms) each field counts on its own: 15 of
+// Hearthvale's 21 plots growing, or 8 of an outpost's 10. The Scarecrow stands in Hearthvale's field, so only it gets the 10%.
+const fullNeed = town => town == null ? 15 : 8;
+const fullField = (pr, town = null) => plotsOf(town).filter(i => { const P = (pr.farm || [])[i]; return P && P.crop; }).length >= fullNeed(town);
+const growMul = (pr, town = null) => (1 + farmer(pr).sk.thumb * 0.1) * (fullField(pr, town) ? 1.3 : 1) * (town == null && itemCount(pr, 'scarecrow') ? 1.1 : 1);   // (a Scarecrow: farm idea 35)
+const plotTown = (pr, P) => { const c = farmPlots()[(pr.farm || []).indexOf(P)]; return c ? c.town : null; };
 // Reasons to farm, besides food and gold:
 //  · FARMER'S BLESSING — every Farm Level past the first: +1% max HP and +0.5% ATK, for good
 //  · GOLDEN HARVEST — about 1 harvest in 16 also turns up a monster card (rank grows with Farm Level)
@@ -384,28 +395,56 @@ function farmStats(pr, st) {
   const lv = (pr.farmer && pr.farmer.lv || 1) - 1; if (lv <= 0) return;
   st.hp = Math.round(st.hp * (1 + lv * 0.01)); st.atk = Math.round(st.atk * (1 + lv * 0.005) * 10) / 10;
 }
+// (2026-12-20, farm idea 1, the user's pick "rich soil upgrade": Hearthvale has no free ground for a 4th row) RICH SOIL: at Farm
+// Levels 15, 25 and 35 one more row of Hearthvale's field turns rich (top row first); every harvest there gives one more crop
+const RICH = { at: [15, 25, 35], row: 7 };
+const richRows = pr => RICH.at.filter(l => ((pr.farmer && pr.farmer.lv) || 1) >= l).length;
+// (2026-12-21) an outpost's rows are bought at its board instead (farmyard.js RICHT)
+const richPlot = (pr, i) => { const c = farmPlots()[i]; if (!c) return false; if (c.town == null) return i < RICH.row * richRows(pr); return plotsOf(c.town).indexOf(i) < RICHT.row * richTown(pr, c.town); };
 const blessingText = lv => `Farmer's Blessing: +${lv - 1}% max HP, +${((lv - 1) * 0.5).toFixed(1).replace('.0', '')}% ATK`;
+// (2026-12-20, farm idea 15) THREE ORDERS to choose from (F.orders; ←→ at the board picks one, F.oi), each a different crop.
+// F.order is always the chosen one (other files read it). Three delivered on the same day: a bonus (ORDER3).
+const ORDER3 = { coins: 3, gold: 300 };
 function farmOrder(pr) {
   const F = farmer(pr);
-  if (!F.order) {
-    const crop = pick(Object.keys(CROPS).filter(k => !CROPS[k].long)), n = 4 + Math.min(10, Math.floor(F.lv / 2)) + randi(0, 2), I = ITEMS[crop];
-    F.order = { crop, n, gold: Math.round(n * I.sell * 2.5), coins: 1 + Math.floor(F.lv / 4), xp: 10 + n * 2 };
+  if (!F.orders) F.orders = F.order ? [F.order] : [];
+  while (F.orders.length < 3) {
+    const pool = Object.keys(CROPS).filter(k => !CROPS[k].long && !F.orders.some(o => o.crop === k));
+    const crop = pick(pool), n = 4 + Math.min(10, Math.floor(F.lv / 2)) + randi(0, 2), I = ITEMS[crop];
+    F.orders.push({ crop, n, gold: Math.round(n * I.sell * 2.5), coins: 1 + Math.floor(F.lv / 4), xp: 10 + n * 2 });
   }
-  return F.order;
+  F.oi = Math.max(0, Math.min(F.orders.length - 1, F.oi || 0));
+  return (F.order = F.orders[F.oi]);
 }
+const ordersToday = F => F.ordDay === dayNo() ? F.ordN || 0 : 0;
 function deliverOrder(game) {
   const pr = game.profile, F = farmer(pr), O = farmOrder(pr), have = (pr.items || {})[O.crop] || 0;
   if (have < O.n) { game.toast(`Order: ${O.n} × ${ITEMS[O.crop].name} — you have ${have}`, '#ff8a8a'); return; }
-  addItem(pr, O.crop, -O.n); seasonGain(game, SEASON.pts.order); pr.gold = (pr.gold || 0) + O.gold; pr.coins = (pr.coins || 0) + O.coins; F.order = null;
+  addItem(pr, O.crop, -O.n); seasonGain(game, SEASON.pts.order); pr.gold = (pr.gold || 0) + O.gold; pr.coins = (pr.coins || 0) + O.coins;
+  F.orders.splice(F.orders.indexOf(O), 1); F.order = null;
   game.toast(`Order delivered! +${O.gold} G · +${O.coins} coin${O.coins > 1 ? 's' : ''} · +${O.xp} Farm XP`, '#ffd23f');
+  if (F.ordDay !== dayNo()) { F.ordDay = dayNo(); F.ordN = 0; }
+  if (++F.ordN === 3) { pr.gold += ORDER3.gold; pr.coins += ORDER3.coins; game.toast(`Three orders today! Bonus +${ORDER3.gold} G · +${ORDER3.coins} coins`, '#ffd23f'); }
+  farmOrder(pr);
   farmXp(game, O.xp); game.save();
 }
 function farmXp(game, n) {
   const F = farmer(game.profile); F.xp += n;
+  // (2026-12-20, farm idea 12) a small "+N Farm XP" floats up over you, like the damage numbers; one a moment, summed
+  { const w = game.world; if (w && w.overworld && !w.interior && !w.home && w.player && typeof floatText === 'function') {
+    game.fxpPop = (game.fxpPop || 0) + n;
+    if (!game.fxpPopT) game.fxpPopT = setTimeout(() => { const v = game.fxpPop; game.fxpPop = 0; game.fxpPopT = 0; if (v > 0 && game.world === w) floatText(w, w.player.x, w.player.y - 50, `+${v} Farm XP`, '#b8ff8a', 7); }, 120);
+  } }
   let up = false;
   while (F.xp >= farmXpNeed(F.lv)) {
     F.xp -= farmXpNeed(F.lv); F.lv++; F.pts++; up = true;
     game.toast(`Farm Level ${F.lv}! +1 farming point · ${blessingText(F.lv)}`, '#b8ff8a');
+    // (2026-12-20, farm idea 13) every 10th Farm Level the Blessing brings a gift too: gold, summon coins and fertilizer (the
+    // farm titles at 20, 30 and 40 come from titles.js)
+    if (RICH.at.includes(F.lv)) game.toast(`Rich soil! Row ${RICH.at.indexOf(F.lv) + 1} of Hearthvale's field gives one more crop every harvest`, '#d8a070');
+    if (F.lv % 10 === 0) { const pr = game.profile, gg = F.lv * 100, cc = F.lv / 10 * 2; pr.gold = (pr.gold || 0) + gg; pr.coins = (pr.coins || 0) + cc;
+      if (typeof MAT !== 'undefined' && typeof matGive === 'function') matGive(pr, MAT.fert, 5);
+      game.toast(`Farmer's Blessing gift for Farm Level ${F.lv}: +${gg} G · +${cc} coins${typeof matGive === 'function' ? ' · +5 fertilizer' : ''}`, '#ffd23f'); }
   }
   if (up) game.refreshPlayer();   // the blessing's HP and ATK apply at once
   if (up && !F.sk.hound && typeof tipEvent === 'function') tipEvent(game, 'dog');   // how to get the dog
@@ -427,7 +466,7 @@ function farmOf(pr) {
   return pr.farm;
 }
 // growth so far, counting only the time the soil has been wet since the last tally
-const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr)) * (P.fert ? CRAFT.fertGrow : 1);   // (fertilized soil grows faster: craft.js)
+const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1);   // (fertilized soil grows faster: craft.js)
 function plotGrown(P, pr, now = Date.now()) {
   const wet = Math.max(0, Math.min(now, P.wet) - P.t), dry = Math.max(0, now - Math.max(P.t, P.wet));
   return P.grown + (wet + dry * DRY_GROW) * plotMul(P, pr);
@@ -461,7 +500,7 @@ function plotInteract(game, i) {
   if (k >= 1) { harvestPlot(game, i); return; }
   const left = (grow - plotGrown(P, pr)) / plotMul(P, pr);
   if (plotWet(P)) { game.toast(`${ITEMS[P.crop].name} — ${timeLeft(left)} of growing left · soil wet for ${timeLeft(P.wet - Date.now())}`, '#c8e8a0'); return; }
-  if (F.water <= 0) { game.toast('Your watering can is empty — refill it at the lake shore, just south of the farm', '#9fd8ff'); return; }
+  if (F.water <= 0) { game.toast('Your watering can is empty — refill it at the well by the Farm Board, or the lake shore', '#9fd8ff'); return; }
   settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(F.sk.soak)); F.water--;
   // WATERING CAN (Farm Board skill): the same fill also waters up to canReach dry, growing plots on each side, in the same row
   // of the same field, stopping at a gap (rough ground, an empty, wet, ripe or locked plot)
@@ -485,9 +524,18 @@ function harvestPlot(game, i, auto = false) {
   const onMap = !!(w && w.overworld && !w.interior), note = farmNote(game);
   const [a, b] = CROPS[crop].yield, sk = F.sk, r = Math.random();
   let n = a + Math.floor(Math.random() * (b - a + 1));
-  if (r < sk.harvest * 0.04) n += 2; else if (r < sk.harvest * 0.14) n += 1;
-  if (built(pr, 'silo')) n++;
+  const rich = r < sk.harvest * 0.04 ? 2 : r < sk.harvest * 0.14 ? 1 : 0; n += rich;
+  // (2026-12-20, farm idea 20) Rich Harvest's bonus pops up over the plot ("+2!"), only when you pick it yourself
+  if (rich && !auto && onMap && typeof floatText === 'function') floatText(w, c.x, c.y - 26, `+${rich}!`, '#8fffb0', 8);
+  if (built(pr, 'silo', c.town)) n++;
   if (P.fert) n++;
+  if (richPlot(pr, i)) n++;
+  // (2026-12-20, farm idea 32) the truck's bed carries a little more: with the pickup in your garage, 1 in 5 harvests you pick yourself +1
+  if (!auto && pr.garage && pr.garage.owned && Object.values(pr.garage.owned).some(Boolean) && Math.random() < 0.2) n++;
+  // (2026-12-20, farm idea 35) a Bee Box: the flowering crops may give one more
+  if (['berry', 'nectarine', 'pumpkin'].includes(crop) && itemCount(pr, 'beebox') && Math.random() < 0.3) n++;
+  // (2026-12-20, farm idea 10) a Moonflower picked at night, while it blooms, gives one more
+  if (crop === 'moonflower' && typeof isNight === 'function' && isNight(pr)) n++;
   // a better hoe from the Workshop turns up more
   if (Math.random() < hoeBonus(pr)) n++;
   // the soil stays tilled: plant again straight away
@@ -495,12 +543,12 @@ function harvestPlot(game, i, auto = false) {
   let extra = '';
   if (!CROPS[crop].long && Math.random() < 0.25 + sk.harvest * 0.07) { const sid = 'seed_' + crop, m = 1 + (Math.random() < 0.3); addItem(pr, sid, m); extra = ` + ${m} ${ITEMS[sid].name}`; }
   // GOLDEN CROPS: a gold-star crop, bought on the spot for three times its price (paid in gold, so no new item kind)
-  if (sk.gold && Math.random() < sk.gold * 0.03) {
-    const g = ITEMS[crop].sell * 3; pr.gold = (pr.gold || 0) + g; note.gold += g; note.goldN++;
+  if (sk.gold && Math.random() < sk.gold * 0.03 && ITEMS['gold_' + crop]) {
+    addItem(pr, 'gold_' + crop, 1); note.goldN++; (note.goldK = note.goldK || {})[crop] = (note.goldK[crop] || 0) + 1;
     if (onMap) for (let k = 0; k < 2; k++) w.rings.push({ x: c.x, y: c.y, r: 12 + k * 8, t: -k * 80, col: '#ffd23f' });
   }
   // AUTO SEED: the same crop goes straight back in from a matching seed in your bag
-  if (sk.seed >= (auto ? 2 : 1) && autoReplant(game, i, crop)) note.seed[crop] = (note.seed[crop] || 0) + 1;
+  { const put = sk.seed >= (auto ? 2 : 1) && autoReplant(game, i, crop); if (put) note.seed[put] = (note.seed[put] || 0) + 1; }   // (the crop it put in: a row may have its own Auto Seed seed)
   if (!auto) {
     // (today's market crop sells for double: farmrow.js)
     const hot = typeof marketCrop === 'function' && marketCrop() === crop;
@@ -510,8 +558,11 @@ function harvestPlot(game, i, auto = false) {
   if (Math.random() < 0.06 + sk.harvest * 0.005) {
     const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
     game.pickup({ kind: 'card', item: makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3))) });
-    game.toast('GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
+    // (2026-12-20, farm bug check) Auto Harvest's cards are counted and told once (farmNoteFlush), not one message a card
+    if (auto) note.cards = (note.cards || 0) + 1; else game.toast('GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
     if (onMap) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x, y: c.y, r: 16 + k * 10, t: -k * 90, col: '#ffd23f' });
+    // (2026-12-20, farm idea 14) a little card back rises out of the soil and fades (drawFarm)
+    if (onMap) (w.farmCards = w.farmCards || []).push({ x: c.x, y: c.y, t0: performance.now() });
   }
   farmXp(game, CROPS[crop].xp || 3 + Math.round(grow / 60000) * 2);
   if (!auto) game.save();
@@ -520,8 +571,13 @@ function harvestPlot(game, i, auto = false) {
 }
 // AUTO SEED's planting: plantRow's own plot and fertilizer, from a seed_<crop> in the bag. With KEEP 1 on (the Farm Board
 // toggle) the last seed of a kind is never used.
+// (2026-12-20, farm idea 21) each row can have its own Auto Seed seed (S in the seed list): that seed refills the row instead of
+// the crop just picked, while you have some (else the same crop, as before). F.rowSeed = { 'town|y': seed id }
+const rowKey = i => { const c = farmPlots()[i]; return `${c.town}|${Math.round(c.y)}`; };
+const rowSeedOf = (pr, i) => { const s = (farmer(pr).rowSeed || {})[rowKey(i)]; return s && ITEMS[s] ? s : null; };
 function autoReplant(game, i, crop) {
-  const pr = game.profile, F = farmer(pr), sid = 'seed_' + crop;
+  const pr = game.profile, F = farmer(pr), pickd = rowSeedOf(pr, i), sid = pickd && itemCount(pr, pickd) > (F.keepSeed ? 1 : 0) ? pickd : 'seed_' + crop;
+  crop = ITEMS[sid] ? ITEMS[sid].crop : crop;
   // (2026-12-19, tester: "auto seed can't be turned off") the Farm Board's AUTO ON/OFF switch (farmboard.js): off plants nothing
   if (F.autoSeedOff) return false;
   if (!ITEMS[sid] || ITEMS[sid].crop !== crop || plotLocked(pr, i) || !plotOpen(pr, i)) return false;
@@ -529,7 +585,7 @@ function autoReplant(game, i, crop) {
   addItem(pr, sid, -1);
   const fresh = farmOf(pr)[i] = { tilled: true, crop, grown: 0, t: Date.now(), wet: 0 };
   fertilize(pr, fresh); farmXp(game, 2);
-  return true;
+  return crop;
 }
 // DIG UP A GROWING CROP (2026-12-19, tester: stuck replanting Emberroot, and a planted plot could never be cleared). Beside a
 // planted plot that is not ripe yet a small "X  Dig up" bubble shows over its prompt; X, or a click or tap on the bubble, asks
@@ -539,7 +595,7 @@ function autoReplant(game, i, crop) {
 // The ask rides on a 'plant' menu with dig set (updatePlant).
 const DIG = { pend: null, btn: null, hooked: false, h: 13 };
 // the farm furniture whose Enter comes before a plot's (drawFarm uses the same test for its prompt)
-const atFarmFurniture = w => nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w);
+const atFarmFurniture = w => nearBasket(w) || nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w);
 // the plot beside you that can be dug up, or -1 (never a friend's farm in online co-op: a guest sees the host's fields)
 function digSpot(game) {
   const w = game && game.world, pr = game && game.profile;
@@ -551,16 +607,21 @@ const digMenu = i => ({ type: 'plant', plot: i, dig: true, asked: false, cur: 0,
 function digPlot(game, i) {
   const pr = game.profile, farm = farmOf(pr), P = farm[i], w = game.world;
   if (!P || !P.crop || plotProgress(P, pr) >= 1) return;
-  const name = ITEMS[P.crop].name; farm[i] = { tilled: true }; game.save();
-  game.toast(`Dug up the ${name} · the plot is tilled and empty: plant something new (Enter)`, '#d8a070');
+  const name = ITEMS[P.crop].name, sid = digSeedBack(pr, P); farm[i] = { tilled: true };
+  if (sid) addItem(pr, sid, 1);
+  game.save();
+  game.toast(sid ? `Dug up the ${name} sprout · its seed went back in your bag` : `Dug up the ${name} · the plot is tilled and empty: plant something new (Enter)`, '#d8a070');
   const c = plotCentre(i); if (w && w.rings) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x + (k - 1) * 8, y: c.y + 2, r: 8, t: -k * 70, col: '#c88a5a' });
 }
 // the confirm, asked once the carrier menu is open (zAsk keeps the menu it was opened over)
+// (2026-12-20, farm idea 5) a crop that has only just sprouted (the first third of its growing) gives its seed back when dug up
+const DIG_BACK = 1 / 3;
+const digSeedBack = (pr, P) => { const sid = P && P.crop && 'seed_' + P.crop; return sid && ITEMS[sid] && plotProgress(P, pr) < DIG_BACK ? sid : null; };
 function digAsk(game, m) {
   const pr = game.profile, P = farmOf(pr)[m.plot];
   if (!P || !P.crop || typeof zAsk !== 'function') { game.closeMenu(); return; }
-  const name = ITEMS[P.crop].name, close = () => { if (game.menu === m) game.closeMenu(); };
-  zAsk({ title: 'DIG UP THIS CROP?', name: `Dig up the ${name}? The seed is lost.`, nameCol: '#ffe9a8', lines: ['The plot stays tilled and empty, ready for other seeds.'],
+  const name = ITEMS[P.crop].name, close = () => { if (game.menu === m) game.closeMenu(); }, back = digSeedBack(pr, P);
+  zAsk({ title: 'DIG UP THIS CROP?', name: back ? `Dig up the ${name}? It's only a sprout: you get the seed back.` : `Dig up the ${name}? The seed is lost.`, nameCol: '#ffe9a8', lines: ['The plot stays tilled and empty, ready for other seeds.'],
     yes: 'DIG UP', no: 'KEEP IT', col: '#d8a070', onYes: () => { close(); digPlot(game, m.plot); }, onNo: close });
 }
 // once a frame in the world (hungerTick): a click or tap on the bubble opens the ask. The first time, X is hooked in: the world
@@ -605,7 +666,8 @@ function farmNoteFlush(game) {
   const N = game.farmNote; if (!N) return; game.farmNote = null;
   const sn = Object.values(N.seed).reduce((t, v) => t + v, 0);
   if (sn) game.toast(`Replanted ${sn}: ${Object.entries(N.seed).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0');
-  if (N.goldN) game.toast(`Golden Crops! ${N.goldN} gold-star crop${N.goldN > 1 ? 's' : ''} sold for ${N.gold} G`, '#ffd23f');
+  if (N.goldN) game.toast(`Golden Crops! ${Object.entries(N.goldK || {}).map(([k, v]) => `${v} × Golden ${ITEMS[k].name}`).join(', ')} into your bag`, '#ffd23f');
+  if (N.cards) game.toast(N.cards > 1 ? `GOLDEN HARVEST! ${N.cards} cards were buried in the soil` : 'GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
 }
 // THE FARM SKILLS THAT WORK ON THEIR OWN, once a second wherever you are (from ripeTick):
 //   RAIN CHARM at its top level: a light rain waters every growing plot once each game morning
@@ -624,12 +686,13 @@ function farmSkillTick(game) {
   if (sk.soak >= FARM_SKILLS.soak.max && F.rainDay !== day && typeof dayPhase === 'function' && dayPhase(pr) < DAY.dusk) {
     F.rainDay = day; let n = 0;
     pr.farm.forEach((P, i) => { if (growing(P, i)) { water(P); n++; } });
-    if (n) { game.toast(`Rain Charm: a light morning rain watered ${n} plot${n > 1 ? 's' : ''}`, '#9fd8ff'); saved = true; }
+    if (n) F.rainFx = Date.now();
+    if (n) { game.toast(`Rain Charm: today's light rain watered ${n} plot${n > 1 ? 's' : ''}`, '#9fd8ff'); saved = true; }   // (2026-12-20: it falls the first time it can each day, not only in the morning)
   }
   if (sk.sprink) {
     if (!F.sprinkAt || F.sprinkAt > now + 6e5) F.sprinkAt = now + sprinkMin(sk.sprink) * 60000;
     if (now >= F.sprinkAt) {
-      F.sprinkAt = now + sprinkMin(sk.sprink) * 60000; let n = 0;
+      F.sprinkAt = now + sprinkMin(sk.sprink) * 60000; let n = 0; F.sprinkFx = now;
       pr.farm.forEach((P, i) => { if (n < sprinkPlots(sk.sprink) && growing(P, i) && !plotWet(P)) { water(P); n++; } });
       if (n) { game.toast(`The sprinklers watered ${n} dry plot${n > 1 ? 's' : ''}`, '#9fd8ff'); saved = true; }
     }
@@ -645,10 +708,31 @@ function farmSkillTick(game) {
     });
     if (pickIt.length) {
       const got = {};
-      for (const i of pickIt) { const crop = pr.farm[i].crop; got[crop] = (got[crop] || 0) + harvestPlot(game, i, true); }
-      game.toast(`Auto Harvest: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')} into your bag`, '#8fffb0');
+      // (2026-12-20, farm idea 23) crops picked while you are away from that field (the morning gathering, or from home) go into
+      // the basket by the Farm Board, not your bag: Enter at the basket takes them. Walking past still picks into the bag.
+      const away = !onMap || pickIt.some(i => { const c = plotCentre(i); return Math.hypot(p.x - c.x, p.y - c.y) > 260; });
+      for (const i of pickIt) { const crop = pr.farm[i].crop, n = harvestPlot(game, i, true); got[crop] = (got[crop] || 0) + n; if (away) { addItem(pr, crop, -n); const B = pr.basket = pr.basket || {}; B[crop] = (B[crop] || 0) + n; } }
+      game.toast(`Auto Harvest: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')} ${away ? 'into the basket by the Farm Board' : 'into your bag'}`, '#8fffb0');
       saved = true;
     }
+  }
+  // (2026-12-20, farm ideas 29, 30, 35) EACH GAME MORNING: the Silo fills the troughs (hungry farmyard animals are fed from Animal
+  // Feed or wheat in your bag), the Water Mill grinds wheat into flour (3 wheat each, up to 3, from My Chest first), and a
+  // Bee Box gives a jar of honey
+  if (F.choreDay !== day) {
+    F.choreDay = day; const Y = typeof yardOf === 'function' ? yardOf(pr) : null;
+    if (Y && w && w.animals) { let fed = 0;
+      for (const A of w.animals) { if (!A.farm || !A.yardKey || A.mini || !built(pr, 'silo', A.town) || yardState(pr, A) !== 'hungry') continue; const food = ['feed', 'wheat'].find(id => itemCount(pr, id) > 0); if (!food) break; addItem(pr, food, -1); Y.fed[A.yardKey] = wellClock(pr); fed++; }
+      if (fed) { game.toast(`The Silo filled the troughs: ${fed} animal${fed > 1 ? 's' : ''} fed`, '#ffe9a8'); saved = true; } }
+    if (Y && yardTowns().some(t => built(pr, 'mill', t))) { let made = 0; const P = pr.pantry = pr.pantry || {};
+      while (made < 3) { const inChest = (P.wheat || 0) >= 3; if (!inChest && itemCount(pr, 'wheat') < 3) break; if (inChest) { P.wheat -= 3; if (!P.wheat) delete P.wheat; } else addItem(pr, 'wheat', -3); made++; }
+      if (made) { addItem(pr, 'flour', made); game.toast(`The Water Mill ground ${made * 3} wheat into ${made} Flour`, '#ffe9a8'); saved = true; } }
+    if (itemCount(pr, 'beebox') && typeof matGive === 'function') { matGive(pr, 1032, 1); game.toast('Your bees made a jar of Natural Honey', '#ffd27a'); saved = true; }
+  }
+  // (2026-12-20, farm idea 25) YOUR DOG at the farm: now and then it digs up a seed while you are by the field
+  if (sk.hound && typeof canHudShown === 'function' && canHudShown(game) && now >= (F.dogAt || 0)) {
+    if (F.dogAt) { const sid = pick(['seed_wheat', 'seed_carrot', 'seed_tomato', 'seed_berry', 'seed_lettuce'].filter(s => ITEMS[s])); if (sid) { addItem(pr, sid, 1); game.toast(`Your dog dug up a ${ITEMS[sid].name}!`, '#ffe9a8'); saved = true; } }
+    F.dogAt = now + randi(240, 420) * 1000;
   }
   farmNoteFlush(game);
   if (saved) game.save();
@@ -661,13 +745,26 @@ function ripeTick(game, dt) {
   farmSkillTick(game);
   if (!pr.farm) return;
   millTick(pr);
-  const ripe = [];
-  pr.farm.forEach(P => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
+  const ripe = [], fresh = [];
+  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; fresh.push(i); ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
   if (!ripe.length) return;
+  ripeRowFx(game, fresh);
   const names = [...new Set(ripe)].join(', ');
   game.toast(`Ripe at the farm: ${names} — harvest with Enter on a plot`, '#8fffb0');   // (no 'is / are' to get wrong: 'your wheat are ripe')
   if (pr.tips) delete pr.tips.ripe;   // this tip comes back every harvest
   tipEvent(game, 'ripe'); game.save();
+}
+// (2026-12-20, farm idea 2) A WHOLE ROW RIPE: when the last growing plot of a row ripens (every open plot of that row of that
+// field is planted and ripe, at least 3 of them), a soft music-box chime (sfx.js ripeRow) and a gentle gold sparkle along the row
+function ripeRowFx(game, fresh) {
+  const pr = game.profile, farm = pr.farm, L = farmPlots(), w = game.world, done = new Set();
+  for (const i of fresh) {
+    const c = L[i], key = `${c.town}|${c.y}`; if (done.has(key)) continue; done.add(key);
+    const row = L.map((q, j) => j).filter(j => L[j].town === c.town && Math.abs(L[j].y - c.y) <= 2 && !plotLocked(pr, j) && plotOpen(pr, j));
+    if (row.length < 3 || !row.every(j => farm[j] && farm[j].crop && plotProgress(farm[j], pr) >= 1)) continue;
+    if (typeof SFX !== 'undefined' && SFX.ripeRow) SFX.ripeRow();
+    if (w && w.overworld && !w.interior && w.rings) row.forEach((j, k) => w.rings.push({ x: L[j].x, y: L[j].y, r: 11, t: -k * 70, col: '#ffe9a8' }));
+  }
 }
 // the lake along the town's south edge: anywhere on its shore row, Enter fills the watering can
 // someone townInteract would talk to (the same 30 px reach): the lake shore's watering can gives way to them (not your
@@ -704,25 +801,164 @@ function drawFarm(w, now) {
         ctx.fillStyle = '#4ab83a';
         if (stage >= 0) { ctx.fillRect(Math.round(x - 2 + sway), y - 3 - stage * 2, 2, 1); ctx.fillRect(Math.round(x + 1 + sway), y - 4 - stage * 2, 2, 1); }
         if (stage >= 1) { ctx.fillStyle = '#5ad04a'; ctx.fillRect(Math.round(x - 3 + sway), y - 5 - stage, 3, 2); ctx.fillRect(Math.round(x + 1 + sway), y - 6 - stage, 3, 2); }
-        if (stage >= 2) { ctx.fillStyle = stage >= 3 ? col : '#ffffff'; ctx.fillRect(Math.round(x - 1 + sway), y - 9 - stage, 3, 3); }
+        if (stage === 2) { ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(x - 1 + sway), y - 9 - stage, 3, 3); }
       }
+      // (2026-12-20, farm bug check: every ripe crop was the same 3 px dot) a ripe plot shows the crop itself, the game's own
+      // item picture (the one in the bag), sitting in its leaves
+      if (k >= 1 && ITEMS[P.crop]) { ctx.save(); ctx.imageSmoothingEnabled = false; iconCentered('items', itemIcon(P.crop), c.x, c.y + 1, 15); ctx.restore(); }
       if (k >= 1) gleam(c.x + 10, c.y - 16 + Math.sin(now / 300 + i) * 2, 3, '#fff6c8', 0.9);
       else if (!wet) waterDrop(c.x, c.y - 20 + Math.sin(now / 280 + i) * 1.5);
+      // (2026-12-20, farm idea 10) RARE CROPS: two soft twinkles in the crop's own colour over the plot, and the time left
+      // written small above it (no need to walk up). A ripe Moonflower at night blooms: brighter twinkles (one more when picked)
+      if (CROPS[P.crop].long) {
+        const night = P.crop === 'moonflower' && k >= 1 && typeof isNight === 'function' && isNight(pr);
+        for (let q = 0; q < (night ? 4 : 2); q++) { const ph = now / 900 + q * 2.1 + i; gleam(c.x - 10 + ((q * 13) % 22), c.y - 10 - (q % 2) * 8, 2 + (night ? 1 : 0), col, 0.35 + 0.45 * Math.max(0, Math.sin(ph))); }
+        if (k < 1 && near !== i) text(timeLeft((CROPS[P.crop].grow - plotGrown(P, pr)) / plotMul(P, pr)), c.x, c.y - 22, col, 7);
+        else if (night && near !== i) text('Blooming: +1 tonight', c.x, c.y - 26, col, 7);
+      }
     }
     if (near === i) {
       const label = plotLocked(pr, i) ? `For sale with the house · ${fmtG(OUTPOSTS[c.town].price)}` : !plotOpen(pr, i) ? 'Locked · unlock at the Farm Board' : !P ? 'Enter: till the soil' : !P.crop ? 'Enter: plant' : plotProgress(P, pr) >= 1 ? 'Enter: harvest' : !plotWet(P) ? `Enter: water  (can ${F.water}/${canCap(pr)})`
         : `${ITEMS[P.crop].name} · ${timeLeft((CROPS[P.crop].grow - plotGrown(P, pr)) / plotMul(P, pr))}`;
-      text(label, c.x, c.y - 30, '#ffffff', 7);
+      const ly = farmPromptY(w, c.x, c.y - 30); text(label + (P && richPlot(pr, i) && plotOpen(pr, i) ? ' · rich soil' : ''), c.x, ly, '#ffffff', 7);   // (farm idea 1)
+      // (2026-12-20, farm idea 18) watering with a Watering Can skill: small blue corner marks on every plot this fill will reach
+      if (P && P.crop && !plotWet(P) && plotProgress(P, pr) < 1 && F.water > 0 && canReach(F.sk.can)) canReachMarks(pr, farm, i, now);
       // (2026-12-19, tester) a growing crop can be dug up: its "X  Dig up" bubble goes above the prompt, drawn after the world
-      if (!GAME.menu && digSpot(GAME) === i) DIG.pend = { i, x: c.x, y: c.y - 45, T: ctx.getTransform() };
+      if (!GAME.menu && digSpot(GAME) === i) DIG.pend = { i, x: c.x, y: ly - 15, T: ctx.getTransform() };
     }
   });
+  fullFieldSign(w, pr, now);
+  sprinklers(w, F, now);
+  fieldHelpers(w, pr, now);
+  { const b = basketSpot(); if (Math.abs(b.x - w.player.x) < 460) drawBasket(b, pr, w); }
+  charmRain(w, F, now);
+  marketSign(w, now);
+  if (w.farmCards && w.farmCards.length) {
+    const t = performance.now(); w.farmCards = w.farmCards.filter(f => t - f.t0 < 1400);
+    for (const f of w.farmCards) { const e = (t - f.t0) / 1400, up = Math.min(1, e * 2.2), a = e < 0.7 ? 1 : 1 - (e - 0.7) / 0.3, sq = Math.abs(Math.cos(e * Math.PI * 2));
+      ctx.save(); ctx.globalAlpha = a; drawCardBack(Math.round(f.x - 5 * sq), Math.round(f.y - 6 - up * 20), Math.max(1, Math.round(10 * sq)), 14, t, { glow: '#ffd23f', blur: 4 }); ctx.restore(); }
+  }
   if (nearLake(w) && nearPlot(w) < 0 && !nearTalker(w)) text(`Enter: fill watering can  (${F.water}/${canCap(pr)})`, w.player.x, w.player.y - 38, '#9fe8ff', 7);
-  { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (snacks & meals)', c.x, c.y - 42, '#ffc890', 7); }
-  if (nearSpot(w, VILLAGE.well)) { const c = spotAt(VILLAGE.well); text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, c.x, c.y - 40, '#9fd8ff', 7); }
-  for (const O of OUTPOSTS) if (Math.hypot(w.player.x - O.well.x, w.player.y - O.well.y) < 26) text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, O.well.x, O.well.y - 40, '#9fd8ff', 7);
-  { const c = nearCamp(w, 'chest'), n = pantryCount(pr); if (c) text(`Enter: My Chest${n ? `  (${n} stored)` : ''}`, c.x, c.y - 30, '#ffe9a8', 7); }
-  { const O = nearTownBoard(w), c = O ? townBoard(O) : nearSpot(w, VILLAGE.board) ? spotAt(VILLAGE.board) : null; if (c) text(`Enter: Farm Board${F.pts ? `  (${F.pts} point${F.pts > 1 ? 's' : ''} to spend!)` : ''}`, c.x, c.y - 36, F.pts ? '#b8ff8a' : '#ffffff', 7); }
+  { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (snacks & meals)', c.x, farmPromptY(w, c.x, c.y - 42), '#ffc890', 7); }
+  if (nearSpot(w, VILLAGE.well)) { const c = spotAt(VILLAGE.well); text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, c.x, farmPromptY(w, c.x, c.y - 40), '#9fd8ff', 7); }
+  for (const O of OUTPOSTS) if (Math.hypot(w.player.x - O.well.x, w.player.y - O.well.y) < 26) text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, O.well.x, farmPromptY(w, O.well.x, O.well.y - 40), '#9fd8ff', 7);
+  { const c = nearCamp(w, 'chest'), n = pantryCount(pr); if (c) text(`Enter: My Chest${n ? `  (${n} stored)` : ''}`, c.x, farmPromptY(w, c.x, c.y - 30), '#ffe9a8', 7); }
+  { const O = nearTownBoard(w), c = O ? townBoard(O) : nearSpot(w, VILLAGE.board) && !nearBasket(w) ? spotAt(VILLAGE.board) : null; if (c) text(`Enter: Farm Board${F.pts ? `  (${F.pts} point${F.pts > 1 ? 's' : ''} to spend!)` : ''}`, c.x, farmPromptY(w, c.x, c.y - 36), F.pts ? '#b8ff8a' : '#ffffff', 7); }
+}
+// (2026-12-20, farm idea 22) AUTO WATER'S SPRINKLERS stand in the gaps of Hearthvale's field, one more per level (up to 5), in the
+// game's pixel style (a brass head on a little grey post); for 3 s after they run they spray (F.sprinkFx)
+const SPRINKS = [[20, 27], [26, 27], [32, 27], [17, 30], [23, 30], [29, 30]];
+function sprinklers(w, F, now) {
+  const n = F.sk.sprink || 0; if (!n || w.interior) return;
+  const spray = F.sprinkFx && Date.now() - F.sprinkFx < 3000;
+  for (const [bx, by] of SPRINKS.slice(0, n)) {
+    const x = TOWN_OX + bx * T + 8, y = TOWN_OY + by * T + 10; if (Math.abs(x - w.player.x) > 460) continue;
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 2, y + 1, 5, 1);
+    ctx.fillStyle = '#6a6a7a'; ctx.fillRect(x, y - 6, 1, 7); ctx.fillStyle = '#9a9aaa'; ctx.fillRect(x - 1, y, 3, 1);
+    ctx.fillStyle = '#c89a3a'; ctx.fillRect(x - 1, y - 8, 3, 2); ctx.fillStyle = '#f0d070'; ctx.fillRect(x - 1, y - 8, 1, 1);
+    if (spray) for (let k = 0; k < 10; k++) { const a = (k / 10) * Math.PI * 2 + now / 300, r = 4 + ((now / 40 + k * 3) % 12); ctx.fillStyle = k % 3 ? '#9fd8ff' : '#e8f6ff'; ctx.fillRect(Math.round(x + Math.cos(a) * r), Math.round(y - 8 + Math.sin(a) * r * 0.5 - (12 - r) * 0.3), 1, 1); }
+  }
+}
+// (2026-12-20, farm idea 35) the Scarecrow and the Bee Box stand on the grass at the east end of Hearthvale's field while you own one
+const HELPER_AT = { scarecrow: [35, 26], beebox: [35, 31] };
+function fieldHelpers(w, pr, now) {
+  if (w.interior) return;
+  if (itemCount(pr, 'scarecrow')) { const x = TOWN_OX + HELPER_AT.scarecrow[0] * T + 8, y = TOWN_OY + HELPER_AT.scarecrow[1] * T + 12;
+    if (Math.abs(x - w.player.x) < 460) { const sw = Math.round(Math.sin(now / 900)); ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 3, y + 1, 7, 1);
+      ctx.fillStyle = '#7a5230'; ctx.fillRect(x, y - 18, 1, 19); ctx.fillRect(x - 7, y - 13, 15, 1);
+      ctx.fillStyle = '#5a7ac8'; ctx.fillRect(x - 3, y - 14, 7, 7); ctx.fillStyle = '#c84a3a'; ctx.fillRect(x - 3, y - 11, 7, 1);
+      ctx.fillStyle = '#e8c85a'; ctx.fillRect(x - 8 + sw, y - 13, 2, 2); ctx.fillRect(x + 7 + sw, y - 13, 2, 2); ctx.fillRect(x - 2, y - 7, 1, 2); ctx.fillRect(x + 2, y - 7, 1, 2);
+      ctx.fillStyle = '#f0d8a8'; ctx.fillRect(x - 2, y - 19, 5, 4); ctx.fillStyle = '#3a2a1a'; ctx.fillRect(x - 1, y - 18, 1, 1); ctx.fillRect(x + 1, y - 18, 1, 1);
+      ctx.fillStyle = '#c89a3a'; ctx.fillRect(x - 4, y - 20, 9, 1); ctx.fillRect(x - 2, y - 22, 5, 2); } }
+  if (itemCount(pr, 'beebox')) { const x = TOWN_OX + HELPER_AT.beebox[0] * T + 8, y = TOWN_OY + HELPER_AT.beebox[1] * T + 12;
+    if (Math.abs(x - w.player.x) < 460) { ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 6, y + 1, 13, 1);
+      ctx.fillStyle = '#8a5a30'; ctx.fillRect(x - 5, y - 1, 2, 2); ctx.fillRect(x + 4, y - 1, 2, 2);
+      ctx.fillStyle = '#f0e6d2'; ctx.fillRect(x - 6, y - 9, 13, 8); ctx.fillStyle = '#c8b898'; ctx.fillRect(x - 6, y - 5, 13, 1); ctx.fillStyle = '#d8a040'; ctx.fillRect(x - 7, y - 11, 15, 2);
+      ctx.fillStyle = '#3a2a1a'; ctx.fillRect(x - 1, y - 3, 3, 1);
+      for (let k = 0; k < 3; k++) { const a = now / (500 + k * 90) + k * 2; ctx.fillStyle = '#ffd23f'; ctx.fillRect(Math.round(x + Math.cos(a) * (7 + k * 2)), Math.round(y - 12 + Math.sin(a * 1.7) * 4), 1, 1); } } }
+}
+// (2026-12-20, farm idea 23) THE HARVEST BASKET beside Hearthvale's Farm Board: Auto Harvest's crops from while you were away
+const BASKET_AT = [14, 27];   // (the end of the grass gap between the field's first two rows, beside the Farm Board)
+const basketSpot = () => spotAt(BASKET_AT);
+const nearBasket = w => { if (!w.overworld || w.interior) return false; const b = basketSpot(); return Math.hypot(w.player.x - b.x, w.player.y - b.y) < 16; };
+const basketN = pr => Object.values(pr.basket || {}).reduce((s, n) => s + n, 0);
+function drawBasket(b, pr, w) {
+  const x = Math.round(b.x), y = Math.round(b.y), n = basketN(pr);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 7, y + 1, 14, 2);
+  ctx.fillStyle = '#7a4a22'; ctx.fillRect(x - 7, y - 7, 14, 8); ctx.fillStyle = '#a8703a'; for (let r = 0; r < 4; r++) ctx.fillRect(x - 7 + (r % 2), y - 7 + r * 2, 13, 1);
+  ctx.fillStyle = '#5a3418'; ctx.fillRect(x - 7, y - 8, 14, 1); ctx.fillRect(x - 5, y - 13, 1, 5); ctx.fillRect(x + 4, y - 13, 1, 5); ctx.fillRect(x - 4, y - 14, 8, 1);
+  if (n) { const ks = Object.keys(pr.basket).filter(k => pr.basket[k] > 0).slice(0, 3); ctx.save(); ctx.imageSmoothingEnabled = false; ks.forEach((k, j) => iconCentered('items', itemIcon(k), x - 4 + j * 4, y - 9, 9)); ctx.restore(); }
+  if (nearBasket(w)) text(n ? `Enter: take the basket (${n} crops)` : 'The harvest basket: empty', x, farmPromptY(w, x, y - 24), '#ffe9a8', 7);
+}
+function basketTake(game) {
+  const pr = game.profile, B = pr.basket || {}, n = basketN(pr); if (!n) { game.toast('The basket is empty · Auto Harvest fills it while you are away', '#c9c1a8'); return; }
+  for (const [k, v] of Object.entries(B)) if (v > 0 && ITEMS[k]) addItem(pr, k, v);
+  game.toast(`Took the basket: ${Object.entries(B).filter(([, v]) => v > 0).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); pr.basket = {}; game.save();
+}
+// (2026-12-20, farm idea 18) the plots one watering reaches (the same walk as plotInteract): small blue pixel corners
+function canReachMarks(pr, farm, i, now) {
+  const c = plotCentre(i), F = farmer(pr), L = [i];
+  for (const dir of [-1, 1]) for (let s = 1; s <= canReach(F.sk.can); s++) {
+    const j = i + dir * s, Q = farm[j], cj = farmPlots()[j];
+    if (!Q || !Q.crop || !cj || cj.town !== c.town || Math.abs(cj.y - c.y) > 2 || plotLocked(pr, j) || !plotOpen(pr, j) || plotWet(Q) || plotProgress(Q, pr) >= 1) break;
+    L.push(j);
+  }
+  if (L.length < 2) return;
+  ctx.save(); ctx.globalAlpha = 0.65 + 0.3 * Math.sin(now / 260); ctx.fillStyle = '#9fe8ff';
+  for (const j of L) { const q = plotCentre(j), x0 = Math.round(q.x - T), y0 = Math.round(q.y - T), s = 2 * T - 1;
+    for (const [dx, dy, sx, sy] of [[0, 0, 1, 1], [s, 0, -1, 1], [0, s, 1, -1], [s, s, -1, -1]]) { ctx.fillRect(x0 + dx + (sx < 0 ? -3 : 0), y0 + dy, 4, 1); ctx.fillRect(x0 + dx, y0 + dy + (sy < 0 ? -3 : 0), 1, 4); } }
+  ctx.restore();
+}
+// (2026-12-20, farm idea 19) RAIN CHARM'S RAIN: for 25 s after it waters the field, light pixel rain falls on Hearthvale's field
+// (thin streaks and tiny splashes in the game's water blue; nothing over the rest of the screen)
+function charmRain(w, F, now) {
+  if (!F.rainFx || w.interior) return; const age = Date.now() - F.rainFx; if (age > 25000) return;
+  const top = farmPlots().filter(c => c.town == null), x0 = Math.min(...top.map(c => c.x)) - T, x1 = Math.max(...top.map(c => c.x)) + T, y0 = Math.min(...top.map(c => c.y)) - 2 * T, y1 = Math.max(...top.map(c => c.y)) + T;
+  if (w.player.x < x0 - 460 || w.player.x > x1 + 460) return;
+  const fade = Math.min(1, age / 2000, (25000 - age) / 3000);
+  ctx.save(); ctx.globalAlpha = 0.8 * fade;
+  for (let k = 0; k < 60; k++) {
+    const sx = x0 + ((k * 97) % (x1 - x0)), sp = 0.12 + (k % 5) * 0.015, yy = y0 + ((now * sp + k * 53) % (y1 - y0));
+    ctx.fillStyle = '#e8f6ff'; ctx.fillRect(Math.round(sx), Math.round(yy), 1, 4);
+    if (yy > y1 - 8) { ctx.fillStyle = '#9fd8ff'; ctx.fillRect(Math.round(sx) - 1, Math.round(y1 - 2), 3, 1); }
+  }
+  ctx.restore();
+}
+// (2026-12-20, farm idea 16) MARKET DAY at the Grocer: today's double-price crop, its picture and "×2 today", on a small dark
+// plate over the Grocer's head in Hearthvale
+function marketSign(w, now) {
+  if (typeof marketCrop !== 'function' || w.interior) return;
+  const a = w.actors.find(q => q.role === 'shop_item' && typeof inTown === 'function' && inTown(q.x)); if (!a || Math.abs(a.x - w.player.x) > 460 || Math.abs(a.y - w.player.y) > 300) return;
+  const id = marketCrop(); if (!ITEMS[id]) return;
+  const s = '×2 today', tw = textW(s, 7) + 22, x = Math.round(a.x - tw / 2), y = Math.round(a.y - (a.h || 28) - 34);
+  ctx.fillStyle = 'rgba(22,15,9,0.82)'; rrect(ctx, x, y, tw, 13, 3); ctx.fill(); ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, tw - 0.8, 12.2, 3); ctx.stroke();
+  ctx.save(); ctx.imageSmoothingEnabled = false; iconCentered('items', itemIcon(id), x + 9, y + 6.5, 10); ctx.restore();
+  text(s, x + 17, y + 6.8, '#ffd27a', 7, 'left');
+}
+// (2026-12-20, farm idea 6) while the Full Field bonus is on, a small green sign over the middle of Hearthvale's top row says so.
+// It steps aside (hides) while you stand by the top row, where the plot prompts go.
+function fullFieldSign(w, pr, now) {
+  if (!fullField(pr) || w.interior) return;
+  const top = farmPlots().filter(c => c.town == null), y0 = Math.min(...top.map(c => c.y)), x = top.reduce((s, c) => s + c.x, 0) / top.length, y = y0 - 26;
+  if (Math.abs(x - w.player.x) > 460 || Math.abs(y - w.player.y) > 300 || (Math.abs(w.player.y - y0) < 40 && Math.abs(w.player.x - x) < 200)) return;
+  const s = 'FULL FIELD · crops grow 30% faster', tw = textW(s, 7) + 12, a = 0.85 + 0.15 * Math.sin(now / 700);
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(16,24,12,0.78)'; rrect(ctx, Math.round(x - tw / 2), y - 6, tw, 12, 3); ctx.fill();
+  ctx.strokeStyle = '#6ac05a'; ctx.lineWidth = 0.8; rrect(ctx, Math.round(x - tw / 2) + 0.4, y - 5.6, tw - 0.8, 11.2, 3); ctx.stroke();
+  text(s, x, y, '#b8ff8a', 7); ctx.restore();
+}
+// (2026-12-20, farm bug check: "Enter: till the soil" sat on the title badge over your head when you stood just below a plot)
+// a farm prompt that would land on the hero's title (titles.js drawHeroTitle, drawn over everything) moves up above it
+function farmPromptY(w, x, y) {
+  const pr = window.GAME && GAME.profile, p = w.player;
+  if (!pr || !pr.title || typeof TITLE_BY === 'undefined' || !TITLE_BY[pr.title] || !p || Math.abs(x - p.x) > 80) return y;
+  const ty = p.y - (p.h || 28) * (p.scale || 1) - 24;
+  return Math.abs(y - ty) < 12 ? ty - 12 : y;
+}
+// (2026-12-20, farm idea 3) the HUD's watering-can meter shows while you are out on the map within reach of one of your open plots
+function canHudShown(game) {
+  const w = game.world, pr = game.profile, p = w && w.player;
+  if (game.scene !== 'world' || !p || !w.overworld || w.interior || w.home || !pr.farm) return false;
+  return farmPlots().some((c, i) => Math.abs(c.x - p.x) < 220 && Math.abs(c.y - p.y) < 160 && !plotLocked(pr, i) && plotOpen(pr, i));
 }
 // a 2x2-tile plot of soil: the four corner tiles of the chosen 3x3 farmland autotile
 function drawSoil(x, y, v) {
@@ -1053,6 +1289,7 @@ function homeInteract(game, w) {
     return true;
   }
   if (typeof nearWaystone === 'function' && nearWaystone(w)) { game.openMenu(travelMenu()); return true; }   // TRAVEL to a safe point
+  if (nearBasket(w)) { basketTake(game); return true; }   // (2026-12-20, farm idea 23)
   if (nearSpot(w, VILLAGE.board)) { game.openMenu(farmMenu(null)); return true; }
   if (nearTownBoard(w)) { game.openMenu(farmMenu(nearTownBoard(w).i)); return true; }
   if (nearCamp(w, 'chest')) { game.openMenu(pantryMenu()); return true; }
@@ -1252,6 +1489,7 @@ function drawPedestal(game, m, now) {
 // ---------------------------------------------------------------- kitchen
 const RECIPES = [
   { out: 'bread', n: 1, need: { wheat: 3 } },
+  { out: 'bread', n: 2, need: { flour: 1 } },   // (2026-12-20, farm idea 30: the Water Mill's flour)
   { out: 'roast', n: 1, need: { meat: 2 } },
   { out: 'stew', n: 1, need: { carrot: 1, tomato: 1, meat: 1 } },
   { out: 'salad', n: 1, need: { carrot: 1, tomato: 1, berry: 1 } },
@@ -1319,7 +1557,7 @@ function updateCampfire(game, m) {
 function drawCampfireMenu(game, m, now) {
   const pr = game.profile, meals = !!m.tab;
   const rows = meals ? kitchenRows(pr) : CAMPFIRE_RECIPES.map(R => { const F = MEAL_FX[R.out], ok = canCook(pr, R);
-    return { icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · ') + (F ? `  →  ${mealText(F)}` : ''),
+    return { icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})${newDish(pr, R)}`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · ') + (F ? `  →  ${mealText(F)}` : ''),
       right: ok ? 'ROAST' : '—', rightCol: ok ? '#ffb060' : '#9a917c', dim: !ok }; });
   const R = campList(m)[m.cur], F = R && MEAL_FX[R.out];
   const info = meals ? kitchenInfo(R) : R ? `+${ITEMS[R.out].hunger} hunger · SNACK${F ? ` · ${F.name} for ${Math.round(F.dur / 60000)} min` : ''}` : '';
@@ -1359,13 +1597,18 @@ function cookMeal(game, R, where = '') {
   const pr = game.profile; if (!R) return false;
   if (!canCook(pr, R)) { game.toast('Missing ingredients', '#ff8a8a'); return false; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
-  addItem(pr, R.out, R.n); game.save();
+  addItem(pr, R.out, R.n); const first = !(pr.cooked = pr.cooked || {})[R.out]; pr.cooked[R.out] = 1; game.save();
+  if (first) game.toast(`New in your cookbook: ${ITEMS[R.out].name} (${cookedN(pr)}/${cookAll()} found)`, '#ffe9a8');
   game.toast(`Cooked ${ITEMS[R.out].name}${where}!${CLASSES[pr.cls].chef ? ' ★★★★★' : ''}`, '#ffd27a');
   return true;
 }
 // the meal list and its info line, shared by the kitchen and the campfire's MEALS tab
-const kitchenRows = pr => RECIPES.map(R => ({ icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · '), right: canCook(pr, R) ? 'COOK' : '—', rightCol: canCook(pr, R) ? '#8fffb0' : '#7a7468', dim: !canCook(pr, R) }));
-const kitchenInfo = R => R ? `+${ITEMS[R.out].hunger} hunger · ${ITEMS[R.out].desc}` : '';
+// (2026-12-20, farm idea 34) THE COOKBOOK: a dish you have never cooked shows "✦ new" in the lists; the info line counts how many you have found
+const cookAll = () => new Set([...RECIPES, ...CAMPFIRE_RECIPES].map(R => R.out)).size;
+const cookedN = pr => Object.keys(pr.cooked || {}).filter(k => [...RECIPES, ...CAMPFIRE_RECIPES].some(R => R.out === k)).length;
+const newDish = (pr, R) => !(pr.cooked || {})[R.out] ? '  ✦ new' : '';
+const kitchenRows = pr => RECIPES.map(R => ({ icon: itemIcon(R.out), name: `${ITEMS[R.out].name}  (have ${itemCount(pr, R.out)})${newDish(pr, R)}`, sub: Object.entries(R.need).map(([id, n]) => `${ITEMS[id].name} ${itemCount(pr, id)}/${n}`).join(' · '), right: canCook(pr, R) ? 'COOK' : '—', rightCol: canCook(pr, R) ? '#8fffb0' : '#7a7468', dim: !canCook(pr, R) }));
+const kitchenInfo = R => R ? `+${ITEMS[R.out].hunger} hunger · ${ITEMS[R.out].desc}${window.GAME && GAME.profile ? ` · Cookbook ${cookedN(GAME.profile)}/${cookAll()}` : ''}` : '';
 function updateKitchen(game, m) {
   const nav = panelNav(m, RECIPES.length, 0);
   if (nav.back) { game.closeMenu(); return; }
@@ -1447,6 +1690,9 @@ function updatePantry(game, m) {
     game.toast(`${n} × ${ITEMS[r.id].name} → ${toChest ? 'My Chest' : 'your bag'}`, '#ffe9a8'); game.save();
     m.cur = Math.min(m.cur, Math.max(0, pantryRows(pr, m.tab).length - 1));
   }
+  // (2026-12-20, farm idea 33) C: store only the raw crops (cooked meals and snacks stay in your bag to eat)
+  if (hit('KeyC')) { let n = 0; for (const id of Object.keys(pr.items || {}).filter(id => ITEMS[id] && ITEMS[id].kind === 'crop')) n += pantryMove(pr, id, Infinity, true);
+    game.toast(n ? `Stored ${n} crops in My Chest · your meals stay in the bag` : 'No crops in your bag', '#ffe9a8'); if (n) game.save(); }
   for (const [B, intoChest] of [[PB.all, true], [PB.take, false]]) if (btnHit(B)) {
     const src = intoChest ? pr.items || {} : pr.pantry || {}; let n = 0;
     for (const id of Object.keys(src).filter(isFood)) n += pantryMove(pr, id, Infinity, intoChest);
@@ -1503,7 +1749,7 @@ function drawPantry(game, m, now) {
     ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 5); ctx.stroke();
     text(B.label, B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.col || '#f4ecd8', 7);
   }
-  text('←→ bag / chest · ↑↓ choose · PgUp/PgDn page · Enter move one · X move the stack · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
+  text('←→ bag / chest · ↑↓ choose · Enter move one · X the stack · C store crops only · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 
 // ---------------------------------------------------------------- planting
@@ -1519,6 +1765,12 @@ function updatePlant(game, m) {
   const pr = game.profile, list = seedIds(pr), nav = panelNav(m, list.length, 0);
   if (nav.back) { game.closeMenu(); return; }
   if (hit('KeyR') && list[m.cur]) { plantRow(game, m.plot, list[m.cur]); return; }   // R: the whole row
+  if (hit('KeyS') && list[m.cur] && farmer(pr).sk.seed) { const Fm = farmer(pr), RS = Fm.rowSeed = Fm.rowSeed || {}, key = rowKey(m.plot), id = list[m.cur];
+    if (RS[key] === id) { delete RS[key]; game.toast('Auto Seed for this row: the same crop goes back in', '#b8ff8a'); } else { RS[key] = id; game.toast(`Auto Seed for this row: ${ITEMS[id].name}`, '#b8ff8a'); }
+    game.save(); return; }
+  // (2026-12-20, farm bug check: fertilizer went into every planting with no say) G, or a tap on the line under the list, turns it
+  // on or off; off keeps it in the bag (craft.js fertilize). Shown only while you have some, or while it is off.
+  { const Fm = farmer(pr); if (fertShown(pr) && (hit('KeyG') || clicked(PM.x + 18, PM.y + PM.h - 26, PM.w - 36, 16))) { Fm.fertOff = !Fm.fertOff; game.save(); game.toast(Fm.fertOff ? 'Fertilizer OFF: it stays in your bag' : 'Fertilizer ON: each planting uses one', '#b8ff8a'); return; } }
   if (!nav.ok || !list[m.cur]) return;
   const id = list[m.cur]; addItem(pr, id, -1);
   const fresh = farmOf(pr)[m.plot] = { tilled: true, crop: ITEMS[id].crop, grown: 0, t: Date.now(), wet: 0 }; game.closeMenu();
@@ -1550,9 +1802,13 @@ function drawPlant(game, m, now) {
   // (the dig-up ask draws itself over the world: confirmask.js)
   if (m.dig) return;
   const pr = game.profile;
-  panelMenu(m, { title: `FARM PLOT ${m.plot + 1}`, rows: seedIds(pr).map(id => ({ icon: itemIcon(id), name: ITEMS[id].name, sub: ITEMS[id].desc, right: `×${itemCount(pr, id)}` })),
-    empty: 'No seeds — the Grocer in the village sells them.', keys: '↑↓ choose · Enter plant · R plant the row · Esc close' }, now);
+  const fs = fertShown(pr), off = farmer(pr).fertOff, fn = typeof matHave === 'function' ? matHave(pr, MAT.fert) : 0;
+  const rs = farmer(pr).sk.seed ? rowSeedOf(pr, m.plot) : null;
+  panelMenu(m, { title: `FARM PLOT ${m.plot + 1}${rs ? ` · AUTO SEED: ${ITEMS[ITEMS[rs].crop].name.toUpperCase()}` : ''}`, rows: seedIds(pr).map(id => ({ icon: itemIcon(id), name: ITEMS[id].name, sub: ITEMS[id].desc, right: `×${itemCount(pr, id)}` })),
+    info: fs ? `Fertilizer ${off ? 'OFF: it stays in your bag' : `ON: each planting uses one (${fn} left)`} · G or tap here to switch` : undefined,
+    empty: 'No seeds — the Grocer in the village sells them.', keys: `↑↓ choose · Enter plant · R plant the row${farmer(pr).sk.seed ? ' · S row Auto Seed' : ''}${fs ? ' · G fertilizer' : ''} · Esc close` }, now);
 }
+const fertShown = pr => !!(farmer(pr).fertOff || (typeof matHave === 'function' && typeof MAT !== 'undefined' && matHave(pr, MAT.fert) > 0));
 
 // ---------------------------------------------------------------- wardrobe: restyle the house
 function wardrobeMenu() { return { type: 'wardrobe', cur: 0, scroll: 0 }; }

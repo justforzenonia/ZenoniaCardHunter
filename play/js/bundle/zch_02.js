@@ -919,6 +919,8 @@ const SFX = (() => {
     carIn() { if (ok('car', 300)) box([392, 587], 0.11, 0.045, 0.7); },    // getting in: G4 up to D5 (vehsound.js)
     carOut() { if (ok('car', 300)) box([587, 392], 0.11, 0.04, 0.7); },   // getting out: settling back down
     horn() { if (ok('horn', 450)) box([659, 659], 0.13, 0.04, 0.45); },   // the car horn: a soft toot-toot, two short E5s (vehsound.js)
+    // (2026-12-20, farm idea 2) a whole row of crops is ripe: a soft three-note music-box rise (home.js ripeTick)
+    ripeRow() { if (ok('ripeRow', 1500)) box([587, 740, 880], 0.15, 0.04, 0.9); },
     kill() { if (!ok('kill', 60)) return; tone('sine', 120, 35, 0.35, 0.9); noise(0.3, 'lowpass', 1800, 120, 0.6, 0.7); tone('triangle', 880, 1760, 0.12, 0.15, 0.08); },
     dash() { if (!ok('dash', 80)) return; noise(0.18, 'bandpass', 900, 3200, 0.4, 0.9); },
     bow(big) { if (!ok('bow', 60)) return; tone('triangle', big ? 260 : 320, big ? 120 : 150, 0.12, 0.3); noise(0.07, 'highpass', 5000, 2500, 0.3, 1.2); },

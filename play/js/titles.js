@@ -25,6 +25,10 @@ const TITLE_LIST = [
   ['novice',      'Novice Hunter',        0, 'Reach level 12',                           pr => [pr.lv, 12]],
   ['squasher',    'Slime Squasher',       0, 'Defeat 400 monsters',                      pr => [titleStat(pr, 'kills'), 400]],
   ['greenthumb',  'Green Thumb',          0, 'Reach Farm Level 8',                       pr => [(pr.farmer && pr.farmer.lv) || 1, 8]],
+  // (2026-12-20, farm idea 13: the Farmer's Blessing brings a title every 10 Farm Levels)
+  ['harvestkeep', 'Harvest Keeper',       1, 'Reach Farm Level 20',                      pr => [(pr.farmer && pr.farmer.lv) || 1, 20]],
+  ['masterfarm',  'Master Farmer',        2, 'Reach Farm Level 30',                      pr => [(pr.farmer && pr.farmer.lv) || 1, 30]],
+  ['fieldlord',   'Lord of the Fields',   3, 'Reach Farm Level 40',                      pr => [(pr.farmer && pr.farmer.lv) || 1, 40]],
   ['petpal',      'Best Friend',          0, 'Raise your hound to level 10',             pr => [(pr.pet && pr.pet.lv) || 0, 10]],
   ['hunter',      'Monster Hunter',       1, 'Defeat 3,000 monsters',                    pr => [titleStat(pr, 'kills'), 3000]],
   ['collector',   'Card Collector',       1, 'Own 150 cards at once',                    pr => [pr.cards.length, 150]],

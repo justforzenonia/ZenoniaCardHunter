@@ -155,11 +155,12 @@ CHAPTERS.push({
     'When it died, its fire did not go out. It went INTO things — the Guardians first, and then into older beasts that slept beyond the Wilds.',
     'Prove you can hold back the Guardians reborn: clear a full Trial of the Sun. Then come to me, and I will open the first two sealed arenas.',
   ],
+  guided: true,
   steps: [
-    goalStep('trial1', 'Clear Trial 1: all four Guardians, then the Sovereign', pr => trialsOpen(pr) && trialState(pr).tier >= 2, { exp: 30000, gold: 20000, coins: 10 }, 'The Herald has heard. The arenas wait.',
-      pr => [trialsOpen(pr) ? Math.min(5, trialCount(trialState(pr)) + (trialState(pr).tier >= 2 ? 1 : 0)) : 0, 5]),
-    goalStep('wyvern', 'Raid: bring down the Skyrender Wyvern (Lv 60)', pr => ((raidState(pr).wyvern || {}).clears || 0) > 0, { exp: 40000, gold: 25000, coins: 10 }, 'The sky is quiet over Hearthvale tonight.'),
-    goalStep('claw', 'Raid: bring down the Umbral Grasp (Lv 65)', pr => ((raidState(pr).claw || {}).clears || 0) > 0, { exp: 50000, gold: 30000, coins: 12 }, 'The shadows lie still.'),
+    Object.assign(goalStep('trial1', 'Clear Trial 1: all four Guardians, then the Sovereign', pr => trialsOpen(pr) && trialState(pr).tier >= 2, { exp: 30000, gold: 20000, coins: 10 }, 'The Herald has heard. The arenas wait.',
+      pr => [trialsOpen(pr) ? Math.min(5, trialCount(trialState(pr)) + (trialState(pr).tier >= 2 ? 1 : 0)) : 0, 5]), { trialN: 1 }),
+    Object.assign(goalStep('wyvern', 'Raid: bring down the Skyrender Wyvern (Lv 60)', pr => ((raidState(pr).wyvern || {}).clears || 0) > 0, { exp: 40000, gold: 25000, coins: 10 }, 'The sky is quiet over Hearthvale tonight.'), { raid: 'wyvern' }),
+    Object.assign(goalStep('claw', 'Raid: bring down the Umbral Grasp (Lv 65)', pr => ((raidState(pr).claw || {}).clears || 0) > 0, { exp: 50000, gold: 30000, coins: 12 }, 'The shadows lie still.'), { raid: 'claw' }),
     returnStep('Tell the Raid Herald', { gold: 30000, coins: 15, card: 9 }),
   ],
   elder: [
@@ -170,7 +171,7 @@ CHAPTERS.push({
   outro: 'CHAPTER V COMPLETE — three arenas remain.',
 });
 CHAPTERS.push({
-  zone: null, title: 'Chapter VI · The Last Light', key: null, quiet: true,
+  zone: null, title: 'Chapter VI · The Last Light', key: null, quiet: true, guided: true,
   giver: { role: 'raid', name: 'Raid Herald' },
   intro: [
     'The last three are beyond anything you have faced. The Wyrm, the Seraph, the Maw.',
@@ -178,11 +179,11 @@ CHAPTERS.push({
     'Do that, and the Sovereign\'s fire is out of this world for good.',
   ],
   steps: [
-    goalStep('wyrm', 'Raid: bring down Terra Wyrm Gorvath (Lv 70)', pr => ((raidState(pr).wyrm || {}).clears || 0) > 0, { exp: 60000, gold: 35000, coins: 12 }, 'The ground settles.'),
-    goalStep('seraph', 'Raid: bring down the Fallen Seraph (Lv 80)', pr => ((raidState(pr).seraph || {}).clears || 0) > 0, { exp: 80000, gold: 40000, coins: 15 }, 'A feather of light drifts down and fades.'),
-    goalStep('trial3', 'Reach the third Trial of the Sun', pr => trialsOpen(pr) && trialState(pr).tier >= 3, { exp: 60000, gold: 30000, coins: 10 }, 'The Guardians bow, for now.',
-      pr => [trialsOpen(pr) ? Math.min(3, trialState(pr).tier) : 0, 3]),
-    goalStep('maw', 'Raid: bring down Oblivion, the Horned Maw (Lv 90)', pr => ((raidState(pr).maw || {}).clears || 0) > 0, { exp: 120000, gold: 60000, coins: 20 }, 'Everything the Maw swallowed comes pouring back out — as light.'),
+    Object.assign(goalStep('wyrm', 'Raid: bring down Terra Wyrm Gorvath (Lv 70)', pr => ((raidState(pr).wyrm || {}).clears || 0) > 0, { exp: 60000, gold: 35000, coins: 12 }, 'The ground settles.'), { raid: 'wyrm' }),
+    Object.assign(goalStep('seraph', 'Raid: bring down the Fallen Seraph (Lv 80)', pr => ((raidState(pr).seraph || {}).clears || 0) > 0, { exp: 80000, gold: 40000, coins: 15 }, 'A feather of light drifts down and fades.'), { raid: 'seraph' }),
+    Object.assign(goalStep('trial3', 'Reach the third Trial of the Sun', pr => trialsOpen(pr) && trialState(pr).tier >= 3, { exp: 60000, gold: 30000, coins: 10 }, 'The Guardians bow, for now.',
+      pr => [trialsOpen(pr) ? Math.min(3, trialState(pr).tier) : 0, 3]), { trialN: 2 }),
+    Object.assign(goalStep('maw', 'Raid: bring down Oblivion, the Horned Maw (Lv 90)', pr => ((raidState(pr).maw || {}).clears || 0) > 0, { exp: 120000, gold: 60000, coins: 20 }, 'Everything the Maw swallowed comes pouring back out — as light.'), { raid: 'maw' }),
     returnStep('Tell the Raid Herald', { gold: 100000, coins: 40, card: 9 }),
   ],
   elder: [
@@ -256,7 +257,8 @@ function storyTalk(game, w, a) {
     m.onDone = () => { S.step = 0; S.n = 0; game.toast(`★ ${C.title} — ${stepText(C.steps[0], C)}`, '#ffd23f'); game.save(); };
     game.openMenu(m); return true;
   }
-  if (giverMatch(a, C) && st && C.quiet) return false;   // (the Raid Herald opens the raids as usual)
+  // (the Raid Herald opens the raids as usual, with a word on what the chapter waits for)
+  if (giverMatch(a, C) && st && C.quiet) { const G = storyGuide(pr, st, w, C); if (G && G.talk) game.toast(G.talk, '#ffe9a8'); return false; }
   if (giverMatch(a, C) && st) {
     game.openDialog(C.giver.name, `${C.title}: ${stepText(st, C)}. Go on, hunter — the west will not wait.`, null); return true;
   }
@@ -342,7 +344,52 @@ function storyEnding(game, w) {
 // a bobbing marker over it when it is on screen, an arrow at the screen's edge when it is not
 // LIST2 item 2: while Grandpa's errand runs (firstday.js) it is the only goal: no story line, no gold pointer
 const storyErrand = pr => !!(pr && pr.firstDay && pr.firstDay.step !== 'done');
-function storyTrackerH(game) { const pr = game.profile; return pr && !storyErrand(pr) && (storyStep(pr) || (storyState(pr).step === -1 && storyChapter(pr))) ? 26 : 0; }
+// THE STEP GUIDE (2026-12-20, the user: "Chapter V needs an upgraded tracker, no clear indication on what to do"). A step
+// marked trialN (the Trial to clear: 1 in Chapter V, 2 in VI, whose goal is to reach the third) or raid (a raid boss to beat) gets: a sharper goal line, a third line saying where to go
+// (or the level a raid waits for), five little marks for a Trial (its four Guardians, then the Sun), and a target for the
+// gold arrow and the journey map. w is optional: without it the nearest Guardian cannot be chosen (the first one left is named).
+const GUIDE_TRIAL_Z = [0, 1, 2, 3];
+function storyGuide(pr, st, w, C) {
+  if (!pr || !st) return null;
+  if (st.trialN && typeof trialsOpen === 'function' && trialsOpen(pr)) {
+    const S = trialState(pr), left = GUIDE_TRIAL_Z.filter(z => !S.done[z]), pips = GUIDE_TRIAL_Z.map(z => !!S.done[z]);
+    if (!left.length) {
+      return { line: `Trial ${S.tier}${st.trialN > 1 ? ` of ${st.trialN}` : ''}: face the Sun Sovereign`, hint: `▸ Sun Temple, far end of the ${ZONES[4] ? ZONES[4].name : 'desert'}`, pips, sun: true,
+        target: w ? finalSpot(w) : null, talk: 'Raid Herald: all four have fallen. Now the Sun Temple, hunter.' };
+    }
+    // the nearest Guardian still standing (where it stands now, or its post at the seal bridge)
+    let z = left[0], at = null;
+    if (w && w.guardians && w.player) {
+      let bd = Infinity;
+      for (const G of w.guardians) {
+        if (!left.includes(G.zi)) continue;
+        const s = G.m && !G.m.dead ? G.m : G.at; if (!s) continue;
+        const d = Math.hypot(s.x - w.player.x, s.y - w.player.y); if (d < bd) { bd = d; z = G.zi; at = { x: s.x, y: s.y }; }
+      }
+    }
+    return { line: `Trial ${S.tier}${st.trialN > 1 ? ` of ${st.trialN}` : ''}: beat the ${ZONES[z].name} Guardian`, hint: `▸ seal bridge, west end of ${ZONES[z].name}`, pips, sun: false,
+      target: at, talk: `Raid Herald: the Guardians wait at the seal bridges, hunter. Trial ${S.tier}: ${4 - left.length} of 4 down.` };
+  }
+  if (st.raid && typeof raidOf === 'function') {
+    const R = raidOf(st.raid); if (!R) return null;
+    const lv = pr.lv || 1, name = /^The /.test(R.name) ? 'the ' + R.name.slice(4) : R.name, low = lv < R.lv;
+    return { line: stepText(st, C).replace(/\s*\(Lv \d+\)$/, ''),
+      hint: low ? `▸ opens at Lv ${R.lv} (you are Lv ${lv})` : '▸ talk to the Raid Herald in Hearthvale', hintCol: low ? '#ffb070' : null,
+      target: !low && C ? giverSpot(C) : null,
+      talk: low ? `Raid Herald: ${name} will not answer you before Lv ${R.lv}.` : `Raid Herald: ${name} waits on my board, hunter.` };
+  }
+  return null;
+}
+// the tracker's rows: a little further apart when Large text makes the letters taller (settings.js setTextPx), so they never touch
+function storyTrackRows(game) {
+  const pr = game.profile; if (!pr || storyErrand(pr)) return null;
+  const st = storyStep(pr); if (!st && !(storyState(pr).step === -1 && storyChapter(pr))) return null;
+  const C = storyChapter(pr), G = st ? storyGuide(pr, st, null, C) : null;
+  const k = typeof setTextPx === 'function' ? setTextPx(fontPx(7)) / fontPx(7) : 1, P = 9.5 * k;
+  const y1 = 22, y2 = y1 + P, y3 = G ? y2 + P : y2, yj = y3 + P * 0.95, bot = yj + Math.max(5, P * 0.62);
+  return { P, y1, y2, y3: G ? y3 : null, yj, bot };
+}
+function storyTrackerH(game) { const L = storyTrackRows(game); return L ? Math.round(L.bot) - 20 : 0; }
 function giverSpot(C) {
   if (C.giver.town != null) return elderSpot(C.giver.town);
   const n = TOWN_NPCS.find(q => q.role === C.giver.role); return n && { x: n.x + TOWN_OX, y: n.y + TOWN_OY };
@@ -351,16 +398,34 @@ function drawStoryTracker(game, w, now) {
   const pr = game.profile; if (!pr || !w || !w.overworld) return;
   if (storyErrand(pr)) { w.storyGoal = null; return; }
   const S = storyState(pr), C = storyChapter(pr); if (!C) return;
-  const st = storyStep(pr);
-  const line = !st ? (C.giver.town != null ? `Talk to the ${C.giver.name}` : `Talk to the ${C.giver.name} in Hearthvale`) : st.prog ? `${stepText(st, C)} ${st.prog(pr, S).join('/')}` : st.need ? `${stepText(st, C)} ${Math.min(S.n, st.need)}/${st.need}` : stepText(st, C);
-  { const t1 = `★ ${C.title}${S.step >= 0 ? ` · ${Math.min(S.step + 1, C.steps.length)}/${C.steps.length}` : ''}`, bw = Math.max(textW(t1, 8), textW(line, 7)) + 34, bx = VW - bw;   // (a soft dark backing, fading out to the left, so it reads over bright grass)
+  const st = storyStep(pr), L = storyTrackRows(game); if (!L) return;
+  const G = st ? storyGuide(pr, st, w, C) : null;
+  const line = G ? G.line : !st ? (C.giver.town != null ? `Talk to the ${C.giver.name}` : `Talk to the ${C.giver.name} in Hearthvale`) : st.prog ? `${stepText(st, C)} ${st.prog(pr, S).join('/')}` : st.need ? `${stepText(st, C)} ${Math.min(S.n, st.need)}/${st.need}` : stepText(st, C);
+  // a Trial's marks sit right of its line: one per Guardian, then the Sun
+  const PIP = 9, pw = G && G.pips ? PIP * 5 + 4 : 0;
+  { const n = Math.min(S.step + 1, C.steps.length), t1 = `★ ${C.title}${S.step >= 0 ? (C.guided ? ` · step ${n} of ${C.steps.length}` : ` · ${n}/${C.steps.length}`) : ''}`;
+    const bw = Math.max(textW(t1, 8), textW(line, 7) + pw, G ? textW(G.hint, 7) : 0) + 34, bx = VW - bw, bh = L.bot - 14;   // (a soft dark backing, fading out to the left, so it reads over bright grass)
     const bg = ctx.createLinearGradient(bx, 0, VW, 0); bg.addColorStop(0, 'rgba(46,28,18,0)'); bg.addColorStop(0.35, 'rgba(46,28,18,0.5)'); bg.addColorStop(1, 'rgba(46,28,18,0.62)');
-    ctx.fillStyle = bg; ctx.fillRect(bx, 14, bw, 32);
+    ctx.fillStyle = bg; ctx.fillRect(bx, 14, bw, bh);
     const gl = ctx.createLinearGradient(bx + bw * 0.3, 0, VW, 0); gl.addColorStop(0, 'rgba(232,190,100,0)'); gl.addColorStop(1, 'rgba(232,190,100,0.7)');
-    ctx.fillStyle = gl; ctx.fillRect(bx + bw * 0.3, 14, bw * 0.7, 0.7); ctx.fillRect(bx + bw * 0.3, 45.3, bw * 0.7, 0.7);
-    text(t1, VW - 8, 22, '#ffd23f', 8, 'right'); }   // (the chapter, and which step of it you are on)
-  text(line, VW - 8, 32, '#ffffff', 7, 'right'); text('click: journal', VW - 8, 41, 'rgba(255,233,168,0.55)', 5.5, 'right');
-  const tgt = !st ? giverSpot(C) : st.target ? st.target(w) : null;
+    ctx.fillStyle = gl; ctx.fillRect(bx + bw * 0.3, 14, bw * 0.7, 0.7); ctx.fillRect(bx + bw * 0.3, 14 + bh - 0.7, bw * 0.7, 0.7);
+    text(t1, VW - 8, L.y1, '#ffd23f', 8, 'right'); }   // (the chapter, and which step of it you are on)
+  text(line, VW - 8 - pw, L.y2, '#ffffff', 7, 'right');
+  if (pw) {
+    // square marks: mint once a Guardian is down, dark with a gold rim while it stands; the Sun a gold diamond, lit when all four are down
+    const x0 = Math.round(VW - 8 - PIP * 5) + 1, y0 = Math.round(L.y2 - 3.5);
+    G.pips.forEach((d, i) => {
+      const x = x0 + i * PIP;
+      ctx.fillStyle = d ? '#063a2a' : 'rgba(255,233,168,0.85)'; ctx.fillRect(x, y0, 7, 7);
+      ctx.fillStyle = d ? '#8fffd0' : '#4a3424'; ctx.fillRect(x + 1, y0 + 1, 5, 5);
+    });
+    const sx = x0 + 4 * PIP + 3.5, sy = y0 + 3.5;
+    ctx.fillStyle = G.sun ? '#ffd23f' : '#6a5a30'; ctx.strokeStyle = '#3a2404'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(sx, sy - 4.5); ctx.lineTo(sx + 4.5, sy); ctx.lineTo(sx, sy + 4.5); ctx.lineTo(sx - 4.5, sy); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  if (G) text(G.hint, VW - 8, L.y3, G.hintCol || '#ffe9a8', 7, 'right');
+  text(typeof TOUCH !== 'undefined' && TOUCH.on ? 'tap: journal' : 'click: journal', VW - 8, L.yj, 'rgba(255,233,168,0.85)', 6, 'right');
+  const tgt = !st ? giverSpot(C) : G ? G.target : st.target ? st.target(w) : null;
   w.storyGoal = tgt; if (!tgt || !w.cam) return;
   drawGoalPointer(w, tgt, now, '#ffd23f', '#3a2404');
 }

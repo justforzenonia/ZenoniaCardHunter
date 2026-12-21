@@ -25,7 +25,10 @@
     const list = Object.entries(got).map(([k, n]) => `${n} × ${k}`).join(', '), sl = Object.entries(seeds).map(([k, n]) => `${n} ${k}`).join(', ');
     const hot = typeof marketCrop === 'function' && got[ITEMS[marketCrop()].name] ? ` · ${ITEMS[marketCrop()].name} is in demand at the store today` : '';
     game.toast(`Harvested the row: ${list}${sl ? ` + ${sl}` : ''}!${hot}`, '#8fffb0');
-    for (const [s, col] of keep) game.toast(s, col);
+    // (2026-12-20, farm bug check) two cards in one row: one message, not two the same
+    const cards = keep.filter(([s]) => /^GOLDEN HARVEST!/.test(s)).length;
+    for (const [s, col] of keep) if (!/^GOLDEN HARVEST!/.test(s)) game.toast(s, col);
+    if (cards) game.toast(cards > 1 ? `GOLDEN HARVEST! ${cards} cards were buried in the soil` : 'GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
   };
 }
 // TEND THE YARD: Enter beside a farm animal (farmyard.js yardTend) also looks after every other farm animal within

@@ -107,8 +107,8 @@ function seasonHarvest(game, crop) {
   if (long) seasonGain(game, SEASON.pts[crop] || SEASON.pts.harvest); else seasonGain(game, SEASON.pts.harvest, 'farm');
   if (Math.random() >= (long ? PRIZE.rareChance : PRIZE.chance)) return;
   const S = seasonState(pr), score = Math.min(100, randi(1, PRIZE.roll) + (long ? PRIZE.rare : 0) + Math.floor(farmer(pr).lv * PRIZE.farmLv)), P = { crop, score }, best = !S.prize || score > S.prize.score;
-  if (best) S.prize = P;
-  game.toast(`PRIZE CROP! ${prizeName(P)}, scored ${score}${best ? ' · your best this season' : ` · your best is ${S.prize.score}`}`, '#ffd25a');
+  // (2026-12-20, farm bug check: a message came with every prize crop, even ones that changed nothing) only a new best is told
+  if (best) { S.prize = P; game.toast(`PRIZE CROP! ${prizeName(P)}, scored ${score} · your best this season`, '#ffd25a'); }
 }
 // when the season ends, the best prize crop is judged: more coins for a better grade, and a card a rank up for Golden
 function seasonFestival(game, S) {

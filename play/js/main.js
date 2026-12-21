@@ -358,13 +358,13 @@ function updateWorldScene(dt) {
   flushPressBuf(w);
   if (game.net) { netRollKeys(game); netChatKeys(game); netEmoteKeys(game); if (isDown('Enter') && netNearDowned(game, w)) pressed.delete('Enter'); }   // online co-op: the quick-chat wheel, and Enter beside a fallen friend revives instead of talking (netparty.js)
   const safe = w.interior ? !w.dojoRoom : !w.cave && !w.rift && inTown(p.x);   // town and houses are peaceful: talk instead of attacking (the Dojo is for fighting; indoors, map coordinates mean nothing to inTown)
-  const calm = safe && !w.rockCave && !w.rcRuins;   // a rock cave is entered like a house (its doors and Enter work as indoors), but it has monsters: you fight there
+  const calm = safe && !w.rockCave && !w.rcRuins && !w.rcFight;   // a rock cave is entered like a house (its doors and Enter work as indoors), but it has monsters: you fight there
   if (w.dojoRoom && !w.dojo && hit('Enter') && townInteract(game, w)) return;   // the Dojo Master waits: Enter talks (and starts the match)
   if (hit('Tab', 'KeyI')) { game.openMenu(inventoryMenu(game)); return; }
   if (hit('KeyT') && game.net && netTradeKey(game, w)) return;   // trade with a friend beside you (online co-op: nettrade.js)
   if (hit('Escape') || clicked(MENU_CORNER.x, MENU_CORNER.y, MENU_CORNER.w, MENU_CORNER.h)) { game.openMenu(pauseMenu()); return; }   // pause: resume / main menu / exit
   if (hit('KeyM')) { game.openMenu(journeyMenu()); return; }
-  if (storyTrackerH(game) && clicked(VW - 220, 14, 216, 30)) { game.openMenu(journalMenu(game)); return; }   // THE STORY JOURNAL (storybeats.js)
+  if (storyTrackerH(game) && clicked(VW - 220, 14, 216, storyTrackerH(game) + 4)) { game.openMenu(journalMenu(game)); return; }   // THE STORY JOURNAL (storybeats.js)
   if (hit('KeyB')) { game.openMenu(diningMenu()); return; }   // MEAL TIME: the eating screen
   if (hit('KeyY')) { game.openMenu(titlesMenu()); return; }   // TITLES
   if (hit('KeyP') || clicked(SEASON.pill.x, SEASON.pill.y, SEASON.pill.w, SEASON.pill.h)) { game.openMenu(seasonMenu()); return; }   // THE SEASON
@@ -713,7 +713,7 @@ function drawScene(now) {
   if (game.scene === 'arena') cam = cameraFor(w, { x: (w.player.x + w.p2.x) / 2, y: (w.player.y + w.p2.y) / 2 });
   else cam = cameraFor(w, (game.net && netSpectateTarget(game, w)) || (coopOn(game) ? coopCamTarget(w) : w.player));   // (a downed online guest watches a friend: netquest.js)   // (in co-op, between you both)
   if (game.scene === 'title') cam = { x: Math.round(clamp(ALTAR_W.x - WVW / 2 + Math.sin(now / 6000) * 60, w.bounds.x0, w.bounds.x1 - WVW)), y: Math.round(ALTAR_W.y - WVH / 2 - 10) };
-  const safe = game.scene === 'world' && (w.interior ? !w.dojoRoom && !w.rockCave : !w.cave && !w.rift && inTown(w.player.x));   // (a rock cave shows the fighting HUD)
+  const safe = game.scene === 'world' && (w.interior ? !w.dojoRoom && !w.rockCave && !w.rcFight : !w.cave && !w.rift && inTown(w.player.x));   // (a rock cave shows the fighting HUD)
   w.showTags = game.scene === 'world' && !safe;
   drawWorld(w, cam, w.bg, now);
   ctx.save(); ctx.scale(w.zoom || ZOOM, w.zoom || ZOOM); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
@@ -840,7 +840,11 @@ function drawToasts(dt) {
     if (news && j < 0) return;
     // (2026-12-03: out in the world the pills start under the clock's banner and its rows, daynight.js HUD_TOP)
     const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? HUD_TOP.y + 5 : 70;
-    const a = Math.min(1, (TOAST_LOOK.life - t.t) / 400, t.t / 200), ty = news ? HUB_L.news + j * 13 : top + i * 13 + (game.scene === 'arena' ? 30 : 0);
+    // (2026-12-20: over the quest board and the story journal the pills sat on their headings: there they gather at the
+    // window's foot (the board's: over its key hint, under the frame), the newest lowest, clear of its title and rows)
+    // (2026-12-20, farm bug check) the farm's windows too: the seed list, My Chest, the campfire, the kitchen and the Farm Board
+    const foot = game.menu && (game.menu.type === 'quest' ? QB.y + QB.h + 18 : game.menu.type === 'journal' ? JN.y + JN.h - 26 : ['plant', 'pantry', 'campfire', 'kitchen', 'farm'].includes(game.menu.type) ? VH - 8 : null);
+    const a = Math.min(1, (TOAST_LOOK.life - t.t) / 400, t.t / 200), ty = news ? HUB_L.news + j * 13 : foot ? foot - (game.toasts.length - 1 - i) * 13 : top + i * 13 + (game.scene === 'arena' ? 30 : 0);
     t.y = t.y == null ? ty + 6 : Math.abs(ty - t.y) > 60 ? ty : t.y + (ty - t.y) * Math.min(1, dt / 90);   // (a jump across the screen, into or out of the hub's strip, just snaps)
     ctx.globalAlpha = Math.max(0, a);
     const S = TOAST_LOOK, tw = textW(t.str, S.size) + 14; ctx.fillStyle = S.fill; rrect(ctx, VW / 2 - tw / 2, t.y - 5, tw, 10, 5); ctx.fill();   // a warm cocoa pill with a soft gold edge

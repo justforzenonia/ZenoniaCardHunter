@@ -1,5 +1,5 @@
 'use strict';
-(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_34.js'] = 1;
+(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_36.js'] = 1;
 // ==== js/layerfinisher.js ====
 'use strict';
 // THE LAYERED ×4 FINISHER (2026-12-07). The user: "that doesnt look like a finishing anime style Finisher", BUILD IT to a first
@@ -866,4 +866,4 @@ function ccacheCardKey(c) {
 }
 
 ;
-//# sourceMappingURL=zch_34.js.map
+//# sourceMappingURL=zch_36.js.map

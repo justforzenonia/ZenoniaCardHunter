@@ -75,7 +75,7 @@ const wk1Shown = game => !!(game && game.scene === 'world' && !game.menu && game
   && wk1Live(game.profile) && !(typeof fgoalShown === 'function' && fgoalShown(game)));
 function wk1Draw(game, now) {
   const pr = game.profile, S = pr.wk1, n = WK1.goals.filter((_, k) => S.done[k]).length, i = wk1Cur(S);
-  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 50 : 24;
+  let y = typeof storyTrackerH === 'function' && storyTrackerH(game) ? 24 + storyTrackerH(game) : 24;
   if (typeof WCHIP === 'object') {
     if (isFinite(WCHIP.low)) y = Math.max(y, WCHIP.low + 9);
     if (WCHIP.rect && performance.now() - WCHIP.at < 60) y = Math.max(y, WCHIP.rect.y + WCHIP.rect.h + 4);

@@ -119,26 +119,26 @@ function qButton(B, label, col, now) {
 function drawQuestMenu(game, m, now) {
   const pr = game.profile, Q = questState(pr);
   ctx.fillStyle = 'rgba(6,4,12,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  // the board: a wooden frame around parchment
+  // the board: a wooden frame around parchment (its ink is the dark parchment ink, inkRaw: the slate lift made it pale on pale)
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 10 * RES; ctx.shadowOffsetY = 4 * RES;
   const wd = ctx.createLinearGradient(0, QB.y, 0, QB.y + QB.h); wd.addColorStop(0, '#7a4a22'); wd.addColorStop(1, '#4a2a12');
   ctx.fillStyle = wd; rrect(ctx, QB.x - 8, QB.y - 8, QB.w + 16, QB.h + 16, 8); ctx.fill(); ctx.restore();
   ctx.fillStyle = PARCH; rrect(ctx, QB.x, QB.y, QB.w, QB.h, 4); ctx.fill();
   ctx.strokeStyle = 'rgba(120,80,30,0.5)'; ctx.lineWidth = 1; rrect(ctx, QB.x + 4, QB.y + 4, QB.w - 8, QB.h - 8, 3); ctx.stroke();
   goldTitle('QUEST MASTER', VW / 2, QB.y + 2, 13, now);
-  ink('BOUNTY BOARD', QB.x + 16, QB.y + 30, INK, 9);
-  ink(`YOUR QUESTS  ${Q.active.length}/${QUESTS.active}`, QB.x + 290, QB.y + 30, INK, 9);
-  ink(`${Q.done} completed`, QB.x + QB.w - 16, QB.y + 30, INK_SOFT, 7, 'right', false);
+  inkRaw('BOUNTY BOARD', QB.x + 16, QB.y + 30, INK, 9);
+  inkRaw(`YOUR QUESTS  ${Q.active.length}/${QUESTS.active}`, QB.x + 290, QB.y + 30, INK, 9);
+  inkRaw(`${Q.done} completed`, QB.x + QB.w - 16, QB.y + 30, INK_SOFT, 7, 'right', false);
   // offers: pinned notes
   Q.board.forEach((q, i) => {
     const R = qOffer(i);
     ctx.fillStyle = 'rgba(255,248,225,0.85)'; rrect(ctx, R.x, R.y, R.w, R.h, 3); ctx.fill();
     ctx.strokeStyle = 'rgba(120,80,30,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 3); ctx.stroke();
     ctx.fillStyle = '#b8301a'; ctx.beginPath(); ctx.arc(R.x + R.w / 2, R.y + 3, 2.6, 0, Math.PI * 2); ctx.fill();   // pin
-    ink(q.title, R.x + 8, R.y + 10, '#1a5a8a', 8.5);
-    ink(ZONES[q.zone].name, R.x + R.w - 8, R.y + 10, INK_SOFT, 6.5, 'right', false);
-    inkWrap(q.desc, R.x + 8, R.y + 21, R.w - 16, 6.8, INK, 8.5);
-    ink(rewardText(q.reward), R.x + 8, R.y + R.h - 10, '#8a5a14', 6.5, 'left', false);
+    inkRaw(q.title, R.x + 8, R.y + 10, '#1a5a8a', 8.5);
+    inkRaw(ZONES[q.zone].name, R.x + R.w - 8, R.y + 10, INK_SOFT, 6.5, 'right', false);
+    inkWrap(q.desc, R.x + 8, R.y + 21, R.w - 16, 6.8, INK, 8.5, { max: 2, w2: R.w - 76, raw: true });
+    inkRaw(rewardText(q.reward), R.x + 8, R.y + R.h - 10, '#8a5a14', 6.5, 'left', false);
     qButton(qBtn(R), 'Accept', null, now);
   });
   // active quests with progress
@@ -146,14 +146,15 @@ function drawQuestMenu(game, m, now) {
     const R = qActive(i), q = Q.active[i];
     ctx.fillStyle = q ? (q.done ? 'rgba(200,240,190,0.7)' : 'rgba(255,248,225,0.75)') : 'rgba(160,120,70,0.15)';
     rrect(ctx, R.x, R.y, R.w, R.h, 3); ctx.fill();
-    if (!q) { ink('— free slot: accept a bounty —', R.x + R.w / 2, R.y + R.h / 2, 'rgba(90,60,30,0.55)', 7.5, 'center', false); continue; }
-    ink(q.title, R.x + 8, R.y + 10, q.done ? '#2a7a2a' : '#1a5a8a', 8.5);
-    inkWrap(q.desc, R.x + 8, R.y + 21, R.w - 16, 6.6, INK, 8.2);
-    const k = q.have / q.need, by = R.y + 38;
+    if (!q) { inkRaw('— free slot: accept a bounty —', R.x + R.w / 2, R.y + R.h / 2, 'rgba(90,60,30,0.8)', 7.5, 'center', false); continue; }
+    inkRaw(q.title, R.x + 8, R.y + 10, q.done ? '#2a7a2a' : '#1a5a8a', 8.5);
+    // (the bar moves down a little when a second line of Large text needs the room)
+    const dy = inkWrap(q.desc, R.x + 8, R.y + 21, R.w - 16, 6.6, INK, 8.2, { max: 2, raw: true });
+    const k = q.have / q.need, by = Math.max(R.y + 38, Math.round(dy - 2));
     ctx.fillStyle = 'rgba(60,40,20,0.35)'; rrect(ctx, R.x + 8, by, R.w - 16, 7, 3); ctx.fill();
     ctx.fillStyle = q.done ? '#3cc84a' : '#3a8aff'; rrect(ctx, R.x + 8, by, (R.w - 16) * k, 7, 3); ctx.fill();
     text(`${q.have} / ${q.need}`, R.x + R.w / 2, by + 3.8, '#ffffff', 6);
-    ink(rewardText(q.reward), R.x + 8, R.y + R.h - 10, '#8a5a14', 6.5, 'left', false);
+    inkRaw(rewardText(q.reward), R.x + 8, R.y + R.h - 10, '#8a5a14', 6.5, 'left', false);
     qButton(qBtn(R), q.done ? 'Claim!' : 'Abandon', q.done ? '#a8ff9a' : '#ffb0a0', now);
   }
   qButton(QREROLL, `↻ New bounties · ${QUEST_REROLL_FOOD} food`, null, now);
@@ -170,7 +171,7 @@ function drawQuestTracker(game, now) {
   const rows = calls.filter(a => a[0] && a[2] != null); if (!rows.length) return;
   let top = Infinity, bot = -Infinity, wid = 0;
   for (const [str, , y, , size = 10] of rows) { top = Math.min(top, y - size * 0.7); bot = Math.max(bot, y + size * 0.6); wid = Math.max(wid, textW(String(str), size)); }
-  const bw = wid + 34, bx = VW - bw, y0 = Math.max(top - 3, typeof storyTrackerH === 'function' && storyTrackerH(game) ? 46 : 0), h = bot + 3 - y0;   // (it starts where the story tracker's band ends, so the two join without a darker overlap)
+  const bw = wid + 34, bx = VW - bw, y0 = Math.max(top - 3, typeof storyTrackerH === 'function' && storyTrackerH(game) ? 20 + storyTrackerH(game) : 0), h = bot + 3 - y0;   // (it starts where the story tracker's band ends, so the two join without a darker overlap)
   const bg = ctx.createLinearGradient(bx, 0, VW, 0); bg.addColorStop(0, 'rgba(46,28,18,0)'); bg.addColorStop(0.35, 'rgba(46,28,18,0.45)'); bg.addColorStop(1, 'rgba(46,28,18,0.58)');
   ctx.fillStyle = bg; ctx.fillRect(bx, y0, bw, h);
   const gl = ctx.createLinearGradient(bx + bw * 0.3, 0, VW, 0); gl.addColorStop(0, 'rgba(232,190,100,0)'); gl.addColorStop(1, 'rgba(232,190,100,0.5)');

@@ -59,7 +59,7 @@ const TIPS = {
   farm:     ['YOUR FARM', 'Press Enter on a plot to till it, then again to plant. Seeds come from the Grocer, and crops only grow while the soil is wet.'],
   plots:    ['LOCKED PLOT', 'Each farm starts with four open plots. Buy more at that farm\'s Farm Board.'],
   yard:     ['FARM ANIMALS', 'Press Enter to feed a farm animal a crop. Half an in-game day later it gives you eggs, milk, wool or a truffle.'],
-  build:    ['BUILD THE FARM', 'The Farm Board sells buildings: a Coop, a Barn to keep animals you lead home, a Silo and a Water Mill.'],
+  build:    ['BUILD THE FARM', 'The Farm Board sells farm upgrades: a Coop, a Barn to keep animals you lead to the grass by the field, a Silo and a Water Mill.'],
   water:    ['THIRSTY CROPS', 'A crop has dried out! Press Enter on the plot to water it. Refill your can at the lake or a town well.'],
   rent:     ['RENT', 'Rent is due soon. Bring 2,500 G to the Landlord at the bridge, or his mercenaries will hunt you. Pay three times and the house is yours.'],
   // your hero

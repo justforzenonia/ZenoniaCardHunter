@@ -230,6 +230,7 @@ function orStartFight(game, w, heroes, Z) {
   Object.assign(m, { boss: true, oraidBoss: true, heavy: true, aggro: true, label: OR_BOSS.name, h: OR_BOSS.h, scale: OR_BOSS.scale, home: { x, y },
     maxHp: Math.round(hp), atk: avgHp * OR_BOSS.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: OR_BOSS.sp, tier: 9 }) });
   m.hp = m.maxHp; m.ai.cast = 6000; giveKit(m, 'sovereign'); m.label = OR_BOSS.name; m.kitHaste = RAID.haste;
+  if (m.passives) delete m.passives.evade;   // (it never dodges: see THE STEADY BOSS below)
   w.actors.push(m); w.orBoss = m; w.raidBoss = m;
   Object.assign(R, { ph: 'fight', t0: performance.now(), dmg: {}, rage: false, addT: ORAID.adds, cd: 0, n: heroes.length, names: Object.fromEntries(heroes.map(h => [h.pid, h.name])) });
   for (const h of heroes) R.dmg[h.pid] = 0;
@@ -493,6 +494,48 @@ function orLeave(game) {
     if (!def || !def.oraidBoss || !world.oraid) return base(world, att, def, opts);
     const before = def.hp, r = base(world, att, def, opts), lost = Math.max(0, before - Math.max(0, def.hp));
     if (lost > 0) { let a = att, k = 0; while (a && a.owner && a.owner !== a && k++ < 4) a = a.owner; const pid = a === world.player ? 'h' : a && a.netGid; if (pid) world.oraid.dmg[pid] = (world.oraid.dmg[pid] || 0) + lost; }
+    return r;
+  };
+}
+// THE STEADY BOSS (2026-12-22, the user: "boss doesnt dodge in raid but cant be stun locked it can walk even after being hit
+// repeatidly"; BUILD IT). Only the Ashen Behemoth: no Evasion (orStartFight) and no COMBO BREAK dash; a blow flashes and nudges it,
+// and it goes on with what it was doing. Freeze still slows it, shock doesn't stop it. The two reels a hunter earns with a PERFECT
+// PARRY (its blow reflected, its crusher broken) stay: one short reel each, and more blows don't make it longer.
+const OR_STEADY = { nudge: 12, slide: 40 };
+const orReeling = b => b.orReel > performance.now();
+{
+  const base = react;
+  react = function (world, att, def, opts) {
+    if (!def.oraidBoss || def.hp <= 0 || def.dying) return base.apply(this, arguments);
+    if (orReeling(def)) return;
+    const dx = def.x - att.x, dy = def.y - att.y, n = Math.hypot(dx, dy) || 1;
+    def.vx = dx / n * OR_STEADY.nudge; def.vy = dy / n * OR_STEADY.nudge;
+  };
+  const brk = bossComboBreak;
+  bossComboBreak = function (world, att, def) { if (!def.oraidBoss) return brk.apply(this, arguments); };
+  const dd = dealDamage;
+  dealDamage = function (world, att, def, opts) {
+    const r = dd.apply(this, arguments);
+    // (its own blow met a guard and it reels now: a perfect parry's reward)
+    if (att && att.oraidBoss && !att.dead && att.hp > 0 && def && def.state === 'block' && att.state === 'hurt' && !orReeling(att)) { att.orReel = performance.now() + Math.min(2000, att.stun || 0); att.orWas = null; }   // (after it: a fresh start, not the parried swing)
+    return r;
+  };
+  // what stops a foe without a blow (level cards, card forms, STEAM, a level-up's shockwave) sets its state from outside: before its
+  // turn it is put back to what it was doing, its swing or cast where it was
+  const STOP = { hurt: 1, air: 1, down: 1 }, KEEP = ['state', 'anim', 'loop', 't', 'dash', 'dashing', 'castLen', 'animMul', 'hitLanded'];
+  const ua = updateActor;
+  updateActor = function (world, b, dt, input) {
+    if (!b.oraidBoss || b.dead || b.dying || b.hp <= 0.5) return ua.apply(this, arguments);
+    const reel = orReeling(b);
+    if (!reel && STOP[b.state]) {
+      if (b.orWas) { Object.assign(b, b.orWas.k); for (const id of b.orWas.ids) b.hitIds.add(id); } else { b.state = 'free'; setAnim(b, 'idle', true); }
+      b.z = b.vz = b.stun = b.downT = b.juggled = 0; b.bounced = false;
+    }
+    const v = Math.hypot(b.vx || 0, b.vy || 0); if (v > OR_STEADY.slide) { b.vx *= OR_STEADY.slide / v; b.vy *= OR_STEADY.slide / v; }
+    const st = b.status, sh = st.shock || 0; if (sh) st.shock = 0;   // (its time still runs, for the icon and the reactions)
+    const r = ua.apply(this, arguments);
+    if (sh) { const left = Math.max(sh - dt, st.shock || 0); if (left > 0) st.shock = left; else delete st.shock; }
+    if (!STOP[b.state]) { const W = b.orWas = { k: {}, ids: [...b.hitIds] }; for (const k of KEEP) W.k[k] = b[k]; }
     return r;
   };
 }

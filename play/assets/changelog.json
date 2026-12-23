@@ -1,6 +1,16 @@
 {
  "released": [
   {
+   "date": "2026-12-23",
+   "build": "1.0.0-20261223001100",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The Ashen Behemoth no longer dodges, but it can't be stun-locked or knocked into the air: it keeps walking and swinging while you hit it. A perfect parry still makes it reel"
+    }
+   ]
+  },
+  {
    "date": "2026-12-22",
    "build": "1.0.0-20261222224302",
    "items": [

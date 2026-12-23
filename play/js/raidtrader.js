@@ -1,0 +1,355 @@
+'use strict';
+// THE RAID TRADER (2026-12-22, the user's item 2, with items 7, 8, 12 and 13 that feed into it; mockups _mockups/raid_update/
+// ru_2_trader.jpg, ru_7_raid_fight_revive.jpg, ru_12_smith_reforge_kit.jpg, ru_13_key_items_tab.jpg). A merchant in every raid
+// room (onlineraid.js) who takes RAID TOKENS (R): each raid boss a hunter helps to fell gives 1 R (pr.rtok). The user's prices:
+//   SSS+ ASCENSION CARD  12 R  you give it a card (any but a level card) and that card becomes rank SSS+
+//   HUNTER'S GRIMOIRE    20 R  the "book upgrade": "truly mix and match cards and use it in any slot": a fusion card may sit on
+//                              Q / E / R, and casting it casts every card it is mixed from, together. Fusing copies of one
+//                              card stacks it: each copy casts.
+//   AUTO PLANTER          8 R  a KEY item: seeds you pick up, and those already in your bag, go into free plots at home
+//   MENDING KIT           6 R  a KEY item with 3 uses: the moment a piece of gear breaks it is mended. A Smith reforges it.
+//   REVIVE CARD           2 R  raids only: beside a fallen partner, C (or the prompt) brings them straight back at full health
+// KEY ITEMS sit in the bag's KEY page (K, or its button): they never sell and never go to the pantry.
+const RTR = { npc: '125', name: 'Raid Trader', at: { x: 120, y: 246 }, near: 30, col: '#ffd27a',
+  price: { asc: 12, grim: 20, plant: 8, mend: 6, rv: 2 }, mendUses: 3, reforgeG: 600, plantEvery: 1500 };
+const rTok = pr => pr.rtok || 0;
+const keyItems = pr => pr.keyItems || (pr.keyItems = {});
+const grimOn = pr => !!(pr && pr.grimoire);
+// the R coin (the Z coin's own pixels with an R: assets/rtoken.png), drawn at any size without smoothing
+function drawRTok(cx, cy, s) {
+  const im = img('assets/rtoken.png'); if (!im || im.complete === false || !im.naturalWidth) return;
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, Math.round(cx - s / 2), Math.round(cy - s / 2), s, s); ctx.restore();
+}
+// a round badge with a sign in it, for the rows with no item icon (the Grimoire, the Mending Kit)
+function rtrGem(x, y, col, sign) {
+  ctx.fillStyle = 'rgba(12,8,5,0.85)'; ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, 7.5, 0, Math.PI * 2); ctx.stroke(); text(sign, x, y + 0.5, col, 8);
+}
+
+// ---- THE TRADER IN THE ROOM: drawn on every screen (each hunter shops with their own save), beside the pads
+function rtrObject() {
+  return { x: RTR.at.x, y: RTR.at.y, bottom: RTR.at.y, rtr: true, draw: (o, now) => {
+    const B = D.npcs[RTR.npc]; if (!B) return;
+    const seq = B.anims.idle[2] || B.anims.idle[0], e = seq[Math.floor(now / 260) % seq.length];
+    drawBankFrameF(B, e, o.x, o.y, { pal: 0 });
+  } };
+}
+{
+  const base = orRoomWorld;
+  orRoomWorld = () => { const w = base(); w.objects.push(rtrObject()); return w; };
+}
+{
+  const base = netGuestWorld;
+  netGuestWorld = (game, T2) => { const w = base(game, T2); if (w && T2 && T2.or && !T2.ora) w.objects.push(rtrObject()); return w; };   // (not in the arena: onlineraid.js)
+}
+const rtrNear = w => { const p = w && w.player; return !!p && !w.oraArena && !p.dead && Math.hypot(p.x - RTR.at.x, p.y - RTR.at.y) < RTR.near; };
+// its name over its head, and "Enter: trade" when you stand by it (world space: onlineraid.js draws names here too)
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => {
+    base(game, w, now);
+    if (!orIn(game) || game.world.oraArena) return;   // (the trader stays in the waiting room)
+    const y = RTR.at.y - 40, s = RTR.name, wv = textW(s, 7) + 22;
+    ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, RTR.at.x - wv / 2, y - 6, wv, 12, 4); ctx.fill();
+    drawRTok(RTR.at.x - wv / 2 + 8, y, 9); text(s, RTR.at.x + 5, y + 0.2, RTR.col, 7);
+    if (rtrNear(w)) { const t = 'Enter: trade', tw = textW(t, 7) + 10; ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, RTR.at.x - tw / 2, RTR.at.y + 20, tw, 12, 4); ctx.fill(); text(t, RTR.at.x, RTR.at.y + 26.2, '#ffffff', 7); }
+  };
+}
+// Enter beside it opens the counter (before the room's own keys: onlineraid.js orKeys)
+{
+  const base = orKeys;
+  orKeys = game => {
+    const w = game.world;
+    if (!game.menu && rtrNear(w) && hit('Enter', 'NumpadEnter')) { consume('Enter'); consume('NumpadEnter'); game.openMenu(rtrMenu()); return; }
+    return base(game);
+  };
+}
+
+// ---- THE COUNTER
+function rtrMenu() { return { type: 'rtrader', cur: 0, scroll: 0 }; }
+function rtrRows(game) {
+  const pr = game.profile, K = keyItems(pr), now = performance.now(), have = rTok(pr), P = RTR.price;
+  const row = (id, o) => Object.assign({ id, right: `${P[id]} R`, rightCol: have >= P[id] ? '#ffd23f' : '#8a6a4a' }, o);
+  const back = (x, y, col) => { try { drawCardBack(x - 7, y - 10, 14, 20, now, { glow: col, blur: 5 * RES }); } catch (e) {} };
+  return [
+    row('asc', { draw: (x, y) => back(x, y, 'rgba(255,120,240,0.8)'), name: 'SSS+ Ascension Card', sub: 'Give it any card (not a level card): that card becomes rank SSS+', col: '#ff9af0' }),
+    grimOn(pr) ? row('grim', { draw: (x, y) => rtrGem(x, y, '#e0b0ff', '❖'), name: 'Hunter\'s Grimoire · yours', sub: 'Fusion cards fit Q/E/R and cast every card they are mixed from', right: 'OWNED', rightCol: '#8fffb0', col: '#e0b0ff' })
+      : row('grim', { draw: (x, y) => rtrGem(x, y, '#e0b0ff', '❖'), name: 'Hunter\'s Grimoire (book upgrade)', sub: 'Fusion cards fit Q/E/R and cast every card they are mixed from', col: '#e0b0ff' }),
+    K.planter ? row('plant', { icon: itemIcon('seed_wheat'), name: 'Auto Planter · KEY ITEM · yours', sub: 'Switch it on or off in your bag\'s KEY page (Tab, then K)', right: 'OWNED', rightCol: '#8fffb0', col: '#8fffb0' })
+      : row('plant', { icon: itemIcon('seed_wheat'), name: 'Auto Planter · KEY ITEM', sub: 'Seeds you pick up, and those in your bag, go into free plots at home', col: '#8fffb0' }),
+    row('rv', { draw: (x, y) => back(x, y, 'rgba(140,255,180,0.8)'), name: `Revive Card  (you have ${pr.rvCards || 0})`, sub: 'Raids only: C beside a fallen partner brings them straight back', col: '#8fffd0' }),
+    K.mend ? row('mend', { draw: (x, y) => rtrGem(x, y, '#ffb84a', '⚒'), name: `Mending Kit · KEY ITEM · ${K.mend.uses}/${RTR.mendUses} uses`, sub: 'Out of uses? A Smith reforges it (REPAIR tab)', right: 'OWNED', rightCol: '#8fffb0', col: '#ffd27a' })
+      : row('mend', { draw: (x, y) => rtrGem(x, y, '#ffb84a', '⚒'), name: 'Mending Kit · KEY ITEM', sub: `Mends gear the moment it breaks · ${RTR.mendUses} uses`, col: '#ffd27a' }),
+  ];
+}
+// (while the counter or the card list is up, what happened is said inside the panel: a toast would cover its top row)
+function rtrSay(game, s, col) {
+  const m = game.menu; if (m && (m.type === 'rtrader' || m.type === 'rtrasc')) m.say = { s, col: col || '#ffe9a8', at: performance.now() }; else game.toast(s, col);
+}
+{
+  const base = drawToasts;
+  drawToasts = (...a) => { const g = window.GAME, m = g && g.menu; if (!m || (m.type !== 'rtrader' && m.type !== 'rtrasc')) return base(...a); const T = g.toasts; g.toasts = []; try { return base(...a); } finally { g.toasts = T; } };
+}
+function rtrSayDraw(m) {
+  const S = m.say; if (!S || performance.now() - S.at > 4000) return;
+  const y = PM.y + PM.h - 44, wv = Math.min(PM.w - 40, textW(S.s, 7.5) + 20);
+  ctx.fillStyle = 'rgba(12,8,5,0.9)'; rrect(ctx, VW / 2 - wv / 2, y - 7, wv, 14, 4); ctx.fill();
+  ctx.strokeStyle = hexA(S.col, 0.7); ctx.lineWidth = 1; rrect(ctx, VW / 2 - wv / 2 + 0.5, y - 6.5, wv - 1, 13, 4); ctx.stroke();
+  text(S.s, VW / 2, y + 0.3, S.col, 7.5);
+}
+function rtrPay(game, id) {
+  const pr = game.profile, cost = RTR.price[id];
+  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). Each raid boss felled gives 1 R.`, '#ff9a8a'); return false; }
+  pr.rtok = rTok(pr) - cost; return true;
+}
+function updateRtrader(game, m) {
+  const pr = game.profile, rows = rtrRows(game), nav = panelNav(m, rows.length), r = rows[m.cur];
+  if (nav.back) { game.closeMenu(); return; }
+  if (!nav.ok || !r || r.right === 'OWNED') return;
+  const K = keyItems(pr);
+  if (r.id === 'asc') { if (rTok(pr) < RTR.price.asc) { rtrPay(game, 'asc'); return; } game.openMenu(rtrAscMenu(m)); return; }
+  const P = RTR.price[r.id];
+  zAsk({ title: `BUY · ${P} R`, name: r.name.replace(/ ·.*$| \(.*$/, ''), nameCol: r.col, lines: [r.sub, `You have ${rTok(pr)} R`], yes: 'BUY', no: 'NOT NOW', col: RTR.col, onYes: () => {
+    if (!rtrPay(game, r.id)) return;
+    if (r.id === 'grim') { pr.grimoire = true; rtrSay(game, 'THE HUNTER\'S GRIMOIRE is yours: fusion cards now fit Q / E / R', '#e0b0ff'); }
+    else if (r.id === 'plant') { K.planter = { on: true, day: dayNo(), n: 0 }; rtrSay(game, 'AUTO PLANTER is on: seeds go straight into free plots at home', '#8fffb0'); }
+    else if (r.id === 'mend') { K.mend = { uses: RTR.mendUses }; rtrSay(game, `MENDING KIT: broken gear is mended at once · ${RTR.mendUses} uses`, '#ffd27a'); }
+    else if (r.id === 'rv') { pr.rvCards = (pr.rvCards || 0) + 1; rtrSay(game, `REVIVE CARD bought · you have ${pr.rvCards}`, '#8fffd0'); }
+    game.refreshPlayer(); game.save();
+  } });
+}
+function drawRtrader(game, m, now) {
+  const pr = game.profile;
+  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: 'Each raid boss you help to fell gives 1 Raid token (R). Everything here costs tokens.', keys: '↑↓ choose · Enter buy · Esc close' }, now);
+  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
+  rtrSayDraw(m);
+}
+MAIN_MENU_UPDATE.rtrader = (g, m, d) => updateRtrader(g, m, d);
+MAIN_MENU_DRAW.rtrader = (g, m, n) => drawRtrader(g, m, n);
+BG_MENU_FULL.add('rtrader');
+
+// ---- THE SSS+ ASCENSION CARD: pick the card that becomes SSS+ (level cards show a level, not a rank: never; SSS+ already: no)
+const rtrAscable = c => c && !c.hl && (c.tier || 0) < 9;
+function rtrAscMenu(back) { return { type: 'rtrasc', cur: 0, scroll: 0, back }; }
+function rtrAscList(pr) { return pr.cards.filter(rtrAscable).sort((a, b) => (b.tier || 0) - (a.tier || 0) || (inUse(pr, b) - inUse(pr, a))); }
+function rtrAscRows(game) {
+  const pr = game.profile, now = performance.now();
+  return rtrAscList(pr).map(c => ({ c, draw: (x, y) => drawCardArt(c, x - 7, y - 10, 14, 20, now, { small: true, label: false }),
+    name: cardName(c), sub: `${c.fusion ? 'Fusion card · ' : c.ki ? 'Ki card · ' : ''}rank ${RANKS[c.tier || 0]} → SSS+${inUse(pr, c) ? ' · in your deck' : ''}`, right: `${RANKS[c.tier || 0]} → SSS+`, rightCol: '#ff9af0', col: rankColor(c.tier || 0, now) }));
+}
+function updateRtrAsc(game, m) {
+  const pr = game.profile, rows = rtrAscRows(game), nav = panelNav(m, rows.length), r = rows[m.cur];
+  if (nav.back) { game.openMenu(m.back || rtrMenu()); return; }
+  if (!nav.ok || !r) return;
+  const c = r.c;
+  zAsk({ title: `ASCEND TO SSS+ · ${RTR.price.asc} R`, name: cardName(c), nameCol: rankColor(9, performance.now()), lines: [`Rank ${RANKS[c.tier || 0]} becomes SSS+`, `You have ${rTok(pr)} R`], yes: 'ASCEND', no: 'NOT NOW', col: '#ff9af0', onYes: () => {
+    if (!pr.cards.includes(c) || !rtrAscable(c) || !rtrPay(game, 'asc')) return;
+    c.tier = 9; bumpStat('ascended');
+    game.world && game.world.player && game.world.rings.push({ x: game.world.player.x, y: game.world.player.y, r: 24, t: 0, col: '#ff9af0' });
+    game.refreshPlayer(); game.save();
+    game.openMenu(m.back || rtrMenu()); rtrSay(game, `${cardName(c)} is rank SSS+ now`, '#ff9af0');
+  } });
+}
+function drawRtrAsc(game, m, now) {
+  const pr = game.profile;
+  panelMenu(m, { title: 'SSS+ ASCENSION', rows: rtrAscRows(game), empty: 'Every card you hold is SSS+ already, or a level card', info: 'Choose the card to become rank SSS+. Level cards have no rank, so they are not shown.', keys: '↑↓ choose · Enter pick · Esc back' }, now);
+  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
+  rtrSayDraw(m);
+}
+MAIN_MENU_UPDATE.rtrasc = (g, m, d) => updateRtrAsc(g, m, d);
+MAIN_MENU_DRAW.rtrasc = (g, m, n) => drawRtrAsc(g, m, n);
+BG_MENU_FULL.add('rtrasc');
+
+// ---- THE HUNTER'S GRIMOIRE: a fusion card on a spell key is a spell made of every card it is mixed from (copies stack: each
+// copy is cast), its power theirs added up, its cost a little under theirs together, its wait the longest of them
+function grimSpell(c) {
+  const parts = fusionSpells(c).filter(Boolean); if (!parts.length) return null;
+  const S = Object.assign({}, parts[0]);
+  return Object.assign(S, { name: c.name, parts, tier: c.tier, grim: true, power: parts.reduce((s, q) => s + q.power, 0),
+    mp: Math.round(parts.reduce((s, q) => s + q.mp, 0) * 0.7), cd: Math.max(...parts.map(q => q.cd)), desc: `Casts ${parts.map(q => q.name).join(' + ')} together` });
+}
+{
+  const base = profileStats;
+  profileStats = pr => {
+    const st = base(pr);
+    if (grimOn(pr) && st && st.spells) st.spells = (pr.spells || []).map((u, i) => { const c = u && pr.cards.find(x => x.uid === u); return c && c.fusion ? grimSpell(c) : st.spells[i]; });
+    return st;
+  };
+}
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, link, boost = 1) => {
+    if (!sp || !sp.parts) return base(world, a, sp, link, boost);
+    let r; sp.parts.forEach((q, i) => { const x = base(world, a, q, link, boost); if (!i) r = x; });
+    world.spellName = { str: `GRIMOIRE · ${sp.name}`, col: '#e0b0ff', t: 1600, team: a.team };
+    return r;
+  };
+}
+// the Spell Deck's card list for a spell key: fusion cards too, with the Grimoire
+{
+  const base = pickerList;
+  pickerList = (pr, m) => grimOn(pr) ? tfList(pr, m) : base(pr, m);
+}
+// (N / Shift+N, the best deck, keeps your spells: a fusion card on a key too)
+{
+  const base = deckKeep;
+  deckKeep = pr => { const out = base(pr); if (grimOn(pr)) for (const u of pr.spells || []) if (u && !out.includes(u) && pr.cards.some(c => c.uid === u)) out.push(u); return out.slice(0, deckMax(pr)); };
+}
+
+// ---- THE MENDING KIT: the moment a piece breaks it is mended (a charge used); a Smith reforges an empty or used kit
+{
+  const base = gearWearOne;
+  gearWearOne = (game, g, n) => {
+    const K = keyItems(game.profile).mend;
+    if (g && K && K.uses > 0 && !gearBroken(g) && gearDur(g) - n <= 0) {
+      g.dur = gearDurMax(g); K.uses--;
+      game.toast(`✦ Mending Kit mended ${g.name} · ${K.uses} use${K.uses === 1 ? '' : 's'} left${K.uses ? '' : ': a Smith can reforge it'}`, '#ffd27a'); game.save(); return;
+    }
+    return base(game, g, n);
+  };
+}
+{
+  const base = repairRows;
+  repairRows = game => {
+    const rows = base(game), pr = game.profile, K = keyItems(pr).mend; if (!K || K.uses >= RTR.mendUses) return rows;
+    const price = (RTR.mendUses - K.uses) * RTR.reforgeG;
+    rows.unshift({ reforge: true, icon: null, draw: (x, y) => rtrGem(x, y, '#ffb84a', '⚒'), name: 'Reforge Mending Kit', sub: `${K.uses}/${RTR.mendUses} uses · back to ${RTR.mendUses}`, right: `${price} G`, price, rightCol: (pr.gold || 0) >= price ? '#ffd23f' : '#8a6a4a' });
+    return rows;
+  };
+}
+{
+  const base = repairPick;
+  repairPick = (game, r) => {
+    if (!r || !r.reforge) return base(game, r);
+    const pr = game.profile, K = keyItems(pr).mend; if (!K) return;
+    if ((pr.gold || 0) < r.price) { game.toast(`Not enough gold (${r.price} G)`, '#ff8a8a'); return; }
+    pr.gold -= r.price; K.uses = RTR.mendUses; game.toast(`Mending Kit reforged · ${RTR.mendUses} uses`, '#ffd27a'); game.save();
+  };
+}
+
+// ---- THE AUTO PLANTER: every so often, while it is on, seeds in the bag (just picked up, or there before) go into free plots at
+// home: Hearthvale's, and each outpost home's you own. A free plot is empty soil with nothing growing.
+function rtrPlantTick(game, dt) {
+  const pr = game.profile, P = pr && keyItems(pr).planter; if (!P || !P.on) return;
+  if ((rtrPlantTick.t = (rtrPlantTick.t || 0) - dt) > 0) return; rtrPlantTick.t = RTR.plantEvery;
+  const seeds = seedIds(pr); if (!seeds.length) return;
+  const farm = farmOf(pr), free = farm.map((F, i) => i).filter(i => !plotLocked(pr, i) && !(farm[i] && farm[i].crop));
+  if (!free.length) return;
+  if (P.day !== dayNo()) { P.day = dayNo(); P.n = 0; }
+  let n = 0;
+  for (const id of seeds) while (itemCount(pr, id) > 0 && free.length) {
+    const i = free.splice(Math.floor(Math.random() * free.length), 1)[0];
+    addItem(pr, id, -1); const F = farm[i] = { tilled: true, crop: ITEMS[id].crop, grown: 0, t: Date.now(), wet: 0 };
+    if (typeof fertilize === 'function') fertilize(pr, F); n++;
+  }
+  if (!n) return;
+  P.n += n; game.toast(`Auto Planter: ${n} seed${n === 1 ? '' : 's'} planted at home · ${P.n} today`, '#8fffb0'); game.save();
+}
+{
+  const base = updateWorldScene;
+  updateWorldScene = dt => { const g = window.GAME; if (g && g.profile) try { rtrPlantTick(g, dt); } catch (e) { console.warn('auto planter', e); } return base(dt); };
+}
+{
+  const base = netGuestFrame;
+  netGuestFrame = (game, dt) => { try { rtrPlantTick(game, dt); } catch (e) {} return base(game, dt); };
+}
+
+// ---- THE REVIVE CARD (raids): beside a fallen partner, C uses one: they stand up at full health at once. A friend's card goes
+// to the host's game as a message; the host's own works on the spot.
+function rtrReviveActor(game, w, a, by) {
+  Object.assign(a, { dead: false, dying: false, hp: a.maxHp, mp: a.maxMp, state: 'free', coopDown: 0, reviveHold: 0, invuln: 1500 }); setAnim(a, 'idle', true);
+  w.rings.push({ x: a.x, y: a.y, r: 24, t: 0, col: '#8fffd0' });
+  orSay(game, `${a === w.player ? netName(game.profile) : a.label} is back at full health · ${by}'s Revive Card`);
+}
+function rtrFallenNear(w) {
+  const me = w.player; if (!me || me.dead) return null;
+  return w.actors.find(a => a !== me && a.kind === 'player' && a.dead && !a.remove && Math.hypot(a.x - me.x, a.y - me.y) < NPARTY.reviveR + 6) || null;
+}
+function rtrReviveKey(game) {
+  const w = game.world, V = orView(game); if (!V || V.ph !== 'fight' || !hit('KeyC')) return;
+  const pr = game.profile, a = rtrFallenNear(w); if (!a) return;
+  consume('KeyC');
+  if (!(pr.rvCards > 0)) { game.toast('No Revive Cards: the Raid Trader sells them for 2 R', '#ff9a8a'); return; }
+  pr.rvCards--; game.save();
+  if (game.net.role === 'host') rtrReviveActor(game, w, a, netName(pr));
+  else netPlaySend(game, { t: 'orrv', who: a.netWho || a.netGid || 'h' });
+  game.toast(`Revive Card used · ${pr.rvCards} left`, '#8fffd0');
+}
+{
+  const base = orKeys;
+  orKeys = game => { try { rtrReviveKey(game); } catch (e) { console.warn('revive card', e); } return base(game); };
+}
+{
+  const base = netPlayMsg;
+  netPlayMsg = (game, from, m) => {
+    if (m && m.t === 'orrv') {
+      const w = game.world, R = w && w.oraid; if (!R || R.ph !== 'fight') return;
+      const a = m.who === 'h' ? w.player : netGuestActor(w, m.who), G = game.net.guests[from];
+      if (a && a.dead) rtrReviveActor(game, w, a, G ? netName(G.prof) : 'a friend');
+      return;
+    }
+    return base(game, from, m);
+  };
+}
+// the prompt beside a fallen partner says so
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => {
+    base(game, w, now);
+    const V = orIn(game) && orView(game); if (!V || V.ph !== 'fight') return;
+    const a = rtrFallenNear(w), n = game.profile.rvCards || 0; if (!a) return;
+    text(n ? `C: Revive Card (${n})` : 'Revive Cards: the Raid Trader', a.x, a.y - 66, n ? '#ffffff' : '#c9c1a8', 7);
+  };
+}
+
+// ---- THE BAG'S KEY PAGE (K on the bag tab, or its button): what each key item does, the Auto Planter's switch
+const RTR_KEYBTN = { x: PAGE_L.x + PAGE_L.w - 58, y: PAGE_L.y + 4, w: 48, h: 13 };
+function rtrKeyList(pr) {
+  const K = keyItems(pr), L = [];
+  if (K.planter) L.push({ id: 'planter', name: 'Auto Planter', col: '#8fffb0', icon: itemIcon('seed_wheat'), line: `${K.planter.on ? 'ON' : 'OFF'} · planted ${K.planter.day === dayNo() ? K.planter.n : 0} seeds today`, desc: 'Seeds you pick up or carry are planted in free plots at home.' });
+  if (K.mend) L.push({ id: 'mend', name: 'Mending Kit', col: '#ffd27a', gem: '⚒', line: `${K.mend.uses} / ${RTR.mendUses} uses`, desc: 'Mends gear the moment it breaks. Used up? A Smith reforges it.' });
+  if (grimOn(pr)) L.push({ id: 'grim', name: 'Hunter\'s Grimoire', col: '#e0b0ff', gem: '❖', line: 'Fusion cards fit Q / E / R', desc: 'A fusion card on Q/E/R casts every card in it at once. Fused copies stack.' });
+  if (pr.rvCards) L.push({ id: 'rv', name: `Revive Cards × ${pr.rvCards}`, col: '#8fffd0', card: true, line: 'Raids only', desc: 'Beside a fallen partner in a raid, C brings them back at full health.' });
+  return L;
+}
+{
+  const base = updateBagTab;
+  updateBagTab = (game, m) => {
+    const pr = game.profile;
+    if (hit('KeyK') || clicked(RTR_KEYBTN.x, RTR_KEYBTN.y, RTR_KEYBTN.w, RTR_KEYBTN.h)) { m.slotFilter = m.slotFilter === 'key' ? null : 'key'; m.cur = 0; m.scroll = 0; mouse.click = false; return; }
+    if (m.slotFilter !== 'key') return base(game, m);
+    if (hit('KeyG')) { m.slotFilter = 'goods'; m.cur = 0; return; }
+    if (hit('KeyF')) { m.slotFilter = null; m.cur = 0; return; }
+    const L = rtrKeyList(pr), k = navInput();
+    if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(Math.max(0, L.length - 1), m.cur + 1);
+    let ok = k.ok;
+    L.forEach((e, i) => { if (clicked(PAGE_L.x + 14, PAGE_L.y + 34 + i * 54, PAGE_L.w - 28, 50)) { if (m.cur === i) ok = true; m.cur = i; } });
+    const e = L[m.cur];
+    if (ok && e && e.id === 'planter') { const P = keyItems(pr).planter; P.on = !P.on; game.toast(`Auto Planter ${P.on ? 'ON' : 'OFF'}`, '#8fffb0'); game.save(); }
+  };
+}
+{
+  const base = drawBagPage;
+  drawBagPage = (game, m, now) => {
+    if (m.slotFilter !== 'key') { base(game, m, now); rtrKeyButton(m, now); return; }
+    const pr = game.profile, L = rtrKeyList(pr);
+    pageHeader('KEY ITEMS', PAGE_L); rtrKeyButton(m, now);
+    if (!L.length) { ink('No key items yet.', PAGE_L.x + PAGE_L.w / 2, 150, INK_SOFT, 9, 'center'); ink('The Raid Trader in every raid room sells them.', PAGE_L.x + PAGE_L.w / 2, 166, INK_SOFT, 7.5, 'center'); }
+    L.forEach((e, i) => {
+      const x = PAGE_L.x + 14, y = PAGE_L.y + 34 + i * 54, w = PAGE_L.w - 28, sel = i === m.cur;
+      ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x, y, w, 50, 4); ctx.fill();
+      if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, 49, 4); ctx.stroke(); }
+      const ix = x + 14, iy = y + 14;
+      if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
+      text(e.name, x + 30, y + 9, e.col, 8, 'left'); text(e.line, x + 30, y + 20, '#ffffff', 7, 'left');
+      wrap(e.desc, w - 14, 7).slice(0, 2).forEach((ln, j) => text(ln, x + 8, y + 32 + j * 9, '#e8e2cf', 7, 'left'));
+    });
+    ink('Key items never sell, never go to the pantry', PAGE_L.x + PAGE_L.w / 2, PAGE_L.y + PAGE_L.h - 14, INK_SOFT, 7, 'center');
+  };
+}
+function rtrKeyButton(m, now) {
+  const B = RTR_KEYBTN, on = m.slotFilter === 'key', hov = hovered(B.x, B.y, B.w, B.h);
+  ctx.fillStyle = on ? 'rgba(255,215,120,0.32)' : hov ? 'rgba(255,215,120,0.18)' : 'rgba(0,0,0,0.4)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
+  ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.7)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
+  text('KEY [K]', B.x + B.w / 2, B.y + B.h / 2 + 0.4, '#ffe9a8', 7);
+}

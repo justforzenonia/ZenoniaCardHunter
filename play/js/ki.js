@@ -13,7 +13,7 @@ function kiPlan(cards) {
   if (kis.length > 1) return { error: 'Only one Ki card at a time — the others would be fed to it' };
   const base = kis[0], feed = cards.filter(c => c !== base);
   if (base.tier >= 9) return { base, feed, error: 'Already SSS+: nothing left to feed' };
-  if (!feed.length) return { base, feed, error: 'Add 1 or 2 cards to feed its Ki' };
+  if (!feed.length) return { base, feed, error: 'Add cards to feed its Ki, or PICK MANY to feed lots at once' };
   let gain = feed.reduce((s, c) => s + KI.gain(c), 0), tier = base.tier, xp = (base.kiXp || 0) + gain;
   while (tier < 9 && xp >= KI.need(tier)) { xp -= KI.need(tier); tier++; }
   if (tier >= 9) xp = Math.min(xp, KI.need(9));

@@ -124,7 +124,7 @@ function netProfilesSame(game, N, profs) {
 const netPredFree = a => a.state === 'free' && !a.dead && !a.dying && !(a.z > 0) && !a.vx && !a.vy && !(a.invArrive > 0) && !a.invDone && !a.driving && !a.riding && !(a.status && a.status.shock);
 // (host) the place an invader's screen reports, taken when fair; otherwise counted as refused (rj), and their screen jumps to the host's
 function netPredTake(game, G, i) {
-  const w = game.world, a = netGuestActor(w, G.gid); if (!a || !a.invader) return;
+  const w = game.world, a = netGuestActor(w, G.gid); if (!a || !(a.invader || a.oraid)) return;   // (2026-12-22: a raid hunter walks on their own screen too, onlineraid.js)
   // (the host has them (a swing, a hit, a throw): its place stands, and the next report is checked against it, below)
   if (!netPredFree(a)) { G.pAt = 0; return; }
   const px = +i.px, py = +i.py; if (!isFinite(px) || !isFinite(py)) return;
@@ -151,7 +151,7 @@ function netPredLeash(w) {
   const now = performance.now();
   for (const G of Object.values(N.guests)) {
     if (!G.pAt || now - G.pAt > NETP.fresh) continue;
-    const a = netGuestActor(w, G.gid); if (!a || !a.invader || !netPredFree(a)) continue;
+    const a = netGuestActor(w, G.gid); if (!a || !(a.invader || a.oraid) || !netPredFree(a)) continue;
     const max = speedOf(a) * RUN.mul * Math.min(NETP.lead, (now - G.pAt) / 1000) + 2, dx = a.x - G.px, dy = a.y - G.py, d = Math.hypot(dx, dy);
     if (d > max) { a.x = G.px + dx * max / d; a.y = G.py + dy * max / d; }
   }
@@ -169,7 +169,7 @@ function netPredLeash(w) {
     const S = base(game, w);
     try {
       if (S && S.me && !S.away) for (const G of netGuestList(game)) {
-        const a = netGuestActor(w, G.gid); if (!a || !a.invader) continue;
+        const a = netGuestActor(w, G.gid); if (!a || !(a.invader || a.oraid)) continue;
         const m = S.me[G.gid] = S.me[G.gid] || {};
         m.pv = netPredFree(a) ? 1 : 0; m.rj = G.prj || 0; m.pspd = Math.round(speedOf(a) * 100) / 100;
       }
@@ -193,7 +193,7 @@ function netPredMove(w, a, dx, dy) {
 // 'host' follows the host's snapshots
 function netPredStep(game, dt) {
   const N = game.net, w = game.world, me = w && w.player;
-  if (!N || N.role !== 'guest' || !game.invGuest || !me || me.netWho !== N.gid || N.lost || N.away) { if (N) N.pred = null; return; }
+  if (!N || N.role !== 'guest' || !(game.invGuest || game.oraidGuest) || !me || me.netWho !== N.gid || N.lost || N.away) { if (N) N.pred = null; return; }
   let P = N.pred; if (!P || P.me !== me) P = N.pred = { me, mode: 'host', rj: me.rj || 0, moveT: 0, swing: null };
   const now = performance.now();
   if (P.swing && now - P.swing.at > NETP.swing) P.swing = null;
@@ -1883,7 +1883,9 @@ const game = {
     try {
       const w = this.world, pr = this.profile, ow = w && w.overworld && !w.interior ? w : null;
       const at = ow && ow.player ? { x: ow.player.x, y: ow.player.y } : w && w.door && this.outside && this.outside.overworld ? { x: w.door.x, y: w.door.y + 16 } : null;
-      if (pr && !this.net) { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
+      // (2026-12-22: not from the title: CONTINUE comes through here, and the title's background town is no place you left off,
+      // so the next ADVENTURE put you outdoors by the town square in place of at home. The saved spot stays as it was.)
+      if (pr && !this.net && this.scene !== 'title') { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
     } catch (e) {}
     this.outside = null; this.arena = null; this.world = null;
     grantCoins(this);

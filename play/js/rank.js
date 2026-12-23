@@ -103,7 +103,7 @@ async function rankCall(path, body) {
 //   COLLECTION  the Monster Book (book.js pr.book pages out of every species): /rank/score board=book
 //   HUNTERS     Invaders and Defenders, the invasion boards as before (invasion.js INV_BOARDS, /invboard/)
 // A score board's SHARE sends your number as it is now; SHARE AGAIN sends a newer one. ←→ (or Q / E) change the group, Tab the board.
-const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
+const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'rdmg', 'rtime'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
 const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
 const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
 const RK_BOARDS = {
@@ -111,6 +111,9 @@ const RK_BOARDS = {
   asc: { chip: 'Ascension', sub: `Ascension levels earned past level ${MAX_LV}`, mine: pr => (pr.asc && pr.asc.lv) || 0, fmt: n => `Ascension ${n}`, need: `Earn an Ascension level past level ${MAX_LV} to join` },
   tower: { chip: 'Tower', sub: 'The highest Abyss Tower floor cleared', mine: pr => (pr.tower && pr.tower.best) || 0, fmt: n => `Floor ${n}`, need: 'Clear a floor of the Abyss Tower to join' },
   arena: { chip: 'Arena', sub: 'The best Ranked Arena points, against CPU rivals', mine: pr => pr.pvp ? Math.max(pr.pvp.best || 0, pr.pvp.rp || 0) : 0, fmt: n => `${n} RP`, need: 'Win a Ranked Arena match to join' },
+  // (2026-12-22, raid update item 9: the online raid's two boards; rtime ranks the lowest time first, tools/serve.py SCORE_LOW)
+  rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
+  rtime: { chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && pr.oraid.best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
   book: { chip: 'Monster Book', sub: 'Monster Book pages: every species defeated', mine: pr => rkBookPages(pr), tot: rkBookTot, fmt: (n, t) => t ? `${n} / ${t}` : `${n} pages`, need: 'Defeat a monster to fill your first page' },
   inv: { chip: 'Invaders', sub: 'The most successful invasions of other worlds', inv: true },
   def: { chip: 'Defenders', sub: 'The most living invaders defeated in their own world', inv: true },
@@ -136,6 +139,14 @@ const rankFmtTime = ms => { const h = Math.floor((ms || 0) / 3600000), m = Math.
 const rankOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 const rkName = pr => (pr.look && pr.look.name) || 'Hero';
 const rkCls = pr => (CLASSES[pr.cls] || {}).name || '';
+const rkRg = pr => (pr.regress && pr.regress.n) || undefined;   // (raid update item 10: a regressed hero's name shows in pearl on the boards)
+// a row's name: plain white, or in pearl for a hero who has regressed (pearl.js), then (you); shrunk to fit its room
+function rkNameDraw(e, me, x, y, room, big) {
+  const nm = e.name || 'Hero', you = me ? '  (you)' : '';
+  if (!e.rg || typeof pearlName !== 'function') { const s = nm + you; text(s, x, y, '#ffffff', fitSize(s, room, big, 7.5), 'left'); return; }
+  let z = big; while (z > 7.5 && pearlW(nm, z, e.rg) + (you ? textW(you, z) : 0) > room) z -= 0.25;
+  const w = pearlName(nm, x, y, z, e.rg, 'left'); if (you) text(you, x + w, y, '#ffffff', z, 'left');
+}
 // a journey's order: most lines reached, then the days to the last of them, then play time (the server's rank_journey)
 const rkJourneyKey = e => { const d = RANK.lines.filter(l => e[l]).map(l => e[l].days); return [-d.length, d.length ? Math.max(...d) : 0, e.playMs || 0]; };
 const rkCmp = (a, b) => { const A = rkJourneyKey(a), B = rkJourneyKey(b); return A[0] - B[0] || A[1] - B[1] || A[2] - B[2]; };
@@ -172,10 +183,10 @@ function rankShare(game, m) {
   if (b === 'journey') {
     const F = pr.finish || {}, lines = {}; for (const l of RANK.lines) if (F[l]) lines[l] = { days: F[l].days, playMs: F[l].playMs, est: !!F[l].est };
     if (!Object.keys(lines).length) { m.msg = 'Reach the Sun Sovereign, level 100 or Chapter VII first'; return; }
-    body = ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines }];
+    body = ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines, rg: rkRg(pr) }];
   } else {
     const K = RK_BOARDS[b], n = K.mine(pr); if (!n) { m.msg = K.need; return; }
-    body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0) }];
+    body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr) }];
   }
   m.busy = true; m.msg = 'Sharing…';
   rankCall(...body).then(r => {
@@ -511,13 +522,13 @@ function drawRank(game, m, now) {
     if (b === 'journey') {
       // the three stamps on the right; the name and class fit the room left of them
       const sx = rgStamps(e, lx + lw - 8, y + h / 2 + 0.5), room = sx - 6 - (lx + 34);
-      text(nm, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), '#ffffff', fitSize(nm, top ? room : Math.min(76, room), top ? 9 : 8.5, 7.5), 'left');
+      rkNameDraw(e, me, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), top ? room : Math.min(76, room), top ? 9 : 8.5);
       if (top) { const s2 = `${e.cls ? e.cls + ' · ' : ''}${rankFmtTime(e.playMs)} played`; text(s2, lx + 34, y + 22, '#e8e4f8', fitSize(s2, room, 7.5, 7), 'left'); }
       else if (e.cls && sx - 6 - (lx + 116) > 24) text(e.cls, lx + 116, y + h / 2 + 0.5, '#e8e4f8', fitSize(e.cls, sx - 6 - (lx + 116), 7.5, 7), 'left');
       continue;
     }
     const val = by ? `${e.n || 0} ${IB ? IB.unit : ''}` : K.fmt(e.n || 0, e.tot);
-    text(nm, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), '#ffffff', fitSize(nm, top ? 200 : 76, top ? 9 : 8.5, 7.5), 'left');
+    rkNameDraw(e, me, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), top ? 200 : 76, top ? 9 : 8.5);
     const lvs = by || !e.cls ? '' : ` · ${e.cls}`;
     if (top) text(`Level ${e.lv || 1}${lvs}`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
     else text(`Lv ${e.lv || 1}`, lx + 116, y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');

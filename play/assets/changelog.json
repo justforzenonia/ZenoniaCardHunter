@@ -1,6 +1,112 @@
 {
  "released": [
   {
+   "date": "2026-12-22",
+   "build": "1.0.0-20261222212716",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The loading screen's cards now show the new card look, sharper"
+    },
+    {
+     "kind": "fixed",
+     "text": "Continue on the main menu always takes you to the hub; extra taps no longer open INVADE"
+    },
+    {
+     "kind": "fixed",
+     "text": "Going back to the main menu stops the background hunt, so you are no longer pulled into another world from the hub"
+    },
+    {
+     "kind": "fixed",
+     "text": "After Continue, ADVENTURE starts inside your home again"
+    },
+    {
+     "kind": "new",
+     "text": "Online Raid: team up with other hunters in a castle hall, then fight the new Ashen Behemoth together in a torch-lit crypt"
+    },
+    {
+     "kind": "removed",
+     "text": "Online co-op is gone from the hub; Online Raid takes its place"
+    },
+    {
+     "kind": "new",
+     "text": "A raid starts when 4 hunters are ready, or with 2 or 3 after a minute of waiting, and the boss's HP fits the party"
+    },
+    {
+     "kind": "new",
+     "text": "R tokens: 1 for each raid clear, spent at the Raid Trader in the waiting room"
+    },
+    {
+     "kind": "new",
+     "text": "The Raid Trader sells the SSS+ Ascension Card, the Hunter's Grimoire, the Auto Planter, the Revive Card and the Mending Kit"
+    },
+    {
+     "kind": "new",
+     "text": "Hunter's Grimoire: a fusion card goes in any Q, E or R slot, and casting it casts every card it was mixed from"
+    },
+    {
+     "kind": "new",
+     "text": "Revive Card (C): bring a fallen hunter back during a raid"
+    },
+    {
+     "kind": "new",
+     "text": "Mending Kit repairs your gear for you; a Smith's REPAIR tab refills its uses"
+    },
+    {
+     "kind": "new",
+     "text": "A KEY page in the bag (K) keeps your key items together"
+    },
+    {
+     "kind": "new",
+     "text": "KI ENHANCE: feed many cards to a Ki card at once"
+    },
+    {
+     "kind": "new",
+     "text": "Layer Art: buy the old Halo Lances, Sword Crown, Ground Swords or Great Sword looks with R and swap them freely; One Man Army stays free"
+    },
+    {
+     "kind": "new",
+     "text": "Two raid boards in RANKING, under Power: Raid Damage and Fastest Raid"
+    },
+    {
+     "kind": "new",
+     "text": "The hub has an ONLINE RAID tile showing how many hunters are in rooms, and a RAID medal beside your hero"
+    },
+    {
+     "kind": "new",
+     "text": "Regressed heroes have a pearl name: white letters, a gold rule and a seal with their regression count"
+    },
+    {
+     "kind": "changed",
+     "text": "The pause menu is one column of big rows, with the chosen row's description in a box beside it"
+    },
+    {
+     "kind": "changed",
+     "text": "The basement Ritual is easier to follow: three numbered steps, a circle with three sockets and a clear result box"
+    },
+    {
+     "kind": "fixed",
+     "text": "The loading screen's cards fill their frame, with no background showing at the sides"
+    },
+    {
+     "kind": "new",
+     "text": "Monsters can now leave debuffs on you: 13 new ones, from a mild Soaked to a deadly Doom, each with its own little icon"
+    },
+    {
+     "kind": "changed",
+     "text": "Being hit by the same debuff again adds to its timer, up to three hits' worth"
+    },
+    {
+     "kind": "changed",
+     "text": "Debuffs on you last twice as long as before"
+    },
+    {
+     "kind": "new",
+     "text": "A cure potion, your partner's Purge card or praying at a goddess statue clears every debuff"
+    }
+   ]
+  },
+  {
    "date": "2026-12-21",
    "build": "1.0.0-20261221014907",
    "items": [

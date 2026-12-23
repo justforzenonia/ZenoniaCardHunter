@@ -495,7 +495,7 @@ function updateDeckTab(game, m) {
   for (let i = 0; i < vis; i++) {
     const p = tfScrollPos(i), st = list[(m.sx || 0) + i]; if (!st || !clicked(p.x, p.y, SC.cw, SC.ch)) continue;
     if (m.inspect) { m.open = cardStacks(pr).indexOf(st); m.touched = true; return; }
-    if (!st.c.fusion) { const sp = st.cards.find(x => pr.spells.includes(x.uid)); openPicker(pr, m, sp ? pr.spells.indexOf(sp.uid) : m.slotPick != null ? m.slotPick : Math.max(0, pr.spells.findIndex(u => !u)), st.c.uid); return; }
+    if (!st.c.fusion || (typeof grimOn === 'function' && grimOn(pr))) { const sp = st.cards.find(x => pr.spells.includes(x.uid)); openPicker(pr, m, sp ? pr.spells.indexOf(sp.uid) : m.slotPick != null ? m.slotPick : Math.max(0, pr.spells.findIndex(u => !u)), st.c.uid); return; }
     const spellOf = st.cards.find(x => pr.spells.includes(x.uid)), inDeck = st.cards.find(x => pr.deck.includes(x.uid));
     if (st.c.fusion) { equipToSlot(game, st.c, 0); return; }   // a fusion card goes into the fusion socket
     if (spellOf) { pr.spells = pr.spells.map(u => u === spellOf.uid ? null : u); m.slotPick = null; game.save(); return; }
@@ -568,7 +568,7 @@ function updateCardsTab(game, m) {
   if (k.ok || mouseAct) { m.open = m.cur; m.touched = true; m.confirm = null; return; }   // open the card's detail popup
   if (!m.touched) return;
   const slot = hit('KeyQ', 'Digit1') ? 0 : hit('KeyE', 'Digit2') ? 1 : hit('KeyR', 'Digit3') ? 2 : -1;
-  if (slot >= 0 && !item.fusion && equipSpell(game, item.uid, slot)) game.toast(`${cardName(item)} → spell ${'QER'[slot]}`, '#9fd8ff');
+  if (slot >= 0 && (!item.fusion || (typeof grimOn === 'function' && grimOn(pr))) && equipSpell(game, item.uid, slot)) game.toast(`${cardName(item)} → spell ${'QER'[slot]}`, '#9fd8ff');
   if (hit('KeyG', 'Space') && item.fusion) { pr.fusion = pr.fusion === item.uid ? null : item.uid; game.save(); }
   // (2026-12-19, tester: "move cards around my inventory and storage more fluidly") M sends the stack's spare copies, every copy not
   // in use, to Storage (cardstore.js cstSendStack). It works anywhere: Storage already takes what a full bag can't hold.
@@ -691,7 +691,7 @@ function drawInventory(game, m, now) {
     deck: 'D: details · Q/E/R: set · X: remove · N / Shift+N: best / focus · H: finish synergy · L: lock · U: undo · O: sort · K: draw pile',   // (N and O: deckplus.js)
     // J5: / finds a card by name (cardsearch.js); J3: rank A+ cards ask in a panel instead of X twice
     cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell · M: to Storage · P: auto-sell',
-    bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
+    bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : m.slotFilter === 'key' ? '↑↓ choose · Enter: switch the Auto Planter on / off · K: back to gear · G: goods' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
     stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV}, ${RESET_MAX} times)`,
     ki: 'Enter / click the button: put Ki on the Layer button, or go back to Layer',
     titles: '↑↓ choose a title · Enter / click WEAR: wear it or take it off · Y: the full Titles screen',
@@ -1346,7 +1346,10 @@ function cardPopupButtons(pr, c, m) {
     B.push({ label: 'Close', act: 'close', col: '#e8d2a0', x: DET.x + DET.w - 70, y: DET.y + DET.h + 4, w: 70, h: 16 });
     return B;
   }
-  if (c.fusion) { head('FUSION'); add(pr.fusion === c.uid ? 'Unequip Fusion' : 'Equip as Fusion', 'fusion', '#ffb84a', { primary: pr.fusion !== c.uid, hint: 'G' }); }
+  if (c.fusion) { head('FUSION'); add(pr.fusion === c.uid ? 'Unequip Fusion' : 'Equip as Fusion', 'fusion', '#ffb84a', { primary: pr.fusion !== c.uid, hint: 'G' });
+    // (2026-12-22, the Hunter's Grimoire: raidtrader.js) a fusion card on a spell key casts every card it is mixed from, together
+    if ((typeof grimOn === 'function' && grimOn(pr))) { head('SPELL SLOT · GRIMOIRE'); const kw = (W - 8) / 3; for (let i = 0; i < 3; i++) B.push({ label: 'QER'[i], key: 'QER'[i], on: pr.spells[i] === c.uid, act: 'spell' + i, col: '#e0b0ff', x: x0 + i * (kw + 4), y, w: kw, h: 22 }); y += 27; }
+  }
   else {
     const st = m.stack, spares = st ? st.cards.filter(x => !inUse(pr, x)).length : (pr.deck.includes(c.uid) ? 0 : 1);
     const anyIn = st ? st.cards.some(x => pr.deck.includes(x.uid)) : pr.deck.includes(c.uid);
@@ -1402,7 +1405,7 @@ function updateCardPopup(game, m) {
   } else if (act === 'undeck') {   // take one copy out (a non-spell copy first)
     const t = inDeck.find(x => !pr.spells.includes(x.uid)) || inDeck[0];
     if (t) { pr.deck = pr.deck.filter(u => u !== t.uid); pr.spells = pr.spells.map(u => u === t.uid ? null : u); game.save(); }
-  } else if (act.startsWith('spell') && !c.fusion) {
+  } else if (act.startsWith('spell') && (!c.fusion || (typeof grimOn === 'function' && grimOn(pr)))) {
     const slot = +act[5];
     const t = st.cards.find(x => pr.spells.includes(x.uid)) || inDeck[0] || spare;
     if (equipSpell(game, t.uid, slot)) game.toast(`${cardName(c)} → spell ${'QER'[slot]}`, '#9fd8ff');

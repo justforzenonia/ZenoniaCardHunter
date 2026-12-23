@@ -2644,6 +2644,7 @@ function drawActor(a, now, opts = {}) {
   const qm = a.kind === 'npc' && window.GAME && GAME.scene === 'world' && questMarkNpc(GAME, a);
   if (qm && !(window.GAME && GAME.world && GAME.world.storyGoal && Math.hypot(GAME.world.storyGoal.x - a.x, GAME.world.storyGoal.y - a.y) < 40)) drawQuestMark(a.x, y - QMARK.npcTop, now);   // (the story's goal wears the star instead)
   else if (a.marker) { ctx.fillStyle = a.marker; ctx.beginPath(); ctx.moveTo(a.x - 3, y - 42); ctx.lineTo(a.x + 3, y - 42); ctx.lineTo(a.x, y - 38); ctx.fill(); }
+  if (a.kind === 'player' && typeof pearlOverHead === 'function') pearlOverHead(a, y);   // a regressed hero's pearl name (pearl.js)
 }
 
 // ---------------------------------------------------------------- transcended form & lightning
@@ -3498,6 +3499,9 @@ function drawStatusChips(a, x, top, H) {
   for (const [k, col, g] of STATUS_CHIPS) {
     if (!S[k]) continue;
     const cy = top + Math.round((H - 7) / 2);
+    // (2026-12-22: the debuff icon tiles, debuffs.js dbIcon, drawn over the 7 px chip's place so statustimer.js's line still sits under
+    // it; the old 5x5 marks stay as the fallback before the sheet has loaded)
+    if (typeof dbIcon === 'function' && dbIcon(k, cx - 1.25, cy - 1.5, 10)) { cx -= 8; continue; }
     ctx.fillStyle = PIXBAR.line; pxRound(cx, cy, 7, 7, 1); ctx.fillStyle = col; ctx.fillRect(cx + 1, cy + 1, 5, 5);
     ctx.fillStyle = mixCol(col, '#1a0a14', 0.7); for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) if (g[r][c] === '#') ctx.fillRect(cx + 1 + c, cy + 1 + r, 1, 1);
     cx -= 8;

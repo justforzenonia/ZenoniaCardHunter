@@ -23,29 +23,193 @@ function riteResult(list) {
   return { type, tier, val: Math.max(1, Math.round((tier + 1) * R.per * mul * 10) / 10), src: mul > 1.6 ? 'guardian' : mul > 1 ? 'hole' : 'rite', name: `Forged ${R.name}`, icon: homeIcon(R.icon) };
 }
 const riteSpare = pr => { const on = new Set((pr.pedestals || []).filter(Boolean)); return (pr.relics || []).filter(r => !on.has(r.uid)).sort((a, b) => a.tier - b.tier); };
-function riteMenu() { return { type: 'ritual', cur: 0, scroll: 0, sel: [], t: 0, st: 'pick' }; }
-function riteRows(pr, m) {
-  const ready = m.sel.length === RITE.need, res = ready && riteResult(riteSpare(pr).filter(r => m.sel.includes(r.uid)));
-  const rows = [{ begin: true, icon: homeIcon(22), name: ready ? 'BEGIN THE RITUAL' : `Choose ${RITE.need - m.sel.length} more relic${RITE.need - m.sel.length === 1 ? '' : 's'}`, sub: ready ? `Becomes ${res.name}: ${RELIC_TYPES[res.type].fmt(res.val)} · rank ${RANKS[res.tier]}` : 'The three relics are used up', col: ready ? '#ffd23f' : '#9aa4b8', dim: !ready }];
-  for (const r of riteSpare(pr)) rows.push({ ref: r, icon: r.icon, name: r.name, sub: relicLine(r), col: rankColor(r.tier), right: m.sel.includes(r.uid) ? '✔' : '', rightCol: '#8fffb0' });
-  return rows;
+// (2026-12-22, raid update item 11: the Ritual made easy, from the mockup the user picked. Numbered steps; the circle with three
+// sockets (tap a socket to take its relic back); the spare relics as a grid of big icons with their rank (one tap puts a relic in
+// a socket); the relic under the pointer said in full; the result shown before you begin; a big BEGIN button that asks once more.
+// The Journal's tab bar no longer sits over it and Q / E no longer leave it: the screen keeps no Journal tag at all.)
+const RITE_L = { x: 40, y: 26, w: 560, h: 310, cols: 6, rows: 3, cw: 42, ch: 43, gap: 4 };
+const riteCell = i => { const L = RITE_L; return { x: L.x + 262 + (i % L.cols) * (L.cw + L.gap), y: L.y + 67 + Math.floor(i / L.cols) * (L.ch + L.gap), w: L.cw, h: L.ch }; };   // (i counts from the top row shown)
+const riteSock = i => { const a = -Math.PI / 2 + i * Math.PI * 2 / 3; return { x: RITE_L.x + 130 + Math.cos(a) * 62, y: RITE_L.y + 134 + Math.sin(a) * 62, r: 17 }; };
+const RITE_BEGIN = { x: RITE_L.x + 300, y: RITE_L.y + 258, w: 196, h: 24 };
+const RITE_ARROW = { x: RITE_L.x + 539, up: RITE_L.y + 67, dn: RITE_L.y + 184, w: 14, h: 20 };
+const riteAskBox = () => { const w = 270, h = 116, y = Math.round(VH / 2 - h / 2); return { x: VW / 2 - w / 2, y, w, h, yes: { x: VW / 2 - 104, y: y + 74, w: 100, h: 20 }, no: { x: VW / 2 + 4, y: y + 74, w: 100, h: 20 } }; };
+const inBox = (B, x, y) => x >= B.x && x < B.x + B.w && y >= B.y && y < B.y + B.h;
+function riteMenu() {
+  const m = { type: 'ritual', cur: 0, scroll: 0, sel: [null, null, null], t: 0, st: 'pick', ask: false, say: null };
+  Object.defineProperty(m, 'jnl', { get: () => null, set() {}, enumerable: false });   // (never a Journal screen: no tab bar, Q / E stay put)
+  return m;
+}
+const riteChosen = (pr, m) => m.sel.map(u => u && (pr.relics || []).find(r => r.uid === u)).map(r => r || null);
+function riteSay(m, s, col) { m.say = { s, col: col || '#ffe9a8', t: performance.now() }; }
+function riteToggle(m, r) {
+  const i = m.sel.indexOf(r.uid);
+  if (i >= 0) { m.sel[i] = null; m.say = null; return; }
+  const free = m.sel.indexOf(null);
+  if (free < 0) { riteSay(m, 'All three sockets are full · tap a socket to take one back'); return; }
+  m.sel[free] = r.uid; m.say = null;
+}
+function riteBegin(game, m) {
+  const pr = game.profile, list = riteChosen(pr, m).filter(Boolean); if (list.length < RITE.need) return;
+  const made = { uid: uid(), ...riteResult(list) }, ids = list.map(r => r.uid);
+  m.gone = list; pr.relics = pr.relics.filter(x => !ids.includes(x.uid)); pr.relics.push(made); m.got = made; m.st = 'forge'; m.t = 0;
+  game.toast(`The Ritual made ${made.name}: ${RELIC_TYPES[made.type].fmt(made.val)}`, RITE.col); game.save();
 }
 function updateRitual(game, m, dt) {
   const pr = game.profile;
+  if (!Array.isArray(m.sel) || m.sel.length !== RITE.need) m.sel = [null, null, null];
   if (m.st === 'forge') { m.t += dt; if (m.t >= RITE.forge) { m.st = 'done'; m.t = 0; } return; }
-  if (m.st === 'done') { m.t += dt; if (m.t > 300 && (hit('Enter', 'Space', 'Escape') || mouse.click)) { m.st = 'pick'; m.sel = []; m.cur = 0; m.scroll = 0; m.got = null; } return; }
-  const rows = riteRows(pr, m), nav = panelNav(m, rows.length, 0), r = rows[m.cur]; if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok || !r) return;
-  if (r.begin) {
-    if (m.sel.length < RITE.need) { game.toast(`The circle needs ${RITE.need} spare relics`, '#c9c1a8'); return; }
-    const list = riteSpare(pr).filter(x => m.sel.includes(x.uid)), made = { uid: uid(), ...riteResult(list) };
-    m.gone = list; pr.relics = pr.relics.filter(x => !m.sel.includes(x.uid)); pr.relics.push(made); m.got = made; m.st = 'forge'; m.t = 0; game.toast(`The Ritual made ${made.name}: ${RELIC_TYPES[made.type].fmt(made.val)}`, RITE.col); game.save(); return;
+  if (m.st === 'done') { m.t += dt; if (m.t > 300 && (hit('Enter', 'Space', 'Escape') || mouse.click)) { mouse.click = false; m.st = 'pick'; m.sel = [null, null, null]; m.cur = 0; m.scroll = 0; m.got = null; m.t = 0; } return; }
+  m.t += dt;
+  const L = RITE_L, spare = riteSpare(pr), n = spare.length, k = navInput(), full = !m.sel.includes(null);
+  m.sel = m.sel.map(u => u && spare.some(r => r.uid === u) ? u : null);
+  if (m.ask) {   // BEGIN asked once more: Enter / YES uses the three, Esc / NOT YET goes back to choosing
+    const A = riteAskBox();
+    if (k.back || clicked(A.no.x, A.no.y, A.no.w, A.no.h)) { m.ask = false; mouse.click = false; return; }
+    if (k.ok || clicked(A.yes.x, A.yes.y, A.yes.w, A.yes.h)) { m.ask = false; mouse.click = false; riteBegin(game, m); }
+    return;
   }
-  const u = r.ref.uid, i = m.sel.indexOf(u); if (i >= 0) m.sel.splice(i, 1); else if (m.sel.length < RITE.need) m.sel.push(u); else game.toast('Three is all the circle takes', '#c9c1a8');
+  if (k.back && m.t > 150) { game.closeMenu(); return; }
+  const begin = () => { if (full) m.ask = true; else riteSay(m, `Put ${m.sel.filter(u => !u).length} more relic${m.sel.filter(u => !u).length === 1 ? '' : 's'} in the circle first`); };
+  if (!n) m.cur = -1;
+  // the keys walk the grid; down from its last row reaches BEGIN, up from BEGIN comes back
+  if (m.cur < 0) { if (k.u && n) m.cur = Math.min(n - 1, (m.scroll + L.rows - 1) * L.cols); }
+  else {
+    if (k.l) m.cur = Math.max(0, m.cur - 1);
+    if (k.r) m.cur = Math.min(n - 1, m.cur + 1);
+    if (k.u && m.cur >= L.cols) m.cur -= L.cols;
+    if (k.d) { if (m.cur + L.cols < n) m.cur += L.cols; else if (Math.floor(m.cur / L.cols) < Math.floor((n - 1) / L.cols)) m.cur = n - 1; else m.cur = -1; }
+  }
+  m.cur = Math.min(m.cur, n - 1);
+  const maxS = Math.max(0, Math.ceil(n / L.cols) - L.rows);
+  if (m.cur >= 0) { const row = Math.floor(m.cur / L.cols); m.scroll = Math.max(row - L.rows + 1, Math.min(m.scroll, row)); }
+  m.scroll = Math.max(0, Math.min(maxS, m.scroll || 0));
+  if (k.ok) { if (m.cur < 0) begin(); else if (spare[m.cur]) riteToggle(m, spare[m.cur]); }
+  if (!mouse.click) return;
+  // a tap: a relic goes in (or comes out), a socket gives its relic back, the arrows turn the grid, BEGIN asks
+  for (let i = 0; i < L.cols * L.rows; i++) { const j = m.scroll * L.cols + i, B = riteCell(i); if (j < n && inBox(B, mouse.x, mouse.y)) { m.cur = j; riteToggle(m, spare[j]); mouse.click = false; return; } }
+  for (let i = 0; i < RITE.need; i++) { const S = riteSock(i); if (m.sel[i] && Math.hypot(mouse.x - S.x, mouse.y - S.y) <= S.r + 3) { m.sel[i] = null; m.say = null; mouse.click = false; return; } }
+  const A = RITE_ARROW;
+  if (maxS && clicked(A.x, A.up, A.w, A.h)) { m.scroll = Math.max(0, m.scroll - 1); m.cur = Math.min(m.cur, n - 1) >= 0 ? m.scroll * L.cols : m.cur; mouse.click = false; return; }
+  if (maxS && clicked(A.x, A.dn, A.w, A.h)) { m.scroll = Math.min(maxS, m.scroll + 1); m.cur = m.cur >= 0 ? Math.min(n - 1, m.scroll * L.cols) : m.cur; mouse.click = false; return; }
+  if (clicked(RITE_BEGIN.x, RITE_BEGIN.y, RITE_BEGIN.w, RITE_BEGIN.h)) { m.cur = -1; begin(); mouse.click = false; }
+}
+function riteBox(x, y, w, h, col) {
+  ctx.fillStyle = 'rgba(30,20,13,0.94)'; rrect(ctx, x, y, w, h, 5); ctx.fill();
+  ctx.strokeStyle = hexA(col || '#e8be64', 0.75); ctx.lineWidth = 0.9; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 5); ctx.stroke();
+}
+const RITE_SRC = { guardian: ' · from a Guardian', hole: ' · from a black hole', rite: ' · forged' };
+function drawRitePick(game, m, now) {
+  const pr = game.profile, L = RITE_L, spare = riteSpare(pr), n = spare.length, chosen = riteChosen(pr, m), got = chosen.filter(Boolean), full = got.length === RITE.need;
+  ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0, 0, VW, VH); zWindow(L.x, L.y, L.w, L.h);
+  goldText('THE RITUAL', VW / 2, L.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
+  // the three steps: done ones get a tick, the one you are on is lit
+  { const S = [['1', 'pick three relics', got.length < RITE.need ? 'on' : 'done'], ['2', 'see what they become', full ? 'on' : 'off'], ['3', 'begin', full ? 'on' : 'off']];
+    const ws = S.map(([, s]) => 15 + textW(s, 7.5)), tot = ws.reduce((a, b) => a + b, 0) + 18 * (S.length - 1); let x = VW / 2 - tot / 2; const y = L.y + 33;
+    S.forEach(([nb, s, st], i) => {
+      const col = st === 'on' ? '#ffe9a8' : st === 'done' ? '#8fffb0' : '#d8cfb8';
+      ctx.fillStyle = st === 'on' ? '#5a3a1a' : st === 'done' ? '#1f4628' : 'rgba(40,28,18,0.95)'; ctx.beginPath(); ctx.arc(x + 5, y, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = st === 'on' ? '#ffd27a' : st === 'done' ? '#8fffb0' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.arc(x + 5, y, 6, 0, Math.PI * 2); ctx.stroke();
+      text(st === 'done' ? '✓' : nb, x + 5, y + 0.4, col, 7);
+      text(s, x + 15, y, col, 7.5, 'left'); x += ws[i];
+      if (i < S.length - 1) { text('·', x + 9, y, '#c9b48a', 7.5); x += 18; }
+    });
+  }
+  // the circle and its three sockets
+  const cx = L.x + 130, cy = L.y + 134;
+  ctx.save(); ctx.translate(cx, cy); ctx.strokeStyle = hexA(RITE.col, full ? 0.9 : 0.7); ctx.lineWidth = 1.3;
+  for (const r of [78, 64]) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.rotate(now / 6000); ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = i / 6 * Math.PI * 2; i ? ctx.lineTo(Math.cos(a) * 64, Math.sin(a) * 64) : ctx.moveTo(64, 0); } ctx.stroke(); ctx.restore();
+  if (full) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 60); g.addColorStop(0, hexA(RITE.col, 0.12 + 0.05 * Math.sin(now / 700))); g.addColorStop(1, hexA(RITE.col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 60, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
+  for (let i = 0; i < RITE.need; i++) {
+    const S = riteSock(i), r = chosen[i], hov = r && Math.hypot(mouse.x - S.x, mouse.y - S.y) <= S.r + 3;
+    ctx.fillStyle = 'rgba(20,12,6,0.96)'; ctx.beginPath(); ctx.arc(S.x, S.y, S.r, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.strokeStyle = hov ? '#ff9a8a' : r ? rankColor(r.tier, now) : 'rgba(201,168,90,0.75)'; ctx.lineWidth = r ? 1.5 : 1.1; if (!r) ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.arc(S.x, S.y, S.r, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    if (r) { iconCentered('items', r.icon, S.x, S.y - 1, 22); text(RANKS[r.tier], S.x, S.y + 11, rankColor(r.tier, now), 7); text('✕', S.x + 13, S.y - 13, '#ff9a8a', 7.5); }
+    else text(String(i + 1), S.x, S.y, '#d8cfb8', 9);
+  }
+  text(`${got.length} / ${RITE.need} chosen`, cx, cy - 5, '#fff4e0', 8.5);
+  text(got.length ? 'tap a socket to take it back' : 'tap a relic to put it in', cx, cy + 8, '#e0d6bf', 7);
+  // the result, before you begin
+  { const x = L.x + 30, y = L.y + 224, w = 200, h = 50; riteBox(x, y, w, h, full ? RITE.col : null);
+    if (full) {
+      const res = riteResult(got);
+      text('THE THREE BECOME', x + w / 2, y + 10, '#ffe9a8', 7);
+      text(res.name, x + w / 2, y + 23, rankColor(res.tier, now), 9);
+      text(`${RELIC_TYPES[res.type].fmt(res.val)}  ·  rank ${RANKS[res.tier]}`, x + w / 2, y + 37, '#fff4e0', 8);
+    } else {
+      const left = RITE.need - got.length, cnt = {}; for (const r of got) cnt[r.type] = (cnt[r.type] || 0) + 1;
+      text(`ADD ${left} MORE TO SEE THE RESULT`, x + w / 2, y + 11, '#ffe9a8', 7.5);
+      let so = got.length ? 'so far: ' + Object.keys(cnt).map(t => `${RELIC_TYPES[t].name} ×${cnt[t]}`).join(' · ') : 'three relics fuse into one';
+      if (textW(so, 7) > w - 14) so = `so far: ${got.length} relic${got.length === 1 ? '' : 's'}`;
+      text(so, x + w / 2, y + 25, '#e8e2cf', 7);
+      const low = Math.min(9, Math.floor(got.reduce((s, r) => s + r.tier, 0) / RITE.need) + 1);
+      text(got.length ? `becomes rank ${RANKS[low]} or better` : 'a rank above their average', x + w / 2, y + 38, '#e8e2cf', 7);
+    }
+  }
+  // the spare relics: a grid of big icons with their rank
+  text('YOUR SPARE RELICS', L.x + 398, L.y + 49, '#ffe9a8', 8);
+  text('(relics on pedestals are kept safe)', L.x + 398, L.y + 59, '#d8cfb8', 7);
+  const per = L.cols * L.rows, maxS = Math.max(0, Math.ceil(n / L.cols) - L.rows);
+  let hovI = -1;
+  for (let i = 0; i < per; i++) {
+    const j = (m.scroll || 0) * L.cols + i, r = spare[j]; if (!r) break;
+    const B = riteCell(i), on = m.sel.includes(r.uid), cur = j === m.cur, hov = inBox(B, mouse.x, mouse.y); if (hov) hovI = j;
+    ctx.fillStyle = on ? 'rgba(255,215,120,0.2)' : hov ? 'rgba(255,215,120,0.1)' : 'rgba(0,0,0,0.32)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
+    ctx.strokeStyle = cur ? '#ffd23f' : on ? rankColor(r.tier, now) : hov ? 'rgba(255,215,120,0.7)' : 'rgba(201,168,90,0.42)'; ctx.lineWidth = cur ? 1.6 : 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
+    iconCentered('items', r.icon, B.x + B.w / 2, B.y + 17, 22); text(RANKS[r.tier], B.x + B.w / 2, B.y + 36, rankColor(r.tier, now), 8);
+    if (on) text('✓', B.x + B.w - 7, B.y + 7, '#8fffb0', 8);
+  }
+  if (!n) { text('No spare relics', L.x + 398, L.y + 120, '#fff4e0', 8.5); text('Guardians, mini bosses and black holes drop them', L.x + 398, L.y + 134, '#d8cfb8', 7); }
+  if (maxS) {   // more relics than fit: the grid turns a row at a time
+    const A = RITE_ARROW, s = m.scroll || 0;
+    for (const [y, ch, can] of [[A.up, '▲', s > 0], [A.dn, '▼', s < maxS]]) {
+      ctx.fillStyle = can ? 'rgba(70,50,30,0.9)' : 'rgba(30,20,12,0.6)'; rrect(ctx, A.x, y, A.w, A.h, 3); ctx.fill();
+      text(ch, A.x + A.w / 2, y + A.h / 2, can ? '#ffe9a8' : '#8a7a62', 7.5);
+    }
+    text(`${s + 1}-${Math.min(s + L.rows, Math.ceil(n / L.cols))}`, A.x + A.w / 2, A.up + 58, '#d8cfb8', 7);
+    text(`/${Math.ceil(n / L.cols)}`, A.x + A.w / 2, A.up + 68, '#d8cfb8', 7);
+  }
+  // the relic under the pointer (or the cursor), said in full
+  { const x = L.x + 262, y = L.y + 212, w = 272, h = 37, h0 = spare[hovI >= 0 ? hovI : m.cur];
+    riteBox(x, y, w, h);
+    if (h0) {
+      const on = m.sel.includes(h0.uid);
+      text(h0.name, x + 10, y + 12, rankColor(h0.tier, now), 8.5, 'left');
+      if (on) text('in the circle ✓', x + w - 10, y + 12, '#8fffb0', 7, 'right');
+      text(`${relicLine(h0)}${RITE_SRC[h0.src] || ''}`, x + 10, y + 27, '#f0e6d2', 7.5, 'left');
+    } else {
+      text('BEGIN THE RITUAL', x + 10, y + 12, '#ffe9a8', 8.5, 'left');
+      text('The three relics are used up and fuse into one', x + 10, y + 27, '#f0e6d2', 7.5, 'left');
+    }
+  }
+  // BEGIN
+  { const B = RITE_BEGIN, left = m.sel.filter(u => !u).length;
+    popupButton({ ...B, label: full ? 'BEGIN THE RITUAL' : `BEGIN THE RITUAL  (needs ${left} more)`, col: full ? '#ffd27a' : '#9aa4b8', primary: full }, now);
+    if (m.cur < 0) { ctx.strokeStyle = 'rgba(255,233,168,0.95)'; ctx.lineWidth = 1; rrect(ctx, B.x - 2.5, B.y - 2.5, B.w + 5, B.h + 5, 5); ctx.stroke(); }
+  }
+  // a short word (a full circle, BEGIN too early) in place of the key line for a moment
+  const sy = L.y + L.h - 13, say = m.say && performance.now() - m.say.t < 2600 ? m.say : null;
+  if (say) { const w = textW(say.s, 7.5) + 20; ctx.fillStyle = 'rgba(40,26,14,0.96)'; rrect(ctx, VW / 2 - w / 2, sy - 7, w, 14, 7); ctx.fill(); ctx.strokeStyle = hexA(say.col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, VW / 2 - w / 2 + 0.4, sy - 6.6, w - 0.8, 13.2, 7); ctx.stroke(); text(say.s, VW / 2, sy, say.col, 7.5); }
+  else text('tap or Enter: put a relic in · tap a socket to take it back · ↓ to BEGIN · Esc close', VW / 2, sy, '#d8cfb8', 7);
+  // BEGIN asks once more
+  if (m.ask) {
+    const A = riteAskBox(), res = full && riteResult(got);
+    ctx.fillStyle = 'rgba(6,4,10,0.6)'; ctx.fillRect(0, 0, VW, VH);
+    ctx.fillStyle = 'rgba(30,20,13,0.98)'; rrect(ctx, A.x, A.y, A.w, A.h, 6); ctx.fill();
+    ctx.strokeStyle = goldFrameGrad(A.y, A.h); ctx.lineWidth = 1.2; rrect(ctx, A.x + 0.5, A.y + 0.5, A.w - 1, A.h - 1, 6); ctx.stroke();
+    goldText('BEGIN THE RITUAL?', VW / 2, A.y + 14, 11, { spacing: 1 });
+    text('These three are used up for good:', VW / 2, A.y + 29, '#fff4e0', 7.5);
+    got.forEach((r, i) => { const x = VW / 2 + (i - 1) * 34; iconCentered('items', r.icon, x, A.y + 45, 18); text(RANKS[r.tier], x + 12, A.y + 51, rankColor(r.tier, now), 7); });
+    if (res) text(`They become ${res.name} · ${RELIC_TYPES[res.type].fmt(res.val)} · rank ${RANKS[res.tier]}`, VW / 2, A.y + 64, rankColor(res.tier, now), 7.5);
+    popupButton({ ...A.yes, label: 'YES, BEGIN', col: '#ffd27a', primary: true }, now);
+    popupButton({ ...A.no, label: 'NOT YET', col: '#9aa4b8' }, now);
+    text('Enter: begin · Esc: not yet', VW / 2, A.y + A.h - 10, '#d8cfb8', 7);
+  }
 }
 function drawRitual(game, m, now) {
-  const pr = game.profile, cx = VW / 2, cy = VH / 2 - 10;
-  if (m.st === 'pick') { panelMenu(m, { title: 'THE RITUAL', rows: riteRows(pr, m), empty: 'No spare relics', info: `Offer ${RITE.need} spare relics. They fuse into one a rank above their average.`, keys: '↑↓ choose · Enter offer · Esc close' }, now); return; }
+  const cx = VW / 2, cy = VH / 2 - 10;
+  if (m.st === 'pick') { drawRitePick(game, m, now); return; }
   ctx.fillStyle = 'rgba(4,3,10,0.9)'; ctx.fillRect(0, 0, VW, VH);
   const k = m.st === 'forge' ? m.t / RITE.forge : 1, spin = now / 500;
   ctx.save(); ctx.translate(cx, cy); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 120 + k * 60); g.addColorStop(0, hexA(RITE.col, 0.25 + k * 0.5)); g.addColorStop(1, hexA(RITE.col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 180, 0, Math.PI * 2); ctx.fill();

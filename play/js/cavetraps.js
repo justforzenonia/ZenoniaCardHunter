@@ -105,7 +105,7 @@ function ctrapTick(game, w, dt) {
           t.gaze = 0; t.cd = E.cd;
           w.bolts.push({ x1: t.x, y1: t.y - 14, x2: p.x, y2: p.y - 12, t: 0, dur: 220, seed: Math.random() * 1000, w: 1.6, col: '#ff6a6a' });
           // (its slow always lands, even when the sting can't: GOD mode, a dash, a moment after a hit; 2026-11-20 the user: "that doesnt do anything")
-          ctrapSting(w, p, t, 1, '#ff8a8a'); p.status.slow = Math.max(p.status.slow || 0, E.slow); floatText(w, p.x, p.y - 46, 'SLOWED', '#ff9a9a', 8);
+          ctrapSting(w, p, t, 1, '#ff8a8a'); if (typeof dbAddSlow === 'function') dbAddSlow(p, E.slow); else p.status.slow = Math.max(p.status.slow || 0, E.slow); floatText(w, p.x, p.y - 46, 'SLOWED', '#ff9a9a', 8);
         }
       } else { t.gaze = Math.max(0, t.gaze - dt * 2); t.anim = 'idle'; }
     } else if (t.kind === 'snare') {

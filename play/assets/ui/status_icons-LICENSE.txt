@@ -1,0 +1,9 @@
+assets/ui/status_icons.png (the debuff icons, made by tools/build_status_icons.py)
+
+Burning, Poisoned, Frozen, Shocked, Soaked, Charmed, Dazed and Deep Venom (recoloured) are from
+"Status Effect Icons" by GlitchedSpirit - https://glitchedspirit.itch.io/status-effect-icons
+Licence: Creative Commons Attribution 3.0 (CC-BY 3.0) - https://creativecommons.org/licenses/by/3.0/
+Changes: cut to single 16x16 frames, laid out one status per row; Deep Venom's colours changed.
+
+The other tiles (Slowed, Armour Cracked, Taunted, Mimic's Curse, Exhausted, Blinded, Weakened, Silenced, Bleeding,
+Frostbite, Cursed, Confused, Doom, Petrify) were drawn for this game in the same tile shape and colours.

@@ -28,7 +28,7 @@ const BUFFS = [
   { key: 'mcurse', name: "Mimic's Curse",  mark: '☾', col: '#c04aff', bad: true, get: (a, pr) => pr && pr.mimicCurse && window.GAME && GAME.world && a === GAME.world.player ? Infinity : 0 },
   { key: 'taunt',  name: 'Taunted',        mark: '✶', col: '#ff9a5a', bad: true, get: a => a.tauntT > 0 ? a.tauntT : 0 },
 ];
-const BUFF_LIST = { x: 6, row: 13, w: 104, maxRows: 7 };
+const BUFF_LIST = { x: 6, row: 13, w: 110, maxRows: 7 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer)
 function drawBuffList(a, pr, y0, now) {
   if (!a) return;
   const seen = a._buffMax || (a._buffMax = {}), on = [];
@@ -45,8 +45,11 @@ function drawBuffList(a, pr, y0, now) {
     const y = y0 + i * L.row, x = L.x, bad = !!B.bad;
     ctx.fillStyle = bad ? 'rgba(40,6,10,0.78)' : 'rgba(10,18,14,0.74)'; rrect(ctx, x, y, L.w, L.row - 2, 3); ctx.fill();
     ctx.strokeStyle = bad ? 'rgba(255,90,90,0.75)' : 'rgba(200,230,140,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, L.w - 0.8, L.row - 2.8, 3); ctx.stroke();
+    // a debuff shows its icon tile (debuffs.js dbIcon: the GlitchedSpirit set, 2026-12-22); the rest keep their coloured chip and mark
+    if (bad && typeof dbIcon === 'function' && dbIcon(B.key, x - 0.5, y - 1.5, L.row + 1, now)) {} else {
     ctx.fillStyle = 'rgba(12,7,18,0.95)'; rrect(ctx, x + 1.5, y + 1.5, L.row - 5, L.row - 5, 2); ctx.fill(); ctx.strokeStyle = B.col; ctx.lineWidth = 1; rrect(ctx, x + 2, y + 2, L.row - 6, L.row - 6, 2); ctx.stroke();   // the chip with its mark: dark, ringed in its colour, the mark bright
     text(B.mark, x + 1.5 + (L.row - 5) / 2, y + (L.row - 2) / 2 + 0.5, '#ffffff', 6.5);
+    }
     const nm = typeof B.name === 'function' ? B.name(pr) : B.name;
     text(nm, x + L.row - 1, y + (L.row - 2) / 2, bad ? '#ffc8c0' : '#f4ecd8', 6, 'left');
     const right = B.val ? B.val(a) : ms === Infinity ? '' : ms >= 60000 ? `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;

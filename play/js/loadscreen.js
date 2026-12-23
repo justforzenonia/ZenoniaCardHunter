@@ -86,7 +86,7 @@
   #ls-pop { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(6,5,12,0.62); z-index: 2; }
   #ls-pop .box { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; align-items: center; padding: 18px 22px; border-radius: 12px; background: linear-gradient(#221c38, #0d0a18);
     border: 1.5px solid #e2be72; box-shadow: 0 10px 30px rgba(0,0,0,0.6); max-width: min(560px, 90vw); }
-  #ls-pop img { width: 150px; height: 210px; border-radius: 8px; }
+  #ls-pop img { width: 150px; height: 227px; border-radius: 8px; }
   #ls-pop .txt { max-width: 330px; }
   #ls-pop .name { font-size: 20px; font-weight: 700; color: #ffd27a; }
   #ls-pop .meta { font-size: 15px; color: #ffffff; margin: 4px 0 10px; }
@@ -185,6 +185,7 @@
     const tipT = CROSS ? 0 : setInterval(() => { const t = $('ls-tip'); if (!t) return; t.style.opacity = 0; setTimeout(() => { tipI = (tipI + 1) % tips.length; t.textContent = tips[tipI]; t.style.opacity = 1; }, 500); }, 4000);
     // the cards: a card back near the sides flips over to a real card for a while; a tap on it shows its details
     let cards = [];
+    const LS_CARD_AR = 266 / 402;   // a loading card picture's width / height (tools/test/make_loadcards.js cuts them to the card)
     const pop = $('ls-pop');
     fetch('assets/loadcards/cards.json', { cache: 'no-store' }).then(r => r.json()).then(j => { cards = j || []; }).catch(() => {});
     const openCard = C => { $('ls-popImg').src = 'assets/loadcards/' + C.img; $('ls-popName').textContent = C.name;
@@ -197,7 +198,10 @@
       const im = ims[Math.floor(Math.random() * ims.length)]; if (!im) return;
       const C = cards[Math.floor(Math.random() * cards.length)], wrap = document.createElement('div'); wrap.className = 'flip'; wrap.style.width = im.style.width; wrap.style.height = im.style.height;
       im.replaceWith(wrap); wrap.appendChild(im);
-      const face = document.createElement('img'); face.className = 'face'; face.alt = C.name; face.src = 'assets/loadcards/' + C.img; face.style.width = im.style.width; face.style.height = im.style.height; wrap.appendChild(face);
+      const face = document.createElement('img'); face.className = 'face'; face.alt = C.name; face.src = 'assets/loadcards/' + C.img;
+      // (2026-12-22, the user: the cards "dont fit the frame, both sides you can see background": the pictures are now cut to the card
+      // itself, 266 x 402, a little narrower than a card back, so the face keeps its own shape and sits centred on the back it flips from)
+      const bh = parseFloat(im.style.height), fw = Math.round(bh * LS_CARD_AR); face.style.height = bh + 'px'; face.style.width = fw + 'px'; face.style.left = Math.round((parseFloat(im.style.width) - fw) / 2) + 'px'; wrap.appendChild(face);
       face.onclick = e => { e.stopPropagation(); openCard(C); };
       requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('on')));
       setTimeout(() => { wrap.classList.remove('on'); setTimeout(() => { if (wrap.isConnected) wrap.replaceWith(im); }, 800); }, 4200);

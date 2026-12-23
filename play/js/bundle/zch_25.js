@@ -188,10 +188,31 @@ function rcFoodChestSpot(M, open, ex, ey, used) {
 // real collision box (or, with none, by its picture's foot); camps, chests and bridges stay, and count as in the way.
 const RC_DOOR = { hw: 16, margin: 6, top: 2, bot: 30, stand: [2, 6, 12, 18], side: 8, far: 72, room: 104, step: 4 };
 const rcKeepObj = o => !!(o.ground || o.chest || o.rcChest || o.mimic || (o.bank === '046' && (o.fi === 2 || o.fi === 3)) || (typeof TENT !== 'undefined' && TENT.banks && TENT.banks[`${o.bank}:${o.fi}`]));
-function rcDoorTest(w, fx, fb) {
+// (2026-12-22, lag report ERFDP8: the first frame of a new world ran rcCaves, ~15 door tests, each going through all ~44,000 of the
+// world's objects for the ~200 near the door: 45 ms here, the town's 581-719 ms frames on the user's phone after ADVENTURE.
+// rcCaves passes ix, rcDoorIndex: the objects in RC_IX.px wide columns by x, so a test reads only the columns round the door.
+// The same objects are tested as before: any with an x that is not a number in every test, as the plain loop did, and none
+// that rcDoorClear has taken out since, ix.gone. Their order differs, which nothing here reads: clear goes into a Set,
+// near is only searched.)
+const RC_IX = { px: 256 };
+function rcDoorIndex(w) {
+  const cols = new Map(), odd = [];
+  for (const o of w.objects || []) {
+    const c = Math.floor(o.x / RC_IX.px);
+    if (!Number.isFinite(c)) { odd.push(o); continue; }
+    let L = cols.get(c); if (!L) cols.set(c, L = []); L.push(o);
+  }
+  return { cols, odd, gone: new Set() };
+}
+function rcDoorTest(w, fx, fb, ix) {
   const Q = RC_DOOR, m = w.map, x0 = fx - Q.hw - Q.margin, x1 = fx + Q.hw + Q.margin, y0 = fb - Q.top, y1 = fb + Q.bot, clear = [], near = [];
   if (!m || !m.reach) return { ok: false, clear, why: 'no map' };
-  for (const o of w.objects || []) {
+  let objs = w.objects || [];
+  if (ix) {
+    objs = ix.odd.slice();
+    for (let c = Math.floor((fx - Q.room - 120) / RC_IX.px), c1 = Math.floor((fx + Q.room + 120) / RC_IX.px); c <= c1; c++) { const L = ix.cols.get(c); if (L) for (const o of L) if (!ix.gone.has(o)) objs.push(o); }
+  }
+  for (const o of objs) {
     if (Math.abs(o.x - fx) > Q.room + 120) continue;
     const b = o.box, rec = b ? null : objRec(o.bank, o.fi), foot = o.bottom != null ? o.bottom : o.y;
     const inBox = !!b && b.x < x1 && b.x + b.w > x0 && b.y < y1 && b.y + b.h > y0;
@@ -219,7 +240,7 @@ function rcDoorClear(w, list) {
   w._grid = null;
 }
 function rcCaves(w) {
-  if (w._rcCaves) return w._rcCaves; const out = [], seen = new Set();
+  if (w._rcCaves) return w._rcCaves; const out = [], seen = new Set(), ix = rcDoorIndex(w);
   for (const P of (typeof PLAT !== 'undefined' ? PLAT.list : [])) {
     const ri = regionIndexAt(P.x * T + 8), R = REGIONS[ri]; if (!R || R.zone < 0 || seen.has(ri)) continue;
     const r = seededRng(rcHash('rc' + ri)), cols = [];
@@ -232,9 +253,9 @@ function rcCaves(w) {
     // (2026-12-09, the user: "some caves cant enter": the seeded column must pass rcDoorTest; if it does not, the next columns
     // along the same face are tried before this plateau is given up)
     let fx = 0, test = null;
-    for (let k = 0; k < cols.length && !test; k++) { const x = (cols[(c0 + k) % cols.length] + 1) * T, t = rcDoorTest(w, x, fb); if (t.ok) { fx = x; test = t; } }
+    for (let k = 0; k < cols.length && !test; k++) { const x = (cols[(c0 + k) % cols.length] + 1) * T, t = rcDoorTest(w, x, fb, ix); if (t.ok) { fx = x; test = t; } }
     if (!test) continue;
-    rcDoorClear(w, test.clear);
+    rcDoorClear(w, test.clear); for (const o of test.clear) ix.gone.add(o);
     seen.add(ri);
     // (the seeded draws keep their old order, column, name, ruins, so every older cave keeps its name; the garden draw comes last)
     const names = RC.names[R.zone] || RC.names[0], ni = Math.floor(r() * names.length), ruins = r() < RC.ruinsShare, garden = r() < RC_GARDEN.share;
@@ -1324,7 +1345,7 @@ function ctrapTick(game, w, dt) {
           t.gaze = 0; t.cd = E.cd;
           w.bolts.push({ x1: t.x, y1: t.y - 14, x2: p.x, y2: p.y - 12, t: 0, dur: 220, seed: Math.random() * 1000, w: 1.6, col: '#ff6a6a' });
           // (its slow always lands, even when the sting can't: GOD mode, a dash, a moment after a hit; 2026-11-20 the user: "that doesnt do anything")
-          ctrapSting(w, p, t, 1, '#ff8a8a'); p.status.slow = Math.max(p.status.slow || 0, E.slow); floatText(w, p.x, p.y - 46, 'SLOWED', '#ff9a9a', 8);
+          ctrapSting(w, p, t, 1, '#ff8a8a'); if (typeof dbAddSlow === 'function') dbAddSlow(p, E.slow); else p.status.slow = Math.max(p.status.slow || 0, E.slow); floatText(w, p.x, p.y - 46, 'SLOWED', '#ff9a9a', 8);
         }
       } else { t.gaze = Math.max(0, t.gaze - dt * 2); t.anim = 'idle'; }
     } else if (t.kind === 'snare') {

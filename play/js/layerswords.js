@@ -285,7 +285,9 @@ function drawLayerPower(a, now) {
 // strike burns BIGSWORD.spend of the fuel and deals that much, in the layer's element; empty, it splits back into three.
 const BIGSWORD = { fuse: 420, scale: 1.6, range: 190, fly: 640, rest: [520, 760], spend: 0.12, trail: 7 };
 // C9 (2026-11-27): fuseSwords() removed here, it was never called.
-const bigRest = (a, now) => ({ x: a.x, y: a.y - 44 + Math.sin(now / 420) * 2, rot: 0 });
+// (2026-12-22, Layer Art: it rests hovering beside the right shoulder, not over the head, where the Layer's buff tile and a
+// title badge now sit and must stay readable)
+const bigRest = (a, now) => ({ x: a.x + 24, y: a.y - (a.z || 0) - 24 + Math.sin(now / 420) * 2, rot: 0 });
 function bigSwordTick(world, a, dt, now) {
   const B = a.fsword, L = layerPal(a);
   if (B.mode === 'rest') {

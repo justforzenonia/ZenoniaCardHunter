@@ -172,7 +172,80 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 opn = sum(1 for k, v in ROOMS.items() if v.get('inv') and now - v.get('hseen', v['seen']) < 8 and not v['inv'].get('busy')
                           and not any(now - g['seen'] < 5 and g.get('inv') for g in v['guests'].values()))
                 return out({ 'open': opn, 'crossing': len(INV_SEEKERS) })
+            # ONLINE RAID (js/onlineraid.js, 2026-12-22, the user: "Replace coop with online raid play up to 4 people to defeat a boss
+            # as fast as possible"; strangers only, no room codes). A host waiting in a raid room marks it open (raidopen); a hunter
+            # who chooses ONLINE RAID asks raidfind for one and joins it, or opens their own when there is none.
+            #   GET  /net/raidfind[?want=ROOM][&not=ROOM]  -> {room, seed, n}   the open room with the most hunters (then the oldest);
+            #        want=ROOM: that room, open or mid-fight, for a hunter coming back after a lost connection. 404: none.
+            #        A room handed out is held for that hunter 10 s, so two searching at once never both take its last place.
+            #   POST /net/raidopen?room=R {open, n, since}  ·  GET /net/raidcount -> {rooms, hunters}
+            #   GET  /net/raidrec -> {week, wbest, best}  ·  POST /net/raidrec {ms, names}   the fastest clears (this week, ever)
+            # (2026-12-22, online raid) POST /net/raidtake?room=R {seed, profile} -> {room, boot}: the host of raid room R left or went
+            # silent (6 s), so the next hunter in line takes the room over under the same code and the rest of the party rejoin it.
+            # 409 while R's host is still there. Raid rooms only (a gone room is taken as new).
+            if u.path == '/net/raidtake' and method == 'POST':
+                now = time.time(); old = ROOMS.get(room)
+                if len(room) != 4 or not room.isalpha(): return out({ 'error': 'bad room' }, code=400)
+                if old is not None:
+                    if not old.get('raid') or now - old.get('hseen', old['seen']) < 6: return out({ 'error': 'the host is still there' }, code=409)
+                    ws_close_room(ROOMS.pop(room))
+                if len(ROOMS) >= ROOMS_MAX: return out({ 'error': 'the server is full, try again soon' }, code=503)
+                ROOMS[room] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': now, 'hseen': now, 'proto': net_proto(body) }
+                return out({ 'room': room, 'boot': NET_BOOT })
+            if u.path == '/net/raidfind':
+                now = time.time(); mine_p = net_proto_q(q); want = (q.get('want') or [''])[0].upper(); skip = (q.get('not') or [''])[0].upper()
+                def spare(k, v):
+                    live = sum(1 for g in v['guests'].values() if now - g['seen'] < 20)
+                    held = len([t for t in v['raid'].get('held', []) if now - t < 10])
+                    return NET_GUESTS - live - held
+                if want and want in ROOMS and ROOMS[want].get('raid') and now - ROOMS[want].get('hseen', ROOMS[want]['seen']) < 8:
+                    v = ROOMS[want]; return out({ 'room': want, 'seed': v['raid'].get('seed'), 'n': v['raid'].get('n', 1), 'back': True })
+                open_ = [(k, v) for k, v in ROOMS.items() if v.get('raid') and v['raid'].get('open') and k != skip and now - v.get('hseen', v['seen']) < 8
+                         and net_fits(v.get('proto', (1, 1)), mine_p) and spare(k, v) > 0]
+                if not open_: return out({ 'error': 'no open raid room' }, code=404)
+                k, v = sorted(open_, key=lambda e: (-e[1]['raid'].get('n', 1), e[1]['raid'].get('since') or now))[0]
+                v['raid'].setdefault('held', []).append(now); v['raid']['held'] = [t for t in v['raid']['held'] if now - t < 10]
+                return out({ 'room': k, 'seed': v['raid'].get('seed'), 'n': v['raid'].get('n', 1) })
+            if u.path == '/net/raidcount':
+                now = time.time(); rooms = hunters = 0
+                for k, v in ROOMS.items():
+                    if not v.get('raid') or now - v.get('hseen', v['seen']) >= 8: continue
+                    if v['raid'].get('open'): rooms += 1
+                    hunters += 1 + sum(1 for g in v['guests'].values() if now - g['seen'] < 5)
+                return out({ 'rooms': rooms, 'hunters': hunters })
+            if u.path == '/net/raidrec':
+                global RAIDREC
+                f = os.path.join(ROOT, 'saves', 'raid_record_%d.json' % self.server.server_address[1]); wk = int(time.time() // 604800)
+                if RAIDREC is None:
+                    RAIDREC = {}
+                    try:
+                        if KV_URL: v = kv(['GET', 'zch_raidrec']); RAIDREC = json.loads(v) if v else {}
+                        elif os.path.exists(f): RAIDREC = json.load(open(f, encoding='utf-8'))
+                    except Exception: RAIDREC = {}
+                if RAIDREC.get('week') != wk: RAIDREC['week'] = wk; RAIDREC['wbest'] = None
+                if method == 'POST':
+                    try: E = json.loads(body or b'{}'); ms = int(E.get('ms') or 0); names = [str(x)[:24] for x in (E.get('names') or [])][:4]
+                    except (ValueError, TypeError, AttributeError): return out({ 'error': 'bad record' }, code=400)
+                    if not (20000 <= ms <= 3600000) or not names: return out({ 'error': 'bad record' }, code=400)
+                    rec = { 'ms': ms, 'names': names, 'at': int(time.time()) }; changed = False
+                    for key in ('wbest', 'best'):
+                        if not RAIDREC.get(key) or ms < RAIDREC[key]['ms']: RAIDREC[key] = rec; changed = True
+                    if changed:
+                        try:
+                            if KV_URL: kv(['SET', 'zch_raidrec', json.dumps(RAIDREC)])
+                            else:
+                                os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+                                with open(tmp, 'w', encoding='utf-8') as o: json.dump(RAIDREC, o)
+                                os.replace(tmp, f)
+                        except Exception as e: print('raid record not saved:', e, flush=True)
+                return out({ 'week': wk, 'wbest': RAIDREC.get('wbest'), 'best': RAIDREC.get('best') })
             if not R: return out({ 'error': 'no such room' }, code=404)
+            if u.path == '/net/raidopen' and method == 'POST':
+                try: I = json.loads(body or b'{}')
+                except ValueError: I = {}
+                old = R.get('raid') or {}
+                R['raid'] = { 'open': bool(I.get('open')), 'n': max(1, min(4, int(I.get('n') or 1))), 'seed': I.get('seed'), 'since': old.get('since') or time.time(), 'held': old.get('held', []) }
+                R['seen'] = time.time(); return out({ 'ok': True })
             if u.path == '/net/invopen' and method == 'POST':
                 try: I = json.loads(body or b'{}')
                 except ValueError: I = {}
@@ -588,7 +661,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     Es = {}
                     for line, v in lines.items():
                         if not isinstance(v, dict): return out({ 'err': 'bad entry' }, 400)
-                        E = rank_entry({ 'rid': rid, 'name': req.get('name'), 'cls': req.get('cls'), 'days': v.get('days'), 'playMs': v.get('playMs'), 'est': v.get('est') })
+                        E = rank_entry({ 'rid': rid, 'name': req.get('name'), 'cls': req.get('cls'), 'days': v.get('days'), 'playMs': v.get('playMs'), 'est': v.get('est'), 'rg': req.get('rg') })
                         if isinstance(E, str): return out({ 'err': E }, 400)
                         Es[line] = E
                     known = any(rid in (R.get(line) or {}) for line in RANK_LINES)
@@ -598,7 +671,11 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                         L = R.setdefault(line, {}); old = L.get(rid)
                         if not old or (E['days'], E['playMs']) < (old['days'], old.get('playMs') or 0):
                             L[rid] = { 'name': E['name'], 'cls': E['cls'], 'days': E['days'], 'playMs': E['playMs'], 'at': int(now), 'est': E['est'] }; changed = True
-                        elif old.get('name') != E['name'] or old.get('cls') != E['cls']: old['name'], old['cls'] = E['name'], E['cls']; changed = True
+                            if E['rg']: L[rid]['rg'] = E['rg']
+                        elif old.get('name') != E['name'] or old.get('cls') != E['cls'] or (old.get('rg') or 0) != E['rg']:
+                            old['name'], old['cls'] = E['name'], E['cls']; changed = True
+                            if E['rg']: old['rg'] = E['rg']
+                            else: old.pop('rg', None)
                     if rank_dedupe(R): changed = True
                     if changed:
                         rank_trim(R)
@@ -629,22 +706,24 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 try: S = json.loads(open(f, 'rb').read())
                 except Exception: S = {}
             L = S.setdefault(board, {})
-            order = lambda e: (-e.get('n', 0), e.get('at') or 0)
+            low = board in SCORE_LOW
+            order = (lambda e: (e.get('n', 0), e.get('at') or 0)) if low else (lambda e: (-e.get('n', 0), e.get('at') or 0))
             def place():
                 if not ok_rid or rid not in L: return 0
                 me = order(L[rid]); return 1 + sum(1 for e in L.values() if order(e) < me)
             if method == 'GET':
                 rows = sorted(L.values(), key=order)[:50]
                 me = L.get(rid) if ok_rid else None
-                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot') } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
+                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg') if e.get(k) is not None } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
             E = score_entry(board, req)
             if isinstance(E, str): return out({ 'err': E }, 400)
             if not ok_rid: return out({ 'err': 'bad entry' }, 400)
             old = L.get(rid)
             if not old and not market_rate('score_new', ip, now, 86400, RANK_NEW_DAY * 4): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
-            # (a score only goes up; the time is when this number was first reached, for the tie)
-            at = int(now) if not old or E['n'] > old.get('n', 0) else old.get('at') or int(now)
-            if old and E['n'] < old.get('n', 0): E['n'] = old['n']
+            # (a score only goes up (a time only down); the time is when this number was first reached, for the tie)
+            better = (lambda a, b: a < b) if low else (lambda a, b: a > b)
+            at = int(now) if not old or better(E['n'], old.get('n', 0)) else old.get('at') or int(now)
+            if old and better(old.get('n', 0), E['n']): E['n'] = old['n']
             E['at'] = at; L[rid] = E
             if len(L) > SCORE_KEEP:
                 for k, _ in sorted(L.items(), key=lambda kv2: order(kv2[1]))[SCORE_KEEP:]: L.pop(k, None)
@@ -702,7 +781,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 by = 'dl' if by == 'def' else by
                 rows = sorted([e for e in L.values() if e.get(by, 0) > 0], key=lambda e: (-e.get(by, 0), e.get('at') or 0))[:10]
                 rid = (q.get('rid') or [''])[0]; me = L.get(rid) if ok_rid(rid) else None
-                return out({ 'top': [{ 'name': e.get('name'), 'lv': e.get('lv'), 'n': e.get(by, 0) } for e in rows], 'n': sum(1 for e in L.values() if e.get(by, 0) > 0),
+                return out({ 'top': [dict({ 'name': e.get('name'), 'lv': e.get('lv'), 'n': e.get(by, 0) }, **({ 'rg': e['rg'] } if e.get('rg') else {})) for e in rows], 'n': sum(1 for e in L.values() if e.get(by, 0) > 0),
                              'place': place(L, rid, by) if me and me.get(by, 0) > 0 else 0, 'mine': me.get(by, 0) if me else 0 })
             # OMINOUS ECHOES (2026-12-07): GET /invboard/echo?lv=L&rid=R -> { name, lv, cls, look } one shared hero (never your own)
             # whose class and look are known, nearest your level first (a few at random among the nearest), or 404
@@ -735,6 +814,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if old and wins < old['wins']: wins = old['wins']
                 if old and wins > old['wins'] + INVB_STEP: wins = old['wins'] + INVB_STEP   # (catches up over later posts)
                 E = { 'name': name, 'lv': lv, 'wins': wins, 'at': int(now) }
+                if rank_rg(req): E['rg'] = rank_rg(req)
                 # (the echo's look: a class id and a small flat look, short plain values only; else the old ones stay)
                 cls, look = req.get('cls'), req.get('look')
                 if isinstance(cls, str) and 0 < len(cls) <= 24 and cls.replace('_', '').isalnum(): E['cls'] = cls
@@ -1008,6 +1088,7 @@ import threading, time
 ROOMS, NET_LOCK, NET_IPS = {}, threading.Lock(), None
 INV_PAIRS = {}   # (pairs kept apart after a cross back: (cid, cid) sorted -> {until, done}, /net/invpair)
 INV_SEEKERS = {}   # (the invaders' line: sid -> {lv, since, seen, not}, /net/invfind)
+RAIDREC = None   # (the fastest online raid clears, this week and ever: /net/raidrec, loaded on first use)
 SHARES = {}   # (moving a hero: code -> (profile bytes, expiry), _save /save/share)
 SAVE_LOCK = threading.Lock()
 LIVE, LIVE_WINDOW, LIVE_MAX = {}, 600, 20000   # (playing now: hashed id -> last heard; 10 minutes; at most this many kept)
@@ -1108,7 +1189,12 @@ def rank_entry(req):   # a posted result -> its clean fields, or the words sayin
     name, cls = rank_name(req.get('name')), rank_name(req.get('cls'), '', 16)
     if rank_rude(name): return 'Please share with a kinder hero name'
     if rank_rude(cls): cls = ''
-    return { 'rid': rid, 'days': days, 'playMs': int(pm), 'est': est, 'name': name, 'cls': cls }
+    return { 'rid': rid, 'days': days, 'playMs': int(pm), 'est': est, 'name': name, 'cls': cls, 'rg': rank_rg(req) }
+
+
+def rank_rg(req):   # (2026-12-22, raid update item 10) how many times a hero has regressed: their name shows in pearl on the boards
+    rg = req.get('rg')
+    return rg if isinstance(rg, int) and not isinstance(rg, bool) and 0 < rg <= 999 else 0
 
 
 def rank_trim(R):   # each finish line keeps its best RANK_KEEP (fewest days, then least play)
@@ -1150,6 +1236,7 @@ def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most
         for rid, e in (R.get(line) or {}).items():
             if not isinstance(e, dict): continue
             j = J.setdefault(rid, { 'name': e.get('name'), 'cls': e.get('cls'), 'playMs': 0, '_at': 0 })
+            if e.get('rg'): j['rg'] = max(j.get('rg') or 0, e.get('rg'))
             j[line] = { 'days': e.get('days') or 0, 'est': bool(e.get('est')) }
             j['playMs'] = max(j['playMs'], e.get('playMs') or 0)
             if (e.get('at') or 0) >= j['_at']: j['name'], j['cls'], j['_at'] = e.get('name'), e.get('cls'), e.get('at') or 0
@@ -1161,8 +1248,12 @@ def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most
 
 # the score boards (2026-12-12): the most each may hold, and the least play time one step of it takes (a loose check: a number far
 # beyond what that much play could earn is turned down). Each keeps its best SCORE_KEEP heroes.
-SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000 }
-SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000 }
+SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'rdmg': 100000000, 'rtime': 3600000 }
+SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'rdmg': 0, 'rtime': 0 }
+# (2026-12-22, raid update item 9: two online-raid boards in the POWER group. rdmg: the most damage one hero dealt in one raid fight;
+# rtime: the fastest raid clear in ms, where LOWER is better (SCORE_LOW), and no clear is under RTIME_MIN.)
+SCORE_LOW = { 'rtime' }
+RTIME_MIN = 20000
 SCORE_KEEP = 300
 SCORE_MEM = None
 
@@ -1175,7 +1266,10 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
     if nv * SCORE_MS[board] > pm + 60000: return 'bad entry'
     if board == 'asc' and nv and lv < 100: return 'bad entry'
+    if board == 'rtime' and nv < RTIME_MIN: return 'bad entry'
     E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
+    rg = rank_rg(req)
+    if rg: E['rg'] = rg
     if board == 'book':
         tot = req.get('tot')
         if not isint(tot) or not (1 <= tot <= SCORE_MAX['book']) or nv > tot: return 'bad entry'
@@ -1227,6 +1321,10 @@ LAG_RATE, LAG_MAX, LAG_DAYS = {}, 200 << 10, 14
 LAG_ABC, LAG_CODE_LEN = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6
 LAG_DIR = os.path.join(ROOT, 'saves', 'lagreports')
 LAG_KEYS = ('v', 'build', 'live', 'apk', 'at', 'recMs', 'runs', 'app', 'device', 'set', 'sum', 'hitches', 'idle', 'long', 'heap')
+# (2026-12-22, lag report ERFDP8: the fields js/lagreport.js added later were dropped here, so no report ever carried them: the
+# heat and graphics probes (2026-12-12), the ground painter's steps (bgTune, 2026-11-30), the rift guard's kept error (riftErr,
+# 2026-11-30) and the frame errors (frameErr, 2026-12-19). Kept now, each only as the kind of value the game sends.)
+LAG_MORE = { 'probes': list, 'probeEvery': (int, float), 'pressureApi': bool, 'batteryApi': bool, 'bgTune': dict, 'riftErr': list, 'frameErr': list }
 
 
 def lag_ok(what, ip, now):
@@ -1241,6 +1339,8 @@ def lag_ok(what, ip, now):
 def lag_clean(r):   # a sent report -> only the fields the game sends (the hero: level, class and zone, nothing else), or None
     if not isinstance(r, dict) or r.get('v') != 1 or not isinstance(r.get('hitches'), list) or not isinstance(r.get('sum'), dict): return None
     out = { k: r[k] for k in LAG_KEYS if k in r }
+    for k, ty in LAG_MORE.items():
+        if isinstance(r.get(k), ty): out[k] = r[k]
     h = r.get('hero')
     if isinstance(h, dict): out['hero'] = { 'lv': h.get('lv') if isinstance(h.get('lv'), int) else 0, 'cls': str(h.get('cls') or '')[:24], 'zone': str(h.get('zone') or '')[:60] }
     return out

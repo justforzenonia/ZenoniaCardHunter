@@ -1041,7 +1041,7 @@ function invShareToggle(game, m) {
 // (fail: the ranking board, rank.js rankInvShare, shows the error on its own screen instead of a toast)
 function invBoardPost(game, then, fail) {
   const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
-  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: Math.floor(invWinsAll(P)), dl: P.defLive || 0, inv: P.wins || 0, cls: String(pr.cls || 0), look: invLookFlat(pr) })
+  invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: Math.floor(invWinsAll(P)), dl: P.defLive || 0, inv: P.wins || 0, cls: String(pr.cls || 0), look: invLookFlat(pr), rg: (pr.regress && pr.regress.n) || undefined })
     .then(() => { if (then) then(); })
     .catch(e => { if (fail) { fail(String(e.message || e)); return; } if (then) { game.toast(String(e.message || e), '#ff9a8a'); then(); } });
 }
@@ -1349,7 +1349,18 @@ function drawInvPact(game, m, now) {
 }
 // (joining by link, a co-op friend or an invader: the title's join check runs before anything else on the title, so no title
 // wrapper that returns early (the event banner's open window, the save slots) can keep a joining player waiting there)
-{ const ut = MAIN_MENU_UPDATE.title; MAIN_MENU_UPDATE.title = (g, m2, d) => { if (typeof netGuestBoot === 'function' && netParams().get('join') && netGuestBoot(g)) return; if (invBackBoot(g)) return; return ut(g, m2, d); }; }
+// THE MAIN MENU STOPS THE HUNT (2026-12-22, the user: "when clicking continue in main menu it goes to invade and not hub"; they saw
+// A WORLD HAS OPENED): HUNT IN THE BACKGROUND, left on from earlier, lived on through the main menu, so CONTINUE opened the hub and
+// the search crossed you over from there seconds later. The title screen now switches it off (invSeekTitleOff); a crossing or the
+// way home (?join, ?invback) passes the title without stopping it. Turn it on again on the INVADE screen.
+{ const ut = MAIN_MENU_UPDATE.title; MAIN_MENU_UPDATE.title = (g, m2, d) => { if (typeof netGuestBoot === 'function' && netParams().get('join') && netGuestBoot(g)) return; if (invBackBoot(g)) return; invSeekTitleOff(g); return ut(g, m2, d); }; }
+function invSeekTitleOff(g) {
+  const q = netParams(); if (q.get('join') || q.get('invback') === '1') return;
+  if (!invSeekThisRun() && !(g.invSeek && g.invSeek.go)) return;
+  try { sessionStorage.removeItem(INV_SEEK_RUN); } catch (e) {}
+  g.invSeek = null;
+  for (const pr of [g.saved, g.profile]) if (pr && pr.pact && pr.pact.seek) pr.pact.seek = false;
+}
 // BACK FROM A HUNT (2026-12-04): an invader's page comes home as index.html?invback=1 and goes straight into their own ADVENTURE
 // (it used to stop at the title), with the background search still on. Waits, like a join, until the start-up is done.
 function invBackBoot(g) {

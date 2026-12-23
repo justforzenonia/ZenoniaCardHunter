@@ -226,7 +226,9 @@ const game = {
     try {
       const w = this.world, pr = this.profile, ow = w && w.overworld && !w.interior ? w : null;
       const at = ow && ow.player ? { x: ow.player.x, y: ow.player.y } : w && w.door && this.outside && this.outside.overworld ? { x: w.door.x, y: w.door.y + 16 } : null;
-      if (pr && !this.net) { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
+      // (2026-12-22: not from the title: CONTINUE comes through here, and the title's background town is no place you left off,
+      // so the next ADVENTURE put you outdoors by the town square in place of at home. The saved spot stays as it was.)
+      if (pr && !this.net && this.scene !== 'title') { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
     } catch (e) {}
     this.outside = null; this.arena = null; this.world = null;
     grantCoins(this);

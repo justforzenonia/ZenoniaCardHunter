@@ -1840,7 +1840,21 @@ function lagCtx(cast) {
   return o;
 }
 // ---------------------------------------------------------------- timing every frame
+// THE FRAME'S WORK SPLIT (2026-12-22, lag report ERFDP8: the Dojo did 12 ms of frame() work a frame on the user's phone and under
+// 1 ms on this PC, and nothing in the report said which part). Each kept hitch also says how long its frame spent in
+// updateWorldScene (up) and in drawScene (dr): the rest of work is the menus, the toasts and the online host. Wrapped once, at the
+// first timed frame, so every script's own wrappers are inside.
+const LAGS = { up: 0, dr: 0, on: false };
+function lagSplitWrap() {
+  LAGS.on = true;
+  for (const [nm, k] of [['updateWorldScene', 'up'], ['drawScene', 'dr']]) {
+    const f = window[nm]; if (typeof f !== 'function') continue;
+    window[nm] = function (...a) { const t = performance.now(); try { return f.apply(this, a); } finally { LAGS[k] += performance.now() - t; } };
+  }
+}
 function lagAfter(now, work) {
+  if (!LAGS.on) { try { lagSplitWrap(); } catch (e) {} }
+  const up = LAGS.up, dr = LAGS.dr; LAGS.up = LAGS.dr = 0;
   const gap = LAG.prevNow ? now - LAG.prevNow : 0; LAG.prevNow = now;
   const prevWork = LAG.prevWork; LAG.prevWork = work;
   const idle = LAG.idleRun; LAG.idleRun = [];
@@ -1864,13 +1878,13 @@ function lagAfter(now, work) {
   // (2026-12-02, after report HF5FUT: the game's own frame() work and the black holes drawn, per place, so a report tells whether a
   // slow place is the game's work or the phone's drawing)
   const hd = typeof CAVE_DRAWN === 'object' ? CAVE_DRAWN.n : 0;
-  for (const C of [B, Z]) { C.ms += gap; if (LAG.drew) { C.f++; C.wk = (C.wk || 0) + work; C.holes = (C.holes || 0) + hd; } }
+  for (const C of [B, Z]) { C.ms += gap; if (LAG.drew) { C.f++; C.wk = (C.wk || 0) + work; C.holes = (C.holes || 0) + hd; C.up = (C.up || 0) + up; C.dr = (C.dr || 0) + dr; } }
   if (work > LAG.workMax) LAG.workMax = work;
   if (gap > LAG.hitchMs || work > LAG.hitchMs) {
     LAG.hitches++; if (gap > 60) LAG.h60++; if (gap > 100) LAG.h100++; if (gap > LAG.worst) LAG.worst = gap;
     for (const C of [B, Z]) { C.h++; if (gap > 60) C.h60++; if (gap > C.worst) C.worst = Math.round(gap); }
     const cast = [castPrev, LAG.castNow].filter(Boolean).join(' then ');
-    const H = Object.assign({ t: Math.round(now - LAG.t0), gap: Math.round(gap), work: +work.toFixed(1), prev: +prevWork.toFixed(1) }, lagCtx(cast));
+    const H = Object.assign({ t: Math.round(now - LAG.t0), gap: Math.round(gap), work: +work.toFixed(1), prev: +prevWork.toFixed(1), up: +up.toFixed(1), dr: +dr.toFixed(1) }, lagCtx(cast));
     if (idle.length) H.idle = idle.map(([n, ms]) => `${n} ${ms.toFixed(1)}`);
     else if (LAG.lastIdle && now - LAG.lastIdle[2] < 100) H.idleJust = `${LAG.lastIdle[0]} ${LAG.lastIdle[1].toFixed(1)}`;
     LAG.ring.push(H); if (LAG.ring.length > LAG.max) LAG.ring.shift();
@@ -1944,7 +1958,9 @@ if (typeof window.requestIdleCallback === 'function') {
   window.requestIdleCallback = (cb, opt) => ric(dl => {
     if (!LAG.on || typeof cb !== 'function') return cb(dl);
     let name = cb.name || 'anonymous';
-    try { if (name === 'pwarmRun' && typeof PWARM === 'object' && PWARM.q[0]) name += ':' + PWARM.q[0].key; } catch (e) {}
+    // (2026-12-22, lag report ERFDP8: named by the job pwarmRun will run, the first that is not low, else the first; it was the
+    // first in the queue, so a label waiting in front, 'lbl:0:WINTER MARKET', took the name of a tileset copy run behind it)
+    try { if (name === 'pwarmRun' && typeof PWARM === 'object' && PWARM.q[0]) name += ':' + (PWARM.q.find(q => !q.low) || PWARM.q[0]).key; } catch (e) {}
     const t = performance.now();
     try { return cb(dl); } finally {
       const ms = performance.now() - t, now = performance.now();
@@ -2038,7 +2054,7 @@ function lagRestore() {
     lagReset();
     const move = L => (L || []).map(e => Object.assign({}, e, { t: (e.t || 0) + sh }));
     // (the summary keeps work and holes as per-frame averages: back to totals, so new frames add to them rightly)
-    for (const O of [R.sum.byScene || {}, R.sum.byZone || {}]) for (const k in O) { const C = O[k]; C.wk = (C.wk || 0) * (C.f || 0); C.holes = (C.holes || 0) * (C.f || 0); }
+    for (const O of [R.sum.byScene || {}, R.sum.byZone || {}]) for (const k in O) { const C = O[k]; C.wk = (C.wk || 0) * (C.f || 0); C.holes = (C.holes || 0) * (C.f || 0); C.up = (C.up || 0) * (C.f || 0); C.dr = (C.dr || 0) * (C.f || 0); }
     LAGP.list = move(R.probes);
     Object.assign(LAG, { recMs: R.recMs || 0, runs: (R.runs || 1) + 1, ring: move(R.hitches), idle: move(R.idle), long: move(R.long), by: R.sum.byScene || {}, zones: R.sum.byZone || {},
       frames: R.sum.frames || 0, drawn: R.sum.drawn || 0, hitches: R.sum.hitches || 0, h60: R.sum.over60 || 0, h100: R.sum.over100 || 0, worst: R.sum.worst || 0, workMax: R.sum.workMax || 0 });
@@ -2048,7 +2064,7 @@ function lagRestore() {
 // ---------------------------------------------------------------- the report
 function lagReport() {
   const G = window.GAME, pr = G && G.profile, n = navigator;
-  const fps = C => (C.ms ? +(C.f * 1000 / C.ms).toFixed(1) : 0), round = O => { const o = {}; for (const k in O) { const C = O[k]; o[k] = { f: C.f, ms: Math.round(C.ms), h: C.h, h60: C.h60, wk: C.f ? +((C.wk || 0) / C.f).toFixed(1) : 0, holes: C.f ? +((C.holes || 0) / C.f).toFixed(1) : 0, worst: C.worst, fps: fps(C) }; } return o; };
+  const fps = C => (C.ms ? +(C.f * 1000 / C.ms).toFixed(1) : 0), round = O => { const o = {}; for (const k in O) { const C = O[k]; o[k] = { f: C.f, ms: Math.round(C.ms), h: C.h, h60: C.h60, wk: C.f ? +((C.wk || 0) / C.f).toFixed(1) : 0, up: C.f ? +((C.up || 0) / C.f).toFixed(1) : 0, dr: C.f ? +((C.dr || 0) / C.f).toFixed(1) : 0, holes: C.f ? +((C.holes || 0) / C.f).toFixed(1) : 0, worst: C.worst, fps: fps(C) }; } return o; };
   let cls = ''; try { cls = pr && CLASSES[pr.cls] ? CLASSES[pr.cls].name : ''; } catch (e) {}
   const rep = {
     v: 1, build: window.ZCH_BUILD || 'dev', live: window.ZCH_LIVE || '', apk: window.ZCH_APK_BUILD || '', at: new Date().toISOString(), recMs: Math.round(LAG.recMs), runs: LAG.runs,

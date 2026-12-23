@@ -1,0 +1,4 @@
+room_castle.png and room_crypt.png (the online raid's waiting room and arena) are built by tools/build_szadi_rooms.py
+from two free packs by Szadi art. (https://szadiart.itch.io): Rogue Fantasy "Castle" and Rogue Fantasy "Catacombs".
+The artist's licence: "Public domain and free to use, personal or commercial. Credit is not required but appreciated.
+You can edit, but not resell the asset pack (original or changed)."

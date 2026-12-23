@@ -127,7 +127,7 @@ function tipsTick(game, dt) {
     game.tipScanT = TIP_SCAN; const seen = pr.tips || {}, sec = (game.tipWildT || 0) / 1000;
     for (const id in TIP_WATCH) if (!seen[id] && TIP_WATCH[id](game, w, p, pr, wild, sec)) tipEvent(game, id);
   }
-  if (w.rift && !w.rift.tower && !w.rift.evil) tipEvent(game, 'rift');
+  if (w.rift && !w.rift.tower && !w.rift.evil && !w.rift.oraid) tipEvent(game, 'rift');   // (the online raid room is built on the rift's world: onlineraid.js)
   if (w.cave) tipEvent(game, 'cave');
   // LIST2 item 8: the timed tips (their clock is the time in the Wilds) wait until FIRST STEPS is finished (firstgoals.js)
   if (wild && !(typeof fgoalLive === 'function' && fgoalLive(pr))) {

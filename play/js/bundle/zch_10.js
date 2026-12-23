@@ -431,13 +431,47 @@ const DEBRIS_KIND = [['#5a8a3a', '#3e6a28', 2, 1], ['#8a8a86', '#5a5a58', 1, 1],
 // drawing so far before it can go on. The copy is now taken again only every HOLE_LENS.ms (and at once if the hole, the zoom, the
 // canvas or the size changes). The copy is of the ground round the hole's own spot in the world, so it stays lined up as the camera
 // moves; only a monster walking past shows in the faint bent ring up to 70 ms late.)
+// (2026-12-22, lag report ERFDP8: on a touch screen the copy is made every HOLE_LENS.touchMs instead; each copy makes a phone's
+// graphics chip finish the half-drawn frame before it can go on)
 let LENS_BUF = null;
-const HOLE_LENS = { ms: 70, at: -1e9, key: '' };
+const HOLE_LENS = { ms: 70, touchMs: 200, at: -1e9, key: '' };
+// HOLE PICTURES (2026-12-22, lag report ERFDP8: the rank plate drew its big picture shrunk with high-quality smoothing under a
+// blur, and its rank letter under another blur, every frame; a blur is among the costliest things for a phone's graphics chip.
+// The galaxy's star specks were tried as a picture too and measured slower, since they move each frame.) holePic(key, bx,
+// by, bw, bh, pad, op, draw, ms, now) draws draw() once into a kept picture and puts that picture down, with composite op, each
+// frame after. bx..bh: the box in the current drawing units that holds all draw() paints, pad: screen pixels more round it (a
+// blur's reach). draw() paints at its usual place through ctx (the kept picture's context while it runs) under the same scale
+// and the same fraction of a screen pixel, so the picture's pixels are the ones it would have drawn; the camera moves in whole
+// screen pixels (wSnap), so one picture serves while the view scrolls. key must name everything else draw() depends on (whether
+// blurs are on, PERFORMANCE = Fast in the world, perfmemo.js B1, is added here). ms: drawn again when it is that old (Infinity:
+// kept). False when the drawing is turned, squashed or filtered (the caller draws as before).
+// draw() must not set its own whole transform (no setTransform).
+const HOLE_PIC = { m: new Map(), max: 40 };
+function holePic(key, bx, by, bw, bh, pad, op, draw, ms = Infinity, now = 0) {
+  const m = ctx.getTransform(); if (m.b || m.c || !(m.a > 0) || !(m.d > 0) || (ctx.filter && ctx.filter !== 'none')) return false;
+  const X0 = Math.floor(m.a * bx + m.e) - pad, Y0 = Math.floor(m.d * by + m.f) - pad, W = Math.ceil(m.a * bw) + 2 * pad + 2, H = Math.ceil(m.d * bh) + 2 * pad + 2;
+  const sb = ctx.shadowBlur; ctx.shadowBlur = 1; const blurOn = ctx.shadowBlur === 1; ctx.shadowBlur = sb;
+  const ex = m.e - X0, ey = m.f - Y0, k = `${key}|${blurOn}|${m.a}|${m.d}|${ex.toFixed(3)}|${ey.toFixed(3)}|${W}x${H}|${ctx.imageSmoothingEnabled}${ctx.imageSmoothingQuality}`;
+  let E = HOLE_PIC.m.get(k);
+  if (!E || now - E.at >= ms || now < E.at) {
+    if (!E) {
+      if (HOLE_PIC.m.size >= HOLE_PIC.max) HOLE_PIC.m.delete(HOLE_PIC.m.keys().next().value);
+      E = { c: document.createElement('canvas'), at: 0 }; E.c.width = W; E.c.height = H; HOLE_PIC.m.set(k, E);
+    }
+    const g = E.c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.setTransform(m.a, 0, 0, m.d, ex, ey);
+    g.imageSmoothingEnabled = ctx.imageSmoothingEnabled; g.imageSmoothingQuality = ctx.imageSmoothingQuality;   // (as the canvas it stands in for)
+    const main = ctx; ctx = g;
+    try { draw(); } finally { ctx = main; }
+    E.at = now;
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = op; ctx.drawImage(E.c, X0, Y0); ctx.restore();
+  return true;
+}
 function drawHoleLens(cx, cy, R, now) {
   const m = ctx.getTransform(), dx = m.a * cx + m.e, dy = m.d * cy + m.f, r = R * m.a * HOLE_WORLD.lens, S = Math.ceil(r * 2.6);
   if (S < 8 || dx < -S || dy < -S || dx > ctx.canvas.width + S || dy > ctx.canvas.height + S) return;
   const B = LENS_BUF || (LENS_BUF = document.createElement('canvas')), L = HOLE_LENS, key = `${cx}|${cy}|${S}|${m.a}|${ctx.canvas.width}x${ctx.canvas.height}`;
-  if (key !== L.key || now - L.at >= L.ms || now < L.at || ctx.canvas !== L.cv) {
+  if (key !== L.key || now - L.at >= (typeof TOUCH !== 'undefined' && TOUCH.on ? L.touchMs : L.ms) || now < L.at || ctx.canvas !== L.cv) {
     if (B.width < S || B.height < S) { B.width = B.height = Math.max(S, 256); }
     const g = B.getContext('2d'); g.clearRect(0, 0, S, S); g.drawImage(ctx.canvas, dx - S / 2, dy - S / 2, S, S, 0, 0, S, S);
     L.key = key; L.at = now; L.cv = ctx.canvas;
@@ -856,9 +890,12 @@ function drawHolePlateArt(cx, ty, rank, secs, now, left) {
   const R = (r4) => [x0 + r4[0] * S, y0 + r4[1] * S, (r4[2] - r4[0]) * S, (r4[3] - r4[1]) * S];
   ctx.save();
   // its shadow on the ground below, and a glow of its tier round it
-  ctx.shadowColor = lvl ? glow : 'rgba(0,0,0,0.7)'; ctx.shadowBlur = (lvl >= 2 ? 4 + 8 * breath : 5) * RES; ctx.shadowOffsetY = lvl ? 0 : 2 * RES;
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(im, x0, y0, w, h);
+  // (2026-12-22, ERFDP8: the plate's picture with its shadow or glow is a kept picture, holePic; the grave plates' breathing glow
+  // in steps of 1/16, so it is made at most 17 times. It was a blur and a high-quality shrink of the big art every frame.)
+  const shC = lvl ? glow : 'rgba(0,0,0,0.7)', shB = (lvl >= 2 ? 4 + 8 * Math.round(breath * 16) / 16 : 5) * RES, shY = lvl ? 0 : 2 * RES;
+  const plate = () => { ctx.shadowColor = shC; ctx.shadowBlur = shB; ctx.shadowOffsetY = shY; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(im, x0, y0, w, h); };
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';   // (left on for the plate's lettering after it, as before)
+  if (!holePic(`plate|${A.src}|${shC}|${shB}|${shY}|${x0}|${y0}|${w}|${h}`, x0, y0, w, h, Math.ceil(shB * 1.5 + shY + 2), ctx.globalCompositeOperation, plate)) plate();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   // a glint travelling along the frame
   { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const gx = x0 + w * (0.15 + 0.7 * ((now / 4200) % 1)), sg = ctx.createLinearGradient(gx - 10, 0, gx + 10, 0);
@@ -902,8 +939,12 @@ function drawHolePlateArt(cx, ty, rank, secs, now, left) {
   // only as a glow behind it, and a "+" as a small raised mark so SSS+ still fits
   const R2 = RANKS[rank], plus = R2.endsWith('+'), core2 = plus ? R2.slice(0, -1) : R2;
   let rs = 11; while (rs > 3.8 && textW(core2, rs) > gr * 1.55) rs -= 0.3;
-  ctx.save(); ctx.shadowColor = rank >= 9 ? `hsl(${(now / 6) % 360},90%,60%)` : solid; ctx.shadowBlur = (3 + 3 * breath) * RES;
-  drawPix(pixText(core2, fontPx(rs), 700, D.title, D.edge), gx - (plus ? 1.5 : 0), gy + 1, 'center');
+  // (2026-12-22, ERFDP8: the rank's glow is a kept picture too, holePic, its breathing in steps of 1/16; SSS+, whose glow turns
+  // through the colours, is drawn as before)
+  const rP = pixText(core2, fontPx(rs), 700, D.title, D.edge), rX = gx - (plus ? 1.5 : 0), rB = (3 + 3 * (rank >= 9 ? breath : Math.round(breath * 16) / 16)) * RES;
+  const rGlow = () => { ctx.shadowColor = rank >= 9 ? `hsl(${(now / 6) % 360},90%,60%)` : solid; ctx.shadowBlur = rB; drawPix(rP, rX, gy + 1, 'center'); };
+  ctx.save();
+  if (rank >= 9 || !holePic(`rank|${core2}|${rs}|${D.title}|${D.edge}|${solid}|${rB}|${rX}|${gy}`, rX - rP.w / 2 - rP.pad - 1, gy + 1 - rP.h / 2 - 1, rP.c.width / TEXT_RES + 2, rP.c.height / TEXT_RES + 2, Math.ceil(rB * 1.5 + 2), ctx.globalCompositeOperation, rGlow)) rGlow();
   ctx.restore();
   drawPix(pixText(core2, fontPx(rs), 700, D.title, D.edge), gx - (plus ? 1.5 : 0), gy + 1, 'center');   // crisp over its glow
   if (plus) drawPix(pixText('+', fontPx(rs * 0.7), 700, D.title, D.edge), gx + textW(core2, rs) / 2 + 0.5, gy - rs * 0.32, 'center');

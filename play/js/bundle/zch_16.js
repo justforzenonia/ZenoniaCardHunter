@@ -63,14 +63,16 @@ function heroBuffIcons(a) {
     if (P.snack && a.snackMs > 0) out.push([itemIcon(P.snack.id), '#c8f0a0', sec(a.snackMs)]);
   }
   // debuffs
-  const bad = (g, t) => out.push([g, '#ff6a5a', t, true]);
-  if (a.exhausted > 0) bad('☠', sec(a.exhausted));
-  if (st.burn) bad('♨', typeof st.burn === 'number' ? sec(st.burn) : st.burn.t > 0 && st.burn.t < 1e6 ? sec(st.burn.t) : null);   // (burn is { t, dps }: it now shows its seconds like poison)
-  if (st.poison) bad('☣', st.poison.t > 0 && st.poison.t < 1e6 ? sec(st.poison.t) : null);
-  if (st.freeze) bad('❄', typeof st.freeze === 'number' ? sec(st.freeze) : null);
-  if (st.slow) bad('↓', typeof st.slow === 'number' ? sec(st.slow) : null);
-  if (st.shock) bad('ϟ', typeof st.shock === 'number' ? sec(st.shock) : null);
-  if (st.crack) bad('✕', typeof st.crack === 'number' ? sec(st.crack) : null);
+  const bad = (g, t, key) => out.push([g, '#ff6a5a', t, true, key]);   // (key: its icon tile, debuffs.js dbIcon)
+  if (a.exhausted > 0) bad('☠', sec(a.exhausted), 'exhaust');
+  if (st.burn) bad('♨', typeof st.burn === 'number' ? sec(st.burn) : st.burn.t > 0 && st.burn.t < 1e6 ? sec(st.burn.t) : null, 'burn');   // (burn is { t, dps }: it now shows its seconds like poison)
+  if (st.poison) bad('☣', st.poison.t > 0 && st.poison.t < 1e6 ? sec(st.poison.t) : null, 'poison');
+  if (st.freeze) bad('❄', typeof st.freeze === 'number' ? sec(st.freeze) : null, 'freeze');
+  if (st.slow) bad('↓', typeof st.slow === 'number' ? sec(st.slow) : null, 'slow');
+  if (st.shock) bad('ϟ', typeof st.shock === 'number' ? sec(st.shock) : null, 'shock');
+  if (st.crack) bad('✕', typeof st.crack === 'number' ? sec(st.crack) : null, 'crack');
+  // the debuffs from debuffs.js (2026-12-22): Doom first, so its countdown is the one you see
+  if (typeof DEBUFFS !== 'undefined') for (const k of Object.keys(DEBUFFS)) { const v = st[k]; if (!v) continue; const t = typeof v === 'number' ? v : k === 'petrify' && v.stuck > 0 ? v.stuck : v.t; if (t > 0) (k === 'doom' ? out.unshift.bind(out) : out.push.bind(out))(['!', '#ff6a5a', sec(t), true, k]); }
   return out;
 }
 // one tile at a time: it cycles to the next buff / debuff every HEAD_CYCLE ms (with a quick fade between), and
@@ -79,16 +81,25 @@ const HEAD_CYCLE = 1500;
 function drawHeadIcons(a, y, now) {
   const icons = heroBuffIcons(a); if (!icons.length) return;
   const n = icons.length, k = Math.floor(now / HEAD_CYCLE) % n, ph = (now % HEAD_CYCLE) / HEAD_CYCLE;
-  const [g, col, secs, debuff] = icons[k], S = 9, x = Math.round(a.x - S / 2), y0 = Math.round(y - (a.h || 28) * (a.scale || 1) - 13);
+  const doom = icons[0] && icons[0][4] === 'doom';   // (Doom's countdown stays up, it doesn't take turns)
+  const [g, col, secs, debuff, key] = icons[doom ? 0 : k], S = 9, x = Math.round(a.x - S / 2), y0 = Math.round(y - (a.h || 28) * (a.scale || 1) - 13);
   const fade = n > 1 ? Math.min(1, ph / 0.12, (1 - ph) / 0.12) : 1, low = secs != null && secs < 3, blink = low && Math.sin(now / 90) < 0;
-  ctx.save(); ctx.globalAlpha = fade * (blink ? 0.45 : 1);
-  ctx.shadowColor = col; ctx.shadowBlur = 2.5 * RES;
-  ctx.fillStyle = debuff ? '#2a0a0e' : '#120a1a'; rrect(ctx, x, y0, S, S, 2); ctx.fill(); ctx.shadowBlur = 0;
-  ctx.strokeStyle = col; ctx.lineWidth = 0.7; rrect(ctx, x + 0.35, y0 + 0.35, S - 0.7, S - 0.7, 2); ctx.stroke();
-  if (typeof g === 'number') iconCentered('items', g, x + S / 2, y0 + S / 2, S - 1);
-  else text(g, x + S / 2, y0 + S / 2 + 0.3, debuff ? '#ffb0a0' : col, 6);
-  if (secs != null) text(String(Math.ceil(secs)), x + S + 1, y0 + S / 2 + 0.3, '#ffffff', 4, 'left');
-  ctx.restore();
+  // a debuff: its icon tile (debuffs.js dbIcon, the GlitchedSpirit set, 2026-12-22); anything else: the glowing square and mark
+  if (debuff && key && typeof dbIcon === 'function' && typeof DBX !== 'undefined' && img(DBX.sheet).naturalWidth) {
+    ctx.save(); ctx.globalAlpha = (doom ? 1 : fade) * (blink ? 0.45 : 1);
+    dbIcon(key, x - 2.5, y0 - 3, 14, now);
+    if (secs != null) text(String(Math.ceil(secs)), x + S + 2, y0 + S / 2 + 0.3, key === 'doom' ? '#ff8a8a' : '#ffffff', key === 'doom' ? 6 : 4, 'left');
+    ctx.restore();
+  } else {
+    ctx.save(); ctx.globalAlpha = fade * (blink ? 0.45 : 1);
+    ctx.shadowColor = col; ctx.shadowBlur = 2.5 * RES;
+    ctx.fillStyle = debuff ? '#2a0a0e' : '#120a1a'; rrect(ctx, x, y0, S, S, 2); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = col; ctx.lineWidth = 0.7; rrect(ctx, x + 0.35, y0 + 0.35, S - 0.7, S - 0.7, 2); ctx.stroke();
+    if (typeof g === 'number') iconCentered('items', g, x + S / 2, y0 + S / 2, S - 1);
+    else text(g, x + S / 2, y0 + S / 2 + 0.3, debuff ? '#ffb0a0' : col, 6);
+    if (secs != null) text(String(Math.ceil(secs)), x + S + 1, y0 + S / 2 + 0.3, '#ffffff', 4, 'left');
+    ctx.restore();
+  }
   if (n > 1) for (let i = 0; i < n; i++) {   // which one of how many
     ctx.fillStyle = i === k ? '#ffffff' : 'rgba(255,255,255,0.35)';
     ctx.fillRect(Math.round(a.x - (n * 3 - 1) / 2 + i * 3), y0 + S + 1.5, 2, 1);
@@ -263,19 +274,23 @@ function drawHUD(a, side, now, label) {
   const { px, py, pw, ph } = UF;
   const nx = X(px + 8), name = `Lv ${a.lv || 1}${world && pr && pr.asc && pr.asc.lv ? ` ✦${pr.asc.lv}` : ''}  ` + (world ? ((pr.look && pr.look.name) || 'Hero') + (pr.look && pr.look.title ? ' ' + pr.look.title : '') : label), cls = world ? className(pr.cls) : '';
   const belt = world && typeof dojoBeltOf === 'function' ? dojoBeltOf(pr) : null;   // your dojo belt (dojolesson.js), after the class
+  // (raid update item 10: a regressed hero's name in pearl, pearl.js: the level as before, then the name with its rule and seal)
+  const rgN = world && !flip && typeof pearlRg === 'function' ? pearlRg(pr) : 0, pre = `Lv ${a.lv || 1}${world && pr && pr.asc && pr.asc.lv ? ` ✦${pr.asc.lv}` : ''}  `;
+  const nameW = () => rgN ? textW(pre, 7.5) + pearlW(name.slice(pre.length), 7.5, rgN) : textW(name, 7.5);
   // HUD LAYER (2026-11-29): the plate and its name line are kept as one picture per name, class and belt (hudbake.js hlBake);
   // live while HP is low (the red wash throbs)
   const plate = () => {
   hudNine('assets/hud_panel_warm.png', X(px - 4, pw + 8), py - 5, pw + 8, ph + 8, 0.5);
   if (hpLow) { ctx.fillStyle = `rgba(220,30,30,${0.1 + 0.08 * Math.sin(now / 160)})`; ctx.fillRect(X(px + 2, pw - 4), py, pw - 4, ph - 3); }
   // ---- name line: the hero's name, then the class in gold
-  ctx.save(); ctx.beginPath(); ctx.rect(X(px + 6, pw - 12), py + 1, pw - 12, 11); ctx.clip();
-  text(name, nx, py + 7, '#fff4e0', 7.5, al);
-  if (cls) text(cls.toUpperCase(), nx + (flip ? -1 : 1) * (textW(name, 7.5) + 6), py + 7.3, '#e8be64', 5.5, al);
-  if (belt && cls) { const off = textW(name, 7.5) + 6 + textW(cls.toUpperCase(), 5.5) + 5; drawBeltChip(belt, flip ? nx - off - 12 : nx + off, py + 7, 0.8); }
+  ctx.save(); ctx.beginPath(); ctx.rect(X(px + 6, pw - 12), py + 1, pw - 12, rgN ? 12.5 : 11); ctx.clip();
+  if (rgN) { text(pre, nx, py + 7, '#fff4e0', 7.5, 'left'); pearlName(name.slice(pre.length), nx + textW(pre, 7.5), py + 7, 7.5, rgN, 'left'); }
+  else text(name, nx, py + 7, '#fff4e0', 7.5, al);
+  if (cls) text(cls.toUpperCase(), nx + (flip ? -1 : 1) * (nameW() + 6), py + 7.3, '#e8be64', 5.5, al);
+  if (belt && cls) { const off = nameW() + 6 + textW(cls.toUpperCase(), 5.5) + 5; drawBeltChip(belt, flip ? nx - off - 12 : nx + off, py + 7, 0.8); }
   ctx.restore();
   };
-  if (hpLow || !(typeof hlBake === 'function' && hlBake('uf|' + side, 'uf|' + side + '|' + name + '|' + cls + '|' + (belt ? belt.col + '/' + belt.edge : ''), X(px - 4, pw + 8), py - 5, pw + 8, ph + 8, 3, plate))) plate();
+  if (hpLow || !(typeof hlBake === 'function' && hlBake('uf|' + side, 'uf|' + side + '|' + name + '|' + rgN + '|' + cls + '|' + (belt ? belt.col + '/' + belt.edge : ''), X(px - 4, pw + 8), py - 5, pw + 8, ph + 8, 3, plate))) plate();
   // ---- bars
   const bx = px + 12, bw = pw - 24;
   const hpCols = hpLow ? [`hsl(0,100%,${70 + 10 * Math.sin(now / 120)}%)`, '#e8201a', '#6a0808'] : ['#ff9a7a', '#e2362a', '#7a1010'];
@@ -322,7 +337,8 @@ function drawHUD(a, side, now, label) {
   }
   // ---- chips under the frame: coins, stat points, quick potion, status effects
   let cx = px + 4; const cy = py + ph + 5, chip = (w, border) => { const x = X(cx, w); hudChip(x, cy, w, border); cx += w + 4; return x; };
-  if (pr) {
+  // (2026-12-22: none in the online raid's arena, the calm fight screen: onlineraid.js orArena)
+  if (pr && !(typeof orArena === 'function' && orArena(GAME))) {
     // HUD LAYER (2026-11-29): the coin, gold, Souls and hunger chips are kept as one picture per shown value (hudbake.js hlBake);
     // live while a value counts up or glows, the bread hops, or you are starving (the edge throbs). The values are worked
     // out first (the count-ups step once a frame as before), then the row is drawn or stamped.

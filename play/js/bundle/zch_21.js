@@ -25,11 +25,10 @@
 // line is taken for dead (a phone going from Wi-Fi to mobile data leaves one that looks open; it took 6-8 s), deadNow: right after
 // the phone said its network changed; busyMin / busyMax: THE QUEUE. A snapshot is only sent while the one before the last has
 // arrived within about three times the usual trip: a slow upload then sends fewer, newer pictures, never a pile of old ones
-const NETWS = { inPoll: 250, maxBuf: 8 << 10, quick: [0, 250, 750, 1500, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 5000], hang: 3000, steady: 3000, offFor: 60000, ping: 1000, pingSnap: 200, dead: 2500, deadNow: 1000, busyMin: 300, busyMax: 1500, giveUp: 6, keep: 20000, profEvery: 10000, profSkip: new Set(['clock', 'playMs', 'playToday', 'playDays', 'hsTime', 'hungerAcc']) };
-// tol: how far (seconds of running) a reported place may be from the host's own; slack: pixels on top; act: how long the invader's
-// screen waits for the host to start a move before following it again
+const NETWS = { inPoll: 250, maxBuf: 8 << 10, quick: [0, 250, 750, 1500, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 5000], hang: 3000, steady: 3000, offFor: 60000, ping: 1000, pingSnap: 200, dead: 2500, deadNow: 1000, busyMin: 300, busyMax: 1500, giveUp: 6, keep: 20000, profEvery: 10000, profSkip: new Set(['clock', 'playMs', 'playToday', 'playDays', 'hsTime', 'hungerAcc', 'rwGot']) };
+// tol: how far (seconds of running) a reported place may be from the host's own; slack: pixels on top
 // lead: how far (seconds of running) the host may walk an invader on with their held keys past their last report
-const NETP = { tol: 0.3, slack: 12, act: 800, swing: 1500, lead: 0.15, fresh: 400 };
+const NETP = { tol: 0.3, slack: 12, lead: 0.15, fresh: 400 };
 
 function netWsUrl(path) {
   const u = new URL(srvUrl('net/' + path), location.href);
@@ -144,7 +143,7 @@ function netLineBusy(N) {
 const NET_KEYS = {};
 const netKeyed = path => {
   const m = /[?&]room=([A-Z]{4})\b/.exec(path), k = m && NET_KEYS[m[1]];
-  return k && !/[?&](gid|hk)=/.test(path) && /^(hello|in|snap|leave|raidopen|invopen|invclose|ws)\?/.test(path) ? path + '&hk=' + k : path;
+  return k && !/[?&](gid|hk)=/.test(path) && /^(hello|in|snap|leave|raidopen|raidgive|invopen|invclose|ws)\?/.test(path) ? path + '&hk=' + k : path;
 };
 function netTaken(game, N) {
   if (N.taken) return; N.taken = true; netNote('room taken over');
@@ -224,11 +223,14 @@ function netPredTake(game, G, i) {
   // doesn't count: a phone with slower frames, or reports in bunches on the old requests, would be refused for nothing)
   const recent = G.pAt && now - G.pAt < 1000;
   const fair = recent ? Math.hypot(px - G.px, py - G.py) <= sp * ((now - G.pAt) / 1000 + NETP.tol) + NETP.slack : Math.hypot(px - a.x, py - a.y) <= sp * NETP.tol + NETP.slack;
+  // (2026-12-23, netfeel.js: their screen takes over from a place the host's hero stood on a moment ago, before the held keys
+  // walked it on: any place of the last half second will do, and one the host stood on is no wall)
+  const near = !recent && (G.hist || []).slice(-30).find(e => Math.hypot(px - e.x, py - e.y) <= sp * NETP.tol + NETP.slack), stood = near && Math.hypot(px - near.x, py - near.y) < 8;
   const inside = !B || (px >= B.x0 + 8 && px <= B.x1 - 8 && py >= B.y0 + 16 && py <= B.y1 - 4);
   // (a wall: refused only for a step into one. A hero already standing in a blocked spot (pushed against a crate) may stand there
   // and step out, as combat.js moveBy lets them)
   const wall = w.blocked(px, py, a) && !w.blocked(a.x, a.y, a) && Math.hypot(px - a.x, py - a.y) >= 1;
-  if (fair && inside && !wall) {
+  if ((fair || near) && inside && (!wall || stood)) {
     a.x = px; a.y = py; if (i.pd >= 0 && i.pd <= 3) a.dir = i.pd | 0;
     G.px = px; G.py = py; G.pAt = now;
   } else { G.prj = (G.prj || 0) + 1; G.pAt = 0; }
@@ -267,11 +269,6 @@ function netPredLeash(w) {
     return S;
   };
 }
-// (invader) where they stand rides with their keys
-function netPredStamp(N, body) {
-  const P = N.pred; if (!P || P.mode === 'host' || !P.me) return;
-  body.px = Math.round(P.me.x * 10) / 10; body.py = Math.round(P.me.y * 10) / 10; body.pd = P.me.dir;
-}
 // (invader) a step on their own screen, the way combat.js playerFree walks a hero, without pushing anything (the host does that)
 function netPredMove(w, a, dx, dy) {
   const stuck = w.blocked(a.x, a.y, a);
@@ -279,35 +276,7 @@ function netPredMove(w, a, dx, dy) {
   if (stuck || !w.blocked(a.x, a.y + dy, a)) a.y += dy;
   const B = w.bounds; if (B) { a.x = clamp(a.x, B.x0 + 8, B.x1 - 8); a.y = clamp(a.y, B.y0 + 16, B.y1 - 4); }
 }
-// (invader) each frame after the snapshot is in: 'walk' moves the hero here, 'act' holds it while the host starts a move,
-// 'host' follows the host's snapshots
-function netPredStep(game, dt) {
-  const N = game.net, w = game.world, me = w && w.player;
-  if (!N || N.role !== 'guest' || !(game.invGuest || game.oraidGuest) || !me || me.netWho !== N.gid || N.lost || N.away) { if (N) N.pred = null; return; }
-  let P = N.pred; if (!P || P.me !== me) P = N.pred = { me, mode: 'host', rj: me.rj || 0, moveT: 0, swing: null };
-  const now = performance.now();
-  if (P.swing && now - P.swing.at > NETP.swing) P.swing = null;
-  if (P.mode === 'act' && now - P.at > NETP.act) P.mode = 'host';
-  if (P.mode === 'host') {
-    if (me.pv === 1 && me.state === 'free' && !me.dead && (me.rj || 0) === P.rj && !game.menu) { P.mode = 'walk'; P.moveT = 0; }
-    else return;
-  }
-  if (P.mode !== 'walk') return;
-  const pad = game.menu ? null : readPad(SOLO);
-  if (pad && (pad.atk || pad.dash || pad.layer || pad.block || pad.layerHeld || pad.spell.some(Boolean))) {
-    P.mode = 'act'; P.at = now; me.running = false; P.moveT = 0;
-    if (pad.atk && !pad.dash && !pad.layer && !pad.spell.some(Boolean)) { setAnim(me, 'atk1'); me.state = 'attack'; P.swing = { anim: 'atk1', at: now }; }
-    else setAnim(me, 'idle', true);
-    return;
-  }
-  if (pad && (pad.mx || pad.my)) {
-    me.dir = pad.mx ? (pad.mx > 0 ? 1 : 3) : (pad.my > 0 ? 2 : 0);
-    P.moveT += dt; me.running = P.moveT > RUN.after;
-    const n = Math.hypot(pad.mx, pad.my), sp = (me.pspd || speedOf(me)) * (me.running ? RUN.mul : 1) * Math.min(dt, 100) / 1000;
-    netPredMove(w, me, pad.mx / n * sp, pad.my / n * sp);
-    setAnim(me, 'walk', true);
-  } else { P.moveT = 0; me.running = false; setAnim(me, 'idle', true); }
-}
+// (a friend) what their own hero does on their screen before the host answers: netfeel.js netPredStep, netPredStamp
 {
   const base = netGuestFrame;
   netGuestFrame = (game, dt) => {
@@ -316,36 +285,12 @@ function netPredStep(game, dt) {
     return r;
   };
 }
-// (invader) a snapshot doesn't pull their own hero back while they walk or wait for the host to start their move
-{
-  const base = netApply;
-  netApply = (game, w, S, dt) => {
-    const N = game.net, P = N && N.pred, me = P && w && w.player === P.me ? P.me : null;
-    const keep = me && P.mode !== 'host' ? { x: me.x, y: me.y, dir: me.dir, anim: me.anim, t: me.t, loop: me.loop, state: me.state, running: me.running, animMul: me.animMul } : null;
-    const myT = me ? me.t : 0, fresh = N && S !== N.applied;
-    const r = base(game, w, S, dt);
-    if (!me || w.player !== me) return r;
-    if (fresh) {
-      // (the host refused a place: its place stands, and walking on resumes from there)
-      if ((me.rj || 0) !== P.rj) { P.rj = me.rj || 0; P.mode = 'host'; }
-      // (hit, thrown, stunned: the host has them)
-      else if (P.mode === 'walk' && me.pv !== 1) P.mode = 'host';
-      // (the host started the move, or anything else that isn't standing free)
-      else if (P.mode === 'act' && me.state !== 'free') P.mode = 'host';
-    }
-    if (P.mode !== 'host' && keep) { Object.assign(me, keep); return r; }
-    // (the swing the invader's screen started at once runs on with its own clock while the host's is the same swing)
-    if (P.swing) { if (me.anim === P.swing.anim) me.t = Math.max(me.t, myT); else P.swing = null; }
-    return r;
-  };
-}
-
 // ---- 3. STEADY ONLINE PLAY (2026-12-13, the user: "need a list of ways to improve the stability in online game play", then
 // "build it 1-14"). Each part below says which item of that list it is.
 // GAME VERSIONS (item 4): v is the online version this game speaks, min the oldest it still plays with. 2 is the open line and
 // the invader's own steps (2026-12-12); a version 1 game (from before) still plays with it the old way. Raise v when messages
 // change; raise min only when an older game could no longer play along (it is then told to update: tools/serve.py answers 426).
-const NET_PROTO = { v: 3, min: 1 };
+const NET_PROTO = { v: 4, min: 1 };
 // okAt / failAt: the game server's last answer and last failure; outage: the server is down while this device's internet works
 // (the game's own website still answers); hold: how long a hunt or room waits for the server, or for a reopened room, before it is
 // called off (nothing won or lost); drop / brbDrop: how long a silent friend is waited for (one who said they stepped away:
@@ -525,7 +470,7 @@ function netHostOutbox(game, G, sq) {
     const P = N.snap;
     if (s && P) {
       // (a new host, or the first word after coming back: their clock and count start over. Else an older picture come late is left out)
-      if (s.ep !== P.ep || (s.ep === undefined && N.anyNext)) { N.io = null; N.wid = null; N.applied = null; N.pred = null; N.snap = null; netNote('new host heard'); }
+      if (s.ep !== P.ep || (s.ep === undefined && N.anyNext)) { N.io = null; N.ck = null; N.q = null; N.rt = 0; N.lag = 0; N.aq = 0; N.loc = null; N.wid = null; N.applied = null; N.pred = null; N.snap = null; netNote('new host heard'); }
       else if (s.at < P.at) return false;
     }
     if (s) { N.anyNext = false; const re = s.re && s.re[N.gid]; if (re !== undefined && re !== N.re) { N.re = re; N.ack = 0; } }
@@ -630,49 +575,7 @@ const NET_VIS_BUDGET = 9000;
   };
 }
 
-// SMOOTH MOVEMENT (item 11, friend): everyone else is drawn a moment in the past (about 1.6 snapshots, 70-250 ms), sliding between
-// the two snapshots around that moment, so snapshots arriving unevenly on mobile data don't show as jerks. When the snapshots
-// run dry it glides on for at most NETI.ahead ms, then falls back to easing toward the newest place (net.js).
-const NETI = { min: 70, max: 250, ahead: 100, keep: 10, jump: 160, stale: 600 };
-function netInterpNote(N, s) {
-  if (!s || s.at == null || s.away) return;
-  const O = N.io = N.io || { offs: [], gap: 60, last: 0, off: 0 };
-  O.offs.push(performance.now() - s.at); if (O.offs.length > 30) O.offs.shift();
-  O.off = Math.min.apply(null, O.offs);
-  if (O.last && s.at > O.last) O.gap = O.gap * 0.85 + Math.min(1000, s.at - O.last) * 0.15;
-  O.last = s.at;
-}
-{
-  const base = netApply;
-  netApply = (game, w, S, dt) => {
-    const N = game.net, fresh = N && S && S !== N.applied && !S.away;
-    const r = base(game, w, S, dt);
-    netTry('smooth', () => {
-      if (!N || !N.io || !S || S.away) return;
-      if (fresh && S.acts) for (const s of S.acts) {
-        const a = N.acts[s.i]; if (!a) continue;
-        const L = a._smp = a._smp || [], z = L[L.length - 1];
-        if (z && Math.hypot(s.x - z.x, s.y - z.y) > NETI.jump) L.length = 0;
-        if (!z || S.at > z.t) L.push({ t: S.at, x: s.x, y: s.y });
-        if (L.length > NETI.keep) L.shift();
-      }
-      const O = N.io, P = N.pred, mine = P && P.mode !== 'host' ? P.me : null;
-      const rt = performance.now() - O.off - Math.max(NETI.min, Math.min(NETI.max, O.gap * 1.6));
-      for (const a of w.actors) {
-        const L = a._smp; if (!L || L.length < 2 || a === mine) continue;
-        const z = L[L.length - 1]; if (rt - z.t > NETI.stale) continue;
-        if (rt >= z.t) {
-          const y = L[L.length - 2], k = Math.min(NETI.ahead, rt - z.t) / Math.max(1, z.t - y.t);
-          a.x = z.x + (z.x - y.x) * Math.min(1, k); a.y = z.y + (z.y - y.y) * Math.min(1, k); continue;
-        }
-        let i = L.length - 2; while (i > 0 && L[i].t > rt) i--;
-        const p = L[i], q = L[i + 1], k = Math.max(0, Math.min(1, (rt - p.t) / Math.max(1, q.t - p.t)));
-        a.x = p.x + (q.x - p.x) * k; a.y = p.y + (q.y - p.y) * k;
-      }
-    });
-    return r;
-  };
-}
+// (SMOOTH MOVEMENT, item 11, and what a friend's screen shows when: netfeel.js, 2026-12-23)
 
 ;
 // ==== js/nettrade.js ====
@@ -1717,13 +1620,13 @@ for (const k of NSFX.keys) {
   const ns = netSnapshot;
   netSnapshot = (game, w) => { const S = ns(game, w); S.sx = S.away ? [] : NSFX.q.splice(0); NSFX.q.length = 0; return S; };
 }
-// a guest plays each snapshot's sounds once
+// a guest plays each snapshot's sounds once (not those of their own moves, which their screen has played already: netfeel.js nfMuted)
 {
   const na = netApply;
   netApply = (game, w, S, dt) => {
     const fresh = S && S !== game.net.applied && !S.away;
     const r = na(game, w, S, dt);
-    if (fresh && S.sx) for (const [k, v] of S.sx) if (NSFX.keys.includes(k) && SFX[k]) SFX[k](v);
+    if (fresh && S.sx) for (const [k, v] of S.sx) if (NSFX.keys.includes(k) && SFX[k] && !(typeof nfMuted === 'function' && nfMuted(k))) SFX[k](v);
     return r;
   };
 }
@@ -2715,6 +2618,8 @@ function frameBody(now, dt) {
   const asking = typeof zAskUpdate === 'function' && zAskUpdate(game);
   if (m) {
     if (!asking) MAIN_MENU_UPDATE[m.type](game, m, dt);
+    // (2026-12-23, online stability item 14: a friend's bag or map open no longer stops their connection: netfeel.js)
+    if (game.scene === 'world' && game.net && game.net.role === 'guest' && typeof netGuestMenuFrame === 'function') netGuestMenuFrame(game, dt);
     if (game.world && game.scene === 'title') { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
   } else if (game.scene === 'world') { if (game.net && game.net.role === 'guest') netGuestFrame(game, dt); else updateWorldScene(dt); }   // (an online guest only draws the host's world: net.js)
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)

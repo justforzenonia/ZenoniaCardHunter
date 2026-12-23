@@ -950,6 +950,8 @@ function frameBody(now, dt) {
   const asking = typeof zAskUpdate === 'function' && zAskUpdate(game);
   if (m) {
     if (!asking) MAIN_MENU_UPDATE[m.type](game, m, dt);
+    // (2026-12-23, online stability item 14: a friend's bag or map open no longer stops their connection: netfeel.js)
+    if (game.scene === 'world' && game.net && game.net.role === 'guest' && typeof netGuestMenuFrame === 'function') netGuestMenuFrame(game, dt);
     if (game.world && game.scene === 'title') { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
   } else if (game.scene === 'world') { if (game.net && game.net.role === 'guest') netGuestFrame(game, dt); else updateWorldScene(dt); }   // (an online guest only draws the host's world: net.js)
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)

@@ -202,7 +202,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 tk = (q.get('tk') or [''])[0][:12]
                 if old is not None and tk and old.get('tk') == tk and old.get('loading'): return out({ 'room': room, 'boot': NET_BOOT, 'hk': old['hk'] })
                 if old is not None:
-                    if not old.get('raid') or host_quiet(old, now) < 6: return out({ 'error': 'the host is still there', 'loading': bool(old.get('loading')) }, code=409)
+                    if not old.get('raid') or (host_quiet(old, now) < 6 and not given(old, now)): return out({ 'error': 'the host is still there', 'loading': bool(old.get('loading')) }, code=409)
                     ws_close_room(ROOMS.pop(room))
                 if len(ROOMS) >= ROOMS_MAX: return out({ 'error': 'the server is full, try again soon' }, code=503)
                 try: seed = json.loads(body or b'{}').get('seed')
@@ -216,9 +216,11 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     live = sum(1 for g in v['guests'].values() if now - g['seen'] < 20)
                     held = len([t for t in v['raid'].get('held', []) if now - t < 10])
                     return NET_GUESTS - live - held
-                if want and want in ROOMS and ROOMS[want].get('raid') and host_quiet(ROOMS[want], now) < (6 if q.get('q') else 8):   # (q=1: a friend in that room, asking whether its host is gone)
+                if want and want in ROOMS and ROOMS[want].get('raid') and host_quiet(ROOMS[want], now) < (6 if q.get('q') else 8) and not given(ROOMS[want], now):   # (q=1: a friend in that room, asking whether its host is gone)
                     # (gen: which host's room this is, so a friend knows a new one took over; loading: their game is still starting)
                     v = ROOMS[want]; return out({ 'room': want, 'seed': v['raid'].get('seed'), 'n': v['raid'].get('n', 1), 'back': True, 'gen': v.get('gen'), 'loading': bool(v.get('loading')) })
+                # (2026-12-23: asked only about their own room, a friend is never told of another one: they waited for good, and nobody took over)
+                if want and q.get('q'): return out({ 'error': 'that room has no host' }, code=404)
                 open_ = [(k, v) for k, v in ROOMS.items() if v.get('raid') and v['raid'].get('open') and k not in skip and now - v.get('hseen', v['seen']) < 8
                          and net_fits(v.get('proto', (1, 1)), mine_p) and spare(k, v) > 0]
                 if not open_: return out({ 'error': 'no open raid room' }, code=404)
@@ -234,8 +236,14 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 return out({ 'rooms': rooms, 'hunters': hunters })
             if not R: return out({ 'error': 'no such room' }, code=404)
             # (only the host's own calls from here on, by their key)
-            if u.path in ('/net/raidopen', '/net/invopen', '/net/invclose', '/net/hello') or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST') or (u.path == '/net/leave' and (q.get('who') or [''])[0] != 'guest'):
+            if u.path in ('/net/raidopen', '/net/raidgive', '/net/invopen', '/net/invclose', '/net/hello') or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST') or (u.path == '/net/leave' and (q.get('who') or [''])[0] != 'guest'):
                 if not host_key_ok(R, hk): return not_host(R)
+            # (2026-12-23, online stability item 77) POST /net/raidgive?room=R&on=1: the host put the game away in the middle of a fight
+            # and hands the room on: RAID_GIVE seconds later the next hunter may take it. on=0: they are back
+            if u.path == '/net/raidgive' and method == 'POST':
+                if (q.get('on') or [''])[0] == '1': R.setdefault('give', time.time())
+                else: R.pop('give', None)
+                return out({ 'ok': True })
             if u.path == '/net/raidopen' and method == 'POST':
                 try: I = json.loads(body or b'{}')
                 except ValueError: I = {}
@@ -1577,6 +1585,7 @@ def funnel_html(now=None):
 ROOMS_MAX, SHARES_MAX = 300, 2000   # (public server: open rooms and waiting hero codes at once)
 NET_GUESTS = 3   # (four players in a room: the host and three friends)
 NET_BOOT = '%x' % (int.from_bytes(os.urandom(6), 'big'))   # (this start of the server, /net/boot)
+RAID_GIVE = 2.5   # (/net/raidgive)
 RAID_LOAD = 30   # (seconds a hunter who took a raid room over has to start their game: /net/raidtake)
 
 
@@ -1584,6 +1593,9 @@ RAID_LOAD = 30   # (seconds a hunter who took a raid room over has to start thei
 def host_key(body): return os.urandom(8).hex() if net_proto(body)[0] >= 3 else None
 def gen_id(): return os.urandom(4).hex()
 def host_key_ok(R, hk): return (R.get('hk') or '') == (hk or '')
+
+
+def given(R, now): return bool(R.get('give')) and now - R['give'] >= RAID_GIVE
 
 
 def host_quiet(R, now):   # seconds since the host was last heard from; one still starting their game after a take-over counts as there

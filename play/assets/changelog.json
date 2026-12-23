@@ -2,6 +2,48 @@
  "released": [
   {
    "date": "2026-12-23",
+   "build": "1.0.0-20261223055817",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "In a friend's raid your dash, guard, swings, spells and shots now start the moment you press"
+    },
+    {
+     "kind": "changed",
+     "text": "Parry and guard count by what you see on your own screen, also on a slow line"
+    },
+    {
+     "kind": "changed",
+     "text": "The raid boss's blows and warnings match what it does, and shots fly smoothly"
+    },
+    {
+     "kind": "new",
+     "text": "REJOIN YOUR RAID on the hub for 3 minutes if the game closed during a raid"
+    },
+    {
+     "kind": "changed",
+     "text": "If the host leaves in a fight, the next hunter takes over with the whole fight kept"
+    },
+    {
+     "kind": "changed",
+     "text": "Nothing can hurt you while you are disconnected, or for 2 seconds after you are back"
+    },
+    {
+     "kind": "fixed",
+     "text": "Opening your bag no longer cuts you off from the raid"
+    },
+    {
+     "kind": "fixed",
+     "text": "Raid rewards are never lost and never paid twice, whoever hosts"
+    },
+    {
+     "kind": "fixed",
+     "text": "When a raid host vanished while another raid was open, nobody took over"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23",
    "build": "1.0.0-20261223050051",
    "items": [
     {

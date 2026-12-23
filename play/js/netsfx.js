@@ -18,13 +18,13 @@ for (const k of NSFX.keys) {
   const ns = netSnapshot;
   netSnapshot = (game, w) => { const S = ns(game, w); S.sx = S.away ? [] : NSFX.q.splice(0); NSFX.q.length = 0; return S; };
 }
-// a guest plays each snapshot's sounds once
+// a guest plays each snapshot's sounds once (not those of their own moves, which their screen has played already: netfeel.js nfMuted)
 {
   const na = netApply;
   netApply = (game, w, S, dt) => {
     const fresh = S && S !== game.net.applied && !S.away;
     const r = na(game, w, S, dt);
-    if (fresh && S.sx) for (const [k, v] of S.sx) if (NSFX.keys.includes(k) && SFX[k]) SFX[k](v);
+    if (fresh && S.sx) for (const [k, v] of S.sx) if (NSFX.keys.includes(k) && SFX[k] && !(typeof nfMuted === 'function' && nfMuted(k))) SFX[k](v);
     return r;
   };
 }

@@ -1140,11 +1140,11 @@ function orWon(game, w, heroes) {
   // every hunter there: +2 R (ORAID.pay) and the clear time (the friends' in their own save: net.js rewards)
   for (const h of heroes) {
     const dmg = Math.round((R.dmg && R.dmg[h.pid]) || 0);
-    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg, x: ORAID.hpX });
-    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX } }); }
+    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid });
+    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid } }); }
   }
   // (2026-12-23, online stability item 7: a hunter whose signal dropped just before the end fought too: their +2 R waits for them)
-  { const M = game.net.mem || {}, now = performance.now(); for (const gid in M) { const Q = M[gid], dmg = Math.round((R.dmg && R.dmg[gid]) || 0); if (!dmg || !Q.rw || now - Q.at > ORAID.padHold) continue; Q.rwSeq = (Q.rwSeq || 0) + 1; Q.rw.push({ n: Q.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX } }); } }
+  { const M = game.net.mem || {}, now = performance.now(); for (const gid in M) { const Q = M[gid], dmg = Math.round((R.dmg && R.dmg[gid]) || 0); if (!dmg || !Q.rw || now - Q.at > ORAID.padHold) continue; Q.rwSeq = (Q.rwSeq || 0) + 1; Q.rw.push({ n: Q.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid } }); } }
   netApi('raidrec', { ms, names, x: ORAID.hpX }).then(r => { R.rec = r; }).catch(() => {});
   w.flash = { t: 0, dur: 900, col: '#ffffff' };
   orSay(game, `${OR_BOSS.name} FALLS in ${orFmt(ms)} · +${ORAID.pay} R for every hunter`);
@@ -1291,7 +1291,7 @@ function orView(game) {
   };
 }
 // the order friends take over the room in if the host goes (orHandOff): the lowest player number first
-const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => a.slot - b.slot).map(G => G.gid);
+const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => (a.inp && a.inp.brb ? 1 : 0) - (b.inp && b.inp.brb ? 1 : 0) || a.slot - b.slot).map(G => G.gid);
 
 // ---- JOINING: a friend's hero drops onto a free pad (or the one they had, coming back within a minute)
 {
@@ -1639,8 +1639,9 @@ function orHandOff(game, N) {
   game.toast('The host is gone · the room passes to the next hunter', OR_BOSS.col);
 }
 // when the host was last known to be there: their last picture, or the moment this hunter's own signal came back
-const orHostHeard = N => Math.max(N.orAt || N.orJoinAt || 0, N.orLineAt || 0);
-const orTakeAfter = N => (!N.orAt ? ORAID.hear : N.snap && N.snap.brb ? ORAID.takeBrb : ORAID.take);
+// (giveAt: a host who put the game away in a fight has handed the room on: nethand.js)
+const orHostHeard = N => N.giveAt || Math.max(N.orAt || N.orJoinAt || 0, N.orLineAt || 0);
+const orTakeAfter = N => (N.giveAt ? ORAID.takeGive : !N.orAt ? ORAID.hear : N.snap && N.snap.brb ? ORAID.takeBrb : ORAID.take);
 function orGuestWatch(game, dt) {
   const N = game.net; if (!N || N.role !== 'guest' || !game.oraidGuest || N.lost) return;
   const now = performance.now();
@@ -1654,13 +1655,14 @@ function orGuestWatch(game, dt) {
   if (!N.orAt && now - N.orJoinAt > ORAID.hear * 4) { N.orJoinAt = now; if (orAnew(game)) return; }
   if (!N.orHand) { if (now - orHostHeard(N) > orTakeAfter(N)) orHandOff(game, N); return; }
   const H = N.orHand;
-  if (N.orAt > H.at) { N.orHand = null; netNote('host back'); return; }   // (the host's pictures come again: theirs or the new host's)
+  if (N.orAt > H.at && !N.giveAt) { N.orHand = null; netNote('host back'); return; }   // (the host's pictures come again: theirs or the new host's)
   if (H.busy || (H.findT -= dt) > 0) return;
   // (is the room there, and whose is it? A new host's: back in as the same player, once, and their game is given time to start.
   // Nobody's: the next in line takes it, each hunter's turn ORAID.turn after the one before, so one who is gone too is passed over)
   H.findT = 1500; H.busy = true;
   netApi(`raidfind?want=${N.room}&q=1&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
-    H.busy = false; if (game.net !== N || N.orHand !== H || !r.back) return;
+    if (!r.back) throw 404;   // (another room's: their own has no host. An older server answers so)
+    H.busy = false; if (game.net !== N || N.orHand !== H) return;
     H.free = 0; if (r.loading) H.wait = true;
     // (taken, and this hunter had asked for it: perhaps the yes got lost, so asked once more; a no means it is somebody else's)
     if (r.loading && H.tk && H.own !== r.gen) { H.own = r.gen; orTake(game, N, H); return; }
@@ -1757,8 +1759,9 @@ function orTake(game, N, H) {
     // (what the new host's game carries on from: the boss's health and the clock as this screen last saw them)
     const V = N.or || {}, rs = { ph: V.ph, frac: V.bh ? V.bh[0] / Math.max(1, V.bh[1]) : 1, t: V.t || 0, names: Object.entries(V.names || {}).filter(e => e[0] !== 'h').map(e => e[1]), dmg: {}, hk: r.hk };
     for (const [k, nm] of Object.entries(V.names || {})) rs.dmg[nm] = (V.dmg && V.dmg[k]) || 0;
+    if (typeof nhBeforeTake === 'function') nhBeforeTake(game, N, rs);   // (the whole fight, and this hunter's own rewards: nethand.js)
     try { sessionStorage.setItem('zch_oraid_resume', JSON.stringify(rs)); } catch (e) {}
-    saveGame(mine); N.lost = 1;
+    saveGame(netMine(game)); N.lost = 1;
     location.href = zchHref(`index.html?oraidown=${r.room}&seed=${WORLD_SEED}`);
   }).catch(e => {
     netNote('take-over not answered', String(e && e.message || e));

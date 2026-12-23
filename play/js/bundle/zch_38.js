@@ -997,8 +997,9 @@ function orscTick(w, b, dt) {
     const S = X.S; S.t = X.t = (X.t || 0) + dt;
     if (S.t < S.warn) { const k = S.t / S.warn; b.scale = X.base * (1 + ORSC.rear * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2)); return; }
     if (!X.out) { X.out = true; b.scale = X.base; w.shake = Math.max(w.shake || 0, 3); }
+    // (2026-12-23: a friend is met by the wave where their own screen shows it, a moment behind: netfeel.js nfBack)
     const r = (S.t - S.warn) / 1000 * ORSC.speed;
-    for (const h of orHeroes(window.GAME, w)) if (!X.done.has(h.pid) && orscDist(S, h.a.x, h.a.y) <= r) { X.done.add(h.pid); orscHit(w, h.a); }
+    for (const h of orHeroes(window.GAME, w)) if (!X.done.has(h.pid) && orscDist(S, h.a.x, h.a.y) <= r - (h.G && typeof nfBack === 'function' ? nfBack(h.G) / 1000 * ORSC.speed : 0)) { X.done.add(h.pid); orscHit(w, h.a); }
     X.r = r; if (S.t >= S.dur) b.scream = null;
     return;
   }

@@ -269,6 +269,8 @@ function netGuestProfile(game, gid, prof) {
   keepFightState(o, a);   // (mid-Layer, on cooldown or at the wheel: carries on, main.js)
   for (const b of a.sup || []) a.passives[b.k] = (a.passives[b.k] || 0) + b.v; if (a.kiSurge) kiSurgeStat(a, 2);   // (as refreshPlayer does)
   Object.assign(a, { coop2: true, netGid: gid, pvp: 1, marker: o.marker, label: o.label, netId: o.netId, coopDown: o.coopDown, vLook: o.vLook, vShieldS: o.vShieldS });
+  // (2026-12-23: these were lost, and with the first two the friend's right to walk on their own screen: netlink.js netPredTake)
+  for (const k of ['oraid', 'invader', 'hushT', 'dead']) if (o[k] !== undefined) a[k] = o[k];
   a.hp = o.dead ? 0 : Math.max(1, Math.round(a.maxHp * o.hp / Math.max(1, o.maxHp))); a.mp = Math.min(a.maxMp, o.mp);
   w.actors[i] = a;
 }
@@ -493,7 +495,8 @@ function netGuestPoll(game, dt) {
 function netGuestSnap(game, N, s) {
   if (!s || (N.snap && s.at === N.snap.at)) return false;
   // (pushed snapshots can come two in one frame: the words, numbers and sounds of one not drawn yet ride on in the next)
-  const P = N.snap; if (P && P !== N.applied && !P.away && !s.away) { if (P.fl && P.fl.length) s.fl = P.fl.concat(s.fl || []); if (P.sx && P.sx.length) s.sx = P.sx.concat(s.sx || []); }
+  // (2026-12-23: each waits its turn now, and hands them on itself when it is passed over: netfeel.js nfJoin)
+  const P = N.snap; if (typeof nfJoin !== 'function' && P && P !== N.applied && !P.away && !s.away) { if (P.fl && P.fl.length) s.fl = P.fl.concat(s.fl || []); if (P.sx && P.sx.length) s.sx = P.sx.concat(s.sx || []); }
   N.snap = s; N.trades = s.trades || []; N.duel = s.duel || null; N.pqShown = s.pq || []; N.heard = performance.now(); N.slow = false; netTradeOffered(game); netDuelHeard(game, s); netChatFromSnap(game, s);
   return true;
 }
@@ -555,6 +558,8 @@ function netHostHome(game, w, key, owner) {
 }
 // between snapshots the guest ages the effects itself, so they play smoothly and vanish on time
 function netAgeVis(w, dt) {
+  // (2026-12-23: a shot flies on by itself along its line, netfeel.js; it used to stand still between two pictures)
+  if (w.projs && w.projs.length && typeof nfFly === 'function') { for (const p of w.projs) nfFly(p, dt); w.projs = w.projs.filter(p => p.life > 0); }
   for (const k in NET_VIS) {
     const L = w[k], life = NET_VIS[k]; if (!L || !L.length || !life) continue;
     for (const o of L) { o.t = (o.t || 0) + dt; if (k === 'particles') { o.x += (o.vx || 0) * dt / 1000; o.y += (o.vy || 0) * dt / 1000; } }

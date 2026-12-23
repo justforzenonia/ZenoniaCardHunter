@@ -10,7 +10,7 @@
 // Used by inventory.js (sell / discard), soulawaken.js (awaken), levelsell.js (level-card sale), bigsummon.js (melt) and
 // market.js (quick sell); J3 the rest (2026-11-27): soulengrave.js (engraving), soulframes.js (Soul Frames) and the fusion altar
 // (its wrapper at the end of this file). While the panel is up, the menu under it gets no input (the wrappers at the end of this file).
-const ZASK = { cur: null, w: 340, h: 124, guard: 150 };
+const ZASK = { cur: null, w: 340, h: 124, guard: 150, tapGuard: 350 };
 const zAskRare = c => !!(c && typeof RARE !== 'undefined' && (c.tier || 0) >= RARE.from);
 // o: { title, name, lines: [up to three short lines], yes, no, col, onYes, onNo }
 function zAsk(o) {
@@ -29,6 +29,8 @@ function zAskUpdate(game) {
   A.idle = 0;
   const eat = () => { pressed.clear(); typed.length = 0; mouse.click = false; };
   if (performance.now() - A.at < ZASK.guard) { eat(); return true; }   // (the press or tap that opened it never answers it)
+  // (2026-12-23: a quick double tap on a row opened the panel and its second tap answered it: a tap this soon is let go)
+  if (performance.now() - A.at < ZASK.tapGuard) mouse.click = false;
   const Y = zAskBtn(0), N = zAskBtn(1), B = zAskBox();
   let pick = null;
   if (clicked(Y.x, Y.y, Y.w, Y.h)) pick = 0;

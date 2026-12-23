@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-23",
+   "build": "1.0.0-20261223032033",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "The Raid Trader's BUY box and the raid room's LEAVE box stay open until you answer, so you can buy and leave again"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23",
    "build": "1.0.0-20261223022244",
    "items": [
     {

@@ -2601,8 +2601,12 @@ function frameBody(now, dt) {
   FRAME_STEP = 'update';
   if (!game.menu && game.scene === 'hub') game.menu = hubMenu();   // closing Deck / Summon / Versus returns to the hub
   const m = game.menu;
+  // (2026-12-23, the user: "when i tape buy it double or triple clicks talking to merchant in raid room so i cant buy anything": the
+  // YES / NO box was only answered by the screens that asked for it; the Raid Trader and the raid room never did, so it shut by itself.
+  // Here it is answered over every menu, and over the world with no menu open: what is under it gets none of this frame's taps and keys)
+  const asking = typeof zAskUpdate === 'function' && zAskUpdate(game);
   if (m) {
-    MAIN_MENU_UPDATE[m.type](game, m, dt);
+    if (!asking) MAIN_MENU_UPDATE[m.type](game, m, dt);
     if (game.world && game.scene === 'title') { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
   } else if (game.scene === 'world') { if (game.net && game.net.role === 'guest') netGuestFrame(game, dt); else updateWorldScene(dt); }   // (an online guest only draws the host's world: net.js)
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)

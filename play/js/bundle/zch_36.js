@@ -855,7 +855,8 @@ const kpkAltarBase = (pr, m) => { if (m.result || m.fail || m.anim > 0 || m.guid
 //           A fallen hunter stays down until a friend holds Enter beside them (or a Revive Card: the Raid Trader). All down:
 //           the raid is lost. The boss falls: everyone +1 R, the clear time, the week's record.
 //   AFTER   back in the room with the same party, ready for another go.
-const ORAID = { resumeWait: 20000, take: 6000, turn: 8000, wait: 60000, min: 2, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 300000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
+// (solo: the user, 2026-12-22: "let solo start after 45 seconds": a lone hunter may START ALONE after 45 s; 2 or 3 still wait 60 s)
+const ORAID = { resumeWait: 20000, take: 6000, turn: 8000, wait: 60000, solo: 45000, min: 1, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 300000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
   fadeOut: 450, fadeIn: 700 };
 const OR_BOSS = { id: 'ash', sp: '001', name: 'The Ashen Behemoth', el: 'ice', col: '#5ae8d8', h: 67, scale: 1.9, hp: 60, atk: 0.1 };   // (2026-12-22: 2.4 -> 1.9, the user: "to much on screen")
 const OR_PADS = [[12, 17], [15, 17], [18, 17], [21, 17]];   // (tiles: under ARENA2's two start marks and between them)
@@ -1018,13 +1019,14 @@ function orTick(game, w, dt) {
   }
   if (R.ph === 'wait') {
     // (a lone host looks for a room with more hunters every few seconds and moves into it, so two never wait apart)
-    if (n === 1 && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
+    // (not once a lone hunter's own start is counting down)
+    if (n === 1 && !(R.cd > 0) && !R.go && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
     const all = n > 0 && heroes.every(h => R.ready[h.pid]);
     if (R.cd > 0) {
       if (!all || n < ORAID.min) { R.cd = 0; orSay(game, 'Someone is not ready · the countdown stops'); }
       else if ((R.cd -= dt) <= 0) { R.cd = 0; R.goAt = now; }
     } else if (all && n >= ORAID.max) { R.cd = ORAID.count; orSay(game, 'Four hunters ready · the gate opens in 3'); }
-    else if (all && n >= ORAID.min && R.go) { R.cd = ORAID.count; orSay(game, `${n} hunters ready · the gate opens in 3`); }
+    else if (all && n >= ORAID.min && R.go) { R.cd = ORAID.count; orSay(game, n === 1 ? 'Ready alone · the gate opens in 3' : `${n} hunters ready · the gate opens in 3`); }
     R.go = false;
   } else if (R.ph === 'fight') {
     const m = w.orBoss;
@@ -1046,6 +1048,8 @@ function orHeroes(game, w) {
 }
 function orSay(game, s) { const w = game.world; if (w && w.oraid) { w.oraid.say = { s, at: performance.now(), n: (w.oraid.say ? w.oraid.say.n : 0) + 1 }; } game.toast(s, OR_BOSS.col); }
 function orFetchRec(R) { netApi('raidrec').then(r => { R.rec = r; }).catch(() => {}); }
+// how long a room waits before its host may start short of four: alone 45 s, two or three 60 s
+const orStartAfter = n => (n === 1 ? ORAID.solo : ORAID.wait);
 function orMerge(game, w) {
   const N = game.net; if (!N || N.orMerging) return; N.orMerging = true;
   netApi(`raidfind?not=${N.room}&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
@@ -1212,7 +1216,7 @@ function orView(game) {
       hp: Object.fromEntries(hs.map(h => [h.pid, [Math.max(0, Math.round(h.a.hp)), h.a.maxHp, h.a.dead ? 1 : 0]])), dmg: R.dmg,
       rg: Object.fromEntries(hs.map(h => [h.pid, typeof pearlRg === 'function' ? pearlRg(h.pid === 'h' ? game.profile : h.G && h.G.prof) : 0]).filter(q => q[1])),
       t: R.ph === 'fight' ? now - R.t0 : R.ph === 'won' ? R.won : now - R.since, bh: m ? [Math.max(0, Math.round(m.hp)), m.maxHp] : null, cd: R.cd, rec: R.rec, won: R.won, me: 'h',
-      may: R.ph === 'wait' && hs.length >= ORAID.min && hs.length < ORAID.max && now - R.since >= ORAID.wait, wait: Math.max(0, ORAID.wait - (now - R.since)), say: R.say, rage: R.rage, tr: R.goAt || ((R.ph === 'won' || R.ph === 'lost') && R.backT < ORAID.fadeOut) ? 1 : 0, resume: R.resume ? Math.max(0, ORAID.resumeWait - (now - R.resume.at)) : 0 };
+      may: R.ph === 'wait' && hs.length >= ORAID.min && hs.length < ORAID.max && now - R.since >= orStartAfter(hs.length), wait: Math.max(0, orStartAfter(hs.length) - (now - R.since)), say: R.say, rage: R.rage, tr: R.goAt || ((R.ph === 'won' || R.ph === 'lost') && R.backT < ORAID.fadeOut) ? 1 : 0, resume: R.resume ? Math.max(0, ORAID.resumeWait - (now - R.resume.at)) : 0 };
   }
   if (N && N.role === 'guest' && N.or) return Object.assign({}, N.or, { me: N.gid, t: N.or.t + (performance.now() - (N.orAt || performance.now())) * (N.or.ph === 'fight' || N.or.ph === 'wait' ? 1 : 0) });
   return null;
@@ -1413,7 +1417,8 @@ function orHud(game, w, now) {
     goldText('RAID ROOM', VW / 2, 19, 10, { spacing: 1 });
     const allR = V.n > 0 && pids.every(k => V.ready[k]);
     const line = V.resume ? `The fight carries on when the party is back · ${Math.ceil(V.resume / 1000)} s` : V.cd > 0 ? `The gate opens in ${Math.ceil(V.cd / 1000)}` : V.n >= ORAID.max ? (allR ? 'Everyone is ready' : 'Four hunters · press READY') :
-      V.may ? (allR ? `The host may start with ${V.n}` : `${V.n} hunters · ready up to start`) : `Waiting for hunters · ${V.n} of 4${V.n >= ORAID.min ? ` · start with ${V.n} in ${Math.ceil(V.wait / 1000)} s` : ''}`;
+      V.may ? (V.n === 1 ? (allR ? 'You may start alone' : 'Alone · ready up to start') : allR ? `The host may start with ${V.n}` : `${V.n} hunters · ready up to start`) :
+      `Waiting for hunters · ${V.n} of 4${V.n >= ORAID.min ? ` · ${V.n === 1 ? 'start alone' : `start with ${V.n}`} in ${Math.ceil(V.wait / 1000)} s` : ''}`;
     text(line, VW / 2, 34, V.cd > 0 ? '#ffd23f' : '#ffffff', 8);
     const R = V.rec, mine = orState(game.profile).best;
     text(`Week's record ${R && R.wbest ? orFmt(R.wbest.ms) : '—'}  ·  Your best ${mine ? orFmt(mine) : '—'}`, VW / 2, 47, '#c9c1a8', 7);
@@ -1427,7 +1432,7 @@ function orHud(game, w, now) {
     // the buttons
     const me = V.ready[V.me];
     if (!V.resume) popupButton({ ...OR_BTN.ready, label: me ? '✓ READY  [Y]' : 'READY  [Y]', primary: !me, col: me ? '#8fffd0' : OR_BOSS.col }, now);
-    if (V.may && game.net.role === 'host') popupButton({ ...OR_BTN.start, label: `START WITH ${V.n}  [G]`, primary: true, col: '#ffd23f' }, now);
+    if (V.may && game.net.role === 'host') popupButton({ ...OR_BTN.start, label: V.n === 1 ? 'START ALONE  [G]' : `START WITH ${V.n}  [G]`, primary: true, col: '#ffd23f' }, now);
   } else {
     // the boss bar and the clock, top centre
     const bh = V.bh, k = bh ? Math.max(0, bh[0] / Math.max(1, bh[1])) : V.ph === 'won' ? 0 : 1;

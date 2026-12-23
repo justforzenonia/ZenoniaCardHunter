@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-22",
+   "build": "1.0.0-20261222224302",
+   "items": [
+    {
+     "kind": "new",
+     "text": "You can start an Online Raid alone: after 45 seconds of waiting, press START ALONE (G) and face a boss sized for one"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-22",
    "build": "1.0.0-20261222213434",
    "items": [
     {

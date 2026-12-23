@@ -103,7 +103,7 @@ async function rankCall(path, body) {
 //   COLLECTION  the Monster Book (book.js pr.book pages out of every species): /rank/score board=book
 //   HUNTERS     Invaders and Defenders, the invasion boards as before (invasion.js INV_BOARDS, /invboard/)
 // A score board's SHARE sends your number as it is now; SHARE AGAIN sends a newer one. ←→ (or Q / E) change the group, Tab the board.
-const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'rdmg', 'rtime'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
+const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
 const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
 const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
 const RK_BOARDS = {
@@ -113,7 +113,8 @@ const RK_BOARDS = {
   arena: { chip: 'Arena', sub: 'The best Ranked Arena points, against CPU rivals', mine: pr => pr.pvp ? Math.max(pr.pvp.best || 0, pr.pvp.rp || 0) : 0, fmt: n => `${n} RP`, need: 'Win a Ranked Arena match to join' },
   // (2026-12-22, raid update item 9: the online raid's two boards; rtime ranks the lowest time first, tools/serve.py SCORE_LOW)
   rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
-  rtime: { chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && pr.oraid.best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
+  // (rtime4, 2026-12-23: the boss has four times the health, so its clear times are a board of their own; the old one is kept, unshown)
+  rtime4: { chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && typeof orState === 'function' && orState(pr).best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
   book: { chip: 'Monster Book', sub: 'Monster Book pages: every species defeated', mine: pr => rkBookPages(pr), tot: rkBookTot, fmt: (n, t) => t ? `${n} / ${t}` : `${n} pages`, need: 'Defeat a monster to fill your first page' },
   inv: { chip: 'Invaders', sub: 'The most successful invasions of other worlds', inv: true },
   def: { chip: 'Defenders', sub: 'The most living invaders defeated in their own world', inv: true },

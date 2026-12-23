@@ -1795,6 +1795,7 @@ function lagRowLabel() {
   if (LAG.code) return `Sent · code ${LAG.code}`;
   if (!LAG.frames) { let e = false; try { e = (localStorage.getItem('zch_rifterr') || '[]').length > 2; } catch (x) {} if (e) return 'A raid error was kept · press to send'; }
   if (!LAG.frames && LAGE.list.length) return 'An error was kept · press to send';
+  if (!LAG.frames && typeof netCareAny === 'function' && netCareAny()) return 'Your online play was noted · press to send';
   if (!LAG.frames) return SET.lagRec ? 'Recording · play a little first' : 'Turn LAG REPORT on first';
   return LAG.hitches ? `${LAG.hitches} slow moment${LAG.hitches === 1 ? '' : 's'} · press to send` : 'Smooth so far · press to send';
 }
@@ -2084,6 +2085,8 @@ function lagReport() {
   try { if (typeof BG_TUNE !== 'undefined') { rep.bgTune = {}; for (const k in BG_TUNE.s) { const s = BG_TUNE.s[k]; rep.bgTune[k] = [s.n, s.steps, +s.worst.toFixed(1)]; } } } catch (e) {}
   // (2026-11-30: the errors the rift guard caught in a raid, the tower or a rift (riftguard.js), so a player's black screen can be traced)
   try { const E = JSON.parse(localStorage.getItem('zch_rifterr') || '[]'); if (E.length) rep.riftErr = E; } catch (e) {}
+  // (2026-12-23: what the connection did, netcare.js)
+  try { const N = typeof netCareReport === 'function' && netCareReport(); if (N) rep.net = N; } catch (e) {}
   // (2026-12-19: every uncaught error, LAGE above)
   if (LAGE.list.length) rep.frameErr = LAGE.list.map(({ k, ...e }) => e);
   // (the server takes 200 KB at most: the oldest hitches go first)
@@ -2108,7 +2111,7 @@ function lagSend() {
   if (LAG.busy) return;
   // (a caught raid or tower error is worth sending even with nothing recorded: riftguard.js)
   let riftErr = false; try { riftErr = (localStorage.getItem('zch_rifterr') || '[]').length > 2; } catch (e) {}
-  if (!LAG.frames && !riftErr && !LAGE.list.length) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
+  if (!LAG.frames && !riftErr && !LAGE.list.length && !(typeof netCareAny === 'function' && netCareAny())) return G.toast(SET.lagRec ? 'Play a little first: nothing is recorded yet' : 'Turn LAG REPORT on and play a little first', '#ffc8b0');
   const body = JSON.stringify(lagReport());
   if (LAG.copyNext) {
     return lagCopy(body).then(ok => { if (ok) LAG.copyNext = false; G.toast(ok ? 'Report copied: paste it in a message' : 'Copying did not work here: try again in a moment', ok ? '#8fffd0' : '#ffb070'); });

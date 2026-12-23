@@ -7,7 +7,7 @@
 //                then stands again whole. And the debuffs its blows leave are doubled: burn and poison hurt twice as much, the
 //                timed ones (freeze, shock, crack, slow) last twice as long. The scream's silence stays 10 s.
 // A fight carried on by a new host starts with the shield down.
-const ORSH = { size: 0.03, back: 25000, x: 2, col: '#bff4ff' };
+const ORSH = { size: 0.015, back: 25000, x: 2, col: '#bff4ff' };
 const orHalf = b => !!b && (b.orOwe || 0) >= 1;   // (orscream.js: the marks passed; it stays so though the boss heals a little)
 function orshTick(w, b, dt) {
   if (!b.orSh) {

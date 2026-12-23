@@ -16,15 +16,18 @@ const NET = { send: 60, poll: 50, hello: 400, inSend: 50, lerp: 0.35, near: { x:
 // (2026-12-08, invasion audit: every call now gives up after a while, so one request lost when a phone swaps Wi-Fi for mobile
 // data can't hold the polling (N.busy) for minutes and freeze the hunt. The frequent calls (keys, snapshots, hellos) give up
 // after 8 s; the rest (opening a room, joining) wait 45 s, long enough for the free server to wake up)
-const NET_TIMEOUT = { fast: 8000, slow: 45000 };
+// (2026-12-23: 4 s: a request sent into a dead connection held up the ones that would have got through)
+const NET_TIMEOUT = { fast: 4000, slow: 45000 };
 const netApi = (path, body) => {
+  // (2026-12-23: a host's calls carry their room's key, netlink.js HOST KEY)
+  if (typeof netKeyed === 'function') path = netKeyed(path);
   // (2026-12-12, invasion lag: a guest's keys and messages go over the fast connection when it is up, netlink.js)
   if (body !== undefined && typeof netWsIn === 'function') { const sent = netWsIn(path, body); if (sent) return sent; }
   const ac = typeof AbortController === 'function' ? new AbortController() : null, ms = /^(in|snap|hello)\?/.test(path) ? NET_TIMEOUT.fast : NET_TIMEOUT.slow;
   const tm = ac ? setTimeout(() => ac.abort(), ms) : 0, opt = body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) };
   if (ac) opt.signal = ac.signal;
   // (2026-12-13, online stability: every answer and failure is noted, netlink.js netSaw: whether the server is down, a room gone)
-  const saw = (st, j) => { try { if (typeof netSaw === 'function') netSaw(path, st, j); } catch (e) {} };
+  const t0 = performance.now(), saw = (st, j) => { try { if (typeof netSaw === 'function') netSaw(path, st, j, performance.now() - t0); } catch (e) {} };
   return fetch(srvUrl('net/' + path), opt).then(r => { if (!r.ok) { saw(r.status); return Promise.reject(r.status); } return r.json().then(j => { saw(r.status, j); return j; }); }, e => { saw(0); throw e; }).finally(() => clearTimeout(tm));
 };
 // ONE PART AT A TIME (2026-12-13, online stability): a part of online play that throws is noted once a minute in the console and
@@ -156,7 +159,7 @@ function netHost(game, m) {
   const pr = game.profile; m.msg = 'Opening a room…'; netDataPaths();   // (the shared-data table, built now rather than mid-fight)
   netApi('host', { seed: WORLD_SEED, profile: pr }).then(r => {
     game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false };
-    addEventListener('pagehide', () => navigator.sendBeacon(srvUrl('net/leave?room=' + r.room)));   // (closing the game closes the room, so the guests hear at once)
+    addEventListener('pagehide', () => navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + r.room))));   // (closing the game closes the room, so the guests hear at once)
     game.closeMenu(); game.goTown('home'); game.toast(`Room ${r.room} is open: up to ${NET.maxGuests} friends join with this code`, '#8fd8ff');   // (outside your front door: friends can only walk in out of doors)
   }).catch(() => { m.msg = srvBase() ? `Could not open a room: ${srvHost()} did not answer · try again in a minute` : 'Could not open a room (is the game served by tools/serve.py?)'; });
 }
@@ -164,10 +167,11 @@ const netGuestList = game => game.net && game.net.role === 'host' ? Object.value
 const netGuestActor = (w, gid) => w && w.actors.find(a => a.netGid === gid && !a.remove);
 // each host world frame (main.js): learn who joined, read everyone's keys, send the world
 function netHostTick(game, w, dt) {
-  const N = game.net; if (!N || N.role !== 'host') return;
+  const N = game.net; if (!N || N.role !== 'host' || N.taken) return;
   N.pollT -= dt; N.sendT -= dt; N.helloT -= dt;
   // (2026-12-13: a room gone because the game server restarted is opened again with the same code, netlink.js netRoomGone)
-  const lost = e => { if (e === 404 && game.net === N) { if (typeof netRoomGone === 'function') netRoomGone(game, N); else netRoomLost(game); } };   // (the room is gone: the server restarted or it sat idle too long)
+  // (2026-12-23: 409, someone else hosts this room now, netlink.js netTaken)
+  const lost = e => { if (e === 409 && game.net === N) { netTaken(game, N); return; } if (e === 404 && game.net === N) { if (typeof netRoomGone === 'function') netRoomGone(game, N); else netRoomLost(game); } };   // (the room is gone: the server restarted or it sat idle too long)
   if (N.helloT <= 0 && !N.hbusy) {   // (who is in: a new friend can arrive at any time)
     N.helloT = NET.hello; N.hbusy = true;
     // (2026-12-12, invasion lag: friends already in the room are named in 'known', so the server leaves their whole profile out of
@@ -203,7 +207,7 @@ function netHostTick(game, w, dt) {
   // (2026-12-08: one snapshot on its way at a time, so a slow upload can't pile them up and starve the polls)
   // (2026-12-12: over the fast connection each snapshot is pushed at once; one is skipped only while the last ones are still
   // leaving a slow phone, so they never pile up)
-  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (N.ws.bufferedAmount < NETWS.maxBuf) netWsSnap(N, JSON.stringify(netSnapshot(game, w))); }
+  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (!netLineBusy(N)) netWsSnap(N, JSON.stringify(netSnapshot(game, w))); else netStat('skip'); }
   else if (N.sendT <= 0 && !N.sendBusy) { N.sendT = NET.send; N.sendBusy = true; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost).finally(() => { N.sendBusy = false; }); }
 }
 // one message from a friend (their keys, a trade move, a chat line), whichever way it came: the keys poll or the fast connection
@@ -216,7 +220,7 @@ function netHostInput(game, G, i) {
   if (i.mx === undefined) return;
   // (an invader's own place on their screen, netlink.js: taken before the keys, so a swing starts where they stood)
   if (i.px != null && typeof netPredTake === 'function') netPredTake(game, G, i);
-  G.inp = i; if (i.ack) G.rw = G.rw.filter(e => e.n > i.ack); if (i.prof) netGuestProfile(game, G.gid, i.prof); for (const k of ['atk', 'dash', 'layer', 'fsel', 'veh']) if (i[k]) G.edges[k] = true; (i.spell || []).forEach((s, j) => { if (s) G.edges['s' + j] = true; });
+  G.inp = i; if (i.ack && netAckOk(G, i)) G.rw = G.rw.filter(e => e.n > i.ack); if (i.prof) netGuestProfile(game, G.gid, i.prof); for (const k of ['atk', 'dash', 'layer', 'fsel', 'veh']) if (i[k]) G.edges[k] = true; (i.spell || []).forEach((s, j) => { if (s) G.edges['s' + j] = true; });
 }
 // a friend is in: they get the lowest free player number (2 to 4) and walk in beside you
 function netGuestJoined(game, gid, prof) {
@@ -444,12 +448,12 @@ function netGuestBoot(game) {
   netApi('join?room=' + room, { profile: game.profile }).then(r => {
     const gid = r.gid, IN = `in?room=${room}&gid=${gid}`;
     game.profile.coopLast = { room, at: Date.now() };   // (REJOIN in the menu; saved with the first save below)
-    game.net = { role: 'guest', room, gid, IN, snap: null, acts: {}, held: {}, sendT: 0, pollT: 0, busy: false, seen: false, ack: 0, myClock: game.profile.clock, heard: performance.now() };
+    game.net = { role: 'guest', room, gid, IN, gen: r.gen, snap: null, acts: {}, held: {}, sendT: 0, pollT: 0, busy: false, seen: false, ack: 0, myClock: game.profile.clock, heard: performance.now() };
     game.closeMenu(); game.world = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 }); game.world.actors = []; game.scene = 'world'; game.net.wObj = game.world;   // (the one world a guest may be in: changed only by following the host)
     game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
     addEventListener('pagehide', () => { if (!game.net.lost) navigator.sendBeacon(srvUrl(`net/leave?who=guest&gid=${gid}&room=${room}`)); });   // (closing the tab steps out of the room at once)
     setInterval(() => { const M = game.net; if (M && !M.lost && performance.now() - (M.sentAt || 0) > 900) { M.sentAt = performance.now(); netApi(IN, { mx: 0, my: 0, ack: M.ack }).catch(() => {}); } }, 1000);   // (a heartbeat while this tab is in the background and draws no frames, so the host doesn't think you left)
-  }).catch(e => { game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
+  }).catch(e => { if (typeof orJoinFailed === 'function' && orJoinFailed(game, e)) return; game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
   delete game.profile.invasion;
   return true;
 }
@@ -480,10 +484,10 @@ function netGuestFrame(game, dt) {
 function netGuestPoll(game, dt) {
   const N = game.net; N.pollT -= dt;
   // (2026-12-12: on the fast connection the snapshots come pushed, netlink.js; only the host going quiet is watched for here)
-  if (N.wsUp) { if (!N.slow && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } return; }
+  if (N.wsUp) { if (!N.slow && !game.oraidGuest && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } return; }
   if (N.pollT > 0 || N.busy) return;
   N.pollT = NET.poll; N.busy = true;
-  netApi('snap?room=' + N.room).then(s => { if (!netGuestSnap(game, N, s) && !N.slow && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } }).catch(e => { if (e === 404 && !N.lost) { if (typeof netGuestRoomGone === 'function') netGuestRoomGone(game, N, 404); else { N.lost = 1; game.toast('The host closed the room · back to the title', '#ff9a8a'); } } }).finally(() => { N.busy = false; });
+  netApi('snap?room=' + N.room).then(s => { if (!netGuestSnap(game, N, s) && !N.slow && !game.oraidGuest && performance.now() - N.heard > NET.stale) { N.slow = true; game.toast('The host is not responding…', '#ffb07a'); } }).catch(e => { if (e === 404 && !N.lost) { if (typeof netGuestRoomGone === 'function') netGuestRoomGone(game, N, 404); else { N.lost = 1; game.toast('The host closed the room · back to the title', '#ff9a8a'); } } }).finally(() => { N.busy = false; });
 }
 // a new snapshot from the host, polled or pushed: kept as the one to draw (true), or false when it brings nothing new
 function netGuestSnap(game, N, s) {

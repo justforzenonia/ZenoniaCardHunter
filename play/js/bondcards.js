@@ -27,11 +27,11 @@ const BOND_MAIN = [
 ];
 // what comes with it, every time
 const BOND_RIDER = [
-  { word: 'Ember', col: '#ff8a4a', el: 'fire', text: 'burns monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'fire', a.atk)) },
+  { word: 'Ember', col: '#ff8a4a', el: 'fire', text: 'burns monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'fire', a.atk, a)) },
   { word: 'Frost', col: '#9fe8ff', el: 'ice', text: 'slows monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => { m.status.slow = Math.max(m.status.slow || 0, 3000); }) },
-  { word: 'Storm', col: '#ffe86a', el: 'lightning', text: 'jolts monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'lightning', a.atk)) },
-  { word: 'Venom', col: '#9ae04a', el: 'poison', text: 'poisons monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'poison', a.atk)) },
-  { word: 'Stone', col: '#d8b888', el: 'earth', text: 'cracks monsters\' armour', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'earth', a.atk)) },
+  { word: 'Storm', col: '#ffe86a', el: 'lightning', text: 'jolts monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'lightning', a.atk, a)) },
+  { word: 'Venom', col: '#9ae04a', el: 'poison', text: 'poisons monsters nearby', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'poison', a.atk, a)) },
+  { word: 'Stone', col: '#d8b888', el: 'earth', text: 'cracks monsters\' armour', run: (w, a) => bondFoes(w, a, 80).forEach(m => applyStatus(m, 'earth', a.atk, a)) },
   { word: 'Blood', col: '#ff6a7a', el: 'dark', text: 'heals them 8%', run: (w, a) => heal(w, a, a.maxHp * 0.08) },
   { word: 'Star', col: '#c8b8ff', el: 'holy', text: 'gives you 5% MP', run: (w, a) => { a.owner.mp = Math.min(a.owner.maxMp, a.owner.mp + a.owner.maxMp * 0.05); } },
   { word: 'Gale', col: '#8fffd0', el: 'wind', text: 'blows monsters back', run: (w, a) => bondFoes(w, a, 80).forEach(m => { const d = Math.hypot(m.x - a.x, m.y - a.y) || 1; m.vx = (m.x - a.x) / d * 160; m.vy = (m.y - a.y) / d * 160; }) },

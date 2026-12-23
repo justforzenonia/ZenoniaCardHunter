@@ -91,6 +91,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 except OSError: NET_IPS = []
             ips = NET_IPS
             return out({ 'ips': ips if self.server.server_address[0] == '0.0.0.0' and not PUBLIC else [], 'port': self.server.server_address[1] })
+        if u.path == '/net/raidrec': r = raid_records(body if method == 'POST' else None, self.server.server_address[1]); return out(r, code=400 if 'error' in r else 200)
+        # (2026-12-23, online stability item 5, two hosts at once) hk: the host's key, given when a room is opened or taken over and
+        # sent with every call only its host may make. A host who was away while a friend took the room over has the old key: told so
+        # (409), instead of both games running the fight. A game from before keys sends none: to it the room is gone (404).
+        hk = (q.get('hk') or [''])[0]
+        def not_host(R): return None if host_key_ok(R, hk) else out({ 'error': 'not the host' }, code=409 if hk else 404)
         with NET_LOCK:
             for k in [k for k, v in ROOMS.items() if time.time() - v['seen'] > 600]: ws_close_room(ROOMS.pop(k))   # (rooms nobody has touched for 10 minutes close)
             if u.path == '/net/host' and method == 'POST':
@@ -100,8 +106,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 want = (q.get('want') or [''])[0].upper()
                 code = want if len(want) == 4 and want.isalpha() and want not in ROOMS else ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(4))
                 while code in ROOMS: code = ''.join(random.choice('ABCDEFGHJKLMNPQRSTUVWXYZ') for _ in range(4))
-                ROOMS[code] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': time.time(), 'proto': net_proto(body) }
-                return out({ 'room': code, 'boot': NET_BOOT })
+                # (a room opened again: its newcomers' numbers start higher, so none gets the number of a friend still finding their way back)
+                ROOMS[code] = { 'info': body, 'guests': {}, 'next': 20 if want else 0, 'snap': b'null', 'seen': time.time(), 'proto': net_proto(body), 'hk': host_key(body), 'gen': gen_id() }
+                return out({ 'room': code, 'boot': NET_BOOT, 'hk': ROOMS[code]['hk'] })
             # INVASIONS (js/invasion.js, 2026-12-01): a host who signed the Pact of the Gods marks their room open to invaders
             #   GET /net/invfind?lv=L[&not=ROOM][&claim=1] -> {room, seed, name, lv} the open world waiting longest, for an invader of level L
             #   (404: none). claim=1 (2026-12-04, the background search): the world is held for that invader for 20 s, so two
@@ -179,28 +186,40 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             #        want=ROOM: that room, open or mid-fight, for a hunter coming back after a lost connection. 404: none.
             #        A room handed out is held for that hunter 10 s, so two searching at once never both take its last place.
             #   POST /net/raidopen?room=R {open, n, since}  ·  GET /net/raidcount -> {rooms, hunters}
-            #   GET  /net/raidrec -> {week, wbest, best}  ·  POST /net/raidrec {ms, names}   the fastest clears (this week, ever)
+            #   GET  /net/raidrec -> {week, wbest, best, x}  ·  POST /net/raidrec {ms, names, x}   the fastest clears (this week, ever)
+            #        (2026-12-23: the boss got four times the health, RAID_X. Its clears are kept on their own; one from an older game,
+            #        with the small boss, isn't taken. The old records stay under the old key, zch_raidrec)
             # (2026-12-22, online raid) POST /net/raidtake?room=R {seed, profile} -> {room, boot}: the host of raid room R left or went
             # silent (6 s), so the next hunter in line takes the room over under the same code and the rest of the party rejoin it.
             # 409 while R's host is still there. Raid rooms only (a gone room is taken as new).
+            # (2026-12-23, online stability item 9) the hunter taking over reloads their game, which takes a phone 10-20 s: they have
+            # RAID_LOAD to be heard from, and if that fails, the next in line may take it. It used to be refused for 10 minutes, as a
+            # room just taken over had no 'raid' mark yet.
             if u.path == '/net/raidtake' and method == 'POST':
                 now = time.time(); old = ROOMS.get(room)
                 if len(room) != 4 or not room.isalpha(): return out({ 'error': 'bad room' }, code=400)
+                # (tk: the same hunter asking again, as the answer never reached them)
+                tk = (q.get('tk') or [''])[0][:12]
+                if old is not None and tk and old.get('tk') == tk and old.get('loading'): return out({ 'room': room, 'boot': NET_BOOT, 'hk': old['hk'] })
                 if old is not None:
-                    if not old.get('raid') or now - old.get('hseen', old['seen']) < 6: return out({ 'error': 'the host is still there' }, code=409)
+                    if not old.get('raid') or host_quiet(old, now) < 6: return out({ 'error': 'the host is still there', 'loading': bool(old.get('loading')) }, code=409)
                     ws_close_room(ROOMS.pop(room))
                 if len(ROOMS) >= ROOMS_MAX: return out({ 'error': 'the server is full, try again soon' }, code=503)
-                ROOMS[room] = { 'info': body, 'guests': {}, 'next': 0, 'snap': b'null', 'seen': now, 'hseen': now, 'proto': net_proto(body) }
-                return out({ 'room': room, 'boot': NET_BOOT })
+                try: seed = json.loads(body or b'{}').get('seed')
+                except (ValueError, AttributeError): seed = None
+                ROOMS[room] = { 'info': body, 'guests': {}, 'next': old['next'] if old else 20, 'snap': b'null', 'seen': now, 'hseen': now, 'proto': net_proto(body), 'hk': host_key(body), 'gen': gen_id(), 'loading': True, 'tk': tk,
+                                'raid': { 'open': False, 'n': 1, 'seed': seed, 'since': now, 'held': [] } }
+                return out({ 'room': room, 'boot': NET_BOOT, 'hk': ROOMS[room]['hk'] })
             if u.path == '/net/raidfind':
-                now = time.time(); mine_p = net_proto_q(q); want = (q.get('want') or [''])[0].upper(); skip = (q.get('not') or [''])[0].upper()
+                now = time.time(); mine_p = net_proto_q(q); want = (q.get('want') or [''])[0].upper(); skip = set((q.get('not') or [''])[0].upper().split(','))
                 def spare(k, v):
                     live = sum(1 for g in v['guests'].values() if now - g['seen'] < 20)
                     held = len([t for t in v['raid'].get('held', []) if now - t < 10])
                     return NET_GUESTS - live - held
-                if want and want in ROOMS and ROOMS[want].get('raid') and now - ROOMS[want].get('hseen', ROOMS[want]['seen']) < 8:
-                    v = ROOMS[want]; return out({ 'room': want, 'seed': v['raid'].get('seed'), 'n': v['raid'].get('n', 1), 'back': True })
-                open_ = [(k, v) for k, v in ROOMS.items() if v.get('raid') and v['raid'].get('open') and k != skip and now - v.get('hseen', v['seen']) < 8
+                if want and want in ROOMS and ROOMS[want].get('raid') and host_quiet(ROOMS[want], now) < (6 if q.get('q') else 8):   # (q=1: a friend in that room, asking whether its host is gone)
+                    # (gen: which host's room this is, so a friend knows a new one took over; loading: their game is still starting)
+                    v = ROOMS[want]; return out({ 'room': want, 'seed': v['raid'].get('seed'), 'n': v['raid'].get('n', 1), 'back': True, 'gen': v.get('gen'), 'loading': bool(v.get('loading')) })
+                open_ = [(k, v) for k, v in ROOMS.items() if v.get('raid') and v['raid'].get('open') and k not in skip and now - v.get('hseen', v['seen']) < 8
                          and net_fits(v.get('proto', (1, 1)), mine_p) and spare(k, v) > 0]
                 if not open_: return out({ 'error': 'no open raid room' }, code=404)
                 k, v = sorted(open_, key=lambda e: (-e[1]['raid'].get('n', 1), e[1]['raid'].get('since') or now))[0]
@@ -213,33 +232,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     if v['raid'].get('open'): rooms += 1
                     hunters += 1 + sum(1 for g in v['guests'].values() if now - g['seen'] < 5)
                 return out({ 'rooms': rooms, 'hunters': hunters })
-            if u.path == '/net/raidrec':
-                global RAIDREC
-                f = os.path.join(ROOT, 'saves', 'raid_record_%d.json' % self.server.server_address[1]); wk = int(time.time() // 604800)
-                if RAIDREC is None:
-                    RAIDREC = {}
-                    try:
-                        if KV_URL: v = kv(['GET', 'zch_raidrec']); RAIDREC = json.loads(v) if v else {}
-                        elif os.path.exists(f): RAIDREC = json.load(open(f, encoding='utf-8'))
-                    except Exception: RAIDREC = {}
-                if RAIDREC.get('week') != wk: RAIDREC['week'] = wk; RAIDREC['wbest'] = None
-                if method == 'POST':
-                    try: E = json.loads(body or b'{}'); ms = int(E.get('ms') or 0); names = [str(x)[:24] for x in (E.get('names') or [])][:4]
-                    except (ValueError, TypeError, AttributeError): return out({ 'error': 'bad record' }, code=400)
-                    if not (20000 <= ms <= 3600000) or not names: return out({ 'error': 'bad record' }, code=400)
-                    rec = { 'ms': ms, 'names': names, 'at': int(time.time()) }; changed = False
-                    for key in ('wbest', 'best'):
-                        if not RAIDREC.get(key) or ms < RAIDREC[key]['ms']: RAIDREC[key] = rec; changed = True
-                    if changed:
-                        try:
-                            if KV_URL: kv(['SET', 'zch_raidrec', json.dumps(RAIDREC)])
-                            else:
-                                os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
-                                with open(tmp, 'w', encoding='utf-8') as o: json.dump(RAIDREC, o)
-                                os.replace(tmp, f)
-                        except Exception as e: print('raid record not saved:', e, flush=True)
-                return out({ 'week': wk, 'wbest': RAIDREC.get('wbest'), 'best': RAIDREC.get('best') })
             if not R: return out({ 'error': 'no such room' }, code=404)
+            # (only the host's own calls from here on, by their key)
+            if u.path in ('/net/raidopen', '/net/invopen', '/net/invclose', '/net/hello') or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST') or (u.path == '/net/leave' and (q.get('who') or [''])[0] != 'guest'):
+                if not host_key_ok(R, hk): return not_host(R)
             if u.path == '/net/raidopen' and method == 'POST':
                 try: I = json.loads(body or b'{}')
                 except ValueError: I = {}
@@ -258,7 +254,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             R['seen'] = time.time(); G = R['guests']
             # (2026-12-08: hseen is when the HOST last called (hello, its keys poll, a snapshot): an invader is only offered a world
             # whose host spoke in the last 8 s; a guest still polling a room whose host closed the game no longer keeps it 'open')
-            if u.path == '/net/hello' or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST'): R['hseen'] = time.time()
+            if u.path == '/net/hello' or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST'): R['hseen'] = time.time(); R.pop('loading', None)
             live = { k: g for k, g in G.items() if time.time() - g['seen'] < 5 }   # (a guest counts as there while their keys keep coming)
             # (2026-12-13: a friend whose phone lost its signal keeps their place 20 s, like an invader, so they can come back as the
             # same player; the host's game waits 15 s for them, js/net.js NET.drop)
@@ -283,7 +279,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if back: new = back; R['next'] = max(R['next'], int(back[1:]))
                 else: R['next'] += 1; new = 'g%d' % R['next']
                 G[new] = { 'hello': body, 'inq': [], 'seen': time.time(), 'inv': b'"invasion":1' in body }   # (inv: an invader, js/invasion.js)
-                return out({ 'ok': True, 'gid': new, 'boot': NET_BOOT, 'hp': list(R.get('proto', (1, 1))) })
+                return out({ 'ok': True, 'gid': new, 'boot': NET_BOOT, 'hp': list(R.get('proto', (1, 1))), 'gen': R.get('gen') })
             # (2026-12-12, invasion lag: friends the host already has, named in known=g1,g2, come without their whole profile;
             # ws:1 marks a friend on the open line, /net/ws)
             if u.path == '/net/hello':
@@ -318,6 +314,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     #   GET /net/ws?room=R&gid=G    a friend's line: each message from it is their keys (pushed to the host's line, or queued for
     #                               /net/in when the host has none); to it come the host's snapshots
     # 'p' is a keep-alive and is dropped. A friend slow to read gets the newest snapshot, not a pile of old ones.
+    # (2026-12-23, online stability items 2, 15 and 34) p=1, a game that asks "still there?": 'P12' is answered {"pong":12} at once, so
+    # it knows its ping and notices a dead line in seconds. A friend's says how many snapshots they have ('P12:340'): no more than
+    # WS_AHEAD are ever on their way to them, so a slow phone is never sent the past, only the newest once it has caught up.
     def _ws(self):
         import base64, hashlib, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
@@ -330,6 +329,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         with NET_LOCK:
             R = ROOMS.get(room)
             if not R or (gid and gid not in R['guests']): return self.send_error(404)
+            if not gid and not host_key_ok(R, (q.get('hk') or [''])[0]): return self.send_error(409)
         accept = base64.b64encode(hashlib.sha1((key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
         self.close_connection = True
         # (2026-12-13: messages squeezed when the browser offers it (permessage-deflate): a snapshot is ~75% smaller (5.8 KB to 1.5 KB measured). Each one on
@@ -350,12 +350,18 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             old = holder.get('ws'); holder['ws'] = c
             if gid: g['seen'] = time.time()
         if old: old.close()
-        if gz: c.send(b'{"z":1}')
+        if (q.get('p') or [''])[0] == '1': c.send(b'{"z":%d,"pp":1}' % (1 if gz else 0))
+        elif gz: c.send(b'{"z":1}')
         try:
             while c.open:
                 op, data = ws_read(self.rfile, BODY_MAX, c)
                 if op is None: break
                 if data == b'p': continue
+                if op == 1 and data[:1] == b'P' and len(data) < 40:   # (no lock: a busy room never makes a ping look slow)
+                    n, _, got = data[1:].partition(b':')
+                    if got.isdigit(): c.ack(int(got))
+                    if n.isdigit(): c.send(b'{"pong":' + n + b'}')
+                    continue
                 # (a squeezed snapshot from the host: unsqueezed once here, for games that can't and for the requests fallback)
                 packed = None
                 if op == 2:
@@ -372,7 +378,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     if not gid and R.get('ws') is not c: break
                     R['seen'] = now
                     if not gid:
-                        R['hseen'] = now; R['snap'] = data
+                        R['hseen'] = now; R['snap'] = data; R.pop('loading', None)
                         keep = b'"host":{' in data
                         for g in R['guests'].values():
                             w_ = g.get('ws')
@@ -1088,6 +1094,7 @@ import threading, time
 ROOMS, NET_LOCK, NET_IPS = {}, threading.Lock(), None
 INV_PAIRS = {}   # (pairs kept apart after a cross back: (cid, cid) sorted -> {until, done}, /net/invpair)
 INV_SEEKERS = {}   # (the invaders' line: sid -> {lv, since, seen, not}, /net/invfind)
+RAID_X, RAID_KEY = 4, 'zch_raidrec_x4'
 RAIDREC = None   # (the fastest online raid clears, this week and ever: /net/raidrec, loaded on first use)
 SHARES = {}   # (moving a hero: code -> (profile bytes, expiry), _save /save/share)
 SAVE_LOCK = threading.Lock()
@@ -1248,11 +1255,12 @@ def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most
 
 # the score boards (2026-12-12): the most each may hold, and the least play time one step of it takes (a loose check: a number far
 # beyond what that much play could earn is turned down). Each keeps its best SCORE_KEEP heroes.
-SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'rdmg': 100000000, 'rtime': 3600000 }
-SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'rdmg': 0, 'rtime': 0 }
+SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'rdmg': 100000000, 'rtime': 3600000, 'rtime4': 3600000 }
+SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'rdmg': 0, 'rtime': 0, 'rtime4': 0 }
 # (2026-12-22, raid update item 9: two online-raid boards in the POWER group. rdmg: the most damage one hero dealt in one raid fight;
 # rtime: the fastest raid clear in ms, where LOWER is better (SCORE_LOW), and no clear is under RTIME_MIN.)
-SCORE_LOW = { 'rtime' }
+# (2026-12-23: rtime4 is the same board for the boss with four times the health; rtime is kept for games not updated yet)
+SCORE_LOW = { 'rtime', 'rtime4' }
 RTIME_MIN = 20000
 SCORE_KEEP = 300
 SCORE_MEM = None
@@ -1266,7 +1274,7 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
     if nv * SCORE_MS[board] > pm + 60000: return 'bad entry'
     if board == 'asc' and nv and lv < 100: return 'bad entry'
-    if board == 'rtime' and nv < RTIME_MIN: return 'bad entry'
+    if board in SCORE_LOW and nv < RTIME_MIN: return 'bad entry'
     E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
     rg = rank_rg(req)
     if rg: E['rg'] = rg
@@ -1324,7 +1332,8 @@ LAG_KEYS = ('v', 'build', 'live', 'apk', 'at', 'recMs', 'runs', 'app', 'device',
 # (2026-12-22, lag report ERFDP8: the fields js/lagreport.js added later were dropped here, so no report ever carried them: the
 # heat and graphics probes (2026-12-12), the ground painter's steps (bgTune, 2026-11-30), the rift guard's kept error (riftErr,
 # 2026-11-30) and the frame errors (frameErr, 2026-12-19). Kept now, each only as the kind of value the game sends.)
-LAG_MORE = { 'probes': list, 'probeEvery': (int, float), 'pressureApi': bool, 'batteryApi': bool, 'bgTune': dict, 'riftErr': list, 'frameErr': list }
+LAG_MORE = { 'probes': list, 'probeEvery': (int, float), 'pressureApi': bool, 'batteryApi': bool, 'bgTune': dict, 'riftErr': list, 'frameErr': list,
+             'net': dict }   # (net: the connection's own notes, js/netcare.js, 2026-12-23)
 
 
 def lag_ok(what, ip, now):
@@ -1568,6 +1577,64 @@ def funnel_html(now=None):
 ROOMS_MAX, SHARES_MAX = 300, 2000   # (public server: open rooms and waiting hero codes at once)
 NET_GUESTS = 3   # (four players in a room: the host and three friends)
 NET_BOOT = '%x' % (int.from_bytes(os.urandom(6), 'big'))   # (this start of the server, /net/boot)
+RAID_LOAD = 30   # (seconds a hunter who took a raid room over has to start their game: /net/raidtake)
+
+
+# THE HOST'S KEY (2026-12-23, online stability item 5): see hk in _net. Games on online version 3 or later get one.
+def host_key(body): return os.urandom(8).hex() if net_proto(body)[0] >= 3 else None
+def gen_id(): return os.urandom(4).hex()
+def host_key_ok(R, hk): return (R.get('hk') or '') == (hk or '')
+
+
+def host_quiet(R, now):   # seconds since the host was last heard from; one still starting their game after a take-over counts as there
+    q = now - R.get('hseen', R['seen'])
+    return max(0, q - (RAID_LOAD - 6)) if R.get('loading') else q
+
+
+# THE FASTEST RAID CLEARS (/net/raidrec). (2026-12-23, online stability item 44: they were kept and saved inside NET_LOCK, so every
+# room stood still while the storage answered, up to 8 s, just as a raid was cleared. They have their own lock now, and the saving
+# is done by a thread of its own, the newest state only.)
+RAIDREC_LOCK, RAIDREC_SAVE = threading.Lock(), { 'busy': False, 'again': False }
+
+
+def raid_records(body, port):   # body: a clear to add (POST), or None -> what /net/raidrec answers
+    import json
+    global RAIDREC
+    f = os.path.join(ROOT, 'saves', 'raid_record_x%d_%d.json' % (RAID_X, port)); wk = int(time.time() // 604800)
+    with RAIDREC_LOCK:
+        if RAIDREC is None:
+            RAIDREC = {}
+            try:
+                if KV_URL: v = kv(['GET', RAID_KEY]); RAIDREC = json.loads(v) if v else {}
+                elif os.path.exists(f): RAIDREC = json.load(open(f, encoding='utf-8'))
+            except Exception: RAIDREC = {}
+        if RAIDREC.get('week') != wk: RAIDREC['week'] = wk; RAIDREC['wbest'] = None
+        if body is not None:
+            try: E = json.loads(body or b'{}'); ms = int(E.get('ms') or 0); names = [str(x)[:24] for x in (E.get('names') or [])][:4]
+            except (ValueError, TypeError, AttributeError): return { 'error': 'bad record' }
+            if not (20000 <= ms <= 3600000) or not names: return { 'error': 'bad record' }
+            rec = { 'ms': ms, 'names': names, 'at': int(time.time()) }; changed = False
+            for key in (('wbest', 'best') if E.get('x') == RAID_X else ()):
+                if not RAIDREC.get(key) or ms < RAIDREC[key]['ms']: RAIDREC[key] = rec; changed = True
+            if changed:
+                if RAIDREC_SAVE['busy']: RAIDREC_SAVE['again'] = True
+                else: RAIDREC_SAVE['busy'] = True; threading.Thread(target=raid_records_save, args=(f,)).start()
+        return { 'week': wk, 'wbest': RAIDREC.get('wbest'), 'best': RAIDREC.get('best'), 'x': RAID_X }
+
+
+def raid_records_save(f):
+    import json
+    while True:
+        with RAIDREC_LOCK: RAIDREC_SAVE['again'] = False; s = json.dumps(RAIDREC)
+        try:
+            if KV_URL: kv(['SET', RAID_KEY, s])
+            else:
+                os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+                with open(tmp, 'w', encoding='utf-8') as o: o.write(s)
+                os.replace(tmp, f)
+        except Exception as e: print('raid record not saved:', e, flush=True)
+        with RAIDREC_LOCK:
+            if not RAIDREC_SAVE['again']: RAIDREC_SAVE['busy'] = False; return
 
 
 # GAME VERSIONS (2026-12-13, js/netlink.js NET_PROTO): each game says which online version it speaks (v) and the oldest it can
@@ -1592,6 +1659,7 @@ def net_fits(a, b):   # two games can play together when each is at least the ot
 # THE OPEN LINE's plumbing (NoCache._ws, 2026-12-12)
 import collections, socket, struct, zlib
 WS_SQUEEZE, WS_LEVEL = 200, 5   # (messages this big or bigger are squeezed, at this zlib level: quick, most of the gain)
+WS_AHEAD = 12   # (snapshots on their way to a friend at most, about 0.7 s of play: _ws, p=1)
 WS_IDLE = 120   # (seconds a line may stay silent before it is closed; the game sends a keep-alive every 20 s)
 
 
@@ -1599,6 +1667,7 @@ class WsConn:
     """One open line. send() never waits on the network: a writer thread of its own does the sending."""
     def __init__(self, sock, deflate=False):
         self.sock, self.open, self.q, self.latest, self.deflate, self.z = sock, True, collections.deque(), None, deflate, False
+        self.sent, self.got = 0, None   # (snapshots sent, and how many the friend says they have: None until they say so)
         self.cv = threading.Condition()
         threading.Thread(target=self._write, daemon=True).start()
 
@@ -1608,12 +1677,17 @@ class WsConn:
             if latest:
                 # (a slow reader gets the newest snapshot only; one carrying the profiles is never dropped: the game sends those
                 # only when they change, js/netlink.js. keep: said by the caller, for a squeezed one)
-                if self.latest is not None and self.latest[2]: self.q.append(self.latest[:2])
+                if self.latest is not None and self.latest[2]: self.q.append(self.latest[:2] + (True,))
                 self.latest = (op, data, (b'"host":{' in data) if keep is None else keep)
             else:
                 if len(self.q) >= 200: self.q.popleft()
-                self.q.append((op, data))
+                self.q.append((op, data, False))
             self.cv.notify()
+
+    def ack(self, n):   # (the friend has n snapshots)
+        with self.cv: self.got = min(n, self.sent); self.cv.notify()
+
+    def _full(self): return self.got is not None and self.sent - self.got >= WS_AHEAD
 
     def close(self):
         with self.cv:
@@ -1625,12 +1699,13 @@ class WsConn:
     def _write(self):
         while True:
             with self.cv:
-                while self.open and not self.q and self.latest is None: self.cv.wait()
+                while self.open and not self.q and (self.latest is None or self._full()): self.cv.wait()
                 if not self.open: return
                 items = list(self.q); self.q.clear()
-                if self.latest is not None: items.append(self.latest[:2]); self.latest = None
+                if self.latest is not None and not self._full(): items.append(self.latest[:2] + (True,)); self.latest = None
+                self.sent += sum(1 for x in items if x[2])
             try:
-                for op, d in items: self.sock.sendall(ws_frame(d, op, self.deflate and op == 1 and len(d) >= WS_SQUEEZE))
+                for op, d, _ in items: self.sock.sendall(ws_frame(d, op, self.deflate and op == 1 and len(d) >= WS_SQUEEZE))
             except OSError:
                 self.close(); return
 
@@ -1710,10 +1785,20 @@ if __name__ == '__main__':
     # address (RENDER_EXTERNAL_URL); one server awake all month is 744 of the free plan's 750 hours.
     self_url = os.environ.get('RENDER_EXTERNAL_URL', '').rstrip('/')
     if PUBLIC and self_url:
-        import threading, time, urllib.request
+        import json, threading, time, urllib.request
+        # (2026-12-23, moving to a nearer region: the 750 free hours are for all servers together, so only the one the website names in
+        # its server.json (tools/deploy_github.py) keeps itself awake; after a move the old one falls asleep by itself. No answer or
+        # no such file: awake, as before)
+        site = os.environ.get('ZCH_SITE', 'https://justforzenonia.github.io/ZenoniaCardHunter/').rstrip('/')
+        def chosen():
+            try:
+                with urllib.request.urlopen('%s/server.json?t=%d' % (site, time.time()), timeout=30) as r: v = json.loads(r.read()).get('server')
+                return not v or v.rstrip('/') == self_url
+            except Exception: return True
         def stay_awake():
             while True:
                 time.sleep(600)
+                if not chosen(): continue
                 try: urllib.request.urlopen(self_url + '/health', timeout=60).read()
                 except Exception: pass
         threading.Thread(target=stay_awake, daemon=True).start()

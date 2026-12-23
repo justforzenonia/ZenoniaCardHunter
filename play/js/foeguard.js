@@ -81,7 +81,7 @@ function foeRushHit(world, att, def, opts, dd) {
 function foeGuardHit(world, att, def, opts) {
   const tx = att.x - def.x, ty = att.y - def.y, tl = Math.hypot(tx, ty) || 1, f = FG_FACE[def.dir] || FG_FACE[2];
   if ((tx * f[0] + ty * f[1]) / tl < FOEGUARD.front) return false;   // from the side or behind: the shield doesn't cover it
-  const dmg = Math.max(1, Math.round(opts.base * FOEGUARD.chip * 100 / (100 + (def.def || 0) * 4)));
+  const cr = critRoll(critTick(att)), dmg = Math.max(1, Math.round(opts.base * FOEGUARD.chip * (cr ? 2 : 1) * 100 / (100 + (def.def || 0) * 4)));   // (a chip rolls the hunter's crit too: combat.js critHero)
   if (dmg >= def.hp) return false;   // (a blow that would finish it goes through)
   def.hp -= dmg; if (def.dummy && typeof dummyHit === 'function') dummyHit(world, def, dmg);   // (the training board counts it: training.js)
   const hx = def.x + f[0] * 10, hy = def.y - 12 + f[1] * 6;
@@ -97,7 +97,7 @@ function foeGuardHit(world, att, def, opts) {
     foeGuardCredit(world, att);
     return true;
   }
-  floatText(world, def.x, def.y - 34, `${dmg} GUARDED`, '#b8c8d8', 8);
+  floatText(world, def.x, def.y - 34, `${dmg}${cr ? '!' : ''} GUARDED`, cr ? '#ffd23f' : '#b8c8d8', 8);
   impactBurst(world, hx, hy, '#d8e4f0', 6, tx || 1, ty);
   world.hitStop = Math.max(world.hitStop, 40);
   if (typeof SFX !== 'undefined') SFX.block();

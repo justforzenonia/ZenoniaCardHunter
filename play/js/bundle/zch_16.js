@@ -1159,7 +1159,7 @@ REACT_CHIPS.CHAIN = ['#ffd23f', ['.##..', '#..#.', '.##.#', '..#..', '.#.##']]; 
     if (!a || a.kind !== 'player' || a.castSlot == null || !sp || sp.sup) return cs(world, a, sp, link, boost);
     const now = performance.now(), C = a.cardChain;
     const n = C && now - C.at <= CHAIN.window && C.n < 3 ? C.n + 1 : 1;
-    if (n >= 2) chainSure(world, C.last);   // the card before: its status lands for sure on what it hit
+    if (n >= 2) chainSure(world, C.last, a);   // the card before: its status lands for sure on what it hit
     const same = n >= 2 && C.last && C.last.el === sp.el;   // RESONANCE: the same element again rings truer (for one-element decks)
     const mul = (n === 3 ? CHAIN.finish : n === 2 ? CHAIN.second : 1) * (same ? CHAIN.resonance : 1);
     a.cardChain = { n: n === 3 ? 0 : n, at: now, slot: a.castSlot, last: { el: sp.el, base: sp.power, foes: new Set(), t0: now } };
@@ -1185,12 +1185,12 @@ REACT_CHIPS.CHAIN = ['#ffd23f', ['.##..', '#..#.', '.##.#', '..#..', '.#.##']]; 
   guardTick = (world, a, dt) => { const r = gt(world, a, dt); if (a.kind === 'player' && a.cardChain) { a.chainLeft = a.cardChain.n ? Math.max(0, CHAIN.window - (performance.now() - a.cardChain.at)) : 0; a.chainN = a.chainLeft > 0 ? a.cardChain.n : 0; } return r; };
 }
 // the status of the card before, made sure on each foe it hit (unless the foe already carries it)
-function chainSure(world, L) {
+function chainSure(world, L, by) {
   if (!L || !CHAIN.statusEls.includes(L.el)) return;
   for (const f of L.foes) {
     if (f.dead) continue; f.status = f.status || {};
     const key = { fire: 'burn', ice: 'freeze', lightning: 'shock', earth: 'crack', poison: 'poison' }[L.el], v = f.status[key];
-    if (!(v && (typeof v === 'number' ? v > 0 : v.t > 0))) applyStatus(f, L.el, L.base);
+    if (!(v && (typeof v === 'number' ? v > 0 : v.t > 0))) applyStatus(f, L.el, L.base, by);
   }
 }
 function chainShow(world, a, n, same) {

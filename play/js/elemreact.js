@@ -29,7 +29,7 @@ function elemReact(world, att, def, opts) {
   }
   if (el === 'fire' && s.crack > 0) {   // MAGMA: set after the hit, so the hit's own fire status can't overwrite it (combat.js applyStatus)
     s.crack = 0; at('MAGMA'); const M = EREACT.magma, dps = opts.base * M.dps;
-    world.timers.push({ t: 0, fn: () => { if (!def.dead) { def.status = def.status || {}; def.status.burn = { t: M.t, dps }; } } });
+    world.timers.push({ t: 0, fn: () => { if (!def.dead) { def.status = def.status || {}; def.status.burn = { t: M.t, dps, cc: critTick(att) }; } } });
     return opts;
   }
   if (el === 'ice' && s.burn) { s.burn = null; at('STEAM'); world.timers.push({ t: 0, fn: () => { if (!def.dead) { def.state = 'hurt'; def.stun = Math.max(def.stun || 0, EREACT.steamStun); } } }); return opts; }
@@ -41,12 +41,12 @@ function elemReact(world, att, def, opts) {
   }
   if (el === 'wind' && s.burn) {
     at('WILDFIRE'); const R = EREACT.wildfire;
-    for (const o of enemiesOf(world, att)) if (o !== def && !o.dead && Math.hypot(o.x - def.x, o.y - def.y) < R.r) { o.status = o.status || {}; o.status.burn = { t: s.burn.t, dps: s.burn.dps }; }
+    for (const o of enemiesOf(world, att)) if (o !== def && !o.dead && Math.hypot(o.x - def.x, o.y - def.y) < R.r) { o.status = o.status || {}; o.status.burn = { t: s.burn.t, dps: s.burn.dps, cc: critTick(att) }; }
     return opts;
   }
   if (el === 'wind' && s.poison && s.poison.t > 0) {   // MIASMA: the poison drifts to the foes around (a foe already worse off keeps its own)
     at('MIASMA'); const R = EREACT.miasma, P = s.poison;
-    for (const o of enemiesOf(world, att)) if (o !== def && !o.dead && o.kind === 'monster' && Math.hypot(o.x - def.x, o.y - def.y) < R.r) { o.status = o.status || {}; const q = o.status.poison; if (!q || q.dps * q.t < P.dps * P.t) o.status.poison = { t: P.t, dps: P.dps }; }
+    for (const o of enemiesOf(world, att)) if (o !== def && !o.dead && o.kind === 'monster' && Math.hypot(o.x - def.x, o.y - def.y) < R.r) { o.status = o.status || {}; const q = o.status.poison; if (!q || q.dps * q.t < P.dps * P.t) o.status.poison = { t: P.t, dps: P.dps, cc: critTick(att) }; }
     return opts;
   }
   return opts;

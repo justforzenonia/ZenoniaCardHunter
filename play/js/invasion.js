@@ -115,7 +115,7 @@ function invOpen(game, quiet) {
     if (!game.inv) { netApi('leave?room=' + r.room, {}).catch(() => {}); return; }
     game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false };
     game.inv.mine = true;
-    addEventListener('pagehide', () => { if (game.net && game.net.room === r.room) navigator.sendBeacon(srvUrl('net/leave?room=' + r.room)); });
+    addEventListener('pagehide', () => { if (game.net && game.net.room === r.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + r.room))); });
     sealed();
   }).catch(() => {
     if (!game.inv) return;

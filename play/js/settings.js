@@ -88,7 +88,19 @@ const srvNeeded = () => !/^https?:$/.test(location.protocol) || ['localhost', ''
 // THE PUBLIC GAME SERVER (2026-11-19, the user's website): tools/build_release.py --server URL puts the website's address in
 // window.ZCH_SERVER, so the website, a copy on another host and the phone app all meet there for co-op, the market and hero
 // codes. A GAME SERVER set in SETTINGS still wins. A home PC's address (an IP) is plain http on port 8766; a name is https.
-const srvBase = () => { const s = SET.server || window.ZCH_SERVER || ''; return !s ? '' : /^https?:\/\//i.test(s) ? s.replace(/\/+$/, '') : `http://${s}`; };
+// WHERE THE SERVER IS (2026-12-23, ONLINE_STABILITY_LIST.md item 61): the website's server.json names the game server (tools/
+// deploy_github.py), so it can move to a nearer place without a new app. Read at each start and kept for the next one; taken at once
+// unless a room is open. Only https, only in the published game; no answer: the last known one, else the one built in.
+const ZSRV = { url: '', store: 'zch_srv', ok: u => typeof u === 'string' && /^https:\/\/[a-z0-9.-]+$/i.test(u) };
+if (window.ZCH_SERVER) {
+  try { const u = localStorage.getItem(ZSRV.store); if (ZSRV.ok(u)) ZSRV.url = u; } catch (e) {}
+  if (window.ZCH_SITE) fetch(String(window.ZCH_SITE).replace(/\/?$/, '/') + 'server.json?t=' + Date.now(), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => {
+    const u = j && String(j.server || '').replace(/\/+$/, ''); if (!ZSRV.ok(u)) return;
+    try { localStorage.setItem(ZSRV.store, u); } catch (e) {}
+    if (!(window.GAME && GAME.net)) ZSRV.url = u;
+  }).catch(() => {});
+}
+const srvBase = () => { const s = SET.server || ZSRV.url || window.ZCH_SERVER || ''; return !s ? '' : /^https?:\/\//i.test(s) ? s.replace(/\/+$/, '') : `http://${s}`; };
 const srvHost = () => srvBase().replace(/^https?:\/\//i, '');
 function srvUrl(path) { path = String(path).replace(/^\//, ''); const b = srvBase(); return b ? `${b}/${path}` : path; }
 function setServer() {

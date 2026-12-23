@@ -12,9 +12,9 @@ function xfHit(world, att, x, y, crit) {
   xfPush(world, crit ? 'xf_hit_big' : 'xf_hit', x, y + 6, crit ? XF.critK : XF.hitK);
 }
 // statuses: the element's burst, only when the status starts (not every time it is topped up)
-{ const base = applyStatus; applyStatus = (def, el, b) => {
+{ const base = applyStatus; applyStatus = (def, el, b, att) => {
   const s = def && def.status, was = s && (el === 'fire' ? !!s.burn : el === 'poison' ? !!s.poison : el === 'ice' ? s.freeze > 0 : el === 'lightning' ? s.shock > 0 : el === 'earth' ? s.crack > 0 : true);
-  const r = base(def, el, b);
+  const r = base(def, el, b, att);
   const X = XF.status[el], w = window.GAME && GAME.world;
   if (!was && X && w && def && !def.dead) xfPush(w, X[0], def.x, def.y - 14 - (def.z || 0), X[1]);
   return r;

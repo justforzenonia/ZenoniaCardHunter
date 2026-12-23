@@ -121,7 +121,7 @@ function dbRollOnHit(world, att, def) {
 {
   const as = applyStatus;
   const EL_KEY = { fire: 'burn', poison: 'poison', ice: 'freeze', lightning: 'shock', earth: 'crack' };
-  applyStatus = function (def, el, base) {
+  applyStatus = function (def, el, base, att) {
     const s = def && def.status, k = EL_KEY[el]; if (!s || !k) return as.apply(this, arguments);
     // on the hero: twice as long (mAdd) and a cap of three doubled hits (m); inside a monster's blow the blow's own wrapper below
     // doubles what it added, so here only the cap grows
@@ -131,7 +131,7 @@ function dbRollOnHit(world, att, def) {
     if (k === 'burn' || k === 'poison') {
       if (s[k] !== old) {
         s[k].t *= mAdd;
-        if (old) { s[k].t = dbStackTime(old, s[k].t, DB_OLD[k] * m); s[k].dps = Math.max(s[k].dps || 0, old.dps || 0); s[k].acc = old.acc || 0; }
+        if (old) { s[k].t = dbStackTime(old, s[k].t, DB_OLD[k] * m); s[k].dps = Math.max(s[k].dps || 0, old.dps || 0); s[k].acc = old.acc || 0; s[k].cc = Math.max(s[k].cc || 0, old.cc || 0); }
       }
     } else {
       const add = s[k] * mAdd * (wet && k !== 'crack' ? 2 : 1);   // Soaked: freeze and shock last twice as long

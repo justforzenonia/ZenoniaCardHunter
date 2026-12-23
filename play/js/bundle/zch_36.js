@@ -856,14 +856,19 @@ const kpkAltarBase = (pr, m) => { if (m.result || m.fail || m.anim > 0 || m.guid
 //           the raid is lost. The boss falls: everyone +2 R, the clear time, the week's record.
 //   AFTER   back in the room with the same party, ready for another go.
 // (solo: the user, 2026-12-22: "let solo start after 45 seconds": a lone hunter may START ALONE after 45 s; 2 or 3 still wait 60 s)
-const ORAID = { pay: 2, resumeWait: 20000, take: 6000, turn: 8000, wait: 60000, solo: 45000, soloHold: 15000, min: 1, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 300000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
+const ORAID = { pay: 2, resumeWait: 12000, take: 6000, takeBrb: 25000, turn: 2500, quiet: 2500, line: 2200, wait: 60000, solo: 45000, soloHold: 15000, min: 1, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 720000, hpX: 4, addHp: 0.003, hear: 8000, own: 20000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
   fadeOut: 450, fadeIn: 700 };
+// (take: a host silent this long loses the room to the next hunter; takeBrb: one whose phone said they only stepped away for a moment;
+// turn: each hunter's turn to take it after the one before; quiet: silence shown on screen; line: no answer from the server for this
+// long is this hunter's own signal, and then nobody 'left')
 const OR_BOSS = { id: 'ash', sp: '001', name: 'The Ashen Behemoth', el: 'ice', col: '#5ae8d8', h: 67, scale: 1.9, hp: 60, atk: 0.1 };   // (2026-12-22: 2.4 -> 1.9, the user: "to much on screen")
 const OR_PADS = [[12, 17], [15, 17], [18, 17], [21, 17]];   // (tiles: under ARENA2's two start marks and between them)
 const orPadXY = i => ({ x: OR_PADS[i][0] * T + 8, y: OR_PADS[i][1] * T + 8 });
 // (the arena's start marks: under the pads, two rows further down the pit, the boss five rows above the pads)
 const orMarkXY = i => ({ x: OR_PADS[i][0] * T + 8, y: (OR_PADS[i][1] + 2) * T + 8 });
-const orState = pr => pr.oraid || (pr.oraid = { clears: 0, best: 0, last: null });
+// (2026-12-23, the user: "x4 the boss health": ORAID.hpX. Clear times start again with it, S.x: nobody could beat one from the old
+// boss; the old best is kept in S.bestX1. The boss rages after 12 min instead of 5, and its adds are as tough as before, ORAID.addHp)
+const orState = pr => { const S = pr.oraid || (pr.oraid = { clears: 0, best: 0, last: null, x: ORAID.hpX }); if (S.x !== ORAID.hpX) { if (S.best) S.bestX1 = S.best; S.best = 0; S.x = ORAID.hpX; } return S; };
 // THE ROOMS' LOOK (2026-12-22, the user: "the maps look awful", then picked Szadi art's free packs, brighter level B): the
 // waiting room is a castle hall (Rogue Fantasy Castle), the arena a crypt (Rogue Fantasy Catacombs), each one picture the
 // court's size made by tools/build_szadi_rooms.py (assets/raid, credit in its LICENSE.txt). The court map stays under them
@@ -894,14 +899,20 @@ function orDress(w, which) {
 function orDmgRec(game, d) { const S = orState(game.profile), v = Math.round(+d || 0); if (v > (S.dmg || 0)) { S.dmg = v; return true; } return false; }
 const orIn = game => { const w = game && game.world; return !!(w && w.rift && w.rift.oraid); };
 const orHost = game => !!(game.net && game.net.role === 'host' && game.net.oraid);
+// the rooms this game has hosted or left in the last moments: never matched into again (orFindMenu)
+const orOwnList = S => (Array.isArray(S.own) ? S.own : []);
+const orOwnRooms = pr => orOwnList(orState(pr)).filter(o => Date.now() - o.at < ORAID.own).map(o => o.room);
+const orOwnRoom = (S, room) => { S.own = orOwnList(S).filter(o => o.room !== room && Date.now() - o.at < ORAID.own).concat({ room, at: Date.now() }); };
 const orFmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 // ---- FINDING A ROOM (the hub's ONLINE RAID tile)
 function orFindMenu() { return { type: 'orfind', t: 0, msg: 'Looking for a raid room…', busy: false }; }
 function orFind(game, m) {
   if (m.busy) return; m.busy = true; m.msg = 'Looking for a raid room…';
-  const last = orState(game.profile).last, back = last && Date.now() - last.at < ORAID.padHold ? last.room : '';
-  const ask = q => netApi('raidfind?' + q + '&pv=' + NET_PROTO.v + '&pmin=' + NET_PROTO.min);
+  const last = orState(game.profile).last, back = last && Date.now() - last.at < ORAID.padHold && !orOwnRooms(game.profile).includes(last.room) ? last.room : '';
+  // (never back into the room this game was hosting a moment ago: the server may not have heard yet that it closed)
+  const own = orOwnRooms(game.profile), not = own.length ? '&not=' + own.join(',') : '';
+  const ask = q => netApi('raidfind?' + q + not + '&pv=' + NET_PROTO.v + '&pmin=' + NET_PROTO.min);
   // (a hunter who just lost their connection goes back to their own room first, fight or not)
   (back ? ask('want=' + back).catch(() => ask('x=1')) : ask('x=1')).then(r => {
     if (game.menu !== m) return;
@@ -938,7 +949,7 @@ function orOpenRoom(game, m) {
   netApi('host', { seed: WORLD_SEED, profile: pr }).then(r => {
     if (game.menu !== m) { netApi('leave?room=' + r.room, {}).catch(() => {}); return; }
     game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, oraid: true };
-    addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/leave?room=' + N.room)); });
+    addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + N.room))); });
     orState(pr).last = null;
     game.closeMenu(); game.goTown('home'); orEnterRoom(game);
   }).catch(() => { if (game.menu !== m) return; m.busy = false; m.msg = 'Could not open a room · trying again…'; m.retry = 4000; });
@@ -965,7 +976,8 @@ function orEnterRoom(game, rs) {
   // (taken over from a host who left mid-fight: the fight carries on once the party is back, orTakeBoot)
   if (rs && rs.ph === 'fight') { w.oraid.resume = Object.assign({}, rs, { at: performance.now() }); w.oraid.mergeT = 1e9; }
   else if (rs) w.oraid.mergeT = 30000;
-  game.outside = outside; game.world = w; orFadeHook();
+  game.outside = outside; game.world = w; orFadeHook(); orLeaveHook(game); orWarm(game);
+  { const S = orState(game.profile); if (game.net) orOwnRoom(S, game.net.room); } try { sessionStorage.removeItem('zch_or_try'); } catch (e) {}
   game.toast(rs ? 'You took the raid room over · the others are coming back' : 'RAID ROOM · walk about while hunters drop in · Y: ready', OR_BOSS.col);
   orListing(game);
 }
@@ -999,7 +1011,7 @@ function orDrawPad(o, now) {
 function orTick(game, w, dt) {
   const N = game.net, R = w.oraid; if (!R) return;
   w.actors = w.actors.filter(a => !a.remove);
-  if (!N || N.role !== 'host') return;
+  if (!N || N.role !== 'host' || N.taken) return;   // (taken: another hunter runs this fight now, orTaken)
   const now = performance.now(), heroes = orHeroes(game, w), n = heroes.length;
   // (a hunter's pad is theirs while they are in, and kept a minute for one who lost their connection: orGuestJoined)
   for (const k of Object.keys(R.pads)) if (k !== 'h' && !N.guests[k]) { const G = R.held[k]; if (!G) delete R.pads[k]; }
@@ -1007,6 +1019,7 @@ function orTick(game, w, dt) {
   for (const k of Object.keys(R.held)) if (now - R.held[k].at > ORAID.padHold) delete R.held[k];
   if ((R.recT -= dt) <= 0) { R.recT = ORAID.recEvery; orFetchRec(R); }
   orListing(game);
+  if (R.ph !== 'fight') orSafe(game, w, heroes, dt);
   // (the gate opened: the screen darkens, then the party is in the arena and the boss stands up: orToArena)
   if (R.ph === 'wait' && R.goAt) {
     if (now - R.goAt >= ORAID.fadeOut) { const Z = R.goZ; R.goAt = 0; R.goZ = null; orStartFight(game, w, orHeroes(game, w), Z); }
@@ -1014,7 +1027,7 @@ function orTick(game, w, dt) {
   }
   if (R.ph === 'wait' && R.resume) {
     const Z = R.resume, back = heroes.filter(h => Z.names.includes(h.name)).length;
-    if (back >= Z.names.length || now - Z.at > ORAID.resumeWait) { R.resume = null; R.mergeT = ORAID.mergeEvery; R.goAt = now; R.goZ = Z; }
+    if (back >= Math.max(1, Z.names.length) || now - Z.at > ORAID.resumeWait) { R.resume = null; R.mergeT = ORAID.mergeEvery; R.goAt = now; R.goZ = Z; }
     return;
   }
   if (R.ph === 'wait') {
@@ -1040,6 +1053,20 @@ function orTick(game, w, dt) {
     if ((R.backT -= dt) <= 0) orBackToRoom(game, w);
   }
 }
+// SAFE OUT OF THE FIGHT (2026-12-23, the user: "im at 0 health in raid room and cant do anything": a burn from the fight went on
+// after the way back had filled their health, and the waiting room had no way to stand up). Once it is won or lost, and in the
+// waiting room: debuffs go, no blow lands (the dealDamage wrapper below), and whoever is down in the room is up again in a moment.
+let orBadKeys = null;   // (debuffs.js loads later: its list is read on first use)
+function orSafe(game, w, heroes, dt) {
+  const R = w.oraid; orBadKeys = orBadKeys || DB_OLD_KEYS.concat(Object.keys(DEBUFFS));
+  for (const h of heroes) {
+    const a = h.a; if (a.duelLive) continue;
+    if (a.status) for (const k of orBadKeys) if (a.status[k]) delete a.status[k];
+    if (R.ph !== 'wait' || !(a.dead || a.dying || a.hp <= 0)) { a.orDownT = 0; continue; }
+    if ((a.orDownT = (a.orDownT || 0) + dt) < 1200) continue;
+    a.orDownT = 0; Object.assign(a, { dead: false, dying: false, hp: a.maxHp, mp: a.maxMp, z: 0, vz: 0, coopDown: 0, invuln: 1500 }); orPlace(w, h, a.x, a.y, true);
+  }
+}
 // everyone in the room: the host and each friend, with their id (pid: 'h' or a guest's gid)
 function orHeroes(game, w) {
   const out = [], p = w.player; if (p) out.push({ pid: 'h', a: p, name: netName(game.profile) });
@@ -1047,7 +1074,7 @@ function orHeroes(game, w) {
   return out;
 }
 function orSay(game, s) { const w = game.world; if (w && w.oraid) { w.oraid.say = { s, at: performance.now(), n: (w.oraid.say ? w.oraid.say.n : 0) + 1 }; } game.toast(s, OR_BOSS.col); }
-function orFetchRec(R) { netApi('raidrec').then(r => { R.rec = r; }).catch(() => {}); }
+function orFetchRec(R) { netApi('raidrec?x=' + ORAID.hpX).then(r => { R.rec = r && r.x === ORAID.hpX ? r : null; }).catch(() => {}); }
 // how long a room waits before its host may start short of four: alone 45 s, two or three 60 s
 // (the user, 2026-12-23: "when solo you can just replay if you want to no need to wait": after a raid fought alone, at once, until
 // another hunter drops in)
@@ -1069,18 +1096,21 @@ function orMerge(game, w) {
     setTimeout(() => { location.href = zchHref(`index.html?join=${r.room}&seed=${r.seed}&raid=1`); }, 400);
   }).catch(() => { N.orMerging = false; });
 }
-// THE FIGHT: the boss stands up in the court; its health is the solo raid's for each hunter there, so a party of four needs
+// THE FIGHT: the boss stands up in the court; its health is four times (ORAID.hpX) the solo raid's for each hunter there, so a party of four needs
 // four times the blows, shared out: how fast it falls is up to the hunters
 function orStartFight(game, w, heroes, Z) {
   const R = w.oraid, P = orPadXY(0), Q = orPadXY(3), x = (P.x + Q.x) / 2, y = (ARENA2.p1[1] - 4) * T + 8;   // (one row lower than before the arena: clear of the raid's bar)
   orToArena(game, w, heroes);   // (another place: the waiting room stays as it was for after)
   const avgHp = heroes.reduce((s, h) => s + (h.a.maxHp || 100), 0) / Math.max(1, heroes.length);
-  let hp = 0; for (const h of heroes) hp += raidBossHp(h.a, OR_BOSS);
+  let hp = 0; for (const h of heroes) hp += raidBossHp(h.a, OR_BOSS) * ORAID.hpX;
   const m = makeMonster(OR_BOSS.sp, 9, x, y);
   Object.assign(m, { boss: true, oraidBoss: true, heavy: true, aggro: true, label: OR_BOSS.name, h: OR_BOSS.h, scale: OR_BOSS.scale, home: { x, y },
     maxHp: Math.round(hp), atk: avgHp * OR_BOSS.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: OR_BOSS.sp, tier: 9 }) });
   m.hp = m.maxHp; m.ai.cast = 6000; giveKit(m, 'sovereign'); m.label = OR_BOSS.name; m.kitHaste = RAID.haste;
   if (m.passives) delete m.passives.evade;   // (it never dodges: see THE STEADY BOSS below)
+  // (2026-12-23, the user: "when boss explodeds it insta kills me": 6 in 10 bosses rolled the Death Burst passive, combat.js kill,
+  // which hits for a share of the BOSS's own health. It never has it)
+  if (m.passives) delete m.passives.burst;
   w.actors.push(m); w.orBoss = m; w.raidBoss = m;
   Object.assign(R, { ph: 'fight', t0: performance.now(), dmg: {}, rage: false, addT: ORAID.adds, cd: 0, n: heroes.length, names: Object.fromEntries(heroes.map(h => [h.pid, h.name])) });
   for (const h of heroes) R.dmg[h.pid] = 0;
@@ -1099,7 +1129,7 @@ function orAdds(game, w, m, n) {
   const alive = w.actors.filter(a => a.raidAdd && !a.dead && !a.remove && a.hp > 0).length;
   for (let i = 0; i < Math.min(ORAID.nAdds + Math.floor(n / 2), ORAID.maxAdds - alive); i++) {
     const an = Math.random() * Math.PI * 2, s = findOpen(w, m.x + Math.cos(an) * 70, m.y + Math.sin(an) * 40), a = makeMonster(sp, 8, s.x, s.y);
-    Object.assign(a, { aggro: true, raidAdd: true, home: { x: s.x, y: s.y }, maxHp: Math.round(m.maxHp * 0.012), atk: m.atk * 0.4, scale: ORAID.addScale });
+    Object.assign(a, { aggro: true, raidAdd: true, home: { x: s.x, y: s.y }, maxHp: Math.max(1, Math.round(m.maxHp * ORAID.addHp)), atk: m.atk * 0.4, scale: ORAID.addScale });
     a.hp = a.maxHp; w.actors.push(a); w.rings.push({ x: s.x, y: s.y, r: 18, t: -i * 80, col: OR_BOSS.col });
   }
 }
@@ -1110,10 +1140,12 @@ function orWon(game, w, heroes) {
   // every hunter there: +2 R (ORAID.pay) and the clear time (the friends' in their own save: net.js rewards)
   for (const h of heroes) {
     const dmg = Math.round((R.dmg && R.dmg[h.pid]) || 0);
-    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg });
-    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg } }); }
+    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg, x: ORAID.hpX });
+    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX } }); }
   }
-  netApi('raidrec', { ms, names }).then(r => { R.rec = r; }).catch(() => {});
+  // (2026-12-23, online stability item 7: a hunter whose signal dropped just before the end fought too: their +2 R waits for them)
+  { const M = game.net.mem || {}, now = performance.now(); for (const gid in M) { const Q = M[gid], dmg = Math.round((R.dmg && R.dmg[gid]) || 0); if (!dmg || !Q.rw || now - Q.at > ORAID.padHold) continue; Q.rwSeq = (Q.rwSeq || 0) + 1; Q.rw.push({ n: Q.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX } }); } }
+  netApi('raidrec', { ms, names, x: ORAID.hpX }).then(r => { R.rec = r; }).catch(() => {});
   w.flash = { t: 0, dur: 900, col: '#ffffff' };
   orSay(game, `${OR_BOSS.name} FALLS in ${orFmt(ms)} · +${ORAID.pay} R for every hunter`);
 }
@@ -1135,6 +1167,7 @@ function orBackToRoom(game, w) {
   const R = w.oraid;
   orSweep(game, w);
   w.actors = w.actors.filter(a => !(a.kind === 'monster' && !a.ally)); w.orBoss = null; w.raidBoss = null;
+  w.strikes = (w.strikes || []).filter(s => s.owner && s.owner.kind === 'player');   // (what the boss still had in the air stays behind)
   orToRoom(game, w);
   for (const h of orHeroes(game, w)) {
     const i = R.pads[h.pid] != null ? R.pads[h.pid] : 0, P = orPadXY(i), a = h.a;
@@ -1149,10 +1182,11 @@ function orBackToRoom(game, w) {
 // a clear in this player's own save
 function orPaid(game, v) {
   const pr = game.profile, S = orState(pr);
-  pr.rtok = (pr.rtok || 0) + ORAID.pay; S.clears = (S.clears || 0) + 1; const first = !S.best; if (!S.best || v.ms < S.best) S.best = v.ms;
+  pr.rtok = (pr.rtok || 0) + ORAID.pay; S.clears = (S.clears || 0) + 1; const own = v.x === ORAID.hpX, first = !S.best; if (own && (!S.best || v.ms < S.best)) S.best = v.ms;   // (a clear in the room of a host still on the older game, with the small boss, is no record)
+ 
   orDmgRec(game, v.dmg);
   if (typeof bumpStat === 'function') bumpStat('oraids');
-  game.toast(`RAID CLEAR · ${orFmt(v.ms)}${!first && v.ms <= S.best ? ' · a new personal best!' : ''} · +${ORAID.pay} R (you have ${pr.rtok})`, '#ffd23f');
+  game.toast(`RAID CLEAR · ${orFmt(v.ms)}${own && !first && v.ms <= S.best ? ' · a new personal best!' : ''} · +${ORAID.pay} R (you have ${pr.rtok})`, '#ffd23f');
   if (game.net && game.net.role === 'guest') saveGame(netMine(game)); else game.save();
 }
 
@@ -1229,14 +1263,14 @@ function orView(game) {
   if (!game) return null; const w = game.world, N = game.net;
   if (N && N.role === 'host' && w && w.oraid) {
     const R = w.oraid, hs = orHeroes(game, w), now = performance.now(), m = w.orBoss;
-    return { ph: R.ph, n: hs.length, ready: R.ready, pads: R.pads, names: Object.fromEntries(hs.map(h => [h.pid, h.name])), lv: Object.fromEntries(hs.map(h => [h.pid, h.a.lv || 1])),
+    return { ph: R.ph, n: hs.length, pg: Object.fromEntries(hs.map(h => [h.pid, h.G ? (now - (h.G.lastIn || now) > ORAID.quiet ? -1 : (h.G.inp && h.G.inp.pg) || 0) : orLineOk() ? Math.round(N.rtt || 0) : -1])), ready: R.ready, pads: R.pads, names: Object.fromEntries(hs.map(h => [h.pid, h.name])), lv: Object.fromEntries(hs.map(h => [h.pid, h.a.lv || 1])),
       hp: Object.fromEntries(hs.map(h => [h.pid, [Math.max(0, Math.round(h.a.hp)), h.a.maxHp, h.a.dead ? 1 : 0]])), dmg: R.dmg,
       rg: Object.fromEntries(hs.map(h => [h.pid, typeof pearlRg === 'function' ? pearlRg(h.pid === 'h' ? game.profile : h.G && h.G.prof) : 0]).filter(q => q[1])),
       t: R.ph === 'fight' ? now - R.t0 : R.ph === 'won' ? R.won : now - R.since, bh: m ? [Math.max(0, Math.round(m.hp)), m.maxHp] : null, sh: typeof orshView === 'function' ? orshView(m) : null, cd: R.cd, rec: R.rec, won: R.won, me: 'h',
       may: R.ph === 'wait' && hs.length >= ORAID.min && hs.length < ORAID.max && now - R.since >= orStartAfter(hs.length, R), wait: Math.max(0, orStartAfter(hs.length, R) - (now - R.since)), say: R.say, rage: R.rage, tr: R.goAt || ((R.ph === 'won' || R.ph === 'lost') && R.backT < ORAID.fadeOut) ? 1 : 0, resume: R.resume ? Math.max(0, ORAID.resumeWait - (now - R.resume.at)) : 0,
       again: (R.ph === 'won' || R.ph === 'lost') && R.solo && !R.again && ORAID.back - R.backT > 500 ? 1 : 0 };
   }
-  if (N && N.role === 'guest' && N.or) return Object.assign({}, N.or, { me: N.gid, t: N.or.t + (performance.now() - (N.orAt || performance.now())) * (N.or.ph === 'fight' || N.or.ph === 'wait' ? 1 : 0) });
+  if (N && N.role === 'guest' && N.or) return Object.assign({}, N.or, { me: N.gid, pg: orMyPings(N), t: N.or.t + (performance.now() - (N.orAt || performance.now())) * (N.or.ph === 'fight' || N.or.ph === 'wait' ? 1 : 0) });
   return null;
 }
 // (host) the view in every snapshot, so a friend's panel never waits for the boss to come near them
@@ -1271,7 +1305,7 @@ const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => a.slot - b
     R.pads[gid] = pad == null ? 1 : pad; R.solo = false;
     const toast = game.toast; game.toast = () => {}; try { base(game, gid, prof); } finally { game.toast = toast; }
     orSay(game, `${name} dropped in · ${1 + Object.keys(game.net.guests).length} of 4 hunters`);
-    orListing(game);
+    orListing(game); orWarm(game);
   };
 }
 {
@@ -1327,12 +1361,28 @@ function orAskLeave(game) {
   if (typeof zAsk === 'function') zAsk({ title: orArena(game) ? 'LEAVE THE RAID?' : 'LEAVE THE RAID ROOM?', name: 'You go back home', nameCol: '#ffe9a8', lines: ['Another hunter in the room takes it over.'], yes: 'LEAVE', no: 'STAY', col: OR_BOSS.col, onYes: go });
   else go();
 }
+// EVERY WAY OUT CLOSES THE ROOM (2026-12-23, the user: "leaving and joining back make me join my own room results in freezing"). Only
+// LEAVE did: RETURN TO MAIN MENU, HOME and SAVE & EXIT left the room open on the server, so ONLINE RAID a moment later found it,
+// joined it as a friend and waited in an empty town for a host who was gone. Now going anywhere else from the room closes it.
+function orCloseRoom(game) {
+  const N = game.net, w = game.world; if (!N || N.role !== 'host' || !N.oraid) return;
+  N.orLeaving = true; netApi('leave?room=' + N.room, {}).catch(() => {});
+  if (w && w.oraid) { w.actors = w.actors.filter(a => !a.netGid); N.guests = {}; try { orSweep(game, w); } catch (e) {} w.oraid = null; }
+  const S = orState(game.profile); S.last = null; orOwnRoom(S, N.room);
+  game.net = null;
+}
+function orLeaveHook(game) {
+  if (OR_ARENA.leaveHook) return; OR_ARENA.leaveHook = true;
+  for (const k of ['goHub', 'goTown', 'backToTitle', 'goAdventure', 'goTraining', 'goArena']) { const base = game[k]; if (typeof base !== 'function') continue; game[k] = function (...a) { if (orIn(game) && orHost(game)) orCloseRoom(game); return base.apply(this, a); }; }
+  // (and any way out not named here: a room its host has not been in for two looks closes)
+  let out = 0; setInterval(() => { if (!orHost(game) || orIn(game)) { out = 0; return; } if (++out >= 2) { out = 0; orCloseRoom(game); } }, 1000);
+}
 function orLeave(game) {
   const N = game.net, w = game.world;
   if (N && N.role === 'host') { N.orLeaving = true; netApi('leave?room=' + N.room, {}).catch(() => {}); }
   if (N && N.role === 'guest') { netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); return; }
   if (w) { w.actors = w.actors.filter(a => !a.netGid && !(a.kind === 'monster' && !a.ally)); orSweep(game, w); }   // (alone in the list now: all of it is yours)
-  game.net = null; orState(game.profile).last = null;
+  { const S = orState(game.profile); S.last = null; if (N && N.room) orOwnRoom(S, N.room); } game.net = null;
   if (w && game.outside) exitRift(game); game.save();
   game.toast('You left the raid room', '#c9c1a8');
 }
@@ -1355,6 +1405,7 @@ function orLeave(game) {
 {
   const base = dealDamage;
   dealDamage = (world, att, def, opts) => {
+    if (world.oraid && world.oraid.ph !== 'fight' && def && def.kind === 'player' && att !== def && !def.duelLive) return false;   // (no blow lands on a hunter once the fight is over: orSafe)
     if (!def || !def.oraidBoss || !world.oraid) return base(world, att, def, opts);
     const before = def.hp, r = base(world, att, def, opts), lost = Math.max(0, before - Math.max(0, def.hp));
     if (lost > 0) { let a = att, k = 0; while (a && a.owner && a.owner !== a && k++ < 4) a = a.owner; const pid = a === world.player ? 'h' : a && a.netGid; if (pid) world.oraid.dmg[pid] = (world.oraid.dmg[pid] || 0) + lost; }
@@ -1437,7 +1488,7 @@ const orReeling = b => b.orReel > performance.now();
     if (!w || !T2.or) return w;
     w.rift = { oraid: true }; w.name = 'Raid Room'; w.orInAt = performance.now(); orFadeHook();
     if (T2.ora) { w.oraArena = true; orDress(w, 'arena'); w.name = OR_ARENA.name; orCalmHud(game); return w; }
-    orDress(w, 'room');   // (the arena: no pads, THE ARENA above)
+    orWarm(game); orDress(w, 'room');   // (the arena: no pads, THE ARENA above)
     for (let i = 0; i < 4; i++) { const P = orPadXY(i); w.objects.push({ ground: true, x: P.x, y: P.y, bottom: P.y, orPad: i, draw: (o, now) => orDrawPad(o, now) }); }
     orCalmLater(game); return w;
   };
@@ -1488,7 +1539,8 @@ function orHud(game, w, now) {
     // the hunters, right
     orPanel(VW - 140, 92, 132, 18 + pids.length * 22);
     text('HUNTERS', VW - 74, 102, '#ffe9a8', 7.5);
-    pids.forEach((k, i) => { const y = 117 + i * 22, on = V.ready[k]; if (V.rg && V.rg[k] && typeof pearlName === 'function') pearlName(V.names[k], VW - 132, y, 7.5, V.rg[k], 'left'); else text(V.names[k], VW - 132, y, k === V.me ? '#ffe9a8' : '#ffffff', 7.5, 'left'); text(`Lv ${V.lv ? V.lv[k] || 1 : 1}`, VW - 132, y + (V.rg && V.rg[k] ? 11 : 9), '#c9c1a8', 7, 'left'); text(on ? 'READY' : 'not ready', VW - 14, y + 4, on ? '#8fffd0' : '#c9c1a8', 7, 'right'); });
+    // (the signal mark stands before the name, as in the fight's DAMAGE panel)
+    pids.forEach((k, i) => { const y = 117 + i * 22, on = V.ready[k]; orPingMark(VW - 133, y - 3.5, V.pg && V.pg[k]); if (V.rg && V.rg[k] && typeof pearlName === 'function') pearlName(V.names[k], VW - 120, y, 7.5, V.rg[k], 'left'); else text(V.names[k], VW - 120, y, k === V.me ? '#ffe9a8' : '#ffffff', 7.5, 'left'); text(`Lv ${V.lv ? V.lv[k] || 1 : 1}`, VW - 120, y + (V.rg && V.rg[k] ? 11 : 9), '#c9c1a8', 7, 'left'); text(on ? 'READY' : 'not ready', VW - 14, y + 4, on ? '#8fffd0' : '#c9c1a8', 7, 'right'); });
     // the buttons
     const me = V.ready[V.me];
     if (!V.resume) popupButton({ ...OR_BTN.ready, label: me ? '✓ READY  [Y]' : 'READY  [Y]', primary: !me, col: me ? '#8fffd0' : OR_BOSS.col }, now);
@@ -1527,9 +1579,10 @@ function orHud(game, w, now) {
     pids.forEach((q, i) => {
       const y = py0 + 14 + i * rh, H = (V.hp && V.hp[q]) || [0, 1, 1], down = H[2], d = (V.dmg && V.dmg[q]) || 0;
       const rt = down ? 'DOWN' : `${kd(d)} · ${Math.round(d / tot * 100)}%`, pearl = V.rg && V.rg[q] && typeof pearlName === 'function';
-      const nm = orFitName(V.names[q], PW - 10 - textW(rt, 7) - 5 - (pearl ? 11 : 0));   // (a long name is cut with … so it never runs into the numbers)
-      if (pearl) pearlName(nm, px0 + 5, y + 4, 7, V.rg[q], 'left');   // (a regressed hero's pearl name, pearl.js)
-      else text(nm, px0 + 5, y + 4, q === V.me ? '#ffe9a8' : '#ffffff', 7, 'left');
+      orPingMark(px0 + 5, y + 0.5, V.pg && V.pg[q]);
+      const nm = orFitName(V.names[q], PW - 21 - textW(rt, 7) - 5 - (pearl ? 11 : 0));   // (a long name is cut with … so it never runs into the numbers)
+      if (pearl) pearlName(nm, px0 + 16, y + 4, 7, V.rg[q], 'left');   // (a regressed hero's pearl name, pearl.js)
+      else text(nm, px0 + 16, y + 4, q === V.me ? '#ffe9a8' : '#ffffff', 7, 'left');
       text(rt, px0 + PW - 5, y + 4, down ? '#ff9a8a' : '#ffd23f', 7, 'right');
       ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(px0 + 5, y + 8.5, PW - 10, 2);
       ctx.fillStyle = down ? '#7a3a3a' : '#7be38a'; ctx.fillRect(px0 + 5, y + 8.5, Math.round((PW - 10) * Math.max(0, H[0] / Math.max(1, H[1]))), 2);
@@ -1537,6 +1590,7 @@ function orHud(game, w, now) {
     if (V.again) popupButton({ ...OR_BTN.again, label: 'FIGHT AGAIN  [G]', primary: true, col: '#ffd23f' }, now);
     const me = V.hp && V.hp[V.me]; if (me && me[2] && V.ph === 'fight') text('You are down · a friend can hold Enter beside you', VW / 2, 120, '#ff9a8a', 9);
   }
+  orNetBanner(game, V.ph === 'wait' ? 90 : 42);
   if (game.net.role === 'host') popupButton({ ...orLeaveBtn(game), label: 'LEAVE' }, now);
   else text(orArena(game) ? 'Esc: leave the raid' : 'Esc: leave the room', 50, VH - 21, '#c9c1a8', 7);
 }
@@ -1574,46 +1628,154 @@ MAIN_MENU_DRAW.orfind = (g, m, n) => drawOrFind(g, m, n);
   const base = netGuestRoomGone;
   netGuestRoomGone = (game, N, code) => { if (game.oraidGuest && code !== 410) { orHandOff(game, N); return; } return base(game, N, code); };
 }
+// (2026-12-23, ONLINE_STABILITY_LIST.md items 6, 9 and 20; BUILD IT: first batch)
+// WHOSE SIGNAL IS IT? The server answers every second or so (netlink.js netPing), so a hunter hearing nothing from anyone has lost
+// their own signal: the screen says RECONNECTING with the time their place is kept, and nobody takes a room over. Only with the
+// server answering and the host silent is it the host: then the room passes on, after 6 s, or 25 s for one who only stepped away.
+const orLineOk = () => performance.now() - NETR.okAt < ORAID.line;
 function orHandOff(game, N) {
   if (N.orHand || N.lost) return;
-  N.orHand = { at: performance.now(), findT: 1500, busy: false, tried: 0 };
-  game.toast('The host left · the room passes to the next hunter', OR_BOSS.col);
+  N.orHand = { at: performance.now(), findT: 0, busy: false, tried: 0 }; netNote('host gone');
+  game.toast('The host is gone · the room passes to the next hunter', OR_BOSS.col);
 }
+// when the host was last known to be there: their last picture, or the moment this hunter's own signal came back
+const orHostHeard = N => Math.max(N.orAt || N.orJoinAt || 0, N.orLineAt || 0);
+const orTakeAfter = N => (!N.orAt ? ORAID.hear : N.snap && N.snap.brb ? ORAID.takeBrb : ORAID.take);
 function orGuestWatch(game, dt) {
   const N = game.net; if (!N || N.role !== 'guest' || !game.oraidGuest || N.lost) return;
   const now = performance.now();
-  if (!N.orHand) { if (N.orAt && now - N.orAt > ORAID.take && !N.rejoining && !NETR.outage) orHandOff(game, N); return; }
+  // (joined, and never a word from its host: this hunter takes the room over, or after a while looks for another: orAnew)
+  if (!N.orJoinAt) N.orJoinAt = now;
+  // (nothing heard for a second: the server is asked, so a quiet host and a lost signal are told apart, on an older server too)
+  if (now - NETR.okAt > 1000 && now - (N.orAskAt || 0) > 1000) { N.orAskAt = now; netApi('ping').catch(() => {}); }
+  const ok = orLineOk(); if (!ok) N.orOff = N.orOff || now; else if (N.orOff) { N.orOff = 0; N.orLineAt = now; N.orJoinAt = Math.max(N.orJoinAt, now - 1000); }
+  if (N.orAt && !N.orHeard) { N.orHeard = true; try { sessionStorage.removeItem('zch_or_try'); } catch (e) {} }
+  if (!ok || N.rejoining || NETR.outage) return;
+  if (!N.orAt && now - N.orJoinAt > ORAID.hear * 4) { N.orJoinAt = now; if (orAnew(game)) return; }
+  if (!N.orHand) { if (now - orHostHeard(N) > orTakeAfter(N)) orHandOff(game, N); return; }
   const H = N.orHand;
-  if (N.orAt > H.at) { N.orHand = null; return; }   // (the host's pictures come again: theirs or the new host's)
-  if (H.busy) return;
-  // (each hunter's turn comes ORAID.turn after the one before: if the first in line is gone too, the next takes it)
-  const order = N.orHeir || [], i = order.indexOf(N.gid), turn = i < 0 ? order.length : i;
-  if (now - H.at >= turn * ORAID.turn && now - H.tried > 4000) { orTake(game, N, H); return; }
-  // (the others look for the room open again under its code, then rejoin it as the same player)
-  if ((H.findT -= dt) <= 0) {
-    H.findT = 2000; H.busy = true;
-    netApi(`raidfind?want=${N.room}&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
-      H.busy = false; if (game.net !== N || N.orHand !== H || !r.back) return;
-      H.at = performance.now(); N.rejoining = true; N.holdAt = 0; netRejoin(game, N);
-    }).catch(() => { H.busy = false; });
-  }
+  if (N.orAt > H.at) { N.orHand = null; netNote('host back'); return; }   // (the host's pictures come again: theirs or the new host's)
+  if (H.busy || (H.findT -= dt) > 0) return;
+  // (is the room there, and whose is it? A new host's: back in as the same player, once, and their game is given time to start.
+  // Nobody's: the next in line takes it, each hunter's turn ORAID.turn after the one before, so one who is gone too is passed over)
+  H.findT = 1500; H.busy = true;
+  netApi(`raidfind?want=${N.room}&q=1&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
+    H.busy = false; if (game.net !== N || N.orHand !== H || !r.back) return;
+    H.free = 0; if (r.loading) H.wait = true;
+    // (taken, and this hunter had asked for it: perhaps the yes got lost, so asked once more; a no means it is somebody else's)
+    if (r.loading && H.tk && H.own !== r.gen) { H.own = r.gen; orTake(game, N, H); return; }
+    if (!r.gen || r.gen !== N.gen) { if (!N.rejoining) { N.rejoining = true; N.holdAt = 0; netRejoin(game, N); } }
+  }).catch(e => {
+    H.busy = false; if (game.net !== N || N.orHand !== H || e !== 404) return;
+    H.wait = false; const t = performance.now(); H.free = H.free || t;
+    const order = N.orHeir || [], i = order.indexOf(N.gid);
+    if (t - H.free >= (i < 0 ? order.length : i) * ORAID.turn) orTake(game, N, H);
+  });
 }
-function orTake(game, N, H) {
-  H.busy = true; H.tried = performance.now();
-  const mine = netMine(game);
-  netApi('raidtake?room=' + N.room, { seed: WORLD_SEED, profile: mine }).then(r => {
+// (the host) another hunter runs this room now, as this game was silent too long (a call, another app, a lost signal): what was won
+// here is saved, and the hunter goes back into the same fight as a friend. The two games used to fight over the room.
+function orTaken(game, N) {
+  const S = orState(game.profile), room = N.room; N.orLeaving = true; game.save();
+  game.toast('You were away · another hunter leads the raid now · going back in', OR_BOSS.col);
+  let left = 8;
+  const go = () => {
     if (game.net !== N) return;
+    netApi(`raidfind?want=${room}&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
+      if (game.net !== N) return;
+      S.last = { room, at: Date.now() }; S.own = orOwnList(S).filter(o => o.room !== room); game.save();
+      location.href = zchHref(`index.html?join=${room}&seed=${r.seed}&raid=1`);
+    }).catch(e => { if (game.net !== N) return; if (e !== 404 && --left > 0) { setTimeout(go, 1500); return; } netRoomLost(game); });
+  };
+  go();
+}
+// (the host) the room is gone for good: home, and a new search, instead of a raid room with nobody in it
+{
+  const base = netRoomLost;
+  netRoomLost = game => {
+    if (!orHost(game)) return base(game);
+    netNote('room lost'); orCloseRoom(game); game.goHub(); game.toast('The raid room closed · looking for another', OR_BOSS.col); game.openMenu(orFindMenu());
+  };
+}
+// WHAT THE CONNECTION IS DOING, in words, once it has been quiet for a moment (orHud): [the line, seconds left or null, colour]
+function orNetLine(game) {
+  const N = game.net, now = performance.now(); if (!N) return null;
+  const s = (from, all) => Math.max(0, Math.ceil((all - (now - from)) / 1000));
+  if (N.taken) return ['Going back into the raid…', null, '#ffd27a'];
+  if (NETR.outage) return ['The game server is restarting · waiting for it', s(NETR.outageAt, NETR.hold), '#ffb07a'];
+  if (!orLineOk()) {
+    const from = NETR.okAt; if (N.role === 'host' && !Object.keys(N.guests).length) return ['Reconnecting…', null, '#ffb07a'];
+    return N.role === 'host' ? ['Reconnecting · you lead the raid for', s(from, ORAID.take), '#ffb07a'] : ['Reconnecting · your place is kept for', s(from, NETR.drop), '#ffb07a'];
+  }
+  if (N.role !== 'guest' || !N.orAt) return null;
+  if (N.rejoining) return ['Going back into the room…', null, '#ffd27a'];
+  if (N.orHand) return [N.orHand.wait ? 'The next hunter takes over · the raid goes on in a moment' : 'The room passes to the next hunter', null, '#ffd27a'];
+  if (now - orHostHeard(N) < ORAID.quiet) return null;
+  const left = s(orHostHeard(N), orTakeAfter(N));
+  return N.snap && N.snap.brb ? ['The host stepped away · waiting', left, '#ffd27a'] : ['The host has a bad signal · waiting', left, '#ffd27a'];
+}
+function orNetBanner(game, y) {
+  const L = orNetLine(game); if (!L) return;
+  const s = L[1] == null ? L[0] : `${L[0]} ${L[1]} s`, wv = textW(s, 8) + 20;
+  // (a long one moves left, clear of the hunters' list on the right)
+  const x = Math.min(VW / 2 - wv / 2, VW - 144 - wv); orPanel(x, y, wv, 18, L[2]); text(s, x + wv / 2, y + 9.3, L[2], 8);
+}
+// A PING MARK beside each hunter's name: three pixel bars, green, amber or red, a red cross for one not heard from. Each hunter's own
+// trip to the game server and back
+const OR_PING = { ok: 130, mid: 260 };
+const orMyPings = N => { const p = Object.assign({}, N.or.pg), now = performance.now(); p[N.gid] = orLineOk() ? Math.round(N.rtt || 0) : -1; if (now - (N.orAt || now) > ORAID.quiet) p.h = -1; return p; };
+function orPingMark(x, y, ms) {
+  if (!ms) return;
+  x = Math.round(x); y = Math.round(y);
+  if (ms < 0) { ctx.fillStyle = '#ff6a5a'; for (let i = 0; i < 5; i++) { ctx.fillRect(x + 1 + i, y + 1 + i, 1, 1); ctx.fillRect(x + 5 - i, y + 1 + i, 1, 1); } return; }
+  const n = ms <= OR_PING.ok ? 3 : ms <= OR_PING.mid ? 2 : 1, col = n === 3 ? '#7be38a' : n === 2 ? '#ffd23f' : '#ff6a5a';
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = i < n ? col : 'rgba(200,190,170,0.35)'; ctx.fillRect(x + i * 3, y + 4 - i * 2, 2, 2 + i * 2); }
+}
+// start the search again from the hub, after a reload (?raidgo=1). At most three times in a row, then the title says why
+function orAnew(game) {
+  let n = 0; try { n = +sessionStorage.getItem('zch_or_try') || 0; if (n >= 3) { sessionStorage.removeItem('zch_or_try'); return false; } sessionStorage.setItem('zch_or_try', String(n + 1)); } catch (e) { return false; }
+  const N = game.net; if (N && N.role === 'guest') { N.lost = 1; netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); }
+  location.replace(zchHref('index.html?raidgo=1')); return true;
+}
+// (net.js: the join was refused: the room closed or filled up on the way in. A game of another version is told so, as before)
+const orJoinFailed = (game, e) => netParams().get('raid') === '1' && e !== 426 && orAnew(game);
+function orAnewBoot(game) {
+  if (netParams().get('raidgo') !== '1' || game.orAnewed) return false;
+  if (window.zchAllRun && !window.zchAllRunDone) { if (!window.zchAllRunHook) window.zchAllRunHook = window.zchAllRun.then(() => { window.zchAllRunDone = true; }); return true; }
+  if (!game.world || game.scene !== 'title') return true;
+  game.orAnewed = true; try { history.replaceState(null, '', zchHref('index.html')); } catch (e) {}
+  const pr = game.saved || loadGame(); if (!pr) return false;
+  game.profile = pr; game.closeMenu(); game.goHub(); game.openMenu(orFindMenu()); return true;
+}
+// (tk: asked again with the same mark when the answer got lost on the way, the server says yes again: before, the room then stood
+// 30 s with nobody loading it)
+function orTake(game, N, H) {
+  H.busy = true; H.tried = performance.now(); H.tk = H.tk || netRnd();
+  const mine = netMine(game);
+  netApi(`raidtake?room=${N.room}&tk=${H.tk}`, { seed: WORLD_SEED, profile: mine }).then(r => {
+    if (game.net !== N) return;
+    netNote('taking the room over');
     // (what the new host's game carries on from: the boss's health and the clock as this screen last saw them)
-    const V = N.or || {}, rs = { ph: V.ph, frac: V.bh ? V.bh[0] / Math.max(1, V.bh[1]) : 1, t: V.t || 0, names: Object.values(V.names || {}), dmg: {} };
+    const V = N.or || {}, rs = { ph: V.ph, frac: V.bh ? V.bh[0] / Math.max(1, V.bh[1]) : 1, t: V.t || 0, names: Object.entries(V.names || {}).filter(e => e[0] !== 'h').map(e => e[1]), dmg: {}, hk: r.hk };
     for (const [k, nm] of Object.entries(V.names || {})) rs.dmg[nm] = (V.dmg && V.dmg[k]) || 0;
     try { sessionStorage.setItem('zch_oraid_resume', JSON.stringify(rs)); } catch (e) {}
     saveGame(mine); N.lost = 1;
     location.href = zchHref(`index.html?oraidown=${r.room}&seed=${WORLD_SEED}`);
-  }).catch(e => { H.busy = false; if (e === 409) H.at = performance.now(); });
+  }).catch(e => {
+    netNote('take-over not answered', String(e && e.message || e));
+    if (e !== 409 && e !== 503 && (H.again = (H.again || 0) + 1) <= 4) { setTimeout(() => { if (game.net === N && N.orHand === H) orTake(game, N, H); else H.busy = false; }, 400); return; }
+    H.busy = false; H.free = 0;   // (someone was quicker, or the host is back: looked at again in a moment)
+  });
 }
 {
   const base = netGuestFrame;
   netGuestFrame = (game, dt) => { try { orGuestWatch(game, dt); } catch (e) { console.warn('raid hand-off', e); } return base(game, dt); };
+}
+// (2026-12-23: while that game is still loading it already tells the server it is there, every 2 s, so a slow phone is not passed over
+// and one that failed is missed within seconds)
+if (new URLSearchParams(location.search).get('oraidown')) {
+  const room = new URLSearchParams(location.search).get('oraidown'); let left = 45;
+  try { const rs = JSON.parse(sessionStorage.getItem('zch_oraid_resume') || 'null'); if (rs && rs.hk) NET_KEYS[room] = rs.hk; } catch (e) {}
+  const iv = setInterval(() => { if (!NET_KEYS[room] || (window.GAME && GAME.net) || --left < 0) { clearInterval(iv); return; } netApi('hello?room=' + room).catch(() => {}); }, 2000);
 }
 // (the new host) the reload with ?oraidown=CODE: the hunter's own save, the room by its code, the raid room, the fight to carry on
 function orTakeBoot(game) {
@@ -1624,15 +1786,15 @@ function orTakeBoot(game) {
   try { history.replaceState(null, '', zchHref('index.html')); } catch (e) {}   // (a reload later is an ordinary start)
   let rs = null; try { rs = JSON.parse(sessionStorage.getItem('zch_oraid_resume') || 'null'); sessionStorage.removeItem('zch_oraid_resume'); } catch (e) {}
   const pr = game.saved || loadGame() || newProfile(0); game.profile = JSON.parse(JSON.stringify(pr));
-  netDataPaths();
+  netDataPaths(); if (rs && rs.hk) NET_KEYS[room] = rs.hk;
   game.net = { role: 'host', room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, oraid: true };
-  addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/leave?room=' + N.room)); });
-  game.closeMenu(); game.goTown('home'); orEnterRoom(game, rs || {});
+  addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + N.room))); });
+  game.closeMenu(); game.goTown('home'); orEnterRoom(game, rs && rs.ph ? rs : null);
   return true;
 }
 {
   const base = MAIN_MENU_UPDATE.title;
-  MAIN_MENU_UPDATE.title = (g, m, d) => { if (orTakeBoot(g)) return; return base(g, m, d); };
+  MAIN_MENU_UPDATE.title = (g, m, d) => { if (orTakeBoot(g) || orAnewBoot(g)) return; return base(g, m, d); };
 }
 // ---- THE ASHEN BEHEMOTH'S LOOK (the user picked B on 2026-12-22, _mockups/raid_update/ru_boss_pick.jpg): the Inferno Behemoth
 // (001, its third palette) in ash grey and bone, its fire turned cold teal, its eyes ember red, holding the Colossus' (026) great
@@ -1654,28 +1816,55 @@ function orAshRecol(data, pick) {
   }
   return data;
 }
-function orAshBank() {
-  if (OR_ASH.bank) return OR_ASH.bank;
+// (2026-12-23, lag report XPGGX4: a fight's first seconds were its slowest. The sheet used to be made in one go in the frame the boss
+// stood up, each of its frames read back from the graphics card. Now it is made a few frames at a time in the waiting room (orWarm),
+// on canvases kept in plain memory, so nothing is read back; orAshBank finishes whatever is left if the boss comes sooner)
+function orAshStep(n) {   // -> null: the sprites aren't loaded yet · false: more to do · true: done
+  if (OR_ASH.bank) return true;
   const B = D.monsters[OR_BOSS.sp], C = D.monsters['026']; if (!B || !C) return null;
   const im = img(B.imgs[Math.min(2, B.imgs.length - 1)]), ic = img(C.imgs[0]);
   if (!im || !ic || !im.complete || !ic.complete || !im.naturalWidth || !ic.naturalWidth) return null;
-  // the spear: the left strip of the Colossus' standing frame (facing down)
-  const cs = (C.anims.idle || Object.values(C.anims)[0])[2] || (C.anims.idle || Object.values(C.anims)[0])[0], cr = C.frames[cs[0][0]];
-  const sp = document.createElement('canvas'); sp.width = 9; sp.height = cr[3];
-  { const g = sp.getContext('2d'); g.drawImage(ic, cr[0], cr[1], 9, cr[3], 0, 0, 9, cr[3]); g.putImageData(orAshRecol(g.getImageData(0, 0, 9, cr[3]), (h, s, L) => (L < 0.1 ? null : 'st')), 0, 0); }
-  // every Behemoth frame, recoloured, with the spear behind it, laid out on one sheet
-  const P = OR_ASH.pad, cells = B.frames.map(f => [f[2] + P * 2, f[3] + P * 2]), W = 1024;
-  let x = 0, y = 0, rowH = 0; const at = cells.map(([w, h]) => { if (x + w > W) { x = 0; y += rowH; rowH = 0; } const a = [x, y]; x += w; rowH = Math.max(rowH, h); return a; });
-  const sheet = document.createElement('canvas'); sheet.width = W; sheet.height = y + rowH; const g = sheet.getContext('2d'); g.imageSmoothingEnabled = false;
-  const frames = B.frames.map((f, i) => {
-    const [cx, cy] = at[i], fc = document.createElement('canvas'); fc.width = f[2]; fc.height = f[3];
-    const fg = fc.getContext('2d'); fg.drawImage(im, f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]);
+  const P = OR_ASH.pad, soft = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+  let J = OR_ASH.job;
+  if (!J) {
+    // the spear: the left strip of the Colossus' standing frame (facing down)
+    const cs = (C.anims.idle || Object.values(C.anims)[0])[2] || (C.anims.idle || Object.values(C.anims)[0])[0], cr = C.frames[cs[0][0]];
+    const [sp, sg] = soft(9, cr[3]);
+    sg.drawImage(ic, cr[0], cr[1], 9, cr[3], 0, 0, 9, cr[3]); sg.putImageData(orAshRecol(sg.getImageData(0, 0, 9, cr[3]), (h, s, L) => (L < 0.1 ? null : 'st')), 0, 0);
+    // every Behemoth frame, recoloured, with the spear behind it, laid out on one sheet
+    const cells = B.frames.map(f => [f[2] + P * 2, f[3] + P * 2]), W = 1024;
+    let x = 0, y = 0, rowH = 0; const at = cells.map(([w, h]) => { if (x + w > W) { x = 0; y += rowH; rowH = 0; } const a = [x, y]; x += w; rowH = Math.max(rowH, h); return a; });
+    const [sheet, g] = soft(W, y + rowH); g.imageSmoothingEnabled = false;
+    J = OR_ASH.job = { sp, at, sheet, g, i: 0 };
+  }
+  for (const end = Math.min(B.frames.length, J.i + n); J.i < end; J.i++) {
+    const f = B.frames[J.i], [cx, cy] = J.at[J.i], [fc, fg] = soft(f[2], f[3]);
+    fg.drawImage(im, f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]);
     fg.putImageData(orAshRecol(fg.getImageData(0, 0, f[2], f[3]), (h, s, L) => (L < 0.1 ? null : s > 0.45 && h < 55 && L > 0.45 ? 'fire' : s > 0.4 && (h < 20 || h > 330) ? 'eye' : 'main')), 0, 0);
-    g.drawImage(sp, cx + P + OR_ASH.spearAt[0], cy + P + OR_ASH.spearAt[1]); g.drawImage(fc, cx + P, cy + P);
-    return [cx, cy, f[2] + P * 2, f[3] + P * 2, f[4] - P, f[5] - P];
+    J.g.drawImage(J.sp, cx + P + OR_ASH.spearAt[0], cy + P + OR_ASH.spearAt[1]); J.g.drawImage(fc, cx + P, cy + P);
+  }
+  if (J.i < B.frames.length) return false;
+  // (the finished sheet on an ordinary canvas, which the graphics card keeps)
+  const out = document.createElement('canvas'); out.width = J.sheet.width; out.height = J.sheet.height; out.getContext('2d').drawImage(J.sheet, 0, 0);
+  const frames = B.frames.map((f, i) => [J.at[i][0], J.at[i][1], f[2] + P * 2, f[3] + P * 2, f[4] - P, f[5] - P]);
+  OR_ASH.bank = { canvas: out, frames, anims: B.anims, h: B.h }; OR_ASH.job = null;
+  return true;
+}
+function orAshBank() { return orAshStep(1e9) ? OR_ASH.bank : null; }
+// THE FIGHT MADE READY IN THE WAITING ROOM (both screens), one small job per idle moment (perfmemo.js PWARM): the arena's picture, the
+// boss's sheet, the minions, the spell sheets and the monsters of every hunter's cards, so none is decoded in the middle of a blow
+function orWarm(game) {
+  if (typeof pwarmAdd !== 'function') return;
+  pwarmAdd('or:arena', () => {
+    const im = img(OR_LOOK.arena); if (!im || !im.complete || !im.naturalWidth) return false;
+    if (!OR_LOOK.cv.arena) { const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); OR_LOOK.cv.arena = c; }
+    pwarmGpu(OR_LOOK.cv.arena); return true;
   });
-  OR_ASH.bank = { canvas: sheet, frames, anims: B.anims, h: B.h };
-  return OR_ASH.bank;
+  pwarmAdd('or:ash', () => { const r = orAshStep(4); if (r === null) return false; if (!r) return 'step'; pwarmGpu(OR_ASH.bank.canvas); return true; });
+  pwarmImg(D.spellFx); pwarmImg(D.spellcraft);
+  const mon = sp => { const M = D.monsters[sp]; if (M && M.imgs) M.imgs.forEach(pwarmImg); }; mon('r032'); mon('026');
+  const N = game.net || {}, prs = [game.profile].concat(Object.values(N.guests || {}).map(G => G.prof), N.hostP || []);
+  for (const pr of prs) if (pr && Array.isArray(pr.cards)) for (const u of (pr.deck || [])) { const c = pr.cards.find(k => k && k.uid === u); if (c && typeof c.sp === 'string') mon(c.sp); }
 }
 // (both screens) the boss in the raid wears it: the host's actor, and each friend's copy from the snapshots
 function orAshDress(w) {

@@ -79,7 +79,8 @@ async function main() {
       // are the home server's extras: a plain web host answers 404 there, which the game expects.
       if (m.method === 'Network.requestWillBeSent') urls.set(m.params.requestId, m.params.request.url.split('?')[0]);
       if (m.method === 'Network.loadingFailed' && !m.params.canceled) notes.push(`${m.params.errorText || 'failed'}: ${(urls.get(m.params.requestId) || '').replace(/^https?:\/\/[^/]+/, '')}`);
-      if (m.method === 'Network.responseReceived' && m.params.response.status >= 400 && !/favicon|\/(save|net|market)(\/|$)/.test(m.params.response.url)) errors.push(`HTTP ${m.params.response.status}: ${m.params.response.url.split('?')[0]}`);
+      // (2026-12-23: server.json, where the game server is, goes up with the site: before the first publish with it, it isn't there. Live it must be)
+      if (m.method === 'Network.responseReceived' && m.params.response.status >= 400 && !/favicon|\/(save|net|market)(\/|$)/.test(m.params.response.url) && (flag('--live') || !/\/server\.json(\?|$)/.test(m.params.response.url))) errors.push(`HTTP ${m.params.response.status}: ${m.params.response.url.split('?')[0]}`);
     };
     const cdp = (method, params = {}) => new Promise(res => { const i = ++id; wait.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
     const js = async (expr, ms = 30000) => {

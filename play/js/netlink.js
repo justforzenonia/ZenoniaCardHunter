@@ -14,7 +14,15 @@
 //      line every snapshot arrives, so they now go only when one changed (and every 10 s anyway).
 // (profSkip: what ticks on by itself every moment, the clock and play time, isn't a change worth sending a profile for)
 // Co-op friends get 1 and 3; 2 is for invaders only (a co-op friend is pulled along and held near the host, which the host decides).
-const NETWS = { inPoll: 250, maxBuf: 64 << 10, retry: 3000, retryMax: 15000, giveUp: 3, keep: 20000, profEvery: 10000, profSkip: new Set(['clock', 'playMs', 'playToday', 'playDays', 'hsTime', 'hungerAcc']) };
+// (2026-12-23, ONLINE_STABILITY_LIST.md items 15, 16 and 34, the user: "the stability was still bad"; BUILD IT: first batch)
+// quick: the waits before each try to open the line again (the first at once; it was 3 s, then up to 15 s; now every 2 s for the
+// first half minute, so a signal that comes back is used at once); hang: a try that hasn't opened by then
+// is given up; steady: a line up this long was a good one, and the tries start over; offFor: with a server that has no line, the
+// next look; ping / pingSnap: how often "still there?" is asked, quiet and while snapshots go; dead: no answer for this long and the
+// line is taken for dead (a phone going from Wi-Fi to mobile data leaves one that looks open; it took 6-8 s), deadNow: right after
+// the phone said its network changed; busyMin / busyMax: THE QUEUE. A snapshot is only sent while the one before the last has
+// arrived within about three times the usual trip: a slow upload then sends fewer, newer pictures, never a pile of old ones
+const NETWS = { inPoll: 250, maxBuf: 8 << 10, quick: [0, 250, 750, 1500, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 2000, 5000], hang: 3000, steady: 3000, offFor: 60000, ping: 1000, pingSnap: 200, dead: 2500, deadNow: 1000, busyMin: 300, busyMax: 1500, giveUp: 6, keep: 20000, profEvery: 10000, profSkip: new Set(['clock', 'playMs', 'playToday', 'playDays', 'hsTime', 'hungerAcc']) };
 // tol: how far (seconds of running) a reported place may be from the host's own; slack: pixels on top; act: how long the invader's
 // screen waits for the host to start a move before following it again
 // lead: how far (seconds of running) the host may walk an invader on with their held keys past their last report
@@ -28,55 +36,133 @@ function netWsUrl(path) {
 // each host and guest frame (net.js): open the line, or try again a little after it dropped
 function netWsTick(game, N) {
   netTry('steady', () => netSteadyTick(game, N));
-  if (!N || N.ws || N.wsOff || N.lost || N.rehosting || N.rejoining || typeof WebSocket !== 'function') return;
+  if (N && N.wsOff && N.wsOffTill && performance.now() > N.wsOffTill) { N.wsOff = false; N.wsFails = 0; }
+  if (!N || N.ws || N.wsOff || N.taken || N.lost || N.rehosting || N.rejoining || typeof WebSocket !== 'function') return;
   if (performance.now() < (N.wsRetryAt || 0)) return;
   if (N.role === 'guest' && !N.gid) return;
   netWsOpen(game, N);
 }
 function netWsOpen(game, N) {
-  const path = (N.role === 'host' ? `ws?room=${N.room}` : `ws?room=${N.room}&gid=${N.gid}`) + (NETZ.ok ? '&z=1' : '');
-  let ws; try { ws = new WebSocket(netWsUrl(path)); } catch (e) { N.wsOff = true; return; }
+  const path = (N.role === 'host' ? `ws?room=${N.room}` : `ws?room=${N.room}&gid=${N.gid}`) + (NETZ.ok ? '&z=1' : '') + '&p=1';
+  let ws; try { ws = new WebSocket(netWsUrl(netKeyed(path))); } catch (e) { N.wsOff = true; return; }
   N.ws = ws; N.wsUp = false; N.wsZ = false; ws.binaryType = 'arraybuffer';
+  // (pings: asked and not answered yet, {n, at}; got: snapshots received on this line, told with each ping so the server never has
+  // more than a few on their way here)
+  const L = { born: performance.now(), up: 0, tick: performance.now(), keepAt: 0, n: 0, got: 0, gotSaid: 0, pings: [], rx: performance.now(), pp: false }; N.line = L;
   const gone = () => game.net !== N;
   // (left the room, or a newer line replaced this one: closed. Now and then a one-letter keep-alive, so the line isn't cut while
   // the game is quiet, a host's tab in the background)
   const watch = setInterval(() => {
     if (gone() || N.ws !== ws) { clearInterval(watch); try { ws.close(); } catch (e) {} return; }
-    if (N.wsUp && ws.readyState === 1) try { ws.send('p'); } catch (e) {}
-  }, NETWS.keep);
-  ws.onopen = () => { if (gone() || N.ws !== ws) { try { ws.close(); } catch (e) {} return; } N.wsUp = true; N.wsEver = true; N.wsFails = 0; };
+    const now = performance.now(), slept = now - L.tick > 1600; L.tick = now;
+    if (!N.wsUp) { if (now - L.born > NETWS.hang && !slept) drop('no answer'); return; }
+    if (ws.readyState !== 1) return;
+    if (!L.pp) { if (now - L.keepAt > NETWS.keep) { L.keepAt = now; try { ws.send('p'); } catch (e) {} } return; }
+    // (this page stood still, a phone asleep: its unanswered pings say nothing about the line; asked afresh)
+    if (slept) L.pings.length = 0;
+    const P = L.pings[0], most = now < (N.shakyTill || 0) ? NETWS.deadNow : NETWS.dead;
+    if (P && now - P.at > most && now - L.rx > most) { drop('dead line'); return; }
+    if (now - (L.pingAt || 0) >= (L.got !== L.gotSaid ? NETWS.pingSnap : NETWS.ping) - 20) netPing(N);
+  }, 200);
+  // (the line is over: the next try, at once the first time, netWsTick. Also called for one that is dead without having closed)
+  const drop = why => {
+    if (N.ws !== ws) return;
+    const now = performance.now(), was = N.wsUp;
+    N.ws = null; N.wsUp = false; clearInterval(watch);
+    try { ws.close(); } catch (e) {}
+    if (L.up && now - L.up > NETWS.steady) N.wsFails = 0;
+    N.wsFails = (N.wsFails || 0) + 1;
+    // (a server with no line at all, an older one: after a few tries the game stays on the requests, and looks again in a minute)
+    if (!N.wsEver && N.wsFails >= NETWS.giveUp) { N.wsOff = true; N.wsOffTill = now + NETWS.offFor; }
+    // (a little at random, so a room full of phones doesn't knock on the server all at once the moment it comes back)
+    N.wsRetryAt = now + NETWS.quick[Math.min(N.wsFails, NETWS.quick.length) - 1] * (0.75 + Math.random() * 0.5) + Math.random() * 100;
+    if (was) { N.dropAt = now; netNote('line lost', why); }
+  };
+  ws.onopen = () => {
+    if (gone() || N.ws !== ws) { try { ws.close(); } catch (e) {} return; }
+    N.wsUp = true; N.wsEver = true; L.up = L.rx = L.tick = performance.now();
+    netNote('line open', N.dropAt ? `after ${Math.round(L.up - N.dropAt)} ms` : ''); N.dropAt = 0;
+  };
   ws.onmessage = ev => {
     if (gone() || N.ws !== ws) return;
+    L.rx = NETR.okAt = performance.now();
     // (invasion.js: a game whose own line keeps answering knows its connection is fine)
     if (typeof INV_NET !== 'undefined') INV_NET.ok = performance.now();
     // (2026-12-13: a squeezed snapshot, unsqueezed in turn, so they stay in order: NETZ)
     if (typeof ev.data !== 'string') {
       if (N.role !== 'guest') return;
+      L.got++; netStat('got', ev.data.byteLength);
       N.zIn = (N.zIn || Promise.resolve()).then(() => netUnsqueeze(ev.data)).then(t => {
         if (gone() || N.ws !== ws) return;
-        const m = JSON.parse(t); if (N.snap && m.at < N.snap.at) return;
+        const m = JSON.parse(t);
         netGuestSnap(game, N, m);
       }).catch(e => console.warn('net line', e));
       return;
     }
     try {
       const m = JSON.parse(ev.data);
-      if (m && m.z === 1 && m.at === undefined) { N.wsZ = true; return; }
+      if (m && m.pong !== undefined) { netPong(N, L, m.pong); return; }
+      if (m && m.z !== undefined && m.at === undefined) { N.wsZ = m.z === 1; L.pp = !!m.pp; if (L.pp) netPing(N); return; }
       if (N.role === 'host') { const G = m && N.guests[m.g]; if (G) { G.lastIn = performance.now(); NETR.okAt = G.lastIn; netHostInput(game, G, m.i); } }
-      else netGuestSnap(game, N, m);
+      else { L.got++; netStat('got', ev.data.length); netGuestSnap(game, N, m); }
     } catch (e) { console.warn('net line', e); }
   };
-  ws.onerror = ws.onclose = () => {
-    if (N.ws !== ws) return;
-    N.ws = null; N.wsUp = false; clearInterval(watch);
-    // (a server with no line at all, an older one: after a few tries the game stays on the requests)
-    N.wsFails = (N.wsFails || 0) + 1;
-    if (!N.wsEver && N.wsFails >= NETWS.giveUp) N.wsOff = true;
-    // (2026-12-13: each try in a row waits longer, 3 s, 6 s, 12 s, then 15 s, and a little at random, so a room full of phones
-    // doesn't knock on the server all at once the moment it comes back)
-    N.wsRetryAt = performance.now() + Math.min(NETWS.retryMax, NETWS.retry * Math.pow(2, N.wsFails - 1)) * (0.75 + Math.random() * 0.5);
-  };
+  ws.onerror = ws.onclose = () => drop('closed');
 }
+// "STILL THERE?" (2026-12-23, items 1, 2, 15 and 34): the server answers each at once (tools/serve.py _ws, p=1). The answer's time is
+// the ping (N.rtt, the middle of the last few; N.rttMin the best), a missing one a dead line, a late one a full upload (netLineBusy)
+function netPing(N) {
+  const L = N.line, ws = N.ws; if (!L || !L.pp || !ws || ws.readyState !== 1) return;
+  if (L.pings.length > 40) L.pings.shift();
+  L.pingAt = performance.now(); L.gotSaid = L.got; L.pings.push({ n: ++L.n, at: L.pingAt });
+  try { ws.send('P' + L.n + (N.role === 'guest' ? ':' + L.got : '')); } catch (e) {}
+}
+function netPong(N, L, n) {
+  const P = L.pings.find(p => p.n === n); if (!P) return;
+  L.pings = L.pings.filter(p => p.n > n);
+  netRtt(N, performance.now() - P.at);
+}
+function netRtt(N, ms) {
+  const R = N.rtts = N.rtts || []; R.push(ms); if (R.length > 9) R.shift();
+  N.rtt = R.slice().sort((a, b) => a - b)[R.length >> 1]; N.rttAt = performance.now();
+  N.rttMin = N.rttMin ? Math.min(ms, N.rttMin * 1.002) : ms;
+  netStat('rtt', ms);
+}
+// (host) earlier pictures are still on their way: this one waits, and the next will be newer
+function netLineBusy(N) {
+  const L = N.line, ws = N.ws; if (!ws) return false;
+  if (ws.bufferedAmount > NETWS.maxBuf) return true;
+  const P = L && L.pp && L.pings[0]; if (!P) return false;
+  return performance.now() - P.at > Math.min(NETWS.busyMax, Math.max(NETWS.busyMin, (N.rttMin || 100) * 3 + 60));
+}
+// THE HOST'S KEY (2026-12-23, item 5, two hosts at once): the server gives whoever opens a room, or takes one over, its key, and every
+// call only the host may make carries it. A host who was away while a friend took over has an old key: the server says so (409),
+// and their game goes back in as a friend instead of running a second fight (onlineraid.js orTaken).
+const NET_KEYS = {};
+const netKeyed = path => {
+  const m = /[?&]room=([A-Z]{4})\b/.exec(path), k = m && NET_KEYS[m[1]];
+  return k && !/[?&](gid|hk)=/.test(path) && /^(hello|in|snap|leave|raidopen|invopen|invclose|ws)\?/.test(path) ? path + '&hk=' + k : path;
+};
+function netTaken(game, N) {
+  if (N.taken) return; N.taken = true; netNote('room taken over');
+  if (N.oraid && typeof orTaken === 'function') { orTaken(game, N); return; }
+  netRoomLost(game);
+}
+// THIS GAME'S OWN NUMBERING (items 7 and 8). ep: each host's game stamps its snapshots, so a friend knows a new host's first ones
+// (whose clock starts over) from old ones come late. re: each friend's rewards are numbered from 1 for as long as the host remembers
+// them; a friend starts counting again when it changes, and says which numbering their answer is about. Before, a friend back after a
+// drop answered "I have 57", and the host threw away rewards 1 to 57 of the new count: raid coins, loot, EXP.
+const netRnd = () => Math.random().toString(36).slice(2, 8);
+const NET_EP = netRnd();
+function netAckOk(G, i) {
+  if (i.re !== undefined) return i.re === G.re;
+  // (a friend on an older game, counting further than this host ever did: the rewards waiting move on past their count)
+  if (i.ack > G.rwSeq) { const d = i.ack; G.rwSeq += d; for (const e of G.rw) e.n += d; return false; }
+  return true;
+}
+// what the connection did, for the lag report and the ping marks (netcare.js, loaded later)
+const netNote = (kind, more) => { try { if (typeof netCareNote === 'function') netCareNote(kind, more); } catch (e) {} };
+const netStat = (k, v) => { try { if (typeof netCareStat === 'function') netCareStat(k, v); } catch (e) {} };
 // SQUEEZED SNAPSHOTS (2026-12-13, the user: "yes, add it"): the line's own squeezing (permessage-deflate) never reached players,
 // as Render's proxy drops it, so the host's game squeezes each snapshot itself (raw deflate, the browser's own CompressionStream)
 // and sends it as a binary message: a 5.8 KB snapshot goes as about 1.5 KB. The server (tools/serve.py, z=1) unsqueezes one copy
@@ -88,19 +174,23 @@ const netSqueeze = t => new Response(new Blob([t]).stream().pipeThrough(new Comp
 const netUnsqueeze = b => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
 function netWsSnap(N, t) {
   const ws = N.ws; if (!ws) return;
-  if (!N.wsZ || t.length < NETZ.min || (N.zWait || 0) >= NETZ.queue) { if (!N.zWait) ws.send(t); else N.zOut = N.zOut.then(() => { if (ws.readyState === 1) ws.send(t); }); return; }
+  // (each with a ping close behind it, so the host knows when it has arrived)
+  const L = N.line, out = b => { if (ws.readyState !== 1) return; ws.send(b); netStat('sent', b.length || b.byteLength); if (L && N.line === L && performance.now() - (L.pingAt || 0) >= NETWS.pingSnap) netPing(N); };
+  if (!N.wsZ || t.length < NETZ.min || (N.zWait || 0) >= NETZ.queue) { if (!N.zWait) out(t); else N.zOut = N.zOut.then(() => out(t)); return; }
   N.zWait = (N.zWait || 0) + 1;
-  N.zOut = (N.zOut || Promise.resolve()).then(() => netSqueeze(t)).then(b => { if (ws.readyState === 1) ws.send(b); }, () => { if (ws.readyState === 1) ws.send(t); }).finally(() => { N.zWait--; });
+  N.zOut = (N.zOut || Promise.resolve()).then(() => netSqueeze(t)).then(out, () => out(t)).finally(() => { N.zWait--; });
 }
 // net.js netApi: a guest's keys and messages go down the line when it is up (null: send them the old way)
 function netWsIn(path, body) {
   // (2026-12-13: opening or joining a room says which online version this game speaks, NET_PROTO)
-  if (/^(host|join)(\?|$)/.test(path) && body && typeof body === 'object') { body.proto = NET_PROTO; body.build = window.ZCH_BUILD || 'dev'; return null; }
+  if (/^(host|join|raidtake)(\?|$)/.test(path) && body && typeof body === 'object') { body.proto = NET_PROTO; body.build = window.ZCH_BUILD || 'dev'; return null; }
   const N = window.GAME && GAME.net; if (!N || N.role !== 'guest' || path !== N.IN) return null;
   if (body && typeof body === 'object') netOutbox(N, body);
   // (2026-12-13, item 9: while the game is hidden, every message, the background heartbeat too, says this player stepped away)
   if (body && typeof body === 'object' && body.mx !== undefined && document.hidden) body.brb = 1;
   if (body && typeof body === 'object' && body.mx !== undefined) netPredStamp(N, body);
+  // (which reward count the answer is about, and this friend's ping for the marks beside the names)
+  if (body && typeof body === 'object') { if (N.re !== undefined) body.re = N.re; if (N.rtt) body.pg = Math.round(N.rtt); }
   if (!N.wsUp || !N.ws || N.ws.readyState !== 1) return null;
   try { N.ws.send(typeof body === 'string' ? body : JSON.stringify(body)); } catch (e) { return null; }
   N.sentAt = performance.now();
@@ -252,19 +342,21 @@ function netPredStep(game, dt) {
 // GAME VERSIONS (item 4): v is the online version this game speaks, min the oldest it still plays with. 2 is the open line and
 // the invader's own steps (2026-12-12); a version 1 game (from before) still plays with it the old way. Raise v when messages
 // change; raise min only when an older game could no longer play along (it is then told to update: tools/serve.py answers 426).
-const NET_PROTO = { v: 2, min: 1 };
+const NET_PROTO = { v: 3, min: 1 };
 // okAt / failAt: the game server's last answer and last failure; outage: the server is down while this device's internet works
 // (the game's own website still answers); hold: how long a hunt or room waits for the server, or for a reopened room, before it is
 // called off (nothing won or lost); drop / brbDrop: how long a silent friend is waited for (one who said they stepped away:
 // longer); window: how long friends have to come back into a reopened room; retry: between tries to reopen or rejoin
 const NETR = { okAt: performance.now(), failAt: 0, outage: false, outageAt: 0, probeAt: 0, boot: null, hp: null, hold: 90000, drop: 15000, brbDrop: 60000, window: 30000, retry: 2000 };
 // every answer and failure from the game server (net.js netApi)
-function netSaw(path, status, j) {
+function netSaw(path, status, j, ms) {
   const now = performance.now();
   if (status > 0 && status < 500) { NETR.okAt = now; NETR.outage = false; } else NETR.failAt = now;
-  if (j && typeof j === 'object' && !Array.isArray(j)) { if (j.boot) NETR.boot = j.boot; if (j.hp) NETR.hp = j.hp; }
+  if (j && typeof j === 'object' && !Array.isArray(j)) { if (j.room && j.hk !== undefined && /^(host|raidtake)/.test(path)) { if (j.hk) NET_KEYS[j.room] = j.hk; else delete NET_KEYS[j.room]; } if (j.boot) NETR.boot = j.boot; if (j.hp) NETR.hp = j.hp; }
   // (item 7: the server no longer counts this friend in the room (410, after a long silence): back in as the same player)
   const game = window.GAME, N = game && game.net;
+  // (off the line: the ping is how long such a small request takes)
+  if (N && !N.wsUp && status === 200 && /^(in|hello|ping)\b/.test(path)) netRtt(N, ms);
   if (status === 410 && N && N.role === 'guest' && path === N.IN) netGuestRoomGone(game, N, 410);
 }
 // each frame with a room (netWsTick): is the server down? has a wait gone on too long?
@@ -361,7 +453,8 @@ function netRejoin(game, N) {
     if (game.net !== N) return;
     N.rejoining = false;
     if (r.gid && r.gid !== N.gid) { N.gid = r.gid; N.IN = `in?room=${N.room}&gid=${r.gid}`; }
-    if (r.hp) N.hostP = r.hp[0];
+    if (r.hp) N.hostP = r.hp[0]; if (r.gen) N.gen = r.gen;
+    N.anyNext = true; netNote('back in the room');
     N.heard = performance.now(); N.slow = false; N.wsFails = 0; N.wsRetryAt = 0;
     // (the old line let go first, so closing it isn't counted as a failed try)
     if (N.ws) { const old = N.ws; N.ws = null; N.wsUp = false; try { old.close(); } catch (e) {} }
@@ -416,6 +509,7 @@ function netHostOutbox(game, G, sq) {
       const qa = {}; let any = false;
       for (const G of netGuestList(game)) if (G.qLow != null) { qa[G.gid] = G.qLow; any = true; }
       if (any) S.qa = qa;
+      S.ep = NET_EP; const re = {}; for (const G of netGuestList(game)) re[G.gid] = G.re = G.re || netRnd(); S.re = re;
       if (N.brb) S.brb = 1;
     });
     return S;
@@ -425,6 +519,13 @@ function netHostOutbox(game, G, sq) {
 {
   const base = netGuestSnap;
   netGuestSnap = (game, N, s) => {
+    const P = N.snap;
+    if (s && P) {
+      // (a new host, or the first word after coming back: their clock and count start over. Else an older picture come late is left out)
+      if (s.ep !== P.ep || (s.ep === undefined && N.anyNext)) { N.io = null; N.wid = null; N.applied = null; N.pred = null; N.snap = null; netNote('new host heard'); }
+      else if (s.at < P.at) return false;
+    }
+    if (s) { N.anyNext = false; const re = s.re && s.re[N.gid]; if (re !== undefined && re !== N.re) { N.re = re; N.ack = 0; } }
     const fresh = base(game, N, s);
     if (fresh) netTry('heard', () => {
       const qa = s.qa && s.qa[N.gid]; if (qa && N.outbox) N.outbox = N.outbox.filter(e => e.q > qa);
@@ -445,14 +546,17 @@ document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       if (N.role === 'guest') netApi(N.IN, { mx: 0, my: 0, brb: 1, ack: N.ack }).catch(() => {});
       else if (N.role === 'host' && game.world && Object.keys(N.guests).length) {
+        // (sent as it is, not squeezed: squeezing finishes a moment later, when the phone may already have put the game to sleep)
         N.brb = true; const S = netSnapshot(game, game.world);
-        if (N.wsUp) netWsSnap(N, JSON.stringify(S)); else netApi('snap?room=' + N.room, S).catch(() => {});
+        if (N.wsUp && N.ws && N.ws.readyState === 1) N.ws.send(JSON.stringify(S)); else netApi('snap?room=' + N.room, S).catch(() => {});
       }
       return;
     }
     const now = performance.now(); N.brb = false;
     N.pollT = 0; N.sendT = 0; N.helloT = 0;
     if (!N.ws && !N.wsOff) N.wsRetryAt = 0;
+    // (a line from before the phone slept is asked at once, and not waited for long)
+    if (N.line) { N.line.pings.length = 0; N.shakyTill = now + 3000; netPing(N); }
     if (N.role === 'guest') N.heard = now;
     else for (const G of Object.values(N.guests)) if (!G.inv) G.lastIn = Math.max(G.lastIn || 0, now - 1000);
   });
@@ -481,7 +585,9 @@ document.addEventListener('visibilitychange', () => {
     netTry('remember', () => {
       const N = game.net, G = N && N.guests[gid]; if (!G) return;
       const a = netGuestActor(game.world, gid);
-      (N.mem = N.mem || {})[gid] = { slot: G.slot, at: performance.now(), x: a ? a.x : null, y: a ? a.y : null, qLow: G.qLow };
+      (N.mem = N.mem || {})[gid] = { slot: G.slot, at: performance.now(), x: a ? a.x : null, y: a ? a.y : null, qLow: G.qLow,
+        // (2026-12-23, item 7: the rewards they had not got yet, and the count, wait for them)
+        re: G.re, rw: G.rw, rwSeq: G.rwSeq, name: netName(G.prof) };
     });
     return baseGone(game, gid);
   };
@@ -490,8 +596,10 @@ document.addEventListener('visibilitychange', () => {
     const N = game.net, M = N && N.mem && N.mem[gid];
     const r = baseJoin(game, gid, prof);
     netTry('welcome back', () => {
-      const G = N && N.guests[gid]; if (!G || !M || performance.now() - M.at > 120000) return;
-      delete N.mem[gid]; G.qLow = M.qLow;
+      const G = N && N.guests[gid]; if (!G || !M || (M.name && M.name !== netName(G.prof))) return;
+      delete N.mem[gid]; G.re = M.re; G.rwSeq = M.rwSeq || 0; G.rw = M.rw || [];
+      if (performance.now() - M.at > 120000) return;
+      G.qLow = M.qLow;
       if (Object.values(N.guests).some(o => o !== G && o.slot === M.slot)) return;
       G.slot = M.slot;
       const a = netGuestActor(game.world, gid); if (!a) return;

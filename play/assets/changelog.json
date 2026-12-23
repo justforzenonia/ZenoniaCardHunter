@@ -2,6 +2,60 @@
  "released": [
   {
    "date": "2026-12-23",
+   "build": "1.0.0-20261223050051",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The Ashen Behemoth has four times the health, and raid clear times start afresh"
+    },
+    {
+     "kind": "new",
+     "text": "Your crit chance now counts for all your damage: summons, dog and partner, burn, poison and thorns too"
+    },
+    {
+     "kind": "fixed",
+     "text": "The raid boss no longer explodes when it falls, and nothing can hurt you once the fight is over"
+    },
+    {
+     "kind": "fixed",
+     "text": "No more being stuck at 0 health in the raid room: you get up again after a moment"
+    },
+    {
+     "kind": "fixed",
+     "text": "Leaving a raid and joining again no longer puts you in your own empty room, frozen"
+    },
+    {
+     "kind": "changed",
+     "text": "The raid fight is made ready while you wait, for a smoother start"
+    },
+    {
+     "kind": "changed",
+     "text": "Online play holds together better: a dropped connection is noticed in seconds and opened again at once"
+    },
+    {
+     "kind": "fixed",
+     "text": "A raid host who takes a call no longer comes back to a second fight: they rejoin the same raid"
+    },
+    {
+     "kind": "fixed",
+     "text": "Raid coins, loot and EXP are no longer lost after you drop out and come back"
+    },
+    {
+     "kind": "fixed",
+     "text": "With a weak signal you see the raid as it is now, not further and further behind"
+    },
+    {
+     "kind": "new",
+     "text": "Signal bars beside each raid hunter, and RECONNECTING with the time your place is kept"
+    },
+    {
+     "kind": "changed",
+     "text": "The Android app keeps the Wi-Fi awake while you play online"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-23",
    "build": "1.0.0-20261223032033",
    "items": [
     {

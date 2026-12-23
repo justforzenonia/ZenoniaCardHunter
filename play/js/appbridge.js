@@ -103,7 +103,7 @@ if (SAVEMIRROR.fs) {
 // Now it stays on only in play (the world or the arena with no menu open), in the few screens that play by themselves (a Layer
 // scene, a summon, the credits) and while online with a friend; on the title, the hub and in menus the phone's own screen
 // timeout applies again. Through the app's own ZenAwake plugin (MainActivity.java); an older APK without it keeps the screen on.
-const AWAKE = { on: null, plug: APPB ? appPlugin('ZenAwake') : null, menus: new Set(['layerscene', 'gacha', 'credits']) };
+const AWAKE = { on: null, plug: APPB ? appPlugin('ZenAwake') : null, menus: new Set(['layerscene', 'gacha', 'credits', 'orfind']) };
 if (AWAKE.plug) setInterval(() => {
   const G = window.GAME;
   const want = !!G && !document.hidden && !GUIDEV.el && (!!G.net || (!G.menu && (G.scene === 'world' || G.scene === 'arena')) || (!!G.menu && AWAKE.menus.has(G.menu.type)));

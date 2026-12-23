@@ -184,6 +184,19 @@ function spellSet(els) {
   return { kind: 'mixed', lead: null, els: Object.fromEntries(keys.map(k => [k, SPELL_SET.mixed])) };
 }
 function spellSetBonus(a, el) { const S = a && a.kind === 'player' && a.spells; if (!S || !el) return 0; const set = spellSet(S.map(s => s && s.el)); return set ? set.els[el] || 0 : 0; }
+// CRITS FOR ALL YOUR DAMAGE (2026-12-23, the user: "crit chance and damage work across the board for any damage the person does").
+// Blows, spells and casts rolled a crit already; summons, King's Legion, the dog and a partner had only their own chance (0 for most),
+// and burn, poison, thorns and chips on a raised guard never rolled. Now a helper uses its hunter's chance when that is higher, and
+// each burn or poison tick, thorn and chip rolls it too. x2 for all; CRIT_CAP holds for all. Only for people (critHero): monsters gain none.
+const critHero = a => {
+  const own = a && a.kind === 'player', h = own ? a : a && (a.ally || a.pet) ? a.owner : null, G = window.GAME, p = G && G.world && G.world.player; if (!h || h.kind !== 'player') return null;
+  if (h === p || h.netGid || (h.coop2 && !h.invader)) return h;
+  return !own && p && !h.coop2 && !h.invader && h.team === p.team ? p : null;   // (a helper called before the hero's stats were rebuilt, main.js refreshPlayer: its owner is the old copy)
+};
+const critOwn = a => (a.crit || 0) + ((a.passives && a.passives.crit) || 0);
+const critPct = a => { const h = critHero(a); return Math.min(CRIT_CAP, h && h !== a ? Math.max(critOwn(a), critOwn(h)) : critOwn(a)); };
+const critTick = a => (critHero(a) ? critPct(a) : 0);   // (kept on the burn or poison itself, s.burn.cc: who left it may be gone by then)
+const critRoll = pct => pct > 0 && Math.random() * 100 < pct;
 function dealDamage(world, att, def, opts) {
   if (def.heroPartner) def.dojoGuard = !!world.dojoRoom;   // (sparring never costs you your partner)
   if (def.state === 'dashing' && !def.dodged) { def.dodged = true; floatText(world, def.x, def.y - 40, 'DODGE', '#9fe8ff', 9); }
@@ -276,8 +289,8 @@ function dealDamage(world, att, def, opts) {
   if (def.exhausted > 0) dmg *= 1 + LAYER.exhaust;     // exhausted afterwards: +100% damage taken
   if (att.hp < att.maxHp * 0.3) dmg *= 1 + (AP.last || 0) / 100;
   let crit = false;
-  if (Math.random() * 100 < Math.min(CRIT_CAP, (att.crit || 0) + (AP.crit || 0)) + (sharp ? 40 : 0) + (opts.critBonus || 0)) { dmg *= 2; crit = true; }
-  if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', dmg);   // the heat is on: every cut burns
+  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0)) { dmg *= 2; crit = true; }
+  if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', crit ? dmg / 2 : dmg, att);   // the heat is on: every cut burns
   if (def.status.crack) dmg *= 1.25;
   dmg *= 1 - (P.hide || 0) / 100;
   dmg *= 100 / (100 + (def.def || 0) * totemDef(def) * 4);
@@ -345,11 +358,11 @@ function dealDamage(world, att, def, opts) {
   if (AP.vamp) heal(world, att, dmg * AP.vamp / 100, true);
   if (opts.status && opts.el === 'dark') heal(world, att, dmg * 0.25, true);
   if (opts.status && opts.el === 'holy') heal(world, att, dmg * 0.15, true);
-  if (opts.melee && P.thorns && att !== def) { const r = Math.round(dmg * P.thorns / 100); if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, String(r), '#ff8a8a', 8); } }
+  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), r = Math.round(dmg * P.thorns / 100) * (cr ? 2 : 1); if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? '#ffd23f' : '#ff8a8a', 8); } }
   // on-hit passives & element statuses
   if (AP.frost && Math.random() * 100 < AP.frost) def.status.slow = 1500;
-  if (AP.venom) def.status.poison = { t: 3000, dps: dmg * AP.venom / 100 / 3 };
-  if (opts.status) applyStatus(def, opts.el, opts.base);
+  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / 2 : dmg) * AP.venom / 100 / 3, cc: critTick(att) };   // (its ticks roll their own crits)
+  if (opts.status) applyStatus(def, opts.el, opts.base, att);
   // meters
   if (att.kind === 'player') {
     att.mp = Math.min(att.maxMp, att.mp + 2);
@@ -471,10 +484,10 @@ function react(world, att, def, opts) {
   }
 }
 
-function applyStatus(def, el, base) {
+function applyStatus(def, el, base, att) {
   const s = def.status;
-  if (el === 'fire') s.burn = { t: 3000, dps: base * 0.12 };
-  if (el === 'poison') s.poison = { t: 4000, dps: base * 0.18 };
+  if (el === 'fire') s.burn = { t: 3000, dps: base * 0.12, cc: critTick(att) };
+  if (el === 'poison') s.poison = { t: 4000, dps: base * 0.18, cc: critTick(att) };
   if (el === 'ice') s.freeze = 2000;
   if (el === 'lightning') s.shock = 500;
   if (el === 'earth') s.crack = 4000;
@@ -518,7 +531,7 @@ function updateActor(world, a, dt, input) {
     s[k].t -= dt; s[k].acc = (s[k].acc || 0) + s[k].dps * dt / 1000;
     // (2026-12-02: a duellist, invasions too, is held at 1 HP by poison and burn as by blows, and that ends the duel; before,
     // a poison tick could take them to 0 and kill them)
-    if (s[k].acc >= 1) { const d = Math.floor(s[k].acc); s[k].acc -= d; a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); floatText(world, a.x, a.y - 30 - a.z, String(d), k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
+    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d = cr ? d0 * 2 : d0; s[k].acc -= d0; a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
     if (s[k] && s[k].t <= 0) delete s[k];
   }
   // anything left at 0 HP (burn/poison ticks, regen rounding) falls over and dies instead of standing around

@@ -44,7 +44,7 @@ const DARK = document.createElement('canvas');
 // (the veil's own resolution: pixels per game pixel, at most RES; rockcaves.js uses it too)
 const DARK_RES = 1;
 function drawDayNight(w, cam, now) {
-  if (!w || w.interior || w.cave) return;
+  if (!w || w.interior || w.cave || (w.rift && w.rift.oraid)) return;   // (the online raid's castle hall and crypt are indoors, lit by torches: 2026-12-23)
   const pr = GAME.profile, k = nightK(pr), f = dayPhase(pr);
   const warm = f > DAY.dusk - 0.04 && f < DAY.night + 0.02 ? 1 - Math.abs((f - (DAY.dusk + DAY.night) / 2) / 0.07) : f > DAY.dawn - 0.02 ? 1 - Math.abs((f - (DAY.dawn + 1) / 2) / 0.05) : 0;
   if (warm > 0) { ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = `rgba(255,140,60,${0.45 * Math.min(1, warm)})`; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }

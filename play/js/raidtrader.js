@@ -1,7 +1,7 @@
 'use strict';
 // THE RAID TRADER (2026-12-22, the user's item 2, with items 7, 8, 12 and 13 that feed into it; mockups _mockups/raid_update/
 // ru_2_trader.jpg, ru_7_raid_fight_revive.jpg, ru_12_smith_reforge_kit.jpg, ru_13_key_items_tab.jpg). A merchant in every raid
-// room (onlineraid.js) who takes RAID TOKENS (R): each raid boss a hunter helps to fell gives 1 R (pr.rtok). The user's prices:
+// room (onlineraid.js) who takes RAID TOKENS (R): each raid boss a hunter helps to fell gives 2 R (pr.rtok; ORAID.pay). The user's prices:
 //   SSS+ ASCENSION CARD  12 R  you give it a card (any but a level card) and that card becomes rank SSS+
 //   HUNTER'S GRIMOIRE    20 R  the "book upgrade": "truly mix and match cards and use it in any slot": a fusion card may sit on
 //                              Q / E / R, and casting it casts every card it is mixed from, together. Fusing copies of one
@@ -99,7 +99,7 @@ function rtrSayDraw(m) {
 }
 function rtrPay(game, id) {
   const pr = game.profile, cost = RTR.price[id];
-  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). Each raid boss felled gives 1 R.`, '#ff9a8a'); return false; }
+  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). Each raid boss felled gives ${ORAID.pay} R.`, '#ff9a8a'); return false; }
   pr.rtok = rTok(pr) - cost; return true;
 }
 function updateRtrader(game, m) {
@@ -120,7 +120,7 @@ function updateRtrader(game, m) {
 }
 function drawRtrader(game, m, now) {
   const pr = game.profile;
-  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: 'Each raid boss you help to fell gives 1 Raid token (R). Everything here costs tokens.', keys: '↑↓ choose · Enter buy · Esc close' }, now);
+  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid boss you help to fell gives ${ORAID.pay} Raid tokens (R). Everything here costs tokens.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
   const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
   rtrSayDraw(m);
 }
@@ -188,7 +188,7 @@ function grimSpell(c) {
 // the Spell Deck's card list for a spell key: fusion cards too, with the Grimoire
 {
   const base = pickerList;
-  pickerList = (pr, m) => grimOn(pr) ? tfList(pr, m) : base(pr, m);
+  pickerList = (pr, m) => grimOn(pr) && !pickFuse(m) ? tfList(pr, m) : base(pr, m);   // (the FUSION place lists fusion cards only: inventory.js)
 }
 // (N / Shift+N, the best deck, keeps your spells: a fusion card on a key too)
 {

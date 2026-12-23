@@ -3486,7 +3486,7 @@ const FGUIDE_PAGES = [
     'PROTECT (T) pays a little gold first: if the merge fails, your cards are kept.'] },
   { title: 'SETTING YOUR FUSION CARD', lines: [
     'Your fusion card is the 4th card on your skill bar, right of the LAYER button.',
-    'In the Spell Deck (Tab), point at a fusion card and press G or Space to set it.',
+    'Tap FUSION in the Spell Deck (Tab) to choose the card, or equip it right after a merge.',
     'The gold bar over your skills fills as you land hits; spells fill it faster.',
     'The fusion card does its work inside the LAYER: see the next pages.'] },
   { title: 'THE LAYER', lines: [

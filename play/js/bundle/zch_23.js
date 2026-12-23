@@ -409,10 +409,10 @@ function touchOn() {
   };
   // LIST2 item 14 (2026-11-28): the spell buttons read Q / E / R, which mean nothing on a phone. Each now shows the HUD's own slot for
   // that card (its monster picture, element glow, rank ring, MP cost and cooldown sweep: hud.js skillSlot), copied from the screen
-  // as the spell bar draws (tSpellCopy, below); an empty slot shows a faint +.
+  // as the spell bar draws (tSpellDraw, below); an empty slot shows a faint +.
   TOUCH.spellIc = ['s0', 's1', 's2'].map(id => {
     const b = ui[id], c = document.createElement('canvas'), plus = document.createElement('span');
-    c.width = c.height = 64;
+    c.width = c.height = 96;   // (drawn for the button since 2026-12-23, so it can be sharper than a copy off the screen)
     Object.assign(c.style, { position: 'absolute', left: '4px', top: '4px', width: '38px', height: '38px', borderRadius: '9px', pointerEvents: 'none', display: 'none' });
     plus.textContent = '+'; Object.assign(plus.style, { fontSize: '20px', opacity: '0.45', pointerEvents: 'none' });
     b.appendChild(c); b.appendChild(plus);
@@ -536,7 +536,7 @@ function touchOn() {
     if (tc._corner !== corner) { tc._corner = corner;
       Object.assign(ui.menu.style, corner ? { top: 'max(6px, env(safe-area-inset-top))', left: 'max(6px, env(safe-area-inset-left))', width: '36px', height: '30px', fontSize: '', boxSizing: '' } : { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' });
       Object.assign(full.style, corner ? { top: 'calc(max(6px, env(safe-area-inset-top)) + 38px)', left: 'max(4px, env(safe-area-inset-left))', width: '40px', height: '34px', fontSize: '', boxSizing: '' } : { top: 'calc(var(--tby, 8px) + var(--tbh, 30px) + 3px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }); }
-    // (LIST2 item 14: the key letters are gone from the spell buttons; tSpellCopy draws the card there instead)
+    // (LIST2 item 14: the key letters are gone from the spell buttons; tSpellDraw draws the card there instead)
     // (HELD STICK REPEATS in menus, 2026-11-27: holding a direction moved the choice once; now after 350 ms it steps every 110 ms)
     { const t = performance.now(); if (G && G.menu && held.size) { if (!tc._repT0) tc._repT0 = t; else if (t - tc._repT0 > 350 && t - (tc._repLast || 0) > 110) { tc._repLast = t; for (const k of held) pressed.add(k); } } else tc._repT0 = 0; }
   };
@@ -549,31 +549,49 @@ function touchOn() {
     }; }
   tick();
 }
-// LIST2 item 14 (2026-11-28): right after the HUD's spell bar draws (hud.js drawSpellBar: three slots of SLOT px, 5 apart, from
-// cx - side), each card slot is copied from the screen onto its phone button, every other frame. Only your own bar (the labels
-// of the keys the phone presses, tMap) is copied, never a second couch player's.
-const TSPELL = { n: 0, gap: 5 };
-function tSpellCopy(a, cx, y, t) {
-  const S = TOUCH.spellIc; if (!S) return;
-  TSPELL.n = (TSPELL.n + 1) % 2; if (TSPELL.n) return;
-  const s = SLOT, gap = TSPELL.gap, x0 = cx - (30 + 3 * s + 2 * gap);
+// LIST2 item 14 (2026-11-28): each spell button on the phone shows the HUD's own slot for that card. Until 2026-12-23 the slot was
+// copied off the screen every other HUD redraw. Lag report FJZQE9: wherever you fight, the phone hitched 50-67 ms on exactly that
+// beat (every 102-136 ms), while towns and menus, where these buttons are hidden, ran at 56-60 fps: a copy off the canvas being
+// drawn makes the graphics chip finish it and set a whole copy of it aside. Now each button draws its slot itself, and only when
+// what it shows has changed. What the bar drew is taken down as it draws (skillSlot's own arguments, and the little WEAK / CHAIN
+// chips laid on the slots) and drawn again on the button. Only your own bar (the labels of the keys the phone presses, tMap).
+const TSPELL = { gap: 5, rec: null, chips: null, draws: 0 };
+if (typeof skillSlot === 'function') { const base = skillSlot; skillSlot = function (...a) { if (TSPELL.rec) TSPELL.rec.push(a); return base.apply(this, a); }; }
+if (typeof reactChip === 'function') { const base = reactChip; reactChip = function (...a) { if (TSPELL.chips) TSPELL.chips.push({ t: ctx.getTransform(), al: ctx.globalAlpha, a }); return base.apply(this, a); }; }
+// what a slot shows, in a few words: the same words, the same picture. Moving parts count in steps: the cooldown's sweep and number
+// five times a second, a card just cast, just ready or tapped too early 16 times a second for its moment, a rainbow rank 4 times.
+function tSpellSig(q, chips, now) {
+  const [, , , card, el, , o = {}] = q, fresh = t => t && now - t < 700;
+  return [card ? card.sp + '.' + card.tier : '-', el || '', o.mp, o.cd > 0 ? 'c' + (o.cdText ? Math.floor(parseFloat(o.cdText) * 5) : Math.round(o.cd * 24)) : 0, o.noMp ? 1 : 0, o.hush ? 1 : 0, o.picked ? 1 : 0, o.selectable ? 1 : 0,
+    fresh(o.popT) || fresh(o.pokeT) || fresh(o.readyT) ? Math.floor(now / 60) : 0, card && card.tier === 9 ? Math.floor(now / 250) : 0, chips].join('|');
+}
+function tSpellDraw(rec, chips, t, now) {
+  const S = TOUCH.spellIc; if (!S || !rec || rec.length < 3) return;
   for (let i = 0; i < 3; i++) {
-    const I = S[i], has = !!(a.spells && a.spells[i]);
-    if (I.had !== has) { I.had = has; I.c.style.display = has ? '' : 'none'; I.plus.style.display = has ? 'none' : ''; }
+    const I = S[i], q = rec[i], has = !!q[3];
+    if (I.had !== has) { I.had = has; I.sig = ''; I.c.style.display = has ? '' : 'none'; I.plus.style.display = has ? 'none' : ''; }
     if (!has || I.b._shown === false) continue;
-    // (2026-11-30, the user: "when layer active in mobile skills get their icon cut off": a card picked for the Layer is drawn
-    // 5 px higher on the bar (drawSpellBar: picked = transcended and chosen), so the copy took its top off and the key's label
-    // under it; the copy follows the slot up)
-    const lift = a.transcend > 0 && (a.layerSel || [])[i] ? 5 : 0;
-    const gx = x0 + i * (s + gap) - 2, gy = y - 2 - lift, X = t.a * gx + t.e, Y = t.d * gy + t.f, W = t.a * (s + 4);
-    I.g.clearRect(0, 0, I.c.width, I.c.height);
-    // (2026-12-06: from the canvas the bar is being drawn on: the HUD may be drawn into its own kept picture, main.js hudLayer)
-    try { I.g.drawImage(ctx.canvas, X, Y, W, W, 0, 0, I.c.width, I.c.height); } catch (e) {}
+    const [x, y, s] = q, X = t.a * x + t.e, Y = t.d * y + t.f, W = t.a * s;
+    const mine = (chips || []).map(c => ({ dx: (c.t.e - X) / t.a, dy: (c.t.f - Y) / t.a, k: c.t.a / t.a, al: Math.round(c.al * 4) / 4, a: c.a })).filter(c => c.dx > -4 && c.dy > -8 && c.dx < W / t.a + 1 && c.dy < W / t.a + 1);
+    const sig = tSpellSig(q, mine.map(c => [c.a[0] && c.a[0].id || JSON.stringify(c.a).length, Math.round(c.dx), Math.round(c.dy), c.al].join(',')).join(';'), now) + '|' + Math.floor((now + i * 700) / 2000);   // (and anew every 2 s, so a picture that was still loading comes in)
+    if (I.sig === sig) continue;
+    I.sig = sig; TSPELL.draws++;
+    const g = I.g, k = I.c.width / (s + 4), keep = ctx, rec0 = TSPELL.rec, ch0 = TSPELL.chips, hb = typeof HUDL !== 'undefined' ? HUDL.on : null;
+    TSPELL.rec = TSPELL.chips = null; if (hb != null) HUDL.on = false;   // (the kept slot pictures sit on the bar's own pixels: drawn live here)
+    ctx = g; g.save();
+    try {
+      g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, I.c.width, I.c.height); g.setTransform(k, 0, 0, k, k * 2, k * 2); g.imageSmoothingEnabled = keep.imageSmoothingEnabled;
+      skillSlot(0, 0, s, q[3], q[4], q[5], Object.assign({}, q[6], { key: '' }));
+      for (const c of mine) { g.save(); g.translate(clamp(c.dx, 4, s - 3), Math.max(c.dy, 4)); g.scale(c.k, c.k);   // (a chip peeks out over the bar's slot: on the button it is moved in, so none of it is cut off)
+        g.globalAlpha = c.al; g.imageSmoothingEnabled = false; reactChip(...c.a); g.restore(); }
+    } catch (e) { I.sig = ''; } finally { g.restore(); ctx = keep; TSPELL.rec = rec0; TSPELL.chips = ch0; if (hb != null) HUDL.on = hb; }
   }
 }
 if (typeof drawSpellBar === 'function') { const base = drawSpellBar; drawSpellBar = function (a, keysLbl, cx, y, now) {
-  const t = TOUCH.on && TOUCH.spellIc ? ctx.getTransform() : null, r = base.apply(this, arguments);
-  if (t && a && keysLbl === tMap().labels) { try { tSpellCopy(a, cx, y, t); } catch (e) {} }
+  if (!(TOUCH.on && TOUCH.spellIc && a && keysLbl === tMap().labels)) return base.apply(this, arguments);
+  const t = ctx.getTransform(), rec = TSPELL.rec = [], chips = TSPELL.chips = []; let r;
+  try { r = base.apply(this, arguments); } finally { TSPELL.rec = TSPELL.chips = null; }
+  try { tSpellDraw(rec, chips, t, now); } catch (e) {}
   return r;
 }; }
 // VIBRATION: only once touch is on, on devices that can, and while the setting is on

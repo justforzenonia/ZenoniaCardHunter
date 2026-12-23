@@ -476,7 +476,9 @@ function updateDeckTab(game, m) {
   const L = TF.lens;
   if (mouse.click && Math.hypot(mouse.x - L.x, mouse.y - L.y) <= L.r + 1) { m.inspect = !m.inspect; return; }
   const F = TF.fusion;
-  if (clicked(F.x, F.y, F.w, F.h)) { if (pr.fusion) openInfo(pr.fusion); else openMerge(game, m); return; }
+  // the fusion socket opens the card picker at its FUSION place (2026-12-23, the user: "give option to equip to fusion slot"); the
+  // magnifier reads the card in it, and with no fusion card at all it is still the way to the altar
+  if (clicked(F.x, F.y, F.w, F.h)) { if (pr.fusion && m.inspect) openInfo(pr.fusion); else if (pr.cards.some(c => c.fusion)) openPicker(pr, m, 3, pr.fusion); else openMerge(game, m); return; }
   // the spell slots: a card comes back down to the hand; an empty slot becomes the one the next tap fills
   for (let i = 0; i < 3; i++) if (clicked(S.xs[i], S.y, S.w, S.h)) {
     const uid = pr.spells[i];
@@ -495,7 +497,7 @@ function updateDeckTab(game, m) {
   for (let i = 0; i < vis; i++) {
     const p = tfScrollPos(i), st = list[(m.sx || 0) + i]; if (!st || !clicked(p.x, p.y, SC.cw, SC.ch)) continue;
     if (m.inspect) { m.open = cardStacks(pr).indexOf(st); m.touched = true; return; }
-    if (!st.c.fusion || (typeof grimOn === 'function' && grimOn(pr))) { const sp = st.cards.find(x => pr.spells.includes(x.uid)); openPicker(pr, m, sp ? pr.spells.indexOf(sp.uid) : m.slotPick != null ? m.slotPick : Math.max(0, pr.spells.findIndex(u => !u)), st.c.uid); return; }
+    if (!st.c.fusion || (typeof grimOn === 'function' && grimOn(pr))) { const sp = st.cards.find(x => pr.spells.includes(x.uid)); if (!sp && st.cards.some(x => x.uid === pr.fusion)) { openPicker(pr, m, 3, pr.fusion); return; } openPicker(pr, m, sp ? pr.spells.indexOf(sp.uid) : m.slotPick != null ? m.slotPick : Math.max(0, pr.spells.findIndex(u => !u)), st.c.uid); return; }
     const spellOf = st.cards.find(x => pr.spells.includes(x.uid)), inDeck = st.cards.find(x => pr.deck.includes(x.uid));
     if (st.c.fusion) { equipToSlot(game, st.c, 0); return; }   // a fusion card goes into the fusion socket
     if (spellOf) { pr.spells = pr.spells.map(u => u === spellOf.uid ? null : u); m.slotPick = null; game.save(); return; }
@@ -814,10 +816,19 @@ function tfHovered(pr, m) {
 // (Enter, or a tap on the middle card) puts it on the slot. Q/E/R set it
 // straight onto a key.
 const PICK = { x: 40, y: 34, w: 560, h: 300, cy: 157, card: [104, 150], steps: [0, 100, 176, 232, 270], scale: [1, 0.7, 0.52, 0.4, 0.3], btn: { w: 116, h: 20, y: 296 } };
-function pickerList(pr, m) { return tfList(pr, m).filter(st => !st.c.fusion); }
+// (slot 3 is the FUSION place: fusion cards only)
+const pickFuse = m => !!(m && m.picker && m.picker.slot === 3);
+function pickerList(pr, m) { const fu = pickFuse(m); return tfList(pr, m).filter(st => !!st.c.fusion === fu); }
 function openPicker(pr, m, slot, uid) {
-  const list = pickerList(pr, m), i = uid ? list.findIndex(st => st.cards.some(c => c.uid === uid)) : -1;
-  m.picker = { slot, idx: Math.max(0, i), pos: Math.max(0, i) };
+  m.picker = { slot, idx: 0, pos: 0 };
+  let list = pickerList(pr, m); if (m.elFilter && (!list.length || (slot === 3 && uid && !list.some(st => st.cards.some(c => c.uid === uid))))) { m.elFilter = null; list = pickerList(pr, m); }   // (never an empty page because of an element left picked)
+  const i = uid ? list.findIndex(st => st.cards.some(c => c.uid === uid)) : -1;
+  m.picker.idx = m.picker.pos = Math.max(0, i);
+}
+// another place in the open picker: the card in the middle stays if it can go there too, else the one that place holds now
+function pickerPlace(pr, m, slot) {
+  const st = pickerList(pr, m)[m.picker.idx], c = st && st.c, own = slot === 3 ? pr.fusion : pr.spells[slot];
+  openPicker(pr, m, slot, own); if (c) { const i = pickerList(pr, m).findIndex(q => q.c === c); if (i >= 0) m.picker.idx = m.picker.pos = i; }
 }
 // where the card d places from the middle sits and how big it is (d can be fractional while it glides)
 function pickerRect(d) {
@@ -828,12 +839,19 @@ function pickerRect(d) {
 }
 function pickerBtns(p, pr, st) {
   const B = PICK.btn, cx = VW / 2, out = [];
+  if (p.slot === 3) {
+    const on = st && st.cards.some(x => x.uid === pr.fusion);
+    out.push({ act: on ? 'remove' : 'select', label: on ? 'TAKE OFF' : 'SET AS FUSION', x: cx - B.w / 2, w: B.w });
+    out.push({ act: 'close', label: 'CANCEL', x: cx + B.w / 2 + 8, w: 68 });
+    out.push({ act: 'merge', label: 'MERGE CARDS', x: cx - B.w / 2 - 108, w: 100 });
+    return out;
+  }
   const here = st && st.cards.some(x => x.uid === pr.spells[p.slot]);
   out.push({ act: here ? 'remove' : 'select', label: here ? `TAKE OFF ${'QER'[p.slot]}` : `SET ON ${'QER'[p.slot]}`, x: cx - B.w / 2, w: B.w });
-  out.push({ act: 'close', label: 'CANCEL', x: cx + B.w / 2 + 8, w: 56 });
+  out.push({ act: 'close', label: 'CANCEL', x: cx + B.w / 2 + 8, w: 68 });
   return out;
 }
-const PICK_KEYS = i => ({ x: VW / 2 - 51 + i * 36, y: PICK.y + 26, w: 30, h: 14 });
+const PICK_KEYS = i => ({ x: VW / 2 - 80 + i * 34, y: PICK.y + 26, w: i === 3 ? 58 : 30, h: 14 });   // Q, E, R and FUSION
 const PICK_MODE = t => ({ x: PICK.x + 12 + (t.id === 'deck' ? 38 : 0), y: PICK.y + 8, w: 34, h: 12 });
 function updatePicker(game, m) {
   const pr = game.profile, p = m.picker, list = pickerList(pr, m), n = list.length;
@@ -844,12 +862,18 @@ function updatePicker(game, m) {
   if (mouse.wheel) { go(Math.sign(mouse.wheel)); mouse.wheel = 0; }
   if (clicked(PICK.x + 6, PICK.cy - 20, 22, 40)) { go(-1); return; }
   if (clicked(PICK.x + PICK.w - 28, PICK.cy - 20, 22, 40)) { go(1); return; }
-  for (let i = 0; i < 3; i++) { const K = PICK_KEYS(i); if (clicked(K.x, K.y, K.w, K.h)) { p.slot = i; return; } }
+  for (let i = 0; i < 4; i++) { const K = PICK_KEYS(i); if (clicked(K.x, K.y, K.w, K.h)) { if (i !== p.slot) pickerPlace(pr, m, i); return; } }
   for (const t of TF_MODES) { const R = PICK_MODE(t); if (clicked(R.x, R.y, R.w, R.h)) { if (t.id === 'deck') { m.picker = null; circuitOpen(pr, m); } return; } }
   const st = list[p.idx];
   const act = a => {
     if (a === 'close') { m.picker = null; return; }
+    if (a === 'merge') { m.picker = null; openMerge(game, m); return; }
     if (!st) return;
+    if (p.slot === 3) {
+      if (a === 'remove') { pr.fusion = null; game.toast('Your fusion slot is empty', '#c9c1a8'); game.save(); }
+      else equipToSlot(game, st.cards.find(x => x.uid === pr.fusion) || st.cards[0], 0);
+      m.picker = null; return;
+    }
     if (a === 'remove') { pr.spells[p.slot] = null; game.save(); m.picker = null; return; }
     const own = st.cards.find(x => pr.spells.includes(x.uid)) || st.cards.find(x => pr.deck.includes(x.uid)) || st.cards[0];
     if (equipSpell(game, own.uid, p.slot) !== false) m.picker = null;
@@ -857,7 +881,9 @@ function updatePicker(game, m) {
   for (const b of pickerBtns(p, pr, st)) if (clicked(b.x, PICK.btn.y, b.w, PICK.btn.h)) { act(b.act); return; }
   if (hit('Enter', 'Space')) { act(pickerBtns(p, pr, st)[0].act); return; }
   const key = hit('KeyQ', 'Digit1') ? 0 : hit('KeyE', 'Digit2') ? 1 : hit('KeyR', 'Digit3') ? 2 : -1;
+  if (key >= 0 && st && p.slot === 3 && !(typeof grimOn === 'function' && grimOn(pr))) { pickerPlace(pr, m, key); return; }   // (a fusion card goes on a key only with the Grimoire: this turns to that key's cards)
   if (key >= 0 && st) { p.slot = key; act('select'); return; }
+  if (hit('KeyG')) { if (p.slot === 3 || (st && st.c.fusion)) { p.slot = 3; act('select'); } else if (pr.cards.some(c => c.fusion)) pickerPlace(pr, m, 3); return; }
   // a tap on a card: the middle one is chosen, a side one glides to the middle
   for (let d = -4; d <= 4; d++) {
     const i = p.idx + d; if (i < 0 || i >= n) continue;
@@ -883,22 +909,22 @@ function drawPicker(game, m, now) {
     ctx.strokeStyle = on ? '#ffd860' : '#6a5440'; ctx.lineWidth = 0.9; rrect(ctx, R.x + 0.4, R.y + 0.4, R.w - 0.8, R.h - 0.8, 3); ctx.stroke();
     text(t.label, R.x + R.w / 2, R.y + 6.4, on || t.id === 'deck' ? '#ffe9a8' : '#9aa4b8', 6);
   }
-  goldTitle('CHOOSE A SPELL', VW / 2, P.y + 14, 11, now);
+  goldTitle(p.slot === 3 ? 'CHOOSE A FUSION CARD' : 'CHOOSE A SPELL', VW / 2, P.y + 14, 11, now);
   text(n ? `${p.idx + 1} / ${n}` : '', P.x + P.w - 14, P.y + 14, '#9aa4b8', 7, 'right');
-  for (let i = 0; i < 3; i++) {
-    const K = PICK_KEYS(i), on = p.slot === i, has = !!pr.spells[i];
+  for (let i = 0; i < 4; i++) {
+    const K = PICK_KEYS(i), on = p.slot === i, has = !!(i === 3 ? pr.fusion : pr.spells[i]);
     ctx.fillStyle = on ? '#6a4a10' : '#2c1d12'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill();
     ctx.strokeStyle = on ? '#fff4c0' : '#6a5440'; ctx.lineWidth = 0.9; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke();
-    const ks = 'QER'[i] + (has ? ' ●' : ''); if (on) text(ks, K.x + K.w / 2, K.y + 7.4, '#fff4c0', 7.5); else text(ks, K.x + K.w / 2, K.y + 7.4, '#c8d0de', 7);
+    const ks = (i === 3 ? 'FUSION' : 'QER'[i]) + (has ? ' ●' : ''); if (on) text(ks, K.x + K.w / 2, K.y + 7.4, '#fff4c0', 7.5); else text(ks, K.x + K.w / 2, K.y + 7.4, '#c8d0de', 7);
   }
-  if (!n) text('No cards to choose from', VW / 2, P.cy, '#9aa4b8', 9);
+  if (!n) text(p.slot === 3 ? 'No fusion cards yet: merge 2 or 3 cards at the altar' : 'No cards to choose from', VW / 2, P.cy, p.slot === 3 ? '#e8d2a0' : '#9aa4b8', 9);
   // the carousel, the far cards first
   ctx.save(); rrect(ctx, P.x + 30, P.y + 44, P.w - 60, 192, 4); ctx.clip();
   const order = []; for (let i = 0; i < n; i++) { const d = i - p.pos; if (Math.abs(d) < 4.6) order.push([i, d]); }
   order.sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
   for (const [i, d] of order) {
     const st = list[i], R = pickerRect(d), si = st.cards.findIndex(x => pr.spells.includes(x.uid));
-    const badge = si >= 0 ? 'QER'[pr.spells.indexOf(st.cards[si].uid)] : '';   // (only the key it is set on: no in-the-deck dot)
+    const badge = si >= 0 ? 'QER'[pr.spells.indexOf(st.cards[si].uid)] : pr.fusion && st.cards.some(x => x.uid === pr.fusion) ? 'G' : '';   // (only the key it is set on: no in-the-deck dot)
     ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, 1.15 - R.a * 0.22)) * (R.a > 3.6 ? Math.max(0, 4.6 - R.a) : 1);
     if (R.a < 0.5) { ctx.shadowColor = TF_RING[cardElement(st.c)] || '#ffd860'; ctx.shadowBlur = 18 * RES; ctx.fillStyle = '#22160e'; rrect(ctx, R.x, R.y, R.w, R.h, 8); ctx.fill(); ctx.shadowBlur = 0; }
     drawTFCard(st.c, R.x, R.y, R.w, R.h, now, { name: R.a < 0.5, sel: R.a < 0.5, badge });
@@ -921,10 +947,10 @@ function drawPicker(game, m, now) {
   }
   // the buttons
   for (const b of pickerBtns(p, pr, st)) {
-    const main = b.act !== 'close';
-    popupButton({ label: b.label, act: b.act === 'remove' ? 'undeck' : b.act === 'close' ? 'close' : 'deck', col: main ? '#ffd860' : '#c8d0de', x: b.x, y: P.btn.y, w: b.w, h: P.btn.h, primary: b.act === 'select', danger: b.act === 'remove' }, now);
+    const main = b.act !== 'close' && b.act !== 'merge';
+    popupButton({ label: b.label, act: b.act === 'remove' ? 'undeck' : b.act === 'close' || b.act === 'merge' ? b.act : p.slot === 3 ? 'fusion' : 'deck', col: main ? '#ffd860' : '#c8d0de', x: b.x, y: P.btn.y, w: b.w, h: P.btn.h, primary: b.act === 'select', danger: b.act === 'remove' }, now);
   }
-  text('←/→ or wheel: scroll · Enter / tap the middle card: choose · Q/E/R: set on a key · O: sort · F: element · Esc: close', VW / 2, 350, '#c9c1a8', 7);   // (O / F: deckplus.js, 2026-12-01)
+  text('←/→ or wheel: scroll · Enter / tap the middle card: choose · Q/E/R: set on a key · G: fusion · O: sort · F: element · Esc: close', VW / 2, 350, '#c9c1a8', 7);   // (O / F: deckplus.js, 2026-12-01)
 }
 // The hero stands in the gap between the top row of cards and the name plate; at this size his head clears the cards.
 const DECK_HERO_SCALE = 1.6;
@@ -1703,6 +1729,7 @@ function updateFusion(game, m, dt) {
   const pr = game.profile;
   if (m.anim > 0) { m.anim -= dt; if (m.anim <= 0) m.anim = 0; return; }
   if (m.fail) { if (performance.now() > m.fail.at + FAIL_SNAP + 900 && (hit(...KEYS_OK, ...KEYS_BACK, 'Space') || mouse.click)) m.fail = null; return; }   // (let the break play out first)
+  if (m.result && !m.kiResult) { updateMergeResult(game, m); return; }
   if (hit('KeyT') || clicked(MG_PROT.x, MG_PROT.y, MG_PROT.w, MG_PROT.h)) {
     m.protect = !m.protect; if (game.profile) game.profile.fusionProtect = m.protect;
     const cards = m.sel.map(u => pr.cards.find(c => c.uid === u)).filter(Boolean);
@@ -1764,6 +1791,43 @@ function updateFusion(game, m, dt) {
     m.sel = []; m.confirm = false; m.result = fz; m.anim = 1500; m.animStart = performance.now(); bumpStat('fusions');
     game.save();
   }
+}
+// THE NEW FUSION CARD (2026-12-23, the user: "give option to equip to fusion slot"; the picked mock-up _mockups/regress_fusion/
+// fusion_after_merge.jpg): what your fusion slot holds now against the new card, and where the new one goes. G / Enter: the slot;
+// Esc / Space: the bag, as it was before; with the Hunter's Grimoire also straight onto Q, E or R. A first fusion card has gone
+// into the empty slot by itself (the merge does that): the panel says so.
+const MGR = { w: 300, y: 236 };
+const mgrTouch = () => typeof TOUCH !== 'undefined' && !!TOUCH.on;
+function mergeResultBtns(pr, m) {
+  const x = VW / 2 - MGR.w / 2, y = MGR.y + 52, on = pr.fusion === m.result.uid, k = s => mgrTouch() ? '' : ` (${s})`;
+  const B = [{ act: 'fuse', label: on ? 'KEEP IT THERE' + k('G') : 'EQUIP TO FUSION SLOT' + k('G'), col: '#ffb84a', x: x + 12, y, w: 164, h: 20, primary: true },
+    { act: 'bag', label: (on ? 'TAKE IT OUT' : 'KEEP IN BAG') + k(on ? 'X' : 'Esc'), col: '#c8d0de', x: x + 182, y, w: 106, h: 20 }];
+  if (typeof grimOn === 'function' && grimOn(pr)) for (let i = 0; i < 3; i++) B.push({ act: 'key' + i, label: 'QER'[i], col: '#e0b0ff', x: x + 182 + i * 36, y: y + 26, w: 34, h: 18 });
+  return B;
+}
+function updateMergeResult(game, m) {
+  const pr = game.profile, c = m.result, on = pr.fusion === c.uid, B = mergeResultBtns(pr, m), b = mouse.click && B.find(q => hovered(q.x, q.y, q.w, q.h));
+  let a = b ? b.act : hit('KeyG', 'Enter', 'NumpadEnter') ? 'fuse' : on && hit('KeyX') ? 'bag' : hit(...KEYS_BACK, 'Space') ? (on ? 'fuse' : 'bag') : '';
+  if (!a && B.length > 2) { const k = hit('KeyQ', 'Digit1') ? 0 : hit('KeyE', 'Digit2') ? 1 : hit('KeyR', 'Digit3') ? 2 : -1; if (k >= 0) a = 'key' + k; }
+  if (!a) return;
+  mouse.click = false;
+  if (a === 'fuse') { if (!on) equipToSlot(game, c, 0); }
+  else if (a === 'bag') { if (on) { pr.fusion = null; game.save(); } game.toast(`${c.name} is in your bag`, '#c9c1a8'); }
+  else { const i = +a[3]; if (equipSpell(game, c.uid, i) === false) return; game.toast(`${c.name} → spell ${'QER'[i]}`, '#9fd8ff'); }
+  m.result = null;
+}
+function drawMergeResult(game, m, now) {
+  const pr = game.profile, c = m.result, B = mergeResultBtns(pr, m), W = MGR.w, X = VW / 2 - W / 2, Y = MGR.y, H = B.length > 2 ? 104 : 82;
+  const cut = (s, z, w) => { if (textW(s, z) <= w) return s; while (s.length > 4 && textW(s + '…', z) > w) s = s.slice(0, -1); return s + '…'; };
+  ctx.fillStyle = 'rgba(10,6,3,0.6)'; ctx.fillRect(0, MG.res.y + MG.res.h + 6, VW, VH);
+  ctx.fillStyle = '#ffd860'; pxRound(X - 1, Y - 1, W + 2, H + 2, 4); ctx.fillStyle = '#2a1a0f'; pxRound(X, Y, W, H, 4);
+  goldText('FUSION COMPLETE!', VW / 2, Y + 14, 11, { spacing: 1 });
+  const tail = ` · RANK ${RANKS[c.tier]} · ${fusionPower(c)} power`; text(cut(c.name, 8, W - 20 - textW(tail, 8)) + tail, VW / 2, Y + 29, '#ffffff', 8);
+  const old = pr.fusion && pr.cards.find(q => q.uid === pr.fusion);
+  if (old === c) text('Your fusion slot was empty: this card is in it now', VW / 2, Y + 42, '#9ff0b0', 7);
+  else if (old) { const d = fusionPower(c) - fusionPower(old), a = 'In your fusion slot now: ', z = ` · ${fusionPower(old)} power`; text(a + cut(old.name, 7, W - 20 - textW(a + z, 7)) + z, VW / 2, Y + 42, d >= 0 ? '#9ff0b0' : '#ffd27a', 7); }
+  for (const b of B) popupButton(b, now);
+  if (B.length > 2) text('Or on a spell key (Grimoire):', X + 14, Y + 87.5, '#e0b0ff', 7.5, 'left');
 }
 function drawSteelFrame(x, y, w, h) {
   const g1 = ctx.createLinearGradient(x, y, x, y + h);
@@ -1913,7 +1977,8 @@ function drawFusion(game, m, now) {
   const it = list[m.cur];
   if (it) text(`${cardName(it)} · ${rankLabel(it)}${it.fusion ? ' · Fusion' : ' · ' + cardSpell(it).name}`, VW / 2, 362 - 12, '#c9c1a8', 8);
   text('Enter/click: place in MERGE · click a slot to take it back · Space: merge (2–3 cards, triple = +1 rank) · T: protect · Esc: leave', VW / 2, 362 - 2, '#7a8090', 7);
-  if (m.result && m.anim <= 0) {
+  if (m.result && !m.kiResult && m.anim <= 0) drawMergeResult(game, m, now);
+  else if (m.result && m.anim <= 0) {
     text('FUSION COMPLETE!', R.x + R.w / 2, R.y + R.h + 14, `hsl(${(now / 4) % 360},90%,70%)`, 11);
     text(`${m.result.name} · RANK ${RANKS[m.result.tier]}`, R.x + R.w / 2, R.y + R.h + 28, '#e8d2a0', 8);
   }
@@ -2231,7 +2296,8 @@ function bestDeck(game) {
 // and the element chips (F, or a tap: all, or one element; m.elFilter, as on the deck page). The card you were on stays chosen.
 const PICK_SORT = () => ({ x: PICK.x + 12, y: PICK.y + 26, w: 96, h: 14 });
 function pickChips(pr) {
-  const els = [...new Set(cardStacks(pr).filter(x => !x.c.fusion).map(x => cardElement(x.c)))].sort();
+  const fu = !!(window.GAME && GAME.menu && pickFuse(GAME.menu));   // (choosing for the FUSION slot: the fusion cards' own elements)
+  const els = [...new Set(cardStacks(pr).filter(x => !!x.c.fusion === fu).map(x => cardElement(x.c)))].sort();
   const out = [{ id: null, label: 'ALL', w: 24 }, ...els.map(e => ({ id: e, label: EL_GLYPH[e] || '•', w: 16, col: TF_RING[e] }))];
   let x = PICK.x + PICK.w - 12; for (let i = out.length - 1; i >= 0; i--) { x -= out[i].w; out[i].x = x; out[i].y = PICK.y + 26; out[i].h = 14; x -= 2; }
   return out;

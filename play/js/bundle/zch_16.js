@@ -424,6 +424,7 @@ function drawComboCounter(a, now) {
 // [Q][E][R]  ⟨LAYER⟩  [C fusion][dash]. While transcended, picked cards lift and glow; LAYER shows UNLEASH ×n.
 const SLOT = 26;
 function skillSlot(x, y, s, card, el, now, o = {}) {
+  if (typeof ORSC !== 'undefined' && ORSC.slots && card) o.hush = 1;   // (hushed by the raid boss's scream: orscream.js)
   const t = card ? card.tier : 0, rc = card ? (t === 9 ? `hsl(${(now / 8) % 360},100%,68%)` : RANK_COL[t]) : '#5a4a3a';
   // Zenonia 2 silver skill button as the bezel (pops when the spell fires)
   const pop = o.popT ? 1 + 0.18 * clamp(1 - (now - o.popT) / 180, 0, 1) : 1;
@@ -485,6 +486,7 @@ function skillSlot(x, y, s, card, el, now, o = {}) {
   } else if (o.selectable) {
     ctx.strokeStyle = 'rgba(200,235,255,0.55)'; ctx.setLineDash([2, 2]); ctx.lineWidth = 0.8; rrect(ctx, x - 2, y - 2, s + 4, s + 4, 4); ctx.stroke(); ctx.setLineDash([]);
   }
+  if (o.hush) { ctx.fillStyle = 'rgba(8,8,18,0.7)'; rrect(ctx, x, y, s, s, 3); ctx.fill(); dbIcon('silence', x + s / 2 - 7, y + s / 2 - 7, 14, now); }
   if (o.mp != null) text(String(o.mp), x + s - 2.5, y + s - 4, '#9ad8ff', 6, 'right');
   if (o.key) keyGem(o.key, x + s / 2 - Math.max(9, textW(o.key, 6) + 4) / 2 + 1, y + s + 4);
 }

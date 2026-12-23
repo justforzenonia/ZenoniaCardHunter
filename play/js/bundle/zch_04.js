@@ -3263,14 +3263,23 @@ function drawWorld(world, cam, bg, now) {
   for (const f of world.fx) { if (f.kbeam && world.tint) (world.lateDraw = world.lateDraw || []).push(() => drawCannonBeam(f)); else drawFx(f); }   // (the Spirit Cannon is its own light: the night's tint turned it a dull grey)
   for (const s of world.sparks) drawSpark(s);
   for (const s of world.slashes) drawSlash(ctx, s);
+  // (2026-12-23, lag report FJZQE9: the streaks are drawn after the dots in one go, so the blend is switched once and not per spark)
+  let streaks = 0;
   for (const p of world.particles) {
+    if (p.streak) { streaks++; continue; }
     const k = p.t / p.life;
-    ctx.globalAlpha = (p.puff ? 0.45 : 1) * (1 - k); ctx.fillStyle = p.col;
-    if (p.streak) {   // motion-stretched spark
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = p.col; ctx.lineWidth = (p.size || 1.4) * (1 - k * 0.5); ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035); ctx.stroke(); ctx.restore();
-    } else if (p.puff) { ctx.beginPath(); ctx.arc(p.x, p.y, (p.size || 2) * (1 + k * 1.5), 0, Math.PI * 2); ctx.fill(); }
+    ctx.globalAlpha = (p.puff ? 0.45 : 1) * Math.min(1, 1 - k); ctx.fillStyle = p.col;
+    if (p.puff) { ctx.beginPath(); ctx.arc(p.x, p.y, (p.size || 2) * (1 + k * 1.5), 0, Math.PI * 2); ctx.fill(); }
     else { const s = p.size || 2; ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s); }
+  }
+  if (streaks) {   // motion-stretched sparks
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    for (const p of world.particles) {
+      if (!p.streak) continue;
+      const k = p.t / p.life; ctx.globalAlpha = Math.min(1, 1 - k); ctx.strokeStyle = p.col; ctx.lineWidth = (p.size || 1.4) * (1 - k * 0.5);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035); ctx.stroke();
+    }
+    ctx.restore();
   }
   ctx.globalAlpha = 1;
   ctx.restore();

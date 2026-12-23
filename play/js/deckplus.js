@@ -147,7 +147,8 @@ function bestDeck(game) {
 // and the element chips (F, or a tap: all, or one element; m.elFilter, as on the deck page). The card you were on stays chosen.
 const PICK_SORT = () => ({ x: PICK.x + 12, y: PICK.y + 26, w: 96, h: 14 });
 function pickChips(pr) {
-  const els = [...new Set(cardStacks(pr).filter(x => !x.c.fusion).map(x => cardElement(x.c)))].sort();
+  const fu = !!(window.GAME && GAME.menu && pickFuse(GAME.menu));   // (choosing for the FUSION slot: the fusion cards' own elements)
+  const els = [...new Set(cardStacks(pr).filter(x => !!x.c.fusion === fu).map(x => cardElement(x.c)))].sort();
   const out = [{ id: null, label: 'ALL', w: 24 }, ...els.map(e => ({ id: e, label: EL_GLYPH[e] || '•', w: 16, col: TF_RING[e] }))];
   let x = PICK.x + PICK.w - 12; for (let i = out.length - 1; i >= 0; i--) { x -= out[i].w; out[i].x = x; out[i].y = PICK.y + 26; out[i].h = 14; x -= 2; }
   return out;

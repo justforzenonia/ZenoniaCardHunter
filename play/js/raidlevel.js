@@ -125,7 +125,8 @@ function drawXpCard(cx, cy, h, now, zc) {   // (zc: the Golden Z Coin Card's fac
   ctx.save(); ctx.shadowColor = '#ffd25a'; ctx.shadowBlur = (h > 40 ? 6 + 4 * k : 2 + 2 * k) * RES; ctx.drawImage(im, cx - w / 2, cy - h / 2, w, h); ctx.restore();
   // (measured in the 214 x 289 art: the picture window's middle, and the name plate's)
   // (small, in the bag: a bigger coin over the card, so the R and the Z can be told apart)
-  if (h > 40) (zc ? drawZTok : drawRTok)(cx, cy - h / 2 + h * 107 / 289, h * 0.4); else (zc ? drawZTok : drawRTok)(cx, cy, 16); if (h > 40) text(zc ? 'COIN' : 'EXP', cx, cy - h / 2 + h * 203 / 289, '#fff4c8', 7);
+  // (one size on both cards, 2026-12-25, the user: "make the R coin the same size as the Z coin card's")
+  (zc ? drawZTok : drawRTok)(cx, h > 40 ? cy - h / 2 + h * 107 / 289 : cy, h > 40 ? Math.round(h * 0.373) : 15); if (h > 40) text(zc ? 'COIN' : 'EXP', cx, cy - h / 2 + h * 203 / 289, '#fff4c8', 7);
 }
 function xcAsk(game) {
   const pr = game.profile, n = xcTick(pr);
@@ -156,9 +157,9 @@ function zcTick(pr) {   // whole coins it holds now
 const zcFull = pr => zcTick(pr) >= ZC.max;
 const zcLeft = pr => { zcTick(pr); const M = Math.ceil((1 - zcOf(pr).n / ZC.max) * ZC.fill / 60000), h = Math.floor(M / 60), q = M % 60; return h ? `${h} h ${q} min` : `${q} min`; };
 const zcWord = n => `${n} Z coin${n === 1 ? '' : 's'}`;
-function drawZTok(cx, cy, s) {   // the Z summon coin, face on (assets/coins.png, the first frame)
+function drawZTok(cx, cy, s) {   // the Z summon coin (assets/coins.png, frame 8: the R coin's own outline, so the two are exactly one size)
   const im = img('assets/coins.png'); if (!im || im.complete === false || !im.naturalWidth) return;
-  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, 0, 0, 32, 32, Math.round(cx - s / 2), Math.round(cy - s / 2), s, s); ctx.restore();
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, COIN_ICON * 32, 0, 32, 32, Math.round(cx - s / 2), Math.round(cy - s / 2), s, s); ctx.restore();
 }
 function zcAsk(game) {
   const pr = game.profile, n = zcTick(pr);

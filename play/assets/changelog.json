@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225081440",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "The coins on the Golden EXP Card and the Golden Z Coin Card are now the same size"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225080019",
    "items": [
     {

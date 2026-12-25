@@ -37,7 +37,7 @@ function butchersOf(w) {
   return w.butchers;
 }
 // farm plots are for crops: animals walk round them
-const animalOnPlot = (x, y) => inTown(x) && farmPlots().some(c => Math.abs(c.x - x) < ANIMALS.plot[0] && Math.abs(c.y - y) < ANIMALS.plot[1]);
+const animalOnPlot = (x, y) => inTown(x) && farmPlots().some(c => c.town !== DIM && Math.abs(c.x - x) < ANIMALS.plot[0] && Math.abs(c.y - y) < ANIMALS.plot[1]);
 // animals keep their distance: anyone too close steps aside and turns away
 function animalSpace(w, A, dt) {
   const K = ANIMALS.kinds[A.k];

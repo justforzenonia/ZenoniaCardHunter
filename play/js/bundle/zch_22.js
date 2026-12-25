@@ -1154,9 +1154,10 @@ function netFarmTalk(game, w) {
     if (!f) return false;
     game.openMenu(f.kind === 'chest' ? storageMenu() : kitchenMenu()); return true;
   }
+  if (w.dimFarm && dimGodNear(w)) { dimGodOpen(game); return true; }   // (the Dimensional Farm's goddess, on the friend's own save too)
   if (nearCamp(w, 'fire')) { game.openMenu(campfireMenu()); return true; }   // the town's campfire and pantry, on the friend's own save (a roast is shared: netplay.js)
   if (nearCamp(w, 'chest')) { game.openMenu(pantryMenu()); return true; }
-  if (!w.overworld || w.interior || !inTown(p.x) || nearPlot(w) < 0) return false;
+  if ((!w.dimFarm && (!w.overworld || w.interior || !inTown(p.x))) || nearPlot(w) < 0) return false;
   N.sentAt = performance.now(); netApi(N.IN, { mx: 0, my: 0, ack: N.ack, fm: 1 }).catch(() => {}); return true;
 }
 // a yard animal ask (after the town folk had nothing to say): the host checks for one by the friend
@@ -1166,7 +1167,7 @@ function netFarmAnimal(game, w) {
 }
 // the host's game: friend gid pressed Enter on the farm
 function netFarmHelp(game, gid) {
-  const N = game.net, w = game.world, a = w && netGuestActor(w, gid); if (!a || a.dead || !w.overworld || w.interior || !inTown(a.x)) return;
+  const N = game.net, w = game.world, a = w && netGuestActor(w, gid); if (!a || a.dead || (!w.dimFarm && (!w.overworld || w.interior || !inTown(a.x)))) return;
   const pr = game.profile, F = farmer(pr), who = N.guests[gid] ? netName(N.guests[gid].prof) : 'A friend', said = [], toast = game.toast, me = w.player, near = w.yardNear;
   game.toast = (s, c) => said.push(s);   // (what was done is told to everyone, with the friend's name)
   w.player = a;
@@ -2062,6 +2063,7 @@ function updateWorldScene(dt) {
   if (!calm) beltInput(game);   // the item belt: 5–8, P, or a click
   if (hit('Enter') && !w.interior && vehParkedInteract(game, w)) return;   // get in the parked car (vehicles.js)
   if (safe && !w.interior && hit('Enter') && saleDoorEnter(game, w)) return;   // a house for sale (houses.js)
+  if (typeof dimTick === 'function' && dimTick(game, w, safe, calm)) return;   // the Dimensional Farm's cards, by click or Enter (dimfarm.js)
   if (safe && !p.duelLive && (calm ? hit('Enter', 'KeyJ', 'KeyF', 'Space') : hit('Enter')) && (homeInteract(game, w) || townInteract(game, w))) return;   // (in a duel J swings)
   if (!safe && hit('Enter') && !w.interior && (wellInteract(game, w) || wellLuck(game, w))) return;   // a Windmill Hill well (wellquest.js)
   if (!safe && hit('Enter') && typeof tpInteract === 'function' && tpInteract(game, w)) return;   // a travel point or a goddess (travelpoints.js)
@@ -2114,20 +2116,20 @@ function updateArenaScene(dt) {
     if (frozen || A.state !== 'fight') return NO_INPUT;
     if (a === w.player) return readPad(PV1);
     if (A.training) return NO_INPUT;
-    return A.cpu ? cpuInput(w, a, w.player, dt) : readPad(PV2);
+    return A.cpu ? cpuInput(w, a, omrFoe(game, w, a), dt) : readPad(PV2);   // (omegaranked.js: the rival may turn on OmegaKingX)
   });
   if (A.training) { trainingTick(w, dt); if (w.player.dead || w.player.hp <= 0) { w.player.hp = w.player.maxHp; w.player.dead = false; } return; }   // (no rounds: the dummy never falls)
   if (A.state === 'fight') {
-    const loser = [w.player, w.p2].find(a => a.dead);
+    const loser = omrLoser(game, w, A, dt);   // (omegaranked.js: with OmegaKingX in the match, a round is won only when he is down too)
     if (loser) {
-      const winner = loser === w.player ? w.p2 : w.player;
+      const winner = loser === w.player ? w.p2 : w.player, pose = omrPose(game, w, winner);
       A.wins[winner.pvp]++;
-      winner.state = 'win'; winner.dir = 2; setAnim(winner, 'win', true);
+      pose.state = 'win'; pose.dir = 2; setAnim(pose, 'win', true);
       A.state = 'roundEnd'; A.timer = 2600;
       // K.O.: slow motion, a white flash and a heavy camera kick
       w.slowmo = 900; w.flash = { t: 0, dur: 320, col: '#ffffff' }; w.shake = Math.max(w.shake, 7);
       if (typeof SFX !== 'undefined') SFX.kill();
-      A.banner = { str: 'K.O.!', sub: `${arenaName(winner.pvp)} wins the round`, t: 2400, t0: 2400 };
+      A.banner = { str: 'K.O.!', sub: pose !== winner ? `${OMG.short} takes you down · the round is lost` : `${arenaName(winner.pvp)} wins the round`, t: 2400, t0: 2400 };
     }
   } else if (A.state === 'roundEnd') {
     A.timer -= dt;
@@ -2386,7 +2388,7 @@ function drawScene(now) {
   // world and HUD drawn under it were never seen: ~4.5 ms a frame on a PC, and the phone stalled up to 2.9 s with it open)
   if (game.menu && SCENE_HIDDEN_BY.has(game.menu.type)) return;
   let cam;
-  if (game.scene === 'arena') cam = cameraFor(w, { x: (w.player.x + w.p2.x) / 2, y: (w.player.y + w.p2.y) / 2 });
+  if (game.scene === 'arena') cam = cameraFor(w, { x: (w.player.x + omrSeen(game, w).x) / 2, y: (w.player.y + omrSeen(game, w).y) / 2 });
   else cam = cameraFor(w, (game.net && netSpectateTarget(game, w)) || (coopOn(game) ? coopCamTarget(w) : w.player));   // (a downed online guest watches a friend: netquest.js)   // (in co-op, between you both)
   if (game.scene === 'title') cam = { x: Math.round(clamp(ALTAR_W.x - WVW / 2 + Math.sin(now / 6000) * 60, w.bounds.x0, w.bounds.x1 - WVW)), y: Math.round(ALTAR_W.y - WVH / 2 - 10) };
   const safe = game.scene === 'world' && (w.interior ? !w.dojoRoom && !w.rockCave && !w.rcFight : !w.cave && !w.rift && inTown(w.player.x));   // (a rock cave shows the fighting HUD)
@@ -2395,7 +2397,7 @@ function drawScene(now) {
   ctx.save(); ctx.scale(w.zoom || ZOOM, w.zoom || ZOOM); ctx.translate(-Math.round(cam.x), -Math.round(cam.y));
   if (game.net && game.scene === 'world') { drawNetDuelRing(game, now); drawNetRevive(game, w, now); }   // a duel's ring, fallen friends (netduel.js, netparty.js)
   if (game.scene === 'world' && !w.interior && !w.cave && !w.rift) { drawDoorHints(w, now); if (w.overworld) drawZoneDoors(w, now); }   // (the dark teleporter is drawn with the world, sorted by depth)
-  if (w.interior) text('▼ Exit', w.entry.x, w.entry.y + 10, 'rgba(255,233,168,0.8)', 7);
+  if (w.interior && !w.dimFarm) text('▼ Exit', w.entry.x, w.entry.y + 10, 'rgba(255,233,168,0.8)', 7);
   if (game.scene === 'world' && !w.interior && !w.cave && !w.rift) {
     text('◀ TO THE WILDS', TOWN_OX + VILLAGE.west[0] * T + 30, TOWN_OY + VILLAGE.west[1] * T - 14, '#ffd23f', 8);
     text('Fusion Fountain', ALTAR_W.x, ALTAR_W.y - 60, '#ffe9a8', 8);
@@ -2453,6 +2455,7 @@ function drawScene(now) {
       ctx.fillStyle = A.wins[i] > k ? '#ffd23f' : 'rgba(0,0,0,0.5)';
       ctx.fillRect(i === 0 ? 8 + k * 9 : VW - 15 - k * 9, 62, 7, 4);
     }
+    omrDraw(game, w, now);   // (omegaranked.js)
     if (A.banner) {
       const B = A.banner, k = 1 - B.t / (B.t0 || B.t || 1), pop = 1 + 0.9 * Math.max(0, 1 - k * 6);
       const ko = B.str === 'K.O.!', fight = B.str === 'FIGHT!';

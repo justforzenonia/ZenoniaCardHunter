@@ -1,6 +1,36 @@
 {
  "released": [
   {
+   "date": "2026-12-25",
+   "build": "1.0.0-20261225003541",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Dimensional Farm: a 20 point farm skill opens a farm in the sky with 154 plots"
+    },
+    {
+     "kind": "new",
+     "text": "Minori, Goddess of the Harvest, stands in the middle of it and sells every food card"
+    },
+    {
+     "kind": "new",
+     "text": "12 combined food cards, only from Minori: 2 or 3 strong buffs at once for 2,500 foods"
+    },
+    {
+     "kind": "new",
+     "text": "Godly Fisher: a farm skill unlocked with 100 fish that brings 5 to 10 fish every 8 minutes"
+    },
+    {
+     "kind": "changed",
+     "text": "Auto Harvest gathers the Dimensional Farm from anywhere, no visit needed"
+    },
+    {
+     "kind": "new",
+     "text": "OmegaKingX joins every 2nd or 3rd ranked fight, and it isn't over until he falls"
+    }
+   ]
+  },
+  {
    "date": "2026-12-24",
    "build": "1.0.0-20261224233634",
    "items": [

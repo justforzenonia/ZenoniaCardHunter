@@ -15,13 +15,15 @@
       row.push(j);
     }
     if (row.length === 1) return pi(game, i);
-    const got = {}, seeds = {}, keep = [], toast = game.toast;
+    const got = {}, seeds = {}, keep = [], toast = game.toast, save = game.save;
+    game.save = () => {};   // (a whole row is saved once, not once a plot)
     game.toast = (s, col) => {   // the per-plot harvest lines are counted; anything else (Golden Harvest, Farm Level) shows as usual
       const h = /^Harvested (\d+) × (.+?)(?: \+ (\d+) (.+?))?! \(/.exec(s);
       if (h) { got[h[2]] = (got[h[2]] || 0) + +h[1]; if (h[3]) seeds[h[4]] = (seeds[h[4]] || 0) + +h[3]; return; }
       keep.push([s, col]);
     };
-    try { for (const j of row) pi(game, j); } finally { game.toast = toast; }
+    try { for (const j of row) pi(game, j); } finally { game.toast = toast; game.save = save; }
+    game.save();
     const list = Object.entries(got).map(([k, n]) => `${n} × ${k}`).join(', '), sl = Object.entries(seeds).map(([k, n]) => `${n} ${k}`).join(', ');
     const hot = typeof marketCrop === 'function' && got[ITEMS[marketCrop()].name] ? ` · ${ITEMS[marketCrop()].name} is in demand at the store today` : '';
     game.toast(`Harvested the row: ${list}${sl ? ` + ${sl}` : ''}!${hot}`, '#8fffb0');

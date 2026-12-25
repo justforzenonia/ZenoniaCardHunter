@@ -25,7 +25,7 @@ for (const id of ['green', 'compost', 'border', 'shed', 'straw']) if (!YARD_KEYS
 const fpCrops = () => Object.keys(CROPS).filter(k => !CROPS[k].long && ITEMS[k]);
 for (const k of fpCrops()) { const I = ITEMS[k]; ITEMS['jam_' + k] = { name: `${I.name} Preserves`, icon: I.icon, icon2: I.icon2, kind: 'food', hunger: I.hunger + 6, sell: Math.round(I.sell * FPLUS.jam), desc: 'From your Preserves Shed. Sells for more than the fresh crop.' }; }
 const fpGreen = (pr, i) => { const c = farmPlots()[i]; return !!c && built(pr, 'green', c.town) && plotsOf(c.town ?? null).indexOf(i) < FPLUS.row; };
-const fpGrow = (pr, P) => { const i = (pr.farm || []).indexOf(P), c = farmPlots()[i]; return c ? (fpGreen(pr, i) ? FPLUS.green : 1) * (builtLv(pr, 'mill', c.town) > 1 ? FPLUS.mill2 : 1) : 1; };
+const fpGrow = (pr, P) => { const i = plotIndex(pr, P), c = farmPlots()[i]; return c ? (fpGreen(pr, i) ? FPLUS.green : 1) * (builtLv(pr, 'mill', c.town) > 1 ? FPLUS.mill2 : 1) : 1; };
 // each game morning (home.js, with the other chores): one line for everything made
 function fpMorning(game) {
   const pr = game.profile, spare = k => itemCount(pr, k) - FPLUS.keep; let fert = 0, used = 0; const jam = {};

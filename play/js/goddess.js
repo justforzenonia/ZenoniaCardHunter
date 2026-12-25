@@ -27,14 +27,14 @@ function goddessBank(gi) {
   const B = D.npcs[GODDESS_ART]; if (!B) return null;
   const im = img(B.imgs ? B.imgs[0] : B.img); if (!im || !im.complete || !im.naturalWidth) return null;
   const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
-  const hue = GODDESS_HUE[gi % GODDESS_HUE.length];
+  const hue = gi in GODDESS_HUE ? GODDESS_HUE[gi] : GODDESS_HUE[gi % GODDESS_HUE.length];   // (gi 'farm': Minori of the Dimensional Farm, dimfarm.js)
   if (hue != null) {
     const d = g.getImageData(0, 0, c.width, c.height), px = d.data;
     for (let i = 0; i < px.length; i += 4) {
       if (!px[i + 3]) continue;
       const [h, s, l] = rgb2hsl(px[i], px[i + 1], px[i + 2]);
       if (s <= 0.3 || (h > 7 && h < 40 && l > 0.55)) continue;   // (whites, greys and skin stay)
-      const [r, gg, b] = hsl2rgb(hue * 360, Math.min(1, s * 1.05), l); px[i] = r; px[i + 1] = gg; px[i + 2] = b;
+      const [r, gg, b] = hsl2rgb(hue * 360, Math.min(1, s * (gi === 'farm' ? 0.52 : 1.05)), l); px[i] = r; px[i + 1] = gg; px[i + 2] = b;
     }
     g.putImageData(d, 0, 0);
   }
@@ -202,7 +202,7 @@ drawGoddess = (game, m, now) => {
   const qy = ay + ah + 8, qh = F.y + F.h - 16 - qy;
   const sg = ctx.createLinearGradient(0, qy, 0, qy + qh); sg.addColorStop(0, '#f3e2bd'); sg.addColorStop(1, '#d9c193'); ctx.fillStyle = sg; rrect(ctx, ax - 4, qy, aw + 8, qh, 5); ctx.fill();
   ctx.fillStyle = '#a8803e'; for (const sx of [ax - 7, ax + aw + 1]) { rrect(ctx, sx, qy - 2, 6, qh + 4, 3); ctx.fill(); }
-  const line = GODDESS_LINES[(S.gi + Math.floor(now / 9000)) % GODDESS_LINES.length], ql = wrap(`"${line}"`, aw - 12, 9).slice(0, 4);
+  const GL = S.lines || GODDESS_LINES, line = GL[((+S.gi || 0) + Math.floor(now / 9000)) % GL.length], ql = wrap(`"${line}"`, aw - 12, 9).slice(0, 4);
   // (ink on paper: outlined in the paper's own colour, not the usual dark edge, which smudged the letters)
   ql.forEach((s, i) => drawPix(pixText(s, fontPx(9), 700, shadeOf('#2e1604'), 'rgba(246,232,200,0.95)'), cx, qy + qh / 2 - (ql.length - 1) * 6.5 + i * 13, 'center'));   // (9 px, near-black ink: the user found 7.5 hard to read)
   // RIGHT: ribbon tabs, the gold you have

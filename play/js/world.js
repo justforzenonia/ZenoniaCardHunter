@@ -1316,6 +1316,7 @@ function drawWorld(world, cam, bg, now) {
   world.cam = cam;
   const Z = world.zoom || ZOOM, vw = VW / Z, vh = VH / Z;
   if (world.interior && world.map && world.map.tileset === 100) interiorBackdrop(world, cam, Z);
+  if (world.dimFarm) drawDimSky(world, cam, now);   // (the open sky round the Dimensional Farm: dimfarm.js)
   const skyView = world.overworld && bg && bg.chunks && skyInView(cam, vw);
   if (skyView) drawSkyBelow(cam, now);
   ctx.save();
@@ -1730,7 +1731,7 @@ function drawButterflies(world, cam, now) {
   const C = BFLY.cell, x0 = Math.floor((cam.x - 20) / C), x1 = Math.floor((cam.x + WVW + 20) / C), y0 = Math.floor((cam.y - 20) / C), y1 = Math.floor((cam.y + WVH + 20) / C);
   for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
     const hsh = Math.abs(Math.sin(cx * 127.1 + cy * 311.7) * 43758.5453) % 1; if (hsh > 0.26) continue;
-    const ax = (cx + 0.2 + hsh * 2.4) * C, ay = (cy + 0.3 + ((hsh * 7.3) % 0.5)) * C; if (!inTown(ax)) continue;
+    const ax = (cx + 0.2 + hsh * 2.4) * C, ay = (cy + 0.3 + ((hsh * 7.3) % 0.5)) * C; if (world.dimFarm ? !dimOnLand(ax, ay, 40) : !inTown(ax)) continue;
     const t = now / 1000 + hsh * 50, x = ax + Math.sin(t * 0.37) * 34 + Math.sin(t * 0.91) * 10, y = ay + Math.sin(t * 0.53 + 1) * 18 + Math.cos(t * 1.3) * 5, alt = 10 + Math.sin(t * 1.7) * 3;
     const flap = Math.abs(Math.sin(t * 14 + hsh * 9)), col = BFLY.cols[Math.floor(hsh * 100) % BFLY.cols.length], dir = Math.cos(t * 0.37) >= 0 ? 1 : -1;
     ctx.save(); ctx.globalAlpha = day * 0.9;

@@ -16,9 +16,10 @@ function netFarmTalk(game, w) {
     if (!f) return false;
     game.openMenu(f.kind === 'chest' ? storageMenu() : kitchenMenu()); return true;
   }
+  if (w.dimFarm && dimGodNear(w)) { dimGodOpen(game); return true; }   // (the Dimensional Farm's goddess, on the friend's own save too)
   if (nearCamp(w, 'fire')) { game.openMenu(campfireMenu()); return true; }   // the town's campfire and pantry, on the friend's own save (a roast is shared: netplay.js)
   if (nearCamp(w, 'chest')) { game.openMenu(pantryMenu()); return true; }
-  if (!w.overworld || w.interior || !inTown(p.x) || nearPlot(w) < 0) return false;
+  if ((!w.dimFarm && (!w.overworld || w.interior || !inTown(p.x))) || nearPlot(w) < 0) return false;
   N.sentAt = performance.now(); netApi(N.IN, { mx: 0, my: 0, ack: N.ack, fm: 1 }).catch(() => {}); return true;
 }
 // a yard animal ask (after the town folk had nothing to say): the host checks for one by the friend
@@ -28,7 +29,7 @@ function netFarmAnimal(game, w) {
 }
 // the host's game: friend gid pressed Enter on the farm
 function netFarmHelp(game, gid) {
-  const N = game.net, w = game.world, a = w && netGuestActor(w, gid); if (!a || a.dead || !w.overworld || w.interior || !inTown(a.x)) return;
+  const N = game.net, w = game.world, a = w && netGuestActor(w, gid); if (!a || a.dead || (!w.dimFarm && (!w.overworld || w.interior || !inTown(a.x)))) return;
   const pr = game.profile, F = farmer(pr), who = N.guests[gid] ? netName(N.guests[gid].prof) : 'A friend', said = [], toast = game.toast, me = w.player, near = w.yardNear;
   game.toast = (s, c) => said.push(s);   // (what was done is told to everyone, with the friend's name)
   w.player = a;

@@ -34,13 +34,14 @@ const YARD = {
 const YARD_KEYS = Object.keys(YARD.builds);
 const yardOf = pr => { const Y = pr.yard || (pr.yard = {}); Y.fed = Y.fed || {}; Y.built = Y.built || {}; Y.kept = Y.kept || []; Y.tb = Y.tb || {}; return Y; };
 // one farm's upgrades: Hearthvale's (town null or undefined) or an outpost's
-const yardAt = (pr, town) => { const Y = yardOf(pr); if (town == null) return Y; const t = Y.tb[town] || (Y.tb[town] = {}); t.built = t.built || {}; t.kept = t.kept || []; return t; };
-const built = (pr, id, town) => !!yardAt(pr, town).built[id];
-const builtLv = (pr, id, town) => +(yardAt(pr, town).built[id] || 0);   // (0, 1, or 2 with its second level: farmplus.js, 2026-12-24)
+const yardAt = (pr, town) => { const Y = yardOf(pr); if (town == null || town === DIM) return Y; const t = Y.tb[town] || (Y.tb[town] = {}); t.built = t.built || {}; t.kept = t.kept || []; return t; };
+// (the Dimensional Farm is joined to every field: a building on any of your farms works there too, its best level: js/dimfarm.js)
+const built = (pr, id, town) => town === DIM ? builtLv(pr, id, DIM) > 0 : !!yardAt(pr, town).built[id];
+const builtLv = (pr, id, town) => town === DIM ? Math.max(...yardTowns().map(t => t == null || ownsTownHome(pr, t) ? builtLv(pr, id, t) : 0)) : +(yardAt(pr, town).built[id] || 0);   // (0, 1, or 2 with its second level: farmplus.js, 2026-12-24)
 // how long an animal takes: half as long for one kept in a Level 2 Barn
 const yardMake = (pr, A) => YARD.make / (A && /^(k|t\d+k)\d/.test(A.yardKey || '') && builtLv(pr, 'barn', A.town) > 1 ? 2 : 1);
 const yardTowns = () => [null, ...OUTPOSTS.map(O => O.i)];
-const farmName = town => town == null ? 'Hearthvale' : OUTPOSTS[town].name;
+const farmName = town => town === DIM ? 'the Dimensional Farm' : town == null ? 'Hearthvale' : OUTPOSTS[town].name;
 // where a farm's kept animals graze
 const PEN_AT = {}, penLeash = t => (YARD.penAt[t] || [])[2] || 18;
 const penOf = town => { if (town == null) return YARD.pen; if (PEN_AT[town]) return PEN_AT[town];
@@ -102,11 +103,12 @@ function barnKeep(game, w) {
 }
 // once a second, wherever you are (ripeTick): each farm's Water Mill keeps its own field wet
 function millTick(pr) {
-  if (!pr.farm) return; const on = {}; let any = false; for (const t of yardTowns()) { if ((on[t] = built(pr, 'mill', t)) || built(pr, 'green', t)) any = true; } if (!any) return;
+  if (!pr.farm) return; const on = {}; let any = false; for (const t of [...yardTowns(), DIM]) { if ((on[t] = built(pr, 'mill', t)) || built(pr, 'green', t)) any = true; } if (!any) return;
   farmPlots().forEach((c, i) => { const P = pr.farm[i]; if (!P || !P.crop || plotWet(P) || !(on[c.town] || (typeof fpGreen === 'function' && fpGreen(pr, i)))) return; settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(farmer(pr).sk.soak)); });
 }
 // buying a building (home.js, the Farm Board's lower rows)
 function yardBuild(game, id, town, sure) {
+  if (town === DIM) town = null;   // (its board builds in Hearthvale's farmyard)
   const pr = game.profile, Y = yardAt(pr, town), F = farmer(pr), B0 = YARD.builds[id], up = Y.built[id] && B0.up && builtLv(pr, id, town) < 2, B = up ? { name: `${B0.name} Lv 2`, ...B0.up } : B0;
   if (town != null && !ownsTownHome(pr, town)) { game.toast(`Buy the house in ${farmName(town)} to build its farm`, '#ffd27a'); return; }
   if (Y.built[id] && !up) { game.toast(`${B.name}: ${B0.up ? B0.up.desc : B.desc}`, '#c9c1a8'); return; }
@@ -117,7 +119,7 @@ function yardBuild(game, id, town, sure) {
   for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);   // (growth so far counts at the old speed)
   pr.gold -= B.gold; Y.built[id] = up ? 2 : true; game.toast(`${B.name} built in ${farmName(town)}! ${B.desc}`, '#ffd23f'); game.save();
 }
-const yardRows = (pr, town) => YARD_KEYS.map(id => { const B0 = YARD.builds[id], F = farmer(pr), one = built(pr, id, town), up = one && B0.up && builtLv(pr, id, town) < 2, has = one && !up, B = up ? { ...B0, ...B0.up, name: `${B0.name} · LEVEL 2` } : has && B0.up ? { ...B0, name: `${B0.name} · LEVEL 2`, desc: B0.up.desc } : B0, sale = town != null && !ownsTownHome(pr, town), can = !sale && F.lv >= B.lv && (pr.gold || 0) >= B.gold;
+const yardRows = (pr, town0) => YARD_KEYS.map(id => { const town = town0 === DIM ? null : town0, B0 = YARD.builds[id], F = farmer(pr), one = built(pr, id, town), up = one && B0.up && builtLv(pr, id, town) < 2, has = one && !up, B = up ? { ...B0, ...B0.up, name: `${B0.name} · LEVEL 2` } : has && B0.up ? { ...B0, name: `${B0.name} · LEVEL 2`, desc: B0.up.desc } : B0, sale = town != null && !ownsTownHome(pr, town), can = !sale && F.lv >= B.lv && (pr.gold || 0) >= B.gold;
   return { B, one, draw: B.item ? (x, y) => iconCentered('items', itemIcon(B.item), x, y, 26) : objRow(B.sprite[0], B.sprite[1]), name: `BUILD: ${B.name}`, sub: `${B.desc} · needs Farm Level ${B.lv}`, right: has ? 'BUILT' : sale ? 'LOCKED' : fmtG(B.gold), rightCol: has ? '#ffd23f' : can ? '#8fffb0' : '#9a917c', has, can, sale }; });
 // what a farm animal shows over its head (animals.js)
 function drawYardMark(pr, A, near) {
@@ -143,9 +145,10 @@ function plotsOpen(pr) {
   (pr.farm || []).forEach((P, i) => { if (P) Y.open[i] = true; });
   return Y.open;
 }
-const plotOpen = (pr, i) => !!plotsOpen(pr)[i];
+const plotOpen = (pr, i) => (farmPlots()[i] || {}).town === DIM ? !plotLocked(pr, i) : !!plotsOpen(pr)[i];   // (the Dimensional Farm's all open with its skill)
 const openCount = (pr, town) => plotsOf(town).filter(i => plotOpen(pr, i)).length;
 function plotBuy(game, town) {
+  if (town === DIM) { game.toast('Every plot here came with the skill', '#c9c1a8'); return; }
   const pr = game.profile, L = plotsOf(town), next = L.find(i => !plotOpen(pr, i)), n = openCount(pr, town);
   if (town != null && !ownsTownHome(pr, town)) { game.toast(`Buy the house in ${OUTPOSTS[town].name} to farm here`, '#ffd27a'); return; }
   if (next == null) {
@@ -158,6 +161,7 @@ function plotBuy(game, town) {
   pr.gold -= g; plotsOpen(pr)[next] = true; game.toast(`Plot unlocked! ${n + 1} of ${L.length} open here`, '#b8ff8a'); game.save();
 }
 function plotRow(pr, town) {
+  if (town === DIM) { const n = plotsOf(DIM).length, k = plotsOf(DIM).filter(i => (pr.farm || [])[i] && pr.farm[i].crop).length; return { icon: ITEM2_BASE + 906, name: `DIMENSIONAL FARM  (${k}/${n} planted)`, sub: 'Every Farm Skill and building of yours works here too', right: 'ALL OPEN', rightCol: '#ffd23f' }; }
   const L = plotsOf(town), n = openCount(pr, town), done = n >= L.length, sale = town != null && !ownsTownHome(pr, town), g = PLOTS.cost(n);
   if (done && town != null && !sale) { const r = richTown(pr, town), all = r >= RICHT.cost.length, rg = RICHT.cost[r];
     return { icon: ITEM2_BASE + 906, name: `RICH SOIL · ${OUTPOSTS[town].name}  (${r}/${RICHT.cost.length} rows)`, sub: all ? 'Both rows are rich: one more crop every harvest' : `All 10 plots open · the ${r ? 'bottom' : 'top'} row turns rich: +1 crop a harvest`,

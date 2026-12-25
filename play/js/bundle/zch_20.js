@@ -37,13 +37,14 @@ const YARD = {
 const YARD_KEYS = Object.keys(YARD.builds);
 const yardOf = pr => { const Y = pr.yard || (pr.yard = {}); Y.fed = Y.fed || {}; Y.built = Y.built || {}; Y.kept = Y.kept || []; Y.tb = Y.tb || {}; return Y; };
 // one farm's upgrades: Hearthvale's (town null or undefined) or an outpost's
-const yardAt = (pr, town) => { const Y = yardOf(pr); if (town == null) return Y; const t = Y.tb[town] || (Y.tb[town] = {}); t.built = t.built || {}; t.kept = t.kept || []; return t; };
-const built = (pr, id, town) => !!yardAt(pr, town).built[id];
-const builtLv = (pr, id, town) => +(yardAt(pr, town).built[id] || 0);   // (0, 1, or 2 with its second level: farmplus.js, 2026-12-24)
+const yardAt = (pr, town) => { const Y = yardOf(pr); if (town == null || town === DIM) return Y; const t = Y.tb[town] || (Y.tb[town] = {}); t.built = t.built || {}; t.kept = t.kept || []; return t; };
+// (the Dimensional Farm is joined to every field: a building on any of your farms works there too, its best level: js/dimfarm.js)
+const built = (pr, id, town) => town === DIM ? builtLv(pr, id, DIM) > 0 : !!yardAt(pr, town).built[id];
+const builtLv = (pr, id, town) => town === DIM ? Math.max(...yardTowns().map(t => t == null || ownsTownHome(pr, t) ? builtLv(pr, id, t) : 0)) : +(yardAt(pr, town).built[id] || 0);   // (0, 1, or 2 with its second level: farmplus.js, 2026-12-24)
 // how long an animal takes: half as long for one kept in a Level 2 Barn
 const yardMake = (pr, A) => YARD.make / (A && /^(k|t\d+k)\d/.test(A.yardKey || '') && builtLv(pr, 'barn', A.town) > 1 ? 2 : 1);
 const yardTowns = () => [null, ...OUTPOSTS.map(O => O.i)];
-const farmName = town => town == null ? 'Hearthvale' : OUTPOSTS[town].name;
+const farmName = town => town === DIM ? 'the Dimensional Farm' : town == null ? 'Hearthvale' : OUTPOSTS[town].name;
 // where a farm's kept animals graze
 const PEN_AT = {}, penLeash = t => (YARD.penAt[t] || [])[2] || 18;
 const penOf = town => { if (town == null) return YARD.pen; if (PEN_AT[town]) return PEN_AT[town];
@@ -105,11 +106,12 @@ function barnKeep(game, w) {
 }
 // once a second, wherever you are (ripeTick): each farm's Water Mill keeps its own field wet
 function millTick(pr) {
-  if (!pr.farm) return; const on = {}; let any = false; for (const t of yardTowns()) { if ((on[t] = built(pr, 'mill', t)) || built(pr, 'green', t)) any = true; } if (!any) return;
+  if (!pr.farm) return; const on = {}; let any = false; for (const t of [...yardTowns(), DIM]) { if ((on[t] = built(pr, 'mill', t)) || built(pr, 'green', t)) any = true; } if (!any) return;
   farmPlots().forEach((c, i) => { const P = pr.farm[i]; if (!P || !P.crop || plotWet(P) || !(on[c.town] || (typeof fpGreen === 'function' && fpGreen(pr, i)))) return; settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(farmer(pr).sk.soak)); });
 }
 // buying a building (home.js, the Farm Board's lower rows)
 function yardBuild(game, id, town, sure) {
+  if (town === DIM) town = null;   // (its board builds in Hearthvale's farmyard)
   const pr = game.profile, Y = yardAt(pr, town), F = farmer(pr), B0 = YARD.builds[id], up = Y.built[id] && B0.up && builtLv(pr, id, town) < 2, B = up ? { name: `${B0.name} Lv 2`, ...B0.up } : B0;
   if (town != null && !ownsTownHome(pr, town)) { game.toast(`Buy the house in ${farmName(town)} to build its farm`, '#ffd27a'); return; }
   if (Y.built[id] && !up) { game.toast(`${B.name}: ${B0.up ? B0.up.desc : B.desc}`, '#c9c1a8'); return; }
@@ -120,7 +122,7 @@ function yardBuild(game, id, town, sure) {
   for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);   // (growth so far counts at the old speed)
   pr.gold -= B.gold; Y.built[id] = up ? 2 : true; game.toast(`${B.name} built in ${farmName(town)}! ${B.desc}`, '#ffd23f'); game.save();
 }
-const yardRows = (pr, town) => YARD_KEYS.map(id => { const B0 = YARD.builds[id], F = farmer(pr), one = built(pr, id, town), up = one && B0.up && builtLv(pr, id, town) < 2, has = one && !up, B = up ? { ...B0, ...B0.up, name: `${B0.name} · LEVEL 2` } : has && B0.up ? { ...B0, name: `${B0.name} · LEVEL 2`, desc: B0.up.desc } : B0, sale = town != null && !ownsTownHome(pr, town), can = !sale && F.lv >= B.lv && (pr.gold || 0) >= B.gold;
+const yardRows = (pr, town0) => YARD_KEYS.map(id => { const town = town0 === DIM ? null : town0, B0 = YARD.builds[id], F = farmer(pr), one = built(pr, id, town), up = one && B0.up && builtLv(pr, id, town) < 2, has = one && !up, B = up ? { ...B0, ...B0.up, name: `${B0.name} · LEVEL 2` } : has && B0.up ? { ...B0, name: `${B0.name} · LEVEL 2`, desc: B0.up.desc } : B0, sale = town != null && !ownsTownHome(pr, town), can = !sale && F.lv >= B.lv && (pr.gold || 0) >= B.gold;
   return { B, one, draw: B.item ? (x, y) => iconCentered('items', itemIcon(B.item), x, y, 26) : objRow(B.sprite[0], B.sprite[1]), name: `BUILD: ${B.name}`, sub: `${B.desc} · needs Farm Level ${B.lv}`, right: has ? 'BUILT' : sale ? 'LOCKED' : fmtG(B.gold), rightCol: has ? '#ffd23f' : can ? '#8fffb0' : '#9a917c', has, can, sale }; });
 // what a farm animal shows over its head (animals.js)
 function drawYardMark(pr, A, near) {
@@ -146,9 +148,10 @@ function plotsOpen(pr) {
   (pr.farm || []).forEach((P, i) => { if (P) Y.open[i] = true; });
   return Y.open;
 }
-const plotOpen = (pr, i) => !!plotsOpen(pr)[i];
+const plotOpen = (pr, i) => (farmPlots()[i] || {}).town === DIM ? !plotLocked(pr, i) : !!plotsOpen(pr)[i];   // (the Dimensional Farm's all open with its skill)
 const openCount = (pr, town) => plotsOf(town).filter(i => plotOpen(pr, i)).length;
 function plotBuy(game, town) {
+  if (town === DIM) { game.toast('Every plot here came with the skill', '#c9c1a8'); return; }
   const pr = game.profile, L = plotsOf(town), next = L.find(i => !plotOpen(pr, i)), n = openCount(pr, town);
   if (town != null && !ownsTownHome(pr, town)) { game.toast(`Buy the house in ${OUTPOSTS[town].name} to farm here`, '#ffd27a'); return; }
   if (next == null) {
@@ -161,6 +164,7 @@ function plotBuy(game, town) {
   pr.gold -= g; plotsOpen(pr)[next] = true; game.toast(`Plot unlocked! ${n + 1} of ${L.length} open here`, '#b8ff8a'); game.save();
 }
 function plotRow(pr, town) {
+  if (town === DIM) { const n = plotsOf(DIM).length, k = plotsOf(DIM).filter(i => (pr.farm || [])[i] && pr.farm[i].crop).length; return { icon: ITEM2_BASE + 906, name: `DIMENSIONAL FARM  (${k}/${n} planted)`, sub: 'Every Farm Skill and building of yours works here too', right: 'ALL OPEN', rightCol: '#ffd23f' }; }
   const L = plotsOf(town), n = openCount(pr, town), done = n >= L.length, sale = town != null && !ownsTownHome(pr, town), g = PLOTS.cost(n);
   if (done && town != null && !sale) { const r = richTown(pr, town), all = r >= RICHT.cost.length, rg = RICHT.cost[r];
     return { icon: ITEM2_BASE + 906, name: `RICH SOIL · ${OUTPOSTS[town].name}  (${r}/${RICHT.cost.length} rows)`, sub: all ? 'Both rows are rich: one more crop every harvest' : `All 10 plots open · the ${r ? 'bottom' : 'top'} row turns rich: +1 crop a harvest`,
@@ -191,13 +195,15 @@ const nearTownBoard = w => (w.overworld && !w.interior && OUTPOSTS.find(O => { c
       row.push(j);
     }
     if (row.length === 1) return pi(game, i);
-    const got = {}, seeds = {}, keep = [], toast = game.toast;
+    const got = {}, seeds = {}, keep = [], toast = game.toast, save = game.save;
+    game.save = () => {};   // (a whole row is saved once, not once a plot)
     game.toast = (s, col) => {   // the per-plot harvest lines are counted; anything else (Golden Harvest, Farm Level) shows as usual
       const h = /^Harvested (\d+) × (.+?)(?: \+ (\d+) (.+?))?! \(/.exec(s);
       if (h) { got[h[2]] = (got[h[2]] || 0) + +h[1]; if (h[3]) seeds[h[4]] = (seeds[h[4]] || 0) + +h[3]; return; }
       keep.push([s, col]);
     };
-    try { for (const j of row) pi(game, j); } finally { game.toast = toast; }
+    try { for (const j of row) pi(game, j); } finally { game.toast = toast; game.save = save; }
+    game.save();
     const list = Object.entries(got).map(([k, n]) => `${n} × ${k}`).join(', '), sl = Object.entries(seeds).map(([k, n]) => `${n} ${k}`).join(', ');
     const hot = typeof marketCrop === 'function' && got[ITEMS[marketCrop()].name] ? ` · ${ITEMS[marketCrop()].name} is in demand at the store today` : '';
     game.toast(`Harvested the row: ${list}${sl ? ` + ${sl}` : ''}!${hot}`, '#8fffb0');
@@ -596,7 +602,7 @@ function drawCurio(game, m, now) {
 'use strict';
 // THE FARM BOARD: the same iron frame and slate pages as the partner screens. The left page is your farm at a glance (level, XP, the watering can, the Blessing);
 // the right page has three tabs: FARM (today's order and the next plot), SKILLS (what your Farm Points buy) and BUILD (the farmyard).
-const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lettuce'], ['pumpkin', 'carrot', 'wheat']], theme: '#4a9a58', tabs: ['FARM', 'SKILLS', 'BUILD', 'VEHICLES'], tabCol: ['#ffd27a', '#b8ff8a', '#8fd8ff', '#ff9a7a'], tile: { w: 165, h: 34, gap: 3 } };
+const FB = { fieldRows: [['wheat', 'wheat', 'carrot'], ['tomato', 'berry', 'lettuce'], ['pumpkin', 'carrot', 'wheat']], theme: '#4a9a58', tabs: ['FARM', 'SKILLS', 'BUILD', 'VEHICLES'], tabCol: ['#ffd27a', '#b8ff8a', '#8fd8ff', '#ff9a7a'], tile: { w: 165, h: 30, gap: 2 } };   // (tile 34 to 30 high, 2026-12-24: room for the Dimensional Farm's own row)
 // (2026-11-20, the user: "vehicle tab doesnt fit in farm board": the partner screens' PU_TAB is spaced for three tabs, so the
 // fourth ran past the frame; the Farm Board spreads its four evenly over the right page)
 const FB_TAB = i => { const n = FB.tabs.length, w = (PU_R.w - 8) / n - 4; return { x: PU_R.x + 4 + i * (w + 4), y: PU.y - 19, w, h: 19 }; };
@@ -618,7 +624,7 @@ const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h
 // (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): eight farming skills in four rows, then the
 // two HOME skills (FARM_SKILLS[k].home, listed last) on their own row under a HOME heading, then the Now / Next box
 const fbSkill = i => { const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
-  return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 187 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
+  return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 167 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
 // Auto Seed's KEEP 1 switch (free, any level): a small chip on its tile; K also flips it while Auto Seed is chosen
 // (2026-12-19, tester fixes: with Large text on a phone "KEEP 1 OFF" ran out of its chip) the chip grows to fit its longest label
 const fbKeep = () => { const R = fbSkill(FARM_KEYS.indexOf('seed')), w = Math.max(48, textW('KEEP 1 OFF', 7) + 5); return { x: R.x + R.w - 4 - w, y: R.y + R.h - 13, w, h: 10 }; };
@@ -650,6 +656,11 @@ function fbAct(game, m) {
   if (m.tab === 3) { vehAct(game, m); return; }
   const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], cost = farmSkCost(key, F.sk[key]);
   if (F.sk[key] >= S.max) { game.toast(`${S.name} is already maxed`, '#c9c1a8'); return; }
+  // (Godly Fisher asks for fish and no points)
+  if (S.fish) {
+    const have = fishHave(pr); if (have < S.fish) { game.toast(`${S.name} needs ${S.fish} fish in your bag, Fresh or Prize — you have ${have}`, '#ff8a8a'); return; }
+    fishPay(pr); F.sk[key] = 1; F.fishAt = Date.now() + FISHER.every; game.save(); game.toast(`${S.name} unlocked · ${S.desc(1)}`, '#9fd8ff'); return;
+  }
   if (F.pts <= 0) { game.toast('No farming points — farm more to reach the next Farm Level', '#ff8a8a'); return; }
   if (F.pts < cost) { game.toast(`${S.name} needs ${cost} Farm Points — you have ${F.pts}`, '#ff8a8a'); return; }
   // growth so far counts at the old speed
@@ -663,7 +674,8 @@ function updateFarmMenu(game, m) {
   const k = navInput(), tabTo = t => { m.tab = (t + FB.tabs.length) % FB.tabs.length; m.cur = 0; }; if (k.back) { game.closeMenu(); return; }
   if (hit('Tab') || hit('KeyE')) tabTo(m.tab + 1); if (hit('KeyQ')) tabTo(m.tab - 1); FB.tabs.forEach((_, i) => { const B = FB_TAB(i); if (clicked(B.x, PU.y - 19, B.w, 20)) tabTo(i); });
   const n = fbCount(m), cols = m.tab === 1 ? 2 : 1;
-  if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n; if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
+  if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n;
+  if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 2) for (const d of [0, 1]) { const A = fbYardArrow(d); if (clicked(A.x, A.y, A.w, A.h)) { const t = Math.max(0, Math.min(n - 4, fbTop(m) + (d ? 4 : -4))); m.yt = t; m.cur = Math.max(t, Math.min(t + 3, m.cur)); return; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
@@ -684,7 +696,7 @@ function fbCard(R, sel, lit) {
 function fbSocket(x, y, r, col, lit) { puSocket(x, y, r, '', col, lit, false); }
 function fbChip(x, y, w, ic, v, col) { ctx.fillStyle = 'rgba(22,15,9,0.82)'; rrect(ctx, x, y, w, 17, 3); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, w - 0.8, 16.2, 3); ctx.stroke(); if (typeof ic === 'number') iconCentered('items', ic, x + 10, y + 8.5, 12); else text(ic, x + 10, y + 8.5, col, 8); petInk(v, x + 20, y + 8.5, col, 8.5, 'left'); }
 function drawFarmMenu(game, m, now) {
-  const pr = game.profile, F = farmer(pr), sh = puShades({ col: FB.theme }), need = farmXpNeed(F.lv), cap = canCap(pr), town = m.town == null ? 'HEARTHVALE' : OUTPOST_TOWNS[m.town].name.toUpperCase();
+  const pr = game.profile, F = farmer(pr), sh = puShades({ col: FB.theme }), need = farmXpNeed(F.lv), cap = canCap(pr), town = m.town == null ? 'HEARTHVALE' : m.town === DIM ? 'DIMENSIONAL' : OUTPOST_TOWNS[m.town].name.toUpperCase();
   ctx.fillStyle = 'rgba(8,6,14,0.78)'; ctx.fillRect(0, 0, VW, VH); goldTitle('FARM BOARD', VW / 2, 12, 15, now);
   FB.tabs.forEach((t, i) => {
     const B = FB_TAB(i), on = m.tab === i, ty = PU.y - (on ? 19 : 15), c = FB.tabCol[i];
@@ -746,26 +758,27 @@ function drawFarmMenu(game, m, now) {
     petInk(typeof marketCrop === 'function' ? `Market today: ${ITEMS[marketCrop()].name} sells for double at the Grocer` : 'Plant, water, harvest and tend animals for Farm XP', midR, PU_R.y + 256, typeof marketCrop === 'function' ? '#ffd27a' : '#9aa4b8', 7.5, 'center', false);
   } else if (m.tab === 1) {
     partnerHeading('FARM SKILLS', PU_R.y + 13, now);
-    { const hy = PU_R.y + 180, hw = textW('HOME', 8) / 2 + 10; ctx.fillStyle = '#7a5a34'; ctx.fillRect(PU_R.x + 16, hy, midR - hw - PU_R.x - 16, 1); ctx.fillRect(midR + hw, hy, PU_R.x + PU_R.w - 16 - midR - hw, 1); petInk('HOME', midR, hy, '#ffd27a', 8, 'center'); }
+    { const hy = PU_R.y + 159, hw = textW('HOME', 8) / 2 + 10; ctx.fillStyle = '#7a5a34'; ctx.fillRect(PU_R.x + 16, hy, midR - hw - PU_R.x - 16, 1); ctx.fillRect(midR + hw, hy, PU_R.x + PU_R.w - 16 - midR - hw, 1); petInk('HOME', midR, hy, '#ffd27a', 8, 'center'); }
     FARM_KEYS.forEach((k, i) => {
       const S = FARM_SKILLS[k], l = F.sk[k], R = fbSkill(i), max = l >= S.max, on = m.cur === i, cost = farmSkCost(k, l), cy = R.y + R.h / 2;
       fbCard(R, on, max ? '#ffd23f' : l ? '#8fffb0' : '#563924'); fbSocket(R.x + 19, cy, 13, max ? '#ffd23f' : '#8fffb0', l > 0);
-      if (S.npc) npcRow(S.npc)(R.x + 19, cy); else iconCentered('items', homeIcon(S.icon), R.x + 19, cy, 16);
+      if (S.npc) npcRow(S.npc)(R.x + 19, cy); else iconCentered('items', S.item ? itemIcon(S.item) : homeIcon(S.icon), R.x + 19, cy, 16);
       petInk(S.name, R.x + 38, R.y + 10, on ? '#ffffff' : '#e0e6f0', 8.5, 'left');
       const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); }
-      if (!max) { const ok = F.pts >= cost; ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 27, R.y + 4, 23, 11, 3); ctx.fill(); text(`${cost} pt`, R.x + R.w - 15.5, R.y + 9.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
+      if (!max) { const ok = S.fish ? fishHave(pr) >= S.fish : F.pts >= cost, cs = S.fish ? `${S.fish} fish` : `${cost} pt`, bw = Math.max(23, textW(cs, 7) + 8), by = R.x + 38 + textW(S.name, 8.5) > R.x + R.w - 8 - bw ? R.y + R.h - 14 : R.y + 4;   // (a long name at the large text size: the price goes under it)
+        ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 4 - bw, by, bw, 11, 3); ctx.fill(); text(cs, R.x + R.w - 4 - bw / 2, by + 5.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
       if (k === 'seed') { const K = fbKeep(), kon = !!F.keepSeed; ctx.fillStyle = kon ? '#24505e' : 'rgba(0,0,0,0.55)'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill(); ctx.strokeStyle = kon ? '#8fd8ff' : '#563924'; ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke(); text(`KEEP 1 ${kon ? 'ON' : 'OFF'}`, K.x + K.w / 2, K.y + K.h / 2 + 0.5, kon ? '#d8f4ff' : '#b8ae96', 7); }
       // (2026-12-19, tester) Auto Seed's ON/OFF switch, the same chip look: green when on
       if (k === 'seed') { const A = fbAuto(), aon = !F.autoSeedOff; ctx.fillStyle = aon ? '#2a6a3a' : 'rgba(0,0,0,0.55)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill(); ctx.strokeStyle = aon ? '#8fffb0' : '#a05a4a'; ctx.lineWidth = 0.7; rrect(ctx, A.x + 0.4, A.y + 0.4, A.w - 0.8, A.h - 0.8, 3); ctx.stroke(); text(`${A.long ? 'AUTO ' : ''}${aon ? 'ON' : 'OFF'}`, A.x + A.w / 2, A.y + A.h / 2 + 0.5, aon ? '#d8ffd8' : '#ffb8a8', 7); }
     });
-    const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], l = F.sk[key], max = l >= S.max, cost = farmSkCost(key, l), X = PU_R.x + 12, Y = PU_R.y + 226, W = PU_R.w - 24;
+    const key = FARM_KEYS[m.cur], S = FARM_SKILLS[key], l = F.sk[key], max = l >= S.max, cost = farmSkCost(key, l), X = PU_R.x + 12, Y = PU_R.y + 233, W = PU_R.w - 24;
     ctx.fillStyle = 'rgba(22,15,9,0.72)'; rrect(ctx, X, Y, W, 41, 5); ctx.fill(); ctx.strokeStyle = '#563924'; ctx.lineWidth = 0.8; rrect(ctx, X + 0.5, Y + 0.5, W - 1, 40, 5); ctx.stroke();
-    const how = max ? 'Fully learned' : F.pts >= cost ? `Enter: spend ${cost} point${cost > 1 ? 's' : ''}` : `Needs ${cost} Farm Point${cost > 1 ? 's' : ''}: level up your farm`;
+    const how = max ? 'Fully learned' : S.fish ? `${fishHave(pr) >= S.fish ? 'Enter: give' : 'Needs'} ${S.fish} fish, Fresh or Prize in any mix (you have ${fishHave(pr)})` : F.pts >= cost ? `Enter: spend ${cost} point${cost > 1 ? 's' : ''}` : `Needs ${cost} Farm Point${cost > 1 ? 's' : ''}: level up your farm`;
     petInk(`Now: ${key === 'seed' && l && F.autoSeedOff ? 'switched OFF, harvested plots stay empty' : S.desc(l)}`.slice(0, 66), X + 7, Y + 11, '#d8d8e0', 7, 'left', false); if (!max) petInk(`Next: ${S.desc(l + 1)}`.slice(0, 66), X + 7, Y + 23, '#8fffb0', 7, 'left', false);
     // (2026-12-19, tester) Auto Seed's hint names both of its switches
     petInk(key === 'seed' ? `${how} · O: Auto Seed ${F.autoSeedOff ? 'OFF' : 'ON'} · K: keep 1 ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
-    partnerHeading(m.town == null ? 'THE FARMYARD' : `THE ${OUTPOSTS[m.town].name.toUpperCase()} FARMYARD`, PU_R.y + 18, now);
+    partnerHeading(m.town == null || m.town === DIM ? 'THE FARMYARD' : `THE ${OUTPOSTS[m.town].name.toUpperCase()} FARMYARD`, PU_R.y + 18, now);
     const top0 = fbTop(m); text(`${m.cur + 1} / ${YARD_KEYS.length}`, PU_R.x + 14, PU_R.y + 18, '#ffe9a8', 7.5, 'left');
     for (const d of [0, 1]) { const A = fbYardArrow(d), on = d ? top0 < YARD_KEYS.length - 4 : top0 > 0; ctx.fillStyle = 'rgba(22,15,9,0.82)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill(); ctx.strokeStyle = on ? '#e8b84a' : '#563924'; ctx.lineWidth = 1; rrect(ctx, A.x + 0.5, A.y + 0.5, A.w - 1, A.h - 1, 3); ctx.stroke(); text(d ? '▼' : '▲', A.x + A.w / 2, A.y + A.h / 2, on ? '#ffe9a8' : '#7a6a58', 8); }
     yardRows(pr, m.town ?? null).forEach((r, i) => {

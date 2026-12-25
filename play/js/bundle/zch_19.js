@@ -2457,11 +2457,20 @@ const FARM_SKILLS = {
   harvest: { name: 'Rich Harvest',  icon: 0,  max: 10, desc: l => `+1 crop ${l * 10}% · +2 crops ${l * 4}% · seeds back ${25 + l * 7}%` },
   seed:    { name: 'Auto Seed',     icon: 5,  max: 2,  cost: l => 2 + l, desc: l => !l ? 'Off' : l === 1 ? 'Replants a plot from your bag as you harvest it' : 'Replants plots you or Auto Harvest pick' },
   sprink:  { name: 'Auto Water',    icon: 36, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `Sprinklers every ${sprinkMin(l)} min water ${l >= 5 ? 'every dry plot' : `${sprinkPlots(l)} dry plots`}` },
-  reap:    { name: 'Auto Harvest',  icon: 27, max: 3,  cost: l => 2 + l, desc: l => ['Off', 'Picks ripe crops as you walk past', 'Picks the whole field when near it or home', 'Also gathers all ripe crops each game morning'][l] },
+  reap:    { name: 'Auto Harvest',  icon: 27, max: 3,  cost: l => 2 + l, desc: l => ['Off', 'Picks crops as you walk past · the sky farm from anywhere', 'Picks the whole field near it or home · sky farm anywhere', 'Also every ripe crop each morning · sky farm anywhere'][l] },
   gold:    { name: 'Golden Crops',  icon: 21, max: 5,  cost: () => 2, desc: l => !l ? 'Off' : `${l * 3}% a harvest has a Golden crop: 3x the price, or a big meal` },
   hound:   { name: 'Loyal Hound',   npc: '100', home: true, max: 1, desc: l => l ? 'Your dog fights at your side (N)' : 'Grandpa brings your dog back: it fights, casts a card' },
   autoEat: { name: 'Auto Feast',    icon: 11, home: true, max: 5, desc: l => !l ? 'Off' : `Eats below ${autoEatAt(l)} hunger${l >= 5 ? ', keeps SNACK + MEAL up' : l >= 3 ? ', keeps SNACK up' : ''}` },
+  // (2026-12-24, the user: "for 20 level farm points a skill for a demensional Farm") its own card beside Hearthvale's field: js/dimfarm.js
+  dim:     { name: 'Dimensional Farm', icon: 40, home: true, max: 1, cost: () => 20, desc: l => l ? 'A card by your field leads to a farm in the sky: 154 plots' : 'Not learned yet' },
 };
+// (2026-12-25, the user: "add the skill to farm Godly fisher auto fish for you but cost 100 of combined fish in inventory to unlock gain 5 to 10
+// every 8min") GODLY FISHER: unlocked with fish and not Farm Points, any mix of FISHER.kinds (Prize Fish go last); then FISHER.n Fresh Fish
+// into your bag every FISHER.every while you play, wherever you are
+const FISHER = { cost: 100, every: 8 * 60000, n: [5, 10], kinds: ['fish', 'prizefish'] };
+FARM_SKILLS.fisher = { name: 'Godly Fisher', item: 'fish', home: true, max: 1, fish: FISHER.cost, cost: () => 0, desc: l => l ? `${FISHER.n[0]} to ${FISHER.n[1]} Fresh Fish into your bag every ${FISHER.every / 60000} min` : 'Not unlocked yet' };
+const fishHave = pr => FISHER.kinds.reduce((s, k) => s + itemCount(pr, k), 0);
+function fishPay(pr) { let left = FISHER.cost; for (const k of FISHER.kinds) { const n = Math.min(left, itemCount(pr, k)); if (n) addItem(pr, k, -n); left -= n; } }
 const farmSkCost = (k, l) => (FARM_SKILLS[k].cost ? FARM_SKILLS[k].cost(l) : 1);
 // Watering Can: every third level the fill reaches one more plot each side (lv 3, 6, 9: 3, 5, 7 plots)
 const canReach = l => Math.min(3, Math.floor((l || 0) / 3));
@@ -2514,10 +2523,20 @@ function farmer(pr) {
 const canCap = pr => 4 + farmer(pr).sk.can;
 // a full field grows 30% faster on top of Green Thumb. (2026-12-21, outpost farms) each field counts on its own: 15 of
 // Hearthvale's 21 plots growing, or 8 of an outpost's 10. The Scarecrow stands in Hearthvale's field, so only it gets the 10%.
-const fullNeed = town => town == null ? 15 : 8;
-const fullField = (pr, town = null) => plotsOf(town).filter(i => { const P = (pr.farm || [])[i]; return P && P.crop; }).length >= fullNeed(town);
-const growMul = (pr, town = null) => (1 + farmer(pr).sk.thumb * 0.1) * (fullField(pr, town) ? 1.3 : 1) * (town == null && itemCount(pr, 'scarecrow') ? 1.1 : 1);   // (a Scarecrow: farm idea 35)
-const plotTown = (pr, P) => { const c = farmPlots()[(pr.farm || []).indexOf(P)]; return c ? c.town : null; };
+const fullNeed = town => town == null ? 15 : town === DIM ? DIMF.full : 8;
+// (2026-12-24: counted once per field every quarter second, not once per plot: the Dimensional Farm alone has 154 plots)
+const FULL_MEMO = new WeakMap();
+const fullField = (pr, town = null) => {
+  const farm = pr.farm; if (!farm) return false;
+  let M = FULL_MEMO.get(farm); const t = performance.now(); if (!M) FULL_MEMO.set(farm, M = {});
+  const e = M[town]; if (e && t - e.t < 250) return e.v;
+  const v = plotsOf(town).filter(i => farm[i] && farm[i].crop).length >= fullNeed(town); M[town] = { t, v }; return v;
+};
+const growMul = (pr, town = null) => (1 + farmer(pr).sk.thumb * 0.1) * (fullField(pr, town) ? 1.3 : 1) * ((town == null || town === DIM) && itemCount(pr, 'scarecrow') ? 1.1 : 1);   // (a Scarecrow: farm idea 35)
+// (which plot a crop stands in, remembered and checked: looking through the whole farm for each plot was slow with the Dimensional Farm)
+const PLOT_IX = new WeakMap();
+const plotIndex = (pr, P) => { const farm = pr.farm || []; let i = PLOT_IX.get(P); if (i === undefined || farm[i] !== P) { i = farm.indexOf(P); if (P && typeof P === 'object') PLOT_IX.set(P, i); } return i; };
+const plotTown = (pr, P) => { const c = farmPlots()[plotIndex(pr, P)]; return c ? c.town : null; };
 // Reasons to farm, besides food and gold:
 //  · FARMER'S BLESSING — every Farm Level past the first: +1% max HP and +0.5% ATK, for good
 //  · GOLDEN HARVEST — about 1 harvest in 16 also turns up a monster card (rank grows with Farm Level)
@@ -2531,7 +2550,7 @@ function farmStats(pr, st) {
 const RICH = { at: [15, 25, 35], row: 7 };
 const richRows = pr => RICH.at.filter(l => ((pr.farmer && pr.farmer.lv) || 1) >= l).length;
 // (2026-12-21) an outpost's rows are bought at its board instead (farmyard.js RICHT)
-const richPlot = (pr, i) => { const c = farmPlots()[i]; if (!c) return false; if (c.town == null) return i < RICH.row * richRows(pr); return plotsOf(c.town).indexOf(i) < RICHT.row * richTown(pr, c.town); };
+const richPlot = (pr, i) => { const c = farmPlots()[i]; if (!c) return false; if (c.town == null) return i < RICH.row * richRows(pr); if (c.town === DIM) return c.row < richRows(pr); return plotsOf(c.town).indexOf(i) < RICHT.row * richTown(pr, c.town); };
 const blessingText = lv => `Farmer's Blessing: +${lv - 1}% max HP, +${((lv - 1) * 0.5).toFixed(1).replace('.0', '')}% ATK`;
 // (2026-12-20, farm idea 15) THREE ORDERS to choose from (F.orders; ←→ at the board picks one, F.oi), each a different crop.
 // F.order is always the chosen one (other files read it). Three delivered on the same day: a bonus (ORDER3).
@@ -2562,7 +2581,7 @@ function deliverOrder(game) {
 function farmXp(game, n) {
   const F = farmer(game.profile); F.xp += n;
   // (2026-12-20, farm idea 12) a small "+N Farm XP" floats up over you, like the damage numbers; one a moment, summed
-  { const w = game.world; if (w && w.overworld && !w.interior && !w.home && w.player && typeof floatText === 'function') {
+  { const w = game.world; if (w && ((w.overworld && !w.interior && !w.home) || w.dimFarm) && w.player && typeof floatText === 'function') {
     game.fxpPop = (game.fxpPop || 0) + n;
     if (!game.fxpPopT) game.fxpPopT = setTimeout(() => { const v = game.fxpPop; game.fxpPop = 0; game.fxpPopT = 0; if (v > 0 && game.world === w) floatText(w, w.player.x, w.player.y - 50, `+${v} Farm XP`, '#b8ff8a', 7); }, 120);
   } }
@@ -2584,9 +2603,17 @@ function farmXp(game, n) {
 let FARM_PLOTS = null;
 const farmPlots = () => FARM_PLOTS || (FARM_PLOTS = [
   ...VILLAGE.plots.map(([px, py]) => ({ x: TOWN_OX + (px + 1) * T, y: TOWN_OY + (py + 1) * T, town: null })),
-  ...OUTPOSTS.flatMap(O => O.plots.map(c => ({ x: c.x, y: c.y, town: O.i })))]);
+  ...OUTPOSTS.flatMap(O => O.plots.map(c => ({ x: c.x, y: c.y, town: O.i }))),
+  ...dimPlots()]);   // (the Dimensional Farm's come last, so saves keep their plot numbers; x and y are in its own land)
+// THE DIMENSIONAL FARM (js/dimfarm.js) is a land of its own (w.dimFarm). Its plots carry town 'dim', and a plot is only ever near you, or
+// drawn, in the land it lies in (the two lands' coordinates overlap)
+const DIM = 'dim';
+const DIMF = { ox: 9, oy: 7, land: 50, w: 68, h: 68, full: 60, colsA: 2, colsB: 28, per: 7, rows: [8, 11, 14, 17, 20, 23, 31, 34, 37, 40, 43] };
+const dimPlots = () => DIMF.rows.flatMap((ry, row) => [DIMF.colsA, DIMF.colsB].flatMap(x0 => Array.from({ length: DIMF.per }, (_, k) => ({ x: (DIMF.ox + x0 + k * 3 + 1) * T, y: (DIMF.oy + ry + 1) * T, town: DIM, row }))));
+const plotLand = w => !!w && (!!w.dimFarm || (!!w.overworld && !w.interior));
+const plotHere = (w, c) => w.dimFarm ? c.town === DIM : !!w.overworld && !w.interior && c.town !== DIM;
 const plotCentre = i => farmPlots()[i];
-const plotLocked = (pr, i) => { const t = farmPlots()[i].town; return t != null && !ownsTownHome(pr, t); };
+const plotLocked = (pr, i) => { const t = farmPlots()[i].town; return t === DIM ? !farmer(pr).sk.dim : t != null && !ownsTownHome(pr, t); };
 // the wells of the outpost farms (Hearthvale's is VILLAGE.well)
 const nearTownWell = w => w.overworld && !w.interior && OUTPOSTS.some(O => Math.hypot(w.player.x - O.well.x, w.player.y - O.well.y) < 26);
 const spotAt = ([bx, by]) => ({ x: TOWN_OX + bx * T + 8, y: TOWN_OY + by * T + 12 });
@@ -2608,14 +2635,15 @@ const plotWet = P => Date.now() < P.wet;
 const mmss = ms => { const s = Math.ceil(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const timeLeft = ms => ms >= 864e5 ? `${Math.floor(ms / 864e5)}d ${Math.floor(ms % 864e5 / 36e5)}h` : ms >= 36e5 ? `${Math.floor(ms / 36e5)}h ${Math.floor(ms % 36e5 / 6e4)}m` : mmss(ms);
 function nearPlot(w) {
-  if (!w.overworld) return -1;
+  if (!w.overworld && !w.dimFarm) return -1;
   const p = w.player; let best = -1, bd = 26;
-  farmPlots().forEach((c, i) => { if (Math.abs(c.x - p.x) > 40) return; const d = Math.hypot(p.x - c.x, p.y - c.y - 4); if (d < bd) { bd = d; best = i; } });
+  farmPlots().forEach((c, i) => { if (Math.abs(c.x - p.x) > 40 || (c.town === DIM) !== !!w.dimFarm) return; const d = Math.hypot(p.x - c.x, p.y - c.y - 4); if (d < bd) { bd = d; best = i; } });
   return best;
 }
 const nearSpot = (w, spot) => { if (!w.overworld) return false; const c = spotAt(spot); return Math.hypot(w.player.x - c.x, w.player.y - c.y) < 26; };
 function plotInteract(game, i) {
   const pr = game.profile, farm = farmOf(pr), P = farm[i], F = farmer(pr), c = plotCentre(i), w = game.world;
+  if (plotLocked(pr, i) && c.town === DIM) { game.toast('Learn Dimensional Farm at the Farm Board first', '#ffd27a'); return; }
   if (plotLocked(pr, i)) { const O = OUTPOSTS[c.town]; game.toast(`This field belongs to the house for sale in ${O.name} (${fmtG(O.price)}) — buy it to farm here`, '#ffd27a'); return; }
   if (!plotOpen(pr, i)) { game.toast('This plot is locked. Unlock it at the Farm Board', '#ffd27a'); return; }
   if (!P) {   // till the rough ground: this plot and the rough plots next to it in the same row of the same field (one press per row)
@@ -2631,7 +2659,7 @@ function plotInteract(game, i) {
   if (k >= 1) { harvestPlot(game, i); return; }
   const left = (grow - plotGrown(P, pr)) / plotMul(P, pr);
   if (plotWet(P)) { game.toast(`${ITEMS[P.crop].name} — ${timeLeft(left)} of growing left · soil wet for ${timeLeft(P.wet - Date.now())}`, '#c8e8a0'); return; }
-  if (F.water <= 0) { game.toast('Your watering can is empty — refill it at the well by the Farm Board, or the lake shore', '#9fd8ff'); return; }
+  if (F.water <= 0) { game.toast('Your watering can is empty — refill it at the well by the Farm Board' + (c.town === DIM ? ', or the fountain' : ', or the lake shore'), '#9fd8ff'); return; }
   settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(F.sk.soak)); F.water--;
   // WATERING CAN (Farm Board skill): the same fill also waters up to canReach dry, growing plots on each side, in the same row
   // of the same field, stopping at a gap (rough ground, an empty, wet, ripe or locked plot)
@@ -2652,7 +2680,7 @@ function plotInteract(game, i) {
 // one track), Golden Crops and Auto Seed are rolled here. The harvest message keeps its exact wording: farmrow.js reads it.
 function harvestPlot(game, i, auto = false) {
   const pr = game.profile, farm = farmOf(pr), P = farm[i], F = farmer(pr), c = plotCentre(i), w = game.world, crop = P.crop, grow = CROPS[crop].grow;
-  const onMap = !!(w && w.overworld && !w.interior), note = farmNote(game);
+  const onMap = plotLand(w) && plotHere(w, c) && !(auto && w.rings.length > 40), note = farmNote(game);
   const [a, b] = CROPS[crop].yield, sk = F.sk, r = Math.random();
   let n = a + Math.floor(Math.random() * (b - a + 1));
   const rich = r < sk.harvest * 0.04 ? 2 : r < sk.harvest * 0.14 ? 1 : 0; n += rich;
@@ -2731,11 +2759,11 @@ function autoReplant(game, i, crop) {
 // The ask rides on a 'plant' menu with dig set (updatePlant).
 const DIG = { pend: null, btn: null, hooked: false, h: 13 };
 // the farm furniture whose Enter comes before a plot's (drawFarm uses the same test for its prompt)
-const atFarmFurniture = w => nearBasket(w) || nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w);
+const atFarmFurniture = w => w.dimFarm ? dimGodNear(w) || dimNearBoard(w) || dimNearWell(w) || dimNearCard(w) : nearBasket(w) || nearSpot(w, VILLAGE.board) || nearCamp(w, 'chest') || nearCamp(w, 'fire') || nearSpot(w, VILLAGE.well) || nearTownWell(w) || nearTownBoard(w);
 // the plot beside you that can be dug up, or -1 (never a friend's farm in online co-op: a guest sees the host's fields)
 function digSpot(game) {
   const w = game && game.world, pr = game && game.profile;
-  if (!w || !pr || !w.overworld || w.interior || w.home || (game.net && game.net.role === 'guest') || atFarmFurniture(w)) return -1;
+  if (!w || !pr || !plotLand(w) || w.home || (game.net && game.net.role === 'guest') || atFarmFurniture(w)) return -1;
   const i = nearPlot(w), P = i >= 0 ? farmOf(pr)[i] : null;
   return P && P.crop && CROPS[P.crop] && !plotLocked(pr, i) && plotOpen(pr, i) && plotProgress(P, pr) < 1 ? i : -1;
 }
@@ -2809,7 +2837,10 @@ function farmNoteFlush(game) {
 //   RAIN CHARM at its top level: a light rain waters every growing plot once each game morning
 //   AUTO WATER: every few minutes the sprinklers water the dry, growing plots
 //   AUTO HARVEST: ripe crops go into your bag as you walk past (lv 1), from the whole field when you are at it or at home
-//   (lv 2), and every ripe crop anywhere once each game morning (lv 3)
+//   (lv 2), and every ripe crop anywhere once each game morning (lv 3). The Dimensional Farm's are gathered from anywhere at every level,
+//   once a minute, straight into your bag (2026-12-25, the user: "the auto picker is also connected to this world so no need to visit
+//   everytime")
+//   GODLY FISHER: a few fish every 8 minutes
 // (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc")
 function farmSkillTick(game) {
   const pr = game.profile, F = farmer(pr), sk = F.sk, w = game.world, now = Date.now(), day = pr.day || 0;
@@ -2834,21 +2865,25 @@ function farmSkillTick(game) {
     }
   }
   if (sk.reap) {
-    const p = w && w.player, onMap = !!(w && w.overworld && !w.interior && p), home = !!(w && w.home), morning = sk.reap >= 3 && F.reapDay !== day;
+    const p = w && w.player, onMap = !!(plotLand(w) && p), home = !!(w && w.home), morning = sk.reap >= 3 && F.reapDay !== day;
     if (morning) F.reapDay = day;
     const pickIt = [];
+    // (how far you are from a plot: another land's plots are out of reach, and in the Dimensional Farm the whole field is at hand from level 2)
+    const far = c => !onMap || !plotHere(w, c) ? 1e9 : w.dimFarm && sk.reap >= 2 ? 0 : Math.hypot(p.x - c.x, p.y - c.y);
+    const sky = now >= (game.skyReapAt || 0);
     pr.farm.forEach((P, i) => {
       if (!P || !P.crop || !CROPS[P.crop] || !open(i) || plotProgress(P, pr) < 1) return;
-      const c = plotCentre(i), near = onMap && Math.hypot(p.x - c.x, p.y - c.y) < (sk.reap >= 2 ? 260 : 40);
-      if (near || morning || (sk.reap >= 2 && home)) pickIt.push(i);
+      const c = plotCentre(i), near = far(c) < (sk.reap >= 2 ? 260 : 40);
+      if (near || morning || (sk.reap >= 2 && home) || (sky && c.town === DIM)) pickIt.push(i);
     });
-    if (pickIt.length) {
-      const got = {};
+    const inSky = i => plotCentre(i).town === DIM; if (pickIt.some(inSky)) game.skyReapAt = now + 60000;
+    for (const [part, sky2] of [[pickIt.filter(i => !inSky(i)), false], [pickIt.filter(inSky), true]]) {
+      if (!part.length) continue; const got = {};
       // (2026-12-20, farm idea 23) crops picked while you are away from that field (the morning gathering, or from home) go into
       // the basket by the Farm Board, not your bag: Enter at the basket takes them. Walking past still picks into the bag.
-      const away = !onMap || pickIt.some(i => { const c = plotCentre(i); return Math.hypot(p.x - c.x, p.y - c.y) > 260; });
-      for (const i of pickIt) { const crop = pr.farm[i].crop, n = harvestPlot(game, i, true); got[crop] = (got[crop] || 0) + n; if (away) { addItem(pr, crop, -n); const B = pr.basket = pr.basket || {}; B[crop] = (B[crop] || 0) + n; } }
-      game.toast(`Auto Harvest: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')} ${away ? 'into the basket by the Farm Board' : 'into your bag'}`, '#8fffb0');
+      const away = !sky2 && (!onMap || part.some(i => far(plotCentre(i)) > 260));
+      for (const i of part) { const crop = pr.farm[i].crop, n = harvestPlot(game, i, true); got[crop] = (got[crop] || 0) + n; if (away) { addItem(pr, crop, -n); const B = pr.basket = pr.basket || {}; B[crop] = (B[crop] || 0) + n; } }
+      game.toast(`Auto Harvest${sky2 && !w.dimFarm ? ' (sky farm)' : ''}: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')} ${away ? 'into the basket by the Farm Board' : 'into your bag'}`, '#8fffb0');
       saved = true;
     }
   }
@@ -2871,6 +2906,10 @@ function farmSkillTick(game) {
     if (F.dogAt) { const sid = pick(['seed_wheat', 'seed_carrot', 'seed_tomato', 'seed_berry', 'seed_lettuce'].filter(s => ITEMS[s])); if (sid) { addItem(pr, sid, 1); game.toast(`Your dog dug up a ${ITEMS[sid].name}!`, '#ffe9a8'); saved = true; } }
     F.dogAt = now + randi(240, 420) * 1000;
   }
+  if (sk.fisher) {
+    if (!F.fishAt || F.fishAt > now + FISHER.every) F.fishAt = now + FISHER.every;
+    if (now >= F.fishAt) { F.fishAt = now + FISHER.every; const n = randi(FISHER.n[0], FISHER.n[1]); addItem(pr, 'fish', n); game.toast(`Godly Fisher caught ${n} Fresh Fish`, '#9fd8ff'); saved = true; }
+  }
   farmNoteFlush(game);
   if (saved) game.save();
 }
@@ -2883,7 +2922,7 @@ function ripeTick(game, dt) {
   if (!pr.farm) return;
   millTick(pr);
   const ripe = [], fresh = [];
-  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; fresh.push(i); ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
+  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; if (plotCentre(i).town === DIM && farmer(pr).sk.reap && !(game.world && game.world.dimFarm)) return; fresh.push(i); ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
   if (!ripe.length) return;
   ripeRowFx(game, fresh);
   const names = [...new Set(ripe)].join(', ');
@@ -2900,7 +2939,7 @@ function ripeRowFx(game, fresh) {
     const row = L.map((q, j) => j).filter(j => L[j].town === c.town && Math.abs(L[j].y - c.y) <= 2 && !plotLocked(pr, j) && plotOpen(pr, j));
     if (row.length < 3 || !row.every(j => farm[j] && farm[j].crop && plotProgress(farm[j], pr) >= 1)) continue;
     if (typeof SFX !== 'undefined' && SFX.ripeRow) SFX.ripeRow();
-    if (w && w.overworld && !w.interior && w.rings) row.forEach((j, k) => w.rings.push({ x: L[j].x, y: L[j].y, r: 11, t: -k * 70, col: '#ffe9a8' }));
+    if (plotLand(w) && plotHere(w, c) && w.rings) row.forEach((j, k) => w.rings.push({ x: L[j].x, y: L[j].y, r: 11, t: -k * 70, col: '#ffe9a8' }));
   }
 }
 // the lake along the town's south edge: anywhere on its shore row, Enter fills the watering can
@@ -2921,16 +2960,19 @@ function lakeInteract(game) {
 // growing crops: four plants per plot — sprout, leafy, flowering, then the crop itself shows and sparkles when ripe.
 // Wet soil uses the darker soil tile; a dry plot with something growing shows a bobbing water drop.
 function drawFarm(w, now) {
-  const pr = window.GAME && GAME.profile; if (!pr || !w.overworld) return;
+  const pr = window.GAME && GAME.profile; if (!pr || (!w.overworld && !w.dimFarm)) return;
   // (Enter opens the board / chest first)
   const farm = farmOf(pr), atFurniture = atFarmFurniture(w), near = atFurniture ? -1 : nearPlot(w), F = farmer(pr);
-  { const b = spotAt(VILLAGE.board); drawFarmBoard(F, b.x, b.y); } for (const O of OUTPOSTS) { const b = townBoard(O); if (Math.abs(b.x - w.player.x) < 460) drawFarmBoard(F, b.x, b.y); } for (const S of campSpots()) if (Math.abs(S.fire.x - w.player.x) < 460) { drawPantryChest(S.chest); drawCampfire(S.fire, performance.now()); }
+  if (!w.dimFarm) { { const b = spotAt(VILLAGE.board); drawFarmBoard(F, b.x, b.y); } for (const O of OUTPOSTS) { const b = townBoard(O); if (Math.abs(b.x - w.player.x) < 460) drawFarmBoard(F, b.x, b.y); } for (const S of campSpots()) if (Math.abs(S.fire.x - w.player.x) < 460) { drawPantryChest(S.chest); drawCampfire(S.fire, performance.now()); } }
+  if (w.dimFarm) dimSoilDraw(w);
   farmPlots().forEach((c, i) => {
-    if (Math.abs(c.x - w.player.x) > 460 || Math.abs(c.y - w.player.y) > 300) return;   // (only the field you can see)
+    // (only the field you can see, in the land you are in; the camera stops at a small land's edge, so there it is judged by the screen)
+    if ((c.town === DIM) !== !!w.dimFarm) return;
+    if (w.dimFarm && w.cam ? c.x < w.cam.x - 24 || c.x > w.cam.x + WVW + 24 || c.y < w.cam.y - 24 || c.y > w.cam.y + WVH + 40 : Math.abs(c.x - w.player.x) > 460 || Math.abs(c.y - w.player.y) > 300) return;
     const P = farm[i];
     if (!plotOpen(pr, i)) ctx.globalAlpha = 0.38;
-    drawSoil(c.x - T, c.y - T, !P ? 2 : P.crop && plotWet(P) ? 1 : 0); ctx.globalAlpha = 1;
-    if (P && P.crop) {
+    if (w.dimFarm) { dimPlotArt(c, i, P, pr, now, near); } else drawSoil(c.x - T, c.y - T, !P ? 2 : P.crop && plotWet(P) ? 1 : 0); ctx.globalAlpha = 1;
+    if (P && P.crop && !w.dimFarm) {
       const k = plotProgress(P, pr), stage = k >= 1 ? 3 : Math.floor(k * 3), col = CROPS[P.crop].col, wet = plotWet(P);
       for (let j = 0; j < 4; j++) {
         const x = c.x - 8 + (j % 2) * 16, y = c.y - 4 + Math.floor(j / 2) * 14, sway = Math.sin(now / 600 + j) * 0.8;
@@ -2955,7 +2997,7 @@ function drawFarm(w, now) {
       }
     }
     if (near === i) {
-      const label = plotLocked(pr, i) ? `For sale with the house · ${fmtG(OUTPOSTS[c.town].price)}` : !plotOpen(pr, i) ? 'Locked · unlock at the Farm Board' : !P ? 'Enter: till the soil' : !P.crop ? 'Enter: plant' : plotProgress(P, pr) >= 1 ? 'Enter: harvest' : !plotWet(P) ? `Enter: water  (can ${F.water}/${canCap(pr)})`
+      const label = plotLocked(pr, i) ? c.town === DIM ? 'Learn Dimensional Farm first' : `For sale with the house · ${fmtG(OUTPOSTS[c.town].price)}` : !plotOpen(pr, i) ? 'Locked · unlock at the Farm Board' : !P ? 'Enter: till the soil' : !P.crop ? 'Enter: plant' : plotProgress(P, pr) >= 1 ? 'Enter: harvest' : !plotWet(P) ? `Enter: water  (can ${F.water}/${canCap(pr)})`
         : `${ITEMS[P.crop].name} · ${timeLeft((CROPS[P.crop].grow - plotGrown(P, pr)) / plotMul(P, pr))}`;
       const ly = farmPromptY(w, c.x, c.y - 30); text(label + (P && richPlot(pr, i) && plotOpen(pr, i) ? ' · rich soil' : ''), c.x, ly, '#ffffff', 7);   // (farm idea 1)
       // (2026-12-20, farm idea 18) watering with a Watering Can skill: small blue corner marks on every plot this fill will reach
@@ -2964,17 +3006,20 @@ function drawFarm(w, now) {
       if (!GAME.menu && digSpot(GAME) === i) DIG.pend = { i, x: c.x, y: ly - 15, T: ctx.getTransform() };
     }
   });
-  fullFieldSign(w, pr, now);
-  sprinklers(w, F, now);
-  fieldHelpers(w, pr, now);
-  { const b = basketSpot(); if (Math.abs(b.x - w.player.x) < 460) drawBasket(b, pr, w); }
+  if (w.dimFarm) dimFieldArt(w, pr, F, now); else {
+    fullFieldSign(w, pr, now);
+    sprinklers(w, F, now);
+    fieldHelpers(w, pr, now);
+    { const b = basketSpot(); if (Math.abs(b.x - w.player.x) < 460) drawBasket(b, pr, w); }
+    marketSign(w, now);
+  }
   charmRain(w, F, now);
-  marketSign(w, now);
   if (w.farmCards && w.farmCards.length) {
     const t = performance.now(); w.farmCards = w.farmCards.filter(f => t - f.t0 < 1400);
     for (const f of w.farmCards) { const e = (t - f.t0) / 1400, up = Math.min(1, e * 2.2), a = e < 0.7 ? 1 : 1 - (e - 0.7) / 0.3, sq = Math.abs(Math.cos(e * Math.PI * 2));
       ctx.save(); ctx.globalAlpha = a; drawCardBack(Math.round(f.x - 5 * sq), Math.round(f.y - 6 - up * 20), Math.max(1, Math.round(10 * sq)), 14, t, { glow: '#ffd23f', blur: 4 }); ctx.restore(); }
   }
+  if (w.dimFarm) return;
   if (nearLake(w) && nearPlot(w) < 0 && !nearTalker(w)) text(`Enter: fill watering can  (${F.water}/${canCap(pr)})`, w.player.x, w.player.y - 38, '#9fe8ff', 7);
   { const c = nearCamp(w, 'fire'); if (c) text('Enter: Campfire (snacks & meals)', c.x, farmPromptY(w, c.x, c.y - 42), '#ffc890', 7); }
   if (nearSpot(w, VILLAGE.well)) { const c = spotAt(VILLAGE.well); text(`Enter: Well (fill the watering can ${F.water}/${canCap(pr)})`, c.x, farmPromptY(w, c.x, c.y - 40), '#9fd8ff', 7); }
@@ -2985,11 +3030,11 @@ function drawFarm(w, now) {
 // (2026-12-20, farm idea 22) AUTO WATER'S SPRINKLERS stand in the gaps of Hearthvale's field, one more per level (up to 5), in the
 // game's pixel style (a brass head on a little grey post); for 3 s after they run they spray (F.sprinkFx)
 const SPRINKS = [[20, 27], [26, 27], [32, 27], [17, 30], [23, 30], [29, 30]];
-function sprinklers(w, F, now) {
-  const n = F.sk.sprink || 0; if (!n || w.interior) return;
+function sprinklers(w, F, now, at = null) {   // (at: the Dimensional Farm's own spots, in its land)
+  const n = F.sk.sprink || 0; if (!n || (w.interior && !at)) return;
   const spray = F.sprinkFx && Date.now() - F.sprinkFx < 3000;
-  for (const [bx, by] of SPRINKS.slice(0, n)) {
-    const x = TOWN_OX + bx * T + 8, y = TOWN_OY + by * T + 10; if (Math.abs(x - w.player.x) > 460) continue;
+  for (const [x, y] of (at || SPRINKS.map(([bx, by]) => [TOWN_OX + bx * T + 8, TOWN_OY + by * T + 10])).slice(0, at ? n * 6 : n)) {
+    if (Math.abs(x - w.player.x) > 460) continue;
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 2, y + 1, 5, 1);
     ctx.fillStyle = '#6a6a7a'; ctx.fillRect(x, y - 6, 1, 7); ctx.fillStyle = '#9a9aaa'; ctx.fillRect(x - 1, y, 3, 1);
     ctx.fillStyle = '#c89a3a'; ctx.fillRect(x - 1, y - 8, 3, 2); ctx.fillStyle = '#f0d070'; ctx.fillRect(x - 1, y - 8, 1, 1);
@@ -3051,13 +3096,14 @@ function canReachMarks(pr, farm, i, now) {
 // (2026-12-20, farm idea 19) RAIN CHARM'S RAIN: for 25 s after it waters the field, light pixel rain falls on Hearthvale's field
 // (thin streaks and tiny splashes in the game's water blue; nothing over the rest of the screen)
 function charmRain(w, F, now) {
-  if (!F.rainFx || w.interior) return; const age = Date.now() - F.rainFx; if (age > 25000) return;
-  const top = farmPlots().filter(c => c.town == null), x0 = Math.min(...top.map(c => c.x)) - T, x1 = Math.max(...top.map(c => c.x)) + T, y0 = Math.min(...top.map(c => c.y)) - 2 * T, y1 = Math.max(...top.map(c => c.y)) + T;
+  if (!F.rainFx || (w.interior && !w.dimFarm)) return; const age = Date.now() - F.rainFx; if (age > 25000) return;
+  const top = farmPlots().filter(c => w.dimFarm ? c.town === DIM : c.town == null), drops = w.dimFarm ? 480 : 60, x0 = Math.min(...top.map(c => c.x)) - T, x1 = Math.max(...top.map(c => c.x)) + T, y0 = Math.min(...top.map(c => c.y)) - 2 * T, y1 = Math.max(...top.map(c => c.y)) + T;
   if (w.player.x < x0 - 460 || w.player.x > x1 + 460) return;
   const fade = Math.min(1, age / 2000, (25000 - age) / 3000);
   ctx.save(); ctx.globalAlpha = 0.8 * fade;
-  for (let k = 0; k < 60; k++) {
-    const sx = x0 + ((k * 97) % (x1 - x0)), sp = 0.12 + (k % 5) * 0.015, yy = y0 + ((now * sp + k * 53) % (y1 - y0));
+  for (let k = 0; k < drops; k++) {
+    const sx = x0 + ((k * 97) % (x1 - x0)); if (drops > 60 && w.cam && (sx < w.cam.x || sx > w.cam.x + WVW)) continue;
+    const sp = 0.12 + (k % 5) * 0.015, yy = y0 + ((now * sp + k * 53) % (y1 - y0));
     ctx.fillStyle = '#e8f6ff'; ctx.fillRect(Math.round(sx), Math.round(yy), 1, 4);
     if (yy > y1 - 8) { ctx.fillStyle = '#9fd8ff'; ctx.fillRect(Math.round(sx) - 1, Math.round(y1 - 2), 3, 1); }
   }
@@ -3096,8 +3142,8 @@ function farmPromptY(w, x, y) {
 // (2026-12-20, farm idea 3) the HUD's watering-can meter shows while you are out on the map within reach of one of your open plots
 function canHudShown(game) {
   const w = game.world, pr = game.profile, p = w && w.player;
-  if (game.scene !== 'world' || !p || !w.overworld || w.interior || w.home || !pr.farm) return false;
-  return farmPlots().some((c, i) => Math.abs(c.x - p.x) < 220 && Math.abs(c.y - p.y) < 160 && !plotLocked(pr, i) && plotOpen(pr, i));
+  if (game.scene !== 'world' || !p || !plotLand(w) || w.home || !pr.farm) return false;
+  return farmPlots().some((c, i) => (c.town === DIM) === !!w.dimFarm && Math.abs(c.x - p.x) < 220 && Math.abs(c.y - p.y) < 160 && !plotLocked(pr, i) && plotOpen(pr, i));
 }
 // a 2x2-tile plot of soil: the four corner tiles of the chosen 3x3 farmland autotile
 function drawSoil(x, y, v) {
@@ -5069,7 +5115,7 @@ function butchersOf(w) {
   return w.butchers;
 }
 // farm plots are for crops: animals walk round them
-const animalOnPlot = (x, y) => inTown(x) && farmPlots().some(c => Math.abs(c.x - x) < ANIMALS.plot[0] && Math.abs(c.y - y) < ANIMALS.plot[1]);
+const animalOnPlot = (x, y) => inTown(x) && farmPlots().some(c => c.town !== DIM && Math.abs(c.x - x) < ANIMALS.plot[0] && Math.abs(c.y - y) < ANIMALS.plot[1]);
 // animals keep their distance: anyone too close steps aside and turns away
 function animalSpace(w, A, dt) {
   const K = ANIMALS.kinds[A.k];

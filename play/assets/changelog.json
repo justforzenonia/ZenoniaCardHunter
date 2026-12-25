@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-24",
+   "build": "1.0.0-20261224224257",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Card Protection: the floating cards are bigger"
+    },
+    {
+     "kind": "fixed",
+     "text": "OmegaKingX powers up again (Layer Ki, then the Ki Bomb) each time he follows you through a door"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
    "build": "1.0.0-20261224221531",
    "items": [
     {

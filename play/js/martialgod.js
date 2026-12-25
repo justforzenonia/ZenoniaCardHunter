@@ -19,7 +19,7 @@
 // Rival invasions stay as they were: they only wait while he is here.
 const OMG = { sp: 'omgk', cls: 2, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
   again: 3 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
-  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200,
+  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200, again2: 500,
   coins: 100, rtok: 10, keyWins: 4, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
 const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
 const omgLive = game => (game && game.omg) || null;
@@ -163,11 +163,14 @@ function omgTick(game, dt) {
   let a = omgBody(O);
   if (O.phase === 'over') { O.t += dt; if (a) { a.alpha = Math.max(0, 1 - O.t / 2600); a.vx = a.vy = 0; } if (O.t > OMG.end) omgClear(game); return; }
   if (!a) { omgGone(game); return; }
+  // (the visit's clock: from his first fight, or the first door, and on through every power-up, so doors can't stretch it)
+  if (O.clock != null && !game.menu) O.clock += dt;
   // (through a door, down a hole, into a raid's court: he comes after you)
   if (O.world !== w) {
     if (w.oraid && w.oraid.ph !== 'fight') { omgGone(game); return; }
     p.duelLive = false; if ((O.gap = (O.gap || 0) + dt) < OMG.follow) return; O.gap = 0;
-    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; if (O.phase === 'rite') O.t = Math.min(O.t, OMG.bombAt); }
+    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; }
+    omgAgain(O, a);
     O.flow = null; O.land = { x: q.x, y: q.y }; w.actors.push(a); O.world = w; w.rings.push({ x: q.x, y: q.y, r: 24, t: 0, col: OMG.col });
   }
   if (game.menu) return;
@@ -177,10 +180,21 @@ function omgTick(game, dt) {
     if (k >= 1) { a.z = 0; O.phase = 'rite'; O.t = 0; O.wave = 0; w.shake = Math.max(w.shake || 0, 2); w.rings.push({ x: a.x, y: a.y, r: 40, t: 0, col: OMG.col }); if (typeof invSound === 'function') invSound('land'); omgNews(game, 'Nothing can hurt him yet. Raise your guard against the waves'); }
     return;
   }
+  // (powering up again after a door: the duel stands, so an old burn or a monster still can't kill you, and he still waits for the clock)
+  if (O.back) { omgFlags(O, a, p); if (O.clock > OMG.time) { omgOver(game, 'time'); return; } if (p.hp <= 1) { omgOver(game, 'lost'); return; } }
   if (O.phase === 'rite') { omgRite(game, w, O, a, p, dt); return; }
   omgFlags(O, a, p); a.chiT = 1e9;
-  if (O.t > OMG.time) { omgOver(game, 'time'); return; }
+  if (O.clock > OMG.time) { omgOver(game, 'time'); return; }
   if (a.hp <= 1) omgOver(game, 'won'); else if (p.hp <= 1) omgOver(game, 'lost');
+}
+// he came through a door after you (2026-12-24, the user: "when omegakingx came out the door it didn't do the sequence KI layer, Ki bomb
+// absorb, then he goes off to kill"): Layer Ki, the Ki Bomb and its absorbing once more, and only then he fights. The three waves are for
+// his arrival alone; if a door cut them short, the ones left come first
+function omgAgain(O, a) {
+  if (O.phase !== 'fight' && O.phase !== 'rite') return;
+  if (O.clock == null) O.clock = 0;
+  O.back = O.phase === 'fight' || !!O.back; O.phase = 'rite'; O.ki = 0; O.absorbed = false; O.t = O.wave < 3 ? O.t : OMG.layerAt - OMG.again2;
+  Object.assign(a, { chiT: 0, kiSurge: false, cannonCharge: null, state: 'free', stun: 0, z: 0, vz: 0, invuln: 1e9 });
 }
 // the gathering, in his own time: the three waves, his Layer Ki, the Ki Bomb drawn in
 function omgRite(game, w, O, a, p, dt) {
@@ -201,7 +215,9 @@ function omgRite(game, w, O, a, p, dt) {
     if (b >= OMG.bombMs + OMG.absorb) {
       O.absorbed = true; a.cannonCharge = null; O.bombFx.dur = 0; O.bombFx = null; a.kiSurge = true; a.kiSurgeAt = performance.now();   // (the blue aura; his numbers stay yours)
       w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#9fe8ff' }, { x: a.x, y: a.y, r: 110, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI BOMB ABSORBED', '#9fe8ff', 11);
-      omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?'); omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
+      if (!O.told) omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?');
+      if (!O.told) omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
+      O.told = 1; O.back = false; if (O.clock == null) O.clock = 0;
       O.phase = 'fight'; O.t = 0; a.invuln = 500; a.state = 'free'; setAnim(a, 'idle', true); omgFlags(O, a, p);
     }
   }
@@ -221,6 +237,7 @@ function omgPaid(game) {
 function omgOver(game, how) {
   const O = game.omg, w = game.world, a = omgBody(O), pr = game.profile, S = omgOf(pr); if (!O || O.phase === 'over') return;
   const p = omgActor(game, w, O.who);
+  if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; }
   O.phase = 'over'; O.t = 0; O.how = how; S.wait = false; omgFree(O);
   for (const x of [p, a]) if (x) Object.assign(x, { hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free', invuln: Math.max(x.invuln || 0, 2500) });
   for (const k of ['pressure', 'silence', 'poison', 'burn']) for (const h of omgHeroes(w)) if (h.status) delete h.status[k];
@@ -300,7 +317,7 @@ function omgRing(w, x, y, R) { w.fx.push({ omgwave: true, x, y, R, t: 0, dur: Ma
 // what the panel shows: the same on the host's screen and on a friend's
 function omgView(game) {
   const O = game.omg;
-  if (O) { const a = omgBody(O); return { phase: O.phase, how: O.how, say: O.say, lv: O.lv, got: O.got, k: a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, left: Math.max(0, OMG.time - O.t) }; }
+  if (O) { const a = omgBody(O); return { phase: O.phase, how: O.how, say: O.say, lv: O.lv, got: O.got, k: a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, left: Math.max(0, OMG.time - (O.clock || 0)) }; }
   const N = game.net, V = N && N.role === 'guest' && !N.lost ? N.omg : null; if (!V) return null;
   const now = performance.now();
   return { phase: V.ph, how: V.how, say: V.say ? { s: V.say[1], t: now - N.omgSayAt } : null, lv: V.lv, got: N.omgGot, k: V.k / 1000, left: Math.max(0, V.l * 1000 - (V.ph === 'fight' ? now - N.omgAt : 0)) };
@@ -333,7 +350,7 @@ function omgPanel(game, now) {
     try {
       const a = omgBody(O), c = a && a.cannonCharge, pr = {};
       for (const h of omgHeroes(w)) if (h.netGid && h.status && h.status.pressure > 0) pr[h.netGid] = Math.ceil(h.status.pressure / 1000);
-      S.omg = { id: O.id, ph: O.phase, how: O.how, lv: O.lv, k: a ? Math.round(1000 * clamp(a.hp / Math.max(1, a.maxHp), 0, 1)) : 1000, l: O.phase === 'fight' ? Math.ceil((OMG.time - O.t) / 1000) : 0,
+      S.omg = { id: O.id, ph: O.phase, how: O.how, lv: O.lv, k: a ? Math.round(1000 * clamp(a.hp / Math.max(1, a.maxHp), 0, 1)) : 1000, l: O.phase === 'fight' ? Math.ceil((OMG.time - (O.clock || 0)) / 1000) : 0,
         say: O.say ? [O.say.n, O.say.s] : undefined, i: a ? netIdOf(a) : 0, ki: a && a.chiT > 0 ? (a.kiSurge ? 2 : 1) : 0, b: c ? [Math.round(c.t), Math.round(c.over || 0)] : undefined, pr: Object.keys(pr).length ? pr : undefined };
       // (his looks are told once with the small pictures, which only carry what changed; else every two seconds)
       if (O.prof && (NPV.on || !(performance.now() - (O.toldAt || -1e9) < 2000))) { S.omgb = O.prof; O.toldAt = performance.now(); }

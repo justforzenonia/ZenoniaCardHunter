@@ -170,8 +170,12 @@ function lartTick(world, a, dt) {
 // where a sword waits: fanned over the head (the crown), or the fused cards side by side above it (Card Protection)
 // (a hero with a title wears its plate over the head: the cards float above it, not behind it)
 const lartTitleLift = a => { const G = window.GAME, pr = G && G.world && a === G.world.player && G.profile; return pr && pr.title && typeof TITLE_BY !== 'undefined' && TITLE_BY[pr.title] ? 19 : 0; };
+// (2026-12-24, the user: "make card protection bit bigger": 12 x 17 -> 17 x 24, further apart and a little higher. gap: between two cards)
+const LCP = { w: 17, h: 24, gap: 19, lift: 28, glow: 12 };
+// one of its cards, drawn at that size (not blown up, so the art stays sharp)
+function lartCard(c, x, y, rot, alpha, now) { const w = LCARD.w, h = LCARD.h; LCARD.w = LCP.w; LCARD.h = LCP.h; try { lcardBlit(c, x, y, rot, alpha, 1, now); } finally { LCARD.w = w; LCARD.h = h; } }
 function lartRest(a, i, now, id) {
-  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * 14, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - 24 - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
+  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * LCP.gap, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - LCP.lift - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
   // the crown: fanned round the back of the head, pointing out, drawn behind the hero (lartDrawBehind) so the head, the Layer's
   // buff tile and a title badge stay on top and readable
   const th = (i - 1) * 0.55, cy = a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) * 0.72;
@@ -225,11 +229,11 @@ function lartDraw(a, now) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
       for (let i = 1; i < s.trail.length; i++) { ctx.strokeStyle = `rgba(${P.glow},${0.4 * (1 - i / s.trail.length)})`; ctx.lineWidth = 2.5 * (1 - i / s.trail.length) + 0.5; ctx.beginPath(); ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y); ctx.lineTo(s.trail[i].x, s.trail[i].y); ctx.stroke(); }
       ctx.restore();
-      if (A.cards) lcardBlit(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
+      if (A.cards) lartCard(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
     } else if (A.id !== 'crown') {   // (the crown's resting swords are drawn behind the hero: lartDrawCrown)
-      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - 8, p.y - 8, 16, 16); ctx.restore();
-      if (A.cards) lcardBlit(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), 1, now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
+      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, gr = A.cards ? LCP.glow : 8, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, gr); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - gr, p.y - gr, gr * 2, gr * 2); ctx.restore();
+      if (A.cards) lartCard(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
     }
   }
 }
@@ -301,7 +305,10 @@ function updateLartMenu(game, m, dt) {
 // the slot's picture: the hero with the chosen art, drawn by the art's own pieces at 2x
 function lartPreview(game, id, S, now) {
   const pr = game.profile, w = game.world, base = w && w.player;
-  ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + 96); ctx.scale(2, 2);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
+  // (Card Protection: your fusion's cards, or with none ready three from your deck; hero and cards drawn small enough to fit the slot whole)
+  const F = id === 'ground' ? fusionParts(base && base.fusion).slice(0, LA.most) : [], cs = F.length > 1 ? F : id === 'ground' ? (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3) : [];
+  const Z = id === 'ground' ? Math.min(1.4, (S.w - 6) / (cs.length * LCP.gap + 4)) : 2;
+  ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + (id === 'ground' ? 106 : 96)); ctx.scale(Z, Z);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
   const a = Object.assign({}, base || {}, { x: 0, y: 0, z: 0, h: 28, scale: 1, transcend: 1, layerEl: (base && base.layerEl) || pr.layerChoice || 'holy', kind: 'player' });
   if (id === 'oma') { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = 'rgba(255,210,122,0.75)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.ellipse(0, 1, 26, 10, 0, 0, Math.PI * 2); ctx.stroke();
     for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + now / 2400; ctx.fillStyle = i % 2 ? '#ffd27a' : '#b884ff'; ctx.fillRect(Math.round(Math.cos(an) * 26) - 0.5, Math.round(1 + Math.sin(an) * 10) - 0.5, 1.4, 1.4); } ctx.restore(); }
@@ -314,7 +321,7 @@ function lartPreview(game, id, S, now) {
       for (const [lw, col] of [[2, `rgba(${P.glow},${0.5 * f})`], [0.8, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(hx, hy); ctx.stroke(); }
       if (k >= 1 && f > 0) { const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 4); g.addColorStop(0, `rgba(255,255,255,${0.8 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(tx - 4, ty - 4, 8, 8); } }
     ctx.restore(); }
-  if (id === 'ground') { const F = fusionParts(base && base.fusion).slice(0, LA.most), D3 = (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3), cs = F.length > 1 ? F : D3; a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lcardBlit(c, r.x, r.y, r.rot, 1, 1, now); }); }   // (your fusion's cards; with none ready, three from your deck)
+  if (id === 'ground') { a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lartCard(c, r.x, r.y, r.rot, 1, now); }); }
   if (id === 'great') { const r = bigRest(a, now); swordBlit(im, r.x, r.y, 0, 1, BIGSWORD.scale, Math.cos(now / 900)); }
   ctx.restore();
 }
@@ -1126,7 +1133,7 @@ if (typeof TOUCH !== 'undefined') {
 // Rival invasions stay as they were: they only wait while he is here.
 const OMG = { sp: 'omgk', cls: 2, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
   again: 3 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
-  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200,
+  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200, again2: 500,
   coins: 100, rtok: 10, keyWins: 4, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
 const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
 const omgLive = game => (game && game.omg) || null;
@@ -1270,11 +1277,14 @@ function omgTick(game, dt) {
   let a = omgBody(O);
   if (O.phase === 'over') { O.t += dt; if (a) { a.alpha = Math.max(0, 1 - O.t / 2600); a.vx = a.vy = 0; } if (O.t > OMG.end) omgClear(game); return; }
   if (!a) { omgGone(game); return; }
+  // (the visit's clock: from his first fight, or the first door, and on through every power-up, so doors can't stretch it)
+  if (O.clock != null && !game.menu) O.clock += dt;
   // (through a door, down a hole, into a raid's court: he comes after you)
   if (O.world !== w) {
     if (w.oraid && w.oraid.ph !== 'fight') { omgGone(game); return; }
     p.duelLive = false; if ((O.gap = (O.gap || 0) + dt) < OMG.follow) return; O.gap = 0;
-    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; if (O.phase === 'rite') O.t = Math.min(O.t, OMG.bombAt); }
+    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; }
+    omgAgain(O, a);
     O.flow = null; O.land = { x: q.x, y: q.y }; w.actors.push(a); O.world = w; w.rings.push({ x: q.x, y: q.y, r: 24, t: 0, col: OMG.col });
   }
   if (game.menu) return;
@@ -1284,10 +1294,21 @@ function omgTick(game, dt) {
     if (k >= 1) { a.z = 0; O.phase = 'rite'; O.t = 0; O.wave = 0; w.shake = Math.max(w.shake || 0, 2); w.rings.push({ x: a.x, y: a.y, r: 40, t: 0, col: OMG.col }); if (typeof invSound === 'function') invSound('land'); omgNews(game, 'Nothing can hurt him yet. Raise your guard against the waves'); }
     return;
   }
+  // (powering up again after a door: the duel stands, so an old burn or a monster still can't kill you, and he still waits for the clock)
+  if (O.back) { omgFlags(O, a, p); if (O.clock > OMG.time) { omgOver(game, 'time'); return; } if (p.hp <= 1) { omgOver(game, 'lost'); return; } }
   if (O.phase === 'rite') { omgRite(game, w, O, a, p, dt); return; }
   omgFlags(O, a, p); a.chiT = 1e9;
-  if (O.t > OMG.time) { omgOver(game, 'time'); return; }
+  if (O.clock > OMG.time) { omgOver(game, 'time'); return; }
   if (a.hp <= 1) omgOver(game, 'won'); else if (p.hp <= 1) omgOver(game, 'lost');
+}
+// he came through a door after you (2026-12-24, the user: "when omegakingx came out the door it didn't do the sequence KI layer, Ki bomb
+// absorb, then he goes off to kill"): Layer Ki, the Ki Bomb and its absorbing once more, and only then he fights. The three waves are for
+// his arrival alone; if a door cut them short, the ones left come first
+function omgAgain(O, a) {
+  if (O.phase !== 'fight' && O.phase !== 'rite') return;
+  if (O.clock == null) O.clock = 0;
+  O.back = O.phase === 'fight' || !!O.back; O.phase = 'rite'; O.ki = 0; O.absorbed = false; O.t = O.wave < 3 ? O.t : OMG.layerAt - OMG.again2;
+  Object.assign(a, { chiT: 0, kiSurge: false, cannonCharge: null, state: 'free', stun: 0, z: 0, vz: 0, invuln: 1e9 });
 }
 // the gathering, in his own time: the three waves, his Layer Ki, the Ki Bomb drawn in
 function omgRite(game, w, O, a, p, dt) {
@@ -1308,7 +1329,9 @@ function omgRite(game, w, O, a, p, dt) {
     if (b >= OMG.bombMs + OMG.absorb) {
       O.absorbed = true; a.cannonCharge = null; O.bombFx.dur = 0; O.bombFx = null; a.kiSurge = true; a.kiSurgeAt = performance.now();   // (the blue aura; his numbers stay yours)
       w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#9fe8ff' }, { x: a.x, y: a.y, r: 110, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI BOMB ABSORBED', '#9fe8ff', 11);
-      omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?'); omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
+      if (!O.told) omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?');
+      if (!O.told) omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
+      O.told = 1; O.back = false; if (O.clock == null) O.clock = 0;
       O.phase = 'fight'; O.t = 0; a.invuln = 500; a.state = 'free'; setAnim(a, 'idle', true); omgFlags(O, a, p);
     }
   }
@@ -1328,6 +1351,7 @@ function omgPaid(game) {
 function omgOver(game, how) {
   const O = game.omg, w = game.world, a = omgBody(O), pr = game.profile, S = omgOf(pr); if (!O || O.phase === 'over') return;
   const p = omgActor(game, w, O.who);
+  if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; }
   O.phase = 'over'; O.t = 0; O.how = how; S.wait = false; omgFree(O);
   for (const x of [p, a]) if (x) Object.assign(x, { hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free', invuln: Math.max(x.invuln || 0, 2500) });
   for (const k of ['pressure', 'silence', 'poison', 'burn']) for (const h of omgHeroes(w)) if (h.status) delete h.status[k];
@@ -1407,7 +1431,7 @@ function omgRing(w, x, y, R) { w.fx.push({ omgwave: true, x, y, R, t: 0, dur: Ma
 // what the panel shows: the same on the host's screen and on a friend's
 function omgView(game) {
   const O = game.omg;
-  if (O) { const a = omgBody(O); return { phase: O.phase, how: O.how, say: O.say, lv: O.lv, got: O.got, k: a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, left: Math.max(0, OMG.time - O.t) }; }
+  if (O) { const a = omgBody(O); return { phase: O.phase, how: O.how, say: O.say, lv: O.lv, got: O.got, k: a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, left: Math.max(0, OMG.time - (O.clock || 0)) }; }
   const N = game.net, V = N && N.role === 'guest' && !N.lost ? N.omg : null; if (!V) return null;
   const now = performance.now();
   return { phase: V.ph, how: V.how, say: V.say ? { s: V.say[1], t: now - N.omgSayAt } : null, lv: V.lv, got: N.omgGot, k: V.k / 1000, left: Math.max(0, V.l * 1000 - (V.ph === 'fight' ? now - N.omgAt : 0)) };
@@ -1440,7 +1464,7 @@ function omgPanel(game, now) {
     try {
       const a = omgBody(O), c = a && a.cannonCharge, pr = {};
       for (const h of omgHeroes(w)) if (h.netGid && h.status && h.status.pressure > 0) pr[h.netGid] = Math.ceil(h.status.pressure / 1000);
-      S.omg = { id: O.id, ph: O.phase, how: O.how, lv: O.lv, k: a ? Math.round(1000 * clamp(a.hp / Math.max(1, a.maxHp), 0, 1)) : 1000, l: O.phase === 'fight' ? Math.ceil((OMG.time - O.t) / 1000) : 0,
+      S.omg = { id: O.id, ph: O.phase, how: O.how, lv: O.lv, k: a ? Math.round(1000 * clamp(a.hp / Math.max(1, a.maxHp), 0, 1)) : 1000, l: O.phase === 'fight' ? Math.ceil((OMG.time - (O.clock || 0)) / 1000) : 0,
         say: O.say ? [O.say.n, O.say.s] : undefined, i: a ? netIdOf(a) : 0, ki: a && a.chiT > 0 ? (a.kiSurge ? 2 : 1) : 0, b: c ? [Math.round(c.t), Math.round(c.over || 0)] : undefined, pr: Object.keys(pr).length ? pr : undefined };
       // (his looks are told once with the small pictures, which only carry what changed; else every two seconds)
       if (O.prof && (NPV.on || !(performance.now() - (O.toldAt || -1e9) < 2000))) { S.omgb = O.prof; O.toldAt = performance.now(); }

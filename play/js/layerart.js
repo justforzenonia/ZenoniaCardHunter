@@ -119,8 +119,12 @@ function lartTick(world, a, dt) {
 // where a sword waits: fanned over the head (the crown), or the fused cards side by side above it (Card Protection)
 // (a hero with a title wears its plate over the head: the cards float above it, not behind it)
 const lartTitleLift = a => { const G = window.GAME, pr = G && G.world && a === G.world.player && G.profile; return pr && pr.title && typeof TITLE_BY !== 'undefined' && TITLE_BY[pr.title] ? 19 : 0; };
+// (2026-12-24, the user: "make card protection bit bigger": 12 x 17 -> 17 x 24, further apart and a little higher. gap: between two cards)
+const LCP = { w: 17, h: 24, gap: 19, lift: 28, glow: 12 };
+// one of its cards, drawn at that size (not blown up, so the art stays sharp)
+function lartCard(c, x, y, rot, alpha, now) { const w = LCARD.w, h = LCARD.h; LCARD.w = LCP.w; LCARD.h = LCP.h; try { lcardBlit(c, x, y, rot, alpha, 1, now); } finally { LCARD.w = w; LCARD.h = h; } }
 function lartRest(a, i, now, id) {
-  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * 14, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - 24 - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
+  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * LCP.gap, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - LCP.lift - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
   // the crown: fanned round the back of the head, pointing out, drawn behind the hero (lartDrawBehind) so the head, the Layer's
   // buff tile and a title badge stay on top and readable
   const th = (i - 1) * 0.55, cy = a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) * 0.72;
@@ -174,11 +178,11 @@ function lartDraw(a, now) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
       for (let i = 1; i < s.trail.length; i++) { ctx.strokeStyle = `rgba(${P.glow},${0.4 * (1 - i / s.trail.length)})`; ctx.lineWidth = 2.5 * (1 - i / s.trail.length) + 0.5; ctx.beginPath(); ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y); ctx.lineTo(s.trail[i].x, s.trail[i].y); ctx.stroke(); }
       ctx.restore();
-      if (A.cards) lcardBlit(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
+      if (A.cards) lartCard(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
     } else if (A.id !== 'crown') {   // (the crown's resting swords are drawn behind the hero: lartDrawCrown)
-      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - 8, p.y - 8, 16, 16); ctx.restore();
-      if (A.cards) lcardBlit(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), 1, now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
+      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, gr = A.cards ? LCP.glow : 8, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, gr); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - gr, p.y - gr, gr * 2, gr * 2); ctx.restore();
+      if (A.cards) lartCard(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
     }
   }
 }
@@ -250,7 +254,10 @@ function updateLartMenu(game, m, dt) {
 // the slot's picture: the hero with the chosen art, drawn by the art's own pieces at 2x
 function lartPreview(game, id, S, now) {
   const pr = game.profile, w = game.world, base = w && w.player;
-  ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + 96); ctx.scale(2, 2);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
+  // (Card Protection: your fusion's cards, or with none ready three from your deck; hero and cards drawn small enough to fit the slot whole)
+  const F = id === 'ground' ? fusionParts(base && base.fusion).slice(0, LA.most) : [], cs = F.length > 1 ? F : id === 'ground' ? (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3) : [];
+  const Z = id === 'ground' ? Math.min(1.4, (S.w - 6) / (cs.length * LCP.gap + 4)) : 2;
+  ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + (id === 'ground' ? 106 : 96)); ctx.scale(Z, Z);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
   const a = Object.assign({}, base || {}, { x: 0, y: 0, z: 0, h: 28, scale: 1, transcend: 1, layerEl: (base && base.layerEl) || pr.layerChoice || 'holy', kind: 'player' });
   if (id === 'oma') { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = 'rgba(255,210,122,0.75)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.ellipse(0, 1, 26, 10, 0, 0, Math.PI * 2); ctx.stroke();
     for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + now / 2400; ctx.fillStyle = i % 2 ? '#ffd27a' : '#b884ff'; ctx.fillRect(Math.round(Math.cos(an) * 26) - 0.5, Math.round(1 + Math.sin(an) * 10) - 0.5, 1.4, 1.4); } ctx.restore(); }
@@ -263,7 +270,7 @@ function lartPreview(game, id, S, now) {
       for (const [lw, col] of [[2, `rgba(${P.glow},${0.5 * f})`], [0.8, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(hx, hy); ctx.stroke(); }
       if (k >= 1 && f > 0) { const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 4); g.addColorStop(0, `rgba(255,255,255,${0.8 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(tx - 4, ty - 4, 8, 8); } }
     ctx.restore(); }
-  if (id === 'ground') { const F = fusionParts(base && base.fusion).slice(0, LA.most), D3 = (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3), cs = F.length > 1 ? F : D3; a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lcardBlit(c, r.x, r.y, r.rot, 1, 1, now); }); }   // (your fusion's cards; with none ready, three from your deck)
+  if (id === 'ground') { a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lartCard(c, r.x, r.y, r.rot, 1, now); }); }
   if (id === 'great') { const r = bigRest(a, now); swordBlit(im, r.x, r.y, 0, 1, BIGSWORD.scale, Math.cos(now / 900)); }
   ctx.restore();
 }

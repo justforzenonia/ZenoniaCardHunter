@@ -2407,7 +2407,8 @@ const KIT_MOVES = {
   brood(w, a) { if (a.kitT.b <= 0) { a.kitT.b = 11000; callAdds(w, a, a.sp, 'SWARM!', '#a8e060'); } },
   charger(w, a, p, f) {
     if (a.kitT.a > 0) return;
-    a.chain = a.chain > 0 ? a.chain - 1 : f < 0.5 ? 2 : 0; a.kitT.a = a.chain > 0 ? 1500 : 5000; aimDash(w, a, p, '#ff8a7a', 0.8);
+    // (2026-12-25, "BUILD IT: every 10 s": was every 5 s, three in a row below half HP)
+    a.chain = a.chain > 0 ? a.chain - 1 : f < 0.5 ? 1 : 0; a.kitT.a = a.chain > 0 ? 1500 : 10000; aimDash(w, a, p, '#ff8a7a', 0.8);
   },
   bombard(w, a, p) {
     if (a.kitT.a > 0) return; a.kitT.a = 6000; floatText(w, a.x, a.y - 44, 'INCOMING!', '#ffb84a', 10);

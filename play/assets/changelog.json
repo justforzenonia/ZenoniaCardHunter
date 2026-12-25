@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225035744",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Bosses jump away much less: after breaking out of your combo, a boss waits at least 10 seconds before it can do it again"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225034927",
    "items": [
     {

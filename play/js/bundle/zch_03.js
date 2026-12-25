@@ -1883,14 +1883,17 @@ function ascendedImpact(world, att, def, opts) {
 // Bosses, mini bosses and Guardians won't sit in a combo forever: each combo against them (hits less than 1.3 s
 // apart) they break out at a random hit between the 10th and the 18th — a dash off the ground, angled away from the
 // attacker, briefly invincible, and the attacker's combo is broken.
-const BOSS_BREAK = { min: 10, max: 18, gap: 1300, invuln: 500 };
+// (2026-12-25, the user: "it jumps around way to much", then "BUILD IT: every 10 s": after a break the hits don't count for `rest` ms)
+const BOSS_BREAK = { min: 10, max: 18, gap: 1300, invuln: 500, rest: 10000 };
 function bossComboBreak(world, att, def) {
   const now = performance.now();
+  if (now < (def.breakRest || 0)) { def.takenStreak = 0; def.takenT = now; return; }
   if (now - (def.takenT || 0) < BOSS_BREAK.gap) def.takenStreak = (def.takenStreak || 0) + 1;
   else { def.takenStreak = 1; def.breakAt = randi(BOSS_BREAK.min, BOSS_BREAK.max); }
   def.takenT = now;
   if (def.takenStreak < (def.breakAt || BOSS_BREAK.min)) return;
   def.takenStreak = 0; def.breakAt = randi(BOSS_BREAK.min, BOSS_BREAK.max);   // the next combo gets a fresh limit
+  def.breakRest = now + BOSS_BREAK.rest;
   let dx = def.x - att.x, dy = def.y - att.y; const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n;
   const side = Math.random() < 0.5 ? 1 : -1; [dx, dy] = [dx * 0.8 - dy * 0.6 * side, dy * 0.8 + dx * 0.6 * side];
   Object.assign(def, { z: 0, vz: 0, vx: 0, vy: 0, juggled: 0, bounced: false, hang: 0, stun: 0, downT: 0, queued: false, state: 'dashing', dashing: { t: DASH.dur * 1.3, dx, dy } });

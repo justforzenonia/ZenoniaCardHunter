@@ -1,7 +1,7 @@
 'use strict';
 // THE MARTIAL GOD: OMEGAKINGX (2026-12-24, the user: "add a random event happens every day, player gets invaded by an invader called
-// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: once each real day,
-// after a random stretch of play (OMG.wait), he comes for a hero of Lv 30 and up, wherever they are: the wilds, a town, at home, a
+// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: at every nightfall
+// of the game (omgClock; a game day is 12 minutes) he comes for a hero of Lv 30 and up, wherever they are: the wilds, a town, at home, a
 // cave, a raid. (FIX_LIST_2026-12-24.md item 17)
 //   ARRIVAL   a short warning, then he falls out of the sky, and nothing can hurt him until he is done gathering:
 //   PRESSURE  three waves of SPIRITUAL PRESSURE: silenced for 30 s (no spells, level card, fusion or Layer), five zones wide.
@@ -10,13 +10,13 @@
 //             invincibility ends and he speaks.
 //   THE FIGHT the Assassin's body, your own numbers exactly (profileStats, as he lands), three cards: Ki Bomb, Spirit Cannon, one at
 //             random. Nobody dies of it: a duel to 1 HP (duelLive, as an invasion), and losing costs nothing.
-//   LEAVING   he follows through doors. The hub or the title lets him go, and he comes back later the same day.
+//   LEAVING   he follows through doors. The hub or the title lets him go, and he comes back a few minutes later (OMG.again).
 //   REWARD    100 summon coins and 10 R coins; his card the first time, now and then after. The 4th win gives the CROWN SEAL, a
 //             key item (bag, KEY page): ON keeps him away, OFF lets him come.
 // Only the host's (or a lone player's) game brings him; in a raid every hunter can fight him. Rival invasions stay as they were: they
 // only wait while he is here.
 const OMG = { sp: 'omgk', cls: 2, minLv: 30, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
-  wait: [6 * 60000, 40 * 60000], again: 20 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
+  again: 3 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
   waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200,
   coins: 100, rtok: 10, keyWins: 4, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
 const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
@@ -63,7 +63,7 @@ function omgPress(w, h) {
   };
 }
 
-// ---- when he comes: once a real day, after a random stretch of that day's play
+// ---- when he comes: at every nightfall
 function omgCan(game) {
   const w = game.world, p = w && w.player, pr = game.profile;
   if (!pr || !p || game.scene !== 'world' || game.menu || p.dead || game.omg || omgSealed(pr) || (pr.lv || 1) < OMG.minLv) return false;
@@ -72,16 +72,23 @@ function omgCan(game) {
   if (w.rift && (w.rift.done || w.rift.failed)) return false;
   return !(typeof ZASK !== 'undefined' && ZASK.cur) && p.state === 'free' && p.hp > p.maxHp * 0.35;
 }
+// (2026-12-24, the user: he never showed up, "suppose to show up at the end of the day every day", then "every night". It was once a
+// real day, after 6 to 40 minutes of play that a menu, standing still and midnight all held back.) Which night of the game it is: one
+// more at every nightfall, also one slept through
+const omgNight = pr => Math.floor((pr.day || 0) + (pr.clock != null ? pr.clock / DAY.len : DAY.start) - DAY.night);
 function omgClock(game, dt) {
   const pr = game.profile, w = game.world, p = w && w.player; if (!pr || !p || game.scene !== 'world' || (pr.lv || 1) < OMG.minLv) return;
-  const O = omgOf(pr), day = dayNo();
-  if (O.day !== day) Object.assign(O, { day, play: 0, due: Math.round(rand(OMG.wait[0], OMG.wait[1])), done: false });
-  if (O.done) return;
-  // (somebody has to be there: he waits for a hero who has moved in the last while)
+  const O = omgOf(pr), n = omgNight(pr);
+  // (the old once-a-day clock's fields)
+  if ('play' in O || 'done' in O) for (const k of ['day', 'play', 'due', 'done']) delete O[k];
+  if (O.night == null || n < O.night) O.night = n;
+  if (n > O.night) { O.night = n; O.wait = true; O.hold = 0; }
+  if (omgSealed(pr)) O.wait = false;
+  // (busy at nightfall: he keeps waiting, and comes as soon as the hero is free and somebody is there to move them)
   const now = performance.now(); if (!OMG.at || Math.hypot(p.x - OMG.at.x, p.y - OMG.at.y) > 6) OMG.at = { x: p.x, y: p.y, t: now };
-  if (game.menu || now - OMG.at.t > OMG.moved) return;
-  O.play = (O.play || 0) + dt;
-  if (O.play >= O.due && omgCan(game)) omgStart(game);
+  if (!O.wait || game.menu) return;
+  if (O.hold > 0) { O.hold -= dt; return; }
+  if (now - OMG.at.t <= OMG.moved && omgCan(game)) omgStart(game);
 }
 // ---- his body: the Assassin with your numbers
 function omgProfile(pr) {
@@ -178,7 +185,7 @@ function omgRite(game, w, O, a, p, dt) {
 function omgFree(O) { for (const W of [O.world, window.GAME && GAME.world]) if (W && W.player && W.player.duelId === O.id) Object.assign(W.player, { duelLive: false, duelId: null }); }
 function omgOver(game, how) {
   const O = game.omg, w = game.world, p = w.player, a = omgBody(O), pr = game.profile, S = omgOf(pr); if (!O || O.phase === 'over') return;
-  O.phase = 'over'; O.t = 0; O.how = how; S.done = true; omgFree(O);
+  O.phase = 'over'; O.t = 0; O.how = how; S.wait = false; omgFree(O);
   for (const x of [p, a]) if (x) Object.assign(x, { hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free', invuln: Math.max(x.invuln || 0, 2500) });
   for (const k of ['pressure', 'silence', 'poison', 'burn']) for (const h of omgHeroes(w)) if (h.status) delete h.status[k];
   if (a) Object.assign(a, { invuln: 1e9, duelLive: false, chiT: 0, kiSurge: false, cannonCharge: null });
@@ -191,8 +198,8 @@ function omgOver(game, how) {
   } else omgSay(O, how === 'time' ? 'Enough for today. You last longer than most.' : 'Not yet. Get stronger. I will be back.');
   game.save();
 }
-// he lets you go: the hub, the title, a raid that ended. He tries again later the same day
-function omgGone(game) { const O = game.omg; if (!O) return; const S = game.profile && omgOf(game.profile); if (S && O.phase !== 'over') { S.done = false; S.due = (S.play || 0) + OMG.again; } omgClear(game); }
+// he lets you go: the hub, the title, a raid that ended. He tries again a few minutes later
+function omgGone(game) { const O = game.omg; if (!O) return; const S = game.profile && omgOf(game.profile); if (S && O.phase !== 'over') { S.wait = true; S.hold = OMG.again; } omgClear(game); }
 function omgClear(game) { const O = game.omg; if (!O) return; omgFree(O); for (const W of [O.world, game.world, game.outside]) if (W && W.actors) { W.actors = W.actors.filter(a => a.omg !== O.id); for (const h of omgHeroes(W)) if (h.status && h.status.pressure) { delete h.status.pressure; delete h.status.silence; } } if (O.bombFx) O.bombFx.dur = 0; game.omg = null; }
 
 // ---- his moves: the arena's computer player up close, a path round walls from afar (invasion.js)
@@ -224,7 +231,7 @@ for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base 
 { const base = rtrKeyList; rtrKeyList = pr => {
   const L = base(pr), O = pr.omg; if (!O || !O.key) return L;
   L.push({ id: 'crownseal', name: 'Crown Seal', col: OMG.col, gem: '♛', line: `${O.on ? 'ON · he stays away' : 'OFF · he may come'} · Enter: switch`, desc: `${OMG.short}'s own seal. ON keeps him from your world. Rival invaders can still come.`,
-    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he may come, once a day', OMG.col); game.save(); } });
+    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he comes at nightfall', OMG.col); game.save(); } });
   return L;
 }; }
 

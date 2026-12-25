@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-24",
+   "build": "1.0.0-20261224210501",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "OmegaKingX now comes every night, when night falls in the game"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
    "build": "1.0.0-20261224192940",
    "items": [
     {

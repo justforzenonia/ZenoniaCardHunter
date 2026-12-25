@@ -881,6 +881,7 @@ function monsterAI(world, m, dt) {
       if (m.spells && m.spells.length > 1) m.spell = pick(m.spells);   // (a Hero Partner with several cards)
       m.dir = dirTo(foe.x - m.x, foe.y - m.y);
       monsterCast(world, m, m.spell);
+      if (m.fuse) petFuseCast(world, m);   // (a pet with a fused card: the other spells follow, pet.js)
       return;
     }
     if (d < reach + 6 && Math.abs(foe.y - m.y) < 18 + m.h * 0.2) {

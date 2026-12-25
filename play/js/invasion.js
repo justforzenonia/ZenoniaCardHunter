@@ -817,7 +817,7 @@ function invPactChoose(game, m, mode) {
 }
 // put a choice in place: ONLINE opens a room (as before), OFFLINE opens the world to champions only, NOT TODAY closes it
 function invSetMode(game, mode, quiet) {
-  const P = invPr(game.profile); P.mode = mode;
+  const P = invPr(game.profile); P.mode = mode; if (!quiet) P.auto = false;   // (their own choice now: the page never asks again)
   if (invLive(game)) return;
   if (mode === 'on') { if (game.inv && !game.inv.offline) return; invShut(game); invOpen(game, quiet); return; }
   invShut(game);
@@ -867,7 +867,14 @@ function invPauseSub(game) {
 }
 // the adventure clock: time out in the world (not the hub, not under a page, not mid-hunt) counts toward the page's return
 // (2026-12-19: no longer counts; the page is asked once, at the first ADVENTURE from Lv 10. Kept so its callers still work.)
-function invAskTick(game, dt) {}
+// (2026-12-25, the user: "pact online is on by default until the next time it ask the player": a hero who has not answered yet starts
+// ONLINE (P.auto, set by goAdventure below, with one message saying so), and this clock counts their time in the world again; after
+// 2-4 in-game days the page asks, once, and the answer stays. An answer already given, OFFLINE or NOT TODAY too, is never changed.)
+function invAskTick(game, dt) {
+  const pr = game && game.profile, P = pr && pr.pact; if (!P || !P.auto || game.scene !== 'world' || game.menu || game.invPactDue || invLive(game) || (game.net && game.net.role === 'guest')) return;
+  if (!(P.nextMs > 0)) { P.nextMs = invNextAsk(); P.advMs = 0; }
+  P.advMs = (P.advMs || 0) + dt; if (P.advMs >= P.nextMs) game.invPactDue = performance.now();
+}
 const INVP = { panel: { x: 18, y: 46, w: 286, h: 262 }, sky: { x: 0.74, y: 40 }, ground: 236, hero: { x: 0.53, y: 272 }, spot: { x: 0.6, y: 224 }, gap: 96, show: 600, open: 1500, fall: 3900, land: 4300, panelIn: 2800,
   // silBox: the box round the hero (logical px, their feet `foot` from its top) the falling hunter's shape is drawn in (invArt)
   silBox: { w: 200, h: 200, foot: 150 } };
@@ -1386,8 +1393,11 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
         // (the first time it asks; after that the saved choice is put back quietly, and it is changed in the pause menu's THE PACT
         // row: the page no longer comes back on a timer, 2026-12-19)
         const P = invPr(pr);
-        if (!P.mode) this.invPactDue = performance.now();
-        else if (P.mode !== 'none') invSetMode(this, P.mode, true);
+        // (2026-12-25: not answered yet = ONLINE until the page asks, invAskTick)
+        if (!P.mode) {
+          P.auto = true; P.advMs = 0; P.nextMs = invNextAsk(); invSetMode(this, 'on', true); this.save();
+          this.toast(invServer() ? 'THE PACT is ONLINE: rival hunters may come. Change it in the pause menu' : 'THE PACT is ONLINE: Fallen Champions may come. Change it in the pause menu', INV.col);
+        } else if (P.mode !== 'none') invSetMode(this, P.mode, true);
       }
     } catch (e) { console.warn('pact', e); }
     return r;

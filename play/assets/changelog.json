@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225173034",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Pets can carry fused cards and cast every spell inside them"
+    },
+    {
+     "kind": "changed",
+     "text": "The Pact now starts ONLINE from level 10 until it asks you, and you can change it any time in the pause menu"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225170628",
    "items": [
     {

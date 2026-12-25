@@ -140,18 +140,38 @@ function spawnDog(world, owner, kind) {
     sp: DOG_SP, evoGlow: St ? St.glow : petEvo(P).glow, tier: Math.min(9, Math.floor(P.lv / 5)), plist: [], passives: {}, pet: S, petLv: P.lv, petKind: kind, wolf,
     maxHp: S.hp, atk: S.atk, def: S.def, crit: 5, spd: (St ? 90 : wolf ? 86 : 78) * S.swift, h: St ? St.h : D.npcs['100'].h || 19, heavy: false, pal: 0, scale: St ? St.scale : (wolf ? 1.3 : 1.15) * petEvo(P).scale,
     ai: { mode: 'wander', t: 0, tx: owner.x, ty: owner.y, cast: rand(2000, 4000) },
-    spell: card && !card.fusion ? petSpell(card, P) : null,
+    spell: null,
     ally: true, owner, slot: PET_SLOT[kind] ?? 1.2, home: { x: owner.x, y: owner.y },   // (each its own spot beside you: PET_SLOT)
   });
-  a.hp = a.maxHp;
+  a.hp = a.maxHp; petSpells(a, card, P);
   if (P.formT > 0) applyPetForm(a, P, owner);
   world.actors.push(a);
   return a;
 }
 // its card's spell, with CARD MASTERY (the Elder tree) on its power
 function petSpell(card, P) { const sp = cardSpell(card), l = P.sk.mastery || 0; return l && sp ? { ...sp, power: sp.power * (1 + l * 0.08) } : sp; }
+// FUSED CARDS (2026-12-25, the user: "pets able to use fused cards also"): it casts the spells of the cards merged into it one after
+// another, PET_FUSE.gap ms apart, up to PET_FUSE.most a turn; a fusion of fusions holds more, so its next turn goes on from there.
+// Each hits as hard as that card does alone. It transforms into the first of them that has a character.
+const PET_FUSE = { most: 3, gap: 450 };
+const petParts = c => c.fusion ? c.fusion.flatMap(petParts) : [c];   // (the plain cards inside a card)
+const petCardPow = c => petParts(c).reduce((n, q) => n + ((cardSpell(q) || {}).power || 0), 0);
+function petSpells(a, card, P) {
+  const L = card ? petParts(card).map(q => petSpell(q, P)).filter(Boolean) : [];
+  a.spell = L[0] || null; a.fuse = L.length > 1 ? L : null; a.fuseAt = 0;
+}
+// its turn to cast has come and the first spell is out (combat.js monsterAI): the others follow
+function petFuseCast(world, a) {
+  const L = a.fuse, n = Math.min(PET_FUSE.most, L.length), at = a.fuseAt;
+  for (let k = 1; k < n; k++) world.timers.push({ t: k * PET_FUSE.gap, fn: () => {
+    const sp = L[(at + k) % L.length];
+    if (a.dead || a.dying || a.fuse !== L || a.riding || world.peaceful || !world.actors.includes(a) || (world.isTown && world.isTown(a.x)) || (!sp.sup && !nearestEnemy(world, a, 170))) return;
+    castSpell(world, a, sp, 0);
+  } });
+  a.fuseAt = (at + n) % L.length; a.spell = L[a.fuseAt];
+}
 // ---- the transformation
-const petFormSp = P => { const pr = GAME.profile, c = P.card && pr.cards.find(x => x.uid === P.card); return c && !c.fusion && charBank(c.sp) ? c.sp : null; };
+const petFormSp = P => { const pr = GAME.profile, c = P.card && pr.cards.find(x => x.uid === P.card); const q = c && petParts(c).find(x => charBank(x.sp)); return q ? q.sp : null; };
 function applyPetForm(d, P, owner) {
   const sp = petFormSp(P); if (!sp) return false;
   const bank = charBank(sp), hp = d.hp / d.maxHp;
@@ -289,8 +309,10 @@ function petMenu(kind) {
 }
 // its card list, in the order the SORT button chose (pr.petSort: 0 rank high to low, 1 rank low to high, 2 name A to Z)
 const PET_SORTS = ['RANK ▼', 'RANK ▲', 'NAME A–Z'];
-const petCards = pr => { const L = pr.cards.filter(c => !c.fusion), k = pr.petSort || 0;
-  return L.sort(k === 2 ? (a, b) => cardName(a).localeCompare(cardName(b)) || b.tier - a.tier : k === 1 ? (a, b) => a.tier - b.tier || cardSpell(a).power - cardSpell(b).power : (a, b) => b.tier - a.tier || cardSpell(b).power - cardSpell(a).power); };
+const petCards = pr => { const L = pr.cards.slice(), k = pr.petSort || 0;
+  return L.sort(k === 2 ? (a, b) => cardName(a).localeCompare(cardName(b)) || b.tier - a.tier : k === 1 ? (a, b) => a.tier - b.tier || petCardPow(a) - petCardPow(b) : (a, b) => b.tier - a.tier || petCardPow(b) - petCardPow(a)); };
+// what it casts, in words: the spell, or how many a fused card holds
+const petCastWords = c => { const n = petParts(c).length; return n > 1 ? `the ${n} spells of ${cardName(c)}` : cardSpell(petParts(c)[0]).name; };
 const PU = { x: 26, y: 42, w: 588, h: 298 }, PU_L = { x: 36, y: 50, w: 206, h: 282 }, PU_R = { x: 250, y: 50, w: 354, h: 282 };
 // tabs by id: 0 SKILLS, 1 CARD, 2 FOOD BAG, 3 ELDER (the second tree, 2026-12-13); PU_ORDER is the order they stand in, left to right
 const PU_TABS = [{ col: '#ff9ab8' }, { col: '#9fd8ff' }, { col: '#ffc07a' }, { col: '#ffd25a' }], PU_ORDER = [0, 3, 1, 2];
@@ -333,7 +355,7 @@ function petAct(game, m, P) {
     if (P.dead) { game.toast(`Revive your ${petWord(P.kind)} first (${PET_REVIVE_FOOD} food)`, '#ff8a8a'); return; }
     const c = m.cur === 0 ? null : petCards(pr)[m.cur - 1];
     P.card = c ? c.uid : null;
-    game.toast(c ? `Your ${petWord(P.kind)} will cast ${cardSpell(c).name}` : `Your ${petWord(P.kind)} fights with bites only`, '#ffd27a');
+    game.toast(c ? `Your ${petWord(P.kind)} will cast ${petCastWords(c)}` : `Your ${petWord(P.kind)} fights with bites only`, '#ffd27a');
     game.save(); respawnDog(game, P.kind);
   } else updateBowlTab(game, m, P);
 }
@@ -499,7 +521,7 @@ function drawPetPage(game, m, now) {
   // the big feed / revive button
   const canRevive = edibleCount(pr) >= PET_REVIVE_FOOD, growing = Dr && St < DRAKE.stages.length - 1 && Object.keys(DRAKE.food).some(id => (pr.items || {})[id] > 0);
   popupButton({ ...PU_FEED, label: P.dead ? `REVIVE (${PET_REVIVE_FOOD} food · have ${edibleCount(pr)}) [F]` : growing ? 'FEED A RARE CROP [F]' : P.hunger >= 100 ? 'FULL: no snack needed [F]' : 'FEED A SNACK [F]', primary: P.dead ? canRevive : growing || P.hunger < 100, col: '#ffc07a' }, now);
-  petInk(card ? `casts ${cardSpell(card).name}` : 'no card: it just bites', cx, PU_L.y + 258, '#c8d0e0', 7.5, 'center');
+  { const s = !card ? 'no card: it just bites' : card.fusion ? `casts ${petParts(card).length} fused spells` : `casts ${petCastWords(card)}`; petInk(s, cx, PU_L.y + 258, '#c8d0e0', fitSize(s, PU_L.w - 16, 7.5, 7), 'center'); }
   if (Dr) petInk(St < DRAKE.stages.length - 1 ? `${P.grown || 0} / ${DRAKE.stages[St + 1].need} to ${DRAKE.stages[St + 1].name}` : `Fully grown · HP +${drakeDiet(P, 'ice') * 2}% · ATK +${drakeDiet(P, 'fire') * 2}%`, cx, PU_L.y + 267, '#ffd27a', 7, 'center', false);
   // ---- right page
   if (puGrid(m.tab)) { const ks = puKeys(m.tab); ks.forEach((key, i) => drawPetSkillTile(P, key, i, m, now)); drawPetSkillDetail(P, ks[m.cur] || ks[0], now); }
@@ -513,8 +535,11 @@ function drawPetPage(game, m, now) {
       const B = { x: R.x + R.w - 62, y: R.y + 4, w: 56, h: 16 };
       if (m.tab === 1) {
         const c = i === 0 ? null : petCards(pr)[i - 1], on = c ? P.card === c.uid : !card;
-        if (c) { drawCardArt(c, R.x + 6, R.y + 1, 15, R.h - 2, now, { small: true }); const sp = cardSpell(c);
-          petInk(cardName(c), R.x + 28, R.y + 8, '#f4ecd8', 7.5); petInk(`${sp.name} · ${rankLabel(c)} · ${sp.power} pow · ${ELEMENTS[sp.el].name}`, R.x + 28, R.y + 17, '#9aa4b8', 7, 'left', false); }
+        if (c) { drawCardArt(c, R.x + 6, R.y + 1, 15, R.h - 2, now, { small: true }); const Q = petParts(c), sp = cardSpell(Q[0]), room = B.x - R.x - 34;
+          petInk(cardName(c), R.x + 28, R.y + 8, c.fusion ? '#ffd27a' : '#f4ecd8', 7.5);
+          // (a fused card: its spells by name when they fit, else how many)
+          const names = Q.map(q => cardSpell(q).name).join(' + '), tail = ` · ${rankLabel(c)} · ${petCardPow(c)} pow`, line = c.fusion ? (textW(names + tail, 7) <= room ? names : `Fused: ${Q.length} spells`) + tail : `${sp.name}${tail} · ${ELEMENTS[sp.el].name}`;
+          petInk(line, R.x + 28, R.y + 17, c.fusion ? '#c8d0e0' : '#9aa4b8', 7, 'left', false); }
         else { text('🦴', R.x + 13, R.y + R.h / 2, '#e8c8a0', 9); petInk('No card — it just bites', R.x + 28, R.y + R.h / 2, '#c8d0e0', 7.5); }
         if (on) popupButton({ ...B, label: 'EQUIPPED', primary: true, col: '#ffd860' }, now);
       } else {
@@ -525,8 +550,8 @@ function drawPetPage(game, m, now) {
       }
     }
     if (m.tab === 1) { popupButton({ ...PU_SORT, label: `SORT: ${PET_SORTS[pr.petSort || 0]} [O]`, primary: false, col: '#ffd27a' }, now);
-      petInk(`${pr.cards.filter(c => !c.fusion).length} cards · wheel or arrows to scroll`, PU_R.x + 10, PU_SORT.y + PU_SORT.h / 2, '#9aa4b8', 7, 'left', false); }
-    petInk(m.tab === 1 ? 'Its card is the spell it casts, and the shape it transforms into' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false);
+      petInk(`${pr.cards.length} cards · wheel or arrows to scroll`, PU_R.x + 10, PU_SORT.y + PU_SORT.h / 2, '#9aa4b8', 7, 'left', false); }
+    petInk(m.tab === 1 ? 'It casts its card’s spell (a fused card: all of them) and can take its shape' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false);
     if (n > PU_VIS[m.tab]) petInk(`${m.scroll + 1}–${Math.min(n, m.scroll + PU_VIS[m.tab])} of ${n}`, PU_R.x + PU_R.w - 10, PU_R.y + PU_R.h - 7, '#9aa4b8', 7, 'right', false);
   }
   text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in, hold for more · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : m.tab === 3 ? 'Elder tree: a row opens at Lv 30, 45 and 60 · Enter / LEARN spends a point · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);

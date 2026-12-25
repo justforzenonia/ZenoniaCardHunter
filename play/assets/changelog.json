@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-24",
+   "build": "1.0.0-20261224215159",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "OmegaKingX now comes at any level, with your own strength, online and offline"
+    },
+    {
+     "kind": "changed",
+     "text": "Online, everyone sees his health, and everyone who strikes him gets the rewards"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
    "build": "1.0.0-20261224210501",
    "items": [
     {

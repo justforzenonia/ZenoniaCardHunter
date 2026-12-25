@@ -624,6 +624,7 @@ function netRewards(game, w, list) {
       else if (e.k === 'feast') netFeastGot(game, e.v);
       else if (e.k === 'stat') bumpStat(e.v);
       else if (e.k === 'statMax' && e.v && e.v.k) { const st = game.profile.stats = game.profile.stats || {}; st[e.v.k] = Math.max(st[e.v.k] || 0, e.v.n || 0); }   // (a record that keeps the highest, like the best combo: combopay.js)   // (a party stat: netsocial.js)
+      else if (e.k === 'omg') { if (typeof omgPaid === 'function') omgPaid(game); }   // (the Martial God beaten together: martialgod.js)
       else if (e.k === 'caveBoss') { netGainExp(game, killExp(e.v.rank) * (10 + e.v.rank)); bumpStat('holeBosses'); questEvent(game, 'cave'); }
       else if (e.k === 'drop') {
         if (e.v.kind === 'coin') { pr.coins = (pr.coins || 0) + 1; game.toast('A Summon Coin! (+1)', '#ffd23f'); }

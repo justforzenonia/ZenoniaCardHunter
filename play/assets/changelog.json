@@ -2,6 +2,32 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225012342",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Fusion, ranked fights, the inventory and big crowds of monsters run lighter"
+    },
+    {
+     "kind": "new",
+     "text": "AUTO EFFECTS: when your phone slows down or gets hot, the game shows fewer effects by itself"
+    },
+    {
+     "kind": "new",
+     "text": "EFFECTS and BATTERY SAVER in SETTINGS, DISPLAY"
+    },
+    {
+     "kind": "changed",
+     "text": "A smaller download and a shorter wait when you enter the world"
+    },
+    {
+     "kind": "new",
+     "text": "On the website, the game opens without internet once you have played it"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225003541",
    "items": [
     {

@@ -648,8 +648,8 @@ function actorFilter(a) {
 }
 function drawShadow(a) {
   const k = Math.max(0.45, 1 - a.z / 120), w = Math.max(8, (a.h || 26) * 0.36) * (a.scale || 1);
-  ctx.fillStyle = `rgba(0,0,0,${0.3 * k})`;
-  ctx.beginPath(); ctx.ellipse(a.x, a.y, w * k, w * 0.38 * k, 0, 0, Math.PI * 2); ctx.fill();
+  // (a stamped oval: perflight.js)
+  const ga = ctx.globalAlpha; ctx.globalAlpha = ga * 0.3 * k; plOval(a.x, a.y, w * k, w * 0.38 * k, '#000000'); ctx.globalAlpha = ga;
 }
 // ---- bosses: a violet glow round the sprite and a pulsing aura at its feet; while it winds up a spell the glow
 // burns white-hot, a ring closes in on it, an "!" bobs over its head, and in the last 0.2 s — the moment to
@@ -693,9 +693,9 @@ function drawActor(a, now, opts = {}) {
     // rarity aura
     const col = rankColor(a.tier, now);
     const pulse = a.tier >= 6 ? 0.5 + 0.5 * Math.sin(now / 160) : 0.4;
-    ctx.save(); ctx.globalAlpha = 0.25 + 0.35 * pulse; ctx.strokeStyle = col; ctx.lineWidth = a.tier >= 6 ? 2 : 1;
+    const ga = ctx.globalAlpha; ctx.globalAlpha = 0.25 + 0.35 * pulse;
     const w = Math.max(10, a.h * 0.42) * a.scale;
-    ctx.beginPath(); ctx.ellipse(a.x, a.y, w, w * 0.4, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    plOval(a.x, a.y, w, w * 0.4, col, a.tier >= 6 ? 2 : 1); ctx.globalAlpha = ga;
   }
   const seq = animSeq(a, a.anim);
   const e = seqFrame(seq, a.t, a.loop, animSpeed(a));

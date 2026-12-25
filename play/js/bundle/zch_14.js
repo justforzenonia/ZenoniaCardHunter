@@ -236,11 +236,10 @@ const SLOT_GHOST = { head: 36, body: 52, weapon: 0, accessory: 112, boots: 68, t
 function drawGearSlot(g, x, y, s, now, opt = {}) {
   // (the page's still clock: an SSS+ piece keeps ONE colour; a live rainbow was tried on 2026-11-20 and the user asked for one colour back)
   const still = typeof CARD_STILL !== 'undefined' ? CARD_STILL : 0, col = g ? rankColor(g.tier, still) : '#8a6a44';
-  ctx.save();
   // cast shadow (the rank-coloured aura round the box went on 2026-11-20, the user: "only leave the letter glowing not boarder")
-  ctx.shadowColor = 'rgba(30,15,0,0.55)'; ctx.shadowBlur = 3 * RES; ctx.shadowOffsetY = 2 * RES;
-  ctx.fillStyle = '#3a2208'; ctx.fillRect(x, y, s, s);
-  ctx.restore();
+  // (2026-12-25: the blurred shadows here, the box's, the item's and the letter's, are kept as small pictures: perflight.js plStamp)
+  const box = () => { ctx.save(); ctx.shadowColor = 'rgba(30,15,0,0.55)'; ctx.shadowBlur = 3 * RES; ctx.shadowOffsetY = 2 * RES; ctx.fillStyle = '#3a2208'; ctx.fillRect(x, y, s, s); ctx.restore(); };
+  if (!plStamp('gsbox', x, y, s, s, 8, box)) box();
   // a plain square socket: a dark well and a thin line in the item's rank colour (the gold bezel, corner filigree, side gem
   // studs and top crest were removed on 2026-11-07 at the user's request: too much going on)
   ctx.fillStyle = '#1a1220'; ctx.fillRect(x, y, s, s);
@@ -251,9 +250,12 @@ function drawGearSlot(g, x, y, s, now, opt = {}) {
     lg.addColorStop(0, g.tier === 9 ? `hsla(${(still / 5) % 360},90%,60%,0.6)` : col + "99"); lg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = lg; ctx.fillRect(x + 4, y + 4, s - 8, s - 8);
     const sc = (s - 10) / 16, bob = g.tier >= 6 ? Math.sin(now / 400 + x) : 0;
-    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 2 * RES; ctx.shadowOffsetY = 1 * RES;
-    iconCentered('items', g.icon, x + s / 2, y + s / 2 + bob, (s - 12) * 0.95);   // dead centre in the well (the rank tab sits on the frame below it)
-    ctx.restore();
+    const by0 = Math.round(bob * RES) / RES, pic = () => {
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 2 * RES; ctx.shadowOffsetY = 1 * RES;
+      iconCentered('items', g.icon, x + s / 2, y + s / 2 + by0, (s - 12) * 0.95);   // dead centre in the well (the rank tab sits on the frame below it)
+      ctx.restore();
+    };
+    if (!(plReady(D.icons.items.img, D.icons.items2 && D.icons.items2.img, D.icons.home && D.icons.home.img) && plStamp('gsicon|' + g.icon, x, y + by0, s, s, 5, pic))) pic();
     if (g.set) { ctx.fillStyle = GEAR_SETS[g.set].col; ctx.strokeStyle = '#120a18'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(x + 5, y + 5); ctx.lineTo(x + 12, y + 5); ctx.lineTo(x + 5, y + 12); ctx.closePath(); ctx.fill(); ctx.stroke(); }   // its set's colour, in the corner
     for (let i = 0; i < (g.q || 0); i++) { ctx.fillStyle = '#120a18'; ctx.fillRect(x + s - 9.5 - i * 4, y + 4.5, 4, 4); ctx.fillStyle = '#ffd23f'; ctx.fillRect(x + s - 9 - i * 4, y + 5, 3, 3); }   // and a gold pip for each quality step
     // (the white shine sweep over rank 4+ gear was removed on 2026-11-20, the user: "remove glare from items")
@@ -275,8 +277,9 @@ function drawGearSlot(g, x, y, s, now, opt = {}) {
     const tw = Math.max(12, textW(RANKS[g.tier], 6.5) + 6);
     ctx.fillStyle = '#24180f'; rrect(ctx, x + s / 2 - tw / 2, y + s - 6, tw, 9, 3); ctx.fill();
     ctx.strokeStyle = col; ctx.lineWidth = 0.8; rrect(ctx, x + s / 2 - tw / 2 + 0.4, y + s - 5.6, tw - 0.8, 8.2, 3); ctx.stroke();
-    ctx.save(); if (g.tier >= 4) { ctx.shadowColor = col; ctx.shadowBlur = (4 + 1.5 * Math.sin(now / 280 + x)) * RES; }   // the rank letters glow
-    text(RANKS[g.tier], x + s / 2, y + s - 1.4, col, 6.5); ctx.restore();
+    // the rank letters glow (the pulse in 8 steps, each kept)
+    const gk = Math.round(Math.sin(now / 280 + x) * 4) / 4, letter = () => { ctx.save(); if (g.tier >= 4) { ctx.shadowColor = col; ctx.shadowBlur = (4 + 1.5 * gk) * RES; } text(RANKS[g.tier], x + s / 2, y + s - 1.4, col, 6.5); ctx.restore(); };
+    if (g.tier < 4 || !plStamp(`gsrank|${g.tier}|${col}|${gk}|${SET.textSize}`, x + s / 2 - 14, y + s - 9, 28, 15, 12, letter)) letter();
     }
   } else if (opt.slot && SLOT_GHOST[opt.slot] != null) {   // faint silhouette of what goes here
     ctx.save(); ctx.globalAlpha = 0.22; ctx.filter = 'grayscale(1) brightness(1.6)';
@@ -1866,9 +1869,9 @@ function drawArrow(x, y, s, col, alpha = 1) {
 function drawFusion(game, m, now) {
   const pr = game.profile;
   // checker backdrop, as in the reference
-  for (let y = 0; y < VH; y += 16) for (let x = 0; x < VW; x += 16) {
-    ctx.fillStyle = ((x + y) / 16) % 2 ? '#332215' : '#3d281a'; ctx.fillRect(x, y, 16, 16);
-  }
+  // (2026-12-25: 920 squares a frame, now one kept picture; the world under it is not drawn, main.js SCENE_HIDDEN_BY)
+  const check = () => { for (let y = 0; y < VH; y += 16) for (let x = 0; x < VW; x += 16) { ctx.fillStyle = ((x + y) / 16) % 2 ? '#332215' : '#3d281a'; ctx.fillRect(x, y, 16, 16); } };
+  if (!hlBake('fuseback', 'fuseback', 0, 0, VW, VH, 0, check)) check();
   text('FUSION ALTAR', VW / 2, 22, '#e8d2a0', 13);
   // your gold (what PROTECT spends), top right
   const gs = `${(pr.gold || 0).toLocaleString()} G`, gw = textW(gs, 8) + 28, gx = VW - 14 - gw;

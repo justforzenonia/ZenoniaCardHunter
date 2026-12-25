@@ -701,7 +701,7 @@ function monOffScreen(w, a, heroes) {
 
 // ---------------------------------------------------------------- drawing
 // the menus that cover the whole screen with their own picture: the world is not drawn under them (drawScene)
-const SCENE_HIDDEN_BY = new Set(['inv']);
+const SCENE_HIDDEN_BY = new Set(['inv', 'fusion']);
 // the events that show the world as a picture of their own: no HUD over them (regression.js: the hand, the gate, the King)
 const HUD_HIDDEN_BY = new Set(['regress', 'rgking']);
 function drawScene(now) {
@@ -771,6 +771,8 @@ function drawScene(now) {
   }
   if (game.scene === 'arena') {
     const A = game.arena;
+    // (2026-12-25: both fighters' panels and skill bars, ~5 ms a frame, are a kept picture here too, like the world's HUD)
+    hudLayer(now, `arena|${!!A.training}|${A.ranked ? 1 : 0}|${A.wins}|${arenaName(0)}|${arenaName(1)}`, () => {
     drawHUD(w.player, 0, now, `${arenaName(0)} · ${className(w.player.cls)}`); drawBuffList(w.player, game.profile, 72, now);   // (buffbar.js)
     if (A.training) { drawSpellBar(w.player, PV1.labels, VW / 2, VH - 44, now); drawTrainingPanel(w, now); }   // (training.js)
     else { drawHUD(w.p2, 1, now, `${arenaName(1)} · ${className(w.p2.cls)}`);
@@ -780,6 +782,7 @@ function drawScene(now) {
       ctx.fillStyle = A.wins[i] > k ? '#ffd23f' : 'rgba(0,0,0,0.5)';
       ctx.fillRect(i === 0 ? 8 + k * 9 : VW - 15 - k * 9, 62, 7, 4);
     }
+    });
     omrDraw(game, w, now);   // (omegaranked.js)
     if (A.banner) {
       const B = A.banner, k = 1 - B.t / (B.t0 || B.t || 1), pop = 1 + 0.9 * Math.max(0, 1 - k * 6);
@@ -966,6 +969,8 @@ function frameBody(now, dt) {
   frameReset();   // (core.js: no leftover filter or blend from the last frame)
   // BOUNCING NAME TAGS (2026-12-13): the tags placed last frame are forgotten here, as each drawn frame starts (hud.js WTAG),
   // so a tag never dodges its own old copy when two frames are drawn between screen refreshes
+  // (2026-12-25, CALM MENUS, perflight.js: a still page left alone is drawn every other frame; the picture simply stays)
+  if (menuCalm(game, now, dt)) { playTick(game, dt); FRAME_STEP = ''; endFrameInput(); return; }
   if (typeof WTAG !== 'undefined') WTAG.rects.length = 0;
   FRAME_STEP = 'draw world';
   drawScene(now);
@@ -974,6 +979,7 @@ function frameBody(now, dt) {
   if (mm) MAIN_MENU_DRAW[mm.type](game, mm, now);
   FRAME_STEP = 'reveals and toasts';
   playTick(game, dt);   // the playtime clock (journey.js)
+  dt += MCALM.owed; MCALM.owed = 0;   // (the time of the frames a calm menu left out)
   drawReveals(dt, now);
   drawToasts(dt);
   FRAME_STEP = '';

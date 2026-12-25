@@ -55,10 +55,10 @@ function drawRadar(world, now) {
     if (a.ally) { ctx.fillStyle = a.owner === p || a.heroPartner ? '#7aea8a' : '#5ad0b8'; ctx.fillRect(q.x - 1, q.y - 1, 2.2, 2.2); continue; }
     if (a.animalBody || a.dummy) continue;
     const t = typeof eliteTrait === 'function' ? eliteTrait(a) : null, big = a.boss ? 2.6 : t ? 2 : 1.4;
-    ctx.fillStyle = a.boss ? '#ff9a3a' : t ? FELITE.traits[t].col : '#ff5a5a'; ctx.beginPath(); ctx.arc(q.x, q.y, big, 0, Math.PI * 2); ctx.fill();
+    plOval(q.x, q.y, big, big, a.boss ? '#ff9a3a' : t ? FELITE.traits[t].col : '#ff5a5a');
     if (pr.hunt && a.sp === pr.hunt) { stars.push(q); continue; }   // (your hunt target: a gold star, drawn last, on top: book.js)
-    if (a.sp && SPECIES[a.sp] && !(pr.book && pr.book[a.sp])) { ctx.strokeStyle = '#c8a8ff'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(q.x, q.y, big + 1.4, 0, Math.PI * 2); ctx.stroke(); }
-    else if (wkLeft.has(a.sp)) { ctx.strokeStyle = '#9fe8a8'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(q.x, q.y, big + 1.4, 0, Math.PI * 2); ctx.stroke(); }   // (on this week's hunt list, not yet done: book.js)
+    if (a.sp && SPECIES[a.sp] && !(pr.book && pr.book[a.sp])) plOval(q.x, q.y, big + 1.4, big + 1.4, '#c8a8ff', 0.8);
+    else if (wkLeft.has(a.sp)) plOval(q.x, q.y, big + 1.4, big + 1.4, '#9fe8a8', 0.8);   // (on this week's hunt list, not yet done: book.js)
   }
   for (const q of stars) { ctx.fillStyle = '#ffd860'; ctx.strokeStyle = '#3a2404'; ctx.lineWidth = 0.8; ctx.beginPath(); for (let i = 0; i < 10; i++) { const r2 = i % 2 ? 1.6 : 4, an = -Math.PI / 2 + i * Math.PI / 5; ctx.lineTo(q.x + Math.cos(an) * r2, q.y + Math.sin(an) * r2); } ctx.closePath(); ctx.fill(); ctx.stroke(); }
   ctx.restore();

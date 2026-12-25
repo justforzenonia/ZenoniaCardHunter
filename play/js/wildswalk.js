@@ -36,8 +36,11 @@ function wildsWalk(w) {
   // 2 lone bushes
   const hedge = w.objects.filter(o => o.box && (o.bank === '043' || o.bank === '011') && inWild(o.x)), bush = hedge.filter(o => WALK.bushes.has(o.bank + ':' + o.fi));
   let bushes = 0;
+  // (2026-12-25: every bush was held against every hedge piece of the Wilds, ~60 ms a build; now only against those in its own and
+  // the two neighbouring strips, WALK.near wide: the same answers)
+  const strips = new Map(), strip = x => Math.floor(x / WALK.near); for (const q of hedge) { const k = strip(q.x), L = strips.get(k); if (L) L.push(q); else strips.set(k, [q]); }
   for (const o of bush) {   // (a hedge alternates 11:0 and 11:1: any hedge piece beside it makes it a hedge)
-    const twin = hedge.some(q => q !== o && Math.abs(q.x - o.x) < WALK.near && Math.abs(q.bottom - o.bottom) < WALK.nearY);
+    const s = strip(o.x), twin = [s - 1, s, s + 1].some(k => (strips.get(k) || []).some(q => q !== o && Math.abs(q.x - o.x) < WALK.near && Math.abs(q.bottom - o.bottom) < WALK.nearY));
     if (!twin) { o.box = null; o.walkThrough = true; bushes++; }
   }
   // 1 walls left by trees that are gone (the map is kept between visits: its cells open once)

@@ -2115,7 +2115,7 @@ function lagReport() {
     app: !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform()),
     device: { ua: n.userAgent, scr: [screen.width, screen.height], view: [innerWidth, innerHeight], dpr: devicePixelRatio || 1, cores: n.hardwareConcurrency || 0, mem: n.deviceMemory || 0,
       touch: typeof TOUCH !== 'undefined' && !!TOUCH.on, canvas: typeof cv !== 'undefined' ? [cv.width, cv.height] : null },
-    set: { res: typeof RES !== 'undefined' ? RES : null, fast: !!SET.fast, fpsCap: SET.fps, text: SET.textSize, lang: SET.lang, night: SET.night, motion: !!SET.motion, tsize: SET.tsize },
+    set: { res: typeof RES !== 'undefined' ? RES : null, fast: !!SET.fast, fx: SET.fx, autoFx: SET.autoFx, fxStep: typeof QL !== 'undefined' ? QL.lv : null, fpsCap: SET.fps, text: SET.textSize, lang: SET.lang, night: SET.night, motion: !!SET.motion, tsize: SET.tsize },
     hero: pr ? { lv: pr.lv | 0, cls, zone: LAG.zone } : null,
     sum: { frames: LAG.frames, drawn: LAG.drawn, fps: LAG.recMs ? +(LAG.drawn * 1000 / LAG.recMs).toFixed(1) : 0, hitches: LAG.hitches, over60: LAG.h60, over100: LAG.h100,
       worst: Math.round(LAG.worst), workMax: +LAG.workMax.toFixed(1), hz: LAG.hz, fpsCap: SET.fps === 30 ? 30 : 60, fpsNow: LAG.sec.fps, workMed: lagPct(LAG.works, 0.5), workP90: lagPct(LAG.works, 0.9), hitchMs: LAG.hitchMs, idleLong: LAG.idle.length, longTasks: LAG.long.length, longTaskApi: !!LAG.obs,

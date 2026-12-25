@@ -5235,7 +5235,7 @@ function drawAnimal(A) {
   const K = ANIMALS.kinds[A.k], moving = A.act === 'walk', im = img(animalSrc(A.k, moving ? 'walk' : 'eat')); if (!im || !im.complete || !im.naturalWidth) return;
   const c = K.cell, fr = A.act === 'idle' ? 0 : Math.floor(A.t / (moving ? ANIMALS.walkMs : ANIMALS.eatMs)) % 4, row = ANIMALS.row[A.dir], sm = ctx.imageSmoothingEnabled;
   const q = K.scale * (A.mini || 1), sz = c * q;   // (A.mini: a chick, farmyard.js, 2026-12-20)
-  ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.beginPath(); ctx.ellipse(A.x, A.y, c === 32 ? 5 : 11 * q / 0.6, c === 32 ? 2 : 4 * q / 0.6, 0, 0, Math.PI * 2); ctx.fill();
+  plOval(A.x, A.y, c === 32 ? 5 : 11 * q / 0.6, c === 32 ? 2 : 4 * q / 0.6, 'rgba(0,0,0,0.22)');
   ctx.imageSmoothingEnabled = false; ctx.drawImage(im, fr * c, row * c, c, c, Math.round(A.x - sz / 2), Math.round(A.y - K.foot[row] * q), sz, sz); ctx.imageSmoothingEnabled = sm;
   if (A.lead && A.maxHp) { const bw = 22, bx = Math.round(A.x - bw / 2), by = Math.round(A.y - K.foot[row] * q) - 4, k = Math.max(0, A.hp / A.maxHp); ctx.fillStyle = '#000000'; ctx.fillRect(bx - 1, by - 1, bw + 2, 4); ctx.fillStyle = '#3a1418'; ctx.fillRect(bx, by, bw, 2); ctx.fillStyle = k > 0.3 ? '#5ad08a' : '#ff5a4a'; ctx.fillRect(bx, by, bw * k, 2); }
 }

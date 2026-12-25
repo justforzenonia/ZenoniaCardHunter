@@ -1,0 +1,105 @@
+'use strict';
+// QUALITY THAT LOOKS AFTER ITSELF (2026-12-25, the performance list items 12, 21, 38, 39 and 60). Loaded last.
+//   EFFECTS        Full, Medium or Low (SETTINGS, DISPLAY), apart from PERFORMANCE (which is the sharpness)
+//   AUTO EFFECTS   on: when frames come late for a while the effects step down, one step at a time, and come back once it runs
+//                  smoothly; a step back up that fails waits longer before the next try, so it never flickers to and fro
+//   BATTERY SAVER  one press: FRAME RATE 30 and Low effects; a second press puts your own settings back
+// The steps (QL.lv, 0 is the full look). Monsters, spells, warnings, health bars and numbers are never touched:
+//   1  at most 160 sparks and 40 floating numbers at once, no butterflies, no drifting motes over towns
+//   2  at most 80 sparks and 24 numbers, no cloud shadows, no rings on the water, no dust at the feet
+//   3  at most 40 sparks, no falling snow, leaves or sand, and no colour layers over the lands (zonemood.js, world.js drawGloom)
+// A hot phone (the app tells: MainActivity.java, zchHeat) holds at least step 1, a very hot one step 2.
+const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, lateShare: 0.16, last: 0,
+  sparks: [1e9, 160, 80, 40], floats: [1e9, 40, 24, 24], max: 3 };
+if (SET.fx == null) SET.fx = 'full';
+if (SET.autoFx == null) SET.autoFx = true;
+const qlBase = () => (SET.fx === 'low' ? 3 : SET.fx === 'medium' ? 1 : 0);
+function qlSet() { QL.lv = Math.min(QL.max, Math.max(qlBase(), SET.autoFx ? QL.auto : 0, QL.heat, QL.mode)); }
+// one played frame: how long since the one before (menus, loading and a hidden page do not count)
+function qlFrame(now) {
+  const G = window.GAME, gap = now - QL.last; QL.last = now;
+  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 400)) return;
+  const want = SET.fps === 30 ? 33.4 : 16.7;
+  QL.n++; if (gap > want * 1.55) QL.late++;
+  if (QL.n < QL.win) return;
+  const share = QL.late / QL.n; QL.n = QL.late = 0;
+  if (share > QL.lateShare) {
+    // (down a step; if this comes soon after a step up, the next try up waits twice as long, two minutes at most)
+    if (now - QL.cool > 2500 && QL.auto < 2) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
+    QL.calm = 0;
+  } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > QL.hold) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
+  qlSet();
+}
+{ const ef = endFrameInput; endFrameInput = (...a) => { qlFrame(performance.now()); return ef(...a); }; }
+// (0 cool .. 3 and more hot: Android's own thermal steps, 2 = moderate, 3 = severe)
+window.zchHeat = n => { QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
+// ---- what each step leaves out
+{
+  const skip = (at, fn) => function (...a) { return QL.lv >= at ? undefined : fn.apply(this, a); };
+  drawButterflies = skip(1, drawButterflies);
+  if (typeof drawTownAir === 'function') drawTownAir = skip(1, drawTownAir);
+  drawCloudShadows = skip(2, drawCloudShadows); drawRipples = skip(2, drawRipples); drawDust = skip(2, drawDust);
+  drawWeather = skip(3, drawWeather); drawGloom = skip(3, drawGloom);
+  if (typeof drawZoneMood === 'function') drawZoneMood = skip(3, drawZoneMood);
+  const dw = drawWorld;
+  drawWorld = (w, ...a) => {
+    if (QL.lv && w) { const P = w.particles, F = w.floats, p = QL.sparks[QL.lv], f = QL.floats[QL.lv]; if (P && P.length > p) P.splice(0, P.length - p); if (F && F.length > f) F.splice(0, F.length - f); }
+    return dw(w, ...a);
+  };
+}
+// ---- the settings
+// (EFFECTS or FRAME RATE changed by hand while it is on: your choice stands, and it counts as off)
+function qlSaverOn() { if (SET.saverPrev && (SET.fps !== 30 || SET.fx !== 'low')) SET.saverPrev = null; return !!SET.saverPrev; }
+// (phonefit.js offers 60 frames to a fast phone on 30: not while the saver is why)
+if (typeof pfitFpsOk === 'function') { const ok = pfitFpsOk; pfitFpsOk = (...a) => !qlSaverOn() && ok(...a); }
+function qlSaver() {
+  if (qlSaverOn()) { Object.assign(SET, SET.saverPrev); SET.saverPrev = null; GAME.toast('Battery saver off', '#c9c1a8'); }
+  else { SET.saverPrev = { fps: SET.fps, fx: SET.fx }; SET.fps = 30; SET.fx = 'low'; GAME.toast('Battery saver on: light effects', '#9fe8a8'); }
+  qlSet(); setSave();
+}
+SET_ROWS.push({ id: 'fx', name: 'EFFECTS', steps: ['full', 'medium', 'low'], label: v => { qlSet(); return v === 'low' ? 'Low' : v === 'medium' ? 'Medium' : 'Full'; } },
+  { id: 'autoFx', name: 'AUTO EFFECTS', steps: [true, false], label: v => { qlSet(); return v ? 'On  (fewer when it slows)' : 'Off'; } },
+  { id: 'saver', name: 'BATTERY SAVER', steps: null, label: () => (qlSaverOn() ? 'On  (press to undo)' : 'Off  (press to save power)'), act: () => qlSaver() });
+{ const G = SET_GROUPS.find(g => g.name === 'DISPLAY'); if (G) G.ids.splice(G.ids.indexOf('fps') + 1, 0, 'fx', 'autoFx', 'saver'); }
+qlSet();
+// ---- pictures read ahead, one at a time in idle moments (perfmemo.js PWARM): the inventory's scenery and icons, your cards' effects,
+// and the monsters of the rift you stand in (the Wilds' own were done already)
+{
+  const base = pwarmWatch;
+  pwarmWatch = () => {
+    base();
+    const G = window.GAME, w = G && G.world; if (!G || G.scene !== 'world' || !w || !w.player) return;
+    if (typeof INVBG !== 'undefined' && INVBG.have.includes(invSceneKey(G))) pwarmImg(`assets/invbg/${invSceneKey(G)}.jpg`);
+    for (const k of ['items', 'items2', 'home']) if (D.icons[k]) pwarmImg(D.icons[k].img);
+    const B = D.fx && D.fx.skill; if (B && !B.canvas) for (const s of B.imgs || [B.img]) pwarmImg(s);
+    if (w.rift && ZONES[w.rift.zone]) for (const sp of ZONES[w.rift.zone].mobs || []) { const M = D.monsters[sp]; if (M) for (const s of M.imgs || [M.img]) pwarmImg(s); }
+  };
+}
+// ---- the Android app (ZenPowerPlugin.java; an older APK has none of it, and nothing changes)
+// pictures of words, ovals and such can be made again at any time: let go of when the phone is short of memory in the background
+function qlLetGo() { try { PIX.clear(); TEXTW_MEMO.clear(); PST.m.clear(); PST.x = PST.y = PST.h = 0; if (PST.g) PST.g.clearRect(0, 0, PST.size, PST.size); } catch (e) {} }
+{
+  const plug = typeof appPlugin === 'function' ? appPlugin('ZenPower') : null;
+  if (plug) {
+    try { plug.addListener('heat', e => { if (e) window.zchHeat(+e.level || 0); }); plug.addListener('memory', () => { if (document.hidden) qlLetGo(); }); } catch (e) {}
+    // Android's own Battery mode for this game: the light effects of step 2 (your EFFECTS setting stays as it is)
+    const ask = () => { try { plug.info({}).then(r => { QL.mode = r && r.mode === 3 ? 2 : 0; qlSet(); }).catch(() => {}); } catch (e) {} };
+    ask(); document.addEventListener('visibilitychange', () => { if (!document.hidden) ask(); });
+    // a 120 Hz screen shows each of the game's 60 pictures twice: 60 is asked for (saves battery, and the frames come evenly)
+    try { plug.rate({ hz: 60 }).catch(() => {}); } catch (e) {}
+  }
+}
+// AN OLD BROWSER ENGINE (item 64): the app draws through Android's WebView; one from before 2022 (version 100) is slower and misses things.
+// Said once a week at most, in the app only, a little after the start.
+if (typeof APPB !== 'undefined' && APPB) setTimeout(() => {
+  try {
+    const m = /Chrome\/(\d+)/.exec(navigator.userAgent), k = 'zch_oldview'; if (!m || +m[1] >= 100 || Date.now() - (+localStorage.getItem(k) || 0) < 6048e5) return;
+    localStorage.setItem(k, String(Date.now())); GAME.toast('Tip: update "Android System WebView" in the Play Store and the game runs smoother', '#ffe9a8');
+  } catch (e) {}
+}, 45000);
+// ---- THE WEBSITE'S GAME WITHOUT INTERNET (item 49): sw.js keeps the files of the build you last played in the browser, so the page opens
+// with no connection too (online play still needs one). Only on the website: the app carries its files, and this PC always loads fresh.
+try { performance.setResourceTimingBufferSize(3000); } catch (e) {}   // (every file loaded is on the list, not just the first 250)
+if (window.ZCH_BUILD && !window.ZCH_LIVE && !(typeof APPB !== 'undefined' && APPB) && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) setTimeout(() => {
+  navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(r => { const tell = () => { const w = r.active; if (w) w.postMessage({ keep: performance.getEntriesByType('resource').map(e => e.name), page: location.href.split(/[?#]/)[0], build: window.ZCH_BUILD }); }; tell(); setTimeout(tell, 60000); }).catch(() => {});
+}, 12000);

@@ -148,10 +148,14 @@ function openWalls(w) {
   const areas = REGIONS.filter(R => R.zone >= 0 && !R.town && !(typeof isGoddessTown === 'function' && isGoddessTown(R)));
   const open = (x, y) => { map.solid[y * W + x] = 0; if (map.reach) map.reach[y * W + x] = 1; };
   let n = 0;
+  // (2026-12-25: the tiles that may open are listed once, in the old order; only whether they are still blocked and touch open ground
+  // changes from pass to pass, so each pass goes through that short list and not through the whole of the Wilds again)
+  let may = null;
   for (let p = 0; p < OPEN_WALLS.passes; p++) {
     let k = 0;
-    for (const R of areas) for (let y = R.oy + 1; y < R.oy + R.h - 1; y++) for (let x = R.ox + 1; x < R.ox + R.w - 1; x++) {
-      const i = y * W + x; if (!map.solid[i] || cov[i] || wet(x, y) || !plain(R, x, y)) continue;
+    if (!may) { may = []; for (const R of areas) for (let y = R.oy + 1; y < R.oy + R.h - 1; y++) for (let x = R.ox + 1; x < R.ox + R.w - 1; x++) { const i = y * W + x; if (map.solid[i] && !cov[i] && !wet(x, y) && plain(R, x, y)) may.push(i); } }
+    for (const i of may) {
+      if (!map.solid[i]) continue; const x = i % W, y = (i - x) / W;
       if (!sol(x + 1, y) || !sol(x - 1, y) || !sol(x, y + 1) || !sol(x, y - 1)) { open(x, y); k++; }
     }
     n += k; if (!k) break;

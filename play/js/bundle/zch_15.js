@@ -643,9 +643,8 @@ function eliteTrait(a) {
     const t = eliteTrait(a);
     if (t && !a.away && !a.riding) {
       const col = FELITE.traits[t].col, s = a.scale || 1, pulse = 0.55 + 0.25 * Math.sin(now / 180);
-      ctx.save(); ctx.globalAlpha = pulse; ctx.strokeStyle = col; ctx.lineWidth = 1.6;
-      ctx.beginPath(); ctx.ellipse(a.x, a.y + 1, 15 * s, 6 * s, 0, 0, Math.PI * 2); ctx.stroke();
-      ctx.globalAlpha = pulse * 0.25; ctx.fillStyle = col; ctx.fill(); ctx.restore();
+      const ga = ctx.globalAlpha; ctx.globalAlpha = pulse; plOval(a.x, a.y + 1, 15 * s, 6 * s, col, 1.6);
+      ctx.globalAlpha = pulse * 0.25; plOval(a.x, a.y + 1, 15 * s, 6 * s, col); ctx.globalAlpha = ga;
     }
     return da(a, now, opts);
   };

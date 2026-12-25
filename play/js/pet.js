@@ -530,7 +530,10 @@ function drawPetSkillTile(P, key, i, m, now) {
   else if (locked) {   // the unlock progress instead of paw prints
     const k = Math.min(1, (P.layerUses || 0) / K.need); ctx.fillStyle = '#160f09'; rrect(ctx, R.x + 38, R.y + 31, 62, 4, 2); ctx.fill();
     ctx.fillStyle = PET_FORM.col; if (k > 0) { rrect(ctx, R.x + 38, R.y + 31, Math.max(3, 62 * k), 4, 2); ctx.fill(); }
-  } else for (let p = 0; p < K.max; p++) pawPrint(R.x + 43 + p * 12, R.y + 34, 1.5, p < l, p < l ? '#ffd25a' : '#5a6478');
+  } else {   // (the row of paws is kept as one small picture: 200 outlines a frame on this page before, 2026-12-25)
+    const paws = () => { for (let p = 0; p < K.max; p++) pawPrint(R.x + 43 + p * 12, R.y + 34, 1.5, p < l, p < l ? '#ffd25a' : '#5a6478'); };
+    if (!plStamp(`paws|${K.max}|${l}`, R.x + 38, R.y + 29, K.max * 12 + 2, 10, 1, paws)) paws();
+  }
   if (key === 'transform' && l && P.formOff) petInk('OFF', R.x + R.w - 7, R.y + R.h - 9, '#c8d0e0', 7, 'right');   // the switch is off
   else if (max) petInk('MAX', R.x + R.w - 7, R.y + R.h - 9, '#ffd25a', 7, 'right');
   else if (can) {

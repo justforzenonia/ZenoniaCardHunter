@@ -135,10 +135,14 @@ function btTab(t, on, tx, ty, tw) {
 }
 // the book's chrome, redrawn (this replaces invextras.js's brown Bag look too: every tab, the Bag included, is the same book now)
 drawBookChrome = function (m, now) {
-  ctx.fillStyle = '#0a0812'; ctx.fillRect(0, 0, VW, VH);
-  if (typeof invScenery === 'function') invScenery(window.GAME, now);
-  const vg = ctx.createRadialGradient(VW / 2, VH / 2, 160, VW / 2, VH / 2, 420); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(6,4,14,0.65)');
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  // (2026-12-25: the still scenery, its wash and its dark edge were five full screens of painting every frame; kept as one picture)
+  const back = () => {
+    ctx.fillStyle = '#0a0812'; ctx.fillRect(0, 0, VW, VH);
+    if (typeof invScenery === 'function') invScenery(window.GAME, now);
+    const vg = ctx.createRadialGradient(VW / 2, VH / 2, 160, VW / 2, VH / 2, 420); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(6,4,14,0.65)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  };
+  if (!hlBake('invback', 'invback|' + (typeof invSceneKey === 'function' ? invSceneKey(window.GAME) + INVBG.wash : ''), 0, 0, VW, VH, 0, back)) back();
   goldTitle('INVENTORY', VW / 2, 18, 17, now);
   INV_TABS.forEach(t => {
     const on = m.tab === t.id, ty = BOOK.y - (on ? 19 : 15), tw = INV_TAB.w;

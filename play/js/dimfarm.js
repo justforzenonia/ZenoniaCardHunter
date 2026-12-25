@@ -218,6 +218,8 @@ function drawDimNight(w, cam, now) {
 function dimCardFace(W, H, now, home) {
   const x0 = -W / 2, y0 = -H / 2, g = ctx.createLinearGradient(0, y0, 0, -y0);
   g.addColorStop(0, home ? '#7ac0f0' : '#3f78d8'); g.addColorStop(1, home ? '#e8f6d0' : '#cdeaff'); ctx.fillStyle = g; rrect(ctx, x0, y0, W, H, 3); ctx.fill();
+  // (the glow belongs to the card's edge alone: every little piece of the picture used to blur its own, ~14 a frame)
+  ctx.shadowBlur = 0;
   ctx.save(); rrect(ctx, x0 + 2, y0 + 2, W - 4, H - 4, 2); ctx.clip(); ctx.imageSmoothingEnabled = false;
   const P = skyPuffs(), dr = (now / 260) % 60;
   ctx.globalAlpha = 0.9; ctx.drawImage(P[1], Math.round(x0 + 40 - dr), y0 + 8, P[1].width * 0.6, P[1].height * 0.6); ctx.drawImage(P[4], Math.round(x0 + 14 - dr * 0.6), y0 + 25, P[4].width * 0.6, P[4].height * 0.6); ctx.globalAlpha = 1;

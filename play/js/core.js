@@ -95,6 +95,8 @@ resetView();
 // Each page load asks for fresh copies (the stamp changes every load), so replaced art always shows after a reload
 // instead of an old copy the browser kept from before.
 const IMGS = {}, IMG_STAMP = D.version + '_' + (window.ZCH_BUILD || Date.now());   // (by build id on the website and app, so the browser can keep them)
+// (the kind of picture by its first byte: FF a jpg, R (RIFF) a lossless WebP, else a png: tools/build_pack.py)
+const packBlob = P => { const b = ASSET_PACK.bytes.subarray(P[0], P[0] + P[1]); return new Blob([b], { type: b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : 'image/png' }); };
 function img(src) {
   if (!src) return null;
   let i = IMGS[src];
@@ -103,7 +105,7 @@ function img(src) {
     i.addEventListener('error', () => { if (++i.tries < 6) setTimeout(() => { i.src = `${src}?v=${IMG_STAMP}&r=${i.tries}`; }, 300 * i.tries); });   // a dropped request tries again
     const P = window.ASSET_PACK && ASSET_PACK.index[src];   // from the pack if it's in there (tools/build_pack.py)
     if (!P && window.ZCH_LIVE) i.crossOrigin = 'anonymous';   // (the app running the website's game, boot.js: an image from the website, asked for so the canvas can still read its pixels)
-    i.src = P ? URL.createObjectURL(new Blob([ASSET_PACK.bytes.subarray(P[0], P[0] + P[1])], { type: src.endsWith('.jpg') ? 'image/jpeg' : 'image/png' })) : src + '?v=' + IMG_STAMP;
+    i.src = P ? URL.createObjectURL(packBlob(P)) : src + '?v=' + IMG_STAMP;
     // C7 (2026-11-27): a picture from the pack lets go of its blob address once it has loaded (or failed, and retries from the
     // server), so the blob's copy of its bytes can be freed; the loaded image itself stays usable for drawing and pixel reads
     if (P) { const url = i.src, drop = () => { i.removeEventListener('load', drop); i.removeEventListener('error', drop); URL.revokeObjectURL(url); }; i.addEventListener('load', drop); i.addEventListener('error', drop); }
@@ -324,7 +326,15 @@ function textMemoOk() {
     M.m.clear(); M.n = 0; M.ts = ts; M.br = br; M.lang = lang; M.dict = dict; M.font = FONT; M.pt = pixText; M.sh = shadeOf;
   }
 }
+// FADING WORDS (2026-12-25): a fade writes a new see-through amount into the colour every frame (0.8371…), so its label was drawn
+// afresh each time, ~0.2 ms, and pushed other labels out of the store. An amount with more than two decimals goes to the nearest
+// 1/20; colours written by hand (0.95) stay exactly as they are.
+function textFade(col) {
+  const i = col.lastIndexOf(','), d = col.indexOf('.', i); if (i < 0 || d < 0 || col.length - d < 5) return col;
+  const a = parseFloat(col.slice(i + 1)); return a >= 0 && a <= 1 ? col.slice(0, i + 1) + Math.round(a * 20) / 20 + ')' : col;
+}
 function text(str, x, y, col = '#fff', size = 10, align = 'center', bold = true) {
+  if (typeof col === 'string' && col.length > 14 && col.charCodeAt(3) === 97) col = textFade(col);
   textMemoOk();
   const M = TEXT_MEMO, s = typeof str === 'string' ? str : String(str), sz = bold ? size : -size;
   let a = M.m.get(col); if (!a) { a = new Map(); M.m.set(col, a); }

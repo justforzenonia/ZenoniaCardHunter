@@ -2,6 +2,36 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225182155",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Paths and lantern signposts now lead from the road to every side zone"
+    },
+    {
+     "kind": "new",
+     "text": "Side zone events: rainbows, a guiding light, strange shrines and greedy thieves above and below the road"
+    },
+    {
+     "kind": "new",
+     "text": "Treasure maps: find one, follow the picture and dig up the chest"
+    },
+    {
+     "kind": "new",
+     "text": "Moon gardens on some nights, and lost animals you can befriend for your farm"
+    },
+    {
+     "kind": "new",
+     "text": "Escort travellers, save broken carts for 30% off, and find the secret merchant"
+    },
+    {
+     "kind": "changed",
+     "text": "Hordes, roaming elites and healing springs now mostly appear in the side zones, marked on your radar"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225173034",
    "items": [
     {

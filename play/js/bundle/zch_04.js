@@ -4544,12 +4544,13 @@ function* paintOverworldSteps(g, X0, X1, H, fl = null) {
       if (q !== r) { mapShore(g, q, 'left'); mapShore(g, q, 'right'); }   // a stacked map stands in open water all round
       else { if (i === 0) mapShore(g, q, 'left'); if (i === REGIONS.length - 1) mapShore(g, q, 'right'); }
     }
+    const laid = typeof sidePathPaint === 'function' && sidePathPaint(g, r, X0, X1);   // (the whole way from the road, in the land's own road tiles: sidepaths.js)
     for (const u of r.subs || []) if (u.path && u.path.length) {   // the way to a side area: a worn trail through the carved
       const xs = u.path.map(q => q[0]), x0 = Math.min(...xs) * T, w = (Math.max(...xs) - Math.min(...xs) + 1) * T;   // tiles on land,
       const inMap = (R, y) => y >= R.oy && y < R.oy + R.h;                                                              // a stone bridge
       const rows = [...new Set(u.path.map(q => q[1]))].sort((a, b) => a - b), wet = rows.filter(y => !inMap(r, y) && !inMap(u, y));   // over the water
       for (const R of [r, u]) {   // the trail on each bank (grass lands only: elsewhere the map's own floor shows)
-        const ry = rows.filter(y => inMap(R, y)); if (!ry.length || R.tileset !== 1) continue;
+        const ry = rows.filter(y => inMap(R, y)); if (laid || !ry.length || R.tileset !== 1) continue;
         vTrail(g, x0, Math.min(...ry) * T, w, (Math.max(...ry) - Math.min(...ry) + 1) * T, wet.length && Math.min(...ry) > wet[0] ? 'top' : 'bottom');
       }
       if (r.tileset === ISLES.ts) {   // over the whole way up: the islands' gaps leave sky inside the maps as well

@@ -53,6 +53,7 @@ function placeProp(w, R, bank, avoid, shared) {
     const tx = Math.floor(x / T), ty = Math.floor(y / T);
     if (WILDS.bridges.some(b => b && tx >= b.x0 - 3 && tx <= b.x1 + 3 && ty >= b.y - 2 && ty <= b.y + bridgeRows(b) + 1)) continue;
     if ((R.subs || []).some(u => (u.path || []).some(([px, py]) => Math.abs(px - tx) <= 2 && Math.abs(py - ty) <= 2))) continue;   // nor on the plank bridge to a stacked map
+    if (typeof sideSignNear === 'function' && sideSignNear(R, x, y)) continue;   // nor in front of a side zone's signpost (sidepaths.js)
     if (onDeck(w, x, y)) continue;   // never on plank bridges, rail tracks or grates
     if (cliffGround(R, x, y)) continue;   // nor up on brown cliff tops in the green lands
     { const M = regMap(R), lx = Math.floor(x / T) - R.ox, ly = Math.floor(y / T) - R.oy;   // nor on (walkable, shallow) water

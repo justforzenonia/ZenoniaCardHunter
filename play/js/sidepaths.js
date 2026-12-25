@@ -1,0 +1,168 @@
+'use strict';
+// THE WAYS TO THE SIDE ZONES (2026-12-25, the user: "a better path that leads to side zones to show theres more to explore on the map").
+// The way to the Heights or the Depths was a short strip of sand by its bridge, joined to nothing (none at all in the snow and the desert).
+//   ROAD   it now branches off the area's own road, winds round the trees to the bridge and runs on a little way inside. Laid in each land's
+//          own road tiles: map 088's sandy road in the green lands (the rules of hearth088.js), the frost cobbles in the snow (frostroad.js),
+//          the brick road (tiles 4-6, 14-16, 24-26) in the desert, the pale blue paving (26-29, 36-39, 56-59) on the cloud islands.
+//   SIGN   a small signpost with a lantern where it leaves the road: an arrow up or down, and beside it what waits there.
+// Only the picture changes: nothing here is solid and no ground opens or closes. Painted with the maps (world.js, paintOverworldSteps s2).
+const SPATH = { on: true, inside: 9, near: 96, bend: 2.4 };
+const spHash = (x, y) => { let h = (x * 374761393 + y * 668265263) >>> 0; h = ((h ^ (h >>> 13)) * 1274126177) >>> 0; return (h ^ (h >>> 16)) / 4294967296; };
+// gentle bends: a smooth noise the route prefers to follow
+const spBend = (x, y) => { const s = 5, X = Math.floor(x / s), Y = Math.floor(y / s), fx = x / s - X, fy = y / s - Y, m = (a, b, k) => a + (b - a) * k; return m(m(spHash(X, Y), spHash(X + 1, Y), fx), m(spHash(X, Y + 1), spHash(X + 1, Y + 1), fx), fy); };
+const spKind = ts => ts === 1 ? 'sand' : ts === 6 ? 'cobble' : ts === 3 ? 'brick' : ts === ISLES.ts ? 'cloud' : null;
+// one map as a grid: what is open, what stands there, what is road already
+function spGrid(q) {
+  if (q.spG) return q.spG; const M = MAPS[q.map], W = M.w, H = M.h, stand = new Uint8Array(W * H), under = new Uint8Array(W * H), road = new Uint8Array(W * H), A = M.tileset === 1 && map088(M) ? bank088Art() : null;
+  for (const [b, f, x, y] of M.objB || []) {
+    const r = objRec(pad3(b), typeof wholeTree === 'function' ? wholeTree(pad3(b), f) : f); if (!r) continue; const x0 = x + r[4], y0 = y + r[5], x1 = x0 + r[2], y1 = y0 + r[3];
+    const mark = (a, ax, ay, bx, by) => { for (let ty = Math.max(0, Math.floor(ay / T)); ty <= Math.min(H - 1, Math.floor((by - 1) / T)); ty++) for (let tx = Math.max(0, Math.floor(ax / T)); tx <= Math.min(W - 1, Math.floor((bx - 1) / T)); tx++) a[ty * W + tx] = 1; };
+    mark(under, x0 + 3, y0 + 3, x1 - 3, y1); mark(stand, x0 + 3, Math.max(y0, y1 - 14), x1 - 3, y1);
+  }
+  if (A) for (let i = 0; i < W * H; i++) { const t = (M.ground[i] & 0xff) - 1; if (t >= 0 && A.mat[t] === 'S') road[i] = 1; }
+  if (M.tileset === ISLES.ts) for (let i = 0; i < W * H; i++) { const t = (M.ground[i] & 0xff) - 1; if (t !== 41 && t !== 17 && t !== 19) under[i] = 1; }   // (the clouds' rounded rims: the way keeps to their flat top)
+  const open = (x, y) => { if (x < 0 || y < 0 || x >= W || y >= H) return false; const i = (q.oy + y) * WILDS.w + q.ox + x; return !WILDS.solid[i] && (!WILDS.reach || !!WILDS.reach[i]); };
+  const G = { M, W, H, stand, under, road, open, A }; if (!(M.tileset === 1 && map088(M) && !A)) q.spG = G;   // (not kept while the land's art is still loading)
+  return G;
+}
+// the cheapest way, two tiles wide, from a cell to the first cell `goal` accepts
+// (narrow: only its own cell has to be open, for gaps one tile wide)
+function spRoute(G, sx, sy, goal, narrow) {
+  const { W, H } = G, N = W * H, cost = new Float32Array(N).fill(1e9), prev = new Int32Array(N).fill(-1), done = new Uint8Array(N), Q = [], s = sy * W + sx;
+  const fits = (x, y) => x > 0 && y > 0 && x < W - 2 && y < H - 2 && G.open(x, y) && (narrow || G.open(x + 1, y) && G.open(x, y + 1) && G.open(x + 1, y + 1));
+  const four = (a, i) => a[i] + a[i + 1] + a[i + W] + a[i + W + 1], put = (i, c) => { const k = Math.floor(c); (Q[k] = Q[k] || []).push(i); };
+  cost[s] = 0; put(s, 0);
+  for (let k = 0; k < Q.length; k++) for (let h = 0; Q[k] && h < Q[k].length; h++) {
+    const i = Q[k][h]; if (done[i]) continue; done[i] = 1; const x = i % W, y = (i - x) / W;
+    if (i !== s && goal(x, y)) { const out = []; for (let j = i; j !== s; j = prev[j]) out.push([j % W, Math.floor(j / W)]); out.push([sx, sy]); return out.reverse(); }
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy; if (!fits(nx, ny)) continue; const j = ny * W + nx; if (done[j]) continue;
+      const c = cost[i] + 1 + spBend(nx, ny) * SPATH.bend + four(G.stand, j) * 30 + four(G.under, j) * 1.5; if (c < cost[j]) { cost[j] = c; prev[j] = i; put(j, c); }
+    }
+  }
+  return null;
+}
+// the line people walk through an area with no road of its own: from its west crossing to its east one
+function spWalk(R, G) {
+  if (R.spW) return R.spW; const i = REGIONS.indexOf(R), set = new Uint8Array(G.W * G.H), end = (bd, x, dir) => { if (!bd) return null; const y = bd.y + Math.floor(bridgeRows(bd) / 2) - R.oy; for (let d = 0; d < 14; d++) for (const o of [0, -1, 1, -2, 2]) if (G.open(x + dir * d, y + o) && G.open(x + dir * d + 1, y + o) && G.open(x + dir * d, y + o + 1) && G.open(x + dir * d + 1, y + o + 1)) return [x + dir * d, y + o]; return null; };
+  const a = end(WILDS.bridges[i - 1], 1, 1), b = end(WILDS.bridges[i], G.W - 3, -1), L = a && b ? spRoute(G, a[0], a[1], (x, y) => Math.abs(x - b[0]) <= 1 && Math.abs(y - b[1]) <= 1) : null;
+  for (const [x, y] of L || []) set[y * G.W + x] = 1; return (R.spW = { set, any: !!L });
+}
+// every way out of an area: { P: road cells by map, sign } worked out once
+function spPlan(R) { if (R.spP) return R.spP; const it = R.spJ || spPlanSteps(R); while (!it.next().done); R.spJ = null; return R.spP; }
+function* spPlanSteps(R) {
+  const out = new Map(), signs = [], put = (q, x, y) => { let S = out.get(q); if (!S) out.set(q, S = new Set()); const G = spGrid(q); if (x >= 0 && y >= 0 && x < G.W && y < G.H) S.add(y * G.W + x); };
+  const wide = (q, L) => { for (const [x, y] of L) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (spGrid(q).open(x + dx, y + dy)) put(q, x + dx, y + dy); };
+  spGrid(R); yield; if (spKind(R.tileset) !== 'sand') { spWalk(R, spGrid(R)); yield; }
+  for (const u of R.subs || []) {
+    if (!u.path || !u.path.length) continue; const xs = u.path.map(p => p[0]), ys = u.path.map(p => p[1]), gx = Math.min(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), G = spGrid(R), g2 = spGrid(u);
+    for (const [x, y] of u.path) for (const q of [R, u]) if (y >= q.oy && y < q.oy + q.h && x >= q.ox && x < q.ox + q.w) for (const dx of x === gx ? [0, 1] : [0]) put(q, x + dx - q.ox, y - q.oy);
+    yield;
+    // to the road
+    const sx = gx - R.ox, sy = (u.below ? y0 - 2 : y1 + 1) - R.oy, isRoad = (x, y) => G.road[y * G.W + x] && G.open(x, y);
+    const anyRoad = G.road.includes(1), toRoad = (x, y) => isRoad(x, y) || isRoad(x + 1, y) || isRoad(x, y + 1) || isRoad(x + 1, y + 1); let L = null;
+    for (const nar of [false, true]) if (!L) L = anyRoad ? spRoute(G, sx, sy, toRoad, nar) : null;
+    if (!L) { const K = spWalk(R, G); const near = (x, y) => K.set[y * G.W + x] === 1; L = K.any && (spRoute(G, sx, sy, near) || spRoute(G, sx, sy, near, true)) || null; }
+    if (L) wide(R, L);
+    // a little way inside, towards the middle
+    const ix = gx - u.ox, iy = (u.below ? y1 + 1 : y0 - 2) - u.oy, cx = u.w / 2, cy = u.h / 2, mid = (x, y) => Math.hypot(x - cx, y - cy) < 5, I = spRoute(g2, ix, iy, mid) || spRoute(g2, ix, iy, mid, true);
+    if (I) wide(u, I.slice(0, SPATH.inside)); u.spIn = I ? Math.min(I.length, SPATH.inside) : 0; u.spLen = L ? L.length : 0;
+    signs.push({ R, u, L: L || [[sx, sy]] });
+  }
+  yield;
+  // (no piece is road on two opposite sides: such a one-cell gap is road)
+  for (const [q, S] of out) { const G = spGrid(q), on = (x, y) => x >= 0 && y >= 0 && x < G.W && y < G.H && (S.has(y * G.W + x) || !!G.road[y * G.W + x]); for (let n = 0; n < 2; n++) for (const i of [...S]) { const x = i % G.W, y = (i - x) / G.W; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (!on(nx, ny) && on(nx + dx, ny + dy) && G.open(nx, ny)) S.add(ny * G.W + nx); } } }
+  // the signs: beside the path, close to where it leaves the road, on open ground with nothing over it
+  const spots = [];
+  for (const { u, L } of signs) {
+    const G = spGrid(R), S = out.get(R) || new Set(), crate = (x, y) => { const w = typeof GAME !== 'undefined' && GAME && GAME.world, X = (R.ox + x) * T + 8, Y = (R.oy + y) * T + 14; return !!(w && w.overworld && w.objects.some(o => o.breakable && Math.abs(o.x - X) < 20 && Math.abs(o.y - Y) < 24)); },
+      free = (x, y) => G.open(x, y) && !S.has(y * G.W + x) && !G.road[y * G.W + x] && !G.under[y * G.W + x] && (loose || G.open(x, y - 1) && !G.under[(y - 1) * G.W + x]); let at = null, loose = false;
+    for (loose of [false, true]) for (let k = Math.max(0, L.length - 3); k >= 0 && !at; k--) for (const [dx, dy] of [[2, 0], [-1, 0], [2, 1], [-1, 1], [3, 0], [-2, 0], [0, -1], [0, 2], [3, 1], [-2, 1], [4, 0], [-3, 0], [0, -2], [1, 3]]) { const x = L[k][0] + dx, y = L[k][1] + dy; if (free(x, y) && !crate(x, y) && !spots.some(p => Math.abs(p.x - x) < 3 && Math.abs(p.y - y) < 3)) { at = { x, y }; break; } }
+    if (at) spots.push({ ...at, u, wx: (R.ox + at.x) * T + 8, wy: (R.oy + at.y) * T + 14 });
+  }
+  R.spP = { cells: out, signs: spots };
+}
+// the desert's bricks without the pale sand they are drawn on, so they lie on any of its sands
+let SP_BRICK = null;
+function spBrick(ts) {
+  if (SP_BRICK) return SP_BRICK; const c = document.createElement('canvas'); c.width = ts.width; c.height = ts.height; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(ts, 0, 0);
+  const px = t => g.getImageData((t % 16) * T, Math.floor(t / 16) * T, T, T), key = (d, k) => (d[k] << 16) | (d[k + 1] << 8) | d[k + 2], sand = new Set(), cut = {}; { const d = px(11).data; for (let k = 0; k < d.length; k += 4) sand.add(key(d, k)); }
+  return (SP_BRICK = t => { if (cut[t]) return cut[t]; const id = px(t), D0 = id.data; if (t !== 15) for (let k = 0; k < D0.length; k += 4) if (sand.has(key(D0, k))) D0[k + 3] = 0; const o = document.createElement('canvas'); o.width = o.height = T; o.getContext('2d').putImageData(id, 0, 0); SOFT_ART.add(o); return (cut[t] = o); });
+}
+// painted with the area; true when it has laid the ways (world.js then leaves its short strips out)
+function sidePathPaint(g, R, X0 = -1e9, X1 = 1e9) {
+  if (!SPATH.on || !(R.subs || []).length) return false; const kind = spKind(R.tileset); if (!kind) return false;
+  const plan = spPlan(R);
+  for (const [q, S] of plan.cells) {
+    if (spKind(q.tileset) !== kind) continue; const seen = x => (q.ox + x + 1) * T > X0 && (q.ox + x) * T < X1, G = spGrid(q), M = G.M, W = G.W, H = G.H, X = x => (q.ox + x) * T, Y = y => (q.oy + y) * T, p = (x, y) => x >= 0 && y >= 0 && x < W && y < H && S.has(y * W + x), on = (x, y) => p(x, y) || (x >= 0 && y >= 0 && x < W && y < H && G.road[y * W + x] === 1);
+    const ends = y => (y < 0 && q.oy > R.oy) || (y >= H && q.oy < R.oy) || (q === R && (y < 0 || y >= H));   // (off the map's edge the bridge goes on: no brick or cobble rim there)
+    if (kind === 'cloud') {   // (only on the cloud's flat top: its rounded rim and the bridge stay as they are)
+      const ts = tilesetImg(q.tileset); if (!ts) return false; const flat = i => { const t = (M.ground[i] & 0xff) - 1; return t === 41 || t === 17 || t === 19; }, c = (x, y) => p(x, y) && flat(y * W + x);
+      for (const i of S) { const x = i % W, y = (i - x) / W; if (!seen(x) || !flat(i)) continue; const n = c(x, y - 1), s = c(x, y + 1), w = c(x - 1, y), e = c(x + 1, y), k = !w ? 0 : !e ? 3 : 1 + (x & 1), t = !n ? 26 + k : !s ? 56 + k : k === 0 || k === 3 ? 36 + k : (y & 1 ? 37 : 47) + (x & 1); g.drawImage(ts, (t % 16) * T, Math.floor(t / 16) * T, T, T, X(x), Y(y), T, T); }
+      continue;
+    }
+    if (kind === 'brick') {
+      const ts = tilesetImg(q.tileset); if (!ts) return false; const cut = spBrick(ts);
+      for (const i of S) { const x = i % W; if (!seen(x)) continue; const y = (i - x) / W, n = p(x, y - 1) || ends(y - 1), s = p(x, y + 1) || ends(y + 1), w = p(x - 1, y), e = p(x + 1, y), t = (!n ? 4 : !s ? 24 : 14) + (!w ? 0 : !e ? 2 : 1); g.drawImage(cut(t), X(x), Y(y)); }
+      continue;
+    }
+    const near = new Set(); for (const i of S) { const x = i % W, y = (i - x) / W; if (!seen(x) && !seen(x - 1) && !seen(x + 1)) continue; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = x + dx, ny = y + dy; if (nx >= 0 && ny >= 0 && nx < W && ny < H && !on(nx, ny)) near.add(ny * W + nx); } }
+    if (kind === 'cobble') {
+      const ts = tilesetImg(q.tileset); if (!ts || typeof froadArt !== 'function') return false; const cut = froadArt(ts).cutOf, mix = (a, b, x, y) => spHash(x, y) < 0.5 ? a : b;
+      for (const i of S) { const x = i % W, y = (i - x) / W; if (seen(x)) g.drawImage(cut(FROAD.core), X(x), Y(y)); }
+      for (const i of near) {
+        const x = i % W, y = (i - x) / W, n = p(x, y - 1), s = p(x, y + 1), w = p(x - 1, y), e = p(x + 1, y); let t = null;
+        if (s && e) t = 97; else if (s && w) t = 96; else if (n && e) t = 95; else if (n && w) t = 94; else if (s) t = mix(67, 68, x, y); else if (n) t = mix(77, 78, x, y); else if (e) t = mix(99, 101, x, y); else if (w) t = mix(98, 100, x, y);
+        else if (p(x + 1, y + 1)) t = 66; else if (p(x - 1, y + 1)) t = 69; else if (p(x + 1, y - 1)) t = 76; else if (p(x - 1, y - 1)) t = 79;
+        if (t != null) g.drawImage(cut(t), X(x), Y(y));
+      }
+      continue;
+    }
+    const A = G.A; if (!A) return false; const tile = (im, t, x, y, flip) => { if (!flip) { g.drawImage(im, (t % 16) * T, Math.floor(t / 16) * T, T, T, X(x), Y(y), T, T); return; } g.save(); g.translate(X(x), Y(y) + T); g.scale(1, -1); g.drawImage(im, (t % 16) * T, Math.floor(t / 16) * T, T, T, 0, 0, T, T); g.restore(); };
+    for (const i of S) { const x = i % W, y = (i - x) / W; if (!G.road[i] && seen(x)) tile(A.ts, H088.road[spHash(x, y) < 0.5 ? 0 : 1], x, y); }
+    for (const i of near) {
+      const x = i % W, y = (i - x) / W, gt = (M.ground[i] & 0xff) - 1; if (gt < 0 || A.mat[gt] !== 'G') continue;   // (only grass takes a sandy edge: never a cliff, water or a wall's foot)
+      const n = on(x, y - 1), s = on(x, y + 1), w = on(x - 1, y), e = on(x + 1, y); let t = null, flip = false;
+      if (s && e) t = 95; else if (s && w) t = 92; else if (n && (e || w)) { t = e ? 95 : 92; flip = true; }
+      else if (s) t = x % 2 ? 93 : 94; else if (n) t = x % 2 ? 83 : 84; else if (e) t = y % 2 ? 89 : 99; else if (w) t = y % 2 ? 88 : 98;
+      else if (on(x + 1, y + 1)) t = 86; else if (on(x - 1, y + 1)) t = 87; else if (on(x + 1, y - 1)) t = 96; else if (on(x - 1, y - 1)) t = 97;
+      if (t == null) continue; tile(A.ts, t, x, y, flip); const ov = (M.overlay[i] & 0xff) - 1; if (ov >= 0) tile(A.over, ov, x, y);
+    }
+  }
+  return true;
+}
+// is this spot right by one of the signposts? (crates keep off it: props.js placeProp)
+const sideSignNear = (R, x, y) => !!R.spP && R.spP.signs.some(s => Math.abs(s.wx - x) < 22 && Math.abs(s.wy - y) < 26);
+// THE ROUTES ARE WORKED OUT AHEAD, a step an idle call, before the ground they lie on is painted (one area in one go could cost a phone a frame or two)
+{ const idle = bgIdlePaint; bgIdlePaint = function (dl) {
+  const Q = BG_IDLE, bg = Q.bg;
+  if (SPATH.on && bg && bg === OVERWORLD_BG && waterRef() && !bank088Wait() && bgShown(bg) && !bgMenuWait(bg, Q.cam, Q.vw)) {
+    const ch = bgIdleNext(bg, Q.cam, Q.vw), R = ch && REGIONS.find(r => !r.spP && (r.subs || []).length && r.ox * T < ch.x + ch.w + 4 * T && (r.ox + r.w) * T > ch.x - 4 * T);
+    if (R) { Q.id = 0; try { const t0 = performance.now(); R.spJ = R.spJ || spPlanSteps(R); do { if (R.spJ.next().done) { R.spJ = null; break; } } while (performance.now() - t0 < 1.5); } catch (e) { R.spJ = null; R.spP = { cells: new Map(), signs: [] }; console.warn('sidepaths', e); } bgIdleAsk(); return; }
+  }
+  return idle(dl);
+}; }
+// the signpost, in the crates' browns: a board with an arrow, and a little lantern on its arm
+const SP_SIGN = {};
+function spSign(below) {
+  if (SP_SIGN[below]) return SP_SIGN[below]; const c = document.createElement('canvas'); c.width = 26; c.height = 32; const g = c.getContext('2d'), f = (col, ...r) => { g.fillStyle = col; g.fillRect(...r); };
+  f('#3a200e', 9, 3, 5, 29); f('#8a5428', 10, 4, 3, 27); f('#a8682e', 10, 4, 1, 27); f('#5a3416', 12, 4, 1, 27);
+  f('#3a200e', 1, 7, 20, 13); f('#a8682e', 2, 8, 18, 11); f('#c8884a', 2, 8, 18, 2); f('#7a4820', 2, 13, 18, 1); f('#7a4820', 2, 18, 18, 1); f('#5a3416', 3, 9, 1, 1); f('#5a3416', 18, 9, 1, 1); f('#5a3416', 3, 17, 1, 1); f('#5a3416', 18, 17, 1, 1);
+  const rows = [[10, 2], [9, 4], [8, 6], [7, 8]]; rows.forEach(([x, w], i) => { const y = below ? 16 - i : 10 + i; f('#5a3416', x - 1, y, w + 2, 1); f('#fff0c0', x, y, w, 1); });
+  f('#3a200e', 13, 3, 9, 2); f('#8a5428', 13, 3, 8, 1); f('#3a200e', 20, 5, 1, 2); f('#2a1a10', 18, 7, 6, 7); f('#ffd860', 19, 8, 4, 5); f('#fff6c8', 20, 9, 2, 3); f('#6a4a20', 18, 7, 6, 1); f('#6a4a20', 18, 13, 6, 1);
+  return (SP_SIGN[below] = c);
+}
+function drawSideSigns(w, now, items) {
+  const p = w.player, here = regionIndexAt(p.x), night = nightK(GAME.profile);
+  for (const i of [here - 1, here, here + 1]) {
+    const R = REGIONS[i]; if (!R || R.zone < 0 || !(R.subs || []).length || (typeof isGoddessTown === 'function' && isGoddessTown(R))) continue; if (!R.spP && !SPATH.on) continue;
+    for (const s of spPlan(R).signs) {
+      if (Math.abs(s.wx - p.x) > 440 || Math.abs(s.wy - p.y) > 320) continue; const x = Math.round(s.wx), y = Math.round(s.wy);
+      items.push({ y, draw: () => { plOval(x, y - 1, 7, 2.5, 'rgba(0,0,0,0.24)'); ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(spSign(!!s.u.below), x - 12, y - 32); ctx.restore(); } });
+      if (night > 0.05) swGlow(w, x + 9, y - 22, 26, '#ffd070', 0.5 * night);
+      if (Math.hypot(s.wx - p.x, s.wy - p.y) < SPATH.near && !GAME.menu && !GAME.banner) { const done = (GAME.profile.sideCache || {})[sideKey(R, s.u)] === sideToday(GAME.profile); worldTagLate(w, [[s.u.below ? 'THE DEPTHS' : 'THE HEIGHTS', '#ffe9a8', 7.5], [s.u.below ? 'stronger foes' + (done ? '' : ' · rich treasure') : 'gentle foes' + (done ? '' : ' · a supply chest'), s.u.below ? '#ffb8a0' : '#c8f0c0', 7]], x, y - 48); }
+    }
+  }
+}
+const worldTagLate = (w, L, x, y) => (w.nightDraw = w.nightDraw || []).push(() => worldTag(L, x, y));
+{ const ds = drawSideShrines; drawSideShrines = (w, now, items) => { const r = ds(w, now, items); try { if (w.overworld && !w.interior) drawSideSigns(w, now, items); } catch (e) { if (!drawSideSigns.warned) { drawSideSigns.warned = true; console.warn('sidepaths', e); } } return r; }; }

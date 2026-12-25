@@ -1821,14 +1821,17 @@ function gcClose(game, m, d = 0) {
 // level is the level it's at, goes up to level 10, each level getting harder"). Shiren, Goddess of Trials, stands before the stained
 // glass in every raid room. Level 1 is the raid as it was; each level gives the Behemoth more health and stronger, quicker attacks
 // (OR_LV and orLvX in onlineraid.js, used in orStartFight). The room's host chooses, friends can look. A change clears everybody's
-// READY, so nobody goes in at a level they did not see. A new room starts at level 1; the level stays from fight to fight, and goes
-// with the room when another hunter takes it over. pr.oraid.top: the highest level this hunter has beaten.
-const RLV = { at: { x: 272, y: 206 }, near: 30, col: '#ffb0a8', win: { x: 96, y: 44, w: 448, h: 262 },
+// READY, so nobody goes in at a level they did not see. The level stays from fight to fight, and goes
+// with the room when another hunter takes it over. A new room starts at the level its host set last (the same day, the user: "it remembers the
+// raid level you set, increase to level 15"): pr.oraid.lv. R.rlPick: chosen in this very room, so orMerge leaves a lone host here; a level
+// that was only remembered does not keep hunters apart. pr.oraid.top: the highest level this hunter has beaten.
+const RLV = { at: { x: 272, y: 206 }, near: 30, col: '#ffb0a8', win: { x: 96, y: 36, w: 448, h: 278 },
   says: ['How brave are you today, hunter?', 'The Behemoth listens to me. A little.', 'Rest first, if you need to. I will wait.', 'Every trial ends. So will this one.'] };
 GODDESSES.raid = ['Shiren', 'Goddess of Trials', '']; GODDESS_HUE.raid = 0.0;
 const rlvLevel = game => { const V = orView(game); return (V && V.rl) || 1; };
 const rlvWait = game => { const V = orView(game); return !!V && V.ph === 'wait' && !V.resume && !orArena(game); };
-const rlvCol = l => (l <= 1 ? OR_BOSS.col : mixCol(l <= 5 ? '#8fffb0' : '#ffd23f', l <= 5 ? '#ffd23f' : '#ff5a4a', l <= 5 ? (l - 2) / 3 : (l - 5) / 5));
+const rlvKept = pr => Math.max(1, Math.min(OR_LV.max, Math.floor(orState(pr).lv) || 1));
+const rlvCol = l => (l > 10 ? mixCol('#ff5a4a', '#c878ff', (l - 10) / 5) : l <= 1 ? OR_BOSS.col : mixCol(l <= 5 ? '#8fffb0' : '#ffd23f', l <= 5 ? '#ffd23f' : '#ff5a4a', l <= 5 ? (l - 2) / 3 : (l - 5) / 5));
 
 // (her red, softened once: the recolouring makes it a pure, glaring red)
 let rlvSoftBank = null;
@@ -1867,15 +1870,15 @@ const rlvNear = w => { const p = w && w.player; return !!p && !w.oraArena && !p.
   };
 }
 
-// ---- her window: ten levels, what the chosen one does, one button
+// ---- her window: fifteen levels, what the chosen one does, one button
 function rlvMenu(game) { return { type: 'orlevel', tab: 0, cur: rlvLevel(game) - 1, t: 0 }; }
 const rlvTab = i => ({ x: RLV.win.x + 150 + i * 93, y: RLV.win.y + 14, w: 90, h: 20 });
-const rlvCell = i => ({ x: RLV.win.x + 150 + (i % 5) * 56, y: RLV.win.y + 42 + Math.floor(i / 5) * 42, w: 50, h: 36 });
+const rlvCell = i => ({ x: RLV.win.x + 150 + (i % 5) * 56, y: RLV.win.y + 42 + Math.floor(i / 5) * 35, w: 50, h: 31 });
 const rlvGo = () => ({ x: RLV.win.x + 150, y: RLV.win.y + RLV.win.h - 40, w: 188, h: 22 });
 const rlvShut = () => ({ x: RLV.win.x + 346, y: RLV.win.y + RLV.win.h - 40, w: 80, h: 22 });
 function rlvSet(game, l) {
   const R = game.world && game.world.oraid; if (!orHost(game) || !R || R.ph !== 'wait' || R.goAt || R.resume) return false;
-  l = Math.max(1, Math.min(OR_LV.max, l)); if (l === (R.rl || 1)) return true;
+  l = Math.max(1, Math.min(OR_LV.max, l)); orState(game.profile).lv = l; R.rlPick = true; game.save(); if (l === (R.rl || 1)) return true;
   const any = Object.keys(R.ready).length; R.rl = l; R.ready = {}; R.cd = 0; R.go = false;
   orSay(game, `RAID LEVEL ${l}${any ? ' · press READY again' : ''}`); return true;
 }
@@ -1887,7 +1890,7 @@ function updateRlv(game, m, dt) {
   for (let i = 0; i < 3; i++) { const Q = rlvTab(i); if (clicked(Q.x, Q.y, Q.w, Q.h)) { m.tab = i; mouse.click = false; } }
   if (hit('KeyQ')) m.tab = (m.tab + 2) % 3; else if (hit('Tab', 'KeyE')) m.tab = (m.tab + 1) % 3;
   if (m.tab) { if (k.ok || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; (m.tab === 2 ? zcBuyOrUse : xcBuyOrUse)(game); } return; }
-  if (k.l) m.cur = (m.cur + 9) % 10; if (k.r) m.cur = (m.cur + 1) % 10; if (k.u || k.d) m.cur = (m.cur + 5) % 10;
+  const N = OR_LV.max; if (k.l) m.cur = (m.cur + N - 1) % N; if (k.r) m.cur = (m.cur + 1) % N; if (k.u) m.cur = (m.cur + N - 5) % N; if (k.d) m.cur = (m.cur + 5) % N;
   for (let i = 0; i < OR_LV.max; i++) { const C = rlvCell(i); if (clicked(C.x, C.y, C.w, C.h)) { m.cur = i; mouse.click = false; } }
   if (host && (k.ok || clicked(B.x, B.y, B.w, B.h))) { mouse.click = false; if (rlvSet(game, m.cur + 1)) { if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.closeMenu(); } }
 }
@@ -1906,11 +1909,11 @@ function drawRlv(game, m, now) {
     const C = rlvCell(i), n = i + 1, on = i === m.cur, cc = rlvCol(n), hov = hovered(C.x, C.y, C.w, C.h);
     ctx.fillStyle = on ? mixCol(cc, '#1a100a', 0.66) : hov ? 'rgba(74,52,32,0.95)' : 'rgba(30,20,13,0.92)'; rrect(ctx, C.x, C.y, C.w, C.h, 4); ctx.fill();
     ctx.strokeStyle = on ? cc : hexA(cc, 0.45); ctx.lineWidth = on ? 1.6 : 0.9; rrect(ctx, C.x + 0.5, C.y + 0.5, C.w - 1, C.h - 1, 4); ctx.stroke();
-    text(String(n), C.x + C.w / 2, C.y + (n === at || n <= top ? 13 : 18), on ? '#ffffff' : cc, 14);
-    if (n === at) text('NOW', C.x + C.w / 2, C.y + 28, '#ffe9a8', 7); else if (n <= top) text('✓', C.x + C.w / 2, C.y + 28, '#8fffb0', 8);
+    text(String(n), C.x + C.w / 2, C.y + (n === at || n <= top ? 11 : 16), on ? '#ffffff' : cc, 14);
+    if (n === at) text('NOW', C.x + C.w / 2, C.y + 24, '#ffe9a8', 7); else if (n <= top) text('✓', C.x + C.w / 2, C.y + 24, '#8fffb0', 8);
   }
   // what it does
-  const y0 = W.y + 134, x0 = W.x + 150, pc = q => `+${Math.round((orLvX(q, l) - 1) * 100)}%`;
+  const y0 = W.y + 150, x0 = W.x + 150, pc = q => `+${Math.round((orLvX(q, l) - 1) * 100)}%`;
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, x0, y0, 276, 80, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 0.9; rrect(ctx, x0 + 0.5, y0 + 0.5, 275, 79, 5); ctx.stroke();
   text(`LEVEL ${l}`, x0 + 10, y0 + 12, col, 8, 'left'); text(top ? `Highest win: level ${top}` : 'No raid win yet', x0 + 266, y0 + 12, '#c9c1a8', 7, 'right');
   [['Behemoth health', 'hp'], ['Behemoth attack', 'atk'], ['Attack speed', 'haste']].forEach(([s, q], i) => {
@@ -1995,18 +1998,28 @@ function zcBuyOrUse(game) {
     rlvTell(game, 'The Golden Z Coin Card is yours: bag, KEY page', '#ffe27a'); if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.save();
   } });
 }
+// ONE OF EACH FOR A HERO (the same day, the user: "once players buy the Z card or EXP card, unable to buy another one, big sold out
+// sticker"): the red sticker lies over the card she sold, and her button only takes out what yours holds.
+function drawSoldOut(cx, cy, w, h) {
+  const box = (q, col) => { const a = w / 2 - q, b = h / 2 - q; ctx.fillStyle = col; ctx.fillRect(-a + 3, -b, a * 2 - 6, b * 2); ctx.fillRect(-a, -b + 3, a * 2, b * 2 - 6); };
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.12);
+  ctx.save(); ctx.translate(2, 3); box(0, 'rgba(0,0,0,0.5)'); ctx.restore();
+  box(0, '#3a0a0c'); box(1.5, '#fff0d0'); box(4, '#c8242c'); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(-w / 2 + 7, -h / 2 + 4, w - 14, 5);
+  text('SOLD OUT', 0, 1, '#ffffff', h * 0.6); ctx.restore();
+}
 function drawXcShop(game, m, now) {
-  const zc = m.tab === 2, W = RLV.win, pr = game.profile, own = zc ? zcOf(pr) : xcOf(pr), price = zc ? ZC.price : XC.price, x0 = W.x + 150, y0 = W.y + 44, w0 = 276, h0 = 170;
+  const zc = m.tab === 2, W = RLV.win, pr = game.profile, own = zc ? zcOf(pr) : xcOf(pr), price = zc ? ZC.price : XC.price, x0 = W.x + 150, y0 = W.y + 51, w0 = 276, h0 = 170;
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, x0, y0, w0, h0, 5); ctx.fill(); ctx.strokeStyle = hexA(XC.col, 0.45); ctx.lineWidth = 0.9; rrect(ctx, x0 + 0.5, y0 + 0.5, w0 - 1, h0 - 1, 5); ctx.stroke();
   drawXpCard(x0 + 52, y0 + 70, 100, now, zc);
   const tx = x0 + 106; text(zc ? 'Golden Z Coin Card' : 'Golden EXP Card', tx, y0 + 18, '#ffe27a', 9, 'left'); text('KEY ITEM', tx, y0 + 31, '#8fffb0', 7, 'left');
-  wrap(zc ? `Gathers Z coins for summons by itself, even while the game is closed. It holds ${ZC.max}. Open it in your bag to collect them.` : 'Gathers EXP by itself, even while the game is closed. Open it in your bag to absorb the EXP, or leave it for later.', w0 - 116, 7.5).slice(0, 6).forEach((s, i) => text(s, tx, y0 + 46 + i * 12, '#f0e8d8', 7.5, 'left'));
+  if (!own) wrap(zc ? `Gathers Z coins for summons by itself, even while the game is closed. It holds ${ZC.max}. Open it in your bag to collect them.` : 'Gathers EXP by itself, even while the game is closed. Open it in your bag to absorb the EXP, or leave it for later.', w0 - 116, 7.5).slice(0, 6).forEach((s, i) => text(s, tx, y0 + 46 + i * 12, '#f0e8d8', 7.5, 'left'));
   if (own) {
+    text('Yours. She sells one to each hero.', tx, y0 + 114, '#ffe9a8', 7.5, 'left'); drawSoldOut(x0 + w0 / 2, y0 + 72, 224, 46);
     const n = zc ? zcTick(pr) : xcTick(pr), k = clamp(n / (zc ? ZC.max : xcMax(pr)), 0, 1), full = zc ? zcFull(pr) : xcFull(pr);
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x0 + 12, y0 + 136, w0 - 24, 7); ctx.fillStyle = XC.col; ctx.fillRect(x0 + 12, y0 + 136, Math.round((w0 - 24) * k), 7);
     text(zc ? `${n} / ${ZC.max} Z coins inside` : `${n.toLocaleString('en-US')} EXP inside`, x0 + 12, y0 + 155, '#ffffff', 7.5, 'left'); text(full ? 'FULL' : `full in ${zc ? zcLeft(pr) : xcLeft(pr)}`, x0 + w0 - 12, y0 + 155, '#ffe9a8', 7.5, 'right');
   } else {
-    text(zc ? `Full in 8 hours: ${ZC.max} Z coins` : 'Full in 8 hours: one whole level bar', x0 + w0 / 2, y0 + 137, '#c9c1a8', 7);
+    text(zc ? `Full after eight hours: ${ZC.max} Z coins` : 'Full after eight hours: one whole level bar', x0 + w0 / 2, y0 + 137, '#c9c1a8', 7);
     const s = `${price} R`, b = `you have ${rTok(pr)}`; drawRTok(x0 + 22, y0 + 154, 13); text(s, x0 + 32, y0 + 154.5, rTok(pr) >= price ? '#ffd23f' : '#ff9a8a', 9, 'left'); text(b, x0 + w0 - 12, y0 + 154.5, '#e8e2cf', 7.5, 'right');
   }
   popupButton({ ...rlvGo(), label: own ? (zc ? 'COLLECT THE COINS  [Enter]' : 'ABSORB THE EXP  [Enter]') : `BUY · ${price} R  [Enter]`, primary: !!own || rTok(pr) >= price, col: XC.col }, now);
@@ -2118,6 +2131,223 @@ function gwSign(a) {
   drawNameplate = function (a, y, now) {
     if (!gwLocked(a) || !a.wardNeed) return base.apply(this, arguments);
     a.plateBox = null; const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => gwSign(a));
+  };
+}
+
+;
+// ==== js/shardshop.js ====
+'use strict';
+// SHARDS FROM THE GODDESS (2026-12-25, the user: "able to trade gold or souls for shards when talking to goddess, price accordingly").
+// A SHARDS tab in the store of every goddess of the Wilds: red, blue or green shards of the Great Constellation (constellation.js), 1, 5
+// or 10 at a time. Dream stars are not sold: they stay a prize.
+// The price, for ONE shard (the same day, the user: "this is end game they should cost alot for 1 and add ability to trade souls and food
+// items off any kind 1000 of any kind for 1"; the first try, 1,000 G or 30 Souls each, was far too cheap): 50,000 G, or 1,500 Souls (a summon
+// coin is 40 Souls or 1,250 G, so about the same), or 1,000 of any one food, from the bag and My Chest together. No daily limit.
+// Traveller's Luck adds nothing to bought shards.
+const SHSH = { gold: 50000, souls: 1500, food: 1000, n: [1, 5, 10], ks: ['a', 'g', 'l'], pays: ['gold', 'souls', 'food'] };
+const SHSH_TAB = GD.tabs.push('SHARDS') - 1;
+const shY = () => GD.y + 46;
+const shPay = i => [gdX0() + i * (gdW() + 4) / 3, shY() + 38, (gdW() + 4) / 3 - 4, 20];
+const shRow = i => [gdX0(), shY() + 64 + i * 34, gdW(), 30];
+const shNum = i => [gdX0() + 92 + i * 85, shY() + 168, 81, 20];
+const shArrow = i => [i ? gdX0() + gdW() - 34 : gdX0(), shY() + 194, 34, 24];   // the food before and after
+const shBuy = () => ({ x: gdX0() + gdW() / 2 - 100, y: shY() + 227, w: 200, h: 24 });
+const shWay = m => SHSH.pays[m.shP || 0];
+const shCost = m => SHSH.n[m.shN || 0] * SHSH[shWay(m)];
+// every food you have (crops, dishes, meat, fish; never seeds, tools or rare things), the biggest pile first; what is picked stays picked while there is any
+const shFoodHave = (pr, f) => itemCount(pr, f) + ((pr.pantry || {})[f] || 0);
+const shFoods = pr => [...new Set([...Object.keys(pr.items || {}), ...Object.keys(pr.pantry || {})])].filter(f => ITEMS[f] && ['crop', 'food'].includes(ITEMS[f].kind) && shFoodHave(pr, f) > 0).sort((a, b) => shFoodHave(pr, b) - shFoodHave(pr, a) || (a < b ? -1 : 1));
+const shFood = (pr, m) => { const L = shFoods(pr); if (!L.includes(m.shF)) m.shF = L[0] || null; return m.shF; };
+const shSum = (v, way, f) => `${v.toLocaleString('en-US')} ${way === 'gold' ? 'G' : way === 'souls' ? 'Souls' : f ? matName(f) : 'of one food'}`;
+const shHas = (pr, way, f) => (way === 'food' ? (f ? shFoodHave(pr, f) : 0) : pr[way] || 0);
+const shName = (k, n) => (n === 1 ? GC_TY[k].sh.slice(0, -1) : GC_TY[k].sh).toLowerCase();
+function shStep(pr, m, d) { const L = shFoods(pr); if (L.length) m.shF = L[(L.indexOf(shFood(pr, m)) + d + L.length) % L.length]; }
+function shAsk(game, m) {
+  const pr = game.profile, k = SHSH.ks[m.cur || 0], T = GC_TY[k], n = SHSH.n[m.shN || 0], way = shWay(m), f = way === 'food' ? shFood(pr, m) : null, cost = shCost(m), have = shHas(pr, way, f);
+  if (have < cost) { game.toast(way === 'food' && !f ? 'No food in your bag or chest to trade' : `${n} ${shName(k, n)}: ${shSum(cost, way, f)} (you have ${have.toLocaleString('en-US')})`, '#ff8a8a'); return; }
+  zAsk({ title: n === 1 ? 'TRADE FOR THIS SHARD?' : 'TRADE FOR THESE SHARDS?', name: `${n} ${shName(k, n)} for ${shSum(cost, way, f)}`, nameCol: T.hi, lines: [`You will have ${(have - cost).toLocaleString('en-US')} left.`, 'For your Great Constellation.'], yes: 'TRADE', no: 'KEEP', col: T.hi,
+    onYes: () => shGive(game, k, n, way, f, cost) });
+}
+function shGive(game, k, n, way, f, cost) {
+  const pr = game.profile, T = GC_TY[k]; if (!pr || !gcStage(pr) || shHas(pr, way, f) < cost) return false;
+  gcHello(game);
+  if (way !== 'food') pr[way] -= cost;
+  else { const bag = Math.min(cost, itemCount(pr, f)), rest = cost - bag; if (bag) addItem(pr, f, -bag); if (rest) { pr.pantry[f] -= rest; if (pr.pantry[f] <= 0) delete pr.pantry[f]; } }
+  gcOf(pr).sh[k] += n;
+  const w = game.world, p = w && w.player; if (p) w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: T.hi });
+  if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock();
+  game.toast(`+${n} ${shName(k, n)}: light stars on the STARS tab of your bag`, T.hi);
+  if (game.net) game.net.profDirty = true; game.save(); return true;
+}
+{
+  const base = updateGoddess;
+  updateGoddess = (game, m, ...a) => {
+    // (a confirm panel, the sell list and the farm's own goddess come first)
+    if (m.farmGod || ZASK.cur || AS.ui) return base(game, m, ...a);
+    const tab = m.tab || 0;
+    // (SELL's own E goes back to the first tab: from it, E steps on to this one)
+    if (tab === SHSH_TAB - 1 && hit('KeyE', 'Tab', 'ArrowRight', 'KeyD')) { m.tab = SHSH_TAB; m.cur = 0; return; }
+    if (tab !== SHSH_TAB) return base(game, m, ...a);
+    if (!goddessStone(game, m)) { game.closeMenu(); return; }
+    const k = navInput(); if (k.back) { game.closeMenu(); return; }
+    if (hit('KeyE', 'Tab') || k.r) { m.tab = 0; m.cur = 0; return; }
+    if (hit('KeyQ') || k.l) { m.tab = SHSH_TAB - 1; m.cur = 0; return; }
+    for (let i = 0; i < GD.tabs.length; i++) { const T = gdTab(i); if (clicked(T.x, T.y, T.w, T.h)) { m.tab = i; m.cur = 0; return; } }
+    if (!gcStage(game.profile)) return;
+    if (k.u) m.cur = (m.cur + 2) % 3; if (k.d) m.cur = (m.cur + 1) % 3;
+    if (hit('KeyG')) m.shP = ((m.shP || 0) + 1) % 3; if (hit('KeyN')) m.shN = ((m.shN || 0) + 1) % 3;
+    if (shWay(m) === 'food') { if (hit('KeyF')) shStep(game.profile, m, 1); for (const i of [0, 1]) if (clicked(...shArrow(i))) { shStep(game.profile, m, i ? 1 : -1); return; } }
+    for (let i = 0; i < 3; i++) { if (clicked(...shPay(i))) m.shP = i; if (clicked(...shRow(i))) m.cur = i; if (clicked(...shNum(i))) m.shN = i; }
+    const B = shBuy(); if (k.ok || clicked(B.x, B.y, B.w, B.h)) shAsk(game, m);
+  };
+}
+// a flat chip of her store: lit when chosen
+function shChip([x, y, w, h], label, on, col) {
+  ctx.fillStyle = on ? '#6a4a1c' : hovered(x, y, w, h) ? '#4a3220' : '#2e1e12'; rrect(ctx, x, y, w, h, 5); ctx.fill();
+  ctx.strokeStyle = on ? '#ffe08a' : 'rgba(201,168,90,0.55)'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 5); ctx.stroke();
+  text(label, x + w / 2, y + h / 2 + 0.5, on ? col || '#ffffff' : '#e8d4a8', fitSize(label, w - 8, 8.5, 7));
+}
+{
+  const base = drawGoddess;
+  drawGoddess = (game, m, now) => {
+    if (m.farmGod || (m.tab || 0) !== SHSH_TAB) return base(game, m, now);
+    const pr = game.profile, open = pr && gcStage(pr);
+    { const t0 = text; text = (s, ...a) => t0(s === undefined ? (open ? `Q / E tabs · up / down colour · G pay with ·${shWay(m) === 'food' ? ' F food ·' : ''} N how many · Enter trade · Esc leave` : 'Q / E tabs · Esc leave') : s, ...a); try { base(game, m, now); } finally { text = t0; } }
+    if (!pr || !goddessStone(game, m)) return;
+    const x0 = gdX0(), W = gdW(), y0 = shY();
+    ctx.save(); ctx.fillStyle = '#1c120c'; ctx.fillRect(x0 - 4, y0 - 4, W + 8, GD.h - 54);
+    text('SHARDS', x0 + 6, y0 + 10, '#ffe9a8', 10.5, 'left');
+    if (!open) {
+      ['These light the stars of the Great Constellation.', `It opens at level ${MAX_LV}. Come back to her then.`].forEach((s, i) => text(s, x0 + 6, y0 + 30 + i * 13, '#e8dccb', 8, 'left'));
+      SHSH.ks.forEach((k, i) => gcGem(ctx, k, x0 + W / 2 - 62 + i * 48, y0 + 92, 3)); ctx.restore(); return;
+    }
+    text('They light your Great Constellation. What will you trade?', x0 + 6, y0 + 25, '#e8dccb', fitSize('They light your Great Constellation. What will you trade?', W - 12, 8, 7), 'left');
+    const way = shWay(m), f = way === 'food' ? shFood(pr, m) : null, n = SHSH.n[m.shN || 0], cost = shCost(m), g = (pr.gc || {}).sh || {}, have = shHas(pr, way, f), can = have >= cost;
+    [['GOLD', '#ffe27a'], ['SOULS', '#9ff0d0'], ['FOOD', '#ffc890']].forEach(([t, c], i) => shChip(shPay(i), t, (m.shP || 0) === i, c));
+    SHSH.ks.forEach((k, i) => {
+      const [x, y, w, h] = shRow(i), T = GC_TY[k], on = (m.cur || 0) === i;
+      ctx.fillStyle = on ? gcMix(T.lo, '#1c120c', 0.35) : hovered(x, y, w, h) ? '#33231a' : '#271a12'; rrect(ctx, x, y, w, h, 5); ctx.fill();
+      ctx.strokeStyle = on ? T.hi : 'rgba(201,168,90,0.35)'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 5); ctx.stroke();
+      gcGem(ctx, k, x + 9, y + 7, 2);
+      text(T.sh, x + 34, y + 10, on ? '#ffffff' : '#f0e2c8', 9, 'left'); text(`For ${T.n} stars`, x + 34, y + 21.5, T.hi, 7.5, 'left');
+      text(`You have ${(g[k] || 0).toLocaleString('en-US')}`, x + w - 9, y + h / 2 + 0.5, '#f4e6c8', 8.5, 'right');
+    });
+    text('HOW MANY', x0 + 6, shNum(0)[1] + 10.5, '#ffe9a8', 8.5, 'left');
+    SHSH.n.forEach((q, i) => shChip(shNum(i), String(q), (m.shN || 0) === i));
+    const yy = y0 + 206;
+    if (way === 'food') {
+      ctx.fillStyle = '#271a12'; rrect(ctx, x0 + 38, y0 + 194, W - 76, 24, 5); ctx.fill();
+      if (f) {
+        const s = `${matName(f)} · you have ${have.toLocaleString('en-US')}`, z = fitSize(s, W - 120, 8.5, 7), tw = textW(s, z), lx = x0 + W / 2 - (tw + 22) / 2;
+        ctx.save(); ctx.imageSmoothingEnabled = false; iconCentered('items', matIcon(f), lx + 8, yy, 17); ctx.restore(); text(s, lx + 22, yy + 0.5, have >= cost ? '#ffe9a8' : '#e0c8a8', z, 'left');
+        shChip(shArrow(0), '◀', false); shChip(shArrow(1), '▶', false);
+      } else text('No food in your bag or chest', x0 + W / 2, yy + 0.5, '#e0c8a8', 8.5);
+    } else text(way === 'gold' ? `Your gold: ${have.toLocaleString('en-US')}` : `Your Souls: ${have.toLocaleString('en-US')}`, x0 + W / 2, yy + 0.5, way === 'gold' ? '#ffd23f' : '#9ff0d0', 9);
+    const lab = `${can ? 'TRADE' : 'NEEDS'} ${shSum(cost, way, f)}`;
+    popupButton(Object.assign(shBuy(), { label: lab, primary: can, col: GC_TY[SHSH.ks[m.cur || 0]].hi }), now);
+    ctx.restore();
+  };
+}
+// HOW TO GET SHARDS says so too (constellation.js)
+{
+  const base = gcWays;
+  gcWays = (pr, k) => { const L = base(pr, k), any = ['No limit', '#8ad8ff']; if (k !== 's') L.push(['A goddess of the Wilds', 'Her SHARDS tab. Trade gold, Souls or 1,000 of any food', '1', any]); return L; };
+}
+
+;
+// ==== js/farmskills.js ====
+'use strict';
+// MORE FARM SKILLS (2026-12-25, the user: "add more farm skills so we can use excess farm exp points"). Everything on the first page costs
+// 94 points in all, so a farmer past level 95 had points and nothing to buy. Twelve more on a second page of the Farm Board's SKILLS tab
+// (their names and words: FARM_SKILLS in home.js, `more: true`; the page: farmboard.js); the last one, Earth's Gift, has no top level.
+// They work in every field, the Dimensional Farm too. This file loads last: it wraps the farm's own steps.
+//   sprout  a picked plant grows back by itself (with Auto Seed on, the seed it used comes back instead)
+//   giant   a harvest is one giant crop: five times as many           (neither for the rare crops)
+//   rare    Moonflower and Dragonfruit grow faster (plotMul, home.js)
+//   dream   a sleep in your bed moves every growing crop ahead, once an hour by the real clock
+//   herd    an animal gives one more (farmyard.js) · forager: a herb patch or ore vein gives a second time
+//   market  the Grocer pays more for what the farm gives · orders: farm orders pay more
+//   cook    a second dish for free (home.js) · hearty: SNACK and MEAL buffs last longer (home.js)
+//   power   a harvest beside you: more attack for FSK.powerMs of play · gift: attack and health, for good
+const fsSk = (pr, k) => (pr && pr.farmer && pr.farmer.sk && pr.farmer.sk[k]) || 0;
+const fsRoll = (pr, k, p) => { const l = fsSk(pr, k); return l > 0 && Math.random() < l * p; };
+// ---- SECOND SPROUT, GIANT CROPS, HARVEST POWER
+{
+  const base = harvestPlot;
+  harvestPlot = (game, i, auto = false) => {
+    const pr = game.profile, P0 = farmOf(pr)[i], crop = P0 && P0.crop, c = plotCentre(i), w = game.world; let n = base(game, i, auto); if (!crop || !CROPS[crop]) return n;
+    const here = !!(plotLand(w) && plotHere(w, c)), note = farmNote(game);
+    if (!CROPS[crop].long) {
+      if (fsRoll(pr, 'giant', FSK.giant)) {
+        const more = n * (FSK.giantX - 1); addItem(pr, crop, more); n += more; note.giant = (note.giant || 0) + 1; note.giantN = (note.giantN || 0) + n;
+        if (here && w.rings.length < 40) { floatText(w, c.x, c.y - 34, 'GIANT CROP!', '#ffd23f', 9); for (let k = 0; k < 2; k++) w.rings.push({ x: c.x, y: c.y, r: 14 + k * 9, t: -k * 90, col: '#ffd23f' }); }
+      }
+      if (fsRoll(pr, 'sprout', FSK.sprout)) {
+        const farm = farmOf(pr), Q = farm[i];
+        if (Q && Q.crop) { if (ITEMS['seed_' + Q.crop]) addItem(pr, 'seed_' + Q.crop, 1); }   // (Auto Seed was there first: its seed comes back)
+        else farm[i] = { tilled: true, crop, grown: 0, t: Date.now(), wet: 0 };
+        note.sprout = (note.sprout || 0) + 1;
+      }
+    }
+    if (fsSk(pr, 'power') && here) { const fresh = !(pr.harvPow > 0); pr.harvPow = FSK.powerMs; if (fresh) { game.refreshPlayer(); game.toast(`Harvest Power: +${Math.round(fsSk(pr, 'power') * FSK.power * 100)}% attack for ${FSK.powerMs / 60000} min`, '#ffd27a'); } }
+    return n;
+  };
+}
+{
+  const base = farmNoteFlush;   // (told once for a whole field, like Auto Seed's)
+  farmNoteFlush = game => {
+    const N = game.farmNote, g = N && N.giant, gn = N && N.giantN, s = N && N.sprout; base(game); if (game.farmNote === N && N) { N.giant = N.giantN = N.sprout = 0; }
+    if (g) game.toast(`Giant Crops! ${g} plot${g > 1 ? 's' : ''} gave ${gn} in all`, '#ffd23f');
+    if (s) game.toast(`Second Sprout: ${s} plant${s > 1 ? 's' : ''} grew back`, '#8fffb0');
+  };
+}
+{
+  const base = farmStats;
+  farmStats = (pr, st) => {
+    base(pr, st);
+    const g = fsSk(pr, 'gift') * FSK.gift, p = pr.harvPow > 0 ? fsSk(pr, 'power') * FSK.power : 0;
+    if (g || p) st.atk = Math.round(st.atk * (1 + g + p) * 10) / 10; if (g) st.hp = Math.round(st.hp * (1 + g));
+  };
+}
+{
+  const base = restTick;   // (every frame of play, beside Well Rested's own clock)
+  restTick = (game, dt) => { base(game, dt); const pr = game.profile; if (!pr || !(pr.harvPow > 0)) return; pr.harvPow -= dt; if (pr.harvPow <= 0) { pr.harvPow = 0; game.toast('Harvest Power wore off', '#c9c1a8'); game.refreshPlayer(); } };
+}
+// ---- SWEET DREAMS
+{
+  const base = updateSleep;
+  updateSleep = (game, m, dt) => {
+    const was = !!m.done; base(game, m, dt); const pr = game.profile, l = fsSk(pr, 'dream'), F = pr.farmer; if (was || !m.done || !l || !pr.farm) return;
+    const now = Date.now(); if (F.dreamAt && F.dreamAt <= now && now - F.dreamAt < FSK.dreamGap) return;
+    let n = 0; pr.farm.forEach((P, i) => { if (!P || !P.crop || !CROPS[P.crop] || plotLocked(pr, i) || plotProgress(P, pr) >= 1) return; settlePlot(P, pr); P.grown += l * FSK.dream * 60000; n++; });
+    if (n) { F.dreamAt = now; game.toast(`Sweet Dreams: ${n} crop${n > 1 ? 's' : ''} grew ${l * FSK.dream} min while you slept`, '#c8d8ff'); game.save(); }
+  };
+}
+// ---- FORAGER
+{
+  const base = nodeGather;
+  nodeGather = (game, w) => {
+    const N = w.nodeNear, r = base(game, w), pr = game.profile; if (!r || !N || !fsRoll(pr, 'forager', FSK.forager)) return r;
+    let s; if (N.kind === 'herb') { const id = pick(NODES.crops), n = randi(NODES.herbN[0], NODES.herbN[1]); addItem(pr, id, n); s = `+${n} ${ITEMS[id].name}${craftNode(pr, 'herb', N.zone)}`; }
+    else { const g = NODES.oreGold[0] + N.zone * NODES.oreGold[1]; pr.gold = (pr.gold || 0) + g; s = `+${g} G${craftNode(pr, 'ore', N.zone)}`; }
+    game.toast(`Forager found more: ${s}`, '#b8ff8a'); game.save(); return r;
+  };
+}
+// ---- MARKET FRIEND, TRUSTED FARMER
+{
+  const base = shopRows;
+  shopRows = (game, m) => {
+    const rows = base(game, m), l = fsSk(game.profile, 'market'); if (!l || m.tab !== 1 || m.role in GEAR_SHOPS) return rows;
+    for (const r of rows) if (r.item && r.value != null && !r.friend && (ITEMS[r.item].kind === 'crop' || CROPS[r.item])) { r.friend = true; r.value = Math.round(r.value * (1 + l * FSK.market)); r.right = `+${r.value} G${r.market ? ' ★' : ''}`; }
+    return rows;
+  };
+}
+{
+  const base = deliverOrder;
+  deliverOrder = game => {
+    const pr = game.profile, l = fsSk(pr, 'orders'), O = l ? farmOrder(pr) : null, can = O && itemCount(pr, O.crop) >= O.n, r = base(game); if (!can) return r;
+    const g = Math.round(O.gold * l * FSK.orders), x = Math.round(O.xp * l * FSK.orders), c = l >= FARM_SKILLS.orders.max ? 1 : 0; pr.gold += g; pr.coins += c;
+    game.toast(`Trusted Farmer: +${g} G${c ? ' · +1 coin' : ''} · +${x} Farm XP more`, '#ffd23f'); farmXp(game, x); game.save(); return r;
   };
 }
 

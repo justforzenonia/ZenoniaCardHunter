@@ -3118,9 +3118,9 @@ updateGoddess = (game, m) => {
 // washed in her colour with petals drifting down; on the left an arched alcove of light, slow rays, her on a gold pedestal, her
 // words on a scroll; on the right ribbon tabs, her weapon on a velvet cushion with chips for what it gives and what it changes,
 // and her gifts as cards with round medallions and price tags.
-const GD = { x: 30, y: 18, w: 580, h: 318, tabs: ['HER WEAPON', "TODAY'S GIFTS", 'FOOD CARDS'], L: 200 };
+const GD = { x: 30, y: 18, w: 580, h: 318, tabs: ['WEAPON', 'GIFTS', 'FOOD'], L: 200 };
 const gdX0 = () => GD.x + GD.L + 22, gdW = () => GD.w - GD.L - 36;
-const gdTab = i => ({ x: gdX0() + i * (gdW() / GD.tabs.length + 2), y: GD.y + 16, w: gdW() / GD.tabs.length - 2, h: 20 });
+const gdTab = i => ({ x: gdX0() + i * (gdW() + 4) / GD.tabs.length, y: GD.y + 16, w: (gdW() + 4) / GD.tabs.length - 4, h: 20 });
 const gdRow = i => ({ x: gdX0(), y: GD.y + 48 + i * 68, w: gdW(), h: 60 });
 const gdBuy = () => ({ x: GD.x + GD.w - 124, y: GD.y + GD.h - 40, w: 104, h: 24, label: 'BUY', primary: true, col: '#ffd860' });
 function gdHue(gi) { const hue = GODDESS_HUE[gi]; return hue == null ? [255, 236, 170] : hsl2rgb(hue * 360, 0.8, 0.8).map(Math.round); }

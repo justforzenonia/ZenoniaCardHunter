@@ -930,6 +930,24 @@ function updateBowlTab(game, m, P) {
   addItem(pr, id, -k); P.bowl[id] = (P.bowl[id] || 0) + k;
   game.toast(`${k} × ${ITEMS[id].name} → your ${petWord(P.kind)}'s food bag (${bowlCount(P)})`, '#ffd27a'); game.save();
 }
+// HOLD TO KEEP ADDING (2026-12-25, the user: "can hold down the add button in pet menu for food"): the +1 of a food row (or Enter) held puts in
+// one after another, faster the longer it is held (STAT_HOLD, the stat points' own pace). It stays with the food it began on, and stops when
+// that runs out, the bag is full or you let go; one message and one save at the end. On a phone a held finger never clicks (touch.js
+// TPRESS), so a long press on a food starts it. m.bh: { id, key, t0, next, n }.
+function bowlHoldStart(m, id, key, n) { const now = performance.now(); m.bh = { id, key, t0: now, next: now + (n ? STAT_HOLD.start : STAT_HOLD.delay), n }; }
+function bowlHold(game, m, P) {
+  const pr = game.profile, H = m.bh, one = id => { if (!((pr.items || {})[id] > 0) || bowlCount(P) >= PET_BOWL_MAX) return false; P.bowl = P.bowl || {}; addItem(pr, id, -1); P.bowl[id] = (P.bowl[id] || 0) + 1; return true; };
+  if (!mouse.down && !keys.has('Enter')) m.bhEnd = false;
+  if (!H) {
+    if (m.bhEnd || !mouse.down || typeof TPRESS === 'undefined' || !TPRESS.long || TPRESS.id == null) return;
+    const ids = bowlRows(pr), i = ids.findIndex((id, j) => { const R = puRow(m, j + 1); return j + 1 >= m.scroll && j + 1 < m.scroll + PU_VIS[2] && hovered(R.x, R.y, R.w, R.h); }); if (i < 0) return;
+    m.cur = i + 1; if (one(ids[i])) bowlHoldStart(m, ids[i], false, 1); else { m.bhEnd = true; game.toast(`The food bag is full (${PET_BOWL_MAX})`, '#ff8a8a'); } return;
+  }
+  const j = bowlRows(pr).indexOf(H.id) + 1, R = puRow(m, j), held = j > 0 && bowlCount(P) < PET_BOWL_MAX && (H.key ? keys.has('Enter') : mouse.down && hovered(R.x, R.y, R.w, R.h)), now = performance.now();
+  if (held) { if (now >= H.next && one(H.id)) { H.n++; H.next = now + Math.max(STAT_HOLD.fastest, STAT_HOLD.start - (now - H.t0) * STAT_HOLD.accel); } return; }
+  m.bh = null; m.bhEnd = true;
+  if (H.n) { game.toast(`${H.n} × ${ITEMS[H.id].name} → your ${petWord(P.kind)}'s food bag (${bowlCount(P)}${bowlCount(P) >= PET_BOWL_MAX ? ', full' : ''})`, '#ffd27a'); game.save(); }
+}
 function bowlTabRows(pr, P) {
   const n = bowlCount(P);
   return [{ icon: homeIcon(14), name: `FOOD BAG  ·  ${n}/${PET_BOWL_MAX}`, sub: n ? 'Keeps it at 1% HP: each hit after that eats 1 food' : 'Empty — put food in so your hound cannot fall',
@@ -1000,8 +1018,9 @@ function updatePetMenu(game, m) {
   if (!P) { game.closeMenu(); return; }
   // (2026-12-09) the HUD's one pet button shows the pet you last worked on
   if (pr.petLast !== m.kind) { pr.petLast = m.kind; game.save(); }
-  const k = navInput();
-  if (k.back || hit('KeyN')) { game.closeMenu(); return; }
+  if (m.bh || m.tab === 2) bowlHold(game, m, P);
+  const k = navInput(); if (m.bh && m.bh.key) k.ok = false;
+  if (k.back || hit('KeyN')) { if (m.bh && m.bh.n) game.save(); game.closeMenu(); return; }
   if (both.length > 1 && (hit('Tab') || clicked(PU_SWAP.x, PU_SWAP.y, PU_SWAP.w, PU_SWAP.h))) { m.kind = both[(both.indexOf(m.kind) + 1) % both.length]; m.cur = 0; m.scroll = 0; return; }
   if (hit('KeyT') || clicked(PU_THEME.x, PU_THEME.y, PU_THEME.w, PU_THEME.h)) { cyclePetTheme(game, P); return; }
   if (hit('KeyL')) {   // let it go: press L twice
@@ -1035,9 +1054,9 @@ function updatePetMenu(game, m) {
     if (clicked(PU_LEARN.x, PU_LEARN.y, PU_LEARN.w, PU_LEARN.h)) { petAct(game, m, P); return; }
   } else for (let i = m.scroll; i < Math.min(count, m.scroll + PU_VIS[m.tab]); i++) {
     const R = puRow(m, i);
-    if (clicked(R.x, R.y, R.w, R.h)) { m.cur = i; petAct(game, m, P); return; }
+    if (clicked(R.x, R.y, R.w, R.h)) { m.cur = i; const id = m.tab === 2 && bowlRows(pr)[i - 1]; petAct(game, m, P); if (id) bowlHoldStart(m, id, false, 0); return; }
   }
-  if (k.ok || (m.tab === 2 && m.stack)) petAct(game, m, P);
+  if (k.ok || (m.tab === 2 && m.stack)) { if (k.ok && m.bhEnd) return; const id = m.tab === 2 && k.ok && !m.stack && bowlRows(pr)[m.cur - 1]; petAct(game, m, P); if (id) bowlHoldStart(m, id, true, 0); }
 }
 // little drawing helpers
 function pawPrint(x, y, s, fill, col) {
@@ -1186,7 +1205,7 @@ function drawPetPage(game, m, now) {
     petInk(m.tab === 1 ? 'Its card is the spell it casts, and the shape it transforms into' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false);
     if (n > PU_VIS[m.tab]) petInk(`${m.scroll + 1}–${Math.min(n, m.scroll + PU_VIS[m.tab])} of ${n}`, PU_R.x + PU_R.w - 10, PU_R.y + PU_R.h - 7, '#9aa4b8', 7, 'right', false);
   }
-  text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : m.tab === 3 ? 'Elder tree: a row opens at Lv 30, 45 and 60 · Enter / LEARN spends a point · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);
+  text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in, hold for more · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : m.tab === 3 ? 'Elder tree: a row opens at Lv 30, 45 and 60 · Enter / LEARN spends a point · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);
 }
 // what a skill can do right now
 function petSkillState(P, key) {

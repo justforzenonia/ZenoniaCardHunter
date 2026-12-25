@@ -215,14 +215,14 @@ function useHomeItem(game, id) {
     if ((pr.hunger ?? 80) >= 100 && !MEAL_FX[id]) { game.toast('You are full', '#c9c1a8'); return false; }   // anything with a buff can still be eaten
     pr.hunger = Math.min(100, (pr.hunger ?? 80) + I.hunger);
     const F = MEAL_FX[id];
-    if (F) { pr[F.slot] = { id, ms: F.dur }; game.refreshPlayer(); }   // the new stats (max HP, ATK…) apply at once
+    if (F) { pr[F.slot] = { id, ms: F.dur * heartyMul(pr) }; game.refreshPlayer(); }   // the new stats (max HP, ATK…) apply at once
     const pp = w && w.player;
     const frac = F && F.slot === 'meal' ? 0.3 : 0.1;
     if (pp && w) { const p = pp; heal(w, p, p.maxHp * frac); w.rings.push({ x: p.x, y: p.y, r: 22, t: 0, col: '#ffd27a' }); if (F) w.rings.push({ x: p.x, y: p.y, r: 34, t: -120, col: '#fff3b0' }); }
     // whatever you eat heals your hound by the same share of its HP (you share the snack)
     const dog = w && w.actors.find(a => a.pet && !a.heroPartner && !a.netOf && !a.dead), dogHurt = dog && dog.hp < dog.maxHp;
     if (dogHurt) { heal(w, dog, dog.maxHp * frac, true); floatText(w, dog.x, dog.y - 30, `+${Math.round(dog.maxHp * frac)} ♥`, '#ff9ab8', 7); w.rings.push({ x: dog.x, y: dog.y, r: 16, t: 0, col: '#ff9ab8' }); }
-    game.toast((F ? `Ate ${I.name} — ${F.name} for ${Math.round(F.dur / 60000)} min: ${mealText(F)}` : `Ate ${I.name} — hunger ${Math.round(pr.hunger)}/100`) + (dogHurt ? ' · your hound feels better too' : ''), '#ffd27a');
+    game.toast((F ? `Ate ${I.name} — ${F.name} for ${Math.round(F.dur * heartyMul(pr) / 60000)} min: ${mealText(F)}` : `Ate ${I.name} — hunger ${Math.round(pr.hunger)}/100`) + (dogHurt ? ' · your hound feels better too' : ''), '#ffd27a');
     addItem(pr, id, -1); game.save();
     return true;
   }
@@ -338,6 +338,30 @@ const FARM_SKILLS = {
 // into your bag every FISHER.every while you play, wherever you are
 const FISHER = { cost: 100, every: 8 * 60000, n: [5, 10], kinds: ['fish', 'prizefish'] };
 FARM_SKILLS.fisher = { name: 'Godly Fisher', item: 'fish', home: true, max: 1, fish: FISHER.cost, cost: () => 0, desc: l => l ? `${FISHER.n[0]} to ${FISHER.n[1]} Fresh Fish into your bag every ${FISHER.every / 60000} min` : 'Not unlocked yet' };
+// (the same day, the user: "add more farm skills so we can use excess farm exp points") THE SECOND PAGE, `more`: what they do is in
+// farmskills.js. Together 140 points, and Earth's Gift has no top level.
+const FSK = { sprout: 0.08, giant: 0.02, giantX: 5, rare: 0.1, dream: 5, dreamGap: 3600000, herd: 0.12, forager: 0.15, market: 0.1, orders: 0.15, cook: 0.08, hearty: 0.1, power: 0.02, powerMs: 300000, gift: 0.005 };
+{ const q = v => `${Math.round(v * 1000) / 10}%`, more = (name, item, cost, desc, x) => Object.assign({ name, item, more: true, max: 5, cost: () => cost, desc: l => l ? desc(l) : 'Not learned yet' }, x);
+  Object.assign(FARM_SKILLS, {
+    sprout:  more('Second Sprout', 'lettuce', 3, l => `${q(l * FSK.sprout)} of picked plants grow back without a seed`),
+    giant:   more('Giant Crops', 'pumpkin', 3, l => `${q(l * FSK.giant)} of harvests are giant: ${FSK.giantX} times as many`),
+    rare:    more('Rare Thumb', 'moonflower', 3, l => `Moonflower and Dragonfruit grow ${q(l * FSK.rare)} faster`),
+    dream:   more('Sweet Dreams', 'warmmilk', 2, l => `Sleeping moves crops ${l * FSK.dream} min ahead (once an hour)`),
+    herd:    more('Happy Herd', 'egg', 2, l => `${q(l * FSK.herd)} chance an animal gives one more`),
+    forager: more('Forager', 'berry', 2, l => `${q(l * FSK.forager)} chance to find more at herbs and ore`),
+    market:  more('Market Friend', 'gold_wheat', 2, l => `The Grocer pays ${q(l * FSK.market)} more for crops, eggs, milk, fish`),
+    orders:  more('Trusted Farmer', 'wheat', 2, l => `Farm orders pay ${q(l * FSK.orders)} more gold and XP${l >= 5 ? ', +1 coin' : ''}`),
+    cook:    more('Home Cook', 'skewer', 3, l => `${q(l * FSK.cook)} chance to cook a second dish for free`),
+    hearty:  more('Hearty Meals', 'carrotcake', 3, l => `SNACK and MEAL buffs last ${q(l * FSK.hearty)} longer`),
+    power:   more('Harvest Power', 'carrot', 3, l => `Harvesting gives +${q(l * FSK.power)} attack for ${FSK.powerMs / 60000} minutes`),
+    gift:    more("Earth's Gift", 'dragonfruit', 5, l => `+${q(l * FSK.gift)} attack and health, for good`, { max: Infinity }),
+  });
+}
+const heartyMul = pr => 1 + ((pr.farmer && pr.farmer.sk && pr.farmer.sk.hearty) || 0) * FSK.hearty;
+function secondDish(game, R) {   // HOME COOK, at the stove and over the fire
+  const pr = game.profile; if (Math.random() >= farmer(pr).sk.cook * FSK.cook) return;
+  addItem(pr, R.out, R.n); game.toast(`Home Cook: a second ${ITEMS[R.out].name} for free!`, '#ffe9a8');
+}
 const fishHave = pr => FISHER.kinds.reduce((s, k) => s + itemCount(pr, k), 0);
 function fishPay(pr) { let left = FISHER.cost; for (const k of FISHER.kinds) { const n = Math.min(left, itemCount(pr, k)); if (n) addItem(pr, k, -n); left -= n; } }
 const farmSkCost = (k, l) => (FARM_SKILLS[k].cost ? FARM_SKILLS[k].cost(l) : 1);
@@ -493,7 +517,7 @@ function farmOf(pr) {
   return pr.farm;
 }
 // growth so far, counting only the time the soil has been wet since the last tally
-const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1) * (typeof fpGrow === 'function' ? fpGrow(pr, P) : 1);   // (fertilized soil grows faster: craft.js)
+const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 + farmer(pr).sk.rare * FSK.rare : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1) * (typeof fpGrow === 'function' ? fpGrow(pr, P) : 1);   // (fertilized soil grows faster: craft.js)
 function plotGrown(P, pr, now = Date.now()) {
   const wet = Math.max(0, Math.min(now, P.wet) - P.t), dry = Math.max(0, now - Math.max(P.t, P.wet));
   return P.grown + (wet + dry * DRY_GROW) * plotMul(P, pr);
@@ -1601,7 +1625,7 @@ function updateCampfire(game, m) {
   if (m.tab) { if (cookMeal(game, R, ' over the campfire')) campSparks(game); return; }
   if (!canCook(pr, R)) { game.toast('Not enough food for that', '#ff8a8a'); return; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
-  addItem(pr, R.out, R.n); game.save();
+  addItem(pr, R.out, R.n); secondDish(game, R); game.save();
   game.toast(`Roasted ${ITEMS[R.out].name} over the fire!`, '#ffb060');
   campSparks(game);
 }
@@ -1648,7 +1672,7 @@ function cookMeal(game, R, where = '') {
   const pr = game.profile; if (!R) return false;
   if (!canCook(pr, R)) { game.toast('Missing ingredients', '#ff8a8a'); return false; }
   for (const [id, n] of Object.entries(R.need)) addItem(pr, id, -n);
-  addItem(pr, R.out, R.n); const first = !(pr.cooked = pr.cooked || {})[R.out]; pr.cooked[R.out] = 1; game.save();
+  addItem(pr, R.out, R.n); secondDish(game, R); const first = !(pr.cooked = pr.cooked || {})[R.out]; pr.cooked[R.out] = 1; game.save();
   if (first) game.toast(`New in your cookbook: ${ITEMS[R.out].name} (${cookedN(pr)}/${cookAll()} found)`, '#ffe9a8');
   game.toast(`Cooked ${ITEMS[R.out].name}${where}!${CLASSES[pr.cls].chef ? ' ★★★★★' : ''}`, '#ffd27a');
   return true;

@@ -81,7 +81,7 @@ function yardTend(game, w) {
     game.toast(`Fed ${yardName(pr, A)} the ${A.k} ${ITEMS[food].name.toLowerCase()}. It will have ${YARD.goodsSay[good]} in ${Math.round(yardMake(pr, A) / (DAY.len / 24))} hours`, '#b8ff8a'); return true;
   }
   if (st === 'busy') { const h = Math.ceil((Y.fed[A.yardKey] + yardMake(pr, A) - wellClock(pr)) / (DAY.len / 24)); game.toast(`The ${A.k} is content. ${YARD.goodsSay[good][0].toUpperCase() + YARD.goodsSay[good].slice(1)} in ${h} hour${h === 1 ? '' : 's'}`, '#c9c1a8'); return true; }
-  const coop = A.k === 'chicken' && built(pr, 'coop', A.town), rich = Y.rich && Y.rich[A.yardKey], brushed = Y.brushed && Y.brushed[A.yardKey], n = (coop ? 1 + builtLv(pr, 'coop', A.town) : 1) + (rich ? 1 : 0) + (brushed ? 1 : 0) + (yardLove(pr, A) >= YARD.hearts ? 1 : 0);
+  const coop = A.k === 'chicken' && built(pr, 'coop', A.town), rich = Y.rich && Y.rich[A.yardKey], brushed = Y.brushed && Y.brushed[A.yardKey], n = (coop ? 1 + builtLv(pr, 'coop', A.town) : 1) + (rich ? 1 : 0) + (brushed ? 1 : 0) + (yardLove(pr, A) >= YARD.hearts ? 1 : 0) + (Math.random() < farmer(pr).sk.herd * FSK.herd ? 1 : 0);
   addItem(pr, good, n); delete Y.fed[A.yardKey]; if (rich) delete Y.rich[A.yardKey]; if (brushed) delete Y.brushed[A.yardKey];
   if (coop && (Y.chicks = Y.chicks || []).length < YARD.chickMax && Math.random() < YARD.chickOdds) { Y.chicks.push({ born: wellClock(pr), town: A.town ?? null }); game.toast('An egg hatched! A little chick joined the yard', '#ffe9a8'); } farmXp(game, YARD.xp); seasonGain(game, SEASON.pts.harvest, 'farm');
   w.rings.push({ x: A.x, y: A.y, r: 18, t: 0, col: '#ffd27a' }); game.toast(`Collected ${n} × ${ITEMS[good].name}`, '#ffd27a'); game.save(); return true;

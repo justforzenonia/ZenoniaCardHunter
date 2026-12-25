@@ -22,7 +22,12 @@ const fbCount = m => m.tab === 0 ? 2 : m.tab === 1 ? FARM_KEYS.length : m.tab ==
 const fbFarmCard = i => i ? { x: PU_R.x + 12, y: PU_R.y + 172, w: PU_R.w - 24, h: 66 } : { x: PU_R.x + 12, y: PU_R.y + 34, w: PU_R.w - 24, h: 130 };
 // (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): eight farming skills in four rows, then the
 // two HOME skills (FARM_SKILLS[k].home, listed last) on their own row under a HOME heading, then the Now / Next box
-const fbSkill = i => { const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
+// (2026-12-25) twelve more on a SECOND PAGE (FARM_SKILLS[k].more, listed last, six rows): the page is the one the chosen skill is on, so the
+// arrow keys walk on to it, and the button by the title turns it for a finger
+const FB_MORE = FARM_KEYS.findIndex(k => FARM_SKILLS[k].more), fbPage = m => m.cur >= FB_MORE ? 1 : 0;
+const fbMoreBtn = () => ({ x: PU_R.x + PU_R.w - 88, y: PU_R.y + 5, w: 76, h: 16 });
+const fbSkill = i => { if (i >= FB_MORE) { const j = i - FB_MORE; return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; }
+  const home = !!FARM_SKILLS[FARM_KEYS[i]].home, j = home ? i - FARM_KEYS.findIndex(k => FARM_SKILLS[k].home) : i;
   return { x: PU_R.x + 12 + (j % 2) * (FB.tile.w + 6), y: home ? PU_R.y + 167 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap) : PU_R.y + 25 + Math.floor(j / 2) * (FB.tile.h + FB.tile.gap), w: FB.tile.w, h: FB.tile.h }; };
 // Auto Seed's KEEP 1 switch (free, any level): a small chip on its tile; K also flips it while Auto Seed is chosen
 // (2026-12-19, tester fixes: with Large text on a phone "KEEP 1 OFF" ran out of its chip) the chip grows to fit its longest label
@@ -47,7 +52,7 @@ function fbAutoToggle(game) {
 const fbTop = m => { let t = m.yt || 0; const c = m.tab === 2 ? m.cur || 0 : 0; if (c < t) t = c; if (c > t + 3) t = c - 3; return (m.yt = Math.max(0, Math.min(YARD_KEYS.length - 4, t))); };
 const fbYardArrow = d => ({ x: PU_R.x + PU_R.w - (d ? 32 : 56), y: PU_R.y + 9, w: 20, h: 18 });
 const fbYard = i => ({ x: PU_R.x + 12, y: PU_R.y + 36 + i * 58, w: PU_R.w - 24, h: 52 });
-const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : i >= fbTop(m) && i < fbTop(m) + 4 ? fbYard(i - fbTop(m)) : { x: -999, y: -999, w: 0, h: 0 };
+const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? (i >= FB_MORE ? 1 : 0) === fbPage(m) ? fbSkill(i) : { x: -999, y: -999, w: 0, h: 0 } : m.tab === 3 ? vehRow(i) : i >= fbTop(m) && i < fbTop(m) + 4 ? fbYard(i - fbTop(m)) : { x: -999, y: -999, w: 0, h: 0 };
 function fbAct(game, m) {
   const pr = game.profile, F = farmer(pr);
   if (m.tab === 0) { if (m.cur === 0) deliverOrder(game); else plotBuy(game, m.town ?? null); return; }
@@ -63,10 +68,11 @@ function fbAct(game, m) {
   if (F.pts <= 0) { game.toast('No farming points — farm more to reach the next Farm Level', '#ff8a8a'); return; }
   if (F.pts < cost) { game.toast(`${S.name} needs ${cost} Farm Points — you have ${F.pts}`, '#ff8a8a'); return; }
   // growth so far counts at the old speed
-  if (key === 'thumb') for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);
+  if (key === 'thumb' || key === 'rare') for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);
   F.pts -= cost; F.sk[key]++; if (key === 'can') F.water++;
   if (key === 'sprink') F.sprinkAt = 0;
   if (key === 'hound') adoptPet(game);   // the dog arrives at once
+  if (key === 'gift' || key === 'power') game.refreshPlayer();
   game.save(); game.toast(`${S.name} → ${F.sk[key]} · ${S.desc(F.sk[key])}`, '#b8ff8a');
 }
 function updateFarmMenu(game, m) {
@@ -75,15 +81,16 @@ function updateFarmMenu(game, m) {
   const n = fbCount(m), cols = m.tab === 1 ? 2 : 1;
   if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n;
   if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
+  if (m.tab === 1) { const B = fbMoreBtn(); if (clicked(B.x, B.y, B.w, B.h)) { m.cur = fbPage(m) ? 0 : FB_MORE; return; } }
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (m.tab === 2) for (const d of [0, 1]) { const A = fbYardArrow(d); if (clicked(A.x, A.y, A.w, A.h)) { const t = Math.max(0, Math.min(n - 4, fbTop(m) + (d ? 4 : -4))); m.yt = t; m.cur = Math.max(t, Math.min(t + 3, m.cur)); return; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
   if (m.tab === 0 && m.cur === 0 && (k.l || k.r)) { const F = farmer(game.profile); farmOrder(game.profile); F.oi = (F.oi + (k.r ? 1 : F.orders.length - 1)) % F.orders.length; farmOrder(game.profile); }
   if (m.tab === 0) for (const [d, A] of [[-1, fbOrdArrow(0)], [1, fbOrdArrow(1)]]) if (clicked(A.x, A.y, A.w, A.h)) { const F = farmer(game.profile); farmOrder(game.profile); F.oi = (F.oi + d + F.orders.length) % F.orders.length; farmOrder(game.profile); m.cur = 0; return; }
   if (m.tab !== 3) { const G = fbGatherBtn(); if (hit('KeyH') || (fbRipeHere(game.profile, m.town).length && clicked(G.x, G.y, G.w, G.h))) { fbGather(game, m); return; } }
-  if (m.tab === 1) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
+  if (m.tab === 1 && !fbPage(m)) { const K = fbKeep(); if (clicked(K.x, K.y, K.w, K.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyK'))) { fbKeepToggle(game); return; } }
   // (2026-12-19, tester) the AUTO ON/OFF chip: a click or tap, or O while Auto Seed is chosen
-  if (m.tab === 1) { const A = fbAuto(); if (clicked(A.x, A.y, A.w, A.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyO'))) { fbAutoToggle(game); return; } }
+  if (m.tab === 1 && !fbPage(m)) { const A = fbAuto(); if (clicked(A.x, A.y, A.w, A.h) || (FARM_KEYS[m.cur] === 'seed' && hit('KeyO'))) { fbAutoToggle(game); return; } }
   if (k.ok) fbAct(game, m);
 }
 // a framed card, gold-edged when it is the one chosen
@@ -156,14 +163,17 @@ function drawFarmMenu(game, m, now) {
     { const H = CRAFT.hoe.find(([r]) => matHave(pr, r) > 0); petInk(H ? `Hoe: ${matName(H[0])} · ${Math.round(H[1] * 100)}% chance of one more crop` : 'No hoe yet: craft one at the Workshop for more crops', midR, PU_R.y + 270, H ? '#c8e8a0' : '#9aa4b8', 7, 'center', false); }
     petInk(typeof marketCrop === 'function' ? `Market today: ${ITEMS[marketCrop()].name} sells for double at the Grocer` : 'Plant, water, harvest and tend animals for Farm XP', midR, PU_R.y + 256, typeof marketCrop === 'function' ? '#ffd27a' : '#9aa4b8', 7.5, 'center', false);
   } else if (m.tab === 1) {
-    partnerHeading('FARM SKILLS', PU_R.y + 13, now);
-    { const hy = PU_R.y + 159, hw = textW('HOME', 8) / 2 + 10; ctx.fillStyle = '#7a5a34'; ctx.fillRect(PU_R.x + 16, hy, midR - hw - PU_R.x - 16, 1); ctx.fillRect(midR + hw, hy, PU_R.x + PU_R.w - 16 - midR - hw, 1); petInk('HOME', midR, hy, '#ffd27a', 8, 'center'); }
+    const page = fbPage(m); partnerHeading(page ? 'MORE SKILLS' : 'FARM SKILLS', PU_R.y + 13, now);
+    popupButton({ ...fbMoreBtn(), label: page ? '◀ PAGE 1' : 'PAGE 2 ▶', primary: false, col: '#b8ff8a' }, now);
+    if (!page) { const hy = PU_R.y + 159, hw = textW('HOME', 8) / 2 + 10; ctx.fillStyle = '#7a5a34'; ctx.fillRect(PU_R.x + 16, hy, midR - hw - PU_R.x - 16, 1); ctx.fillRect(midR + hw, hy, PU_R.x + PU_R.w - 16 - midR - hw, 1); petInk('HOME', midR, hy, '#ffd27a', 8, 'center'); }
     FARM_KEYS.forEach((k, i) => {
+      if ((i >= FB_MORE ? 1 : 0) !== page) return;
       const S = FARM_SKILLS[k], l = F.sk[k], R = fbSkill(i), max = l >= S.max, on = m.cur === i, cost = farmSkCost(k, l), cy = R.y + R.h / 2;
       fbCard(R, on, max ? '#ffd23f' : l ? '#8fffb0' : '#563924'); fbSocket(R.x + 19, cy, 13, max ? '#ffd23f' : '#8fffb0', l > 0);
       if (S.npc) npcRow(S.npc)(R.x + 19, cy); else iconCentered('items', S.item ? itemIcon(S.item) : homeIcon(S.icon), R.x + 19, cy, 16);
       petInk(S.name, R.x + 38, R.y + 10, on ? '#ffffff' : '#e0e6f0', 8.5, 'left');
-      const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); }
+      if (S.max === Infinity) petInk(`Level ${l} · no limit`, R.x + 38, R.y + 22.5, l ? '#8fffb0' : '#c9c1a8', 7, 'left', false);
+      else { const w = Math.min(10, (R.w - 50) / S.max - 2); for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? (max ? '#ffd23f' : '#8fffb0') : 'rgba(0,0,0,0.55)'; ctx.fillRect(R.x + 38 + p * (w + 2), R.y + 20, w, 6); ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 0.5; ctx.strokeRect(R.x + 38.25 + p * (w + 2), R.y + 20.25, w - 0.5, 5.5); } }
       if (!max) { const ok = S.fish ? fishHave(pr) >= S.fish : F.pts >= cost, cs = S.fish ? `${S.fish} fish` : `${cost} pt`, bw = Math.max(23, textW(cs, 7) + 8), by = R.x + 38 + textW(S.name, 8.5) > R.x + R.w - 8 - bw ? R.y + R.h - 14 : R.y + 4;   // (a long name at the large text size: the price goes under it)
         ctx.fillStyle = ok ? '#2a6a3a' : 'rgba(0,0,0,0.5)'; rrect(ctx, R.x + R.w - 4 - bw, by, bw, 11, 3); ctx.fill(); text(cs, R.x + R.w - 4 - bw / 2, by + 5.5, ok ? '#d8ffd8' : '#9aa4b8', 7); }
       if (k === 'seed') { const K = fbKeep(), kon = !!F.keepSeed; ctx.fillStyle = kon ? '#24505e' : 'rgba(0,0,0,0.55)'; rrect(ctx, K.x, K.y, K.w, K.h, 3); ctx.fill(); ctx.strokeStyle = kon ? '#8fd8ff' : '#563924'; ctx.lineWidth = 0.7; rrect(ctx, K.x + 0.4, K.y + 0.4, K.w - 0.8, K.h - 0.8, 3); ctx.stroke(); text(`KEEP 1 ${kon ? 'ON' : 'OFF'}`, K.x + K.w / 2, K.y + K.h / 2 + 0.5, kon ? '#d8f4ff' : '#b8ae96', 7); }

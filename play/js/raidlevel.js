@@ -3,14 +3,17 @@
 // level is the level it's at, goes up to level 10, each level getting harder"). Shiren, Goddess of Trials, stands before the stained
 // glass in every raid room. Level 1 is the raid as it was; each level gives the Behemoth more health and stronger, quicker attacks
 // (OR_LV and orLvX in onlineraid.js, used in orStartFight). The room's host chooses, friends can look. A change clears everybody's
-// READY, so nobody goes in at a level they did not see. A new room starts at level 1; the level stays from fight to fight, and goes
-// with the room when another hunter takes it over. pr.oraid.top: the highest level this hunter has beaten.
-const RLV = { at: { x: 272, y: 206 }, near: 30, col: '#ffb0a8', win: { x: 96, y: 44, w: 448, h: 262 },
+// READY, so nobody goes in at a level they did not see. The level stays from fight to fight, and goes
+// with the room when another hunter takes it over. A new room starts at the level its host set last (the same day, the user: "it remembers the
+// raid level you set, increase to level 15"): pr.oraid.lv. R.rlPick: chosen in this very room, so orMerge leaves a lone host here; a level
+// that was only remembered does not keep hunters apart. pr.oraid.top: the highest level this hunter has beaten.
+const RLV = { at: { x: 272, y: 206 }, near: 30, col: '#ffb0a8', win: { x: 96, y: 36, w: 448, h: 278 },
   says: ['How brave are you today, hunter?', 'The Behemoth listens to me. A little.', 'Rest first, if you need to. I will wait.', 'Every trial ends. So will this one.'] };
 GODDESSES.raid = ['Shiren', 'Goddess of Trials', '']; GODDESS_HUE.raid = 0.0;
 const rlvLevel = game => { const V = orView(game); return (V && V.rl) || 1; };
 const rlvWait = game => { const V = orView(game); return !!V && V.ph === 'wait' && !V.resume && !orArena(game); };
-const rlvCol = l => (l <= 1 ? OR_BOSS.col : mixCol(l <= 5 ? '#8fffb0' : '#ffd23f', l <= 5 ? '#ffd23f' : '#ff5a4a', l <= 5 ? (l - 2) / 3 : (l - 5) / 5));
+const rlvKept = pr => Math.max(1, Math.min(OR_LV.max, Math.floor(orState(pr).lv) || 1));
+const rlvCol = l => (l > 10 ? mixCol('#ff5a4a', '#c878ff', (l - 10) / 5) : l <= 1 ? OR_BOSS.col : mixCol(l <= 5 ? '#8fffb0' : '#ffd23f', l <= 5 ? '#ffd23f' : '#ff5a4a', l <= 5 ? (l - 2) / 3 : (l - 5) / 5));
 
 // (her red, softened once: the recolouring makes it a pure, glaring red)
 let rlvSoftBank = null;
@@ -49,15 +52,15 @@ const rlvNear = w => { const p = w && w.player; return !!p && !w.oraArena && !p.
   };
 }
 
-// ---- her window: ten levels, what the chosen one does, one button
+// ---- her window: fifteen levels, what the chosen one does, one button
 function rlvMenu(game) { return { type: 'orlevel', tab: 0, cur: rlvLevel(game) - 1, t: 0 }; }
 const rlvTab = i => ({ x: RLV.win.x + 150 + i * 93, y: RLV.win.y + 14, w: 90, h: 20 });
-const rlvCell = i => ({ x: RLV.win.x + 150 + (i % 5) * 56, y: RLV.win.y + 42 + Math.floor(i / 5) * 42, w: 50, h: 36 });
+const rlvCell = i => ({ x: RLV.win.x + 150 + (i % 5) * 56, y: RLV.win.y + 42 + Math.floor(i / 5) * 35, w: 50, h: 31 });
 const rlvGo = () => ({ x: RLV.win.x + 150, y: RLV.win.y + RLV.win.h - 40, w: 188, h: 22 });
 const rlvShut = () => ({ x: RLV.win.x + 346, y: RLV.win.y + RLV.win.h - 40, w: 80, h: 22 });
 function rlvSet(game, l) {
   const R = game.world && game.world.oraid; if (!orHost(game) || !R || R.ph !== 'wait' || R.goAt || R.resume) return false;
-  l = Math.max(1, Math.min(OR_LV.max, l)); if (l === (R.rl || 1)) return true;
+  l = Math.max(1, Math.min(OR_LV.max, l)); orState(game.profile).lv = l; R.rlPick = true; game.save(); if (l === (R.rl || 1)) return true;
   const any = Object.keys(R.ready).length; R.rl = l; R.ready = {}; R.cd = 0; R.go = false;
   orSay(game, `RAID LEVEL ${l}${any ? ' · press READY again' : ''}`); return true;
 }
@@ -69,7 +72,7 @@ function updateRlv(game, m, dt) {
   for (let i = 0; i < 3; i++) { const Q = rlvTab(i); if (clicked(Q.x, Q.y, Q.w, Q.h)) { m.tab = i; mouse.click = false; } }
   if (hit('KeyQ')) m.tab = (m.tab + 2) % 3; else if (hit('Tab', 'KeyE')) m.tab = (m.tab + 1) % 3;
   if (m.tab) { if (k.ok || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; (m.tab === 2 ? zcBuyOrUse : xcBuyOrUse)(game); } return; }
-  if (k.l) m.cur = (m.cur + 9) % 10; if (k.r) m.cur = (m.cur + 1) % 10; if (k.u || k.d) m.cur = (m.cur + 5) % 10;
+  const N = OR_LV.max; if (k.l) m.cur = (m.cur + N - 1) % N; if (k.r) m.cur = (m.cur + 1) % N; if (k.u) m.cur = (m.cur + N - 5) % N; if (k.d) m.cur = (m.cur + 5) % N;
   for (let i = 0; i < OR_LV.max; i++) { const C = rlvCell(i); if (clicked(C.x, C.y, C.w, C.h)) { m.cur = i; mouse.click = false; } }
   if (host && (k.ok || clicked(B.x, B.y, B.w, B.h))) { mouse.click = false; if (rlvSet(game, m.cur + 1)) { if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.closeMenu(); } }
 }
@@ -88,11 +91,11 @@ function drawRlv(game, m, now) {
     const C = rlvCell(i), n = i + 1, on = i === m.cur, cc = rlvCol(n), hov = hovered(C.x, C.y, C.w, C.h);
     ctx.fillStyle = on ? mixCol(cc, '#1a100a', 0.66) : hov ? 'rgba(74,52,32,0.95)' : 'rgba(30,20,13,0.92)'; rrect(ctx, C.x, C.y, C.w, C.h, 4); ctx.fill();
     ctx.strokeStyle = on ? cc : hexA(cc, 0.45); ctx.lineWidth = on ? 1.6 : 0.9; rrect(ctx, C.x + 0.5, C.y + 0.5, C.w - 1, C.h - 1, 4); ctx.stroke();
-    text(String(n), C.x + C.w / 2, C.y + (n === at || n <= top ? 13 : 18), on ? '#ffffff' : cc, 14);
-    if (n === at) text('NOW', C.x + C.w / 2, C.y + 28, '#ffe9a8', 7); else if (n <= top) text('✓', C.x + C.w / 2, C.y + 28, '#8fffb0', 8);
+    text(String(n), C.x + C.w / 2, C.y + (n === at || n <= top ? 11 : 16), on ? '#ffffff' : cc, 14);
+    if (n === at) text('NOW', C.x + C.w / 2, C.y + 24, '#ffe9a8', 7); else if (n <= top) text('✓', C.x + C.w / 2, C.y + 24, '#8fffb0', 8);
   }
   // what it does
-  const y0 = W.y + 134, x0 = W.x + 150, pc = q => `+${Math.round((orLvX(q, l) - 1) * 100)}%`;
+  const y0 = W.y + 150, x0 = W.x + 150, pc = q => `+${Math.round((orLvX(q, l) - 1) * 100)}%`;
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, x0, y0, 276, 80, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 0.9; rrect(ctx, x0 + 0.5, y0 + 0.5, 275, 79, 5); ctx.stroke();
   text(`LEVEL ${l}`, x0 + 10, y0 + 12, col, 8, 'left'); text(top ? `Highest win: level ${top}` : 'No raid win yet', x0 + 266, y0 + 12, '#c9c1a8', 7, 'right');
   [['Behemoth health', 'hp'], ['Behemoth attack', 'atk'], ['Attack speed', 'haste']].forEach(([s, q], i) => {
@@ -177,18 +180,28 @@ function zcBuyOrUse(game) {
     rlvTell(game, 'The Golden Z Coin Card is yours: bag, KEY page', '#ffe27a'); if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.save();
   } });
 }
+// ONE OF EACH FOR A HERO (the same day, the user: "once players buy the Z card or EXP card, unable to buy another one, big sold out
+// sticker"): the red sticker lies over the card she sold, and her button only takes out what yours holds.
+function drawSoldOut(cx, cy, w, h) {
+  const box = (q, col) => { const a = w / 2 - q, b = h / 2 - q; ctx.fillStyle = col; ctx.fillRect(-a + 3, -b, a * 2 - 6, b * 2); ctx.fillRect(-a, -b + 3, a * 2, b * 2 - 6); };
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.12);
+  ctx.save(); ctx.translate(2, 3); box(0, 'rgba(0,0,0,0.5)'); ctx.restore();
+  box(0, '#3a0a0c'); box(1.5, '#fff0d0'); box(4, '#c8242c'); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fillRect(-w / 2 + 7, -h / 2 + 4, w - 14, 5);
+  text('SOLD OUT', 0, 1, '#ffffff', h * 0.6); ctx.restore();
+}
 function drawXcShop(game, m, now) {
-  const zc = m.tab === 2, W = RLV.win, pr = game.profile, own = zc ? zcOf(pr) : xcOf(pr), price = zc ? ZC.price : XC.price, x0 = W.x + 150, y0 = W.y + 44, w0 = 276, h0 = 170;
+  const zc = m.tab === 2, W = RLV.win, pr = game.profile, own = zc ? zcOf(pr) : xcOf(pr), price = zc ? ZC.price : XC.price, x0 = W.x + 150, y0 = W.y + 51, w0 = 276, h0 = 170;
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, x0, y0, w0, h0, 5); ctx.fill(); ctx.strokeStyle = hexA(XC.col, 0.45); ctx.lineWidth = 0.9; rrect(ctx, x0 + 0.5, y0 + 0.5, w0 - 1, h0 - 1, 5); ctx.stroke();
   drawXpCard(x0 + 52, y0 + 70, 100, now, zc);
   const tx = x0 + 106; text(zc ? 'Golden Z Coin Card' : 'Golden EXP Card', tx, y0 + 18, '#ffe27a', 9, 'left'); text('KEY ITEM', tx, y0 + 31, '#8fffb0', 7, 'left');
-  wrap(zc ? `Gathers Z coins for summons by itself, even while the game is closed. It holds ${ZC.max}. Open it in your bag to collect them.` : 'Gathers EXP by itself, even while the game is closed. Open it in your bag to absorb the EXP, or leave it for later.', w0 - 116, 7.5).slice(0, 6).forEach((s, i) => text(s, tx, y0 + 46 + i * 12, '#f0e8d8', 7.5, 'left'));
+  if (!own) wrap(zc ? `Gathers Z coins for summons by itself, even while the game is closed. It holds ${ZC.max}. Open it in your bag to collect them.` : 'Gathers EXP by itself, even while the game is closed. Open it in your bag to absorb the EXP, or leave it for later.', w0 - 116, 7.5).slice(0, 6).forEach((s, i) => text(s, tx, y0 + 46 + i * 12, '#f0e8d8', 7.5, 'left'));
   if (own) {
+    text('Yours. She sells one to each hero.', tx, y0 + 114, '#ffe9a8', 7.5, 'left'); drawSoldOut(x0 + w0 / 2, y0 + 72, 224, 46);
     const n = zc ? zcTick(pr) : xcTick(pr), k = clamp(n / (zc ? ZC.max : xcMax(pr)), 0, 1), full = zc ? zcFull(pr) : xcFull(pr);
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x0 + 12, y0 + 136, w0 - 24, 7); ctx.fillStyle = XC.col; ctx.fillRect(x0 + 12, y0 + 136, Math.round((w0 - 24) * k), 7);
     text(zc ? `${n} / ${ZC.max} Z coins inside` : `${n.toLocaleString('en-US')} EXP inside`, x0 + 12, y0 + 155, '#ffffff', 7.5, 'left'); text(full ? 'FULL' : `full in ${zc ? zcLeft(pr) : xcLeft(pr)}`, x0 + w0 - 12, y0 + 155, '#ffe9a8', 7.5, 'right');
   } else {
-    text(zc ? `Full in 8 hours: ${ZC.max} Z coins` : 'Full in 8 hours: one whole level bar', x0 + w0 / 2, y0 + 137, '#c9c1a8', 7);
+    text(zc ? `Full after eight hours: ${ZC.max} Z coins` : 'Full after eight hours: one whole level bar', x0 + w0 / 2, y0 + 137, '#c9c1a8', 7);
     const s = `${price} R`, b = `you have ${rTok(pr)}`; drawRTok(x0 + 22, y0 + 154, 13); text(s, x0 + 32, y0 + 154.5, rTok(pr) >= price ? '#ffd23f' : '#ff9a8a', 9, 'left'); text(b, x0 + w0 - 12, y0 + 154.5, '#e8e2cf', 7.5, 'right');
   }
   popupButton({ ...rlvGo(), label: own ? (zc ? 'COLLECT THE COINS  [Enter]' : 'ABSORB THE EXP  [Enter]') : `BUY · ${price} R  [Enter]`, primary: !!own || rTok(pr) >= price, col: XC.col }, now);

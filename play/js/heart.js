@@ -119,7 +119,7 @@ function heartSet(game, c) { const pr = game.profile; pr.heartSlot = c.uid; pr.d
   return base(game, m);
 }; }
 // THE GODDESS STORE: a fourth tab, HER HEART, once per hunter
-GD.tabs.push('HER HEART');
+GD.tabs.push('HEART');
 const heartBuyBtn = () => ({ x: gdX0() + gdW() - 132, y: GD.y + GD.h - 62, w: 120, h: 24 });
 { const base = updateGoddess; updateGoddess = (game, m) => {
   if ((m.tab || 0) !== 3) return base(game, m);
@@ -364,7 +364,7 @@ function drawHeart(game, m, now) {
 // the Soul Altar: a seventh card
 if (typeof SALT === 'object') { SALT.order.push('heart'); SALT.short.heart = 'Heart';
   const base = soulAltarPaths; soulAltarPaths = pr => { const out = base(pr), o = hsOwned(pr, 'heart'), s = pr.souls || 0;
-    out.heart = { open: true, how: `The goddess sells her heart in her store (HER HEART tab) for ${HEART.price.toLocaleString()} Souls`,
+    out.heart = { open: true, how: `The goddess sells her heart in her store (HEART tab) for ${HEART.price.toLocaleString()} Souls`,
       steps: [[s >= HEART.price || o, `Gather ${HEART.price.toLocaleString()} Souls`], [o, 'Buy it from the goddess']],
       line: o ? 'yours' : `${s.toLocaleString()} / ${HEART.price.toLocaleString()} Souls`, f: o ? 1 : Math.min(1, s / HEART.price) }; return out; };
   const sh = saltShort; saltShort = (t, p, pr) => t === 'heart' && !/yours/.test(p.line) ? `${Math.floor(Math.min(1, (pr.souls || 0) / HEART.price) * 100)}%` : sh(t, p, pr); }

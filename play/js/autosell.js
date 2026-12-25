@@ -459,7 +459,7 @@ function asZAskOnTop(now) {
   drawZAsk(now); if (ZASK.cur) ZASK.cur.idle--;
 }
 // HER OFFERING TAB: at every goddess shrine, a tab after HER HEART (heart.js) that opens the same CARD PICK list
-const AS_OFFER = GD.tabs.push('SELL CARDS') - 1;
+const AS_OFFER = GD.tabs.push('SELL') - 1;
 const asOfferBtn = () => ({ x: gdX0() + gdW() / 2 - 80, y: GD.y + GD.h - 66, w: 160, h: 22 });
 {
   const base = updateGoddess;

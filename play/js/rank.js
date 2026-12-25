@@ -101,9 +101,10 @@ async function rankCall(path, body) {
 //               sends all the lines reached (the saved results and the old per-line boards still read).
 //   POWER       Ascension (pr.asc.lv), Tower (pr.tower.best), Arena (pr.pvp best RP, against CPU rivals): /rank/score
 //   COLLECTION  the Monster Book (book.js pr.book pages out of every species): /rank/score board=book
+//               and Farming (2026-12-25, the user: "add farming level to ranking"): the Farm Level, pr.farmer.lv, board=farm
 //   HUNTERS     Invaders and Defenders, the invasion boards as before (invasion.js INV_BOARDS, /invboard/)
 // A score board's SHARE sends your number as it is now; SHARE AGAIN sends a newer one. ←→ (or Q / E) change the group, Tab the board.
-const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'combo', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
+const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'combo', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book', 'farm'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
 const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
 const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
 const RK_BOARDS = {
@@ -118,6 +119,7 @@ const RK_BOARDS = {
   // (rtime4, 2026-12-23: the boss has four times the health, so its clear times are a board of their own; the old one is kept, unshown)
   rtime4: { chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && typeof orState === 'function' && orState(pr).best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
   book: { chip: 'Monster Book', sub: 'Monster Book pages: every species defeated', mine: pr => rkBookPages(pr), tot: rkBookTot, fmt: (n, t) => t ? `${n} / ${t}` : `${n} pages`, need: 'Defeat a monster to fill your first page' },
+  farm: { chip: 'Farming', sub: 'The highest Farm Level', mine: pr => pr.farmer && pr.farmer.lv > 1 ? pr.farmer.lv : 0, fmt: n => `Farm Lv ${n}`, need: 'Reach Farm Level 2 to join' },
   inv: { chip: 'Invaders', sub: 'The most successful invasions of other worlds', inv: true },
   def: { chip: 'Defenders', sub: 'The most living invaders defeated in their own world', inv: true },
 };

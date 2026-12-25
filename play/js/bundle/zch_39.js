@@ -862,9 +862,9 @@ const ORAID = { pay: 2, resumeWait: 12000, take: 6000, takeBrb: 25000, turn: 250
 // turn: each hunter's turn to take it after the one before; quiet: silence shown on screen; line: no answer from the server for this
 // long is this hunter's own signal, and then nobody 'left')
 const OR_BOSS = { id: 'ash', sp: '001', name: 'The Ashen Behemoth', el: 'ice', col: '#5ae8d8', h: 67, scale: 1.9, hp: 60, atk: 0.1 };   // (2026-12-22: 2.4 -> 1.9, the user: "to much on screen")
-// (2026-12-25, raid levels 1 to 10, raidlevel.js: what each level past the first adds to the boss's health, attack and pace)
-const OR_LV = { max: 10, hp: 0.25, atk: 0.15, haste: 0.04 }, orLvX = (k, l) => 1 + OR_LV[k] * (Math.max(1, Math.min(OR_LV.max, l || 1)) - 1);
-// (the same day, the user: "amount of coin gained from level raid increases, base 2 and so on": 2 R at level 1, one more each level, 11 R at level 10)
+// (2026-12-25, raid levels 1 to 15 (first 10; the same day, the user: "increase to level 15"), raidlevel.js: what each level past the first adds to the boss's health, attack and pace)
+const OR_LV = { max: 15, hp: 0.25, atk: 0.15, haste: 0.04 }, orLvX = (k, l) => 1 + OR_LV[k] * (Math.max(1, Math.min(OR_LV.max, l || 1)) - 1);
+// (the same day, the user: "amount of coin gained from level raid increases, base 2 and so on": 2 R at level 1, one more each level, 16 R at level 15)
 const orPay = l => ORAID.pay + Math.max(1, Math.min(OR_LV.max, Math.floor(l) || 1)) - 1;
 const OR_PADS = [[12, 17], [15, 17], [18, 17], [21, 17]];   // (tiles: under ARENA2's two start marks and between them)
 const orPadXY = i => ({ x: OR_PADS[i][0] * T + 8, y: OR_PADS[i][1] * T + 8 });
@@ -976,7 +976,7 @@ function orEnterRoom(game, rs) {
   w.player = p; w.from = from;
   w.onKill = q => { if (q.oraidBoss) return; onMonsterKill(game, w, q); };
   w.onPlayerDown = () => {};   // (the host falls like anyone: a friend's hand, a Revive Card, or the whole party down)
-  w.oraid = { ph: 'wait', since: performance.now(), ready: {}, pads: { h: 0 }, held: {}, dmg: {}, t0: 0, cd: 0, msgT: 0, rec: null, recT: 0, mergeT: ORAID.mergeEvery, rl: (rs && rs.rl) || 1 };
+  w.oraid = { ph: 'wait', since: performance.now(), ready: {}, pads: { h: 0 }, held: {}, dmg: {}, t0: 0, cd: 0, msgT: 0, rec: null, recT: 0, mergeT: ORAID.mergeEvery, rl: rs ? rs.rl || 1 : rlvKept(game.profile) };
   // (taken over from a host who left mid-fight: the fight carries on once the party is back, orTakeBoot)
   if (rs && rs.ph === 'fight') { w.oraid.resume = Object.assign({}, rs, { at: performance.now() }); w.oraid.mergeT = 1e9; }
   else if (rs) w.oraid.mergeT = 30000;
@@ -1037,7 +1037,7 @@ function orTick(game, w, dt) {
   if (R.ph === 'wait') {
     // (a lone host looks for a room with more hunters every few seconds and moves into it, so two never wait apart)
     // (not once a lone hunter's own start is counting down, nor once they chose a level: others still find their room)
-    if (n === 1 && !(R.cd > 0) && !R.go && !(R.rl > 1) && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
+    if (n === 1 && !(R.cd > 0) && !R.go && !R.rlPick && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
     const all = n > 0 && heroes.every(h => R.ready[h.pid]);
     if (R.cd > 0) {
       if (!all || n < ORAID.min) { R.cd = 0; orSay(game, 'Someone is not ready · the countdown stops'); }

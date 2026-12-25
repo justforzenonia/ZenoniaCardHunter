@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225103817",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "I JUST NEED 1 CHANCE! has a clear picture on the card and skill button, and the wings of its circling cards now move"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225102240",
    "items": [
     {

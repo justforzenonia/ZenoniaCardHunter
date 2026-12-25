@@ -5,13 +5,15 @@
 // "10 seconds after shield is gone").
 //   THE CARDS   three small gold cards go round the caster, 12 s a lap, in front and behind: the small card frame in gold (assets/
 //               chance_float.png), the game's white-gold wings (journey.js WING_SPR), a pixel halo, the caster's own face in the window
+//               (the same day, the user: "missing the floating wing effect and the image is a blurry block", BUILD IT to the mock-up:
+//               the wings beat and the cards bob, ONE_BEAT; the card's own picture is one winged card in whole pixels, ONE_PIC)
 //   THE GUARD   a.chance = { left, t0, hit, which, end }: each blow, shot or spell that would land takes one of ONE.hits instead and does
 //               nothing. No timer. A raised guard, a dodge and the Guardian Halo come first, so they save a hit (combat.js dealDamage).
 //   HALF        once used, whatever else hurts (burn, poison, what gets through a raised guard) is halved while a hit is left, and for
 //               10 seconds after the last one (oneSoft)
 //   ONLINE      the host runs it; the hits left travel with each hero (net.js oc), the pictures are made on every screen (oneNet)
 // It is an Arcana card (summons, chests, the Monster Book) and OmegaKingX's third skill (martialgod.js, omegabrain.js).
-const ONE = { sp: 'onechance', key: 'onechance1', tier: 9, hits: 5, soft: 0.5, after: 10000, lap: 12000, rx: 29, ry: 10, w: 14.6, fade: 700, flash: 220, num: '#ffd75a',
+const ONE = { sp: 'onechance', key: 'onechance1', tier: 9, hits: 5, soft: 0.5, after: 10000, lap: 12000, beat: 1800, rx: 29, ry: 10, w: 14.6, fade: 700, flash: 220, num: '#ffd75a',
   full: 'assets/card_frame_chance.png', mini: 'assets/mini_frame_chance.png', float: 'assets/chance_float.png',
   ink: '#fff2d0', soft2: '#ffd98a', line: 'rgba(255,220,140,0.3)', name: ['#fffdf0', '#ffe27a', '#b8791c', '#3a1c06', '#1c0c02'] };
 D.uiImgs.push(ONE.full, ONE.mini, ONE.float);   // (loaded with the other frames: core.js)
@@ -75,7 +77,7 @@ const ONE_HALO = (() => {
 const ONE_WINGS = {};
 function oneWing(side) {
   if (ONE_WINGS[side]) return ONE_WINGS[side];
-  if (!WING_IMG.complete || !WING_IMG.naturalWidth) return null;
+  if (!WING_IMG.naturalWidth) return null;   // (complete can read false while it is already drawable: journey.js)
   const [bx, by, w, h] = WING_SPR.whitegold[side], c = oneCv(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(WING_IMG, bx, by, w, h, 0, 0, w, h);
   const d = g.getImageData(0, 0, w, h), id = new Int32Array(w * h); let best = 0, most = 0, n = 0;
   for (let k = 0; k < w * h; k++) {
@@ -102,12 +104,14 @@ function oneFace(a) {
   for (let y = Y0 + 5; y < Y0 + hh; y++) for (let x = 0; x < N; x++) if (at(x, y)) { if (x < X0) X0 = x; if (x > X1) X1 = x; }
   const f = oneCv(18, 17); f.getContext('2d').drawImage(t, Math.round((X0 + X1 + 1) / 2) - 9, Y0 + hh - 17, 18, 17, 0, 0, 18, 17); ONE_FACES.set(B.body, f); return f;
 }
+// THE WINGS' BEAT: open, half, folded and lifted, half: [width, lift] of each step, ONE.beat ms for all four; each card a third behind the last
+const ONE_BEAT = [[1, 0], [0.86, 0.07], [0.68, 0.13], [0.86, 0.07]];
 // one card, W screen pixels wide (its wings and halo reach past that); no face: the blank card's pale gold window. null while art loads
-function oneBuild(W, face) {
-  const f = img(ONE.float), L = oneWing('L'), R = oneWing('R'); if (!f || !f.complete || !f.naturalWidth || !L || !R) return null;
+function oneBuild(W, face, fold = 1, lift = 0) {
+  const f = img(ONE.float), L = oneWing('L'), R = oneWing('R'); if (!f || !f.naturalWidth || !L || !R) return null;
   const q = W / f.naturalWidth, H = Math.round(f.naturalHeight * q), wh = Math.round(H * 0.86), ww = Math.round(wh * L.width / L.height), px = Math.max(1, Math.round(W / 20)), top = 8 * px;
   const c = oneCv(W + ww * 2 - Math.round(W * 0.2), top + H), g = c.getContext('2d'), cx = Math.round(c.width / 2), wy = Math.max(0, top + Math.round(H * 0.42 - wh / 2)), x0 = Math.round(cx - W / 2);
-  g.imageSmoothingQuality = 'high'; g.drawImage(L, cx - W * 0.4 - ww, wy, ww, wh); g.drawImage(R, cx + W * 0.4, wy, ww, wh); g.drawImage(f, x0, top, W, H);
+  g.imageSmoothingQuality = 'high'; const fw = Math.round(ww * fold), fy = Math.max(0, wy - Math.round(wh * lift)); g.drawImage(L, Math.round(cx - W * 0.4) - fw, fy, fw, wh); g.drawImage(R, Math.round(cx + W * 0.4), fy, fw, wh); g.drawImage(f, x0, top, W, H);
   const ax = Math.round(x0 + 45 * q), ay = Math.round(top + 44 * q), aw = Math.round(125 * q), ah = Math.round(119 * q), lg = g.createRadialGradient(ax + aw / 2, ay + ah / 2, 1, ax + aw / 2, ay + ah / 2, aw * 0.7);
   lg.addColorStop(0, face ? '#5a6ab0' : '#fff8dc'); lg.addColorStop(1, face ? '#1a1c40' : '#e6b64e'); g.fillStyle = lg; g.fillRect(ax, ay, aw, ah); g.imageSmoothingEnabled = false;
   if (face) { const r = Math.max(aw / 18, ah / 17), n = r < 1.25 ? 1 : r; g.save(); g.beginPath(); g.rect(ax, ay, aw, ah); g.clip(); g.drawImage(face, Math.round(ax + aw / 2 - 9 * n), Math.round(ay + ah / 2 - 8.5 * n), Math.round(18 * n), Math.round(17 * n)); g.restore(); }
@@ -115,23 +119,25 @@ function oneBuild(W, face) {
   g.drawImage(ONE_HALO, Math.round(cx - 7.5 * px), 0, 15 * px, 7 * px); return c;
 }
 function oneTint(s, col) { const c = oneCv(s.width, s.height), g = c.getContext('2d'); g.drawImage(s, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); return c; }
-// kept per face and size: the card, the one behind you (a little darker) and the one just struck (white)
+// kept per face and size, for each step of the beat: the card, the one behind you (a little darker) and the one just struck (white)
 const ONE_SET = new WeakMap(), ONE_BLANK = {};
 function oneSprites(a, W) {
   const face = oneFace(a), key = face || ONE_BLANK; let M = ONE_SET.get(key); if (!M) ONE_SET.set(key, M = new Map()); let S = M.get(W); if (S) return S;
-  const front = oneBuild(W, face); if (!front) return null; if (M.size > 5) M.clear();
-  M.set(W, S = { front, back: oneTint(front, 'rgba(70,30,10,0.2)'), white: oneTint(front, 'rgba(255,255,230,0.85)') }); return S;
+  const step = b => { const front = oneBuild(W, face, ...b); return front && { front, back: oneTint(front, 'rgba(70,30,10,0.2)'), white: oneTint(front, 'rgba(255,255,230,0.85)') }; };
+  const open = step(ONE_BEAT[0]); if (!open) return null; const half = step(ONE_BEAT[1]); if (M.size > 5) M.clear();
+  M.set(W, S = [open, half, step(ONE_BEAT[2]), half]); return S;
 }
 function oneRing(a, front, now) {
-  const C = a.chance, t = ctx.getTransform(), S = oneSprites(a, Math.max(18, Math.round(ONE.w * t.a))); if (!S) return;
+  const C = a.chance, t = ctx.getTransform(), B = oneSprites(a, Math.max(18, Math.round(ONE.w * t.a))); if (!B) return;
   // in: they grow out from the caster; out: they drift away and fade
   const born = Math.min(1, (now - C.t0) / 450), gone = C.end ? Math.min(1, (now - C.end) / ONE.fade) : 0, reach = (0.3 + 0.7 * (1 - (1 - born) ** 2)) * (1 + gone * 0.8), al = Math.min(1, born * 1.5) * (1 - gone); if (al <= 0) return;
   const cy = a.y - 12 - (a.z || 0), rx = ONE.rx * reach, ry = ONE.ry * reach;
   ctx.save();
   for (let i = 0; i < 3; i++) {
     const th = (now % ONE.lap) / ONE.lap * Math.PI * 2 + i * Math.PI * 2 / 3, s = Math.sin(th); if ((s >= 0) !== front) continue;
-    const x = a.x + Math.cos(th) * rx, y = cy + s * ry + Math.sin(now / 500 + i * 2) * 0.8 - gone * 10, wk = 0.42 + 0.58 * Math.abs(s);
+    const x = a.x + Math.cos(th) * rx, y = cy + s * ry + Math.sin(now / 500 + i * 2) * 1.8 - gone * 10, wk = 0.42 + 0.58 * Math.abs(s);
     for (let q = 1; q < 4; q++) { const u = th - q * 0.16; ctx.globalAlpha = al * (0.42 - q * 0.1); ctx.fillStyle = '#ffdc6e'; ctx.fillRect(Math.round(a.x + Math.cos(u) * rx) - 1, Math.round(cy + Math.sin(u) * ry + q * 5 - 9), 2, 2); }
+    const S = B[Math.floor((now / ONE.beat + i / 3) % 1 * 4)];
     const im = C.hit && now - C.hit < ONE.flash && C.which === i ? S.white : front ? S.front : S.back, w = Math.max(2, Math.round(im.width * wk));
     ctx.save(); ctx.globalAlpha = al; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(im, Math.round(t.a * x + t.e - w / 2), Math.round(t.d * y + t.f - im.height / 2), w, im.height); ctx.restore();
@@ -165,19 +171,52 @@ function oneWear(c, fn) {
 { const b = drawCardFrameArt; drawCardFrameArt = function (c, ...a) { return oneWear(c, () => b.call(this, c, ...a)); }; }
 { const b = drawMiniFrameArt; drawMiniFrameArt = function (c, ...a) { return oneWear(c, () => b.call(this, c, ...a)); }; }
 // is all its art in? (asked for as soon as a hero plays, oneMailTick, so the card is never drawn before its frame has loaded)
-const oneReady = () => [ONE.full, ONE.mini, ONE.float].map(img).every(i => i && i.complete && i.naturalWidth) && !!oneWing('L') && !!oneWing('R');
+const oneReady = () => [ONE.full, ONE.mini, ONE.float].map(img).every(i => i && i.naturalWidth);
 // (the foil view of an SSS+ card keeps its first picture: not made until the art is in, cardfoil.js)
 if (typeof foilBase === 'function') { const b = foilBase; foilBase = function (c, ...a) { return c && c.sp === ONE.sp && !c.fusion && !oneReady() ? null : b.call(this, c, ...a); }; }
-const ONE_ART = new Map();
+// THE PICTURE: one winged card, 40 x 25 pixels written out here, so it needs no picture file. (Before, three little cards were built from the
+// wings' file, which img() does not know about: a card or skill button drawn before that file had come in was kept as an empty soft box by
+// the kept card pictures (lagfix_cd.js) and buttons (hudbake.js) for good. The user: "make sure that blurry box isnt there".)
+const ONE_PIX = { col: { a: '#9a5a12', b: '#ffffff', c: '#fff0a8', d: '#ffcf4a', e: '#6a4a28', f: '#3a1c06', g: '#e0c888', h: '#fff6c8', i: '#d8962e', j: '#7a4210', k: '#f6ecc8', l: '#fff8dc', m: '#f0c868', n: '#b8791c' }, rows: [
+  '................aaaaaaaaa...............',
+  '..............aabbbbbbbccaa.............',
+  '.............abbcccccccccdda............',
+  '.............acca.......acda............',
+  '.............acccaaaaaaaddda............',
+  '..............aacccbbccddaa.............',
+  '................aaaaaaaaa...............',
+  '........................................',
+  '........................................',
+  '..ee...........ffffffffff...........ee..',
+  '.eggee........fddhhhhhhddf........eegge.',
+  'eggbgge.......fdhiiiiiihdf.......eggbge.',
+  '.egbbggeeee...fdijjjjjjidf...eeeeggbbge.',
+  '.egkbbkgggge..fdijlllljidf..eggggkbbkge.',
+  '.egkkbkkbbgge.fdijllllmidf.eggbbkbbkbge.',
+  '.egbbbkbkkbge.fdijllllmidf.egbkkbbbbbge.',
+  '.eggbbbbbkkkgefdijllllmidfegkkkbbbbbgge.',
+  '..egggkkkbkbggfdijmmmmmidfggbkbkkkggge..',
+  '..egkbbbkkkkkgfdiiiiiiiiifgkkkkkbbbkge..',
+  '...egggkbkkkkkfddddddddddfkkkkkbkggge...',
+  '....eegkbkkgkgfdnnnnnnndnfgkgkkbkgee....',
+  '......eggggggefdnmmnmmnndfegggggge......',
+  '.......eeeeee.fdnnnnnnndnf.eeeeee.......',
+  '..............fdiddddddidf..............',
+  '...............ffffffffff...............',
+] };
+const ONE_PIC = (() => { const c = oneCv(40, 25), g = c.getContext('2d'); ONE_PIX.rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ONE_PIX.col[ch]) { g.fillStyle = ONE_PIX.col[ch]; g.fillRect(x, y, 1, 1); } })); return c; })();
+const ONE_STARS = [[6, 3, '#ffcf4a'], [33, 1, '#fff0a8'], [9, 6, '#8a74c8'], [30, 6, '#ffcf4a'], [5, 25, '#8a74c8'], [11, 23, '#ffcf4a'], [28, 24, '#fff0a8'], [35, 26, '#8a74c8']];
 {
   const base = arcanaArt; arcanaArt = function (sp, x, y, w, h) {
     if (sp !== ONE.sp) return base.call(this, sp, x, y, w, h);
-    const t = ctx.getTransform(), sz = Math.min(w, h) * Math.abs(t.a), W = Math.max(5, Math.round(sz * 0.21)); let im = ONE_ART.get(W);
-    if (!im) { im = oneBuild(W, null); if (im) { if (ONE_ART.size > 30) ONE_ART.clear(); ONE_ART.set(W, im); } }
-    ctx.save(); const g = ctx.createRadialGradient(x + w / 2, y + h / 2, 1, x + w / 2, y + h / 2, w * 0.8); g.addColorStop(0, '#8a5a1c'); g.addColorStop(0.55, '#3a2030'); g.addColorStop(1, '#140c22');
-    if (oneWorn) { ctx.fillStyle = g; ctx.fillRect(x - w * 0.1, y - h * 0.1, w * 1.2, h * 1.25); }   // (in the card's window, which clips it)
-    else { const R = Math.min(w, h) * 0.63, s = ctx.createRadialGradient(x + w / 2, y + h / 2, 1, x + w / 2, y + h / 2, R); s.addColorStop(0, '#c8882ecc'); s.addColorStop(1, '#c8882e00'); ctx.fillStyle = s; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, R, 0, Math.PI * 2); ctx.fill(); }   // (on its own, a soft glow like the other Arcana: ui.js arcanaArt)
-    if (im) { const k = 1 / (Math.abs(t.a) || 1); ctx.imageSmoothingQuality = 'high'; for (const [dx, dy] of [[-0.245, 0.2], [0.245, 0.2], [0, -0.17]]) ctx.drawImage(im, x + w / 2 + (dx * sz - im.width / 2) * k, y + h / 2 + (dy * sz - im.height / 2) * k, im.width * k, im.height * k); }
+    const t = ctx.getTransform(), sz = Math.min(w, h) * Math.abs(t.a), im = ONE_PIC;
+    ctx.save();
+    // (whole pixels from twice its size up; half steps only below that)
+    { const q = sz * 1.2 / im.width, n = q < 1.75 ? Math.max(1, Math.round(q * 2) / 2) : Math.round(q), W = Math.round(im.width * n), H = Math.round(im.height * n), X = Math.round(t.a * (x + w / 2) + t.e - W / 2), Y = Math.round(t.d * (y + h / 2) + t.f - H / 2);
+      // (in the card's window, which clips it: one flat night colour and a few gold pixels, so the white wings stand out; no soft light)
+      if (oneWorn) { ctx.fillStyle = '#231a42'; ctx.fillRect(x - w * 0.1, y - h * 0.12, w * 1.2, h * 1.3); }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; if (oneWorn) { const d = Math.max(1, Math.round(n)); for (const [px, py, c] of ONE_STARS) { ctx.fillStyle = c; ctx.fillRect(Math.round(X + px * n), Math.round(Y + py * n), d, d); } }
+      ctx.drawImage(im, X, Y, W, H); }
     ctx.restore();
   };
 }

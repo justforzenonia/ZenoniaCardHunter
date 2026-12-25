@@ -82,7 +82,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if u.path == '/net/ping': return out({ 'ok': True })
         # (2026-12-13: which start of this server this is; a game that finds its room gone asks, and a new one means the server
         # restarted, so it reopens the room or rejoins it instead of giving up, js/netlink.js)
-        if u.path == '/net/boot': return out({ 'boot': NET_BOOT })   # a no-op the test harness (tools/test/coop_harness.js __wait) polls to pass time
+        if u.path == '/net/boot': return out({ 'boot': NET_BOOT, 'shared': 1 })   # (shared: SHARED STORES, asked by tools/move_server.py)   # a no-op the test harness (tools/test/coop_harness.js __wait) polls to pass time
         if u.path == '/net/addr':   # this computer's addresses on the home network, for the Log's HOST CODE tab
             global NET_IPS
             if NET_IPS is None:   # (looked up once: the lookup is slow on Windows)
@@ -489,14 +489,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         # A7 (2026-11-27): a market id is the game's own kind (letters and digits); anything else is not a player
         if mid and not re.fullmatch(r'[A-Za-z0-9_-]{4,40}', mid): return out({ 'err': 'bad request' }, 400)
         ip = market_ip(self)
-        with MARKET_LOCK:
-            global MARKET_MEM
-            if KV_URL:   # (the hosted server: the board lives in the Upstash database, read once and kept in memory)
-                if MARKET_MEM is None:
-                    try: v = kv(['GET', 'zch_market'])
-                    except Exception: return out({ 'err': 'The market is waking up: try again in a moment' }, 503)
-                    MARKET_MEM = json.loads(v) if v else { 'listings': [], 'earned': {}, 'sold': {}, 'back': {} }
-                M = MARKET_MEM
+        with MARKET_LOCK, Shared() as db:
+            if KV_URL:   # (the hosted server: the board lives in the Upstash database, SHARED STORES below)
+                try: M = db.load('zch_market', method == 'POST') or { 'listings': [], 'earned': {}, 'sold': {}, 'back': {} }
+                except Exception: return out({ 'err': 'The market is waking up: try again in a moment' }, 503)
             else:
                 try: M = json.loads(open(f, 'rb').read())
                 except Exception: M = { 'listings': [], 'earned': {}, 'sold': {}, 'back': {} }
@@ -505,14 +501,11 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if not market_rate('call', ip, now, 60, MARKET_CALLS): return out({ 'err': 'Slow down a little: try again in a minute' }, 429)
             for L in [L for L in M['listings'] if now - L['at'] > MARKET_DAYS * 86400]:   # too old: back to its seller
                 M['listings'].remove(L); M['back'].setdefault(L['seller'], []).append({ 'kind': L['kind'], 'item': L['item'] }); changed = True
-            def save():
-                if KV_URL:
-                    try: kv(['SET', 'zch_market', json.dumps(M)])
-                    except Exception as e: print('market not saved to the database:', e, flush=True)
-                    return
+            def save():   # False: not saved, so nothing happened and the player is told to try again
+                if KV_URL: return db.save(M)
                 os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                 with open(tmp, 'w', encoding='utf-8') as o: json.dump(M, o)
-                os.replace(tmp, f)
+                os.replace(tmp, f); return True
             res = None
             # (each seller's id stays on the server: anyone holding it could collect their gold. The list says which are yours.)
             if u.path == '/market/list': res = { 'listings': [dict({ k: v for k, v in L.items() if k != 'seller' }, mine=bool(mid) and L['seller'] == mid) for L in M['listings']], 'now': now }
@@ -562,7 +555,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if not market_rate('collect', mid, now, 60, 20): return out({ 'err': 'Slow down a little: try again in a minute' }, 429)
                 res = { 'gold': M['earned'].pop(mid, 0), 'sold': M['sold'].pop(mid, []), 'back': M['back'].pop(mid, []) }; changed = True
             else: res = ({ 'err': 'unknown' }, 404)
-            if changed: save()
+            if changed and not save(): return out({ 'err': 'The market is busy: try again in a moment' }, 503)
         return out(*res) if isinstance(res, tuple) else out(res)
 
     # THE RANKING BOARD (js/rank.js, 2026-11-27): how many days a hero took to reach the end game, on three finish lines (story: the
@@ -590,14 +583,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if u.path == '/rank/post' and (not market_rate('rank_post', ip, now, 60, RANK_POST_MIN) or not market_rate('rank_postday', ip, now, 86400, RANK_POST_DAY)):
             return out({ 'err': 'Slow down a little: try again later' }, 400)
         port = self.server.server_address[1]; f = os.path.join(ROOT, 'saves', 'rank_%d.json' % port)
-        with MARKET_LOCK:
-            global RANK_MEM
+        with MARKET_LOCK, Shared() as db:
             if KV_URL:
-                if RANK_MEM is None:
-                    try: v = kv(['GET', 'zch_rank'])
-                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
-                    RANK_MEM = json.loads(v) if v else {}
-                R = RANK_MEM
+                try: R = db.load('zch_rank', method == 'POST' and u.path == '/rank/post') or {}
+                except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
             else:
                 try: R = json.loads(open(f, 'rb').read())
                 except Exception: R = {}
@@ -618,8 +607,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 L[rid] = { 'name': E['name'], 'cls': E['cls'], 'days': days, 'playMs': pm, 'at': int(time.time()), 'est': E['est'] }
                 rank_trim(R)
                 if KV_URL:
-                    try: kv(['SET', 'zch_rank', json.dumps(R)])
-                    except Exception as e: print('rank not saved to the database:', e, flush=True)
+                    if not db.save(R): return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
                 else:
                     os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                     with open(tmp, 'w', encoding='utf-8') as o: json.dump(R, o)
@@ -657,16 +645,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         rid = req.get('rid') if method == 'POST' else (q.get('rid') or [''])[0]
         ok_rid = isinstance(rid, str) and 8 <= len(rid) <= 40 and all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in rid)
         port = self.server.server_address[1]
-        with MARKET_LOCK:
-            global RANK_MEM, SCORE_MEM
+        with MARKET_LOCK, Shared() as db:
             if u.path == '/rank/journey':
                 f = os.path.join(ROOT, 'saves', 'rank_%d.json' % port)
                 if KV_URL:
-                    if RANK_MEM is None:
-                        try: v = kv(['GET', 'zch_rank'])
-                        except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
-                        RANK_MEM = json.loads(v) if v else {}
-                    R = RANK_MEM
+                    try: R = db.load('zch_rank', method == 'POST') or {}
+                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
                 else:
                     try: R = json.loads(open(f, 'rb').read())
                     except Exception: R = {}
@@ -696,8 +680,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     if changed:
                         rank_trim(R)
                         if KV_URL:
-                            try: kv(['SET', 'zch_rank', json.dumps(R)])
-                            except Exception as e: print('rank not saved to the database:', e, flush=True)
+                            if not db.save(R): return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
                         else:
                             os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                             with open(tmp, 'w', encoding='utf-8') as o: json.dump(R, o)
@@ -713,11 +696,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if board not in SCORE_MAX: return out({ 'err': 'bad board' }, 400)
             f = os.path.join(ROOT, 'saves', 'score_%d.json' % port)
             if KV_URL:
-                if SCORE_MEM is None:
-                    try: v = kv(['GET', 'zch_score'])
-                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
-                    SCORE_MEM = json.loads(v) if v else {}
-                S = SCORE_MEM
+                try: S = db.load('zch_score', method == 'POST') or {}
+                except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
             else:
                 try: S = json.loads(open(f, 'rb').read())
                 except Exception: S = {}
@@ -744,8 +724,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if len(L) > SCORE_KEEP:
                 for k, _ in sorted(L.items(), key=lambda kv2: order(kv2[1]))[SCORE_KEEP:]: L.pop(k, None)
             if KV_URL:
-                try: kv(['SET', 'zch_score', json.dumps(S)])
-                except Exception as e: print('score boards not saved to the database:', e, flush=True)
+                if not db.save(S): return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
             else:
                 os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                 with open(tmp, 'w', encoding='utf-8') as o: json.dump(S, o)
@@ -781,14 +760,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         def place(L, rid, key='wins'):
             if rid not in L: return 0
             w = L[rid].get(key, 0); return 1 + sum(1 for e in L.values() if e.get(key, 0) > w)
-        with MARKET_LOCK:
-            global INVB_MEM
+        with MARKET_LOCK, Shared() as db:
             if KV_URL:
-                if INVB_MEM is None:
-                    try: v = kv(['GET', 'zch_invboard'])
-                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
-                    INVB_MEM = json.loads(v) if v else {}
-                L = INVB_MEM
+                try: L = db.load('zch_invboard', method == 'POST' and u.path == '/invboard/post') or {}
+                except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
             else:
                 try: L = json.loads(open(f, 'rb').read())
                 except Exception: L = {}
@@ -850,8 +825,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if len(L) > INVB_KEEP:
                     for k, _ in sorted(L.items(), key=lambda kv2: (-kv2[1]['wins'], kv2[1].get('at') or 0))[INVB_KEEP:]: L.pop(k, None)
             if KV_URL:
-                try: kv(['SET', 'zch_invboard', json.dumps(L)])
-                except Exception as e: print('hunters board not saved to the database:', e, flush=True)
+                if not db.save(L): return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
             else:
                 os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                 with open(tmp, 'w', encoding='utf-8') as o: json.dump(L, o)
@@ -1170,7 +1144,6 @@ RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 6, 30
 # the hunters board (2026-12-02): posts a minute and a day per address, the most heroes kept, wins at most, and how far one post
 # may jump past the last (a player sharing for the first time sends their whole count, so the first post may be any number)
 INVB_POST_MIN, INVB_POST_DAY, INVB_KEEP, INVB_WINS_MAX, INVB_STEP = 6, 200, 300, 100000, 20
-INVB_MEM = None
 RANK_DAYS_MAX = 3660   # (ten years: older than the game, but never absurd)
 RANK_PLAY_MIN = 15 * 60000   # (no finish line is reached in under a quarter of an hour of play)
 RANK_DAY_MS, RANK_DAY_SLACK = 86400000, 2 * 3600000   # (play time fits in its calendar days; two hours spare for clock changes)
@@ -1273,7 +1246,6 @@ SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'rdmg': 
 SCORE_LOW = { 'rtime', 'rtime4' }
 RTIME_MIN = 20000
 SCORE_KEEP = 300
-SCORE_MEM = None
 
 
 def score_entry(board, req):   # a posted score -> its clean fields, or the words saying why it was turned down
@@ -1462,14 +1434,71 @@ def save_archive(f, a, body, force=False):
 # Upstash Redis database instead, when Render passes its address and token (UPSTASH_REDIS_REST_URL / _TOKEN, set in Render's
 # dashboard, never in this code). Without them the board is the saves/ file, as before.
 KV_URL, KV_TOKEN = os.environ.get('UPSTASH_REDIS_REST_URL', '').rstrip('/'), os.environ.get('UPSTASH_REDIS_REST_TOKEN', '')
-MARKET_MEM = None
-RANK_MEM = None   # (the ranking board in the hosted server's memory, like the market's)
 
 
 def kv(cmd):   # one Redis command over Upstash's REST API, e.g. ['GET', key] -> its value
     import json, urllib.request
     r = urllib.request.Request(KV_URL, data=json.dumps(cmd).encode(), headers={ 'Authorization': 'Bearer ' + KV_TOKEN, 'Content-Type': 'application/json' })
     with urllib.request.urlopen(r, timeout=8) as x: return json.loads(x.read()).get('result')
+
+
+# SHARED STORES (2026-12-24, before the move to the Ohio server). The market, the rankings, the hunters board and the raid records are
+# each one Upstash key holding the whole board. A server used to read it once, keep it in memory and save its own copy over it, so with
+# two servers in use at once (any move: games already open and older apps stay with the old one) each wiped out what the other had
+# saved. Now a change takes that board's lock in the database, reads the newest board, changes it, and saves it only while it still
+# holds the lock, letting go in the same step. A change that can't be saved answers 'try again' and has not happened.
+# Reading takes no lock and may be DB_FRESH s old; while the database doesn't answer, the last board seen is shown.
+DB_FRESH, DB_WAIT, DB_LEASE = 3, 5, 45   # (seconds: how old a read may be · how long to wait for the lock · a dead server's lock ends)
+DB_SEEN = {}   # key -> (when, the board's text)
+DB_SAVE = "if redis.call('GET',KEYS[2])==ARGV[1] then redis.call('SET',KEYS[1],ARGV[2]) redis.call('SET',KEYS[3],'1','PX',120000) redis.call('DEL',KEYS[2]) return 1 end return redis.call('EXISTS',KEYS[3])"   # (KEYS[3]: a two-minute note that this very save was done, for a repeat after a lost answer)
+DB_DROP = "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end return 0"
+
+
+class Shared:
+    """with Shared() as db: X = db.load(key, write) ... db.save(X). Leaving the block lets the lock go."""
+    def __init__(self): self.key = self.tok = None
+
+    def __enter__(self): return self
+
+    def __exit__(self, *e): self.drop()
+
+    def load(self, key, write=False):   # -> the board, or None when there is none yet; raises when it can't be had
+        import json
+        self.key, now = key, time.time(); seen = DB_SEEN.get(key)
+        if not write:
+            if seen and now - seen[0] < DB_FRESH: v = seen[1]
+            else:
+                try: v = kv(['GET', key])
+                except Exception:
+                    if not seen: raise
+                    v = seen[1]
+                else: DB_SEEN[key] = (now, v)
+            return json.loads(v) if v else None
+        self.tok = os.urandom(8).hex(); end = now + DB_WAIT
+        try:
+            while kv(['SET', 'lock:' + key, self.tok, 'NX', 'PX', str(DB_LEASE * 1000)]) != 'OK':
+                if time.time() > end: raise TimeoutError('the board is in use')
+                time.sleep(0.05 + os.urandom(1)[0] / 2550)
+            v = kv(['GET', key])
+        except Exception: self.drop(); raise
+        return json.loads(v) if v else None
+
+    def save(self, obj):   # True once it is stored. Asked up to three times: a save whose answer got lost counts as stored
+        import json
+        if not self.tok: return True   # (a read only: nothing to keep, the next change does the tidying again)
+        s = json.dumps(obj)
+        for n in range(3):
+            try: ok = kv(['EVAL', DB_SAVE, '3', self.key, 'lock:' + self.key, 'saved:' + self.tok, self.tok, s])
+            except Exception as e: print(self.key, 'not saved to the database:', e, flush=True); time.sleep(0.2 * n); continue
+            if ok == 1: self.tok = None; DB_SEEN[self.key] = (time.time(), s); return True
+            print(self.key, 'not saved: the lock ran out', flush=True); return False
+        return False
+
+    def drop(self):
+        if not self.tok: return
+        tok, self.tok = self.tok, None
+        try: kv(['EVAL', DB_DROP, '1', 'lock:' + self.key, tok])
+        except Exception: pass   # (it ends by itself, DB_LEASE)
 
 
 # FIRST STEPS (2026-11-28): the funnel's steps in order (js/funnel.js ZFUN_STEPS has the same keys), how long its counts are
@@ -1619,9 +1648,12 @@ def raid_records(body, port):   # body: a clear to add (POST), or None -> what /
         if RAIDREC is None:
             RAIDREC = {}
             try:
-                if KV_URL: v = kv(['GET', RAID_KEY]); RAIDREC = json.loads(v) if v else {}
-                elif os.path.exists(f): RAIDREC = json.load(open(f, encoding='utf-8'))
+                if not KV_URL and os.path.exists(f): RAIDREC = json.load(open(f, encoding='utf-8'))
             except Exception: RAIDREC = {}
+        # (2026-12-24: read again now and then, as another server may have a faster clear: SHARED STORES)
+        if KV_URL and time.time() - RAIDREC_SAVE.get('read', 0) > 30:
+            try: raid_records_join(RAIDREC, Shared().load(RAID_KEY)); RAIDREC_SAVE['read'] = time.time()
+            except Exception: pass
         if RAIDREC.get('week') != wk: RAIDREC['week'] = wk; RAIDREC['wbest'] = None
         if body is not None:
             try: E = json.loads(body or b'{}'); ms = int(E.get('ms') or 0); names = [str(x)[:24] for x in (E.get('names') or [])][:4]
@@ -1636,12 +1668,22 @@ def raid_records(body, port):   # body: a clear to add (POST), or None -> what /
         return { 'week': wk, 'wbest': RAIDREC.get('wbest'), 'best': RAIDREC.get('best'), 'x': RAID_X }
 
 
+def raid_records_join(A, B):   # the faster clears of the two, into A (a week's best only from the newer week)
+    B = B or {}; wa, wb = A.get('week') or 0, B.get('week') or 0
+    fast = lambda *L: min([r for r in L if r], key=lambda r: r['ms'], default=None)
+    A['wbest'] = fast(A.get('wbest') if wa >= wb else None, B.get('wbest') if wb >= wa else None)
+    A['best'] = fast(A.get('best'), B.get('best')); A['week'] = max(wa, wb)
+    return A
+
+
 def raid_records_save(f):
     import json
     while True:
         with RAIDREC_LOCK: RAIDREC_SAVE['again'] = False; s = json.dumps(RAIDREC)
         try:
-            if KV_URL: kv(['SET', RAID_KEY, s])
+            if KV_URL:
+                with Shared() as db:
+                    if not db.save(raid_records_join(json.loads(s), db.load(RAID_KEY, True))): raise OSError('the database did not take it')
             else:
                 os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
                 with open(tmp, 'w', encoding='utf-8') as o: o.write(s)
@@ -1654,7 +1696,7 @@ def raid_records_save(f):
 # A RECORD OF THE CONNECTION FROM EVERY RAID (2026-12-23, online stability item 108; js/netlight.js, shown by tools/net_record.py).
 # Numbers only: no name, room, hero or address is kept with them. The last RAIDSTAT_MAX, saved at most once a minute by a thread of its own.
 RAIDSTAT_MAX, RAIDSTAT_KEY, RAIDSTAT_LOCK = 600, 'zch_raidstat', threading.Lock()
-RAIDSTAT = { 'rows': None, 'saving': False }
+RAIDSTAT = { 'rows': None, 'saving': False, 'new': [] }   # (new: rows not stored yet, on the hosted server)
 RAIDSTAT_TOP = { 'h': 1, 'n': 4, 's': 7200, 'rt': 9999, 'rw': 60000, 'g': 60000, 'gw': 600000, 'gl': 9999, 'sk': 99999, 'dr': 999, 'tk': 99, 'fps': 240, 'sl': 100, 'kb': 9999, 'lv': 2, 'ph': 1, 'ws': 1, 'sm': 1, 'w': 1 }
 
 
@@ -1665,11 +1707,15 @@ def raid_stats(body, port, ip):   # body: one game's numbers (POST), or None -> 
         if RAIDSTAT['rows'] is None:
             RAIDSTAT['rows'] = []
             try:
-                if KV_URL: v = kv(['GET', RAIDSTAT_KEY]); RAIDSTAT['rows'] = json.loads(v) if v else []
-                elif os.path.exists(f): RAIDSTAT['rows'] = json.load(open(f, encoding='utf-8'))
+                if not KV_URL and os.path.exists(f): RAIDSTAT['rows'] = json.load(open(f, encoding='utf-8'))
             except Exception: pass
         L = RAIDSTAT['rows']
-        if body is None: return { 'rows': L }
+        if body is None:
+            if KV_URL:
+                try: L = Shared().load(RAIDSTAT_KEY) or []
+                except Exception: L = []
+                L = (L + RAIDSTAT['new'])[-RAIDSTAT_MAX:]
+            return { 'rows': L }
         now = time.time()
         if not market_rate('raidstat', ip, now, 3600, 60): return { 'ok': True }
         try: E = json.loads(body or b'{}')
@@ -1678,6 +1724,7 @@ def raid_stats(body, port, ip):   # body: one game's numbers (POST), or None -> 
         r = { 'at': int(now // 3600 * 3600), 'b': re.sub(r'[^0-9A-Za-z.-]', '', str(E.get('b') or ''))[:24] }
         for k, top in RAIDSTAT_TOP.items():
             v = E.get(k); r[k] = max(0, min(top, v)) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else 0
+        if KV_URL: L = RAIDSTAT['new']
         L.append(r); del L[:-RAIDSTAT_MAX]
         if not RAIDSTAT['saving']: RAIDSTAT['saving'] = True; threading.Thread(target=raid_stats_save, args=(f,), daemon=True).start()
     return { 'ok': True }
@@ -1686,9 +1733,15 @@ def raid_stats(body, port, ip):   # body: one game's numbers (POST), or None -> 
 def raid_stats_save(f):
     import json
     time.sleep(60 if KV_URL else 2)
-    with RAIDSTAT_LOCK: RAIDSTAT['saving'] = False; s = json.dumps(RAIDSTAT['rows'], separators=(',', ':'))
+    with RAIDSTAT_LOCK: RAIDSTAT['saving'] = False; s = json.dumps(RAIDSTAT['rows'], separators=(',', ':')); new = RAIDSTAT['new']; RAIDSTAT['new'] = []
     try:
-        if KV_URL: kv(['SET', RAIDSTAT_KEY, s])
+        if KV_URL:
+            try:
+                with Shared() as db:
+                    if not db.save(((db.load(RAIDSTAT_KEY, True) or []) + new)[-RAIDSTAT_MAX:]): raise OSError('the database did not take it')
+            except Exception:   # (kept for the next save)
+                with RAIDSTAT_LOCK: RAIDSTAT['new'] = (new + RAIDSTAT['new'])[-RAIDSTAT_MAX:]
+                raise
         else:
             os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
             with open(tmp, 'w', encoding='utf-8') as o: o.write(s)

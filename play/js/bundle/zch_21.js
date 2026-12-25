@@ -1443,7 +1443,7 @@ function kiBombBlast(world, a, x, y, L, base, opts) {
   world.shake = Math.max(world.shake, 6 + L * 2); world.hitStop = Math.max(world.hitStop, 80 + L * 30);
   world.flash = { t: 0, dur: 220 + L * 60, col: '#dff4ff' };
   world.spellName = { str, col, t: life, life, team: a.team, big: a.kind === 'player', cannon: a.kind === 'player' ? L / 4 : 0, kanji: '気弾' };   // (drawn by drawCannonShout, hud.js)
-  if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite();
+  fightSfx(world, a, 'smite');
 }
 function drawKiBomb(f) {
   const im = img(KIB.sheet); if (!im || !im.complete || !im.naturalWidth) return;

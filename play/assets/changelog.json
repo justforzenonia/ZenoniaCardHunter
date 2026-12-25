@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225183524",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Hit sounds now play only for your own attacks, with a soft sound when you are hit"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225182155",
    "items": [
     {

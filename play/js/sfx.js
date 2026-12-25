@@ -228,6 +228,8 @@ const SFX = (() => {
       noise(0.07, 'highpass', 8000, 3000, 0.55);
       tone('triangle', 1320, 1980, 0.22, 0.14, 0.02); tone('sine', 2640, 2640, 0.3, 0.08, 0.05);
     },
+    // you are hit: the hurt sound alone, soft (2026-12-25, own hit sounds: combat.js fightSfx)
+    ouch() { if (!ok('ouch', 120) || play('hurt', 0.4)) return; tone('sine', 150, 60, 0.14, 0.35); noise(0.06, 'bandpass', 900, 350, 0.2, 1); },
     hurt() { if (wav.hurt || !ok('hurt', 120)) return; tone('sawtooth', 220, 90, 0.16, 0.2); },
     // a failed fusion: broken = a glassy crack, tinkling shards and a sad falling "wah-wah"; protected = a shield's
     // chime and a gentle two-note fall

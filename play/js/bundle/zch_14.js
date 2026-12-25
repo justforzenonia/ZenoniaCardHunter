@@ -3390,14 +3390,14 @@ function foeGuardHit(world, att, def, opts) {
     floatText(world, def.x, def.y - (def.h || 26) * (def.scale || 1) - 10, 'GUARD BROKEN! · RUSH!', '#ffb36a', 10);
     world.rings.push({ x: def.x, y: def.y - 12, r: 22, t: 0, col: '#ffb36a' }); impactBurst(world, hx, hy, '#ffd8a0', 12, tx || 1, ty);
     world.hitStop = Math.max(world.hitStop, 110); world.shake = Math.max(world.shake || 0, 3);
-    if (typeof SFX !== 'undefined') SFX.guardBreak();
+    fightSfx(world, att, 'guardBreak');
     foeGuardCredit(world, att);
     return true;
   }
   floatText(world, def.x, def.y - 34, `${dmg}${cr ? '!' : ''} GUARDED`, cr ? '#ffd23f' : '#b8c8d8', 8);
   impactBurst(world, hx, hy, '#d8e4f0', 6, tx || 1, ty);
   world.hitStop = Math.max(world.hitStop, 40);
-  if (typeof SFX !== 'undefined') SFX.block();
+  fightSfx(world, att, 'block');
   return true;
 }
 // BOSS BREAK: a boss's GUARD CRUSHER (guard.js) turned back with a PERFECT PARRY opens a shorter BREAK RUSH on the boss itself
@@ -3411,7 +3411,7 @@ const BOSS_RUSH = { ms: 2000 };
       att.rush = 0; att.rushUntil = performance.now() + BOSS_RUSH.ms; att.crushWind = 0; att.state = 'hurt'; att.stun = Math.max(att.stun || 0, BOSS_RUSH.ms); setAnim(att, 'hurt');
       floatText(world, att.x, att.y - (att.h || 26) * (att.scale || 1) - 18, 'CRUSHER BROKEN · RUSH!', '#ffb36a', 11);
       world.rings.push({ x: att.x, y: att.y - 12, r: 40, t: 0, col: '#ffb36a' }); world.hitStop = Math.max(world.hitStop, 160); world.shake = Math.max(world.shake || 0, 4);
-      if (typeof SFX !== 'undefined') SFX.guardBreak();
+      fightSfx(world, def, 'guardBreak');
     }
     return r;
   };
@@ -3692,13 +3692,13 @@ function riposte(world, a) {
     moveBy(world, a, dx * R.lunge, dy * R.lunge);
     strike(world, a, a.x + dx * R.reach, a.y + dy * R.reach, R.r, 0, { base: base * R.mul, melee: true, launch: R.launch, pop: 170, push: 80 });
     world.rings.push({ x: a.x + dx * R.reach, y: a.y - 10, r: R.r, t: 0, col: L.bloom });
-    if (typeof SFX !== 'undefined') SFX.swing(true);
+    fightSfx(world, a, 'swing', true);
   } else if (st === 'fist') {
     for (let i = 0; i < R.n; i++) {
       const last = i === R.n - 1;
       world.timers.push({ t: i * R.gap, fn: () => { if (a.dead) return; const [ex, ey] = DV[a.dir];
         strike(world, a, a.x + ex * R.reach, a.y + ey * R.reach, R.r, 0, { base: base * R.mul * (last ? 1.6 : 1), melee: true, fist: true, launch: last ? 240 : 0, pop: last ? 180 : 90, push: last ? 60 : 10 });
-        world.rings.push({ x: a.x + ex * R.reach, y: a.y - 12, r: 10 + i * 3, t: 0, col: last ? '#ffffff' : L.bloom }); if (typeof SFX !== 'undefined') SFX.swing(last); } });
+        world.rings.push({ x: a.x + ex * R.reach, y: a.y - 12, r: 10 + i * 3, t: 0, col: last ? '#ffffff' : L.bloom }); fightSfx(world, a, 'swing', last); } });
     }
   } else if (st === 'archer') {
     const ang = Math.atan2(dy, dx);
@@ -3707,17 +3707,17 @@ function riposte(world, a) {
       world.projs.push({ owner: a, team: a.team, x: a.x + Math.cos(g) * 10, y: a.y, z: 14, vx: Math.cos(g) * R.speed, vy: Math.sin(g) * R.speed,
         life: 520, r: 9, opts: { base: base * R.mul, pop: 120, push: 50 }, hit: new Set(), sp: null, el: null, t: 0, pierce: true, arrow: true });
     }
-    if (typeof SFX !== 'undefined') SFX.bow(true);
+    fightSfx(world, a, 'bow', true);
   } else if (st === 'mage') {
     const x0 = a.x, y0 = a.y; moveBy(world, a, -dx * R.blink, -dy * R.blink);
     strike(world, a, x0, y0, R.r, 0, { base: base * R.mul, spell: true, el: L.dmg, launch: 180, pop: 150, push: 90 });
     world.rings.push({ x: x0, y: y0, r: R.r, t: 0, col: L.bloom }, { x: x0, y: y0, r: R.r * 0.5, t: -60, col: '#ffffff' });
     for (let i = 0; i < 6; i++) a.trail && a.trail.push({ x: x0 + (a.x - x0) * i / 6, y: y0 + (a.y - y0) * i / 6, t: 0 });
-    if (typeof SFX !== 'undefined') SFX.cast(true);
+    fightSfx(world, a, 'cast', true);
   } else {   // summoner
     strike(world, a, a.x, a.y, R.r, 0, { base: base * R.mul, spell: true, el: L.dmg, push: R.push, pop: 120 });
     world.rings.push({ x: a.x, y: a.y - 8, r: R.r, t: 0, col: L.bloom }, { x: a.x, y: a.y - 8, r: R.r * 1.4, t: -80, col: L.inner });
-    if (typeof SFX !== 'undefined') SFX.burst();
+    fightSfx(world, a, 'burst');
   }
   if (window.GAME && GAME.world === world && a.netGid && typeof netStatTo === 'function') netStatTo(GAME, a.netGid, 'ripostes');   // (a co-op friend's Payback counts on their save)
   if (window.GAME && GAME.world === world && a === world.player) { const pr = GAME.profile; pr.stats = pr.stats || {}; pr.stats.ripostes = (pr.stats.ripostes || 0) + 1; if (typeof cuePlay === 'function') cuePlay([659, 784]); }   // (a soft two-note music-box chime under the hit, cues.js)

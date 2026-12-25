@@ -198,6 +198,16 @@ const critOwn = a => (a.crit || 0) + ((a.passives && a.passives.crit) || 0);
 const critPct = a => { const h = critHero(a); return Math.min(CRIT_CAP, h && h !== a ? Math.max(critOwn(a), critOwn(h)) : critOwn(a)); };
 const critTick = a => (critHero(a) ? critPct(a) : 0);   // (kept on the burn or poison itself, s.burn.cc: who left it may be gone by then)
 const critRoll = pct => pct > 0 && Math.random() * 100 < pct;
+// WHOSE SOUND IS IT (2026-12-25, the user: "hit sound effects should only work when the player attacks", everyone else's silent). Every blow's sound goes
+// through here with the fighters it belongs to: it plays only for a hero steered on this screen. A friend's (online) is sent to that friend alone
+// (netsfx.js). Partners, pets, monsters and rivals make none. Being hit yourself is SFX.ouch, a soft hurt.
+const ownHero = (w, a) => !!a && (a === w.player || (!!w.p2 && !w.cpu && a === w.p2));   // (two on one keyboard: both)
+function fightSfx(world, who, k, arg) {
+  if (typeof SFX === 'undefined' || !SFX[k]) return;
+  const L = Array.isArray(who) ? who : [who];
+  if (typeof netSfxTo === 'function') for (const a of new Set(L)) if (a && a.netGid) netSfxTo(a.netGid, k, arg);
+  if (L.some(a => ownHero(world, a))) { if (typeof netSfxOwn === 'function') netSfxOwn(k, arg); else SFX[k](arg); }
+}
 function dealDamage(world, att, def, opts) {
   if (def.heroPartner) def.dojoGuard = !!world.dojoRoom;   // (sparring never costs you your partner)
   if (def.state === 'dashing' && !def.dodged) { def.dodged = true; floatText(world, def.x, def.y - 40, 'DODGE', '#9fe8ff', 9); }
@@ -222,7 +232,7 @@ function dealDamage(world, att, def, opts) {
         world.rings.push({ x: hx, y: def.y, r: 22, t: 0, col: '#ffe08a' });
         impactBurst(world, hx, hy, '#ffe08a', 10, tx || 1, ty);
         world.hitStop = Math.max(world.hitStop, 120); world.shake = Math.max(world.shake, 3);
-        if (typeof SFX !== 'undefined') SFX.parry();
+        fightSfx(world, [def, att], 'parry');
         if (window.GAME && GAME.world && def === GAME.world.player) bumpStat('parries'); else if (def.netGid && typeof netStatTo === 'function') netStatTo(GAME, def.netGid, 'parries');   // (a co-op friend's parry counts on their save)
         if (!opts.reflected && !att.dead) {   // REFLECT: the attack goes back to its caster, who is stunned
           const col = opts.spell ? (ELEMENTS[opts.el] || {}).col || '#ffe08a' : '#ffe08a';
@@ -242,7 +252,7 @@ function dealDamage(world, att, def, opts) {
         impactBurst(world, hx, hy, (ELEMENTS[opts.el] || {}).col || '#9fd8ff', 8, tx || 1, ty);
         def.vx = -tx / tl * 30; def.vy = -ty / tl * 30;
         world.hitStop = Math.max(world.hitStop, 45);
-        if (typeof SFX !== 'undefined') SFX.block();
+        fightSfx(world, [def, att], 'block');
         return true;
       }
       let dmg = opts.base * (opts.spell ? GUARD.spell : opts.crush ? GCRUSH.soak : GUARD.melee) * 100 / (100 + (def.def || 0) * totemDef(def) * 4);
@@ -252,7 +262,7 @@ function dealDamage(world, att, def, opts) {
       impactBurst(world, hx, hy, '#9fd8ff', 6, tx || 1, ty);
       def.vx = -tx / tl * 45; def.vy = -ty / tl * 45;   // pushed back a little, but no stagger
       world.hitStop = Math.max(world.hitStop, 55); world.shake = Math.max(world.shake, 1.5);
-      if (typeof SFX !== 'undefined') SFX.block();
+      fightSfx(world, [def, att], 'block');
       guardSpend(world, def, opts.crush ? GCRUSH.drain : GUARDX.melee);   // (a guard crusher drains most of it)
       return true;
     }
@@ -384,10 +394,8 @@ function dealDamage(world, att, def, opts) {
   world.hitStop = Math.max(world.hitStop, stop);
   def.vibUntil = performance.now() + stop * HIT_STOP + 90;
   if (att.kind === 'player' || def.kind === 'player') world.shake = Math.max(world.shake, crit ? 3.5 : big ? 2.6 : def.kind === 'player' ? 2.2 : 1.4);
-  if (typeof SFX !== 'undefined') {
-    SFX.hit({ big, crit, magic: !!opts.spell || att.style === 'mage', hurtPlayer: def.kind === 'player' });
-    if (def.kind === 'player') SFX.hurt();
-  }
+  fightSfx(world, att, 'hit', { big, crit, magic: !!opts.spell || att.style === 'mage' });
+  if (att !== def) fightSfx(world, def, 'ouch');
   if (typeof gearWear === 'function') gearWear(world, att, def, dmg);   // gear wears down in fights (durability.js)
   if (def.kind === 'player' && dmg > def.maxHp * 0.06) world.flash = { t: 0, dur: 160, col: '#ff2a2a' };
   react(world, att, def, opts);
@@ -396,7 +404,7 @@ function dealDamage(world, att, def, opts) {
   if (def.hp <= 0 && def.kind === 'monster' && att.team !== def.team) {   // the killing blow lands heavier
     world.hitStop = Math.max(world.hitStop, 150); world.shake = Math.max(world.shake, 4); world.slowmo = Math.max(world.slowmo || 0, 60);
     world.rings.push({ x: def.x, y: def.y, r: 26, t: 0, col: '#ffffff' });
-    if (typeof SFX !== 'undefined') SFX.kill();
+    fightSfx(world, att, 'kill');
   }
   return true;
 }
@@ -419,7 +427,7 @@ function ascendedImpact(world, att, def, opts) {
     world.slashes.push({ x: def.x, y: def.y - 14 - def.z, dx: -dx, dy: -dy, t: 0, col: L.bloom, big: true, rot: rand(0, Math.PI) });
     dealDamage(world, att, def, { ...opts, base: opts.base * 0.5, echo: true, launch: 0, pop: 170 });
   } });
-  if (typeof SFX !== 'undefined') SFX.smite();
+  fightSfx(world, att, 'smite');
 }
 // Bosses, mini bosses and Guardians won't sit in a combo forever: each combo against them (hits less than 1.3 s
 // apart) they break out at a random hit between the 10th and the 18th — a dash off the ground, angled away from the
@@ -776,7 +784,7 @@ function startSwing(world, a, name) {
   }
   if (best) a.dir = dirTo(best.x - a.x, best.y - a.y);
   setAnim(a, name);
-  if (a.style !== 'mage' && a.style !== 'archer' && typeof SFX !== 'undefined') SFX.swing(name === 'atk3');
+  if (a.style !== 'mage' && a.style !== 'archer') fightSfx(world, a, 'swing', name === 'atk3');
   kiCannonShot(world, a);   // Ki form (chi.js)
 }
 function meleeHits(world, a) {
@@ -1240,7 +1248,7 @@ function newWorld(bounds) {
 function mageShot(world, a, M) {
   if (a.hitIds.has('shot')) return;
   a.hitIds.add('shot');
-  if (typeof SFX !== 'undefined') SFX.mage(a.anim === 'atk3');
+  fightSfx(world, a, 'mage', a.anim === 'atk3');
   const base = a.atk * M.mul * 1.05;
   const tgt = nearestEnemy(world, a, 170);
   if (a.anim === 'atk3') {
@@ -1264,7 +1272,7 @@ function arrowShot(world, a, M) {
   if (a.hitIds.has('shot')) return;
   a.hitIds.add('shot');
   const volley = a.anim === 'atk3';
-  if (typeof SFX !== 'undefined') SFX.bow(volley);
+  fightSfx(world, a, 'bow', volley);
   const tgt = nearestEnemy(world, a, 200);
   let ang = Math.atan2(DV[a.dir][1], DV[a.dir][0]);
   if (tgt && dist(a, tgt) < 200) {
@@ -1605,7 +1613,7 @@ function fireCannon(world, a, dir, base, opts, ms, quick = false) {
   const life = 1400 + k * 300;
   world.spellName = { str: `${shout[0]}  ×${mul.toFixed(1)}`, col: shout[1], t: life, life, team: a.team, big: a.kind === 'player', cannon: a.kind === 'player' ? Math.min(1, k / 3) : 0 };   // (drawn by drawCannonShout, hud.js)
   if (mul >= 1.95) floatText(world, a.x, a.y - 58, 'THE HEAVENS SPLIT!', '#ffffff', 12);
-  if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite();
+  fightSfx(world, a, 'smite');
 }
 // the hero holding the charge: it grows while the key is held; letting go (or reaching full power) fires it
 function cannonChargeTick(world, a, dt) {

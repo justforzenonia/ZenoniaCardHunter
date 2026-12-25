@@ -27,7 +27,7 @@ function ecnePop(world, x, y, big) {
     if (a.hitIds.has('shot')) return;
     a.hitIds.add('shot');
     const rocket = a.anim === 'atk3', base = a.atk * M.mul * 1.05;
-    if (typeof SFX !== 'undefined' && SFX.shot) SFX.shot(rocket);
+    fightSfx(world, a, 'shot', rocket);
     const tgt = nearestEnemy(world, a, ECNE_GUN.aim);
     let ang = Math.atan2(DV[a.dir][1], DV[a.dir][0]);
     if (tgt && dist(a, tgt) < ECNE_GUN.aim) {

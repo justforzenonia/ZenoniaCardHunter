@@ -1019,7 +1019,7 @@ function oneStop(world, def, att) {
   const tx = att && att !== def ? att.x - def.x : 1, ty = att && att !== def ? att.y - def.y : 0, tl = Math.hypot(tx, ty) || 1;
   impactBurst(world, def.x + tx / tl * 16, def.y - 13 - z + ty / tl * 9, '#ffe08a', 7, tx || 1, ty);
   floatText(world, def.x, def.y - 66 - z, 'BLOCKED', '#ffe9a0', 9);
-  if (typeof SFX !== 'undefined' && SFX.block) SFX.block();
+  fightSfx(world, [def, att], 'block');
   if (C.left <= 0) oneEnd(def, now);
   return true;
 }

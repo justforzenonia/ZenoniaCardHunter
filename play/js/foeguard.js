@@ -93,14 +93,14 @@ function foeGuardHit(world, att, def, opts) {
     floatText(world, def.x, def.y - (def.h || 26) * (def.scale || 1) - 10, 'GUARD BROKEN! · RUSH!', '#ffb36a', 10);
     world.rings.push({ x: def.x, y: def.y - 12, r: 22, t: 0, col: '#ffb36a' }); impactBurst(world, hx, hy, '#ffd8a0', 12, tx || 1, ty);
     world.hitStop = Math.max(world.hitStop, 110); world.shake = Math.max(world.shake || 0, 3);
-    if (typeof SFX !== 'undefined') SFX.guardBreak();
+    fightSfx(world, att, 'guardBreak');
     foeGuardCredit(world, att);
     return true;
   }
   floatText(world, def.x, def.y - 34, `${dmg}${cr ? '!' : ''} GUARDED`, cr ? '#ffd23f' : '#b8c8d8', 8);
   impactBurst(world, hx, hy, '#d8e4f0', 6, tx || 1, ty);
   world.hitStop = Math.max(world.hitStop, 40);
-  if (typeof SFX !== 'undefined') SFX.block();
+  fightSfx(world, att, 'block');
   return true;
 }
 // BOSS BREAK: a boss's GUARD CRUSHER (guard.js) turned back with a PERFECT PARRY opens a shorter BREAK RUSH on the boss itself
@@ -114,7 +114,7 @@ const BOSS_RUSH = { ms: 2000 };
       att.rush = 0; att.rushUntil = performance.now() + BOSS_RUSH.ms; att.crushWind = 0; att.state = 'hurt'; att.stun = Math.max(att.stun || 0, BOSS_RUSH.ms); setAnim(att, 'hurt');
       floatText(world, att.x, att.y - (att.h || 26) * (att.scale || 1) - 18, 'CRUSHER BROKEN · RUSH!', '#ffb36a', 11);
       world.rings.push({ x: att.x, y: att.y - 12, r: 40, t: 0, col: '#ffb36a' }); world.hitStop = Math.max(world.hitStop, 160); world.shake = Math.max(world.shake || 0, 4);
-      if (typeof SFX !== 'undefined') SFX.guardBreak();
+      fightSfx(world, def, 'guardBreak');
     }
     return r;
   };

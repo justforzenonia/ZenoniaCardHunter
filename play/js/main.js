@@ -859,8 +859,12 @@ function drawToasts(dt) {
 
 // a hero rebuilt from their profile (new gear, a level) keeps the fight state: the Layer skill (transcendence, cooldown,
 // exhaustion), spell cooldowns, buffs, a dash or a stun, the car. Used by refreshPlayer and for an online Player 2 (net.js)
+// (2026-12-24, the user: "protection card dissapear sometimes": the Layer Art too, lart, with its pace and the Great Sword's fuel,
+// and One Man Army's field and buff. The Layer went on without them after any menu, level, title or new gear)
 function keepFightState(old, fresh) {
   for (const k of ['dir', 'state', 'anim', 't', 'loop', 'z', 'vz', 'combo', 'comboT', 'cds', 'fgauge', 'dead', 'driving', 'vDir', 'vStun', 'vSpd', 'vPrev', 'vWant', 'vFroze', 'steps', 'transcend', 'transcendMax', 'cannonCharge', 'layerCd', 'layerCdMax', 'lxpRun', 'exhausted', 'layerEl', 'layerSel', 'arcT', 'fusionUsed', 'layeredT', 'dashCd', 'dashing', 'dash', 'trail', 'castLen', 'invuln', 'chi', 'chiT', 'chiMax', 'chiAt', 'kiCharge', 'chiOn', 'chiLv', 'kiSurge', 'kiSurgeAt', 'stun', 'vx', 'vy', 'juggled', 'blockT', 'blockHeld', 'wellFed', 'heatT', 'sharpT', 'smokeT', 'buffAtk', 'status', 'sup', 'duelId', 'duelLive']) if (old[k] !== undefined) fresh[k] = old[k];
+  // (only while the Layer lasts: one cut short, by a duel say, leaves nothing behind)
+  if (old.transcend > 0 && !old.dead) for (const k of ['lart', 'fsword', 'army', 'armyWorld', 'armyAtk', 'armyDef', 'armyGone']) if (old[k] !== undefined) fresh[k] = old[k];
 }
 
 // ---------------------------------------------------------------- loop

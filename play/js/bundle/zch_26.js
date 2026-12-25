@@ -139,7 +139,7 @@ const RC_BOOK = { list: null };
 // the plain earthy caves with their spike holes, bones and skulls floored over; chests, crates and black spires are taken out. Plants are the game's own objects (never bank
 // 222's moss or bank 18's spires).
 const RC_GARDEN = {
-  share: 0.95, dark: 0.36, tag: 'a quiet garden cave', hello: 'a quiet garden cave. Soft light, green leaves, and herbs, ore and crystal to gather',
+  share: 0.95, dark: 0.36, tag: 'a quiet garden cave', hello: 'a quiet garden cave. Herbs to gather',
   names: [['Fernlight Grotto', 'Bloomwell Hollow', 'Dewpetal Cave', 'Leafsong Den', 'Bellflower Grotto'], ['Glowpetal Grotto', 'Moonbloom Hollow', 'Starfern Cave', 'Nightlily Den', 'Lumen Garden'],
           ['Sunpetal Grotto', 'Emberbloom Hollow', 'Warmleaf Cave', 'Honeyfern Den', 'Amberbloom Garden'], ['Snowbell Grotto', 'Frostfern Hollow', 'Winterbloom Cave', 'Icepetal Den', 'Hearthleaf Garden'],
           ['Oasis Grotto', 'Palmshade Hollow', 'Sandlily Cave', 'Duneflower Den', 'Mirage Garden']],
@@ -519,6 +519,65 @@ function rcGardenGather(game, w, N, z) {
   if ((M.rcNodes || []).every(Q => rcToday(pr, `${w.door.key}:${Q.n}`))) { rcMark(pr, w.rcGarden.cave.key); s += ' · all gathered here today'; }
   game.toast(s, G.col[N.kind] || G.col.all);
 }
+// SEEDS ON THE FLOOR (2026-12-24, the user: "the caves that appear 95% of the times also has random amount of seeds everywhere from
+// 10-50"): each day a garden cave has n seeds lying all over its floor, one each. Walk near one and it comes to you. How many, which
+// and where come from the cave and the day, so leaving and coming back changes nothing; what you took is kept in
+// pr.rcSeeds = { d: day, got: { cave: '0110...' } }. Everyday seeds by weight (as dropSeed, world.js), now and then a rare one; the
+// week's own seeds stay in the season's shop. reach: how near before it comes; size: its picture in px; save: ms after the last one
+const RC_SEED = { n: [10, 50], reach: 34, take: 10, size: 13, apart: 20, tries: 14, near: 40, save: 900,
+  kinds: [['seed_wheat', 50], ['seed_berry', 40], ['seed_carrot', 40], ['seed_lettuce', 34], ['seed_tomato', 32], ['seed_nectarine', 20], ['seed_pumpkin', 16], ['seed_moonflower', 4], ['seed_dragonfruit', 0.6]] };
+const rcSeedGot = (pr, key) => { const d = dayNo(); if (!pr.rcSeeds || pr.rcSeeds.d !== d) pr.rcSeeds = { d, got: {} }; return pr.rcSeeds.got[key] || ''; };
+function rcSeedLay(pr, w, M, key) {
+  const Q = RC_SEED, r = seededRng(rcHash(`${key}:seeds:${dayNo()}`)), n = Q.n[0] + Math.floor(r() * (Q.n[1] - Q.n[0] + 1)), kinds = Q.kinds.filter(([id]) => ITEMS[id]), sum = kinds.reduce((a, k) => a + k[1], 0);
+  // (the ground a seed may lie on: floor the hero can reach, and nothing standing or growing over it)
+  const pics = (M.objA || []).concat(M.objB || []).map(e => { const q = objRec(pad3(e[0]), +e[1]); return q && [e[2] + q[4] - 5, e[3] + q[5] - 1, q[2] + 10, q[3] + 12]; }).filter(Boolean), cells = [];
+  for (let y = 2; y < M.h - 1; y++) for (let x = 1; x < M.w - 1; x++) {
+    if (!M.reach[y * M.w + x] || !M.open(x, y) || !M.open(x, y - 1)) continue; const px = x * T + 8, py = y * T + 10;
+    if (Math.hypot(px - M.entry[0], py - M.entry[1]) < Q.near || pics.some(b => px > b[0] && px < b[0] + b[2] && py > b[1] && py < b[1] + b[3])) continue;
+    cells.push([px, py]);
+  }
+  const out = [], got = rcSeedGot(pr, key);
+  for (let i = 0; i < n && cells.length; i++) {
+    // (of a few random spots the one farthest from the seeds already down: all over the cave, never in a heap)
+    let best = 0, bd = -1;
+    for (let k = 0; k < Q.tries; k++) { const c = Math.floor(r() * cells.length), [x, y] = cells[c]; let d = 1e9; for (const o of out) d = Math.min(d, Math.hypot(o.x0 - x, o.y0 - y)); if (d > bd) { bd = d; best = c; } }
+    const [x, y] = cells.splice(best, 1)[0]; let q = r() * sum, id = kinds[0][0]; for (const [k, v] of kinds) if ((q -= v) < 0) { id = k; break; }
+    const X = x + Math.floor(r() * 7) - 3, Y = y + Math.floor(r() * 5) - 2; out.push({ i, id, x: X, y: Y, x0: x, y0: y, gone: got[i] === '1' });
+  }
+  return out;
+}
+// each frame: the near ones come to the hero, and once the hero stops finding more, one quiet line says how many
+function rcSeedTick(game, w, dt) {
+  const L = w.rcSeeds, p = w.player, pr = game.profile, Q = RC_SEED; if (!L) return;
+  for (const s of L) {
+    if (s.gone) continue; const dx = p.x - s.x, dy = p.y - s.y, d = Math.hypot(dx, dy);
+    if (d < Q.take) {
+      s.gone = true; addItem(pr, s.id, 1); if (typeof SFX !== 'undefined') SFX.pickup();
+      const key = w.rcGarden.key, got = rcSeedGot(pr, key).padEnd(L.length, '0'); pr.rcSeeds.got[key] = got.slice(0, s.i) + '1' + got.slice(s.i + 1);
+      (w.glints = w.glints || []).push({ x: p.x + rand(-5, 5), y: p.y - (p.h || 26) * (p.scale || 1) - 4 + rand(-3, 3), t0: performance.now(), col: '#c8ffb0' });
+      if (Q.kinds.some(k => k[0] === s.id && k[1] < 5)) game.toast(`A rare find: ${ITEMS[s.id].name}`, '#ffd27a');
+      w.rcSeedN = (w.rcSeedN || 0) + 1; w.rcSeedT = Q.save;
+    } else if (d < Q.reach || s.pull) { s.pull = Math.min(420, (s.pull || 60) + 700 * dt / 1000); const k = Math.min(1, s.pull * dt / 1000 / d); s.x += dx * k; s.y += dy * k; }
+  }
+  if (w.rcSeedT > 0 && (w.rcSeedT -= dt) <= 0) rcSeedDone(game, w);
+}
+function rcSeedDone(game, w) {
+  const n = w.rcSeedN || 0; if (!n) return; const left = w.rcSeeds.filter(s => !s.gone).length; w.rcSeedN = 0; w.rcSeedT = 0;
+  game.toast(`+${n} seed${n > 1 ? 's' : ''} · ${left ? `${left} more on the floor` : 'every seed here found, more tomorrow'}`, RC_GARDEN.col.herb); game.save();
+}
+// (out of the cave before that line came: it comes, and saves, on the way out)
+{ const base = exitHouse; exitHouse = game => { const w = game.world; if (w && w.rcSeeds && w.rcSeedN) try { rcSeedDone(game, w); } catch (e) { console.warn('cave seeds', e); } return base(game); }; }
+// lying on the floor, under everyone's feet: a small shadow, a soft light, a slow bob
+function rcSeedDraw(w, now) {
+  const cam = w.cam, Z = w.zoom || ZOOM; if (!cam) return;
+  for (const s of w.rcSeeds) {
+    if (s.gone || s.x < cam.x - 20 || s.y < cam.y - 20 || s.x > cam.x + VW / Z + 20 || s.y > cam.y + VH / Z + 20) continue;
+    const bob = Math.sin(now / 700 + s.i * 1.9) * 0.8, rare = s.id === 'seed_moonflower' || s.id === 'seed_dragonfruit';
+    ctx.fillStyle = rare ? 'rgba(255,220,130,0.28)' : 'rgba(210,255,190,0.16)'; ctx.beginPath(); ctx.ellipse(s.x, s.y, 9, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(s.x, s.y + 1, 5, 2, 0, 0, Math.PI * 2); ctx.fill();
+    iconCentered('items', itemIcon(s.id), s.x, s.y - 5 + bob, RC_SEED.size);
+  }
+}
 // the food cave's chest within reach of the hero, unopened (RC_FOOD)
 const rcFoodChestNear = (w, p) => w.objects.find(o => o.rcFood && !o.opened && Math.hypot(p.x - o.x, p.y - o.bottom) < RC_FOOD.near);
 // a stack of something dropped round x, y as a pickup (main.js pickup: n of it)
@@ -602,7 +661,11 @@ function rcSpawn(game, w, door) {
         w.onPlayerDown = () => { game.toast('Knocked out. You come to at the mouth of the cave', '#ff8a8a'); w.rcOutT = RC_FOOD.outT; };
         // (and a cave room had no kill of its own either: the mimic's EXP, gold and hoard come as in the Wilds, world.js onMonsterKill)
         w.onKill = m => onMonsterKill(game, w, m);
-        if (game.toast) game.toast(`${door.rcCave.name}: ${RC_GARDEN.hello}`, RC_GARDEN.col.hello);
+        // (its seeds, RC_SEED: drawn on the floor, before anyone; none is lost if you leave at once)
+        w.rcSeeds = rcSeedLay(game.profile, w, M, door.key);
+        { const under = w.decorBehind; w.decorBehind = (W, t) => { if (under) under(W, t); rcSeedDraw(W, t); }; }
+        const left = w.rcSeeds.filter(s => !s.gone).length;
+        if (game.toast) game.toast(`${door.rcCave.name}: ${RC_GARDEN.hello}${left ? `, and ${left} seed${left > 1 ? 's' : ''} on the floor` : ''}`, RC_GARDEN.col.hello);
         return r;
       }
       w.peaceful = false;
@@ -627,6 +690,7 @@ function rcTick(game, w, dt = 16) {
   if (w.rcFight && !w.actors.some(a => a.mimic && !a.dead && a.hp > 0)) { w.rcFight = false; w.peaceful = true; }
   if (w.rcOutT != null) { w.rcOutT -= dt; if (w.rcOutT <= 0) { w.rcOutT = null; revivePlayer(w, p, 1); exitHouse(game); } return; }
   if (!p || p.dead) return;
+  rcSeedTick(game, w, dt);
   if (w.rockCave || w.rcGarden) {
     if (M.rcStairs && Math.hypot(p.x - M.rcStairs.x, p.y - M.rcStairs.y) < 12) { const f = C.floor + 1; rcEnter(game, C.cave, f); game.toast(`Down the stairs: Floor ${f + 1}`, '#c8d8ff'); return; }
     if (M.rcArch && Math.abs(p.x - M.rcArch.x) < 14 && Math.abs(p.y - M.rcArch.y) < 12 && hit('ArrowUp', 'KeyW')) { rcRuinsEnter(game, C.cave); game.toast('An old temple, buried under the rock. The air is warm and still', '#ffd27a'); return; }

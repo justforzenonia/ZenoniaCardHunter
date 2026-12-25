@@ -2,6 +2,24 @@
  "released": [
   {
    "date": "2026-12-24",
+   "build": "1.0.0-20261224233634",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Garden caves have 10 to 50 seeds lying all over the floor, new ones every day"
+    },
+    {
+     "kind": "changed",
+     "text": "On phones ATTACK also talks, opens and gathers, so TALK is gone and the buttons are laid out neatly"
+    },
+    {
+     "kind": "fixed",
+     "text": "Layer Arts, like Card Protection's cards, no longer disappear when you open a menu, level up or get new gear"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
    "build": "1.0.0-20261224224257",
    "items": [
     {

@@ -240,18 +240,20 @@ const omgWinsOf = pr => (pr && pr.omg && pr.omg.wins) || 0;
 function omgGone(game) { const O = game.omg; if (!O) return; const S = game.profile && omgOf(game.profile); if (S && O.phase !== 'over') { S.wait = true; S.hold = OMG.again; } omgClear(game); }
 function omgClear(game) { const O = game.omg; if (!O) return; omgFree(O); for (const W of [O.world, game.world, game.outside]) if (W && W.actors) { W.actors = W.actors.filter(a => a.omg !== O.id); for (const h of omgHeroes(W)) if (h.status && h.status.pressure) { delete h.status.pressure; delete h.status.silence; } } if (O.bombFx) O.bombFx.dur = 0; game.omg = null; }
 
-// ---- his moves: the arena's computer player up close, a path round walls from afar (invasion.js)
+// ---- his moves: his own brain (omegabrain.js), a path round walls from afar (invasion.js)
 function omgInput(w, a, dt) {
   const G = window.GAME, O = G && G.omg, p = O && omgActor(G, w, O.who); if (!O || a.omg !== O.id || O.phase !== 'fight' || !p || p.dead || O.world !== w) return NO_INPUT;
   const d = Math.hypot(p.x - a.x, p.y - a.y), moved = Math.hypot(a.x - (a.omgX ?? a.x), a.y - (a.omgY ?? a.y)), still = moved < 0.05 * dt / 16 && a.state === 'free'; a.omgX = a.x; a.omgY = a.y;
   a.omgStuck = d > 60 && still ? (a.omgStuck || 0) + dt : 0; a.omgFar = d > 340 ? (a.omgFar || 0) + dt : 0;
   if (a.omgStuck > 2200 || a.omgFar > 4000) { const q = omgSpot(w, p, 80); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: OMG.col }, { x: q.x, y: q.y, r: 22, t: 0, col: OMG.col }); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, omgStuck: 0, omgFar: 0 }); return NO_INPUT; }
-  if (d > 110 || a.omgStuck > 500) { const s = invPathDir(w, a, p, O); return { mx: s.x, my: s.y, atk: false, spell: [false, d < 200 && Math.random() < 0.01, false], fusion: false, dash: d > 200 && Math.random() < 0.004 }; }
-  const L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(omgProfOf(G, O.who) || G.profile).rp || 0) : 0, keep = G.arena; G.arena = { cpuSkill: Math.min(1.6, cpuSkillFor(L) + 0.2) };
-  try { return cpuInput(w, a, p, dt); } finally { G.arena = keep; }
+  // (far off or behind a wall: the path round, invasion.js; else he fights, omegabrain.js)
+  const B = O.brain, far = d > 175 || a.omgStuck > 500 || (B && !omkClear(w, a, p, B));
+  if (far && (a.state === 'free' || !B)) { if (B) B.t += dt; const q = invPathDir(w, a, p, O); return { mx: q.x, my: q.y, atk: false, spell: [false, false, false], fusion: false, dash: d > 200 && Math.random() < 0.004 }; }
+  return omgThink(w, a, p, O, dt);
 }
 { const base = stepWorld; stepWorld = (w, dt, inputFor) => {
-  const r = base(w, dt, a => (a && a.omg ? omgInput(w, a, dt) : inputFor(a))), G = window.GAME;
+  // (in the freeze of a hard blow keys are only looked at, not used: he doesn't think then)
+  const still = w.hitStop > 0, r = base(w, dt, a => (a && a.omg ? (still ? NO_INPUT : omgInput(w, a, dt)) : inputFor(a))), G = window.GAME;
   if (G && w === G.world) try { if (!(G.net && G.net.role === 'guest')) { if (G.omg) omgTick(G, dt); else omgClock(G, dt); } } catch (e) { console.warn('martial god', e); omgClear(G); }
   return r;
 }; }

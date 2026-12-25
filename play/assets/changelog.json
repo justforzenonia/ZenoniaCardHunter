@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-24",
+   "build": "1.0.0-20261224221531",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "OmegaKingX fights smarter: he blocks, sidesteps, picks the right card and learns your habits"
+    },
+    {
+     "kind": "changed",
+     "text": "Below half health OmegaKingX fights harder, with one last push near the end"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-24",
    "build": "1.0.0-20261224215159",
    "items": [
     {

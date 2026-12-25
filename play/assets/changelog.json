@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225082246",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The Golden EXP Card and Golden Z Coin Card are bigger in your bag, with the coin inside the card's frame"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225081440",
    "items": [
     {

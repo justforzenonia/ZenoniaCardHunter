@@ -122,11 +122,11 @@ const xcLeft = pr => { const ms = (1 - Math.min(1, xcTick(pr) / xcMax(pr))) * XC
 function drawXpCard(cx, cy, h, now, zc) {   // (zc: the Golden Z Coin Card's face, a Z coin and COIN)
   const im = img(XC.art), w = h * 214 / 289; if (!im || !im.complete || !im.naturalWidth) return;
   const k = 0.5 + 0.5 * Math.sin(now / 800);
-  ctx.save(); ctx.shadowColor = '#ffd25a'; ctx.shadowBlur = (h > 40 ? 6 + 4 * k : 2 + 2 * k) * RES; ctx.drawImage(im, cx - w / 2, cy - h / 2, w, h); ctx.restore();
+  ctx.save(); ctx.shadowColor = '#ffd25a'; ctx.shadowBlur = (h > 60 ? 6 + 4 * k : 2 + 2 * k) * RES; ctx.drawImage(im, cx - w / 2, cy - h / 2, w, h); ctx.restore();
   // (measured in the 214 x 289 art: the picture window's middle, and the name plate's)
-  // (small, in the bag: a bigger coin over the card, so the R and the Z can be told apart)
+  // (in the bag the card is 45 high: the coin stays inside its window and the plate is too small for a word)
   // (one size on both cards, 2026-12-25, the user: "make the R coin the same size as the Z coin card's")
-  (zc ? drawZTok : drawRTok)(cx, h > 40 ? cy - h / 2 + h * 107 / 289 : cy, h > 40 ? Math.round(h * 0.373) : 15); if (h > 40) text(zc ? 'COIN' : 'EXP', cx, cy - h / 2 + h * 203 / 289, '#fff4c8', 7);
+  (zc ? drawZTok : drawRTok)(cx, cy - h / 2 + h * 107 / 289, Math.round(h * 0.373)); if (h > 60) text(zc ? 'COIN' : 'EXP', cx, cy - h / 2 + h * 203 / 289, '#fff4c8', 7);
 }
 function xcAsk(game) {
   const pr = game.profile, n = xcTick(pr);
@@ -200,10 +200,10 @@ function drawXcShop(game, m, now) {
 // its row on the bag's KEY page (raidtrader.js: e.use is what Enter or a second tap does; e.art draws its picture)
 { const base = rtrKeyList; rtrKeyList = pr => {
   const L = base(pr);
-  if (zcOf(pr)) { const n = zcTick(pr); L.unshift({ id: 'zcoincard', name: 'Golden Z Coin Card', col: '#ffe27a', art: (x, y) => drawXpCard(x, y, 23, performance.now(), true), line: `${n} / ${ZC.max} Z coins${zcFull(pr) ? ' · FULL' : ''} · Enter: collect`,
+  if (zcOf(pr)) { const n = zcTick(pr); L.unshift({ id: 'zcoincard', name: 'Golden Z Coin Card', col: '#ffe27a', art: (x, y) => drawXpCard(x, y, 45, performance.now(), true), line: `${n} / ${ZC.max} Z coins${zcFull(pr) ? ' · FULL' : ''} · Enter: collect`,
     desc: zcFull(pr) ? 'Full. Collect the coins so it can fill again.' : `Fills by itself. Full in ${zcLeft(pr)}.`, use: g => zcAsk(g) }); }
   if (!xcOf(pr)) return L; const n = xcTick(pr);
-  L.unshift({ id: 'xpcard', name: 'Golden EXP Card', col: '#ffe27a', art: (x, y) => drawXpCard(x, y, 23, performance.now()), line: `${n.toLocaleString('en-US')} EXP${xcFull(pr) ? ' · FULL' : ''} · Enter: absorb`,
+  L.unshift({ id: 'xpcard', name: 'Golden EXP Card', col: '#ffe27a', art: (x, y) => drawXpCard(x, y, 45, performance.now()), line: `${n.toLocaleString('en-US')} EXP${xcFull(pr) ? ' · FULL' : ''} · Enter: absorb`,
     desc: xcFull(pr) ? 'Full. Absorb it now, or keep it for later: it holds one whole level bar.' : `Fills by itself. Full in ${xcLeft(pr)}.`, use: g => xcAsk(g) });
   return L;
 }; }

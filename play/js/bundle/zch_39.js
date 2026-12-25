@@ -2285,10 +2285,11 @@ function rtrKeyList(pr) {
       const x = PAGE_L.x + 14, y = PAGE_L.y + 34 + (i - top0) * 54, w = PAGE_L.w - 28, sel = i === m.cur;
       ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x, y, w, 50, 4); ctx.fill();
       if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, 49, 4); ctx.stroke(); }
-      const ix = x + 14, iy = y + 14;
-      if (e.art) e.art(ix, iy); else if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
-      text(e.name, x + 30, y + 9, e.col, 8, 'left'); text(e.line, x + 30, y + 20, '#ffffff', 7, 'left');
-      wrap(e.desc, w - 14, 7).slice(0, 2).forEach((ln, j) => text(ln, x + 8, y + 32 + j * 9, '#e8e2cf', 7, 'left'));
+      // (e.art: a picture as tall as the row, 2026-12-25, so the golden cards' coins sit inside their frames; its words move right)
+      const ix = x + 14, iy = y + 14, tx = e.art ? x + 42 : x + 30, dx = e.art ? x + 42 : x + 8;
+      if (e.art) e.art(x + 21, y + 25); else if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
+      text(e.name, tx, y + 9, e.col, 8, 'left'); text(e.line, tx, y + 20, '#ffffff', 7, 'left');
+      wrap(e.desc, w - 6 - (dx - x), 7).slice(0, 2).forEach((ln, j) => text(ln, dx, y + 32 + j * 9, '#e8e2cf', 7, 'left'));
     });
     ink('Key items never sell, never go to the pantry', PAGE_L.x + PAGE_L.w / 2, PAGE_L.y + PAGE_L.h - 14, INK_SOFT, 7, 'center');
   };

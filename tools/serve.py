@@ -658,12 +658,13 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     if not ok_rid: return out({ 'err': 'bad entry' }, 400)
                     lines = req.get('lines')
                     if not isinstance(lines, dict) or not lines or any(k not in RANK_LINES for k in lines): return out({ 'err': 'bad entry' }, 400)
-                    Es = {}
+                    Es, skip, why = {}, [], ''   # (2026-12-25: a result that can't be taken is left out; the good ones still go up)
                     for line, v in lines.items():
-                        if not isinstance(v, dict): return out({ 'err': 'bad entry' }, 400)
+                        if not isinstance(v, dict): skip.append(line); why = why or 'bad entry'; continue
                         E = rank_entry({ 'rid': rid, 'name': req.get('name'), 'cls': req.get('cls'), 'days': v.get('days'), 'playMs': v.get('playMs'), 'est': v.get('est'), 'rg': req.get('rg') })
-                        if isinstance(E, str): return out({ 'err': E }, 400)
+                        if isinstance(E, str): skip.append(line); why = why or E; continue
                         Es[line] = E
+                    if not Es: return out({ 'err': why or 'bad entry' }, 400)
                     known = any(rid in (R.get(line) or {}) for line in RANK_LINES)
                     if not known and not market_rate('rank_new', ip, now, 86400, RANK_NEW_DAY): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
                     changed = False
@@ -689,7 +690,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 if method != 'POST': R = json.loads(json.dumps(R)); rank_dedupe(R)
                 rows = rank_journey(R)
                 place = next((i + 1 for i, (k, _) in enumerate(rows) if k == rid), 0) if ok_rid else 0
-                if method == 'POST': return out({ 'ok': True, 'place': place })
+                if method == 'POST': return out({ 'ok': True, 'place': place, **({ 'skipped': skip } if skip else {}) })
                 return out({ 'top': [e for _, e in rows[:50]], 'n': len(rows), 'place': place })
             # the score boards
             board = str(req.get('board') if method == 'POST' else (q.get('board') or [''])[0])
@@ -1170,11 +1171,12 @@ def rank_entry(req):   # a posted result -> its clean fields, or the words sayin
     if not isinstance(rid, str) or not (8 <= len(rid) <= 40) or not all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in rid): return 'bad entry'
     days, pm = req.get('days'), req.get('playMs')
     if not isinstance(days, int) or isinstance(days, bool) or not (1 <= days <= RANK_DAYS_MAX): return 'bad entry'
-    if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (RANK_PLAY_MIN <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
+    if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
+    if pm < RANK_PLAY_MIN: return 'Results under 15 minutes of play are not counted'
     est = bool(req.get('est'))
-    # more play than the days can hold: a guessed first day (est) was too late, so its days are raised to fit; a counted one is false
+    # more play than the days can hold (a first day noted too late, a changed clock): the days are raised to fit, never in the hero's favour
     if pm > days * RANK_DAY_MS + RANK_DAY_SLACK:
-        if not est: return 'bad entry'
+        est = True
         days = min(RANK_DAYS_MAX, -(-int(pm - RANK_DAY_SLACK) // RANK_DAY_MS))
     name, cls = rank_name(req.get('name')), rank_name(req.get('cls'), '', 16)
     if rank_rude(name): return 'Please share with a kinder hero name'
@@ -1238,7 +1240,7 @@ def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most
 
 # the score boards (2026-12-12): the most each may hold, and the least play time one step of it takes (a loose check: a number far
 # beyond what that much play could earn is turned down). Each keeps its best SCORE_KEEP heroes.
-SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'farm': 10000, 'combo': 1000000000, 'rdmg': 100000000, 'rtime': 3600000, 'rtime4': 3600000 }
+SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'farm': 10000, 'combo': 10 ** 12, 'rdmg': 10 ** 12, 'rtime': 3600000, 'rtime4': 3600000 }
 SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'farm': 2000, 'combo': 0, 'rdmg': 0, 'rtime': 0, 'rtime4': 0 }
 # (2026-12-22, raid update item 9: two online-raid boards in the POWER group. rdmg: the most damage one hero dealt in one raid fight;
 # rtime: the fastest raid clear in ms, where LOWER is better (SCORE_LOW), and no clear is under RTIME_MIN.)
@@ -1248,15 +1250,19 @@ RTIME_MIN = 20000
 SCORE_KEEP = 300
 
 
+# (2026-12-25, the user: "I keep getting bad entries when sharing rank": a regressed hero, back under level 100 with their Ascension levels
+# kept, was turned down; combo and raid damage hold more; and each refusal a player can meet says what is wrong)
 def score_entry(board, req):   # a posted score -> its clean fields, or the words saying why it was turned down
     nv, lv, pm = req.get('n'), req.get('lv'), req.get('playMs')
     isint = lambda v: isinstance(v, int) and not isinstance(v, bool)
-    if not isint(nv) or not (0 <= nv <= SCORE_MAX[board]): return 'bad entry'
+    if isinstance(nv, float) and abs(nv) < 1e15: nv = round(nv)   # (a number with a fraction, from an older save)
+    if not isint(nv) or nv < 0: return 'bad entry'
+    if nv > SCORE_MAX[board]: return 'That score is higher than this board can hold'
     if not isint(lv) or not (1 <= lv <= 999): return 'bad entry'
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
-    if nv * SCORE_MS[board] > pm + 60000: return 'bad entry'
-    if board == 'asc' and nv and lv < 100: return 'bad entry'
-    if board in SCORE_LOW and nv < RTIME_MIN: return 'bad entry'
+    if nv * SCORE_MS[board] > pm + 60000: return 'This hero has too little play time for that score'
+    if board == 'asc' and nv and lv < 100 and not rank_rg(req): return 'Ascension needs a level 100 or regressed hero'
+    if board in SCORE_LOW and nv < RTIME_MIN: return 'Raid clears under 20 seconds are not counted'
     E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
     rg = rank_rg(req)
     if rg: E['rg'] = rg

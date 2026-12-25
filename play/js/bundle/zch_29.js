@@ -886,11 +886,13 @@ function rankShare(game, m) {
   }
   m.busy = true; m.msg = 'Sharing…';
   rankCall(...body).then(r => {
-    if (r.err) { m.msg = r.err; return; }
+    // (a refusal with no reason of its own, from a server not updated yet, in plain words)
+    if (r.err) { m.msg = r.err === 'bad entry' ? 'The server could not read this result' : r.err; return; }
+    const left = Array.isArray(r.skipped) ? r.skipped : [];   // (journey results it left out: the good ones went up)
     pr.rankShared = pr.rankShared || {}; pr.rankPlace = pr.rankPlace || {};
-    if (b === 'journey') { for (const l of Object.keys(body[1].lines)) pr.rankShared[l] = true; } else pr.rankShared[b] = body[1].n;
+    if (b === 'journey') { for (const l of Object.keys(body[1].lines)) if (!left.includes(l)) pr.rankShared[l] = true; } else pr.rankShared[b] = body[1].n;
     pr.rankPlace[b] = r.place; game.save();
-    m.msg = r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared'; rankLoad(m, b);
+    m.msg = (r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared') + (left.length ? ` · not counted: ${left.length > 1 ? `${left.length} results` : RANK.names[left[0]] || left[0]}` : ''); rankLoad(m, b);
   }).catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
 }
 // has this hero shared on board b (for the journey: any of its lines)?
@@ -1253,6 +1255,13 @@ function drawRank(game, m, now) {
     if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (rankShared(pr, b) ? placeLine() : 'Not shared yet'); can = true; }
     else s2 = m.msg || K.need;
   }
+  // (an answer too long to sit beside the number takes the panel's two lines to itself, so none of it is cut off)
+  const own = m.msg && s2 === m.msg && textW(s2, 7) > SB.x - 26 - lx - (big ? textW(big, 10) : -6);
+  if (own) {
+    const room = SB.x - 20 - lx, W = s2.split(' '); let a = ''; while (W.length && textW(a + ' ' + W[0], 7.5) <= room) a = a ? a + ' ' + W.shift() : W.shift();
+    if (a.endsWith(' ·')) a = a.slice(0, -2);
+    rgLine(a, lx + 12, py + (W.length ? 22.5 : 26), room); if (W.length) rgLine(W.join(' '), lx + 12, py + 32.5, room);
+  } else
   if (big) { let bz = fitSize(big, 150, 14, 10); while (bz > 10 && textW(s2, 7) > SB.x - 26 - lx - textW(big, bz)) bz -= 0.5; text(big, lx + 12, py + 27, '#ffd27a', bz, 'left'); const bw = Math.min(150, textW(big, bz)); rgLine(s2, lx + 18 + bw, py + 28, SB.x - 8 - lx - 18 - bw); }
   else rgLine(s2, lx + 12, py + 27, SB.x - 8 - lx - 12);
   can = can && !m.busy;

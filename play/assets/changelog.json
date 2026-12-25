@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225170628",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "I JUST NEED 1 CHANCE! now shows its 3 floating winged cards in the Android app"
+    },
+    {
+     "kind": "fixed",
+     "text": "Sharing your rank no longer says \"bad entry\": regressed heroes can share Ascension, and a refused score tells you why"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225103817",
    "items": [
     {

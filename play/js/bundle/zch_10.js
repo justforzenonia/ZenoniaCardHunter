@@ -2044,9 +2044,9 @@ function holeTitlePix(str, px, H, T) {
 // band and four round studs holds a glass orb in the rank's colour with a rounded letter; a crown from rank B up.
 // The wings are the user's own wing sheet (assets/ui/wings.png, the background keyed out): nine pairs, one per rank
 // from the little cloud wings at F to the cosmic ones at SSS. Boxes are [x, y, w, h] in the sheet.
-const WING_IMG = new Image();
-WING_IMG.onerror = () => { WING_IMG.tries = (WING_IMG.tries || 0) + 1; if (WING_IMG.tries < 8) setTimeout(() => { WING_IMG.src = 'assets/ui/wings.png?r=' + WING_IMG.tries; }, 400 * WING_IMG.tries); };   // a dropped request tries again
-WING_IMG.src = 'assets/ui/wings.png';
+// (2026-12-25, the user: "the floating cards still arnt showing up after use": it was a picture of its own, and the Android app leaves
+// loose pictures out (tools/build_apk.py), so nothing with these wings was drawn there. img() takes it from assets/pack.bin)
+const WING_IMG = img('assets/ui/wings.png');
 const WING_SPR = {
   whitegold: { L: [41, 16, 149, 153], R: [190, 16, 149, 153] },
   pink: { L: [376, 18, 154, 152], R: [530, 18, 154, 152] },

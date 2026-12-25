@@ -10,4 +10,4 @@ jobs:
     steps:
       - run: curl -fsS --max-time 90 "$SERVER/health" || (sleep 30 && curl -fsS --max-time 90 "$SERVER/health")
         env:
-          SERVER: https://zenonia-card-hunters.onrender.com
+          SERVER: https://zenonia-card-hunters-ohio.onrender.com

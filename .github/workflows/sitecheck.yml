@@ -21,7 +21,7 @@ jobs:
       - name: the game server answers
         run: curl -fsS --max-time 90 "$SERVER/health" || (sleep 45 && curl -fsS --max-time 90 "$SERVER/health")
         env:
-          SERVER: https://zenonia-card-hunters.onrender.com
+          SERVER: https://zenonia-card-hunters-ohio.onrender.com
       - name: the live game loads and plays
         run: |
           set -o pipefail

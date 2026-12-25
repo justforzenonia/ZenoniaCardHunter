@@ -271,7 +271,7 @@
     // (2026-11-20, the user: "server still says down") the free server sleeps between the keep-awake visits (GitHub runs them
     // late, about every 50 minutes) and refuses calls while it starts up, so one failed call is not "down": keep asking every
     // 5 s, saying "waking up", and only after 3 minutes of no answer say "Server down". Online, ask again every minute.
-    var s = document.getElementById('status'), srv = 'https://zenonia-card-hunters.onrender.com', since = 0, timer = 0;
+    var s = document.getElementById('status'), srv = 'https://zenonia-card-hunters-ohio.onrender.com', since = 0, timer = 0;
     // (2026-12-02) the words come from site/lang.js in the chosen language; data-t keeps them following a later change
     function show(cls, key) { s.className = 'status ' + cls; s.lastChild.setAttribute('data-t', key); s.lastChild.textContent = siteLang.t(key); }
     function again(ms) { clearTimeout(timer); timer = setTimeout(check, ms); }
@@ -289,7 +289,7 @@
   // buttons: different people, the past included (tools/serve.py _clicks). A click tells the server in the background
   // (sendBeacon: the page goes on at once, even if the server is asleep). No answer from the server: no count shown.
   (function () {
-    var srv = 'https://zenonia-card-hunters.onrender.com', base = srv ? srv + '/' : '';
+    var srv = 'https://zenonia-card-hunters-ohio.onrender.com', base = srv ? srv + '/' : '';
     function id() {
       var d = null; try { d = localStorage.getItem('zch_device'); } catch (e) {}
       if (!d || !/^[A-Za-z0-9]{12,40}$/.test(d)) {

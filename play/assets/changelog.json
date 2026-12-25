@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225034927",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Put your quest list and the Holy Goddess line away with the − Quests button at the top right, and press it again to bring them back"
+    },
+    {
+     "kind": "changed",
+     "text": "The FULL FIELD sign no longer shows over the farm; the 30% bonus stays"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225021503",
    "items": [
     {

@@ -876,7 +876,6 @@ function drawFarm(w, now) {
     }
   });
   if (w.dimFarm) dimFieldArt(w, pr, F, now); else {
-    fullFieldSign(w, pr, now);
     sprinklers(w, F, now);
     fieldHelpers(w, pr, now);
     { const b = basketSpot(); if (Math.abs(b.x - w.player.x) < 460) drawBasket(b, pr, w); }
@@ -988,17 +987,6 @@ function marketSign(w, now) {
   ctx.fillStyle = 'rgba(22,15,9,0.82)'; rrect(ctx, x, y, tw, 13, 3); ctx.fill(); ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, tw - 0.8, 12.2, 3); ctx.stroke();
   ctx.save(); ctx.imageSmoothingEnabled = false; iconCentered('items', itemIcon(id), x + 9, y + 6.5, 10); ctx.restore();
   text(s, x + 17, y + 6.8, '#ffd27a', 7, 'left');
-}
-// (2026-12-20, farm idea 6) while the Full Field bonus is on, a small green sign over the middle of Hearthvale's top row says so.
-// It steps aside (hides) while you stand by the top row, where the plot prompts go.
-function fullFieldSign(w, pr, now) {
-  if (!fullField(pr) || w.interior) return;
-  const top = farmPlots().filter(c => c.town == null), y0 = Math.min(...top.map(c => c.y)), x = top.reduce((s, c) => s + c.x, 0) / top.length, y = y0 - 26;
-  if (Math.abs(x - w.player.x) > 460 || Math.abs(y - w.player.y) > 300 || (Math.abs(w.player.y - y0) < 40 && Math.abs(w.player.x - x) < 200)) return;
-  const s = 'FULL FIELD · crops grow 30% faster', tw = textW(s, 7) + 12, a = 0.85 + 0.15 * Math.sin(now / 700);
-  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(16,24,12,0.78)'; rrect(ctx, Math.round(x - tw / 2), y - 6, tw, 12, 3); ctx.fill();
-  ctx.strokeStyle = '#6ac05a'; ctx.lineWidth = 0.8; rrect(ctx, Math.round(x - tw / 2) + 0.4, y - 5.6, tw - 0.8, 11.2, 3); ctx.stroke();
-  text(s, x, y, '#b8ff8a', 7); ctx.restore();
 }
 // (2026-12-20, farm bug check: "Enter: till the soil" sat on the title badge over your head when you stood just below a plot)
 // a farm prompt that would land on the hero's title (titles.js drawHeroTitle, drawn over everything) moves up above it

@@ -83,7 +83,7 @@ function foeGuardHit(world, att, def, opts) {
   if ((tx * f[0] + ty * f[1]) / tl < FOEGUARD.front) return false;   // from the side or behind: the shield doesn't cover it
   const cr = critRoll(critTick(att)), dmg = Math.max(1, Math.round(opts.base * FOEGUARD.chip * (cr ? 2 : 1) * 100 / (100 + (def.def || 0) * 4)));   // (a chip rolls the hunter's crit too: combat.js critHero)
   if (dmg >= def.hp) return false;   // (a blow that would finish it goes through)
-  def.hp -= dmg; if (def.dummy && typeof dummyHit === 'function') dummyHit(world, def, dmg);   // (the training board counts it: training.js)
+  def.hp -= dmg; if (typeof dmgTally === 'function') dmgTally(att, def, dmg); if (def.dummy && typeof dummyHit === 'function') dummyHit(world, def, dmg);   // (the training board counts it: training.js)
   const hx = def.x + f[0] * 10, hy = def.y - 12 + f[1] * 6;
   def.fgSt -= opts.spell ? FOEGUARD.drain.spell : opts.launch > 0 || opts.bash ? FOEGUARD.drain.heavy : FOEGUARD.drain.melee;
   def.fgFlash = 140; def.vx = -tx / tl * 30; def.vy = -ty / tl * 30;

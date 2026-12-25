@@ -2,6 +2,24 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225021503",
+   "items": [
+    {
+     "kind": "new",
+     "text": "New pixel damage numbers: silver hits, fiery critical hits, a colour for each element, and DAMAGE on your biggest hits"
+    },
+    {
+     "kind": "new",
+     "text": "TOTAL DAMAGE adds up your hits in gold at the right side, and starts again 3 seconds after your last one"
+    },
+    {
+     "kind": "fixed",
+     "text": "DAMAGE NUMBERS off now hides critical hits too"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225012342",
    "items": [
     {

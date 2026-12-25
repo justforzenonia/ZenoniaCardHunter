@@ -276,7 +276,7 @@ function setBrightCol(col) {
 // damage numbers: plain numbers (and +heals) are left out; words still pop
 {
   const ft = floatText;
-  floatText = (world, x, y, str, ...r) => (!SET.nums && /^[+-]?\d+$/.test(String(str)) ? undefined : ft(world, x, y, str, ...r));
+  floatText = (world, x, y, str, ...r) => (!SET.nums && /^[+-]?\d+!?$/.test(String(str)) ? undefined : ft(world, x, y, str, ...r));
 }
 // tips
 {

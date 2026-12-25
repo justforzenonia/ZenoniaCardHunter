@@ -1432,7 +1432,9 @@ function drawWorld(world, cam, bg, now) {
   if (world.platePops && world.platePops.length) drawPlatePops(world, performance.now());
   if (world.glints && world.glints.length) drawGlints(world, performance.now());
   if (world.overworld && !world.interior) drawButterflies(world, cam, now);   // a few butterflies over the towns by day (below)
+  const fT = world.floats.length && typeof dmgDraw === 'function' ? ctx.getTransform() : null; let fN = 0; if (fT) for (const f of world.floats) if (f.num) fN++;
   for (const f of world.floats) {
+    if (fT && dmgDraw(f, fT, fN)) continue;   // (fire numbers, DAMAGE and miss!: dmgfont.js)
     if (f.str === 'PAYBACK!' || (typeof f.str === 'string' && f.str[0] === '~')) continue;   // (drawn as their own effects: riposte.js drawPaybacks, elemreact.js reaction icons)
     if (!f.num) { ctx.globalAlpha = Math.min(1, (800 - f.t) / 200); text(f.str, f.x, f.y - f.t * 0.035, f.col, Math.max(7, f.size - 1)); ctx.globalAlpha = 1; continue; }   // (labels fade out at the end instead of blinking off)
     // damage numbers punch in big, settle, hop up and drift aside, then fade

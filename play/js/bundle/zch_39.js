@@ -1,1833 +1,2344 @@
 'use strict';
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_39.js'] = 1;
-// ==== js/pearl.js ====
+// ==== js/layerfinisher.js ====
 'use strict';
-// PEARL NAMES (2026-12-22, raid update item 10; the user picked "C · PEARL" from _mockups/raid_update/ru_10_regressed_names.jpg).
-// A hero who has walked through the Regression gate (regression.js, pr.regress.n) wears a pearl name: white letters, a gold rule
-// under them, and a small round seal with how many times they have regressed. It shows over that hero's head (only regressed
-// heroes get a name there; friends online see it too), on the HUD plate (hud.js), on the ranking rows (rank.js; the server keeps
-// the count as rg, tools/serve.py rank_rg) and in the online raid's party panel (onlineraid.js). Everyone else is unchanged.
-const PEARL = { ink: '#fffaf0', rule: '#ffd23f', fade: 'rgba(255,210,90,0.5)', ring: '#ffffff', seal: 'rgba(12,8,5,0.92)' };
-const pearlRg = pr => (pr && pr.regress && pr.regress.n) || 0;
-const pearlSealR = (n, size) => Math.max(5, size * 0.62) + (n >= 10 ? 1.4 : 0);
-// the room a pearl name takes: its letters, a gap, the seal
-const pearlW = (s, size, n) => textW(s, size) + 3 + pearlSealR(n, size) * 2;
-function pearlName(s, x, y, size, n, align = 'left') {
-  const w = textW(s, size), r = pearlSealR(n, size), tot = w + 3 + r * 2, x0 = align === 'center' ? x - tot / 2 : align === 'right' ? x - tot : x;
-  text(s, x0, y, PEARL.ink, size, 'left');
-  const ry = Math.round(y + size * 0.6);
-  ctx.fillStyle = PEARL.rule; ctx.fillRect(x0, ry, w, 1);
-  ctx.fillStyle = PEARL.fade; ctx.fillRect(x0 - 3, ry, 3, 1); ctx.fillRect(x0 + w, ry, 2, 1);
-  const sx = x0 + w + 3 + r;
-  ctx.fillStyle = PEARL.seal; ctx.beginPath(); ctx.arc(sx, y, r, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = PEARL.ring; ctx.lineWidth = 0.9; ctx.stroke();
-  text(String(n), sx, y + 0.4, '#ffffff', 7);
-  return tot;
+// THE LAYERED ×4 FINISHER (2026-12-07). The user: "that doesnt look like a finishing anime style Finisher", BUILD IT to a first
+// anime cut-in; then "lets use the Fusion card as the finally ultimate with the words still included somewhere"; then a card
+// clicked into a slot with circuits off its edges; then "replace slot with magic circut and have it layer circle on right left
+// card on the right pans over to the both fusing magic circut going everywhere pans over to the card ontop of magic circle and
+// alot of magic circuit flowing every where from the circle" and BUILD IT. (Earlier versions in _scrapped/layerfinisher_before_
+// fusion_card / _before_slot_circuits / _before_circle_fuse_2026-12-07.js.) When the hero fires a LAYERED ×4 (Q, E, R and the
+// fusion card, combat.js castLayered), just before the blast the fight stands still (world.hitStop) and, in real time:
+//   1 TIME STOPS     black letterbox bars slam in from the top and bottom; one inverted black-and-white impact frame
+//   2 TWO SIDES      the fusion card flies out of the hero to the LEFT and stands in a frame of glowing magic circuits; the
+//                    Layer's own six-ring magic circle opens on the RIGHT
+//   3 THE PAN        the camera pushes in on the card, then pans across to the circle
+//   4 THE FUSING     it pulls back as card and circle slide together, circuits bridging them; they meet in a flash and
+//                    circuits shoot out everywhere
+//   5 ON THE CIRCLE  the camera pushes in on the card standing full size on top of the spinning circle, masses of circuits
+//                    pouring out of the circle's rim in every direction; 四層 · LAYERED ×4 over it
+//   6 THE HIT        the card flares white, the world moves again into the Fusion Blade, speed lines rush at the foe and
+//                    FUSION BLADE stamps in; then it all fades
+// Everything is drawn on a small STAGE (card at -LF.sep, circle at +LF.sep, the middle of the screen at 0,0) seen through a
+// moving camera (cam x, y and zoom z); the frozen picture behind is blown up with the same camera, in big pixels.
+// (2026-12-08, the user: "make the fusion a slight bit slower when combining", BUILD IT: card and circle slide together over
+// 300 ms, not 160; everything after moves 140 ms later. Was fuse 1060, push 1300, tag 1320, flare 1700, freeze 1900, end 2450)
+const LF = { bars: 120, inv0: 120, inv1: 200, flash1: 260, open: 260, fly: 220, toCard: 520, onCard: 700, toCircle: 760, onCircle: 900,
+  fuse: 1200, push: 1440, tag: 1460, flare: 1840, freeze: 2040, end: 2590, barH: 34, cw: 44, ch: 66, sep: 88, cr: 44,
+  kanji: '四層', violet: '#b884ff', bird: 1.35 };
+// WORDS ONLY FOR THE PLAIN x4 (2026-12-07, the user: "remove that and leave just the kanji animation the fusion animation leave it
+// just for one man army"). A LAYERED x4 now plays a short cut-in: the bars, the impact frame, 四層 · LAYERED ×4 slamming in, a
+// white flare and FUSION BLADE as the blast lands. No card, circle, circuits or camera: those are One Man Army's (onemanarmy.js).
+const LFW = { ...LF, open: 260, tag: 300, flare: 950, freeze: 1150, end: 1700, fuse: 1e9, onCircle: 1e9 };
+// words (2026-12-07, One Man Army plays this cut-in too, onemanarmy.js): { kanji, tag, stamp } in place of 四層 · LAYERED ×4 and FUSION BLADE
+function layerFinisherStart(world, a, picks, target, words = {}) {
+  if (!window.GAME || GAME.world !== world || a !== world.player) return;
+  const cols = picks.map(p => ELEMENTS[p.el].col), C = cols.length ? cols : ['#ffffff'], r = rng(Math.floor(Math.random() * 1e6));
+  world.finisher = { at: performance.now(), cols: C, hero: a, card: a.fusion || null, cardCv: null,
+    frameTr: lfEdgeTraces(r, LF.cw / 2 + 4, LF.ch / 2 + 4, 14, 10, 30, C),
+    burstTr: lfStarTraces(r, 0, 10, 34, 90, 230, C),
+    rimTr: lfRimTraces(r, LF.cr * 1.25, LF.cr * 0.46, 40, C),
+    x: target ? target.x : a.x + DV[a.dir][0] * 80, y: target ? target.y : a.y + DV[a.dir][1] * 80, sfx: {},
+    kanji: words.kanji || LF.kanji, tag: words.tag || 'LAYERED ×4', stamp: words.stamp || 'FUSION BLADE', lite: !!words.lite };
+  if (world.spellName && world.spellName.layered) world.spellName = null;
+  // (hitStop runs down at 1 / HIT_STOP per ms: this freezes the fight for LF.freeze ms)
+  world.hitStop = Math.max(world.hitStop || 0, (words.lite ? LFW : LF).freeze / HIT_STOP);
 }
-// how many times the hero playing actor a has regressed: this player, or a friend online (the host's copy of a guest's save, or
-// a guest's copy of the host's and the other guests')
-function pearlOf(a) {
-  const G = window.GAME; if (!G || !a || a.kind !== 'player') return { n: 0 };
-  if (G.world && a === G.world.player) return { n: pearlRg(G.profile), name: (G.profile && G.profile.look && G.profile.look.name) || 'Hero' };
-  const N = G.net; if (!N || !a.netWho) return { n: 0 };
-  const pr = N.role === 'host' ? (N.guests && N.guests[a.netWho] || {}).prof : a.netWho === 'h' ? N.host : (N.peers || {})[a.netWho];
-  return { n: pearlRg(pr), name: a.label || (typeof netName === 'function' ? netName(pr) : 'Friend') };
+const lfEase = k => 1 - Math.pow(1 - Math.max(0, Math.min(1, k)), 3);
+const lfEase2 = k => { k = Math.max(0, Math.min(1, k)); return k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; };
+const lfK = (t, a, b) => Math.max(0, Math.min(1, (t - a) / (b - a)));
+const lfMix = (a, b, k) => a + (b - a) * k;
+function lfSound(F, key, fn) { if (F.sfx[key]) return; F.sfx[key] = 1; try { fn(); } catch (e) {} }
+const lfNote = (f, p) => { if (typeof letterNote === 'function') letterNote(f, p); };
+
+// ---- the circuits: straight pixel runs that turn sideways and back out, like a circuit board
+function lfTrace(r, x, y, dx, dy, total, col) {
+  x = Math.round(x); y = Math.round(y);
+  const ox = dx, oy = dy, pts = [[x, y]]; let len = 0;
+  while (len < total) {
+    const seg = Math.round(dx === ox && dy === oy ? 6 + r() * 22 : 3 + r() * 12);
+    x += dx * seg; y += dy * seg; len += seg; pts.push([x, y]);
+    if (dx === ox && dy === oy) { if (r() < 0.6) { const s = r() < 0.5 ? 1 : -1; dx = oy * s; dy = ox * s; } }
+    else { dx = ox; dy = oy; }
+  }
+  return { pts, len, col, d: r() * 200, w: r() < 0.3 ? 2 : 1 };
 }
-// over the head, on a soft pill (world.js drawActor), drawn late like the title so trees and furniture never cover it: where the
-// title badge would be (24 px over the head, above the buff tiles), or just above the badge for a hero who wears a title
-function pearlOverHead(a, y) {
-  const G = window.GAME; if (!G || G.scene !== 'world' || a.dead || a.dying || a.hidden) return;
-  const P = pearlOf(a); if (!P.n) return;
-  const me = G.world && a === G.world.player, titled = me && typeof TITLE_BY === 'object' && G.profile && TITLE_BY[G.profile.title];
-  const draw = () => {
-    const size = 8, w = pearlW(P.name, size, P.n), ty = Math.round(y - (a.h || 28) * (a.scale || 1) - (titled ? 41 : 24));
-    ctx.fillStyle = 'rgba(46,28,18,0.55)'; rrect(ctx, a.x - w / 2 - 5, ty - 7, w + 10, 15, 5); ctx.fill();
-    pearlName(P.name, a.x, ty, size, P.n, 'center');
-  };
-  const W = G.world; if (W) (W.lateDraw = W.lateDraw || []).push(draw); else draw();
+const lfCol = (r, cols) => r() < 0.5 ? LF.violet : cols[Math.floor(r() * cols.length)];
+// from the four edges of a box (half sizes hw, hh) around 0,0
+function lfEdgeTraces(r, hw, hh, n, l0, l1, cols) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const side = i % 4, u = r() * 2 - 1;
+    const [x, y, dx, dy] = side === 0 ? [u * (hw - 3), -hh, 0, -1] : side === 1 ? [hw, u * (hh - 3), 1, 0] : side === 2 ? [u * (hw - 3), hh, 0, 1] : [-hw, u * (hh - 3), -1, 0];
+    out.push(lfTrace(r, x, y, dx, dy, l0 + r() * (l1 - l0), lfCol(r, cols)));
+  }
+  return out;
+}
+// out of one point, every way
+function lfStarTraces(r, x, y, n, l0, l1, cols) {
+  const out = [], D = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (let i = 0; i < n; i++) { const [dx, dy] = D[i % 4]; out.push(lfTrace(r, x + (r() - 0.5) * 16, y + (r() - 0.5) * 10, dx, dy, (dx ? 1.4 : 0.8) * (l0 + r() * (l1 - l0)), lfCol(r, cols))); }
+  return out;
+}
+// from the circle's rim (an ellipse rx, ry around 0,0), outward along the rim's main direction there
+function lfRimTraces(r, rx, ry, n, cols) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const an = (i / n) * Math.PI * 2 + r() * 0.12, cx = Math.cos(an), cy = Math.sin(an), side = Math.abs(cx) * rx > Math.abs(cy) * ry * 2.2;
+    const dx = side ? Math.sign(cx) : 0, dy = side ? 0 : Math.sign(cy) || 1;
+    out.push(lfTrace(r, cx * rx, cy * ry, dx, dy, (side ? 90 : 50) + r() * (side ? 200 : 110), lfCol(r, cols)));
+  }
+  return out;
+}
+// THIN, LIKE THE INVENTORY BOOK (2026-12-07, the user: "the magic circuits are to fat match the same way as the inventory", BUILD
+// IT): booktech.js etches its traces as a 0.6 px line over a faint 2 px glow, short 45-degree jogs at the bends, 2.4 px pads at
+// the ends and small round sparks running along. The circuits here follow the camera but keep that size on the screen at any
+// zoom: every width is divided by the camera's zoom (LFZ.z, set each frame).
+const LFZ = { z: 1 };
+// the part of a trace up to length L (and whether it is the whole of it)
+function lfPart(T, L) {
+  const out = [T.pts[0]]; let left = L;
+  for (let k = 1; k < T.pts.length; k++) {
+    const [x0, y0] = T.pts[k - 1], [x1, y1] = T.pts[k], sl = Math.abs(x1 - x0) + Math.abs(y1 - y0);
+    if (left >= sl) { out.push(T.pts[k]); left -= sl; continue; }
+    const u = sl ? left / sl : 0; out.push([x0 + (x1 - x0) * u, y0 + (y1 - y0) * u]); return out;
+  }
+  return out;
+}
+// the bends cut off at 45 degrees (a jog of c screen pixels, never more than a third of either side)
+function lfChamfer(pts, c) {
+  if (pts.length < 3) return pts;
+  const out = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const [ax, ay] = pts[i - 1], [bx, by] = pts[i], [cx, cy] = pts[i + 1], l1 = Math.hypot(bx - ax, by - ay), l2 = Math.hypot(cx - bx, cy - by);
+    const d = Math.min(c, l1 / 3, l2 / 3); if (!(d > 0)) { out.push(pts[i]); continue; }
+    out.push([bx - (bx - ax) / l1 * d, by - (by - ay) / l1 * d], [bx + (cx - bx) / l2 * d, by + (cy - by) / l2 * d]);
+  }
+  out.push(pts[pts.length - 1]); return out;
+}
+// a faint wide glow, then the fine line
+function lfStroke(pts, ox, oy, col, a) {
+  if (pts.length < 2 || a <= 0) return;
+  const z = LFZ.z, P = lfChamfer(pts, 4 / z);
+  ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.strokeStyle = col;
+  ctx.beginPath(); P.forEach(([x, y], k) => k ? ctx.lineTo(ox + x, oy + y) : ctx.moveTo(ox + x, oy + y));
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.22 * a; ctx.lineWidth = 2 / z; ctx.stroke();
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.95 * a; ctx.lineWidth = 0.6 / z; ctx.stroke();
+  ctx.restore();
+}
+function lfPad(x, y, col, a) { const z = LFZ.z, s = 2.4 / z; ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = col; ctx.fillRect(x - s / 2, y - s / 2, s, s); ctx.restore(); }
+function lfDot(x, y, r, col, a) { const z = LFZ.z; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a; ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r / z, 0, 7); ctx.fill(); ctx.restore(); }
+function lfAlong(T, d) {
+  for (let k = 1; k < T.pts.length; k++) {
+    const [x0, y0] = T.pts[k - 1], [x1, y1] = T.pts[k], sl = Math.abs(x1 - x0) + Math.abs(y1 - y0);
+    if (d <= sl) { const u = sl ? d / sl : 0; return [x0 + (x1 - x0) * u, y0 + (y1 - y0) * u]; }
+    d -= sl;
+  }
+  return T.pts[T.pts.length - 1];
+}
+// one trace grown to length L at (cx, cy), alpha a: the fine line, a pad where it leaves, a bright speck at its tip while it
+// runs, then a pad at its end and small sparks flowing out along it
+function lfDrawTrace(T, cx, cy, L, a, now) {
+  if (L <= 0 || a <= 0) return;
+  const done = L >= T.len, P = lfPart(T, Math.min(L, T.len));
+  lfStroke(P, cx, cy, T.col, a);
+  lfPad(cx + T.pts[0][0], cy + T.pts[0][1], T.col, 0.8 * a);
+  if (!done) { const [hx, hy] = P[P.length - 1]; lfDot(cx + hx, cy + hy, 1.2, '#ffffff', a); return; }
+  const [ex, ey] = T.pts[T.pts.length - 1]; lfPad(cx + ex, cy + ey, T.col, a);
+  for (let j = 0; j < 2; j++) { const [px, py] = lfAlong(T, ((now * 0.3 + T.d * 3 + j * T.len / 2) % T.len)); lfDot(cx + px, cy + py, 1, '#ffffff', 0.85 * a); }
+}
+// a live bridge from (x0, y0) to (x1, y1): out, a jog up or down at the middle, on; drawn up to share k
+function lfBridge(x0, y0, x1, y1, k, col, a) {
+  const mx = (x0 + x1) / 2, T = { pts: [[x0, y0], [mx, y0], [mx, y1], [x1, y1]] };
+  T.len = Math.abs(mx - x0) + Math.abs(y1 - y0) + Math.abs(x1 - mx);
+  const P = lfPart(T, T.len * k); lfStroke(P, 0, 0, col, a); lfPad(x0, y0, col, 0.8 * a);
+  if (k < 1) { const [hx, hy] = P[P.length - 1]; lfDot(hx, hy, 1.2, '#ffffff', a); } else lfPad(x1, y1, col, a);
+}
+// ---- the fusion card, drawn once on its own canvas, big and with its text (as the card popup draws it)
+const LF_CARD = { rw: 168, rh: Math.round(168 * CF.H / CF.W), k: 1.4 };
+function lfCardCanvas(F) {
+  if (F.cardCv || !F.card) return F.cardCv;
+  const k = RES * LF_CARD.k, cv2 = document.createElement('canvas'); cv2.width = Math.round(LF_CARD.rw * k); cv2.height = Math.round(LF_CARD.rh * k);
+  const g = cv2.getContext('2d'), c0 = ctx; g.setTransform(k, 0, 0, k, 0, 0); g.imageSmoothingEnabled = false;
+  try { ctx = g; drawCardFront(F.card, 0, 0, LF_CARD.rw, LF_CARD.rh, CARD_STILL, { sel: true, detail: true }); } catch (e) { ctx = c0; return null; } finally { ctx = c0; }
+  return (F.cardCv = cv2);
+}
+// (lit: the card stands in the circle's core (BUILD IT 2026-12-07 to "the card doesnt blend with the layer center"): its rim glows
+// in the circle's colours, turning through the four cards' colours, and a soft wash of that light plays over it)
+const lfMixHex = (a, b, k) => { const A = parseInt(a.slice(1), 16), B = parseInt(b.slice(1), 16), m = sh => Math.round(((A >> sh) & 255) + (((B >> sh) & 255) - ((A >> sh) & 255)) * k);
+  return '#' + ((1 << 24) | (m(16) << 16) | (m(8) << 8) | m(0)).toString(16).slice(1); };
+function lfCard(F, x, y, sc, rot, flare, now, lit, persp = 0) {
+  const cv2 = lfCardCanvas(F); if (!cv2) return;
+  const n = F.cols.length, ph = now / 420, i0 = Math.floor(ph) % n, lc = lit ? lfMixHex(F.cols[i0], F.cols[(i0 + 1) % n], ph % 1) : null;
+  const W = LF.cw, H = LF.ch * (1 - 0.14 * persp), top = 1 - 0.16 * persp;   // (seen a little from above: shorter, the top edge narrower)
+  const wAt = v => W * (top + (1 - top) * v);   // the width at height v (0 top, 1 bottom)
+  const shape = () => { ctx.beginPath(); ctx.moveTo(-wAt(0) / 2, -H / 2); ctx.lineTo(wAt(0) / 2, -H / 2); ctx.lineTo(W / 2, H / 2); ctx.lineTo(-W / 2, H / 2); ctx.closePath(); };
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot); ctx.scale(sc, sc); ctx.imageSmoothingEnabled = true;
+  // the glow round it (the rank's colour; the circle's turning colours once it stands in the circle)
+  ctx.save(); ctx.shadowColor = lit ? lc : rankColor(F.card.tier, now); ctx.shadowBlur = (lit ? 12 + 5 * Math.sin(now / 110) : 8 + 4 * Math.sin(now / 120)) * RES;
+  ctx.fillStyle = '#05030a'; shape(); ctx.fill(); ctx.restore();
+  if (persp > 0) {   // in rows, each scaled to its width
+    const R = 48, sw = cv2.width, sh = cv2.height;
+    for (let i = 0; i < R; i++) { const v0 = i / R, v1 = (i + 1) / R, wv = wAt((v0 + v1) / 2);
+      ctx.drawImage(cv2, 0, sh * v0, sw, sh * (v1 - v0) + 0.5, -wv / 2, -H / 2 + H * v0, wv, H * (v1 - v0) + 0.15); }
+  } else ctx.drawImage(cv2, -W / 2, -H / 2, W, H);
+  if (lit) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createLinearGradient(0, -H / 2, 0, H / 2); g.addColorStop(0, hexA(lc, 0.05)); g.addColorStop(0.6, hexA(lc, 0.14 * lit)); g.addColorStop(1, hexA('#ffffff', 0.22 * lit));
+    ctx.fillStyle = g; shape(); ctx.fill();
+    ctx.strokeStyle = lc; ctx.globalAlpha = 0.85 * lit; ctx.lineWidth = 0.9 / (LFZ.z * sc); shape(); ctx.stroke();
+    ctx.restore();
+  }
+  if (flare > 0) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(255,255,255,${0.9 * flare})`; shape(); ctx.fill(); }
+  ctx.restore();
+}
+// the circuit frame the card stands in (instead of a slot): a fine violet outline drawing itself round from the top left, small
+// gold pads at its corners, and short traces off it
+function lfCardFrame(F, x, y, k, now) {
+  if (k <= 0) return;
+  const hw = LF.cw / 2 + 4, hh = LF.ch / 2 + 4, p = Math.min(1, k * 1.6);
+  const T = { pts: [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh], [-hw, -hh]], len: 4 * (hw + hh) };
+  ctx.save(); ctx.lineJoin = 'miter'; ctx.strokeStyle = LF.violet;
+  const P = lfPart(T, T.len * p); ctx.beginPath(); P.forEach(([px, py], i) => i ? ctx.lineTo(x + px, y + py) : ctx.moveTo(x + px, y + py));
+  ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.22; ctx.lineWidth = 2 / LFZ.z; ctx.stroke();
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.95; ctx.lineWidth = 0.6 / LFZ.z; ctx.stroke(); ctx.restore();
+  for (const [cx2, cy2] of [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]]) lfPad(x + cx2, y + cy2, '#ffd23f', p);
+  for (const T2 of F.frameTr) lfDrawTrace(T2, x, y, (k * 700 - T2.d * 0.6) * 0.5, 1, now);
+}
+// the Layer's own magic circle (effects.js drawFusionCircle), opened fast: ground circle, then whatever stands on it, then orbits
+function lfCircleC(t, x, y) {
+  const lt = t - LF.open, full = 6 * CIRCLE_STEP_MS;
+  return { x, y, t: lt < 320 ? Math.max(1, lt * full / 320) : full + (lt - 320), dur: 1e9, r: LF.cr, tint: null };
+}
+// ---- the camera: where it looks (x, y on the stage) and how close (z), by time
+const LF_CAM = [[0, 0, 0, 1], [LF.toCard, 0, 0, 1], [LF.onCard, -LF.sep, -4, 1.75], [LF.toCircle, -LF.sep, -4, 1.75], [LF.onCircle, LF.sep, 6, 1.75],
+  [LF.fuse, 0, 22, 1.15], [LF.push, 0, 30, 2.3], [99999, 0, 30, 2.3]];
+function lfCam(t) {
+  for (let i = 1; i < LF_CAM.length; i++) { const [t1, x1, y1, z1] = LF_CAM[i]; if (t <= t1) { const [t0, x0, y0, z0] = LF_CAM[i - 1], k = lfEase2((t - t0) / (t1 - t0)); return { x: lfMix(x0, x1, k), y: lfMix(y0, y1, k), z: lfMix(z0, z1, k) }; } }
+  return { x: 0, y: 30, z: 2.3 };
+}
+function drawLayerFinisher(game, now) {
+  const w = game.world, F = w && w.finisher; if (!F) return;
+  const L = F.lite ? LFW : LF, t = Math.max(0, now - F.at); if (t > L.end) { w.finisher = null; return; }
+  const Zw = w.zoom || ZOOM, wcam = cameraFor(w, w.player), O = { x: VW / 2, y: VH / 2 }, cam = F.lite ? { x: 0, y: 0, z: 1 } : lfCam(t), z = cam.z;
+  // 1 THE IMPACT: its sound only now
+  // (2026-12-08, the user: "remove the white/black pause in x4", BUILD IT: the inverted black-and-white frame and the white flash
+  // after it are gone, from the plain x4 and One Man Army both; the sound stays)
+  if (t >= L.inv0) lfSound(F, 'hit', () => { if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite(); });
+  // the frozen picture behind, seen through the same camera (blown up in big pixels as it pushes in)
+  if (t >= L.toCard && t < L.freeze && (z > 1.01 || Math.abs(cam.x) > 0.5)) {
+    const cv0 = ctx.canvas, k = cv0.width / VW;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(cv0, (O.x + cam.x - O.x / z) * k, (O.y + cam.y - O.y / z) * k, (VW / z) * k, (VH / z) * k, 0, 0, cv0.width, cv0.height); ctx.restore();
+  }
+  // the world dims while time stands still, darker as the camera closes in
+  const dim = t < L.freeze ? Math.min(1, t / L.bars) * Math.min(0.85, 0.5 + 0.25 * (z - 1)) : 0;
+  if (dim > 0 && t >= L.flash1) { ctx.fillStyle = `rgba(4,2,10,${dim})`; ctx.fillRect(0, 0, VW, VH); }
+  // 6 THE HIT: speed lines rush at the foe once the world moves again
+  if (t >= L.freeze) {
+    const k = lfK(t, L.freeze, L.end), fx = (F.x - wcam.x) * Zw, fy = (F.y - 12 - wcam.y) * Zw, R = Math.hypot(VW, VH), r = rng(Math.floor(now / 40));
+    ctx.save(); ctx.fillStyle = `rgba(255,255,255,${0.55 * (1 - k)})`;
+    for (let i = 0; i < 40; i++) { const an = r() * Math.PI * 2, wd = 0.008 + r() * 0.014, inner = 60 + r() * 70;
+      ctx.beginPath(); ctx.moveTo(fx + Math.cos(an) * inner, fy + Math.sin(an) * inner); ctx.lineTo(fx + Math.cos(an - wd) * R, fy + Math.sin(an - wd) * R); ctx.lineTo(fx + Math.cos(an + wd) * R, fy + Math.sin(an + wd) * R); ctx.fill(); }
+    ctx.restore();
+    const fade = 1 - lfK(t, L.end - 300, L.end);
+    if (t >= L.freeze + 60) { const slam = 1 - lfEase(lfK(t, L.freeze + 60, L.freeze + 200));
+      cannonBand(VW / 2, 70, 170, 0.75 * fade);
+      ctx.save(); ctx.globalAlpha = fade; ctx.translate(VW / 2, 82); ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.scale(1 + 1.2 * slam, 1 + 1.2 * slam);
+      cannonLetters(F.stamp || 'FUSION BLADE', 12, '#ffd23f', 1.6, 1.2 * (1 - k), now); ctx.restore();
+      lfSound(F, 'blade', () => { lfNote(784, 0.04); setTimeout(() => lfNote(1175, 0.035), 90); }); }
+  }
+  // 2-5 THE STAGE
+  if (t >= L.open && t < L.freeze) {
+    const flare = lfK(t, L.flare, L.freeze), kj = lfEase2(lfK(t, L.onCircle, L.fuse)), fused = t >= L.fuse;
+    const circY = 30, core = circY, cardX = lfMix(-LF.sep, 0, kj), circX = lfMix(LF.sep, 0, kj), cardY = lfMix(-4, core, kj), a = 1 - 0.4 * flare;
+    LFZ.z = z; ctx.save(); ctx.translate(O.x, O.y); ctx.scale(z, z); ctx.translate(-cam.x, -cam.y);
+    if (!F.lite) {
+    // the circle (its ground ring first)
+    const circ = lfCircleC(t, circX, circY), circOpen = lfK(t, L.open, L.open + 200);
+    const orbits = (front, al) => { ctx.save(); ctx.beginPath(); if (front) ctx.rect(circX - 400, core, 800, 400); else ctx.rect(circX - 400, core - 400, 800, 400); ctx.clip();
+      ctx.globalAlpha = al; ctx.translate(circX, core); ctx.scale(1, LF.bird); ctx.translate(-circX, -core);
+      drawFusionCircle(ctx, { ...circ, y: circ.y + 20 }, 'orbits'); ctx.restore(); };
+    // (once the card stands in it, the rune ring opens wider round it and rounder, seen from a little above)
+    const kg = lfEase(lfK(t, L.fuse, L.push)), gw = 1 + 0.6 * kg, gb = gw * (1 + (LF.bird - 1) * kg);
+    ctx.save(); ctx.globalAlpha = circOpen; ctx.translate(circX, circY); ctx.scale(gw, gb); ctx.translate(-circX, -circY); drawFusionCircle(ctx, circ, 'ground'); ctx.restore();
+    lfSound(F, 'open', () => { lfNote(523, 0.035); setTimeout(() => lfNote(659, 0.03), 110); });
+    // the circuits out of the circle's rim, everywhere, once the card stands on it
+    if (fused) for (const T of F.rimTr) lfDrawTrace(T, circX, circY, (t - L.fuse - 120 - T.d * 0.7) * 0.6, a, now);
+    // the bridges while they slide together
+    if (t >= L.onCircle && !fused) {
+      const kb = lfK(t, L.onCircle - 80, L.onCircle + 80);
+      F.cols.concat([LF.violet, LF.violet]).forEach((c, i) => { const yy = cardY - 24 + i * 9;
+        lfBridge(cardX + LF.cw / 2 + 4, yy, circX - LF.cr * 1.2, circY - 14 + i * 5, kb, c, 1); });
+    }
+    // the burst of circuits as they meet
+    if (fused) { const kb = lfK(t, L.fuse, L.fuse + 900); for (const T of F.burstTr) lfDrawTrace(T, 0, 0, (t - L.fuse - T.d * 0.3) * 1.1, a * (1 - 0.55 * kb), now); }
+    // once fused: the rings' far halves behind the card, the core's white light and the ground ring's light pooled under it
+    if (fused) {
+      orbits(false, circOpen);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      cannonGlow(circX, core, 46, '#ffffff', 0.32 + 0.08 * Math.sin(now / 140));
+      cannonGlow(circX, circY, 60, F.cols[Math.floor(now / 420) % F.cols.length], 0.3);
+      ctx.restore();
+    }
+    // the card: out of the hero into its place on the left, in its circuit frame; on the circle once fused
+    if (F.card && t >= L.fly) {
+      let x = cardX, y = cardY, sc = 1, rot = 0;
+      const kf = lfK(t, L.fly, L.toCard - 40);
+      if (kf < 1) {
+        const hx = (w.player.x - wcam.x) * Zw - O.x, hy = (w.player.y - 26 - wcam.y) * Zw - O.y, e = lfEase(kf);
+        x = lfMix(hx, cardX, e); y = lfMix(hy, cardY, e) - Math.sin(e * Math.PI) * 30; sc = 0.35 + 0.65 * e; rot = (1 - e) * 2.4;
+      }
+      if (!fused) lfCardFrame(F, x, y, lfK(t, L.toCard - 60, L.toCircle), now);
+      lfCard(F, x, y, sc, rot, flare, now, fused ? lfK(t, L.fuse, L.fuse + 300) : 0, fused ? lfEase(lfK(t, L.fuse, L.push)) : 0);
+    }
+    // the circle's orbits over it all until the card stands in it; then only their near halves, passing in front of it
+    if (!fused) { ctx.save(); ctx.globalAlpha = circOpen; drawFusionCircle(ctx, circ, 'orbits'); ctx.restore(); }
+    else orbits(true, 0.6 * circOpen);
+    }
+    ctx.restore();
+    // the meeting flash
+    const kf2 = lfK(t, L.fuse, L.fuse + 260);
+    if (!F.lite && fused && kf2 < 1) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; cannonGlow(O.x + (0 - cam.x) * z, O.y + (10 - cam.y) * z, 140, '#ffffff', 0.9 * (1 - kf2)); ctx.restore();
+      ctx.fillStyle = `rgba(255,255,255,${0.55 * (1 - kf2)})`; ctx.fillRect(0, 0, VW, VH); }
+    if (!F.lite && fused) lfSound(F, 'fuse', () => { if (typeof SFX !== 'undefined' && SFX.cast) SFX.cast(); lfNote(784, 0.04); setTimeout(() => lfNote(1047, 0.035), 90); setTimeout(() => lfNote(1319, 0.03), 180); });
+    // the words: 四層 · LAYERED ×4 over the card, on a dark ribbon
+    if (t >= L.tag) {
+      const sl = 1 - lfEase(lfK(t, L.tag, L.tag + 120)), ty = LF.barH + 22;
+      const KP = pixText(F.kanji || LF.kanji, fontPx(16), 700, shadeOf('#ffd23f'), '#ffffff'), lw = [...(F.tag || 'LAYERED ×4')].reduce((s2, c) => s2 + textW(c, 11), 0) + 1.4 * 9, tw = KP.w + 8 + lw;
+      cannonBand(O.x, ty - 13, tw / 2 + 40, 0.85 * (1 - flare));
+      ctx.save(); ctx.globalAlpha = 1 - flare; ctx.translate(O.x, ty); ctx.transform(1, 0, -0.2, 1, 0, 0); ctx.scale(1 + 1.4 * sl, 1 + 1.4 * sl);
+      drawPix(KP, -tw / 2, 0); ctx.translate(-tw / 2 + KP.w + 8 + lw / 2, 1); cannonLetters(F.tag || 'LAYERED ×4', 11, '#ffffff', 1.4, 0.5, now); ctx.restore();
+      lfSound(F, 'tag', () => lfNote(659, 0.04));
+    }
+    // the flare: the screen whitens into the blast
+    if (flare > 0) { ctx.fillStyle = `rgba(255,255,255,${0.8 * flare * flare})`; ctx.fillRect(0, 0, VW, VH); }
+  }
+  // THE BARS: slam in, hold while time stands still, slide away as it moves again
+  const bh = LF.barH * (t < L.bars ? lfEase(t / L.bars) : t < L.freeze ? 1 : 1 - lfEase(lfK(t, L.freeze, L.freeze + 250)));
+  if (bh > 0.5) { ctx.fillStyle = '#000000'; ctx.fillRect(0, 0, VW, bh); ctx.fillRect(0, VH - bh, VW, bh); }
+}
+{
+  const base = drawScene;
+  drawScene = (now, ...rest) => { const r = base(now, ...rest); try { const G = window.GAME; if (G && G.world && G.world.finisher && G.scene === 'world') drawLayerFinisher(G, now); } catch (e) { if (window.GAME && GAME.world) GAME.world.finisher = null; console.warn('layer finisher', e); } return r; };
 }
 
 ;
-// ==== js/layerart.js ====
+// ==== js/onemanarmy.js ====
 'use strict';
-// LAYER ART (2026-12-22, raid update item 5; mockup _mockups/raid_update/ru_5_layer_art_slot.jpg). The user: "your old Layer looks
-// as a new slot", then picked all four arts, bought for R tokens, with One Man Army staying the default. A slot at the foot of the
-// LAYER tab: whatever art sits in it fires in place of One Man Army, on the same roll as the Layer bursts open (onemanarmy.js
-// layerBurst / armyChance, a fusion card of two or more cards set) and for as long as the Layer lasts:
-//   ONE MAN ARMY   the circuit field and dome (onemanarmy.js), as before
-//   HALO LANCES    the Nov 18 look: the halo's three lights shoot a lance of light each with every hit you land
-//                  (_scrapped/layerswords_beams.js)
-//   SWORD CROWN    three swords fanned over your head; each blow you land sends them out through the foes and home
-//                  (_scrapped/layerswords_overhead.js)
-//   CARD PROTECTION  (id 'ground'; GROUND SWORDS until 2026-12-24, the user: "ground sword layer skill is called card protection float
-//                  above head and attacks nearby enemies attack speed/rate increase every 3 attack, the cards that float are the
-//                  equipped fusion cards if only 2 cards fused only 2 show up"): one card for each card in your fusion floats over your
-//                  head and flies at foes that come near; every third attack makes them all faster, up to LA.rate.max
-//   GREAT SWORD    the three swords spiral into the Big Sword over your head (layerswords.js bigSwordTick / drawBigSword,
-//                  which nothing could start any more), its fuel the fusion card's power
-// Each art's hits come from the fusion card's power raised by attack, the Big Sword's own measure (lartFP). Bought once for R
-// (raidtrader.js pr.rtok), kept in pr.lart = { slot, own }. Online friends see the Layer but not its art, as with One Man Army.
-const LART = [
-  { id: 'oma', name: 'ONE MAN ARMY', d: 'The circuit field and dome you have now', price: 0 },
-  { id: 'halo', name: 'HALO LANCES', d: 'A halo of three lights: every hit you land shoots three lances', price: 4 },
-  { id: 'crown', name: 'SWORD CROWN', d: 'Three swords fanned over your head strike with each blow', price: 3 },
-  { id: 'ground', name: 'CARD PROTECTION', d: 'Your fused cards float overhead and strike near foes, ever faster', price: 3 },
-  { id: 'great', name: 'GREAT SWORD', d: 'Your three swords merge into one blade that burns fusion', price: 5 },
-];
-const LART_BY = Object.fromEntries(LART.map(x => [x.id, x]));
-// (strengths measured against One Man Army on 8768, 2026-12-22: three foes, 4 s, a blow every 0.5 s, Lv 100: One Man Army 626,
-// Halo Lances 986 at 0.045 (now 0.03, about 660), Sword Crown 613, Ground Swords 558, Great Sword 498 on one foe at 2.5x fuel
-// and then gone, so its fuel is now 3.5x: some 1,200 over about 10 s)
-const LA = { lance: 0.03, lanceCool: 380, crown: 0.06, ground: 0.07, groundR: 80, groundCool: 700, rate: { every: 3, step: 0.15, max: 2.5 }, most: 5, fly: 480, trail: 6, great: 3.5,
-  circle: { rx: 24, ry: 9, spin: 1700, lift: 13, alpha: 0.75 } };
-const lartOf = pr => { const L = pr.lart = pr.lart || {}; L.own = L.own || {}; L.own.oma = true; if (!LART_BY[L.slot] || !L.own[L.slot]) L.slot = 'oma'; return L; };
-const lartSlot = pr => (pr ? lartOf(pr).slot : 'oma');
-// the save behind a hero on the field: this player, or (hosting) a friend's
-function lartProfile(a) {
-  const G = window.GAME; if (!G || !a || a.kind !== 'player') return null;
-  if (G.world && a === G.world.player) return G.profile;
-  const N = G.net; return N && N.role === 'host' && a.netWho && N.guests && N.guests[a.netWho] ? N.guests[a.netWho].prof : null;
-}
-const lartFP = a => { try { return fusionPower(a.fusion) * (1 + (a.atk || 10) / 40); } catch (e) { return (a.atk || 10) * 4; } };
-const lartFoes = (world, a, r) => enemiesOf(world, a).filter(o => !o.dead && !o.remove && dist(a, o) < r).sort((p, q) => dist(a, p) - dist(a, q));
-const lartAim = o => ({ x: o.x, y: o.y - (o.h || 26) * (o.scale || 1) * 0.45 });
+// ONE MAN ARMY: THE CIRCUIT FIELD (2026-12-08, rebuilt). The user: "ok we are redoing one man army it doesnt feel right", "all of
+// it", "magic circuit on the ground spreading and anything in that area gets hit its beams from all direction", then "make sure it
+// blends with the game" / "the original was fine just want to blend with the terrain like its on top of the tile", "the fusion
+// cards are circling the zone keeping the zone up", "make sure they dont stack when circling and each start from a point and are
+// seprate from each other", BUILD IT. (The first version, the cut-in and the cards floating over the head with a swoop, a shot and a
+// staff / sword / shield true form: _scrapped/onemanarmy_before_circuitfield_2026-12-08.js. Plan: the notes' OMA_REDO_PLAN.md.)
+// Choices the user made:
+//   * how it starts: as before, a chance as you transcend (10%, +5% for each level of the Layer skill 'army', 300 Layer XP a
+//     level, 75% at 13); it needs a fusion card set and does not spend it
+//   * thin magic circuits race out over the ground from the hero's feet and close in a ring with glowing nodes round its rim. The
+//     field STAYS WHERE IT OPENED for the whole Layer, and it is drawn with the ground: the hero, the monsters and the trees stand
+//     on it, and only the lances fly over them
+//   * the fusion card's cards ride the rim and keep the field up: each rises out of its own point (two opposite, three a third of
+//     the way round), and they all go round at one speed, so they stay apart and never stack
+//   * every foe inside the field takes a volley of four lances from four sides of the rim, one after another; a volley comes every
+//     1.5 s at first and quickens to every 0.6 s over 12 s. One blow per foe per volley (the lances' sum), so the sounds stay calm
+//   * THE DOME (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): a see-through pixel lattice dome
+//     stands on the field (back half with the ground, front half in lateDraw), rising from the rim as the field opens and sinking
+//     on armyEnd; it glows brighter as the ramp climbs. The lances became beams: from the dome's apex and lattice joints straight
+//     down onto each foe, a white core with an edge in a card's colour, a small flash where it starts and a small ring where it
+//     lands, 120 ms each. The volleys keep quickening for the whole cast (ARMY_RAMP below), and the beams a foe grow 4 -> 6
+//   * the last card of a three-card fusion still buffs attack (fire, lightning, wind, dark, poison) or defence (the rest), +5% and
+//     +1% for every 2 s of fighting, up to +30%
+//   * at level 13 the field is bigger and fires twice the lances (eight a foe; 8 -> 10 beams as the ramp climbs, 2026-12-09)
+// (2026-12-09, the user: "make One man army cirlce/dome wider area and make the skill from 75% to 100%": the field 1.5x as wide
+// (130x62 -> 195x93, the grand one 170x80 -> 255x120, with more nodes, traces and lattice joints to match; the dome a little lower,
+// 0.8 -> 0.6 of its width, so the grand dome's top stays on screen), and the chance about +6.9% a level: 10% at the start, 100% at 13)
+const ARMY = { base: 0.10, per: 0.9 / 13, cap: 1, sc: 1.1,
+  open: 800, ring: 0.6, rx: 195, ry: 93, rxBig: 255, ryBig: 120, nodes: 16, nodesBig: 22, lances: 4, lancesBig: 8,
+  traces: 66, traceMin: 75, traceMax: 255, grow: 390,
+  lanceK: 0.1, lanceMs: 160, lanceGap: 70, foeGap: 30, maxFoes: 8, out: 450,
+  cardRise: 350, cardGap: 120, cardLift: 14, cardSpin: 0.6,
+  buff0: 0.05, buffStep: 0.01, buffEveryMs: 2000, buffMax: 0.30, calm: 8000,
+  domeH: 0.6, domeRings: 4, domeM: 22, domeMBig: 28, domeAt: 560, domeRise: 400, domeA: [0.18, 0.35],
+  beamMs: 120, beamFlash: 60, beamRing: 110, beamsUp: 2, beams: 1, beamSpread: 150, domeTraceA: 1.5, domePulseMs: 1400 };
+// THE RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): the volleys keep
+// quickening the whole time the field is out, never flat. t = ms since the field opened, r = 1 - exp(-t / tau) (0 -> 1):
+//   gap(t)  = gapMin + (gap0 - gapMin) * exp(-t / tau) = 250 + 1250 * exp(-t / 20 s)   (1.5 s, ~0.98 s at 10 s, ~0.71 s at 20 s,
+//             ~0.53 s at 30 s, ~0.42 s at 40 s, -> 0.25 s)
+//   damage a volley is scaled by k(t) = (gap(t) / gap0) * (1 + (dps - 1) * r), so damage per second = k / gap is
+//   (1 + 1.5 * r) / gap0: it starts as before (k = 1 at t = 0) and rises smoothly to at most 2.5x at the fastest rate.
+//   The beams a foe rise with r too (+ARMY.beamsUp), but the damage counts only the base beams (ARMY.lances / lancesBig).
+const ARMY_RAMP = { tau: 20000, gap0: 1500, gapMin: 250, dps: 2.5 };
+const ARMY_ATK_EL = new Set(['fire', 'lightning', 'wind', 'dark', 'poison']);
+const armyChance = a => Math.min(ARMY.cap, ARMY.base + ARMY.per * lsk(a, 'army'));
+const armyBig = a => lsk(a, 'army') >= LAYER_SKILLS.army.max;
+const armyBuff = a => Math.min(ARMY.buffMax, ARMY.buff0 + ARMY.buffStep * Math.floor((a.fightMs || 0) / ARMY.buffEveryMs));
+const armyLerp = (P, r) => P[0] + (P[1] - P[0]) * r;
+const armyCol = c => (ELEMENTS[(cardSpell(c) || {}).el] || {}).col || '#ffd23f';
 
-// ---- the roll: the art in the slot answers instead of One Man Army
+// the roll, as the Layer bursts open
 {
-  const base = armyStart;
-  armyStart = (world, a) => {
-    const pr = lartProfile(a), id = pr ? lartSlot(pr) : 'oma';
-    if (id === 'oma') return base(world, a);
-    const parts = fusionParts(a.fusion).slice(0, id === 'ground' ? LA.most : 3); if (parts.length < 2) return;
-    lartStart(world, a, id, parts);
+  const lb = layerBurst;
+  layerBurst = (world, a, ...r) => {
+    const out = lb(world, a, ...r);
+    try { if (a && !a.dead && a.kind === 'player' && a.transcend > 0 && a.fusion && Math.random() < armyChance(a)) armyStart(world, a); } catch (e) { console.warn('one man army', e); }
+    return out;
   };
 }
-function lartStart(world, a, id, parts) {
-  const now = performance.now(), L = layerPal(a), A = LART_BY[id], cols = parts.map(c => (ELEMENTS[(cardSpell(c) || {}).el] || {}).col || '#ffd23f');
-  a.lart = { id, t0: now, fp: lartFP(a), lances: [], n: 0, cards: id === 'ground' ? parts : null, swords: id === 'crown' || id === 'ground' ? (id === 'ground' ? parts : [0, 1, 2]).map((_, i) => ({ i, mode: 'rest', u: 0, trail: [], cool: 0, intro: now + i * 90 })) : null, cool: [0, 0, 0] };
-  if (id === 'great') {   // the Big Sword, as C once made it: the fusion card's power is its fuel (it does not spend the card)
-    const fuel = a.lart.fp * LA.great;
-    a.fsword = { fuel, max: fuel, t0: now, mode: 'rest', wait: BIGSWORD.fuse + 200, trail: [], name: (a.fusion && a.fusion.name) || 'Fusion' };
-    world.rings.push({ x: a.x, y: a.y - 40, r: 22, t: -BIGSWORD.fuse, col: L.mote }, { x: a.x, y: a.y, r: 34, t: -BIGSWORD.fuse - 80, col: L.bloom });
-  }
-  world.spellName = { str: A.name, word: A.name, tag: `FUSION ×${parts.length + 1} · LAYER ART`, col: '#ffd23f', cols, t: 1800, life: 1800, team: a.team, big: true, cannon: 0, layerA: true };
+function armyStart(world, a) {
+  const parts = fusionParts(a.fusion).slice(0, 3); if (parts.length < 2) return;
+  const now = performance.now(), big = armyBig(a), n = parts.length, cols = parts.map(armyCol);
+  const rx = big ? ARMY.rxBig : ARMY.rx, ry = big ? ARMY.ryBig : ARMY.ry, N = big ? ARMY.nodesBig : ARMY.nodes;
+  // each card's own starting point on the rim: two face each other, three stand a third of the way round from each other
+  const start = parts.map((c, i) => -Math.PI / 2 + i * Math.PI * 2 / n);
+  const r = rng(Math.floor(Math.random() * 1e9));
+  a.army = { t0: now, x: Math.round(a.x), y: Math.round(a.y + 2), rx, ry, big, cols, step: -1, next: now + ARMY.open + 200, lances: [], hits: [],
+    traces: lfStarTraces(r, 0, 0, ARMY.traces, ARMY.traceMin, ARMY.traceMax * rx / ARMY.rx, cols.concat([LF.violet])),
+    nodes: Array.from({ length: N }, (_, i) => { const an = i / N * Math.PI * 2 + 0.13; return { x: Math.cos(an) * rx, y: Math.sin(an) * ry, col: cols[i % n] }; }),
+    cards: parts.map((card, i) => ({ card, sp: cardSpell(card), i, a0: start[i], col: cols[i] })),
+    buff: n >= 3 ? parts[2] : null, dome: armyDomeMake(big), beams: [] };
+  a.armyGone = null;
+  world.spellName = { str: 'ONE MAN ARMY', word: 'ONE MAN ARMY', tag: `FUSION ×${n + 1} · ${big ? 'GRAND ' : ''}CIRCUIT FIELD`, col: '#ffd23f', cols,
+    t: 1800, life: 1800, team: a.team, big: true, cannon: 0, layerA: true };
   if (typeof SFX !== 'undefined' && SFX.cast) SFX.cast();
 }
-
-// ---- every frame of the Layer (layerswords.js layerSwordsTick, which the game already runs for the hero)
-{
-  const base = layerSwordsTick;
-  layerSwordsTick = (world, a, dt) => {
-    const r = base(world, a, dt);
-    try { if (a.lart) lartTick(world, a, dt); } catch (e) { console.warn('layer art', e); a.lart = null; }
-    return r;
-  };
+function armyEnd(a) {
+  if (a.army) a.armyGone = { A: a.army, t: performance.now() };   // (the field fades out, armyDrawGround)
+  a.army = null; a.armyAtk = 0; a.armyDef = 0;
 }
-// CARD PROTECTION's speed: a step up for every third attack
-const lartRate = A => Math.min(LA.rate.max, 1 + LA.rate.step * Math.floor((A.n || 0) / LA.rate.every));
-function lartTick(world, a, dt) {
-  const A = a.lart;
-  if (!(a.transcend > 0) || a.dead) { if (A.id === 'great') a.fsword = null; a.lart = null; return; }
-  const now = performance.now(), L = layerPal(a);
-  A.cool = A.cool.map(c => Math.max(0, c - dt));
-  // lances in flight: they land after their flight and deal their share
-  A.lances = A.lances.filter(B => { B.t += dt; if (!B.hit && B.t >= B.delay + LBEAM.fly) { B.hit = true; if (!B.foe.dead) dealDamage(world, a, B.foe, { base: A.fp * LA.lance, el: L.dmg, spell: true, plain: true, pop: 90 }); } return B.t < B.delay + LBEAM.fly + LBEAM.fade; });
-  if (!A.swords) return;
-  for (const s of A.swords) {
-    s.cool = Math.max(0, s.cool - dt);
-    if (s.mode !== 'fly') continue;
-    s.u += dt / LA.fly * (A.id === 'ground' ? Math.sqrt(lartRate(A)) : 1);
-    if (!s.hit && s.u >= 0.45) { s.hit = true; if (s.foe && !s.foe.dead) dealDamage(world, a, s.foe, { base: A.fp * (A.id === 'ground' ? LA.ground * 3 / A.swords.length : LA.crown), el: L.dmg, spell: true, plain: true, pop: 90 }); }
-    const q = lartSwordPos(a, s, now); s.trail.unshift(q); s.trail.length = Math.min(s.trail.length, LA.trail);
-    if (s.u >= 1) Object.assign(s, { mode: 'rest', trail: [], foe: null, cool: A.id === 'ground' ? LA.groundCool / lartRate(A) : 0 });
+const armyIn = (A, o) => ((o.x - A.x) / A.rx) ** 2 + ((o.y - A.y) / A.ry) ** 2 < 1;
+// the ramp r (0 -> 1, never flat), the volley gap and the damage scale: see ARMY_RAMP (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on")
+const armyRampOf = (A, now) => 1 - Math.exp(-Math.max(0, now - A.t0 - ARMY.open) / ARMY_RAMP.tau);
+const armyGapOf = r => ARMY_RAMP.gapMin + (ARMY_RAMP.gap0 - ARMY_RAMP.gapMin) * (1 - r);
+const armyDmgK = r => armyGapOf(r) / ARMY_RAMP.gap0 * (1 + (ARMY_RAMP.dps - 1) * r);
+// the dome's lattice (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on"): rings of joints from the rim
+// (ring 0) up to the apex, every other ring turned half a step so the links make a hex-like net. Joints are kept as angles (th
+// round the field, ph up from the rim) and placed each frame by armyDomePts, so the dome can rise and sink
+function armyDomeMake(big) {
+  const R = ARMY.domeRings, M0 = big ? ARMY.domeMBig : ARMY.domeM, J = [], rings = [], E = [];
+  for (let j = 0; j < R; j++) {
+    const ph = j * Math.PI / 2 / R, m = Math.max(4, Math.round(M0 * Math.cos(ph))), ring = [];
+    for (let i = 0; i < m; i++) { ring.push(J.length); J.push({ th: (i + (j % 2) * 0.5) / m * Math.PI * 2 + 0.13, ph, j }); }
+    rings.push(ring);
   }
-  if (A.id === 'ground') {   // a foe that comes near is met by a resting card, one at a time
-    if (A.swords.some(s => s.mode === 'fly' && s.u < 0.3)) return;
-    const foes = lartFoes(world, a, LA.groundR); if (!foes.length) return;
-    const s = A.swords.find(s => s.mode === 'rest' && !s.cool && !(s.intro > now - 380)); if (!s) return;
-    const was = lartRate(A); A.n++; lartLaunch(a, s, foes[s.i % foes.length], now);
-    if (lartRate(A) > was) { world.rings.push({ x: a.x, y: a.y, r: 20, t: 0, col: '#ffd23f' }); if (A.n % 9 === 0) floatText(world, a.x, a.y - 74, `CARDS ×${lartRate(A).toFixed(1)}`, '#ffe9a8', 8); }
+  const apex = J.length; J.push({ th: Math.PI / 2, ph: Math.PI / 2, j: R });
+  const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
+  const up = J.map(() => []);
+  const link = (p, q) => E.push({ p, q, front: Math.sin(J[p].th) + Math.sin(J[q].th) > 0 || q === apex });
+  for (let j = 0; j < R; j++) {
+    const ring = rings[j];
+    // the ring's own links (not on the rim, which the field already draws)
+    if (j > 0) ring.forEach((p, i) => link(p, ring[(i + 1) % ring.length]));
+    if (j === R - 1) { ring.forEach(p => { link(p, apex); up[p].push(apex); }); continue; }
+    // up to the two nearest joints of the ring above
+    for (const p of ring) rings[j + 1].map(q => [angD(J[p].th, J[q].th), q]).sort((u, v) => u[0] - v[0]).slice(0, 2).forEach(u => { link(p, u[1]); up[p].push(u[1]); });
   }
+  // the magic circle flowing up the dome (2026-12-09, the user: "same magic circle is flowing through the dome and beams can be seen from inside dome because the beams are firing from every direction inside that dome"): circuit
+  // traces from every other rim joint climb the lattice to the apex (turning left or right at each ring), each with a pulse of
+  // light running up it, so the dome reads as the ground's circle carried on upward
+  const traces = rings[0].filter((p, i) => i % 2 === 0).map((p0, ti) => {
+    const path = [p0]; let cur = p0, k = ti;
+    while (cur !== apex && up[cur].length) { cur = up[cur][k % up[cur].length]; k = k * 7 + 3; path.push(cur); }
+    return { path, ph: (ti * 0.37) % 1 };
+  });
+  return { J, E, apex, rings, traces };
 }
-// a blow landed (combat.js calls fireLayerBeams once for each basic attack while LAYERED)
-{
-  const base = fireLayerBeams;
-  fireLayerBeams = (world, a) => {
-    const r = base(world, a), A = a.lart; if (!A) return r;
-    try {
-      const now = performance.now();
-      if (A.id === 'halo') {
-        const foes = lartFoes(world, a, LBEAM.range).slice(0, 3); if (!foes.length) return r;
-        for (let i = 0, k = 0; i < 3; i++) { if (A.cool[i] > 0) continue; A.cool[i] = LA.lanceCool; const h = haloPoint(a, i, now); A.lances.push({ i, t: 0, delay: k * 55, x0: h.x, y0: h.y, foe: foes[k % foes.length], hit: false }); k++; }
-      } else if (A.id === 'crown') {
-        const foes = lartFoes(world, a, LSWORD.range).slice(0, 3); if (!foes.length) return r;
-        A.swords.forEach((s, k) => { if (s.mode === 'fly') return; lartLaunch(a, s, foes[k % foes.length], now); s.u = -k * 0.12; });
-      }
-    } catch (e) { console.warn('layer art', e); }
-    return r;
-  };
+// how far the dome stands: rising over ARMY.domeRise as the field opens, sinking with the fade after armyEnd
+const armyDomeS = (A, now, fade) => { const u = Math.min(1, Math.max(0, (now - A.t0 - ARMY.domeAt) / ARMY.domeRise)); return (1 - (1 - u) * (1 - u)) * fade; };
+function armyDomePts(A, s) {
+  const H = ARMY.domeH * A.rx * s;
+  return A.dome.J.map(P => ({ x: A.x + Math.cos(P.th) * Math.cos(P.ph) * A.rx, y: A.y + Math.sin(P.th) * Math.cos(P.ph) * A.ry - Math.sin(P.ph) * H, front: Math.sin(P.th) > 0 || P.j === ARMY.domeRings }));
 }
-// where a sword waits: fanned over the head (the crown), or the fused cards side by side above it (Card Protection)
-// (a hero with a title wears its plate over the head: the cards float above it, not behind it)
-const lartTitleLift = a => { const G = window.GAME, pr = G && G.world && a === G.world.player && G.profile; return pr && pr.title && typeof TITLE_BY !== 'undefined' && TITLE_BY[pr.title] ? 19 : 0; };
-// (2026-12-24, the user: "make card protection bit bigger": 12 x 17 -> 17 x 24, further apart and a little higher. gap: between two cards)
-const LCP = { w: 17, h: 24, gap: 19, lift: 28, glow: 12 };
-// one of its cards, drawn at that size (not blown up, so the art stays sharp)
-function lartCard(c, x, y, rot, alpha, now) { const w = LCARD.w, h = LCARD.h; LCARD.w = LCP.w; LCARD.h = LCP.h; try { lcardBlit(c, x, y, rot, alpha, 1, now); } finally { LCARD.w = w; LCARD.h = h; } }
-function lartRest(a, i, now, id) {
-  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * LCP.gap, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - LCP.lift - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
-  // the crown: fanned round the back of the head, pointing out, drawn behind the hero (lartDrawBehind) so the head, the Layer's
-  // buff tile and a title badge stay on top and readable
-  const th = (i - 1) * 0.55, cy = a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) * 0.72;
-  return { x: a.x + Math.sin(th) * 15, y: cy - Math.cos(th) * 15 + Math.sin(now / 380 + i * 2) * 1.2, rot: th + Math.PI };   // (blades out, hilts to the head)
+// a 1 px pixel line, added to the current path as squares (no smoothing over the pixel art)
+function armyPxLine(x0, y0, x1, y1, ox, oy) {
+  const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+  for (let i = 0; i <= n; i++) ctx.rect(Math.round(x0 + (x1 - x0) * i / n) + (ox || 0), Math.round(y0 + (y1 - y0) * i / n) + (oy || 0), 1, 1);
 }
-function lartLaunch(a, s, foe, now) { const r = lartRest(a, s.i, now, a.lart.id); Object.assign(s, { mode: 'fly', foe, u: 0, sx: r.x, sy: r.y, side: s.i % 2 ? 1 : -1, hit: false, trail: [] }); }
-// a flying sword's place on its loop: out through the foe and a little past, round and home (layerswords.js lswordPos)
-function lartSwordPos(a, s, now) {
-  const r = lartRest(a, s.i, now, a.lart.id); if (s.u < 0) return { x: r.x, y: r.y };
-  const o = s.foe, t = o ? lartAim(o) : r, dx = t.x - s.sx, dy = t.y - s.sy, len = Math.hypot(dx, dy) || 1, ax = dx / len, ay = dy / len, L = (len + 14) / 2, W = Math.max(10, L * 0.45) * s.side;
-  const th = s.u * Math.PI * 2, cx = s.sx + ax * L, cy = s.sy + ay * L, home = Math.max(0, s.u - 0.8) / 0.2;
-  const x = cx - ax * L * Math.cos(th) - ay * W * Math.sin(th), y = cy - ay * L * Math.cos(th) + ax * W * Math.sin(th);
-  return { x: x + (r.x - s.sx) * home, y: y + (r.y - s.sy) * home };
-}
-
-// ---- drawing: over the hero (with the Layer's own swords and halo, drawn late), and the crown behind them
-{
-  const base = drawLayerSwords;
-  drawLayerSwords = (a, now) => { const r = base(a, now); try { if (a.lart) lartDraw(a, now); } catch (e) { console.warn('layer art', e); } return r; };
-}
-{
-  const base = transcendAura;
-  transcendAura = (a, y, behind) => {
-    if (behind && a.lart && a.lart.id === 'crown' && a.transcend > 0 && !a.dead) try { lartDrawCrown(a, performance.now()); } catch (e) {}
-    return base(a, y, behind);
-  };
-}
-function lartDraw(a, now) {
-  const A = a.lart, P = layerPal(a);
-  if (A.id === 'halo') {
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 3; i++) {   // the three lights on the halo, dimmed while they recharge
-      const h = haloPoint(a, i, now), ready = 1 - A.cool[i] / LA.lanceCool, al = (0.3 + 0.7 * ready) * (0.75 + 0.25 * Math.sin(now / 200 + i * 2));
-      const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, 4); g.addColorStop(0, `rgba(255,255,255,${0.9 * al})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(h.x - 4, h.y - 4, 8, 8);
-      if (ready >= 1) { ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(h.x - 0.5), Math.round(h.y - 0.5), 1, 1); }
+// one half of the dome: thin violet links and light points at the joints, faint, brighter as the ramp climbs
+function armyDrawDome(A, now, fade, front) {
+  const D = A.dome; if (!D) return;
+  const s = armyDomeS(A, now, fade); if (s <= 0.02) return;
+  const r = armyRampOf(A, now), al = armyLerp(ARMY.domeA, r) * Math.min(1, s * 1.4), P = armyDomePts(A, s);
+  ctx.save();
+  ctx.globalAlpha = al; ctx.fillStyle = LF.violet; ctx.beginPath();
+  for (const e of D.E) if (e.front === front) armyPxLine(P[e.p].x, P[e.p].y, P[e.q].x, P[e.q].y);
+  ctx.fill();
+  // the circuit traces over the lattice, a little brighter, alternating violet and the cards' colours, and their pulses
+  if (D.traces) D.traces.forEach((T, ti) => {
+    const col = ti % 2 ? A.cols[(ti >> 1) % A.cols.length] : LF.violet, n = T.path.length - 1;
+    ctx.globalAlpha = Math.min(1, al * ARMY.domeTraceA); ctx.fillStyle = col; ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const p = P[T.path[i]], q = P[T.path[i + 1]];
+      if ((D.J[T.path[i + 1]].j === ARMY.domeRings ? true : p.front || q.front) === front) armyPxLine(p.x, p.y, q.x, q.y);
     }
-    for (const B of A.lances) {   // a lance of light streaks from its light to the foe, then fades with a small flash where it struck
-      const e = B.t - B.delay; if (e < 0) continue; const t = lartAim(B.foe), k = Math.min(1, e / LBEAM.fly), f = e > LBEAM.fly ? 1 - (e - LBEAM.fly) / LBEAM.fade : 1;
-      const hx = B.x0 + (t.x - B.x0) * k, hy = B.y0 + (t.y - B.y0) * k;
-      for (const [w, col] of [[4, `rgba(${P.glow},${0.3 * f})`], [2, `rgba(${P.glow},${0.8 * f})`], [1, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(B.x0, B.y0); ctx.lineTo(hx, hy); ctx.stroke(); }
-      if (e >= LBEAM.fly) { const r = 3 + 7 * (1 - f), g = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, r); g.addColorStop(0, `rgba(255,255,255,${0.75 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(t.x - r, t.y - r, r * 2, r * 2); }
+    ctx.fill();
+    const u = ((now / ARMY.domePulseMs + T.ph) % 1) * n, si = Math.min(n - 1, Math.floor(u)), f = u - si;
+    const p = P[T.path[si]], q = P[T.path[si + 1]], seg = D.J[T.path[si + 1]].j === ARMY.domeRings || p.front || q.front;
+    if (seg === front) {
+      const x = Math.round(p.x + (q.x - p.x) * f), y = Math.round(p.y + (q.y - p.y) * f);
+      ctx.globalAlpha = Math.min(1, al * 2.6); ctx.fillStyle = col; ctx.fillRect(x - 1, y, 3, 1); ctx.fillRect(x, y - 1, 1, 3);
+      ctx.globalAlpha = Math.min(1, al * 3.2); ctx.fillStyle = '#ffffff'; ctx.fillRect(x, y, 1, 1);
     }
-    ctx.restore(); return;
-  }
-  if (!A.swords) return;
-  const im = lswordArt(a.layerEl || 'holy');
-  for (const s of A.swords) {
-    const k = s.intro ? Math.max(0, Math.min(1, (now - s.intro) / 380)) : 1;
-    if (s.mode === 'fly' && s.u >= 0) {
-      const q = lartSwordPos(a, s, now), nx = lartSwordPos(a, { ...s, u: Math.min(1, s.u + 0.03) }, now), rot = Math.atan2(nx.y - q.y, nx.x - q.x) + Math.PI / 2;
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
-      for (let i = 1; i < s.trail.length; i++) { ctx.strokeStyle = `rgba(${P.glow},${0.4 * (1 - i / s.trail.length)})`; ctx.lineWidth = 2.5 * (1 - i / s.trail.length) + 0.5; ctx.beginPath(); ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y); ctx.lineTo(s.trail[i].x, s.trail[i].y); ctx.stroke(); }
-      ctx.restore();
-      if (A.cards) lartCard(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
-    } else if (A.id !== 'crown') {   // (the crown's resting swords are drawn behind the hero: lartDrawCrown)
-      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, gr = A.cards ? LCP.glow : 8, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, gr); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - gr, p.y - gr, gr * 2, gr * 2); ctx.restore();
-      if (A.cards) lartCard(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
-    }
-  }
-}
-
-function lartDrawCrown(a, now) {
-  const A = a.lart, P = layerPal(a), im = lswordArt(a.layerEl || 'holy');
-  for (const s of A.swords || []) {
-    if (s.mode === 'fly' && s.u >= 0) continue;
-    const k = s.intro ? Math.max(0, Math.min(1, (now - s.intro) / 380)) : 1, r = lartRest(a, s.i, now, 'crown'), from = { x: a.x, y: a.y - 20 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8); g.addColorStop(0, `rgba(${P.glow},${0.3 * k})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - 8, p.y - 8, 16, 16); ctx.restore();
-    swordBlit(im, p.x, p.y, r.rot, k, 0.8, 1);
-  }
-}
-
-// ---- the slot on the LAYER tab: a button at the foot of the element list (↓ from the last element reaches it)
-const LART_BTN = () => ({ x: PAGE_L.x + 34, y: 305, w: PAGE_L.w - 68, h: 16 });
-{
-  const base = updateLayerTab;
-  updateLayerTab = (game, m) => {
-    const n = LAYER_ROWS.length, B = LART_BTN();
-    if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; m.cur = n; m.col = 0; game.openMenu(lartMenu(m)); return; }
-    if (!m.col) {
-      if (m.cur === n) {   // on the button: the keys are its own
-        const k = navInput();
-        if (k.u) m.cur = n - 1; else if (k.d) m.cur = 0; else if (k.ok) { consume(...KEYS_OK); game.openMenu(lartMenu(m)); }
-        return;
-      }
-      if (m.cur === n - 1 && hit('ArrowDown', 'KeyS')) { consume('ArrowDown', 'KeyS'); m.cur = n; return; }
-      if (m.cur === 0 && hit('ArrowUp', 'KeyW')) { consume('ArrowUp', 'KeyW'); m.cur = n; return; }
-    }
-    return base(game, m);
-  };
-  const dl = drawLayerPage;
-  drawLayerPage = (game, m, now) => {
-    const n = LAYER_ROWS.length, cur = m.cur; if (cur === n) m.cur = -1;   // (no element row lit while the button is chosen)
-    try { dl(game, m, now); } finally { m.cur = cur; }
-    const B = LART_BTN(), A = LART_BY[lartSlot(game.profile)];
-    popupButton({ ...B, label: `LAYER ART · ${A.name}`, col: '#ffd27a', primary: cur === n }, now);
-  };
-  // (while the button is chosen the page beside it keeps showing the equipped layer's mastery)
-  const ds = drawLayerSkillsPage;
-  drawLayerSkillsPage = (game, m, now) => {
-    const cur = m.cur; if (cur === LAYER_ROWS.length) m.cur = Math.max(0, LAYER_CHOICES.indexOf(game.profile.layerChoice));
-    try { ds(game, m, now); } finally { m.cur = cur; }
-  };
-}
-
-// ---- the LAYER ART list (its own screen; Esc goes back to the LAYER tab)
-const LART_W = { x: 40, y: 30, w: 560, h: 300 };
-const lartRow = i => ({ x: LART_W.x + 166, y: LART_W.y + 58 + i * 34, w: 360, h: 30 });
-function lartMenu(back) { const pr = GAME.profile, i = LART.findIndex(x => x.id === lartSlot(pr)); return { type: 'lart', cur: Math.max(0, i), back, t: 0, confirm: null, say: null }; }
-function lartSay(m, s, col) { m.say = { s, col: col || '#ffe9a8', t: performance.now() }; }
-function updateLartMenu(game, m, dt) {
-  m.t += dt; const pr = game.profile, L = lartOf(pr), k = navInput(), n = LART.length;
-  if (k.back && m.t > 120) { consume(...KEYS_BACK); game.openMenu(m.back || inventoryMenu()); return; }
-  if (k.u) { m.cur = (m.cur + n - 1) % n; m.confirm = null; }
-  if (k.d) { m.cur = (m.cur + 1) % n; m.confirm = null; }
-  let ok = k.ok;
-  for (let i = 0; i < n; i++) { const R = lartRow(i); if (clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; if (m.cur === i) ok = true; else { m.cur = i; m.confirm = null; ok = true; } } }
-  if (!ok) return;
-  const A = LART[m.cur];
-  if (L.own[A.id]) { if (L.slot !== A.id) { L.slot = A.id; game.save(); lartSay(m, `${A.name} is in the slot`, '#8fffb0'); } else lartSay(m, `${A.name} is already in the slot`); m.confirm = null; return; }
-  const have = pr.rtok || 0;
-  if (have < A.price) { lartSay(m, `${A.name} costs ${A.price} R · you have ${have} R (clear online raids for more)`, '#ff9a8a'); m.confirm = null; return; }
-  if (m.confirm !== A.id) { m.confirm = A.id; lartSay(m, `Press again to buy ${A.name} for ${A.price} R`); return; }
-  pr.rtok = have - A.price; L.own[A.id] = true; L.slot = A.id; m.confirm = null; game.save();
-  lartSay(m, `${A.name} is yours and in the slot · ${pr.rtok} R left`, '#8fffb0');
-}
-// the slot's picture: the hero with the chosen art, drawn by the art's own pieces at 2x
-function lartPreview(game, id, S, now) {
-  const pr = game.profile, w = game.world, base = w && w.player;
-  // (Card Protection: your fusion's cards, or with none ready three from your deck; hero and cards drawn small enough to fit the slot whole)
-  const F = id === 'ground' ? fusionParts(base && base.fusion).slice(0, LA.most) : [], cs = F.length > 1 ? F : id === 'ground' ? (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3) : [];
-  const Z = id === 'ground' ? Math.min(1.4, (S.w - 6) / (cs.length * LCP.gap + 4)) : 2;
-  ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + (id === 'ground' ? 106 : 96)); ctx.scale(Z, Z);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
-  const a = Object.assign({}, base || {}, { x: 0, y: 0, z: 0, h: 28, scale: 1, transcend: 1, layerEl: (base && base.layerEl) || pr.layerChoice || 'holy', kind: 'player' });
-  if (id === 'oma') { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = 'rgba(255,210,122,0.75)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.ellipse(0, 1, 26, 10, 0, 0, Math.PI * 2); ctx.stroke();
-    for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + now / 2400; ctx.fillStyle = i % 2 ? '#ffd27a' : '#b884ff'; ctx.fillRect(Math.round(Math.cos(an) * 26) - 0.5, Math.round(1 + Math.sin(an) * 10) - 0.5, 1.4, 1.4); } ctx.restore(); }
-  if (id === 'crown') for (let i = 0; i < 3; i++) { const r = lartRest(a, i, now, id); swordBlit(lswordArt(a.layerEl), r.x, r.y, r.rot, 1, 0.8, 1); }   // (behind the hero, as in the field)
-  try { drawPlayerPreview(pr.cls, pr.look, null, 'idle', 2, 0, 0, 1, now); } catch (e) {}
-  try { drawLayerHalo(a, now); } catch (e) {}
-  const im = lswordArt(a.layerEl);
-  if (id === 'halo') { const P = layerPal(a); ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 3; i++) { const h = haloPoint(a, i, now), e = (now + i * 160) % 1100, k = Math.min(1, e / 140), f = e > 140 ? Math.max(0, 1 - (e - 140) / 300) : 1, tx = 19 + (i - 1) * 2, ty = -8 + (i - 1) * 7, hx = h.x + (tx - h.x) * k, hy = h.y + (ty - h.y) * k;
-      for (const [lw, col] of [[2, `rgba(${P.glow},${0.5 * f})`], [0.8, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(hx, hy); ctx.stroke(); }
-      if (k >= 1 && f > 0) { const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 4); g.addColorStop(0, `rgba(255,255,255,${0.8 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(tx - 4, ty - 4, 8, 8); } }
-    ctx.restore(); }
-  if (id === 'ground') { a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lartCard(c, r.x, r.y, r.rot, 1, now); }); }
-  if (id === 'great') { const r = bigRest(a, now); swordBlit(im, r.x, r.y, 0, 1, BIGSWORD.scale, Math.cos(now / 900)); }
+  });
+  ctx.fillStyle = '#ffffff';
+  P.forEach((p, i) => {
+    if (p.front !== front || D.J[i].j === 0) return;
+    ctx.globalAlpha = Math.min(1, al + 0.2 + 0.12 * Math.sin(now / 320 + i * 1.7));
+    ctx.fillRect(Math.round(p.x), Math.round(p.y), 1, 1);
+  });
   ctx.restore();
 }
-function drawLartMenu(game, m, now) {
-  const pr = game.profile, L = lartOf(pr), B = LART_W;
-  ctx.fillStyle = 'rgba(14,8,4,0.75)'; ctx.fillRect(0, 0, VW, VH); drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
-  goldTitle('LAYER ART', VW / 2, B.y + 22, 13, now);
-  text('The art in this slot fires when your Layer would trigger One Man Army', VW / 2, B.y + 38, '#f0e6d2', 7.5);
-  // the slot, with the chosen row's art in it
-  const S = { x: B.x + 34, y: B.y + 58, w: 110, h: 150 }, A = LART[m.cur];
-  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.fill();
-  ctx.save(); ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]); rrect(ctx, S.x + 0.5, S.y + 0.5, S.w - 1, S.h - 1, 6); ctx.stroke(); ctx.restore();
-  lartPreview(game, A.id, S, now);
-  text(A.name, S.x + S.w / 2, S.y + S.h - 28, '#ffe9a8', 8.5);
-  text(L.slot === A.id ? 'in the slot' : L.own[A.id] ? 'yours · Enter: use' : `${A.price} R`, S.x + S.w / 2, S.y + S.h - 15, L.slot === A.id ? '#8fffb0' : '#f0e6d2', 7.5);
-  // the arts
-  LART.forEach((x, i) => {
-    const R = lartRow(i), sel = i === m.cur, inSlot = L.slot === x.id, own = !!L.own[x.id], hov = mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h;
-    ctx.fillStyle = sel ? 'rgba(255,215,120,0.18)' : hov ? 'rgba(255,215,120,0.1)' : i % 2 ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.26)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
-    if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke(); }
-    text(x.name, R.x + 10, R.y + 10, inSlot ? '#ffe9a8' : '#f4ecd8', 8.5, 'left');
-    text(x.d, R.x + 10, R.y + 22, '#e0d6bf', 7, 'left');
-    const rs = inSlot ? 'in slot' : own ? 'owned' : m.confirm === x.id ? 'buy?' : `${x.price} R`, rc = inSlot ? '#ffd23f' : own ? '#8fffb0' : m.confirm === x.id ? '#ffd27a' : '#ffe9a8';
-    text(rs, R.x + R.w - 10, R.y + 15, rc, 8, 'right');
-    if (!own && typeof drawRTok === 'function') drawRTok(R.x + R.w - 22 - textW(rs, 8), R.y + 15, 10);
-  });
-  text(`You have ${pr.rtok || 0} R  ·  R tokens come from online raid clears`, B.x + 166 + 180, B.y + 58 + LART.length * 34 + 6, '#ffe9a8', 7.5);
-  const sy = B.y + B.h - 34, say = m.say && performance.now() - m.say.t < 2600 ? m.say : null;
-  if (say) { const w = textW(say.s, 7.5) + 20; ctx.fillStyle = 'rgba(40,26,14,0.96)'; rrect(ctx, VW / 2 - w / 2, sy - 7, w, 14, 7); ctx.fill(); ctx.strokeStyle = hexA(say.col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, VW / 2 - w / 2 + 0.4, sy - 6.6, w - 0.8, 13.2, 7); ctx.stroke(); text(say.s, VW / 2, sy, say.col, 7.5); }
-  else text('One art fits the slot · arts you own can be swapped in any time, free', VW / 2, sy, '#d8cfb8', 7.5);
-  text('↑↓ choose · Enter: put in the slot (or buy) · Esc: back', VW / 2, B.y + B.h - 18, '#d8cfb8', 7);
-}
-MAIN_MENU_UPDATE.lart = (g, m2, d) => updateLartMenu(g, m2, d);
-MAIN_MENU_DRAW.lart = (g, m2, t) => drawLartMenu(g, m2, t);
-
-;
-// ==== js/msgfeed.js ====
-'use strict';
-// THE CORNER FEED (2026-12-09, the user: "words appearing on screen for everything is there a better option", then picked A
-// "with ligned up icons"): out in the world, messages no longer show as lines across the top. They go to a small feed in the
-// bottom-right corner (where the log's feed was, gamelog.js): at most two rows, each a little icon on a dark plate and one short
-// line, every icon in one column, and a row fades after about two seconds. The same words again count up (x2) instead of adding
-// a row. Inside a menu, messages still show at the top as before (they answer what you just did there); guidance toasts
-// (calmpop.js calmPriorityToast: Grandpa's errand, First Steps) keep their place at the top; the hub keeps its news strip.
-// SETTINGS > POP-UPS: Corner (the new default), Few, All. The full history is still the log (X).
-const MSGF = { life: 2000, fade: 400, max: 2, w: 210, rowH: 14, size: 7.5, items: [],
-  // the game's own item icons (the 'items' sheet), picked by the words; the first match wins
-  icons: [
-    [/soul/i, 83], [/\bcards?\b|summon/i, 155], [/\b(coins?|gold|sold|bought)\b|\+\d[\d,]* ?G\b/i, 81],
-    [/harvest|crops?\b|plant|seeds?\b|water|farm|milk|eggs?\b|wool|ripe|tilled/i, 143], [/\b(pets?|hound|wolf|dog|drake|bone)\b/i, 140],
-    [/\blevel\b|\bLv\b|\bexp\b|\bXP\b/i, 138], [/cave|grotto|hollow|door|\bkey\b|ruins/i, 151],
-    [/defeat|boss|monster|elite|black hole|invad|fight|slain|hunt/i, 12], [/crystal|\bore\b|\bgems?\b|mined|gather/i, 86],
-    [/\bheal|\bHP\b|revive|potion/i, 125], [/mail|letter|goddess/i, 133], [/quest|task|challenge|✔|done|found/i, 82]],
-  icon0: 133 };
-const msgfOn = () => (SET.popups || 'feed') === 'feed';
-// (a save from before the corner feed had 'few', the old default: moved to the new default once; a later choice stays)
-if (!SET.feedV) { SET.feedV = 1; if (!SET.popups || SET.popups === 'few') SET.popups = 'feed'; try { setSave(); } catch (e) {} }
-{ const R = SET_ROWS.find(R => R.id === 'popups');
-  if (R) { R.steps = ['feed', 'few', 'all']; R.label = v => (v === 'all' ? 'All' : v === 'few' ? 'Few  (top line)' : 'Corner  (calm)'); } }
-const msgfIcon = s => { for (const [re, i] of MSGF.icons) if (re.test(s)) return i; return MSGF.icon0; };
-function msgfPush(str, col) {
-  const s = String(str), now = performance.now(), L = MSGF.items, same = L.find(e => e.s === s && now - e.t < MSGF.life + MSGF.fade);
-  if (same) { same.n++; same.t = now; same.c = col || same.c; return; }
-  L.push({ s, c: col === 'rainbow' ? '#ffd23f' : col || '#fff', i: msgfIcon(s), n: 1, t: now, y: null, x: 14 });
-  // (a third row: the oldest goes at once, fading out over a short moment)
-  while (L.length > MSGF.max) L.shift();
-}
-// the toasts: a new one, out in the world with no menu open, goes to the feed; the guidance ones stay up top
-{ const base = drawToasts; drawToasts = dt => {
-  const G = window.GAME; if (!G || !G.toasts) return base(dt);
-  const feed = msgfOn() && G.scene === 'world' && !G.menu;
-  const prio = t => t.calmPrio === true || (t.calmPrio == null && typeof CALM_PRIO !== 'undefined' && CALM_PRIO.words.has(String(t.str)));
-  for (const t of G.toasts) if (!t.fed) { t.fed = 1; if (feed && !prio(t)) { t.feed = 1; msgfPush(t.str, t.col); } }
-  if (!G.toasts.some(t => t.feed)) return base(dt);
-  // (the ones sent to the feed are not drawn up top: they age out quietly, the rest are drawn as before)
-  const quiet = G.toasts.filter(t => t.feed); G.toasts = G.toasts.filter(t => !t.feed);
-  try { base(dt); } finally { G.toasts = G.toasts.concat(quiet.filter(t => (t.t += dt || 0) < 3000)); }
-}; }
-// the feed itself, in the log feed's place (the log's own feed of passive lines is not drawn while the corner feed is on)
-{ const base = drawLogFeed; drawLogFeed = (game, now) => {
-  if (!msgfOn()) return base(game, now);
-  const w = game.world; if (!game.profile || !w || game.menu || game.scene !== 'world') return;
-  const t = performance.now(), L = MSGF.items = MSGF.items.filter(e => t - e.t < MSGF.life + MSGF.fade); if (!L.length) return;
-  // (on a phone the corner is under ATTACK, LAYER and the spells: the feed sits left of the buttons, as the log's feed did)
-  const ph = typeof TOUCH !== 'undefined' && TOUCH.on, gR = ph ? 430 : GLOG.right, gB = ph ? 250 : GLOG.bottom, x0 = gR - MSGF.w, S = MSGF.size;
-  L.forEach((e, i) => {
-    const ty = gB - (L.length - 1 - i) * MSGF.rowH, age = t - e.t;
-    e.y = e.y == null ? ty + 6 : e.y + (ty - e.y) * Math.min(1, 0.25);
-    e.x = e.x * 0.75;
-    const a = Math.max(0, Math.min(1, age / 150, (MSGF.life + MSGF.fade - age) / MSGF.fade)); if (a <= 0) return;
-    const cnt = e.n > 1 ? `  ×${e.n}` : '', room = MSGF.w - 22 - textW(cnt, S);
-    let s = e.s; if (textW(s, S) > room) { while (s.length > 4 && textW(s + '…', S) > room) s = s.slice(0, -1); s += '…'; }
-    const str = s + cnt, tw = 20 + textW(str, S) + 6, x = x0 + e.x, y = e.y;
-    ctx.save(); ctx.globalAlpha = a;
-    // the plate: warm cocoa with a soft gold edge, like the message pills; the icon in its own little round well
-    ctx.fillStyle = 'rgba(30,18,12,0.82)'; rrect(ctx, x, y - 6, tw, 12, 6); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,214,150,0.45)'; ctx.lineWidth = 0.6; rrect(ctx, x + 0.3, y - 5.7, tw - 0.6, 11.4, 5.7); ctx.stroke();
-    ctx.fillStyle = '#0e0806'; ctx.beginPath(); ctx.arc(x + 7, y, 5.2, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = 'rgba(224,166,58,0.8)'; ctx.lineWidth = 0.7; ctx.stroke();
-    iconCentered('items', e.i, x + 7, y, 9);
-    text(str, x + 15, y + 0.3, e.c, S, 'left');
-    ctx.restore();
-  });
-}; }
-
-;
-// ==== js/lagfix_xf.js ====
-'use strict';
-// LAG REPORTS XFVKAU + GZ2VJY (2026-12-07, the user's phone and tablet, then BUILD IT). Loaded last, so these wrappers sit outside
-// every other one. (The rest of this round is in place: zonemood.js flat grade, daynight.js / rockcaves.js veil at DARK_RES,
-// main.js HUD TILES.)
-//
-// 1. RAINBOW LABELS IN STEPS. A rainbow colour (an hsl() whose hue turns with the time: SSS+ ranks, rainbow titles and their stars,
-//    big combo counts) made a new label every time it was drawn, as no two frames had the same hue: the text drawn afresh, its
-//    hard edge worked out pixel by pixel (core.js textHardEdge, a read of the label's pixels), ~180 labels a second on the HUD alone,
-//    and the label store (PIX, 900 kept) churned, so ordinary labels were pushed out and made again too. The hue now moves in
-//    LAGFIX.hueStep degree steps: each step's label is made once and kept. (At the fastest rainbow, now / 3, a step lasts 30 ms,
-//    two frames: the colour still runs smoothly round.)
-const LAGFIX = { hueStep: 10, made: 0 };
-function hueStepCol(s) {
-  if (typeof s !== 'string' || s.charCodeAt(0) !== 104 || s.charCodeAt(3) !== 40 || !s.startsWith('hsl(')) return s;
-  return s.replace(/^hsl\(\s*(-?[\d.]+)/, (m, h) => 'hsl(' + ((((Math.round(+h / LAGFIX.hueStep) * LAGFIX.hueStep) % 360) + 360) % 360));
-}
-const hueStepShades = sh => {
-  if (!Array.isArray(sh)) return sh;
-  let any = false; for (const c of sh) if (typeof c === 'string' && c.charCodeAt(0) === 104) { any = true; break; }
-  if (!any) return sh;
-  const out = sh.map(hueStepCol); if (sh.k !== undefined) out.k = out.join('/'); return out;
-};
+// every frame for every player (wrapped round layerSwordsTick, which combat.js calls each frame)
 {
-  const base = text;
-  text = function (str, x, y, col) {
-    if (typeof col === 'string' && col.charCodeAt(0) === 104) { const a = Array.prototype.slice.call(arguments); a[3] = hueStepCol(col); return base.apply(this, a); }
-    return base.apply(this, arguments);
-  };
-}
-{ const base = shadeOf; shadeOf = col => base(hueStepCol(col)); }
-{ const base = pixText; pixText = (str, px, weight, shades, outline) => base(str, px, weight, hueStepShades(shades), outline); }
-// (goldText's colours, opt.cols, reach pixText as its shades: stepped there)
-// 4a. LABEL WARM-UP without the rainbow. perfmemo.js notes the labels a page makes, to make them again at the next start; a rainbow
-//     label was noted once per hue, so the list (400 kept) filled with colours of the same few words and the warm-up made hundreds
-//     of labels nobody would draw again. Rainbow labels are no longer noted, and the old ones are taken off the list.
-if (typeof PLABEL !== 'undefined' && typeof plabelNote === 'function') {
-  const hasHsl = a => Array.isArray(a) && Array.isArray(a[3]) && a[3].some(c => typeof c === 'string' && c.indexOf('hsl(') >= 0);
-  const n0 = PLABEL.list.length;
-  PLABEL.list = PLABEL.list.filter(a => !hasHsl(a));
-  if (PLABEL.list.length !== n0) {
-    PLABEL.seen = new Set(PLABEL.list.map(a => JSON.stringify(a)));
-    try { localStorage.setItem(PLABEL.key, JSON.stringify(PLABEL.list)); } catch (e) {}
-  }
-  const base = plabelNote;
-  plabelNote = a => { if (!hasHsl(a)) base(a); };
-}
-// 4b. THE TILESETS' CPU COPIES AHEAD. A ground chunk painted on the CPU needs a CPU copy of each tileset it uses (world.js
-//     tilesetSoft), made the first time from the graphics card's copy: a read that waits for everything the graphics card has to do,
-//     on the phone the frame being shown too (the longest idle jobs in both reports, 60-150 ms, in the Wilds). They are now made in
-//     idle time at the title screen and the hub, where a short wait shows nothing, for every tileset the Wilds and the water use.
-//     (One by one, as PWARM jobs; one not loaded yet is tried again later.)
-function lagfixWarmTilesets() {
-  if (typeof REGIONS === 'undefined' || typeof tilesetImg !== 'function' || typeof tilesetSoft !== 'function' || typeof pwarmAdd !== 'function') return;
-  const sets = new Set();
-  for (const r of REGIONS) for (const q of [r, ...(r.subs || [])]) if (q && q.tileset !== undefined) sets.add(q.tileset);
-  for (const t of sets) pwarmAdd('tsoft:' + t, () => {
-    const c = tilesetImg(t); if (!(c instanceof HTMLCanvasElement)) return false;
-    if (!TILESET_SOFT.has(c)) { tilesetSoft(c); LAGFIX.made++; }
-    return true;
-  });
-  pwarmAdd('tsoft:water', () => {
-    const W = typeof waterRef === 'function' ? waterRef() : null; if (!W || !W.tile) return false;
-    if (W.tile instanceof HTMLCanvasElement && !TILESET_SOFT.has(W.tile)) { tilesetSoft(W.tile); LAGFIX.made++; }
-    return true;
-  });
-}
-// (once the title is up, as the label warm-up)
-setTimeout(() => { try { lagfixWarmTilesets(); } catch (e) {} }, 4500);
-
-;
-// ==== js/lagfix_cd.js ====
-'use strict';
-// LAG REPORTS CDHWUX + WKBECS (2026-12-12, the user's phone and tablet, then BUILD IT). Loaded last, after lagfix_xf.js.
-//
-// CARD PICTURES. The small card frames (inventory.js drawMiniFrameArt: the fusion screen, the inventory, the deck board, the
-//    picker) were drawn from scratch every frame: the frame on a blurred shadow, the portrait's light, the monster, five labels.
-//    ~0.14 ms a card on this PC, 28 cards on the fusion page (the tablet: ~23 ms a frame, 23 fps). A card is a still picture
-//    (CARD_STILL), so once a card has been drawn at the same size twice, it is drawn once into a picture of its own and that is
-//    put down after. A different card, rank, skin, size, language or pick gives a new picture; a card whose art was still loading
-//    is drawn again (CCACHE.again).
-
-// ---------------------------------------------------------------- card pictures
-const CCACHE = { on: true, map: new Map(), seen: new Map(), keys: new WeakMap(), max: 140, refreshMs: 400, hits: 0, made: 0 };
-function ccacheCardKey(c) {
-  const rt = performance.now(); let k = CCACHE.keys.get(c);
-  if (!k || rt - k.t > CCACHE.refreshMs) { k = { s: JSON.stringify(c), t: rt }; CCACHE.keys.set(c, k); }
-  return k.s;
-}
-{
-  const base = drawMiniFrameArt;
-  drawMiniFrameArt = function (c, x0, y0, w0, h0, now, opt = {}) {
-    const direct = () => base.call(this, c, x0, y0, w0, h0, now, opt);
-    if (!CCACHE.on || !c || !(w0 > 0 && h0 > 0)) return direct();
-    const t = ctx.getTransform(), S = t.a;
-    // (a card drawn turned, scaled in a pop or through a filter or a blend is drawn as before)
-    if (t.b || t.c || Math.abs(S - t.d) > 1e-6 || Math.abs(S - RES) > 1e-3 || ctx.filter !== 'none' || ctx.globalCompositeOperation !== 'source-over' || ctx.shadowBlur) return direct();
-    let key;
+  const lt = layerSwordsTick;
+  layerSwordsTick = (world, a, dt, ...r) => {
+    const out = lt(world, a, dt, ...r);
     try {
-      const pv = typeof SKIN_PV !== 'undefined' && SKIN_PV && SKIN_PV.uid === c.uid ? SKIN_PV.id : '';
-      key = `${ccacheCardKey(c)}|${JSON.stringify(opt)}|${(w0 * S).toFixed(1)}x${(h0 * S).toFixed(1)}|${S}|${pv}|${(window.SET && SET.lang) || ''}`;
-    } catch (e) { return direct(); }
-    const rt = performance.now();
-    let E = CCACHE.map.get(key);
-    if (!E) {
-      // (a size seen once may be a card growing in an animation: drawn as before until it is seen again)
-      const n = CCACHE.seen.get(key);
-      if (!n || rt - n > 1500) { if (CCACHE.seen.size > 3000) CCACHE.seen.clear(); CCACHE.seen.set(key, rt); return direct(); }
-    }
-    if (!E || rt > E.again) {
-      const pad = Math.ceil(10 * RES + 3), cw = Math.ceil(w0 * S) + 2 * pad, chh = Math.ceil(h0 * S) + 2 * pad;
-      const cv = E ? E.c : document.createElement('canvas'); cv.width = cw; cv.height = chh;
-      const g = cv.getContext('2d'); g.setTransform(S, 0, 0, S, pad - x0 * S, pad - y0 * S);
-      const keep = ctx, imgBase = img; let miss = false, r;
-      img = src => { const i = imgBase(src); if (i instanceof HTMLImageElement && (!i.complete || !i.naturalWidth)) miss = true; return i; };
-      ctx = g;
-      try { r = base.call(this, c, x0, y0, w0, h0, now, opt); } catch (e) { r = false; } finally { ctx = keep; img = imgBase; }
-      if (!r) { if (E) CCACHE.map.delete(key); return direct(); }
-      const gen = E ? E.gen + 1 : 0;
-      // (drawn again a little later, twice, in case a monster's sprite was still loading; at once while a picture is missing)
-      E = { c: cv, pad, gen, again: miss ? rt + 250 : gen === 0 ? rt + 1200 : gen === 1 ? rt + 4000 : Infinity };
-      CCACHE.made++;
-    } else CCACHE.hits++;
-    CCACHE.map.delete(key); CCACHE.map.set(key, E);
-    while (CCACHE.map.size > CCACHE.max) CCACHE.map.delete(CCACHE.map.keys().next().value);
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(E.c, Math.round(x0 * S + t.e) - E.pad, Math.round(y0 * S + t.f) - E.pad);
-    ctx.restore();
-    return true;
-  };
-}
-
-;
-// ==== js/hubtapguard.js ====
-'use strict';
-// THE HUB'S FIRST MOMENT TAKES NO TAPS (2026-12-22, the user: "CONTINUE goes to HUB always goes to HUB seems to be pressing more
-// then once and that leads to also clicking invade"; BUILD IT). The title's CONTINUE button sits inside the hub's big INVADE tile
-// (invasion.js INV_TILE), so a second tap, or a tap made again while a slow phone held the title, landed on INVADE the moment the
-// hub came up. Now, for the hub's first HUBTAP.ms of shown time (m.t, which grows by at most 50 ms a frame, so a freeze cannot
-// use it up), a tap or click on the hub does nothing. Keys still work. The same goes for a hub that comes back after Deck, Summon
-// and the rest (main.js makes a fresh hubMenu then). Loaded last, so it wraps every other updateHub from outside.
-const HUBTAP = { ms: 400 };
-{
-  const uh = updateHub;
-  updateHub = (game, m, dt) => {
-    if (m && (m.t || 0) < HUBTAP.ms && mouse.click) mouse.click = false;
-    return uh(game, m, dt);
-  };
-}
-
-;
-// ==== js/advcard.js ====
-'use strict';
-// THE WAY INTO THE WORLD (2026-12-22, lag report ERFDP8: pressing ADVENTURE builds the whole world, makeOverworld, in one go:
-// 330-450 ms on this PC, the hub stood still for 0.6-0.7 s on the user's phone. The user picked mock-up A,
-// _mockups/adventure_card_options.jpg). ADVENTURE from the hub now shows a card first: the hub's own picture of Hearthvale
-// (pvp.js HUB_SNAP) fades in over ADVCARD.inMs, the place's name in gold on a dark band at the bottom, "The road out of the
-// hub is opening..." under it. The world is built behind the whole card (the screen keeps showing it while the build runs),
-// and the card then fades out over the first moments in the world (ADVCARD.outMs).
-//   Words: HEARTHVALE, or the area you left off in (main.js goAdventure, pr.lastPos) with "Back where you left off...".
-//   Not for: a first day or the beach start (firstday.js, beachstart.js: their own way in), an online room, a hub with no
-//   picture yet, or ADVCARD.on = false; those go in at once, as before.
-//   While the card fades in the hub takes no taps or keys. If something else takes the game out of the hub meanwhile (an
-//   invasion crossing), the card goes and nothing is built.
-// Loaded last (boot.js FILES), so it wraps every other goAdventure from outside.
-const ADVCARD = { on: true, inMs: 220, outMs: 380, s: null, go: false };
-{
-  const ga = GAME.goAdventure;
-  GAME.goAdventure = function (...a) {
-    const S = ADVCARD, pr = this.profile;
-    let skip = ADVCARD.go || !S.on || !!S.s || this.scene !== 'hub' || !!this.net || typeof HUB_SNAP === 'undefined' || !HUB_SNAP || !pr;
-    try { if (!skip && ((typeof fdIsFresh === 'function' && fdIsFresh(pr)) || (typeof bsOn === 'function' && bsOn(pr)))) skip = true; } catch (e) { skip = true; }
-    if (skip) return ga.apply(this, a);
-    S.s = { t: 0, a, self: this, phase: 'in', words: advCardWords(pr), call: ga };
-  };
-}
-// the name in gold and the line under it
-function advCardWords(pr) {
-  let place = 'HEARTHVALE', line = 'The road out of the hub is opening...';
-  try {
-    const L = pr && pr.lastPos;
-    if (L && isFinite(L.x) && isFinite(L.y) && typeof regionIndexAt === 'function' && typeof regionName === 'function') {
-      const R = REGIONS[regionIndexAt(L.x)], nm = String(regionName(regionIndexAt(L.x)) || '').replace(/^.*· /, '').replace(/ \(.*$/, '');
-      if (R && !R.town && nm) { place = nm.toUpperCase(); line = 'Back where you left off...'; }
-    }
-  } catch (e) {}
-  return { place, line };
-}
-function advCardDraw(k, S) {
-  if (!(k > 0) || typeof HUB_SNAP === 'undefined' || !HUB_SNAP) return;
-  const W = VW, H = VH;
-  resetView(); ctx.save(); ctx.globalAlpha = Math.min(1, k); ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(HUB_SNAP, 0, 0, W, H);
-  ctx.fillStyle = 'rgba(14,9,6,0.18)'; ctx.fillRect(0, 0, W, H);
-  const g = ctx.createLinearGradient(0, H - 100, 0, H - 40); g.addColorStop(0, 'rgba(14,9,6,0)'); g.addColorStop(0.35, 'rgba(14,9,6,0.72)'); g.addColorStop(1, 'rgba(14,9,6,0.82)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const P = S.words.place; let sz = 26; while (sz > 14 && textW(P, sz) > W - 40) sz -= 2;
-  text(P, W / 2, H - 58, '#ffd27a', sz);
-  text(S.words.line, W / 2, H - 34, '#ffe9a8', 10);
-  // (three small lights, the middle one lit, stepping along while the card fades in)
-  const on = Math.floor(S.t / 120) % 3;
-  for (let i = 0; i < 3; i++) { ctx.fillStyle = i === on ? '#ffd27a' : 'rgba(255,233,168,0.35)'; ctx.fillRect(Math.round(W / 2 - 10 + i * 8), H - 22, 4, 4); }
-  ctx.restore(); resetView();
-}
-{
-  const fb = frameBody;
-  frameBody = (now, dt) => {
-    const S = ADVCARD.s;
-    if (!S) return fb(now, dt);
-    const g = S.self;
-    if (S.phase === 'in') {
-      if (g.scene !== 'hub') { ADVCARD.s = null; return fb(now, dt); }
-      pressed.clear(); typed.length = 0; mouse.click = false;
-      fb(now, dt);
-      S.t += Math.min(dt, 50);
-      advCardDraw(S.t / ADVCARD.inMs, S);
-      if (S.t >= ADVCARD.inMs) S.phase = 'build';
-      return;
-    }
-    if (S.phase === 'build') {
-      // (the whole card was shown last frame and stays on screen while the world is built)
-      if (g.scene !== 'hub') { ADVCARD.s = null; return fb(now, dt); }
-      pressed.clear(); typed.length = 0; mouse.click = false;
-      // (the hub's button closed its menu, but main.js frameBody made a fresh hub menu while the card faded in: closed again here,
-      // or it stayed open over the world)
-      if (g.menu && g.menu.type === 'hub') g.closeMenu();
-      ADVCARD.go = true;
-      try { S.call.apply(g, S.a); } catch (e) { ADVCARD.s = null; throw e; } finally { ADVCARD.go = false; }
-      S.phase = 'out'; S.t = 0;
-      fb(now, dt);
-      advCardDraw(1, S);
-      return;
-    }
-    fb(now, dt);
-    S.t += Math.min(dt, 50);
-    if (S.t >= ADVCARD.outMs || g.scene === 'hub' || g.scene === 'title') { ADVCARD.s = null; return; }
-    advCardDraw(1 - S.t / ADVCARD.outMs, S);
-  };
-}
-
-;
-// ==== js/debuffs.js ====
-'use strict';
-// DEBUFFS (2026-12-22, DEBUFFS_PLAN.md; the user: "every enemy NPC can give you debuffs at random ... give them a debuff some
-// mild other life threatning", "being hit by the same debuff stacks the timer", icons: "B: GlitchedSpirit tiles").
-//   ICONS     one sheet for every debuff (assets/ui/status_icons.png, tools/build_status_icons.py; GlitchedSpirit's animated
-//             tiles, CC-BY 3.0, and tiles drawn to match). dbIcon() draws one; the list on the left (buffbar.js), the tile over
-//             the hero's head (hud.js) and the chips by a monster's bar (world.js) all use it.
-//   STACKING  the same debuff again adds its time to what is left, up to DBX.cap times one hit's length (burn and poison also
-//             keep the stronger tick). Goes for the old ones too (combat.js applyStatus, wrapped here) and for monsters.
-//   ON HIT    any monster's blow that lands on you has a small chance (DBX.chance; more from a strong one) to leave a debuff:
-//             mostly the one its element gives, else a mild one; now and then (DBX.deadly) a life-threatening one, but only
-//             from a strong monster (rank A and up, or an elite / mini-boss / alpha). Bosses keep their own. Never in the dojo,
-//             a duel, or on the training dummy.
-//   WAYS OUT  the cure potion and the full potion (inventory.js: they clear every status), resting, the Purge bond card, a
-//             goddess's prayer; a dash shakes off Charmed, five dashes break Petrify.
-// Every new debuff lives in a.status like the old ones (times in ms; a monster is kept as its id, never the object), so
-// anything that clears a.status clears these too.
-const DBX = {
-  sheet: 'assets/ui/status_icons.png',
-  cap: 3,                 // stacking: at most 3x one hit's length
-  chance: 0.06,           // a normal monster's landed blow
-  chanceStrong: 0.10,     // rank A and up, elites, mini-bosses, alphas
-  deadly: 0.05,           // of the debuffs a strong monster leaves, this share is a life-threatening one
-  serious: 0.3,           // of the rest (when the element gives none), this share is a serious one
-  elemental: 0.7,         // how often the monster's element picks the debuff (when it has one)
-  frame: 150, frameDrawn: 600,   // ms per frame: GlitchedSpirit's tiles, the two-frame drawn ones
-};
-// key: [sheet row, frames, drawn here (slower frames)]
-const DB_ICON = { burn: [0, 8], poison: [1, 8], freeze: [2, 8], shock: [3, 8], exhaust: [4, 2, 1], slow: [5, 2, 1], crack: [6, 2, 1],
-  taunt: [7, 2, 1], mcurse: [8, 2, 1], soak: [9, 6], charm: [10, 8], blind: [11, 2, 1], weak: [12, 2, 1], daze: [13, 5],
-  silence: [14, 2, 1], bleed: [15, 2, 1], frostbite: [16, 2, 1], cursed: [17, 2, 1], confuse: [18, 2, 1], doom: [19, 2, 1],
-  petrify: [20, 2, 1], venom: [21, 8], pressure: [22, 2, 1] };   // (pressure: Spiritual Pressure, martialgod.js, 2026-12-24)
-function dbIcon(key, x, y, s, now) {
-  const R = DB_ICON[key], im = R && img(DBX.sheet);
-  if (!R || !im || !im.naturalWidth) return false;
-  const f = Math.floor((now || performance.now()) / (R[2] ? DBX.frameDrawn : DBX.frame)) % R[1];
-  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, f * 16, R[0] * 16, 16, 16, x, y, s, s); ctx.restore();
-  return true;
-}
-// the new debuffs: name, colour (list bar, float), one hit's length (ms), tier
-// (2026-12-22, the user: "double the base debuff timer": every ms below doubled, 3 s -> 6 s and so on)
-const DEBUFFS = {
-  soak:      { name: 'Soaked',      col: '#7aa8ff', ms: 6000, tier: 1 },
-  charm:     { name: 'Charmed',     col: '#ff9ad0', ms: 3000, tier: 1 },
-  blind:     { name: 'Blinded',     col: '#e8e0ff', ms: 6000, tier: 1 },
-  weak:      { name: 'Weakened',    col: '#c8c0d0', ms: 8000, tier: 1 },
-  daze:      { name: 'Dazed',       col: '#fff08a', ms: 1600, tier: 1, immune: 5000 },
-  silence:   { name: 'Silenced',    col: '#ffffff', ms: 8000, tier: 2 },
-  bleed:     { name: 'Bleeding',    col: '#ff5a6a', ms: 10000, tier: 2, stacks: 5, dps: 0.06 },
-  frostbite: { name: 'Frostbite',   col: '#aee2ff', ms: 10000, tier: 2, stacks: 5, freeze: 1500 },
-  cursed:    { name: 'Cursed',      col: '#ff6a8a', ms: 12000, tier: 2, heal: 0.5 },
-  confuse:   { name: 'Confused',    col: '#ff9ad0', ms: 4000, tier: 2 },
-  doom:      { name: 'Doom',        col: '#ff4a5a', ms: 20000, tier: 3, nostack: 1 },
-  petrify:   { name: 'Petrify',     col: '#c0b8c8', ms: 8000, tier: 3, nostack: 1, stuck: 2000, taps: 5 },
-  venom:     { name: 'Deep Venom',  col: '#ff7ad8', ms: 12000, tier: 3, nostack: 1, dps: 0.08 },
-};
-// the old ones' single-hit lengths (combat.js applyStatus) for the stacking cap
-const DB_OLD = { burn: 3000, poison: 4000, freeze: 2000, shock: 500, crack: 4000, slow: 2500 };
-// the old ones last twice as long on the hero too (the user, 2026-12-22); a monster's own statuses from your spells stay as they were
-const DB_HERO_X = 2, DB_OLD_KEYS = Object.keys(DB_OLD);
-const dbOnHero = a => { try { return !!a && a === GAME.world.player; } catch (e) { return false; } };
-const dbLeft = v => (typeof v === 'number' ? v : v && typeof v.t === 'number' ? v.t : 0);
-const dbHas = (a, k) => !!(a && a.status && dbLeft(a.status[k]) > 0);
-// a status's time (number or {t}) grows by ms, up to cap x one hit
-function dbStackTime(old, ms, one) { return Math.min(Math.max(one, ms) * DBX.cap, Math.max(0, dbLeft(old)) + ms); }
-// the slow from bosses, cave hazards and traps: now it stacks too
-function dbAddSlow(a, ms) { if (!a || !a.status) return; const m = dbOnHero(a) ? DB_HERO_X : 1; a.status.slow = dbStackTime(a.status.slow, ms * m, Math.max(ms, DB_OLD.slow) * m); }
-
-// ---- putting one on
-function applyDebuff(world, def, key, att) {
-  const D = DEBUFFS[key], s = def && def.status; if (!D || !s || def.dead) return false;
-  const now = performance.now();
-  if (key === 'daze' && def._dazeImm > now) return false;
-  const had = s[key], aid = att && att.id;
-  if (key === 'bleed') s.bleed = { t: dbStackTime(had, D.ms, D.ms), n: Math.min(D.stacks, ((had && had.n) || 0) + 1), dps: Math.max((had && had.dps) || 0, ((att && att.atk) || 10) * D.dps) };
-  else if (key === 'frostbite') {
-    const n = ((had && had.n) || 0) + 1;
-    if (n >= D.stacks) { delete s.frostbite; s.freeze = dbStackTime(s.freeze, D.freeze * (s.soak ? 2 : 1), DB_OLD.freeze); floatText(world, def.x, def.y - 50, 'FROZEN SOLID', '#bff0ff', 9); return true; }
-    s.frostbite = { t: dbStackTime(had, D.ms, D.ms), n };
-  }
-  else if (key === 'charm') s.charm = { t: dbStackTime(had, D.ms, D.ms), src: aid };
-  else if (key === 'doom') { if (had) return false; s.doom = { t: D.ms, src: aid }; }
-  else if (key === 'petrify') { if (had) return false; s.petrify = { t: D.ms, taps: 0, stuck: 0 }; }
-  else if (key === 'venom') { if (had) return false; s.venom = { t: D.ms, k: 0, dps: ((att && att.atk) || 10) * D.dps, acc: 0 }; }
-  else s[key] = dbStackTime(had, D.ms, D.ms);
-  if (key === 'daze') def._dazeImm = now + D.ms + D.immune;
-  floatText(world, def.x, def.y - 50, D.name.toUpperCase(), D.col, D.tier >= 3 ? 10 : 8);
-  if (D.tier >= 3 && world.player === def && window.GAME && typeof GAME.toast === 'function') {
-    GAME.toast({ doom: 'Doom! Beat that monster or heal to full within 10 s', petrify: 'Turning to stone! Dash five times to break free',
-      venom: 'Deep Venom! It grows stronger: drink a potion or heal' }[key], D.col);
-  }
-  return true;
-}
-// the old elements' statuses, through combat.js applyStatus (stacking, Soaked doubling freeze and shock)
-function dbOldStatus(def, el, base) { applyStatus(def, el, base); }
-
-// ---- which one a monster's blow leaves
-const DB_ELEM = { fire: ['burn'], ice: ['frostbite', 'frostbite', 'freeze'], lightning: ['shock'], poison: ['poison'], earth: ['crack'],
-  wind: ['daze', 'confuse'], dark: ['cursed', 'silence'], holy: ['blind'] };
-const DB_MILD = ['soak', 'charm', 'blind', 'weak', 'daze', 'slow'], DB_SERIOUS = ['silence', 'bleed', 'frostbite', 'cursed', 'confuse'], DB_DEADLY = ['doom', 'petrify', 'venom'];
-const dbStrong = m => (m.tier || 0) >= 4 || !!(m.eliteEvt || m.miniBoss || m.alphaKey || m.elite);
-function dbMonsterEl(m) { try { const S = SPECIES[m.sp]; return S && S.spell ? S.spell.el : null; } catch (e) { return null; } }
-function dbRollOnHit(world, att, def) {
-  if (!att || att.kind !== 'monster' || att.ally || att.pet || att.boss || att.dummy || !def || def !== world.player) return;
-  if (world.dojoRoom || def.dojoGuard || def.duelLive || def.dead || def.hp <= 0) return;
-  const strong = dbStrong(att);
-  if (Math.random() >= (strong ? DBX.chanceStrong : DBX.chance)) return;
-  const pick = L => L[Math.floor(Math.random() * L.length)];
-  if (strong && Math.random() < DBX.deadly) { applyDebuff(world, def, pick(DB_DEADLY), att); return; }
-  const E = DB_ELEM[dbMonsterEl(att)];
-  const k = E && Math.random() < DBX.elemental ? pick(E) : Math.random() < DBX.serious ? pick(DB_SERIOUS) : pick(DB_MILD);
-  const base = att.atk || 10;
-  if (k === 'burn') dbOldStatus(def, 'fire', base); else if (k === 'poison') dbOldStatus(def, 'poison', base);
-  else if (k === 'freeze') dbOldStatus(def, 'ice', base); else if (k === 'shock') dbOldStatus(def, 'lightning', base);
-  else if (k === 'crack') dbOldStatus(def, 'earth', base); else if (k === 'slow') dbAddSlow(def, DB_OLD.slow);
-  else { applyDebuff(world, def, k, att); return; }
-  const nm = { burn: 'BURNING', poison: 'POISONED', freeze: 'FROZEN', shock: 'SHOCKED', crack: 'ARMOUR CRACKED', slow: 'SLOWED' }[k];
-  floatText(world, def.x, def.y - 50, nm, '#ffb0a0', 8);
-}
-
-// ---- stacking for the old statuses (combat.js applyStatus replaced them before)
-{
-  const as = applyStatus;
-  const EL_KEY = { fire: 'burn', poison: 'poison', ice: 'freeze', lightning: 'shock', earth: 'crack' };
-  applyStatus = function (def, el, base, att) {
-    const s = def && def.status, k = EL_KEY[el]; if (!s || !k) return as.apply(this, arguments);
-    // on the hero: twice as long (mAdd) and a cap of three doubled hits (m); inside a monster's blow the blow's own wrapper below
-    // doubles what it added, so here only the cap grows
-    const old = s[k], wet = !!s.soak, m = dbOnHero(def) ? DB_HERO_X : 1, mAdd = DBX._inHit ? 1 : m;
-    const r = as.apply(this, arguments);
-    if (!s[k]) return r;
-    if (k === 'burn' || k === 'poison') {
-      if (s[k] !== old) {
-        s[k].t *= mAdd;
-        if (old) { s[k].t = dbStackTime(old, s[k].t, DB_OLD[k] * m); s[k].dps = Math.max(s[k].dps || 0, old.dps || 0); s[k].acc = old.acc || 0; s[k].cc = Math.max(s[k].cc || 0, old.cc || 0); }
+      if (a.kind === 'player') {
+        const now = performance.now();
+        if (a.fightLast && now - a.fightLast < ARMY.calm) a.fightMs = (a.fightMs || 0) + dt; else a.fightMs = 0;
+        if (a.army) { if (!(a.transcend > 0) || a.dead || world !== (a.armyWorld || (a.armyWorld = world))) { armyEnd(a); a.armyWorld = null; } else armyTick(world, a, now); }
       }
-    } else {
-      const add = s[k] * mAdd * (wet && k !== 'crack' ? 2 : 1);   // Soaked: freeze and shock last twice as long
-      s[k] = old ? dbStackTime(old, add, DB_OLD[k] * m) : add;
-    }
-    return r;
+    } catch (e) { console.warn('one man army', e); armyEnd(a); }
+    return out;
   };
 }
-
-// ---- their effects on a blow: Blinded misses, Weakened hits softer; and the roll for a new one after a monster's blow lands
+function armyTick(world, a, now) {
+  const A = a.army;
+  // a volley: every foe inside (the nearest first, at most ARMY.maxFoes) takes beams from the dome's apex and joints, one after
+  // another, spread over at most 90% of the gap so the volleys never pile up as they quicken (2026-12-09)
+  if (now >= A.next) {
+    const r = armyRampOf(A, now), gap = armyGapOf(r), k = armyDmgK(r);
+    A.next = now + gap;
+    // (2026-12-09, the user, after trying 3 beams +1 a second: "that was a bad idea i can see it causing problems lets make it shoot 5
+    // beams from random directions": every foe takes ARMY.beams (5) at the same moment, each from a random joint of the dome; the
+    // damage still follows the ramp above and counts the base beams, L0)
+    const L0 = A.big ? ARMY.lancesBig : ARMY.lances, L = ARMY.beams, D = A.dome, RN = ARMY.domeRings;
+    const angD = (p, q) => { const d = Math.abs(p - q) % (Math.PI * 2); return Math.min(d, Math.PI * 2 - d); };
+    // (2026-12-10, the user: "one man army shoot 1 beam at a time": one beam a foe each volley, from a random spot on the dome,
+    // and the foes' beams one after another across 90% of the gap, at most ARMY.beamSpread ms apart, so they never fire together)
+    const bGap = 0, nF = Math.max(1, Math.min(ARMY.maxFoes, enemiesOf(world, a).filter(o => armyIn(A, o)).length)), fGap = Math.min(ARMY.beamSpread, gap * 0.9 / nF);
+    const foes = enemiesOf(world, a).filter(o => armyIn(A, o)).sort((p, q) => dist(p, A) - dist(q, A)).slice(0, ARMY.maxFoes);
+    foes.forEach((f, fi) => {
+      let last = 0;
+      // beams from every direction (2026-12-09, the user: "same magic circle is flowing through the dome and beams can be seen from inside dome because the beams are firing from every direction inside that dome"): each from a
+      // joint spread evenly round the dome (with a random turn per foe), on a different ring each time (low side joints, the
+      // upper rings, now and then the apex), so they cross inside the dome
+      const turn = Math.random() * Math.PI * 2, ring0 = Math.floor(Math.random() * RN);
+      for (let b = 0; b < L; b++) {
+        const th = turn + Math.random() * Math.PI * 2, rj = 1 + Math.floor(Math.random() * RN);
+        const ji = rj >= RN ? D.apex : D.rings[rj].reduce((m, q) => angD(D.J[q].th, th) < angD(D.J[m].th, th) ? q : m, D.rings[rj][0]);
+        const at = now + b * bGap + fi * fGap, back = ji !== D.apex && Math.sin(D.J[ji].th) <= 0;
+        last = at; A.beams.push({ ji, f, at, back, col: A.cols[b % A.cols.length] });
+      }
+      A.hits.push({ f, at: last + 30, n: L0, k });
+    });
+  }
+  A.hits = A.hits.filter(H => {
+    if (now < H.at) return true;
+    if (H.f && !H.f.dead) armyHit(world, a, H.f, H.n, H.k);
+    return false;
+  });
+  A.beams = A.beams.filter(l => now < l.at + ARMY.beamMs + ARMY.beamRing);
+  // the last card's buff, set every frame from the fight clock; a small word each time it grows a step
+  if (A.buff && now - A.t0 > ARMY.open) {
+    const el = (cardSpell(A.buff) || {}).el, v = armyBuff(a), atk = ARMY_ATK_EL.has(el); a.armyAtk = atk ? v : 0; a.armyDef = atk ? 0 : v;
+    const step = Math.round(v * 100);
+    if (step !== A.step) { A.step = step; const p = armyCardPos(A, A.cards[2], now); floatText(world, p.x, p.y - 26, `+${step}% ${atk ? 'ATK' : 'DEF'}`, atk ? '#ffb070' : '#9fe0ff', 7); }
+  }
+}
+// one blow a volley: the base beams' share each, from the cards' spells, in the first card's element; k is the ramp's damage
+// scale (armyDmgK: damage per second rises to at most 2.5x as the volleys quicken, 2026-12-09)
+function armyHit(world, a, foe, n, k) {
+  const A = a.army || {}, cards = A.cards || [], pw = cards.length ? cards.reduce((s, c) => s + ((c.sp && c.sp.power) || 10), 0) / cards.length : 10;
+  const el = (cards[0] && cards[0].sp && cards[0].sp.el) || layerPal(a).dmg;
+  dealDamage(world, a, foe, { base: pw * (1 + (a.atk || 10) / 40) * ARMY.lanceK * n * (k || 1), el, spell: true, status: true, pop: 120, push: 12, capMax: LAYER.capChain });
+  const f = vfxAt(EX(el, 'impact_small'), foe.x, foe.y - 10, 0.45); if (f) world.fx.push(f);
+}
+// the fight clock: any blow between a hero and a foe keeps it running
 {
   const dd = dealDamage;
-  dealDamage = function (world, att, def, opts) {
-    if (att && att.status && def && att !== def && opts && !opts.reflected) {
-      if (dbHas(att, 'blind') && !opts.spell && Math.random() < 0.25) { floatText(world, def.x, def.y - 34 - (def.z || 0), 'MISS', '#e8e0ff'); return true; }
-      if (dbHas(att, 'weak')) opts = Object.assign({}, opts, { base: opts.base * 0.8 });
+  dealDamage = (world, att, def, ...r) => {
+    const now = performance.now();
+    if (att && def && att !== def) { if (att.kind === 'player' && def.kind !== 'player') att.fightLast = now; if (def.kind === 'player' && att.kind !== 'player') def.fightLast = now; }
+    return dd(world, att, def, ...r);
+  };
+}
+// where a card stands on the rim: rising out of its own point (one after another), then all going round at one speed
+function armyCardPos(A, c, now) {
+  const e = now - A.t0, rise = Math.min(1, Math.max(0, (e - ARMY.open * 0.7 - c.i * ARMY.cardGap) / ARMY.cardRise));
+  const an = c.a0 + Math.max(0, e - ARMY.open - 200) / 1000 * ARMY.cardSpin, x = A.x + Math.cos(an) * A.rx, y = A.y + Math.sin(an) * A.ry;
+  const lift = ARMY.cardLift * (1 - Math.pow(1 - rise, 2)), bob = rise >= 1 ? Math.sin(now / 500 + c.i * 2.1) * 1.2 : 0;
+  return { x, y, an, rise, lift, bob, front: Math.sin(an) > 0 };
+}
+
+// ---- drawing. THE GROUND PASS goes with the terrain (wrapped round drawJourney, which drawWorld calls just before the objects and
+// people), so everyone stands on the field; the near cards and the lances go in world.lateDraw, over everyone
+function armyDrawGround(a, now) {
+  let A = a.army, fade = 1;
+  if (!A && a.armyGone) { A = a.armyGone.A; fade = 1 - (now - a.armyGone.t) / ARMY.out; if (fade <= 0) { a.armyGone = null; return; } }
+  if (!A) return;
+  const e = now - A.t0, grow = Math.min(1, e / ARMY.open), L = grow * ARMY.grow * A.rx / ARMY.rx, cx = A.x, cy = A.y, sc = Math.min(1, grow * 1.15), z = LFZ.z;
+  LFZ.z = 1;
+  try {
+    ctx.save(); ctx.globalAlpha = fade;
+    ctx.beginPath(); ctx.ellipse(cx, cy, A.rx * sc, A.ry * sc, 0, 0, Math.PI * 2); ctx.clip();
+    ctx.globalAlpha = 0.14 * grow * fade; ctx.fillStyle = '#2a1050'; ctx.fill(); ctx.globalAlpha = 1;
+    ctx.translate(cx, cy); ctx.scale(1, 0.5);   // (the circuits lie flat on the ground)
+    for (const T of A.traces) lfDrawTrace(T, 0, 0, L - T.d * 0.3, fade, now);
+    ctx.restore();
+    if (grow > ARMY.ring) {   // the rim: a fine ring in violet and a fainter one in the first card's colour
+      const k = (grow - ARMY.ring) / (1 - ARMY.ring) * fade;
+      ctx.save(); ctx.lineWidth = 0.7; ctx.globalAlpha = k; ctx.strokeStyle = LF.violet; ctx.beginPath(); ctx.ellipse(cx, cy, A.rx, A.ry, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 0.5 * k; ctx.strokeStyle = A.cols[0]; ctx.beginPath(); ctx.ellipse(cx, cy, A.rx + 3, A.ry + 1.5, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
-    const hp0 = def ? def.hp : 0, guarded = def && def.state === 'block';
-    // a monster's blow on the hero: whatever time it adds to an old status (its venom and frost passives, its chill twist, its spell)
-    // is added twice (the user, 2026-12-22: "double the base debuff timer")
-    const onHero = dbOnHero(def) && att && att.kind === 'monster' && !att.ally && !att.pet && def.status;
-    const before = onHero ? DB_OLD_KEYS.map(k => dbLeft(def.status[k])) : null;
-    let r; DBX._inHit = !!onHero;
-    try { r = dd.call(this, world, att, def, opts); } finally { DBX._inHit = false; }
-    if (onHero && def.status) DB_OLD_KEYS.forEach((k, i) => {
-      const v = def.status[k], now = dbLeft(v); if (!(now > 0) || now === before[i]) return;
-      // more time: add it again. Less time (a passive that sets a fresh 1.5 s over a longer one): that is a new hit, so it stacks
-      const add = now > before[i] ? now - before[i] : now, base = now > before[i] ? now : before[i];
-      const t = Math.max(base, Math.min(Math.max(DB_OLD[k], add) * DB_HERO_X * DBX.cap, base + add * (now > before[i] ? 1 : DB_HERO_X)));
-      if (typeof v === 'number') def.status[k] = t; else if (v && typeof v.t === 'number') v.t = t;
-    });
-    if (def && def.hp < hp0 && !guarded && !(opts && opts.reflected)) dbRollOnHit(world, att, def);   // (a blocked blow leaves none)
-    return r;
-  };
+    if (grow >= 1) for (const N of A.nodes) { lfPad(cx + N.x, cy + N.y, '#ffffff', fade); lfPad(cx + N.x, cy + N.y - 1, N.col, 0.9 * fade); }
+    // the back half of the dome, behind everyone (2026-12-09, the user: "one man army has a dome beams fire rate increases time goes on")
+    armyDrawDome(A, now, fade, false);
+  } finally { LFZ.z = z; }
+  for (const c of A.cards) { const P = armyCardPos(A, c, now); if (!P.front) armyDrawCard(A, c, P, now, fade * 0.85); }   // the far cards, behind everyone
+  const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => armyDrawLate(A, performance.now(), fade));
 }
-// Cursed halves healing; any heal stops Deep Venom
-{
-  const hl = heal;
-  heal = function (world, a, amt, quiet) {
-    if (a && a.status) {
-      if (dbHas(a, 'cursed')) amt *= DEBUFFS.cursed.heal;
-      if (a.status.venom && amt >= 1) { delete a.status.venom; floatText(world, a.x, a.y - 58, 'VENOM CURED', '#b8ffb0', 8); }
-    }
-    return hl.call(this, world, a, amt, quiet);
-  };
-}
-// Soaked and Petrify slow you
-{
-  const so = speedOf;
-  speedOf = function (a) {
-    let s = so.apply(this, arguments); const S = a && a.status; if (!S) return s;
-    if (dbHas(a, 'soak')) s *= 0.85;
-    if (S.petrify) s *= S.petrify.stuck > 0 ? 0 : 0.2 + 0.8 * Math.max(0, S.petrify.t) / DEBUFFS.petrify.ms;
-    return s;
-  };
-}
-
-// ---- every frame: the clocks, the damage, and what they do to your controls
-function dbTick(world, a, dt, input) {
-  const s = a.status, now = performance.now();
-  for (const k of ['soak', 'blind', 'weak', 'daze', 'silence', 'cursed', 'confuse']) if (s[k]) { s[k] -= dt; if (s[k] <= 0) delete s[k]; }
-  const hurt = (d, col) => {
-    const floor = a.dojoGuard || a.duelLive ? 1 : 0; a.hp = Math.max(floor, a.hp - d);
-    floatText(world, a.x, a.y - 30 - (a.z || 0), String(d), col, 8);
-  };
-  const moving = !!(input && (input.mx || input.my));
-  if (s.bleed) {   // each drop bleeds; standing still lets it close twice as fast
-    const B = s.bleed; B.t -= dt * (moving ? 1 : 2); B.acc = (B.acc || 0) + B.dps * B.n * dt / 1000;
-    if (B.acc >= 1) { const d = Math.floor(B.acc); B.acc -= d; hurt(d, '#ff5a6a'); }
-    if (B.t <= 0) delete s.bleed;
+function armyDrawCard(A, c, P, now, al) {
+  if (P.rise <= 0) return;
+  if (P.rise < 1) {   // its starting point: a small ring opening where it comes up
+    ctx.save(); ctx.globalAlpha = (1 - P.rise) * al; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(Math.round(P.x), Math.round(P.y), 4 + 8 * P.rise, 2 + 4 * P.rise, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   }
-  if (s.frostbite) { s.frostbite.t -= dt; if (s.frostbite.t <= 0) delete s.frostbite; }
-  if (s.charm) {   // drift toward the one who charmed you
-    s.charm.t -= dt; const src = s.charm.src != null && world.actors.find(o => o.id === s.charm.src);
-    if (s.charm.t <= 0 || !src || src.dead) delete s.charm;
-    else { const dx = src.x - a.x, dy = src.y - a.y, d = Math.hypot(dx, dy); if (d > 18) moveBy(world, a, dx / d * 30 * dt / 1000, dy / d * 30 * dt / 1000); }
-  }
-  if (s.venom) {   // grows every second
-    const V = s.venom; V.t -= dt; V.k += dt; V.acc += V.dps * (1 + V.k / 2000) * dt / 1000;   // (grows half as fast since its time doubled, so it hurts twice as much, not 3.5x)
-    if (V.acc >= 1) { const d = Math.floor(V.acc); V.acc -= d; hurt(d, '#ff7ad8'); }
-    if (V.t <= 0) delete s.venom;
-  }
-  if (s.doom) {   // a countdown: at 0 you drop to 1 HP (never dead: a calm game); lifted if its monster falls or you heal to full
-    const Dm = s.doom; Dm.t -= dt; const src = Dm.src != null && world.actors.find(o => o.id === Dm.src);
-    if (!src || src.dead || src.dying || a.hp >= a.maxHp - 0.5) { delete s.doom; floatText(world, a.x, a.y - 58, 'DOOM LIFTED', '#ffe9a8', 9); world.rings.push({ x: a.x, y: a.y - 10, r: 22, t: 0, col: '#ffe9a8' }); }
-    else if (Dm.t <= 0) { delete s.doom; if (a.hp > 1) a.hp = 1; floatText(world, a.x, a.y - 58, 'DOOM', '#ff4a5a', 11); world.shake = Math.max(world.shake || 0, 2); }
-  }
-  if (s.petrify) {
-    const Pt = s.petrify;
-    if (Pt.stuck > 0) { Pt.stuck -= dt; if (Pt.stuck <= 0) { delete s.petrify; floatText(world, a.x, a.y - 50, 'FREE', '#e8e0ff', 8); } }
-    else { Pt.t -= dt; if (Pt.t <= 0) { Pt.t = 0; Pt.stuck = DEBUFFS.petrify.stuck; floatText(world, a.x, a.y - 50, 'STONE', '#c0b8c8', 10); } }
-  }
-  if (!input) return input;
-  // dash presses: shake off Charmed; five break Petrify
-  const dashNow = !!input.dash, press = dashNow && !a._dbDash; a._dbDash = dashNow;
-  if (press && s.charm) { delete s.charm; floatText(world, a.x, a.y - 50, 'SHOOK IT OFF', '#ffd0e8', 8); }
-  if (press && s.petrify) { if (++s.petrify.taps >= DEBUFFS.petrify.taps) { delete s.petrify; floatText(world, a.x, a.y - 50, 'BROKE FREE', '#e8e0ff', 9); world.rings.push({ x: a.x, y: a.y - 10, r: 20, t: 0, col: '#e8e0ff' }); } }
-  const dazed = dbHas(a, 'daze'), stone = s.petrify && s.petrify.stuck > 0;
-  if (!dazed && !stone && !dbHas(a, 'silence') && !dbHas(a, 'confuse')) return input;
-  const inp = Object.assign({}, input);
-  if (dazed || stone) { inp.mx = 0; inp.my = 0; inp.atk = false; inp.dash = false; inp.spell = inp.spell ? inp.spell.map(() => false) : inp.spell; return inp; }
-  if (dbHas(a, 'silence') && inp.spell && inp.spell.some(Boolean)) {
-    inp.spell = inp.spell.map(() => false);
-    if (!(a._silT > now)) { a._silT = now + 900; floatText(world, a.x, a.y - 50, 'SILENCED', '#ffffff', 8); }
-  }
-  if (dbHas(a, 'confuse')) { inp.mx = -(inp.mx || 0); inp.my = -(inp.my || 0); }
-  return inp;
+  const y = P.y - P.lift + P.bob;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.5 * P.rise * al; ctx.fillStyle = c.col;   // the thread of light holding the ring up
+  ctx.fillRect(Math.round(P.x), Math.round(y + 10), 1, Math.max(1, Math.round(P.lift - 10))); ctx.restore();
+  ctx.save(); ctx.translate(Math.round(P.x), Math.round(y)); ctx.scale(ARMY.sc, ARMY.sc);
+  lcardBlit(c.card, 0, 0, Math.cos(P.an) * 0.18, P.rise * al, 1, now); ctx.restore();
 }
-{
-  const ua = updateActor;
-  let hooked = false;
-  updateActor = function (world, a, dt, input) {
-    if (!hooked) {   // a goddess's prayer lifts every debuff too (after every file has run: bsPray lives in a later file)
-      hooked = true;
-      if (typeof bsPray === 'function') { const bp = bsPray; bsPray = function (game) { const r = bp.apply(this, arguments); const p = game && game.world && game.world.player; if (p) dbCureAll(p); return r; }; }
-    }
-    if (a && a.status && !a.dead && dt > 0) {
-      const inp = dbTick(world, a, dt, input);
-      if (inp !== input) return ua.call(this, world, a, dt, inp);
-    }
-    return ua.apply(this, arguments);
-  };
+function armyDrawLate(A, now, fade) {
+  // the beams from the back of the dome, then the front half of the dome over them, then the beams from the front, so the
+  // beams read as inside the dome (2026-12-09)
+  armyDrawBeams(A, now, fade, true);
+  armyDrawDome(A, now, fade, true);
+  armyDrawBeams(A, now, fade, false);
+  // the near cards, in front
+  for (const c of A.cards) { const P = armyCardPos(A, c, now); if (P.front) armyDrawCard(A, c, P, now, fade); }
 }
-// clears every debuff (the Purge bond card, a goddess)
-function dbCureAll(a) {
-  if (!a || !a.status) return;
-  for (const k of Object.keys(DEBUFFS).concat(['burn', 'poison', 'freeze', 'shock', 'crack', 'slow'])) delete a.status[k];
-}
-if (typeof BOND_MAIN !== 'undefined') for (const B of BOND_MAIN) if (B.key === 'purge') {
-  const run = B.run, when = B.when;
-  B.run = function (w, a, p) { const r = run.apply(this, arguments); bondParty(w, a).forEach(dbCureAll); return r; };
-  B.when = function (w, a) { return when.apply(this, arguments) || bondParty(w, a).some(q => q.status && Object.keys(DEBUFFS).some(k => q.status[k])); };
-}
-
-// ---- the list on the left (buffbar.js BUFFS): the new ones, after the old bad ones
-if (typeof BUFFS !== 'undefined') {
-  const at = BUFFS.findIndex(B => B.key === 'taunt');
-  const rows = Object.keys(DEBUFFS).map(k => ({ key: k, name: DEBUFFS[k].name, mark: '!', col: DEBUFFS[k].col, bad: true,
-    get: a => { const v = a.status && a.status[k]; if (!v) return 0; if (k === 'petrify' && v.stuck > 0) return v.stuck; return dbLeft(v); },
-    val: k === 'bleed' || k === 'frostbite' ? a => { const v = a.status[k], t = dbLeft(v); return `${v.n}x ${(t / 1000).toFixed(t < 10000 ? 1 : 0)}s`; } : null }));
-  for (const R of rows) if (!R.val) delete R.val;
-  // the life-threatening ones go first of the bad ones, so the list never hides them under "+N more"; the rest after the old ones
-  const deadly = rows.filter(R => DEBUFFS[R.key].tier >= 3), rest = rows.filter(R => DEBUFFS[R.key].tier < 3);
-  BUFFS.splice(at < 0 ? BUFFS.length : at, 0, ...rest);
-  const firstBad = BUFFS.findIndex(B => B.bad);
-  BUFFS.splice(firstBad < 0 ? BUFFS.length : firstBad, 0, ...deadly);
-}
-
-;
-// ==== js/orscream.js ====
-'use strict';
-// THE BEHEMOTH'S SCREAM (2026-12-23, the user: "if raid boss scream a shockwave hits you blocking/silence your player unable to use
-// skills or layer for 10second if hit does it at 50% low Hp does also below 25% so it does the AOE shoxk wave 2 times"; BUILD IT).
-//   WHEN     once at half and once at a quarter of the boss's health. One great blow past both marks: the second waits until the
-//            first one's silence is over. A fight carried on by a new host starts past the marks its health is already under.
-//   WARNING  ORSC.warn ms: the boss stands still and rears up, a pixel ring closes on it, then the wave runs out over the floor.
-//   HIT      each hunter on their own as the wave passes their feet: silenced ORSC.hush ms flat. A dash (or anything else that
-//            can't be hurt just then) goes through it, also one up to ORSC.dashEase ms before; a perfect parry turns it; a plain guard does not. No damage.
-//   HUSHED   a.hushT: no Q / E / R, level card or fusion, no Layer (nor Ki, which sits in its place). A Layer already on runs on.
-//            It is the Silenced debuff (debuffs.js, status.silence) with the Layer added: a cure potion ends both.
-// The host's game decides; the wave is one entry of world.fx, which every friend's screen gets (net.js NET_VIS), and a friend's
-// own hushT comes with the rest of their hero's numbers (NET_ME).
-const ORSC = { marks: [0.5, 0.25], warn: 1500, speed: 300, hush: 10000, parryEase: 450, dashEase: 700, flat: 1.4, rear: 0.1, col: '#5ae8d8', heard: null, slots: false };
-NET_ME.push('hushT');
-const hushed = a => !!a && a.hushT > 0;
-const orscFloor = () => ({ x0: OR_LOOK.floor.x0 * T, x1: (OR_LOOK.floor.x1 + 1) * T, y0: OR_LOOK.floor.y0 * T, y1: (OR_LOOK.floor.y1 + 1) * T });
-const orscDist = (S, x, y) => Math.hypot(x - S.x, (y - S.y) * ORSC.flat);
-function orscSay(world, a) { const now = performance.now(); if (a._silT > now) return; a._silT = now + 900; floatText(world, a.x, a.y - 50, 'SILENCED', '#ffffff', 8); }
-function orscLift(w) { for (const a of w.actors) if (a.hushT > 0) { a.hushT = 0; if (a.status) delete a.status.silence; } }
-
-// ---- the boss (host): when it screams, and the wave
-function orscStart(w, b) {
-  const F = orscFloor(), S = { orscream: true, id: Math.round(performance.now()), x: Math.round(b.x), y: Math.round(b.y), t: 0, warn: ORSC.warn };
-  const far = Math.max(...[[F.x0, F.y0], [F.x1, F.y0], [F.x0, F.y1], [F.x1, F.y1]].map(q => orscDist(S, q[0], q[1])));
-  S.dur = S.warn + far / ORSC.speed * 1000 + 200;
-  w.fx.push(S); b.orScr++; b.scream = { S, r: 0, base: b.scale, done: new Set() }; b.scrWait = S.warn + 1000 + ORSC.hush; b.vx = b.vy = 0;
-  floatText(w, b.x, b.y - (b.h || 26) * (b.scale || 1) - 8, 'SCREAM!', ORSC.col, 12);
-  if (window.GAME && GAME.world === w) orSay(GAME, 'The Behemoth draws breath · dash through its scream');
-}
-function orscHit(w, a) {
-  if (a.dead || a.hp <= 0 || a.devGod) return;
-  // (a dash just before it counts: one away from the boss outruns the wave, which would catch the hunter as the dash ends)
-  const dashed = a.dashCd > 0 && (a.dashCdMax || DASH.cd) - a.dashCd < ORSC.dashEase;
-  if (a.state === 'dashing' || dashed || a.invuln > 0) { floatText(w, a.x, a.y - 44, 'DODGED', '#9fe8ff', 9); return; }
-  if (a.state === 'block' && a.blockT < guardPerfect(a) + ORSC.parryEase) {
-    a.blockFlash = 160; floatText(w, a.x, a.y - 44, 'PARRY!', '#ffe08a', 11); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: '#ffe08a' });
-    if (typeof SFX !== 'undefined') SFX.parry(); return;
-  }
-  a.hushT = ORSC.hush; a.status.silence = Math.max(a.status.silence || 0, ORSC.hush); a._silT = performance.now() + 900;
-  floatText(w, a.x, a.y - 50, 'SILENCED · 10 s', '#ffffff', 9);
-}
-function orscTick(w, b, dt) {
-  const f = b.hp / Math.max(1, b.maxHp);
-  if (b.orScr == null) { b.orScr = ORSC.marks.filter(k => f <= k).length; b.scrWait = 0; }
-  while ((b.orOwe || 0) < ORSC.marks.length && f <= ORSC.marks[b.orOwe || 0]) b.orOwe = (b.orOwe || 0) + 1;   // (marks passed: it heals a little, a mark once passed stays owed)
-  const X = b.scream;
-  if (X) {
-    const S = X.S; S.t = X.t = (X.t || 0) + dt;
-    if (S.t < S.warn) { const k = S.t / S.warn; b.scale = X.base * (1 + ORSC.rear * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2)); return; }
-    if (!X.out) { X.out = true; b.scale = X.base; w.shake = Math.max(w.shake || 0, 3); }
-    // (2026-12-23: a friend is met by the wave where their own screen shows it, a moment behind: netfeel.js nfBack)
-    const r = (S.t - S.warn) / 1000 * ORSC.speed;
-    for (const h of orHeroes(window.GAME, w)) if (!X.done.has(h.pid) && orscDist(S, h.a.x, h.a.y) <= r - (h.G && typeof nfBack === 'function' ? nfBack(h.G) / 1000 * ORSC.speed : 0)) { X.done.add(h.pid); orscHit(w, h.a); }
-    X.r = r; if (S.t >= S.dur) b.scream = null;
-    return;
-  }
-  if (b.scrWait > 0) b.scrWait -= dt;
-  if (b.orScr < (b.orOwe || 0) && !(b.scrWait > 0) && b.state === 'free' && !b.windup && !b.dash && !(b.fadeT > 0) && !orReeling(b)) orscStart(w, b);
-}
-const orscWarning = b => !!(b.scream && b.scream.S.t < b.scream.S.warn);
-{
-  const base = monsterAI;
-  monsterAI = function (world, m, dt) {
-    if (m.oraidBoss && orscWarning(m)) { m.vx = m.vy = 0; setAnim(m, 'idle', true); return; }   // (rooted while it draws breath)
-    return base.apply(this, arguments);
-  };
-  const kit = bossKitTick;
-  bossKitTick = function (w, a, dt) { if (a.oraidBoss && orscWarning(a)) for (const k in a.kitT) a.kitT[k] = Math.max(a.kitT[k], 900); return kit.apply(this, arguments); };   // (no new hazards over the warning)
-}
-{ const won = orWon; orWon = function (game, w) { orscLift(w); return won.apply(this, arguments); }; }
-{ const lost = orLost; orLost = function (game, w) { orscLift(w); return lost.apply(this, arguments); }; }
-
-// ---- the hushed hunter's controls
-{
-  const ua = updateActor;
-  updateActor = function (world, a, dt, input) {
-    if (a.oraidBoss && !a.dead && !a.dying && a.hp > 0.5) orscTick(world, a, dt);
-    if (a.hushT > 0) {
-      if (!(a.status && a.status.silence > 0) || a.dead) a.hushT = 0;   // (cured)
-      else {
-        a.hushT = Math.max(0, a.hushT - dt);
-        if (input && (input.layer || input.fusion || a.layerReq)) orscSay(world, a);
-        a.layerReq = false; a.selReq = null; a.haloHoldAt = 0;
-        if (input && (input.layer || input.layerHeld || input.fusion)) input = Object.assign({}, input, { layer: false, layerHeld: false, fusion: false });
-        return ua.call(this, world, a, dt, input);
+// the beams (2026-12-09, they replace the lances): from a dome joint straight down onto the foe, a crisp white core (2 px at
+// first, then 1) with a 1 px edge in a card's colour each side, a small plus of light where it starts and a small pixel ring
+// where it lands; ARMY.beamMs each. No shake, no flash over the screen
+function armyDrawBeams(A, now, fade, back) {
+  if (!A.beams || !A.beams.length || !A.dome) return;
+  const P = armyDomePts(A, armyDomeS(A, now, 1));
+  ctx.save();
+  for (const b of A.beams) {
+    const u = now - b.at; if (u < 0 || !b.f || !!b.back !== back) continue;
+    const S = P[b.ji], x0 = Math.round(S.x), y0 = Math.round(S.y), x1 = Math.round(b.f.x), y1 = Math.round(b.f.y - 2);
+    if (u < ARMY.beamMs) {
+      const al = Math.min(1, (ARMY.beamMs - u) / 40) * fade, wide = u < 50, vert = Math.abs(y1 - y0) >= Math.abs(x1 - x0);
+      const ox = vert ? 1 : 0, oy = vert ? 0 : 1, cw = wide ? 2 : 1;
+      ctx.globalAlpha = 0.85 * al; ctx.fillStyle = b.col; ctx.beginPath();
+      armyPxLine(x0, y0, x1, y1, -ox, -oy); armyPxLine(x0, y0, x1, y1, ox * cw, oy * cw); ctx.fill();
+      ctx.globalAlpha = al; ctx.fillStyle = '#ffffff'; ctx.beginPath();
+      armyPxLine(x0, y0, x1, y1, 0, 0); if (wide) armyPxLine(x0, y0, x1, y1, ox, oy); ctx.fill();
+      if (u < ARMY.beamFlash) {
+        const q = 1 - u / ARMY.beamFlash; ctx.globalAlpha = q * fade; ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x0 - 1, y0, 3, 1); ctx.fillRect(x0, y0 - 1, 1, 3);
+        ctx.globalAlpha = 0.7 * q * fade; ctx.fillStyle = b.col;
+        ctx.fillRect(x0 - 2, y0, 1, 1); ctx.fillRect(x0 + 2, y0, 1, 1); ctx.fillRect(x0, y0 - 2, 1, 1); ctx.fillRect(x0, y0 + 2, 1, 1);
       }
     }
-    return ua.apply(this, arguments);
-  };
-  const lv = lvCast;
-  lvCast = function (game, w, a) { if (hushed(a)) { orscSay(w, a); return; } return lv.apply(this, arguments); };
-}
-
-// ---- the screen: the wave on the floor, the greyed slots
-// a ring of 2 px blocks, only where the floor is (the crypt's walls stay clean)
-function orscRing(S, r, col, al, F, gap) {
-  if (r < 4) return; const n = Math.ceil(Math.PI * 2 * r / (gap || 2.2)); let px = -1, py = -1;
-  ctx.globalAlpha = al; ctx.fillStyle = col; ctx.beginPath();
-  for (let i = 0; i < n; i++) {
-    const t = i / n * Math.PI * 2, x = Math.round((S.x + Math.cos(t) * r) / 2) * 2, y = Math.round((S.y + Math.sin(t) * r / ORSC.flat) / 2) * 2;
-    if ((x === px && y === py) || x < F.x0 || x > F.x1 - 2 || y < F.y0 || y > F.y1 - 2) continue; px = x; py = y; ctx.rect(x, y, 2, 2);
-  }
-  ctx.fill();
-}
-function orscDraw(S) {
-  const F = orscFloor(); ctx.save();
-  if (S.t < S.warn) {
-    const k = S.t / S.warn, r = 30 + (1 - k) * 62;
-    orscRing(S, r + 2, '#0a1a22', 0.7, F); orscRing(S, r, ORSC.col, 0.55 + 0.4 * k, F);
-    orscRing(S, 30, '#ffffff', 0.25 + 0.5 * k, F, 7);
-  } else {
-    const r = (S.t - S.warn) / 1000 * ORSC.speed;
-    orscRing(S, r + 3, '#0a1a22', 0.75, F); orscRing(S, r + 1, '#ffffff', 0.95, F); orscRing(S, r - 1, ORSC.col, 0.95, F); orscRing(S, r - 3, ORSC.col, 0.8, F);
-    orscRing(S, r - 9, ORSC.col, 0.4, F, 4.4); orscRing(S, r - 16, ORSC.col, 0.22, F, 7);
+    const rt = ARMY.beamMs + ARMY.beamRing;
+    if (u < rt) {
+      const q = u / rt, rx = 2 + 6 * q, ry = 1 + 3 * q;
+      ctx.globalAlpha = (1 - q) * 0.9 * fade; ctx.fillStyle = b.col; ctx.beginPath();
+      for (let i = 0; i < 16; i++) { const an = i / 16 * Math.PI * 2; ctx.rect(Math.round(x1 + Math.cos(an) * rx), Math.round(b.f.y + Math.sin(an) * ry), 1, 1); }
+      ctx.fill();
+    }
   }
   ctx.restore();
 }
-function orscHear(S) {   // (each screen plays its own: a low breath in, then a short soft roar)
-  const part = S.t < S.warn ? 'in' : 'out', key = S.id + part; if (ORSC.heard === key) return; ORSC.heard = key;
-  if (typeof rgSound === 'function') rgSound(part === 'in' ? 'rise' : 'roar');
-}
 {
-  const base = drawBossFx;
-  drawBossFx = function (w, now) { base.apply(this, arguments); for (const f of w.fx || []) if (f && f.orscream && f.t < f.dur) { orscDraw(f); orscHear(f); } };
-  const fx = drawFx;
-  drawFx = function (f) { if (f && f.orscream) return; return fx.apply(this, arguments); };
-}
-// the slots: dark, the Silenced icon on them, and the seconds left on LAYER (skillSlot draws o.hush, hud.js; so the phone's
-// buttons, which draw their slot themselves, get it too: touch.js)
-{
-  const base = drawSpellBar;
-  drawSpellBar = function (a) { ORSC.slots = hushed(a); try { return base.apply(this, arguments); } finally { ORSC.slots = false; } };
-  const lb = drawLayerButton;
-  drawLayerButton = function (a, cx, cy, key, now) { const r = lb.apply(this, arguments); if (hushed(a)) ORSC.after = { cx, cy, s: Math.ceil(a.hushT / 1000), now }; return r; };
-  // (after the Ki cup, which is drawn over the crest)
-  const ki = drawKiOnLayer;
-  drawKiOnLayer = function (game, a, cx, cy, now) { const r = ki.apply(this, arguments); orscCrest(); return r; };
-}
-function orscCrest() {
-  const C = ORSC.after; if (!C) return; ORSC.after = null; const R = 15;
-  ctx.save(); ctx.fillStyle = 'rgba(8,8,18,0.74)'; ctx.beginPath(); for (let i = 0; i < 8; i++) { const t = Math.PI / 8 + i * Math.PI / 4; ctx.lineTo(C.cx + Math.cos(t) * R, C.cy + Math.sin(t) * R); } ctx.fill(); ctx.restore();
-  dbIcon('silence', C.cx - 6, C.cy - 11, 12, C.now); text(String(C.s), C.cx, C.cy + 7, '#ffffff', 8);
-}
-// the phone's own LAYER button
-if (typeof TOUCH !== 'undefined') {
-  let el = null, last = '';
-  const f = () => {
-    const G = window.GAME, a = G && G.world && G.world.player, s = hushed(a) ? String(Math.ceil(a.hushT / 1000)) : ''; if (s === last) return;
-    el = el || document.querySelector('.b[data-id="layer"]'); if (!el) return;
-    last = s; el.textContent = s ? s + ' s' : 'LAYER'; el.style.filter = s ? 'grayscale(1) brightness(0.8)' : '';
+  const dj = drawJourney;
+  drawJourney = (world, now, ...r) => {
+    const out = dj(world, now, ...r);
+    try { for (const a of world.actors) if (a.kind === 'player' && (a.army || a.armyGone)) armyDrawGround(a, now); } catch (e) { console.warn('one man army', e); }
+    return out;
   };
-  const ef = endFrameInput; endFrameInput = (...a) => { if (TOUCH.on) try { f(); } catch (e) {} return ef(...a); };
 }
-// the list on the left: a friend's screen has only hushT (their statuses stay with the host)
-{ const B = typeof BUFFS !== 'undefined' && BUFFS.find(q => q.key === 'silence'); if (B) { const g = B.get; B.get = a => g(a) || a.hushT || 0; } }
 
 ;
-// ==== js/martialgod.js ====
+// ==== js/kipick.js ====
 'use strict';
-// THE MARTIAL GOD: OMEGAKINGX (2026-12-24, the user: "add a random event happens every day, player gets invaded by an invader called
-// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: at every nightfall
-// of the game (omgClock; a game day is 12 minutes) he comes for a hero of any level (his numbers are theirs), wherever they are: the wilds, a town, at home, a
-// cave, a raid. (FIX_LIST_2026-12-24.md item 17)
-//   ARRIVAL   a short warning, then he falls out of the sky, and nothing can hurt him until he is done gathering:
-//   PRESSURE  three waves of SPIRITUAL PRESSURE: silenced for 30 s (no spells, level card, fusion or Layer), five zones wide.
-//             A raised guard as it passes halves it. A cure potion lifts it, as any debuff.
-//   POWER     he takes on his Layer Ki, then gathers a Ki Bomb and draws it into himself (his aura turns blue). Then his
-//             invincibility ends and he speaks.
-//   THE FIGHT the Assassin's body, your own numbers exactly (profileStats, as he lands), three cards: Ki Bomb, Spirit Cannon, one at
-//             random. Nobody dies of it: a duel to 1 HP (duelLive, as an invasion), and losing costs nothing.
-//   LEAVING   he follows through doors. The hub or the title lets him go, and he comes back a few minutes later (OMG.again).
-//   REWARD    100 summon coins and 10 R coins; his card the first time, now and then after. The 4th win gives the CROWN SEAL, a
-//             key item (bag, KEY page): ON keeps him away, OFF lets him come.
-// ONLINE (2026-12-24, the user: "he appears whether its online or offline"): one of him per game, run by the host. He comes for the
-// host, or for a friend if the host's Crown Seal is on. Everybody sees him and his panel (S.omg in the pictures, omgView), may fight
-// him, and has their own rewards and seal. Whoever's seal is on is left alone, unless they strike him.
-// Rival invasions stay as they were: they only wait while he is here.
-const OMG = { sp: 'omgk', cls: 2, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
-  again: 3 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
-  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200, again2: 500,
-  coins: 100, rtok: 10, keyWins: 4, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
-const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
-const omgLive = game => (game && game.omg) || null;
-const omgSealed = pr => { const O = pr && pr.omg; return !!(O && O.key && O.on); };
-
-// ---- his card: the Assassin's art, his Spiritual Pressure
-SPECIES[OMG.sp] = { name: OMG.short, hero: OMG.cls, raid: true, hp: 400, dmg: 30, spd: 30, sig: 'brutal', trait: 'Countless Lives',
-  spell: { n: 'Spiritual Pressure', a: 'nova', el: 'dark', fx: FX.VORTEX, icon: 31, sx: 'pressure', always: true, mp: 40, cd: 16000,
-    d: 'Three waves of pressure roll out from you: each hits every foe near, and slows and weakens them', short: 'Three waves of pressure that hit, slow and weaken.' } };
-{
-  const base = castSpell;
-  castSpell = (world, a, sp, link, boost) => {
-    if (!sp || sp.sx !== 'pressure') return base(world, a, sp, link, boost);
-    const b = sp.power * spellMult(a, sp, link || 0, boost || 1); a.castLen = 520; a.invuln = Math.max(a.invuln || 0, 420);
-    world.spellName = { str: 'SPIRITUAL PRESSURE', col: OMG.col, t: 1500, team: a.team, big: true };
-    [0, 1, 2].forEach(i => { const R = 80 + i * 35, d = 80 + i * 330;
-      world.timers.push({ t: d, fn: () => { if (a.dead) return; omgRing(world, a.x, a.y, R + 20); world.shake = Math.max(world.shake || 0, 1.5);
-        for (const o of enemiesOf(world, a)) if (Math.hypot(o.x - a.x, o.y - a.y) < R && o.status) { o.status.slow = Math.max(o.status.slow || 0, 2500); if (o.kind === 'monster') o.status.weak = Math.max(o.status.weak || 0, 5000); } } });
-      strike(world, a, a.x, a.y, R, d, { base: b * 0.45, el: 'dark', spell: true, pop: 130, push: 60 }); });
-    return undefined;
-  };
+// KI ENHANCE, MANY AT ONCE (2026-12-22, the user: "Easy way to upgrade or pick more then one for upgrading KI card").
+// At the Fusion Altar, once a Ki card is in the MERGE slots, K or the PICK MANY button opens this screen:
+// - tick as many cards as you like (a click or Enter on a card), or use a quick button: ALL RANK F–D or ALL DUPLICATES;
+// - the Ki card's rank and Ki bar after feeding are shown before you press;
+// - ENHANCE asks once more, then feeds them all through ki.js (kiPlan / kiEnhance): the Ki rules are unchanged, it never
+//   fails and costs no gold, and the altar then plays its usual Ki result.
+// The quick buttons never pick a card in your deck, spell slots or fusion socket, a locked card (L), or an SSS / SSS+ card; a
+// click can still tick a deck card (the confirm line says so), but never a locked one. They also stop adding once the Ki is full.
+const KPK = {
+  B: { x: 40, y: 28, w: 560, h: 302 },
+  card: { x: 62, y: 66, w: 92, h: 128 },
+  chips: [{ id: 'low', label: 'ALL RANK F–D', x: 190, w: 100 }, { id: 'dupe', label: 'ALL DUPLICATES', x: 296, w: 104 }, { id: 'clear', label: 'CLEAR', x: 406, w: 62 }],
+  chipY: 62, chipH: 16,
+  grid: { x: 190, y: 86, cw: 50, ch: 64, cols: 8, rows: 3 },
+  btn: { x: 250, y: 296, w: 140, h: 18 },
+  col: '#9fe8ff',
+};
+const kpkLocked = (pr, c) => typeof cardLocked === 'function' && cardLocked(pr, c);
+// a card the quick buttons leave alone
+const kpkKeep = (pr, c) => inUse(pr, c) > 0 || kpkLocked(pr, c) || c.tier >= 8;
+// the cards that can be fed to this Ki card: lowest rank first
+function kpkList(pr, base) {
+  return pr.cards.filter(c => c !== base && !c.hl && !isKi(c)).sort((a, b) => a.tier - b.tier || (a.fusion ? 1 : 0) - (b.fusion ? 1 : 0) || (a.sp || '').localeCompare(b.sp || ''));
 }
-
-// ---- Spiritual Pressure on a hunter: Silenced and hushed (orscream.js) for 30 s, under a name and icon of its own
-DEBUFFS.pressure = { name: 'Spiritual Pressure', col: OMG.col, ms: OMG.silence, tier: 3, nostack: 1 };
-if (typeof BUFFS !== 'undefined') {
-  const L = BUFFS.find(B => B.key === 'silence'), at = BUFFS.findIndex(B => B.bad);
-  if (L) { const g = L.get; L.get = a => (a.status && a.status.pressure > 0 ? 0 : g(a)); }   // (one row, not two)
-  BUFFS.splice(at < 0 ? BUFFS.length : at, 0, { key: 'pressure', name: DEBUFFS.pressure.name, mark: '!', col: OMG.col, bad: true, get: a => (a.status && a.status.pressure > 0 ? a.status.pressure : 0) });
+const kpkCards = (pr, m) => m.sel.map(u => pr.cards.find(c => c.uid === u)).filter(Boolean);
+const kpkPlan = (pr, m) => kiPlan([m.base, ...kpkCards(pr, m)]);
+const kpkFull = plan => plan && !plan.error && plan.tier >= 9 && plan.xp >= KI.need(9);
+// a short line under the cards (toasts would sit over the quick buttons)
+function kpkSay(m, s, col) { m.say = { s, col, at: performance.now() }; }
+function kiPickMenu(game, base, back) { return { type: 'kipick', base, back, sel: [], cur: 0, scroll: 0, confirm: false, t: 0 }; }
+// add cards to the picks, one by one, until the Ki would be full
+function kpkAdd(pr, m, cards) {
+  let n = 0;
+  for (const c of cards) { if (m.sel.includes(c.uid)) continue; if (kpkFull(kpkPlan(pr, m))) break; m.sel.push(c.uid); n++; }
+  return n;
 }
-function omgPress(w, h) {
-  if (!h || h.dead || !h.status) return;
-  const guard = h.state === 'block', ms = guard ? OMG.silence / 2 : OMG.silence;
-  h.status.pressure = Math.max(h.status.pressure || 0, ms); h.status.silence = Math.max(h.status.silence || 0, ms); h.hushT = Math.max(h.hushT || 0, ms);
-  h._silT = performance.now() + 900;
-  floatText(w, h.x, h.y - 50, guard ? 'GUARDED · 15 s' : 'SPIRITUAL PRESSURE', OMG.col, 9);
-}
-{
-  const ua = updateActor;
-  updateActor = function (world, a, dt) {
-    const s = a && a.status; if (s && s.pressure > 0) { s.pressure -= dt; if (!(s.silence > 0) || s.pressure <= 0) delete s.pressure; else if (!(a.hushT > 0)) a.hushT = s.pressure; }   // (cured, or run out; a hero rebuilt by a level or new gear stays hushed)
-    return ua.apply(this, arguments);
-  };
-}
-
-// ---- when he comes: at every nightfall
-// who he comes for: 'h' (the host, or you alone), else the highest friend whose seal is not on; null: nobody here wants him
-function omgWho(game) {
-  if (!omgSealed(game.profile)) return 'h';
-  const L = netGuestList(game).filter(G => G.prof && !omgSealed(G.prof)).sort((a, b) => (b.prof.lv || 1) - (a.prof.lv || 1)); return L.length ? L[0].gid : null;
-}
-const omgActor = (game, w, who) => (!w ? null : !who || who === 'h' ? w.player : netGuestActor(w, who) || null);
-const omgProfOf = (game, who) => (!who || who === 'h' ? game.profile : ((game.net && game.net.guests && game.net.guests[who]) || {}).prof || null);
-const omgId = a => a.netGid || 'h';
-function omgCan(game) {
-  const w = game.world, pr = game.profile, who = pr && w && game.scene === 'world' ? omgWho(game) : null, p = who && omgActor(game, w, who);
-  if (!p || game.menu || p.dead || game.omg) return false;
-  // (a new hero's first day has its own lessons, with cards to cast: he waits until they are done)
-  if (typeof fdActive === 'function' && fdActive(omgProfOf(game, who))) return false;
-  if ((game.net && (game.net.role === 'guest' || game.net.duel)) || invLive(game) || game.invOmen || w.arena || w.dojoRoom || w.train || p.driving || p.duelLive) return false;
-  if (w.oraid && w.oraid.ph !== 'fight') return false;
-  if (w.rift && (w.rift.done || w.rift.failed)) return false;
-  return !(typeof ZASK !== 'undefined' && ZASK.cur) && p.state === 'free' && p.hp > p.maxHp * 0.35;
-}
-// (2026-12-24, the user: he never showed up, "suppose to show up at the end of the day every day", then "every night". It was once a
-// real day, after 6 to 40 minutes of play that a menu, standing still and midnight all held back.) Which night of the game it is: one
-// more at every nightfall, also one slept through
-const omgNight = pr => Math.floor((pr.day || 0) + (pr.clock != null ? pr.clock / DAY.len : DAY.start) - DAY.night);
-function omgClock(game, dt) {
-  const pr = game.profile, w = game.world, p = w && w.player; if (!pr || !p || game.scene !== 'world') return;
-  const O = omgOf(pr), n = omgNight(pr);
-  // (the old once-a-day clock's fields)
-  if ('play' in O || 'done' in O) for (const k of ['day', 'play', 'due', 'done']) delete O[k];
-  if (O.night == null || n < O.night) O.night = n;
-  if (n > O.night) { O.night = n; O.wait = true; O.hold = 0; }
-  const who = omgWho(game), h = who && omgActor(game, w, who); if (!who) O.wait = false;
-  // (busy at nightfall: he keeps waiting, and comes as soon as the hero is free and somebody is there to move them)
-  const now = performance.now(); if (h && (!OMG.at || OMG.at.who !== who || Math.hypot(h.x - OMG.at.x, h.y - OMG.at.y) > 6)) OMG.at = { x: h.x, y: h.y, t: now, who };
-  if (!O.wait || !h || game.menu) return;
-  if (O.hold > 0) { O.hold -= dt; return; }
-  if (now - OMG.at.t <= OMG.moved && omgCan(game)) omgStart(game);
-}
-// ---- his body: the Assassin with your numbers
-function omgProfile(pr) {
-  const deck = new Set(pr.deck || []), T0 = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0), tier = clamp(T0.length ? Math.max(...T0) : 0, 0, 9);
-  const P = randomProfile(OMG.cls, tier); P.lv = pr.lv || 1; P.look = Object.assign({}, P.look, { name: OMG.short });
-  const cs = ['kibomb', 'spiritcannon', pick(SPECIES_IDS.filter(id => { const s = SPECIES[id]; return s.spell && !s.arcana && !s.npc && s.spell.sx !== 'legion' && id !== 'merc'; }))].map(sp => makeCard(sp, tier));
-  P.cards.push(...cs); P.deck = cs.map(c => c.uid); P.spells = cs.map(c => c.uid);
-  return P;
-}
-function omgMirror(a, pr, h) {
-  // (a friend lifted to the host's level, netsidekick.js, is met as they stand)
-  const st = h && h.sideLv ? Object.assign({}, h, { hp: h.maxHp, mp: h.maxMp }) : profileStats(pr);
-  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: st.cdr || 0, passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
-}
-function omgStart(game) {
-  if (!omgCan(game)) return false;
-  const w = game.world;
-  game.omg = { id: 'omg' + Date.now(), phase: 'omen', t: 0, world: w, cards: null, who: omgWho(game), hit: {} }; Object.defineProperty(game.omg, 'world', { enumerable: false, writable: true });
-  if (typeof invSound === 'function') invSound('drone');
-  omgNews(game, 'The air grows heavy. Someone is coming for you'); return true;
-}
-const omgBody = O => (O && O.world ? O.world.actors.find(a => a.omg === O.id && !a.remove) || null : null);
-// an open spot a few steps from the hero
-function omgSpot(w, p, r) {
-  for (let i = 0; i < 14; i++) { const an = i * 2.4, k = i < 9 ? r : r * 0.6, x = p.x + Math.cos(an) * k, y = p.y + Math.sin(an) * k * 0.7; if (!w.blocked(x, y)) { const q = findOpen(w, x, y); if (Math.hypot(q.x - p.x, q.y - p.y) > 26) return q; } }
-  return findOpen(w, p.x + 30, p.y);
-}
-function omgArrive(game, O) {
-  const w = game.world, p = omgActor(game, w, O.who), pr = omgProfOf(game, O.who); if (!p || !pr) { omgGone(game); return; }
-  const at = omgSpot(w, p, 74), P = omgProfile(pr), a = makePlayerActor(P, 1, at.x, at.y);
-  O.prof = { cls: OMG.cls, lv: P.lv, look: P.look, gear: P.gear, eq: P.eq };   // (what a friend's screen draws him from)
-  omgMirror(a, pr, p); O.cards = P.cards.slice(-3).map(c => cardName(c)); O.lv = p.sideLv || pr.lv || 1;
-  Object.assign(a, { omg: O.id, coop2: true, pvp: 1, marker: OMG.col, label: OMG.name, z: OMG.fallZ, vz: 0, invuln: 1e9, dir: 2, layerCd: 1e9, chiLv: 1, kiPower: OMG.kiPower, driving: null });
-  O.world = w; O.phase = 'fall'; O.t = 0; O.land = { x: at.x, y: at.y }; w.actors.push(a);
-  if (typeof invSound === 'function') invSound('arrive');
-  omgNews(game, `${OMG.name} has found you`); omgSay(O, 'So this is where you were. Show me how far you have come.');
-}
-function omgNews(game, s) { if (game.net && typeof netDuelNews === 'function') netDuelNews(game, s); else game.toast(s, OMG.col); }
-function omgSay(O, s) { O.say = { s, t: 0, n: (O.sayN = (O.sayN || 0) + 1) }; }
-// the hunters he can reach: you, and in online play the friends in the same world
-const omgHeroes = w => w.actors.filter(a => a.kind === 'player' && a.team === 0 && !a.dead && !a.heroPartner);
-const omgZoneW = () => { try { const R = REGIONS.filter(r => r.x1 > r.x0); return R.length ? R.reduce((s, r) => s + r.x1 - r.x0, 0) / R.length : 1600; } catch (e) { return 1600; } };
-// (a duel to 1 HP for whoever he came for; the friends may fight beside them in a town too, each under a number of their own, so they
-// never count as each other's foes. Not in a raid or a rift: its boss must still be able to beat them)
-function omgFlags(O, a, p) {
-  for (const x of [a, p]) if (x) { x.duelId = O.id; x.duelLive = true; }
-  const w = O.world; if (w && !w.rift) for (const h of omgHeroes(w)) if (h !== p) { const on = !omgSpared(h); if (on) { h.duelId = O.id + ':' + omgId(h); h.duelLive = true; } }
-}
-// a hunter whose own seal is on, and who has not struck him: he leaves them alone
-function omgSpared(h) { const G = window.GAME, O = G && G.omg; if (!O || !h || h.kind !== 'player') return false; const id = omgId(h); return id !== O.who && !O.hit[id] && omgSealed(omgProfOf(G, id)); }
-function omgTick(game, dt) {
-  const O = game.omg; if (!O) return;
-  const w = game.world, p = omgActor(game, w, O.who); dt = Math.min(dt, 60);
-  if (O.say && !game.menu) O.say.t += dt;
-  if (game.scene !== 'world' || !w || !w.player) { omgGone(game); return; }
-  // (a friend he came for is out of sight for a moment, between two places, or has left)
-  if (!p && O.phase !== 'over') { if ((O.lost = (O.lost || 0) + dt) > 4000) omgGone(game); return; }
-  O.lost = 0;
-  if (O.phase === 'omen') { if (game.menu) return; if (!(p.state !== 'dead') || p.dead) { omgGone(game); return; } if ((O.t += dt) >= OMG.omen) { if (w.oraid && w.oraid.ph !== 'fight') omgGone(game); else omgArrive(game, O); } return; }
-  let a = omgBody(O);
-  if (O.phase === 'over') { O.t += dt; if (a) { a.alpha = Math.max(0, 1 - O.t / 2600); a.vx = a.vy = 0; } if (O.t > OMG.end) omgClear(game); return; }
-  if (!a) { omgGone(game); return; }
-  // (the visit's clock: from his first fight, or the first door, and on through every power-up, so doors can't stretch it)
-  if (O.clock != null && !game.menu) O.clock += dt;
-  // (through a door, down a hole, into a raid's court: he comes after you)
-  if (O.world !== w) {
-    if (w.oraid && w.oraid.ph !== 'fight') { omgGone(game); return; }
-    p.duelLive = false; if ((O.gap = (O.gap || 0) + dt) < OMG.follow) return; O.gap = 0;
-    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; }
-    omgAgain(O, a);
-    O.flow = null; O.land = { x: q.x, y: q.y }; w.actors.push(a); O.world = w; w.rings.push({ x: q.x, y: q.y, r: 24, t: 0, col: OMG.col });
+function kpkQuick(game, m, id) {
+  const pr = game.profile, list = kpkList(pr, m.base); m.confirm = false;
+  if (id === 'clear') { m.sel = []; return; }
+  if (kpkFull(kpkPlan(pr, m))) { kpkSay(m, 'Its Ki is already full with these cards', '#ffd27a'); return; }
+  let want = [];
+  if (id === 'low') want = list.filter(c => c.tier <= 2 && !kpkKeep(pr, c));
+  if (id === 'dupe') {   // every copy after the best one of each monster (the one in use, else the highest rank, else the most awakened)
+    const by = new Map(); for (const c of pr.cards) { if (c === m.base || c.hl || isKi(c) || c.fusion) continue; const g = by.get(c.sp) || []; g.push(c); by.set(c.sp, g); }
+    for (const g of by.values()) { if (g.length < 2) continue; g.sort((a, b) => inUse(pr, b) - inUse(pr, a) || b.tier - a.tier || (b.aw || 0) - (a.aw || 0)); want.push(...g.slice(1).filter(c => !kpkKeep(pr, c))); }
+    want.sort((a, b) => a.tier - b.tier);
   }
-  if (game.menu) return;
-  O.t += dt;
-  if (O.phase === 'fall') {
-    const k = Math.min(1, O.t / OMG.fall), e = 1 - Math.pow(1 - k, 2); a.z = Math.round(OMG.fallZ * (1 - e)); a.vz = 0; a.x = O.land.x; a.y = O.land.y; a.vx = a.vy = 0;
-    if (k >= 1) { a.z = 0; O.phase = 'rite'; O.t = 0; O.wave = 0; w.shake = Math.max(w.shake || 0, 2); w.rings.push({ x: a.x, y: a.y, r: 40, t: 0, col: OMG.col }); if (typeof invSound === 'function') invSound('land'); omgNews(game, 'Nothing can hurt him yet. Raise your guard against the waves'); }
+  const n = kpkAdd(pr, m, want);
+  kpkSay(m, n ? `Ticked ${n} card${n === 1 ? '' : 's'}${kpkFull(kpkPlan(pr, m)) ? ' (that fills its Ki)' : ''}` : id === 'low' ? 'No spare cards of rank F, E or D (deck, locked and SSS cards are left alone)' : 'No spare copies to feed', n ? KPK.col : '#ffd27a');
+}
+function updateKiPick(game, m, dt) {
+  const pr = game.profile, G = KPK.grid, list = kpkList(pr, m.base); m.t += dt;
+  if (typeof zAskUpdate === 'function' && zAskUpdate(game)) return;   // (the FEED? panel is open)
+  if (!pr.cards.includes(m.base)) { game.openMenu(m.back || mergeMenu()); return; }   // (the Ki card is gone: back to the altar)
+  m.sel = m.sel.filter(u => list.some(c => c.uid === u));
+  if (hit(...KEYS_BACK)) { m.back ? game.openMenu(m.back) : game.closeMenu(); return; }
+  if (mouse.wheel) { const top = Math.max(0, Math.ceil(list.length / G.cols) - G.rows); m.scroll = clamp(m.scroll + Math.sign(mouse.wheel), 0, top); mouse.wheel = 0; m.cur = clamp(m.cur, m.scroll * G.cols, Math.min(list.length - 1, (m.scroll + G.rows) * G.cols - 1)); }
+  for (const C of KPK.chips) if (clicked(C.x, KPK.chipY, C.w, KPK.chipH)) { kpkQuick(game, m, C.id); return; }
+  if (hit('Digit1')) { kpkQuick(game, m, 'low'); return; }
+  if (hit('Digit2')) { kpkQuick(game, m, 'dupe'); return; }
+  if (hit('Digit3')) { kpkQuick(game, m, 'clear'); return; }
+  let pick = null;
+  for (let i = 0; i < G.cols * G.rows; i++) {
+    const idx = m.scroll * G.cols + i; if (idx >= list.length) break;
+    if (clicked(G.x + (i % G.cols) * G.cw, G.y + Math.floor(i / G.cols) * G.ch, G.cw - 6, G.ch - 6)) { m.cur = idx; pick = list[idx]; }
+  }
+  const k = gridNav(m, list.length, G.cols); keepVisible(m, G.cols, G.rows);
+  if (!pick && k.ok) pick = list[m.cur];
+  if (pick) {
+    const i = m.sel.indexOf(pick.uid); m.confirm = false;
+    if (i >= 0) m.sel.splice(i, 1);
+    else if (kpkLocked(pr, pick)) kpkSay(m, `${cardName(pick)} is locked (L): unlock it to feed it`, '#ffd27a');
+    else if (kpkFull(kpkPlan(pr, m))) kpkSay(m, 'Its Ki is already full: more cards would be wasted', '#ffd27a');
+    else m.sel.push(pick.uid);
     return;
   }
-  // (powering up again after a door: the duel stands, so an old burn or a monster still can't kill you, and he still waits for the clock)
-  if (O.back) { omgFlags(O, a, p); if (O.clock > OMG.time) { omgOver(game, 'time'); return; } if (p.hp <= 1) { omgOver(game, 'lost'); return; } }
-  if (O.phase === 'rite') { omgRite(game, w, O, a, p, dt); return; }
-  omgFlags(O, a, p); a.chiT = 1e9;
-  if (O.clock > OMG.time) { omgOver(game, 'time'); return; }
-  if (a.hp <= 1) omgOver(game, 'won'); else if (p.hp <= 1) omgOver(game, 'lost');
-}
-// he came through a door after you (2026-12-24, the user: "when omegakingx came out the door it didn't do the sequence KI layer, Ki bomb
-// absorb, then he goes off to kill"): Layer Ki, the Ki Bomb and its absorbing once more, and only then he fights. The three waves are for
-// his arrival alone; if a door cut them short, the ones left come first
-function omgAgain(O, a) {
-  if (O.phase !== 'fight' && O.phase !== 'rite') return;
-  if (O.clock == null) O.clock = 0;
-  O.back = O.phase === 'fight' || !!O.back; O.phase = 'rite'; O.ki = 0; O.absorbed = false; O.t = O.wave < 3 ? O.t : OMG.layerAt - OMG.again2;
-  Object.assign(a, { chiT: 0, kiSurge: false, cannonCharge: null, state: 'free', stun: 0, z: 0, vz: 0, invuln: 1e9 });
-}
-// the gathering, in his own time: the three waves, his Layer Ki, the Ki Bomb drawn in
-function omgRite(game, w, O, a, p, dt) {
-  a.invuln = 1e9; a.vx = a.vy = 0; if (a.state === 'free' || a.state === 'cast') { a.state = 'cast'; a.castLen = 400; if (a.anim !== 'charge' && a.anim !== 'cast') setAnim(a, actorAnims(a).charge ? 'charge' : 'cast', true); }
-  a.dir = dirTo(p.x - a.x, p.y - a.y);
-  while (O.wave < 3 && O.t >= OMG.waves[O.wave]) { O.wave++; O.rings = O.rings || []; O.rings.push({ x: a.x, y: a.y, t: 0, done: new Set() }); omgRing(w, a.x, a.y, 460); w.shake = Math.max(w.shake || 0, 2.5); if (typeof rgSound === 'function') rgSound('roar'); }
-  for (const R of O.rings || []) { R.t += dt; const r = Math.min(R.t / 1000 * OMG.waveSpd, OMG.zones * omgZoneW()); for (const h of omgHeroes(w)) if (!R.done.has(h) && Math.hypot(h.x - R.x, h.y - R.y) <= r) { R.done.add(h); if (!omgSpared(h)) omgPress(w, h); } }
-  if (O.t >= OMG.layerAt && !O.ki) { O.ki = 1; omgSay(O, 'Layer: Ki.'); w.fx.push({ kigather: true, owner: a, t: 0, dur: KI_TRANS.gather }); }
-  if (O.ki === 1 && O.t >= OMG.layerAt + KI_TRANS.gather) {
-    O.ki = 2; a.chi = CHI.max; a.chiT = a.chiMax = 1e9; a.chiAt = performance.now(); w.fx.push({ kiburst: true, owner: a, t: 0, dur: KI_TRANS.burst });
-    w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#ffe08a' }, { x: a.x, y: a.y, r: 100, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI RELEASE', '#ffd23f', 11);
+  const B = KPK.btn;
+  if (hit('Space', 'KeyG') || clicked(B.x, B.y, B.w, B.h)) {
+    const plan = kpkPlan(pr, m);
+    if (!m.sel.length) { kpkSay(m, 'Tick the cards to feed first', '#ffd27a'); return; }
+    if (!plan || plan.error) { kpkSay(m, plan ? plan.error : 'No Ki card', '#ffd27a'); return; }
+    const feed = () => { const now2 = kpkPlan(pr, m); if (!now2 || now2.error) return; const alt = m.back || mergeMenu(); alt.sel = []; alt.confirm = false; kiEnhance(game, alt, now2); game.openMenu(alt); };
+    if (typeof zAsk !== 'function') { if (!m.confirm) { m.confirm = true; return; } feed(); return; }
+    zAsk({ title: 'FEED THESE CARDS?', name: `${cardName(m.base)}  ·  +${plan.gain} Ki${plan.up ? `  ·  rank ${RANKS[m.base.tier]} → ${RANKS[plan.tier]}` : ''}`, nameCol: KPK.col,
+      lines: [kpkCostLine(pr, kpkCards(pr, m)), 'Feeding never fails and costs no gold.'], yes: 'FEED', no: 'NOT NOW', col: KPK.col, onYes: feed, onNo: () => { m.confirm = false; } });
   }
-  // (the Ki Bomb over his head: kibomb.js draws it from a.cannonCharge; the clock is this one, so it can never be thrown)
-  const b = O.t - OMG.bombAt;
-  if (b >= 0 && !O.absorbed) {
-    if (!O.bombFx) { O.bombFx = { kibomb: true, owner: a, t: 0, dur: 1e9 }; w.fx.push(O.bombFx); omgSay(O, 'And this one is not for you.'); }
-    a.cannonCharge = { t: Math.min(KIB.max, b / OMG.bombMs * KIB.max), over: Math.max(0, b - OMG.bombMs), dir: a.dir, fx: O.bombFx, show: true }; kiBombGather(w, a, a.cannonCharge);
-    if (b >= OMG.bombMs + OMG.absorb) {
-      O.absorbed = true; a.cannonCharge = null; O.bombFx.dur = 0; O.bombFx = null; a.kiSurge = true; a.kiSurgeAt = performance.now();   // (the blue aura; his numbers stay yours)
-      w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#9fe8ff' }, { x: a.x, y: a.y, r: 110, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI BOMB ABSORBED', '#9fe8ff', 11);
-      if (!O.told) omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?');
-      if (!O.told) omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
-      O.told = 1; O.back = false; if (O.clock == null) O.clock = 0;
-      O.phase = 'fight'; O.t = 0; a.invuln = 500; a.state = 'free'; setAnim(a, 'idle', true); omgFlags(O, a, p);
+}
+// one line on what the picks will cost you: how many, and any from the deck or of rank A and up
+function kpkCostLine(pr, cards) {
+  const deck = cards.filter(c => inUse(pr, c) > 0).length, hi = cards.filter(c => c.tier >= 5).length;
+  return `${cards.length} card${cards.length === 1 ? '' : 's'} will be used up${deck ? ` · ${deck} from your deck` : ''}${hi ? ` · ${hi} of rank A or higher` : ''}`;
+}
+function drawKiPick(game, m, now) {
+  const pr = game.profile, B = KPK.B, G = KPK.grid, list = kpkList(pr, m.base), cards = kpkCards(pr, m), plan = kpkPlan(pr, m), base = m.base;
+  for (let y = 0; y < VH; y += 16) for (let x = 0; x < VW; x += 16) { ctx.fillStyle = ((x + y) / 16) % 2 ? '#332215' : '#3d281a'; ctx.fillRect(x, y, 16, 16); }   // (the altar's own checker floor)
+  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle('KI ENHANCE', VW / 2, B.y + 18, 13, now);
+  // the Ki card, and what feeding does to it
+  const C = KPK.card, cx = C.x + C.w / 2;
+  ctx.save(); ctx.shadowColor = hexA(KPK.col, 0.6); ctx.shadowBlur = (6 + 3 * Math.sin(now / 400)) * RES; drawCardArt(base, C.x, C.y, C.w, C.h, now, { label: false }); ctx.restore();
+  text(cardName(base), cx, C.y + C.h + 12, KPK.col, 8.5);
+  const ok = plan && !plan.error, tier = ok ? plan.tier : base.tier, xp = ok ? plan.xp : (base.kiXp || 0);
+  text(ok && plan.up ? `RANK ${RANKS[base.tier]}  →  ${RANKS[tier]}` : `RANK ${RANKS[tier]}`, cx, C.y + C.h + 26, ok && plan.up ? '#ffd23f' : rankColor(tier, now), 8.5);
+  const bw = 100, bx = cx - bw / 2, by = C.y + C.h + 36, kk = tier >= 9 ? Math.min(1, xp / KI.need(9)) : Math.min(1, xp / KI.need(tier)), k0 = ok && plan.up ? 0 : Math.min(1, (base.kiXp || 0) / KI.need(tier));
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, bx, by, bw, 7, 3.5); ctx.fill();
+  if (kk > 0) { ctx.fillStyle = hexA(KPK.col, 0.55); rrect(ctx, bx, by, Math.max(7, bw * kk), 7, 3.5); ctx.fill(); }
+  if (k0 > 0) { ctx.fillStyle = KPK.col; rrect(ctx, bx, by, Math.max(7, bw * k0), 7, 3.5); ctx.fill(); }
+  text(tier >= 9 ? (kpkFull(plan) ? 'Ki full · SSS+' : `Ki ${Math.floor(xp)} / ${KI.need(9)}`) : `Ki ${Math.floor(xp)} / ${KI.need(tier)}`, cx, by + 16, '#bfefff', 7);
+  text(cards.length ? `+${ok ? plan.gain : 0} Ki · ${cards.length} card${cards.length === 1 ? '' : 's'}` : 'tick cards to feed', cx, by + 28, cards.length ? '#ffffff' : '#c9c1a8', 7.5);
+  text('never fails · no gold', cx, by + 40, '#c9c1a8', 7);
+  // the quick buttons
+  for (const Q of KPK.chips) {
+    const hov = hovered(Q.x, KPK.chipY, Q.w, KPK.chipH), y = KPK.chipY;
+    ctx.fillStyle = hov ? 'rgba(159,232,255,0.22)' : 'rgba(0,0,0,0.4)'; rrect(ctx, Q.x, y, Q.w, KPK.chipH, 4); ctx.fill();
+    ctx.strokeStyle = hov ? KPK.col : 'rgba(201,168,90,0.7)'; ctx.lineWidth = 1; rrect(ctx, Q.x + 0.5, y + 0.5, Q.w - 1, KPK.chipH - 1, 4); ctx.stroke();
+    text(Q.label, Q.x + Q.w / 2, y + KPK.chipH / 2 + 0.4, Q.id === 'clear' ? '#ffb0a0' : '#ffe9a8', 7.5);
+  }
+  text(`${cards.length} ticked`, G.x + G.cols * G.cw - 6, KPK.chipY + KPK.chipH / 2, cards.length ? KPK.col : '#c9c1a8', 7.5, 'right');
+  // the cards
+  if (!list.length) text('No other cards to feed', G.x + G.cols * G.cw / 2, G.y + 80, '#c9c1a8', 8.5);
+  for (let i = 0; i < G.cols * G.rows; i++) {
+    const idx = m.scroll * G.cols + i, x = G.x + (i % G.cols) * G.cw, y = G.y + Math.floor(i / G.cols) * G.ch, w = G.cw - 6, h = G.ch - 6;
+    if (idx >= list.length) { ctx.strokeStyle = 'rgba(200,170,110,0.14)'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 3); ctx.stroke(); continue; }
+    const c = list[idx], on = m.sel.includes(c.uid);
+    drawCardArt(c, x, y, w, h, now, { small: true });
+    if (on) {
+      ctx.fillStyle = 'rgba(159,232,255,0.2)'; rrect(ctx, x, y, w, h, 3); ctx.fill();
+      ctx.strokeStyle = KPK.col; ctx.lineWidth = 1.4; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 3); ctx.stroke();
+      ctx.fillStyle = '#0e2a30'; ctx.beginPath(); ctx.arc(x + 7, y + 7, 5.6, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = KPK.col; ctx.lineWidth = 1; ctx.stroke(); text('✓', x + 7, y + 7.5, '#ffffff', 7.5);   // (top left: the rank stays readable top right)
     }
+    if (inUse(pr, c) > 0) { ctx.fillStyle = 'rgba(12,8,5,0.85)'; rrect(ctx, x + 2, y + h - 11, 26, 9, 3); ctx.fill(); text('DECK', x + 15, y + h - 6.4, '#ffd27a', 7); }
+    if (kpkLocked(pr, c) && typeof drawLockMark === 'function') drawLockMark(x + 1, y + 10);
+    if (idx === m.cur) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; rrect(ctx, x - 1.5, y - 1.5, w + 3, h + 3, 4); ctx.stroke(); }
   }
-}
-// ---- the end
-function omgFree(O) { for (const W of [O.world, window.GAME && GAME.world]) for (const h of (W && W.actors) || []) if (h.kind === 'player' && !h.omg && String(h.duelId || '').startsWith(O.id)) Object.assign(h, { duelLive: false, duelId: null }); }
-// what a win pays, on the winner's own save (the host's, or a friend's: net.js netRewards). Gives the words for the panel
-function omgPaid(game) {
-  const pr = game.profile, S = omgOf(pr), got = [`+${OMG.coins} summon coins`, `+${OMG.rtok} R coins`];
-  S.wins++; pr.coins = (pr.coins || 0) + OMG.coins; pr.rtok = (pr.rtok || 0) + OMG.rtok;
-  if (S.wins === 1 || Math.random() < OMG.cardAgain) { game.pickup({ kind: 'card', item: makeCard(OMG.sp, 9), force: true }); got.push('his card'); }
-  if (S.wins >= OMG.keyWins && !S.key) { S.key = true; S.on = true; got.push('the Crown Seal'); game.toast('Key item: the CROWN SEAL. While it is ON he stays away (bag, KEY page)', OMG.col); }
-  if (typeof logAdd === 'function') logAdd(game, `${OMG.name} defeated (${S.wins})`, OMG.col);
-  if (game.net && game.net.role === 'guest') { game.net.omgGot = got; game.net.profDirty = true; }
-  return got;
-}
-function omgOver(game, how) {
-  const O = game.omg, w = game.world, a = omgBody(O), pr = game.profile, S = omgOf(pr); if (!O || O.phase === 'over') return;
-  const p = omgActor(game, w, O.who);
-  if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; }
-  O.phase = 'over'; O.t = 0; O.how = how; S.wait = false; omgFree(O);
-  for (const x of [p, a]) if (x) Object.assign(x, { hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free', invuln: Math.max(x.invuln || 0, 2500) });
-  for (const k of ['pressure', 'silence', 'poison', 'burn']) for (const h of omgHeroes(w)) if (h.status) delete h.status[k];
-  if (a) Object.assign(a, { invuln: 1e9, duelLive: false, chiT: 0, kiSurge: false, cannonCharge: null });
-  if (how === 'won') {
-    // (each hunter who fought him, on their own save)
-    const mine = O.who === 'h' || O.hit.h, first = O.who === 'h' ? pr : omgProfOf(game, O.who) || pr, wins = omgWinsOf(first) + 1;
-    if (mine) O.got = omgPaid(game);
-    for (const G of netGuestList(game)) if (G.gid === O.who || O.hit[G.gid]) netShare(game, 'omg', 1, G.gid);
-    omgSay(O, wins >= OMG.keyWins ? 'Four times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
-    omgNews(game, `${OMG.short} has fallen!`);
-  } else omgSay(O, how === 'time' ? 'Enough for tonight. You last longer than most.' : 'Not yet. Get stronger. I will be back.');
-  game.save();
-}
-const omgWinsOf = pr => (pr && pr.omg && pr.omg.wins) || 0;
-// he lets you go: the hub, the title, a raid that ended. He tries again a few minutes later
-function omgGone(game) { const O = game.omg; if (!O) return; const S = game.profile && omgOf(game.profile); if (S && O.phase !== 'over') { S.wait = true; S.hold = OMG.again; } omgClear(game); }
-function omgClear(game) { const O = game.omg; if (!O) return; omgFree(O); for (const W of [O.world, game.world, game.outside]) if (W && W.actors) { W.actors = W.actors.filter(a => a.omg !== O.id); for (const h of omgHeroes(W)) if (h.status && h.status.pressure) { delete h.status.pressure; delete h.status.silence; } } if (O.bombFx) O.bombFx.dur = 0; game.omg = null; }
-
-// ---- his moves: his own brain (omegabrain.js), a path round walls from afar (invasion.js)
-function omgInput(w, a, dt) {
-  const G = window.GAME, O = G && G.omg, p = O && omgActor(G, w, O.who); if (!O || a.omg !== O.id || O.phase !== 'fight' || !p || p.dead || O.world !== w) return NO_INPUT;
-  const d = Math.hypot(p.x - a.x, p.y - a.y), moved = Math.hypot(a.x - (a.omgX ?? a.x), a.y - (a.omgY ?? a.y)), still = moved < 0.05 * dt / 16 && a.state === 'free'; a.omgX = a.x; a.omgY = a.y;
-  a.omgStuck = d > 60 && still ? (a.omgStuck || 0) + dt : 0; a.omgFar = d > 340 ? (a.omgFar || 0) + dt : 0;
-  if (a.omgStuck > 2200 || a.omgFar > 4000) { const q = omgSpot(w, p, 80); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: OMG.col }, { x: q.x, y: q.y, r: 22, t: 0, col: OMG.col }); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, omgStuck: 0, omgFar: 0 }); return NO_INPUT; }
-  // (far off or behind a wall: the path round, invasion.js; else he fights, omegabrain.js)
-  const B = O.brain, far = d > 175 || a.omgStuck > 500 || (B && !omkClear(w, a, p, B));
-  if (far && (a.state === 'free' || !B)) { if (B) B.t += dt; const q = invPathDir(w, a, p, O); return { mx: q.x, my: q.y, atk: false, spell: [false, false, false], fusion: false, dash: d > 200 && Math.random() < 0.004 }; }
-  return omgThink(w, a, p, O, dt);
-}
-{ const base = stepWorld; stepWorld = (w, dt, inputFor) => {
-  // (in the freeze of a hard blow keys are only looked at, not used: he doesn't think then)
-  const still = w.hitStop > 0, r = base(w, dt, a => (a && a.omg ? (still ? NO_INPUT : omgInput(w, a, dt)) : inputFor(a))), G = window.GAME;
-  if (G && w === G.world) try { if (!(G.net && G.net.role === 'guest')) { if (G.omg) omgTick(G, dt); else omgClock(G, dt); } } catch (e) { console.warn('martial god', e); omgClear(G); }
-  return r;
-}; }
-// (down to 1 HP: his own tick decides it, a moment later)
-{ const base = netDuelDown; netDuelDown = def => { const G = window.GAME, O = G && G.omg; if (O && def && String(def.duelId || '').startsWith(O.id)) return; return base(def); }; }
-// one blow of his, a Ki Bomb too, never takes more than OMG.blow of your health
-{ const base = dealDamage; dealDamage = (world, att, def, opts) => {
-  // (who has struck him, a card's helper for its owner: they have their share of the win, and he may strike back)
-  if (def && def.omg && att && !att.omg) {
-    const h0 = def.hp, r = base(world, att, def, opts), G = window.GAME, O = G && G.omg, by = att.kind === 'player' ? att : att.owner && att.owner.kind === 'player' ? att.owner : att.ally ? world.player : null;
-    if (O && O.id === def.omg && by && !by.heroPartner && def.hp < h0) O.hit[omgId(by)] = 1; return r;
+  const rowsAll = Math.ceil(list.length / G.cols);
+  if (rowsAll > G.rows) {   // a thin scroll bar right of the grid
+    const sx = G.x + G.cols * G.cw - 2, sh = G.rows * G.ch - 6, kh = Math.max(12, sh * G.rows / rowsAll), ky = G.y + (sh - kh) * (m.scroll / (rowsAll - G.rows));
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(ctx, sx, G.y, 3, sh, 1.5); ctx.fill(); ctx.fillStyle = 'rgba(255,233,168,0.7)'; rrect(ctx, sx, ky, 3, kh, 1.5); ctx.fill();
   }
-  if (!att || !att.omg || !def || def.kind !== 'player') return base(world, att, def, opts);
-  if (omgSpared(def)) return false;
-  const h0 = def.hp, r = base(world, att, def, opts), most = Math.round(def.maxHp * OMG.blow); if (h0 - def.hp > most) def.hp = Math.max(1, h0 - most); return r;
+  const it = list[m.cur], say = m.say && performance.now() - m.say.at < 2600 ? m.say : null;
+  if (say) text(say.s, G.x + G.cols * G.cw / 2 - 3, G.y + G.rows * G.ch + 5, say.col, 7.5);
+  else if (it) text(`${cardName(it)} · ${rankLabel(it)} · +${KI.gain(it)} Ki${inUse(pr, it) > 0 ? ' · in your deck' : ''}${kpkLocked(pr, it) ? ' · locked' : ''}`, G.x + G.cols * G.cw / 2 - 3, G.y + G.rows * G.ch + 5, '#e8e2cf', 7.5);
+  // the button
+  const Bt = KPK.btn, can = cards.length > 0 && plan && !plan.error;
+  if (m.confirm) text('PRESS AGAIN: ' + kpkCostLine(pr, cards), VW / 2, Bt.y - 9, '#ff9a8a', 7.5);
+  popupButton({ ...Bt, label: m.confirm ? 'PRESS AGAIN TO FEED' : `ENHANCE${cards.length ? ' ×' + cards.length : ''}${TOUCH && TOUCH.on ? '' : '  [Space]'}`, primary: can, danger: m.confirm, armed: m.confirm, col: KPK.col }, now);
+  if (!(TOUCH && TOUCH.on)) text('click / Enter: tick a card · 1: rank F–D · 2: duplicates · 3: clear · Space: enhance · Esc: back', VW / 2, B.y + B.h + 8, '#c9c1a8', 7);
+}
+// toasts wait while this screen is up, as at the altar (they sat over the quick buttons); the FEED? panel still draws
+{ const base = drawToasts; drawToasts = (dt, ...a) => {
+  const g = window.GAME; if (!(g && g.menu && g.menu.type === 'kipick')) return base(dt, ...a);
+  const T = g.toasts; g.toasts = []; try { return base(dt, ...a); } finally { T.forEach(t => { t.t += dt; }); g.toasts = T.concat(g.toasts); }
 }; }
-// the hub and the title let him go
-for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base = GAME[k]; if (typeof base === 'function') GAME[k] = function (...a) { if (this.omg) omgGone(this); return base.apply(this, a); }; }
-
-// ---- the key item (raidtrader.js KEY page)
-{ const base = rtrKeyList; rtrKeyList = pr => {
-  const L = base(pr), O = pr.omg; if (!O || !O.key) return L;
-  L.push({ id: 'crownseal', name: 'Crown Seal', col: OMG.col, gem: '♛', line: `${O.on ? 'ON · he stays away' : 'OFF · he may come'} · Enter: switch`, desc: `${OMG.short}'s own seal. ON keeps him from your world. Rival invaders can still come.`,
-    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he comes at nightfall', OMG.col); game.save(); } });
-  return L;
+if (typeof BG_MENU_FULL !== 'undefined') BG_MENU_FULL.add('kipick');   // (it covers the whole screen: no ground painting behind it)
+MAIN_MENU_UPDATE.kipick = (g, m, d) => updateKiPick(g, m, d);
+MAIN_MENU_DRAW.kipick = (g, m, n) => drawKiPick(g, m, n);
+// THE ALTAR'S WAY IN: with a Ki card in the MERGE slots, K or the PICK MANY button (where PROTECT sits for a merge) opens the screen
+const KPK_ALTAR = { x: 396, y: 240, w: 132, h: 14 };
+const kpkAltarBase = (pr, m) => { if (m.result || m.fail || m.anim > 0 || m.guide || (typeof ZASK !== 'undefined' && ZASK.cur)) return null; const kp = kiPlan(m.sel.map(u => pr.cards.find(c => c.uid === u)).filter(Boolean)); return kp && kp.base && kp.base.tier < 9 ? kp.base : null; };
+{ const base = updateFusion; updateFusion = (game, m, dt) => {
+  const b = game.profile && kpkAltarBase(game.profile, m);
+  if (b && (hit('KeyK') || clicked(KPK_ALTAR.x, KPK_ALTAR.y, KPK_ALTAR.w, KPK_ALTAR.h))) {
+    const v = kiPickMenu(game, b, m); v.sel = m.sel.filter(u => u !== b.uid); m.confirm = false; game.openMenu(v); return;
+  }
+  return base(game, m, dt);
+}; }
+{ const base = drawFusion; drawFusion = (game, m, now) => {
+  base(game, m, now);
+  const b = game.profile && kpkAltarBase(game.profile, m); if (!b) return;
+  const A = KPK_ALTAR, hov = hovered(A.x, A.y, A.w, A.h);
+  ctx.fillStyle = hov ? '#2a6a8a' : '#1e4a62'; rrect(ctx, A.x, A.y, A.w, A.h, 4); ctx.fill();
+  ctx.strokeStyle = `rgba(159,232,255,${0.6 + 0.3 * Math.sin(now / 300)})`; ctx.lineWidth = 1; rrect(ctx, A.x + 0.5, A.y + 0.5, A.w - 1, A.h - 1, 4); ctx.stroke();
+  text(TOUCH && TOUCH.on ? 'PICK MANY' : 'PICK MANY  [K]', A.x + A.w / 2, A.y + A.h / 2 + 0.4, '#e8faff', 7.5);
 }; }
 
-// ---- drawing: the waves, the beam he falls in, his words and the fight's panel
-function omgRing(w, x, y, R) { w.fx.push({ omgwave: true, x, y, R, t: 0, dur: Math.round(R / OMG.waveSpd * 1000) }); }
-{
-  const base = drawFx;
-  drawFx = function (f) {
-    if (!f || !f.omgwave) return base.apply(this, arguments); if (f.t < 0) return;
-    const r = f.t / 1000 * OMG.waveSpd, al = Math.min(1, (1 - f.t / f.dur) * 2.2); if (r < 4 || al <= 0) return;
-    ctx.save();
-    for (const [dr, col, k, gap] of [[3, '#1a0f04', 0.6, 2.2], [1, '#fff4d0', 0.9, 2.2], [-1, OMG.col, 0.9, 2.2], [-3, OMG.dark, 0.8, 2.2], [-9, OMG.col, 0.35, 5], [-16, OMG.dark, 0.25, 8]]) {
-      const q = r + dr; if (q < 4) continue; const n = Math.ceil(Math.PI * 2 * q / gap); let px = null, py = null; ctx.globalAlpha = al * k; ctx.fillStyle = col; ctx.beginPath();
-      for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, x = Math.round((f.x + Math.cos(t) * q) / 2) * 2, y = Math.round((f.y + Math.sin(t) * q * 0.72) / 2) * 2; if (x === px && y === py) continue; px = x; py = y; ctx.rect(x, y, 2, 2); }
-      ctx.fill();
-    }
-    ctx.restore();
-  };
+;
+// ==== js/onlineraid.js ====
+'use strict';
+// ONLINE RAID (2026-12-22, the user: "Replace coop with online raid play up to 4 people to defeat a boss as fast as possible this
+// will require alot of net stability, when entering online raid drop down in a room waiting for 3 other people to drop in").
+// Their choices: online co-op is gone (the hub's ONLINE tile is ONLINE RAID); rooms take strangers only (no codes); the gate opens
+// when 4 are READY, or after 15 s of waiting the host may start with 2 or 3; one new raid-only boss, The Ashen Behemoth;
+// each clear pays 2 Raid tokens (R; ORAID.pay). In the room everyone walks about freely ("able to walk around in the waiting room").
+// It runs on the online play of net.js and netlink.js: the HOST's game runs the room and the fight, the others see it and send
+// their keys. tools/serve.py matches the rooms (/net/raidfind, raidopen, raidcount, raidrec).
+//   ROOM    the raid arena's court. Four pads: each hunter drops onto theirs in a beam of light. READY (Y, or the button).
+//   FIGHT   the boss in the same arena. A clock counts up; the party panel shows each hunter's health and damage dealt.
+//           A fallen hunter stays down until a friend holds Enter beside them (or a Revive Card: the Raid Trader). All down:
+//           the raid is lost. The boss falls: everyone +2 R, the clear time, the week's record.
+//   AFTER   back in the room with the same party, ready for another go.
+// (solo: the user, 2026-12-22: "let solo start after 45 seconds": a lone hunter may START ALONE after 45 s; 2 or 3 still wait 60 s. 2026-12-24, the user: "Raid timer 15 seconds": both are 15 s now)
+const ORAID = { pay: 2, resumeWait: 12000, take: 6000, takeBrb: 25000, turn: 2500, quiet: 2500, line: 2200, wait: 15000, solo: 15000, soloHold: 15000, min: 1, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 720000, hpX: 4, addHp: 0.003, hear: 8000, own: 20000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
+  fadeOut: 450, fadeIn: 700 };
+// (take: a host silent this long loses the room to the next hunter; takeBrb: one whose phone said they only stepped away for a moment;
+// turn: each hunter's turn to take it after the one before; quiet: silence shown on screen; line: no answer from the server for this
+// long is this hunter's own signal, and then nobody 'left')
+const OR_BOSS = { id: 'ash', sp: '001', name: 'The Ashen Behemoth', el: 'ice', col: '#5ae8d8', h: 67, scale: 1.9, hp: 60, atk: 0.1 };   // (2026-12-22: 2.4 -> 1.9, the user: "to much on screen")
+const OR_PADS = [[12, 17], [15, 17], [18, 17], [21, 17]];   // (tiles: under ARENA2's two start marks and between them)
+const orPadXY = i => ({ x: OR_PADS[i][0] * T + 8, y: OR_PADS[i][1] * T + 8 });
+// (the arena's start marks: under the pads, two rows further down the pit, the boss five rows above the pads)
+const orMarkXY = i => ({ x: OR_PADS[i][0] * T + 8, y: (OR_PADS[i][1] + 2) * T + 8 });
+// (2026-12-23, the user: "x4 the boss health": ORAID.hpX. Clear times start again with it, S.x: nobody could beat one from the old
+// boss; the old best is kept in S.bestX1. The boss rages after 12 min instead of 5, and its adds are as tough as before, ORAID.addHp)
+const orState = pr => { const S = pr.oraid || (pr.oraid = { clears: 0, best: 0, last: null, x: ORAID.hpX }); if (S.x !== ORAID.hpX) { if (S.best) S.bestX1 = S.best; S.best = 0; S.x = ORAID.hpX; } return S; };
+// THE ROOMS' LOOK (2026-12-22, the user: "the maps look awful", then picked Szadi art's free packs, brighter level B): the
+// waiting room is a castle hall (Rogue Fantasy Castle), the arena a crypt (Rogue Fantasy Catacombs), each one picture the
+// court's size made by tools/build_szadi_rooms.py (assets/raid, credit in its LICENSE.txt). The court map stays under them
+// for its size, but its walls are redrawn to the pictures' floor (tiles x 3-30, rows 8-22) and its statue and braziers go.
+const OR_LOOK = { room: 'assets/raid/room_castle.png', arena: 'assets/raid/room_crypt.png', floor: { x0: 3, x1: 30, y0: 8, y1: 22 }, drop: ['039', '100'], map: null, cv: {} };
+function orMap() {
+  if (OR_LOOK.map) return OR_LOOK.map;
+  const M0 = typeof evilCourtMap === 'function' ? evilCourtMap() : MAPS.arena2, F = OR_LOOK.floor, solid = M0.solid.slice();
+  for (let y = 0; y < M0.h; y++) for (let x = 0; x < M0.w; x++) solid[y * M0.w + x] = x < F.x0 || x > F.x1 || y < F.y0 || y > F.y1 ? 1 : 0;
+  return (OR_LOOK.map = Object.assign({}, M0, { solid }));
 }
-// what the panel shows: the same on the host's screen and on a friend's
-function omgView(game) {
-  const O = game.omg;
-  if (O) { const a = omgBody(O); return { phase: O.phase, how: O.how, say: O.say, lv: O.lv, got: O.got, k: a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, left: Math.max(0, OMG.time - (O.clock || 0)) }; }
-  const N = game.net, V = N && N.role === 'guest' && !N.lost ? N.omg : null; if (!V) return null;
-  const now = performance.now();
-  return { phase: V.ph, how: V.how, say: V.say ? { s: V.say[1], t: now - N.omgSayAt } : null, lv: V.lv, got: N.omgGot, k: V.k / 1000, left: Math.max(0, V.l * 1000 - (V.ph === 'fight' ? now - N.omgAt : 0)) };
+// the room's or the arena's picture as a canvas, once it has loaded (till then the world keeps what it had, and takes the
+// picture the moment it arrives, if it is still that room)
+function orLookBg(w, which) {
+  if (OR_LOOK.cv[which]) { w.bg = OR_LOOK.cv[which]; return; }
+  const im = img(OR_LOOK[which]); if (!im) return;
+  const make = () => { if (!im.naturalWidth) return null; const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); return (OR_LOOK.cv[which] = c); };
+  if (im.complete && make()) { w.bg = OR_LOOK.cv[which]; return; }
+  im.addEventListener('load', () => { const c = OR_LOOK.cv[which] || make(); if (c && !!w.oraArena === (which === 'arena') && w.rift && w.rift.oraid) w.bg = c; }, { once: true });
 }
-function omgPanel(game, now) {
-  const O = omgView(game); if (!O) return; resetView(); const x = VW / 2, W = 262, W0 = game.world, me = W0.player, boss = !!W0.rift || W0.actors.some(a => a.boss && !a.dead && me && Math.hypot(a.x - me.x, a.y - me.y) < 420), room = !!W0.interior || boss;   // (indoors the panel goes to the top: a small room is fought in where it stands; so it does with a boss about, whose own bar is down there)
-  // his words, a strip as the God of War's is
-  if (O.say && O.say.t < 5200) {
-    const t = O.say.t, a = Math.min(1, t / 300, (5200 - t) / 500), y = boss ? 102 : room ? 72 : VH - 136, wd = Math.min(VW - 40, Math.max(200, textW(O.say.s, 8) + 28)); ctx.save(); ctx.globalAlpha = Math.max(0, a);
-    ctx.fillStyle = 'rgba(16,10,4,0.92)'; rrect(ctx, x - wd / 2, y - 12, wd, 32, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,63,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, x - wd / 2 + 0.5, y - 11.5, wd - 1, 31, 4); ctx.stroke();
-    text(OMG.name.toUpperCase(), x, y - 2, OMG.col, 7.5); text(O.say.s, x, y + 11, '#fff4d8', 8); ctx.restore();
-  }
-  if (O.phase === 'omen') return;
-  const y = boss ? 50 : room ? 20 : VH - 92, h = 38, p = game.world.player; if (!p) return;
-  ctx.fillStyle = 'rgba(16,10,4,0.86)'; rrect(ctx, x - W / 2, y - 9, W, h, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,63,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - W / 2 + 0.4, y - 8.6, W - 0.8, h - 0.8, 4); ctx.stroke();
-  if (O.phase === 'over') { text(O.how === 'won' ? (O.got ? 'YOU BEAT THE MARTIAL GOD' : 'THE MARTIAL GOD HAS FALLEN') : O.how === 'time' ? 'HE LEAVES, UNDEFEATED' : 'HE WAS STRONGER TONIGHT', x, y + 1, O.how === 'won' ? OMG.col : '#ffb0a0', 9.5); text(O.how === 'won' ? (O.got ? O.got.join(' · ') : 'Strike him yourself for a share of the win') : 'Nothing lost. He comes again tomorrow night', x, y + 17, '#fff4d8', 7.5); return; }
-  text(OMG.name, x - W / 2 + 8, y - 1, OMG.col, 7.5, 'left'); text(`Lv ${O.lv} · ??? regressions`, x + W / 2 - 8, y - 1, '#f0e0b8', 7, 'right');
-  const k = O.k, safe = O.phase !== 'fight';
-  ctx.fillStyle = '#3a2e1a'; ctx.fillRect(x - W / 2 + 8, y + 7, W - 16, 5); ctx.fillStyle = safe ? '#9a9a9a' : '#e8a83a'; ctx.fillRect(x - W / 2 + 8, y + 7, Math.round((W - 16) * k), 5);
-  if (safe) text(O.phase === 'fall' ? 'HE IS COMING' : 'INVINCIBLE · he is gathering power', x, y + 21, Math.sin(now / 300) > 0 ? '#ffffff' : '#ffe9a8', 7.5);
-  else { const s = Math.max(0, Math.ceil(O.left / 1000)); text(`You ${Math.round(100 * p.hp / Math.max(1, p.maxHp))}%  ·  him ${Math.round(100 * k)}%  ·  ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, x, y + 21, '#fff4d8', 7.5); }
+// a raid world (the host's, or a friend's copy) dressed as the room or the arena: the redrawn walls, no court statue or braziers
+function orDress(w, which) {
+  const M = orMap(); w.map = M; w.blocked = blockedFn(w); w.tileSolid = (x, y) => mapSolidAt(M, x, y);
+  w.objects = w.objects.filter(o => !OR_LOOK.drop.includes(String(o.bank))); w._grid = null;
+  orLookBg(w, which);
 }
-{ const base = drawCannonWords; drawCannonWords = (w, now, ...r) => { const q = base(w, now, ...r); try { const G = window.GAME; if (G && G.scene === 'world' && !G.menu && omgView(G)) omgPanel(G, now); } catch (e) {} return q; }; }
+// (2026-12-22, raid update item 9: the RAID DAMAGE board) the most damage this hero dealt in one raid fight, won or lost: S.dmg
+function orDmgRec(game, d) { const S = orState(game.profile), v = Math.round(+d || 0); if (v > (S.dmg || 0)) { S.dmg = v; return true; } return false; }
+const orIn = game => { const w = game && game.world; return !!(w && w.rift && w.rift.oraid); };
+const orHost = game => !!(game.net && game.net.role === 'host' && game.net.oraid);
+// the rooms this game has hosted or left in the last moments: never matched into again (orFindMenu)
+const orOwnList = S => (Array.isArray(S.own) ? S.own : []);
+const orOwnRooms = pr => orOwnList(orState(pr)).filter(o => Date.now() - o.at < ORAID.own).map(o => o.room);
+const orOwnRoom = (S, room) => { S.own = orOwnList(S).filter(o => o.room !== room && Date.now() - o.at < ORAID.own).concat({ room, at: Date.now() }); };
+const orFmt = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-// ---- ONLINE: what each picture tells a friend of him (net.js netSnapshot): how it stands, and now and then who he is
+// ---- FINDING A ROOM (the hub's ONLINE RAID tile)
+function orFindMenu() { return { type: 'orfind', t: 0, msg: 'Looking for a raid room…', busy: false }; }
+function orFind(game, m) {
+  if (m.busy) return; m.busy = true; m.msg = 'Looking for a raid room…';
+  const last = orState(game.profile).last, back = last && Date.now() - last.at < ORAID.padHold && !orOwnRooms(game.profile).includes(last.room) ? last.room : '';
+  // (never back into the room this game was hosting a moment ago: the server may not have heard yet that it closed)
+  const own = orOwnRooms(game.profile), not = own.length ? '&not=' + own.join(',') : '';
+  const ask = q => netApi('raidfind?' + q + not + '&pv=' + NET_PROTO.v + '&pmin=' + NET_PROTO.min);
+  // (a hunter who just lost their connection goes back to their own room first, fight or not)
+  (back ? ask('want=' + back).catch(() => ask('x=1')) : ask('x=1')).then(r => {
+    if (game.menu !== m) return;
+    m.msg = r.back ? 'Back to your room…' : `Found a room with ${r.n} hunter${r.n === 1 ? '' : 's'} · dropping in…`;
+    orState(game.profile).last = { room: r.room, at: Date.now() }; game.save();
+    setTimeout(() => { location.href = zchHref(`index.html?join=${r.room}&seed=${r.seed}&raid=1`); }, 500);
+  }).catch(e => {
+    if (game.menu !== m) return;
+    if (e === 404) orOpenRoom(game, m);
+    else { m.busy = false; m.msg = srvBase() ? `${srvHost()} did not answer · trying again…` : 'The game server did not answer · trying again…'; m.retry = 4000; }
+  });
+}
+function updateOrFind(game, m, dt) {
+  m.t += dt;
+  if (hit('Escape') || hit('Backspace') || clicked(VW / 2 - 50, 222, 100, 18)) { game.closeMenu(); return; }
+  if (!m.started) { m.started = true; orFind(game, m); }
+  if (m.retry != null && (m.retry -= dt) <= 0) { m.retry = null; orFind(game, m); }
+}
+function drawOrFind(game, m, now) {
+  ctx.fillStyle = 'rgba(8,5,3,0.84)'; ctx.fillRect(0, 0, VW, VH);
+  const B = { x: VW / 2 - 150, y: 120, w: 300, h: 126 };
+  ctx.fillStyle = 'rgba(40,26,17,0.96)'; rrect(ctx, B.x, B.y, B.w, B.h, 8); ctx.fill();
+  ctx.strokeStyle = hexA(OR_BOSS.col, 0.8); ctx.lineWidth = 1.2; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 8); ctx.stroke();
+  goldText('ONLINE RAID', VW / 2, B.y + 20, 13, { spacing: 1 });
+  text(m.msg, VW / 2, B.y + 48, '#e8e2cf', 8);
+  for (let i = 0; i < 4; i++) { const on = Math.floor(now / 260) % 4 === i; ctx.fillStyle = on ? OR_BOSS.col : 'rgba(200,190,170,0.3)'; ctx.fillRect(VW / 2 - 21 + i * 12, B.y + 66, 6, 6); }
+  text('Up to four hunters race one boss · strangers only', VW / 2, B.y + 86, '#c9c1a8', 7);
+  popupButton({ x: VW / 2 - 50, y: 222, w: 100, h: 18, label: 'CANCEL  [Esc]' }, now);
+}
+
+// ---- HOSTING: no open room anywhere, so this hunter opens one and waits in it
+function orOpenRoom(game, m) {
+  const pr = game.profile; m.msg = 'No open room · opening one…'; netDataPaths();
+  netApi('host', { seed: WORLD_SEED, profile: pr }).then(r => {
+    if (game.menu !== m) { netApi('leave?room=' + r.room, {}).catch(() => {}); return; }
+    game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, oraid: true };
+    addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + N.room))); });
+    orState(pr).last = null;
+    game.closeMenu(); game.goTown('home'); orEnterRoom(game);
+  }).catch(() => { if (game.menu !== m) return; m.busy = false; m.msg = 'Could not open a room · trying again…'; m.retry = 4000; });
+}
+// the raid arena's court, with its four pads (the same on every computer: the recipe carries 'court')
+function orRoomWorld() {
+  const w = mapWorld('arena2');
+  w.rift = { oraid: true }; orDress(w, 'room');
+  w.netRecipe = Object.assign({}, w.netRecipe, { court: 1 });
+  w.name = 'Raid Room'; w.portals = [];
+  for (let i = 0; i < 4; i++) { const P = orPadXY(i); w.objects.push({ ground: true, x: P.x, y: P.y, bottom: P.y, orPad: i, draw: (o, now) => orDrawPad(o, now) }); }
+  return w;
+}
+function orEnterRoom(game, rs) {
+  const outside = game.world, p = outside.player, w = orRoomWorld(), P = orPadXY(0);
+  const from = { x: p.x, y: p.y + 18 };   // (the way back out, taken before the move, as raids.js does)
+  const party = outside.actors.filter(a => a === p || (a.ally && a.owner === p)); outside.actors = outside.actors.filter(a => !party.includes(a));
+  for (const a of party) { a.x = P.x + (a === p ? 0 : rand(-14, 14)); a.y = P.y + (a === p ? 0 : 12); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); w.actors.push(a); }
+  p.z = 150; orBeam(w, P.x, P.y);
+  w.player = p; w.from = from;
+  w.onKill = q => { if (q.oraidBoss) return; onMonsterKill(game, w, q); };
+  w.onPlayerDown = () => {};   // (the host falls like anyone: a friend's hand, a Revive Card, or the whole party down)
+  w.oraid = { ph: 'wait', since: performance.now(), ready: {}, pads: { h: 0 }, held: {}, dmg: {}, t0: 0, cd: 0, msgT: 0, rec: null, recT: 0, mergeT: ORAID.mergeEvery };
+  // (taken over from a host who left mid-fight: the fight carries on once the party is back, orTakeBoot)
+  if (rs && rs.ph === 'fight') { w.oraid.resume = Object.assign({}, rs, { at: performance.now() }); w.oraid.mergeT = 1e9; }
+  else if (rs) w.oraid.mergeT = 30000;
+  game.outside = outside; game.world = w; orFadeHook(); orLeaveHook(game); orWarm(game);
+  { const S = orState(game.profile); if (game.net) orOwnRoom(S, game.net.room); } try { sessionStorage.removeItem('zch_or_try'); } catch (e) {}
+  game.toast(rs ? 'You took the raid room over · the others are coming back' : 'RAID ROOM · walk about while hunters drop in · Y: ready', OR_BOSS.col);
+  orListing(game);
+}
+// a beam of light where a hunter lands (small and brief: a calm game)
+function orBeam(w, x, y) {
+  w.bolts.push({ x1: x, y1: y - 170, x2: x, y2: y, t: 0, dur: 520, seed: Math.random() * 1000, w: 2.6, col: '#c8fff6' });
+  w.rings.push({ x, y, r: 22, t: -380, col: OR_BOSS.col });
+}
+// the room's place on the server's list: open while waiting with room to spare
+function orListing(game) {
+  const N = game.net, w = game.world; if (!N || N.role !== 'host' || !N.oraid || !w || !w.oraid) return;
+  const n = 1 + Object.keys(N.guests).length, open = w.oraid.ph === 'wait' && n < ORAID.max;
+  const key = `${open}|${n}`; if (N.orList === key) return; N.orList = key;
+  netApi('raidopen?room=' + N.room, { open, n, seed: WORLD_SEED }).catch(() => { N.orList = null; });
+}
+// a pad: a stepped ring of light on the court, brighter when its hunter is READY
+function orDrawPad(o, now) {
+  const V = orView(window.GAME); if (!V) return;
+  const pid = Object.keys(V.pads).find(k => V.pads[k] === o.orPad), on = pid && V.ready[pid], x = Math.round(o.x), y = Math.round(o.y);
+  const col = pid ? (on ? '#8fffd0' : OR_BOSS.col) : '#d8c8a8', a = pid ? 0.85 + 0.15 * Math.sin(now / 400 + o.orPad) : 0.55;
+  // (stepped pixel rows: a flat oval of light, never a smooth shape)
+  const rows = [[8, -4], [13, -3], [16, -2], [17, -1], [17, 0], [16, 1], [13, 2], [8, 3]];
+  ctx.save();
+  ctx.globalAlpha = a * 0.3; ctx.fillStyle = col; for (const [hw, r] of rows) ctx.fillRect(x - hw, y + r, hw * 2, 1);
+  ctx.globalAlpha = a; ctx.fillStyle = '#1a2a2a'; for (const [hw, r] of rows) { ctx.fillRect(x - hw - 1, y + r, 1, 1); ctx.fillRect(x + hw, y + r, 1, 1); }
+  ctx.fillStyle = col; for (const [hw, r] of rows) { ctx.fillRect(x - hw, y + r, 2, 1); ctx.fillRect(x + hw - 2, y + r, 2, 1); }
+  ctx.fillRect(x - 8, y - 4, 16, 1); ctx.fillRect(x - 8, y + 3, 16, 1);
+  ctx.restore();
+}
+// ---- THE HOST'S ROOM, each frame
+function orTick(game, w, dt) {
+  const N = game.net, R = w.oraid; if (!R) return;
+  w.actors = w.actors.filter(a => !a.remove);
+  if (!N || N.role !== 'host' || N.taken) return;   // (taken: another hunter runs this fight now, orTaken)
+  const now = performance.now(), heroes = orHeroes(game, w), n = heroes.length;
+  // (a hunter's pad is theirs while they are in, and kept a minute for one who lost their connection: orGuestJoined)
+  for (const k of Object.keys(R.pads)) if (k !== 'h' && !N.guests[k]) { const G = R.held[k]; if (!G) delete R.pads[k]; }
+  for (const k of Object.keys(R.ready)) if (k !== 'h' && !N.guests[k]) delete R.ready[k];
+  for (const k of Object.keys(R.held)) if (now - R.held[k].at > ORAID.padHold) delete R.held[k];
+  if ((R.recT -= dt) <= 0) { R.recT = ORAID.recEvery; orFetchRec(R); }
+  orListing(game);
+  if (R.ph !== 'fight') orSafe(game, w, heroes, dt);
+  // (the gate opened: the screen darkens, then the party is in the arena and the boss stands up: orToArena)
+  if (R.ph === 'wait' && R.goAt) {
+    if (now - R.goAt >= ORAID.fadeOut) { const Z = R.goZ; R.goAt = 0; R.goZ = null; orStartFight(game, w, orHeroes(game, w), Z); }
+    return;
+  }
+  if (R.ph === 'wait' && R.resume) {
+    const Z = R.resume, back = heroes.filter(h => Z.names.includes(h.name)).length;
+    if (back >= Math.max(1, Z.names.length) || now - Z.at > ORAID.resumeWait) { R.resume = null; R.mergeT = ORAID.mergeEvery; R.goAt = now; R.goZ = Z; }
+    return;
+  }
+  if (R.ph === 'wait') {
+    // (a lone host looks for a room with more hunters every few seconds and moves into it, so two never wait apart)
+    // (not once a lone hunter's own start is counting down)
+    if (n === 1 && !(R.cd > 0) && !R.go && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
+    const all = n > 0 && heroes.every(h => R.ready[h.pid]);
+    if (R.cd > 0) {
+      if (!all || n < ORAID.min) { R.cd = 0; orSay(game, 'Someone is not ready · the countdown stops'); }
+      else if ((R.cd -= dt) <= 0) { R.cd = 0; R.goAt = now; }
+    } else if (all && n >= ORAID.max) { R.cd = ORAID.count; orSay(game, 'Four hunters ready · the gate opens in 3'); }
+    else if (all && n >= ORAID.min && R.go) { R.cd = ORAID.count; orSay(game, n === 1 ? 'Ready alone · the gate opens in 3' : `${n} hunters ready · the gate opens in 3`); }
+    R.go = false;
+  } else if (R.ph === 'fight') {
+    const m = w.orBoss;
+    // a fallen host is stood up by a friend holding Enter beside them (net.js gives the guests the same: netReviveTick)
+    const p = w.player; if (p && p.dead) { p.label = netName(game.profile); netReviveTick(game, w, p, dt); }
+    if (m && (m.dead || m.hp <= 0)) { orWon(game, w, heroes); return; }
+    if (heroes.length && heroes.every(h => h.a.dead || h.a.hp <= 0)) { orLost(game, w); return; }
+    if (!R.rage && now - R.t0 > ORAID.enrage && m) { R.rage = true; m.atk *= 2; m.kitHaste = RAID.haste * 1.5; w.flash = { t: 0, dur: 600, col: '#ff5a5a' }; orSay(game, `${OR_BOSS.name} ENRAGES · double damage`); }
+    if ((R.addT -= dt) <= 0 && m) { R.addT = ORAID.adds; orAdds(game, w, m, n); }
+  } else if (R.ph === 'won' || R.ph === 'lost') {
+    if ((R.backT -= dt) <= 0) orBackToRoom(game, w);
+  }
+}
+// SAFE OUT OF THE FIGHT (2026-12-23, the user: "im at 0 health in raid room and cant do anything": a burn from the fight went on
+// after the way back had filled their health, and the waiting room had no way to stand up). Once it is won or lost, and in the
+// waiting room: debuffs go, no blow lands (the dealDamage wrapper below), and whoever is down in the room is up again in a moment.
+let orBadKeys = null;   // (debuffs.js loads later: its list is read on first use)
+function orSafe(game, w, heroes, dt) {
+  const R = w.oraid; orBadKeys = orBadKeys || DB_OLD_KEYS.concat(Object.keys(DEBUFFS));
+  for (const h of heroes) {
+    const a = h.a; if (a.duelLive) continue;
+    if (a.status) for (const k of orBadKeys) if (a.status[k]) delete a.status[k];
+    if (R.ph !== 'wait' || !(a.dead || a.dying || a.hp <= 0)) { a.orDownT = 0; continue; }
+    if ((a.orDownT = (a.orDownT || 0) + dt) < 1200) continue;
+    a.orDownT = 0; Object.assign(a, { dead: false, dying: false, hp: a.maxHp, mp: a.maxMp, z: 0, vz: 0, coopDown: 0, invuln: 1500 }); orPlace(w, h, a.x, a.y, true);
+  }
+}
+// everyone in the room: the host and each friend, with their id (pid: 'h' or a guest's gid)
+function orHeroes(game, w) {
+  const out = [], p = w.player; if (p) out.push({ pid: 'h', a: p, name: netName(game.profile) });
+  for (const G of netGuestList(game)) { const a = netGuestActor(w, G.gid); if (a) out.push({ pid: G.gid, a, name: netName(G.prof), G }); }
+  return out;
+}
+function orSay(game, s) { const w = game.world; if (w && w.oraid) { w.oraid.say = { s, at: performance.now(), n: (w.oraid.say ? w.oraid.say.n : 0) + 1 }; } game.toast(s, OR_BOSS.col); }
+function orFetchRec(R) { netApi('raidrec?x=' + ORAID.hpX).then(r => { R.rec = r && r.x === ORAID.hpX ? r : null; }).catch(() => {}); }
+// how long a room waits before its host may start short of four: 15 s, alone or with two or three (2026-12-24)
+// (the user, 2026-12-23: "when solo you can just replay if you want to no need to wait": after a raid fought alone, at once, until
+// another hunter drops in)
+const orStartAfter = (n, R) => (n === 1 ? (R && R.solo ? 0 : ORAID.solo) : ORAID.wait);
+// THE SOLO REPLAY: FIGHT AGAIN (G) on the result of a raid fought alone. The hero goes back through the room (loot picked up, health
+// full) with the 3-second count already running; Y there still stops it
+const orSoloEnd = game => { const N = game.net, w = game.world; return !!(N && N.role === 'host' && w && w.oraid && w.oraid.n === 1 && !Object.keys(N.guests).length); };
+function orAgain(game) { const R = game.world.oraid; if (!R || R.again || !R.solo || (R.ph !== 'won' && R.ph !== 'lost')) return; R.again = true; R.backT = Math.min(R.backT, ORAID.fadeOut); }
+function orMerge(game, w) {
+  const N = game.net; if (!N || N.orMerging) return; N.orMerging = true;
+  netApi(`raidfind?not=${N.room}&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
+    N.orMerging = false; const R = w.oraid;
+    if (game.net !== N || !R || R.ph !== 'wait' || Object.keys(N.guests).length) return;
+    // (only into a room that has waited longer, or has more hunters: two lone hosts never swap into each other's rooms)
+    if (r.n < 2 && !(r.room < N.room)) return;
+    game.toast('Another raid room has hunters waiting · moving you there', OR_BOSS.col);
+    N.orLeaving = true; netApi('leave?room=' + N.room, {}).catch(() => {});
+    orState(game.profile).last = { room: r.room, at: Date.now() }; game.save();
+    setTimeout(() => { location.href = zchHref(`index.html?join=${r.room}&seed=${r.seed}&raid=1`); }, 400);
+  }).catch(() => { N.orMerging = false; });
+}
+// THE FIGHT: the boss stands up in the court; its health is four times (ORAID.hpX) the solo raid's for each hunter there, so a party of four needs
+// four times the blows, shared out: how fast it falls is up to the hunters
+function orStartFight(game, w, heroes, Z) {
+  const R = w.oraid, P = orPadXY(0), Q = orPadXY(3), x = (P.x + Q.x) / 2, y = (ARENA2.p1[1] - 4) * T + 8;   // (one row lower than before the arena: clear of the raid's bar)
+  orToArena(game, w, heroes);   // (another place: the waiting room stays as it was for after)
+  const avgHp = heroes.reduce((s, h) => s + (h.a.maxHp || 100), 0) / Math.max(1, heroes.length);
+  let hp = 0; for (const h of heroes) hp += raidBossHp(h.a, OR_BOSS) * ORAID.hpX;
+  const m = makeMonster(OR_BOSS.sp, 9, x, y);
+  Object.assign(m, { boss: true, oraidBoss: true, heavy: true, aggro: true, label: OR_BOSS.name, h: OR_BOSS.h, scale: OR_BOSS.scale, home: { x, y },
+    maxHp: Math.round(hp), atk: avgHp * OR_BOSS.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: OR_BOSS.sp, tier: 9 }) });
+  m.hp = m.maxHp; m.ai.cast = 6000; giveKit(m, 'sovereign'); m.label = OR_BOSS.name; m.kitHaste = RAID.haste;
+  if (m.passives) delete m.passives.evade;   // (it never dodges: see THE STEADY BOSS below)
+  // (2026-12-23, the user: "when boss explodeds it insta kills me": 6 in 10 bosses rolled the Death Burst passive, combat.js kill,
+  // which hits for a share of the BOSS's own health. It never has it)
+  if (m.passives) delete m.passives.burst;
+  w.actors.push(m); w.orBoss = m; w.raidBoss = m;
+  Object.assign(R, { ph: 'fight', t0: performance.now(), dmg: {}, rage: false, addT: ORAID.adds, cd: 0, n: heroes.length, names: Object.fromEntries(heroes.map(h => [h.pid, h.name])) });
+  for (const h of heroes) R.dmg[h.pid] = 0;
+  if (Z) {   // (carried on: the boss's health as a share of the new party's, the clock and each hunter's damage)
+    m.hp = Math.max(1, Math.round(m.maxHp * clamp(Z.frac, 0.01, 1))); R.t0 = performance.now() - (Z.t || 0);
+    for (const h of heroes) R.dmg[h.pid] = (Z.dmg && Z.dmg[h.name]) || 0;
+    orSay(game, `The fight carries on · ${OR_BOSS.name} at ${Math.round(Z.frac * 100)}%`); orListing(game); return;
+  }
+  w.flash = { t: 0, dur: 700, col: OR_BOSS.col }; w.shake = 6;
+  orSay(game, `THE GATE OPENS · ${OR_BOSS.name} · ${heroes.length} hunters`);
+  orListing(game);
+}
+function orAdds(game, w, m, n) {
+  const sp = 'r032';
+  // (at most ORAID.maxAdds alive at once: a wave tops them up, it never piles more on)
+  const alive = w.actors.filter(a => a.raidAdd && !a.dead && !a.remove && a.hp > 0).length;
+  for (let i = 0; i < Math.min(ORAID.nAdds + Math.floor(n / 2), ORAID.maxAdds - alive); i++) {
+    const an = Math.random() * Math.PI * 2, s = findOpen(w, m.x + Math.cos(an) * 70, m.y + Math.sin(an) * 40), a = makeMonster(sp, 8, s.x, s.y);
+    Object.assign(a, { aggro: true, raidAdd: true, home: { x: s.x, y: s.y }, maxHp: Math.max(1, Math.round(m.maxHp * ORAID.addHp)), atk: m.atk * 0.4, scale: ORAID.addScale });
+    a.hp = a.maxHp; w.actors.push(a); w.rings.push({ x: s.x, y: s.y, r: 18, t: -i * 80, col: OR_BOSS.col });
+  }
+}
+function orWon(game, w, heroes) {
+  const R = w.oraid, ms = Math.round(performance.now() - R.t0), names = heroes.map(h => h.name);
+  R.ph = 'won'; R.won = ms; R.backT = ORAID.back; R.solo = orSoloEnd(game);
+  for (const a of w.actors) if (a.kind === 'monster' && !a.ally && !a.dead && a.raidAdd) { a.hp = 0; a.remove = true; }
+  // every hunter there: +2 R (ORAID.pay) and the clear time (the friends' in their own save: net.js rewards)
+  for (const h of heroes) {
+    const dmg = Math.round((R.dmg && R.dmg[h.pid]) || 0);
+    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid });
+    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid } }); }
+  }
+  // (2026-12-23, online stability item 7: a hunter whose signal dropped just before the end fought too: their +2 R waits for them)
+  { const M = game.net.mem || {}, now = performance.now(); for (const gid in M) { const Q = M[gid], dmg = Math.round((R.dmg && R.dmg[gid]) || 0); if (!dmg || !Q.rw || now - Q.at > ORAID.padHold) continue; Q.rwSeq = (Q.rwSeq || 0) + 1; Q.rw.push({ n: Q.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid } }); } }
+  netApi('raidrec', { ms, names, x: ORAID.hpX }).then(r => { R.rec = r; }).catch(() => {});
+  w.flash = { t: 0, dur: 900, col: '#ffffff' };
+  orSay(game, `${OR_BOSS.name} FALLS in ${orFmt(ms)} · +${ORAID.pay} R for every hunter`);
+}
+function orLost(game, w) {
+  const R = w.oraid; R.ph = 'lost'; R.backT = ORAID.back; R.solo = orSoloEnd(game);
+  // (a lost fight's damage still counts for the RAID DAMAGE board: each hunter's own save)
+  for (const h of orHeroes(game, w)) { const dmg = Math.round((R.dmg && R.dmg[h.pid]) || 0); if (!dmg) continue;
+    if (h.pid === 'h') { if (orDmgRec(game, dmg)) game.save(); } else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'ordmg', v: { dmg } }); } }
+  orSay(game, 'Every hunter is down · the raid is lost · back to the room');
+}
+// what still lies on the arena's floor when the party goes back: shared out in turn, so nothing is left behind (a potion is not kept)
+function orSweep(game, w) {
+  const H = orHeroes(game, w), L = (w.drops || []).filter(d => !d.taken && d.kind !== 'potion'); w.drops = []; if (!H.length) return;
+  L.forEach((d, i) => { const h = H[i % H.length];
+    if (h.pid !== 'h') netShare(game, 'drop', { kind: d.kind, item: d.item }, h.pid); else if (d.kind === 'coin') pickCoin(game); else game.pickup(d); });
+}
+// back on the pads with the same party: the boss and its claws go, everyone stands up, nobody is ready yet
+function orBackToRoom(game, w) {
+  const R = w.oraid;
+  orSweep(game, w);
+  w.actors = w.actors.filter(a => !(a.kind === 'monster' && !a.ally)); w.orBoss = null; w.raidBoss = null;
+  w.strikes = (w.strikes || []).filter(s => s.owner && s.owner.kind === 'player');   // (what the boss still had in the air stays behind)
+  orToRoom(game, w);
+  for (const h of orHeroes(game, w)) {
+    const i = R.pads[h.pid] != null ? R.pads[h.pid] : 0, P = orPadXY(i), a = h.a;
+    Object.assign(a, { dead: false, dying: false, hp: a.maxHp, mp: a.maxMp, coopDown: 0, invuln: 1500 }); orPlace(w, h, P.x, P.y, true);
+  }
+  Object.assign(R, { ph: 'wait', ready: {}, cd: 0, won: 0, since: performance.now() });
+  // (a lone hunter who may go again at once is not moved to another room for the first moments)
+  if (R.solo) R.mergeT = Math.max(R.mergeT || 0, ORAID.soloHold);
+  if (R.again) { R.again = false; if (orSoloEnd(game)) { R.ready.h = true; R.cd = ORAID.count; } }
+  orListing(game);
+}
+// a clear in this player's own save
+function orPaid(game, v) {
+  const pr = game.profile, S = orState(pr);
+  pr.rtok = (pr.rtok || 0) + ORAID.pay; S.clears = (S.clears || 0) + 1; const own = v.x === ORAID.hpX, first = !S.best; if (own && (!S.best || v.ms < S.best)) S.best = v.ms;   // (a clear in the room of a host still on the older game, with the small boss, is no record)
+ 
+  orDmgRec(game, v.dmg);
+  if (typeof bumpStat === 'function') bumpStat('oraids');
+  game.toast(`RAID CLEAR · ${orFmt(v.ms)}${own && !first && v.ms <= S.best ? ' · a new personal best!' : ''} · +${ORAID.pay} R (you have ${pr.rtok})`, '#ffd23f');
+  if (game.net && game.net.role === 'guest') saveGame(netMine(game)); else game.save();
+}
+
+// ---- THE ARENA (2026-12-22, the user: "to much on screen when fighting the raid boss and its better if we get transported to
+// another instance this should be the waiting area"; they picked the ash pit, _mockups/raid_update/fight_arenaB.jpg). The gate
+// takes the party out of the waiting room into the raid arena: the same floor plan, now the crypt (THE ROOMS' LOOK above),
+// with no trader and no pads. A win or a loss brings everyone back to their pads. The host's world stays one world (the room's
+// state, the party and the connection carry on): its look, its name and its things change, and the friends' screens build the
+// same from the world's tag (T2.ora). In the arena the field's HUD is put away (orCalmHud).
+// (2026-12-22: the arena was the court recoloured in ash and teal, orArenaBg, till the crypt picture replaced it)
+const OR_ARENA = { name: 'Raid Arena', calm: false, held: null, later: /^New title|Monster Book|[Cc]ontract/ };
+const orArena = game => orIn(game) && !!game.world.oraArena;
+// a hero the host sets down somewhere new: a friend's own screen lets go of where it had them walking (netlink.js: their next
+// report would pull them back), and a drop comes down on a beam of light
+function orPlace(w, h, x, y, drop) {
+  const a = h.a, q = findOpen(w, x, y);
+  Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, state: 'free' }); setAnim(a, 'idle', true);
+  if (h.G) { h.G.prj = (h.G.prj || 0) + 1; h.G.pAt = 0; }
+  if (drop) { a.z = 120; orBeam(w, q.x, q.y); }
+}
+// (host) into the arena: each hunter on the start mark under their pad
+function orToArena(game, w, heroes) {
+  const R = w.oraid;
+  if (!w.oraArena) {
+    w.orRoom = { bg: w.bg, objects: w.objects, name: w.name };
+    w.objects = w.objects.filter(o => o.orPad == null && !o.rtr); w.name = OR_ARENA.name; w.oraArena = true; orLookBg(w, 'arena');
+    if (game.net) game.net.wObj = null;   // (a new world tag, so the friends' screens build the arena: net.js netWorldTag)
+    orCalmHud(game);
+  }
+  heroes.forEach((h, k) => { const i = R.pads[h.pid] != null ? R.pads[h.pid] : k % 4, P = orMarkXY(i); orPlace(w, h, P.x, P.y, true); });
+  w.orInAt = performance.now();
+}
+// (host) back to the waiting room as it was
+function orToRoom(game, w) {
+  if (w.oraArena && w.orRoom) { Object.assign(w, { bg: w.orRoom.bg, objects: w.orRoom.objects, name: w.orRoom.name }); w.orRoom = null; }
+  w.oraArena = false; orLookBg(w, 'room'); if (game.net) game.net.wObj = null; w.orInAt = performance.now();
+  orCalmLater(game);
+}
+// THE CALM FIGHT SCREEN: what the field's HUD shows that a boss fight doesn't need is put away in the arena (wrapped once, the
+// first time a party goes in, on every screen: host and friends). Kept: the hero's plate, the raid's bar and clock, the party
+// panel, the skill bar, the items, the buffs and the hound's button.
+const OR_CALM = ['drawQuestTracker', 'drawStoryTracker', 'drawLogFeed', 'drawLogPill', 'drawRestChip', 'drawSeasonPill', 'drawTowerPill', 'drawSetsPill', 'drawCraftPill',
+  'drawPartnerPill', 'drawVehicleChip', 'drawReturnPointer', 'drawZoneEventHud', 'drawComboCounter', 'drawDmgTally', 'drawHeroTitle', 'pearlOverHead'];
+function orCalmHud(game) {
+  if (OR_ARENA.calm) return; OR_ARENA.calm = true; orFadeHook();
+  for (const nm of OR_CALM) { const base = window[nm]; if (typeof base !== 'function') continue; window[nm] = function (...a) { if (orArena(window.GAME)) return; return base.apply(this, a); }; }
+  // (the little buttons down the sides: Mail, first goals, the waiting chip and the rest. None, and a tap where one was is no click)
+  { const base = window.hudPill; if (typeof base === 'function') window.hudPill = function (P, ...a) { if (orArena(window.GAME)) { if (mouse.click && P && mouse.x >= P.x && mouse.x < P.x + P.w && mouse.y >= P.y && mouse.y < P.y + P.h) mouse.click = false; return; } return base.call(this, P, ...a); }; }
+  // (the big NEW TITLE! sweep waits in its queue until the room: one already playing goes back to the front of it)
+  { const base = window.drawTitleFx; if (typeof base === 'function') window.drawTitleFx = function (g, now) { if (orArena(g)) { if (g.titleFx) { (g.titleQ = g.titleQ || []).unshift(g.titleFx.id); g.titleFx = null; } return; } return base.call(this, g, now); }; }
+  // (the boss's own plate over its head: its name and health are on the raid's bar)
+  { const base = window.drawNameplate; if (typeof base === 'function') window.drawNameplate = function (a, ...r) { if (a && (a.oraidBoss || a.label === OR_BOSS.name) && orArena(window.GAME)) return; return base.call(this, a, ...r); }; }
+  // (a new title, a Monster Book page, a daily contract: their notes wait for the way back to the room)
+  const t0 = game.toast; game.toast = function (s, ...r) { if (orArena(game) && typeof s === 'string' && OR_ARENA.later.test(s)) { (OR_ARENA.held = OR_ARENA.held || []).push([s, ...r]); return; } return t0.call(this, s, ...r); };
+}
+function orCalmLater(game) { const L = OR_ARENA.held; OR_ARENA.held = null; if (L) for (const a of L.slice(-4)) game.toast(...a); }
+// (the fade: wrapped once a room is entered, after every file has loaded, so it lies over all the room's draws: the trader's name too)
+function orFadeHook() {
+  if (OR_ARENA.fade) return; OR_ARENA.fade = true;
+  const base = drawNetRevive; drawNetRevive = (g, w, now) => { base(g, w, now); if (w && w.rift && w.rift.oraid) try { orFade(g, w, now); } catch (e) {} };
+}
+// the screen darkens as the party goes and lightens where it lands (in the world, every frame, under the HUD)
+function orFade(game, w, now) {
+  const N = game.net, R = w.oraid, fo = ORAID.fadeOut; let out = 0;
+  if (N && N.role === 'host' && R) out = R.goAt ? (now - R.goAt) / fo : (R.ph === 'won' || R.ph === 'lost') && R.backT < fo ? 1 - R.backT / fo : 0;
+  else if (N && N.or && N.or.tr) { N.orOutAt = N.orOutAt || now; out = now - N.orOutAt > 2500 ? 0 : (now - N.orOutAt) / fo; }
+  else if (N) N.orOutAt = 0;
+  const inn = w.orInAt ? 1 - (now - w.orInAt) / ORAID.fadeIn : 0, k = clamp(Math.max(out, inn), 0, 1); if (!(k > 0)) return;
+  ctx.fillStyle = `rgba(6,10,12,${k.toFixed(3)})`; ctx.fillRect(-600, -600, w.map.w * T + 1200, w.map.h * T + 1200);
+}
+
+// ---- WHAT EVERY SCREEN DRAWS FROM: the host's own state, or the copy in each snapshot (S.or)
+function orView(game) {
+  if (!game) return null; const w = game.world, N = game.net;
+  if (N && N.role === 'host' && w && w.oraid) {
+    const R = w.oraid, hs = orHeroes(game, w), now = performance.now(), m = w.orBoss;
+    return { ph: R.ph, n: hs.length, pg: Object.fromEntries(hs.map(h => [h.pid, h.G ? (now - (h.G.lastIn || now) > ORAID.quiet ? -1 : (h.G.inp && h.G.inp.pg) || 0) : orLineOk() ? Math.round(N.rtt || 0) : -1])), ready: R.ready, pads: R.pads, names: Object.fromEntries(hs.map(h => [h.pid, h.name])), lv: Object.fromEntries(hs.map(h => [h.pid, h.a.lv || 1])),
+      hp: Object.fromEntries(hs.map(h => [h.pid, [Math.max(0, Math.round(h.a.hp)), h.a.maxHp, h.a.dead ? 1 : 0]])), dmg: R.dmg,
+      rg: Object.fromEntries(hs.map(h => [h.pid, typeof pearlRg === 'function' ? pearlRg(h.pid === 'h' ? game.profile : h.G && h.G.prof) : 0]).filter(q => q[1])),
+      t: R.ph === 'fight' ? now - R.t0 : R.ph === 'won' ? R.won : now - R.since, bh: m ? [Math.max(0, Math.round(m.hp)), m.maxHp] : null, sh: typeof orshView === 'function' ? orshView(m) : null, cd: R.cd, rec: R.rec, won: R.won, me: 'h',
+      may: R.ph === 'wait' && hs.length >= ORAID.min && hs.length < ORAID.max && now - R.since >= orStartAfter(hs.length, R), wait: Math.max(0, orStartAfter(hs.length, R) - (now - R.since)), say: R.say, rage: R.rage, tr: R.goAt || ((R.ph === 'won' || R.ph === 'lost') && R.backT < ORAID.fadeOut) ? 1 : 0, resume: R.resume ? Math.max(0, ORAID.resumeWait - (now - R.resume.at)) : 0,
+      again: (R.ph === 'won' || R.ph === 'lost') && R.solo && !R.again && ORAID.back - R.backT > 500 ? 1 : 0 };
+  }
+  if (N && N.role === 'guest' && N.or) return Object.assign({}, N.or, { me: N.gid, pg: orMyPings(N), t: N.or.t + (performance.now() - (N.orAt || performance.now())) * (N.or.ph === 'fight' || N.or.ph === 'wait' ? 1 : 0) });
+  return null;
+}
+// (host) the view in every snapshot, so a friend's panel never waits for the boss to come near them
 {
   const base = netSnapshot;
   netSnapshot = (game, w) => {
-    const S = base(game, w), O = game.omg; if (!S || S.away || !O) return S;
-    try {
-      const a = omgBody(O), c = a && a.cannonCharge, pr = {};
-      for (const h of omgHeroes(w)) if (h.netGid && h.status && h.status.pressure > 0) pr[h.netGid] = Math.ceil(h.status.pressure / 1000);
-      S.omg = { id: O.id, ph: O.phase, how: O.how, lv: O.lv, k: a ? Math.round(1000 * clamp(a.hp / Math.max(1, a.maxHp), 0, 1)) : 1000, l: O.phase === 'fight' ? Math.ceil((OMG.time - (O.clock || 0)) / 1000) : 0,
-        say: O.say ? [O.say.n, O.say.s] : undefined, i: a ? netIdOf(a) : 0, ki: a && a.chiT > 0 ? (a.kiSurge ? 2 : 1) : 0, b: c ? [Math.round(c.t), Math.round(c.over || 0)] : undefined, pr: Object.keys(pr).length ? pr : undefined };
-      // (his looks are told once with the small pictures, which only carry what changed; else every two seconds)
-      if (O.prof && (NPV.on || !(performance.now() - (O.toldAt || -1e9) < 2000))) { S.omgb = O.prof; O.toldAt = performance.now(); }
-    } catch (e) { console.warn('martial god', e); }
+    const S = base(game, w);
+    try { if (S && !S.away && w.oraid && game.net.oraid) { const V = orView(game); delete V.me; S.or = V; S.orHeir = orHeirOrder(game); } } catch (e) {}
     return S;
   };
 }
-// (a friend: his body, made from what the host told; the rest of a picture goes on as before)
 {
-  const base = netMake;
-  netMake = (game, s, S) => {
-    const N = game.net, V = S && S.omg; if (!V || !V.i || s.i !== V.i || s.k !== 'player') return base(game, s, S);
-    const B = S.omgb || N.omgB; if (!B) return null;
-    try { const a = makePlayerActor(Object.assign(newProfile(OMG.cls), JSON.parse(JSON.stringify(B))), 1, s.x, s.y); Object.assign(a, { netId: s.i, omg: V.id, marker: OMG.col, label: OMG.name }); return a; } catch (e) { console.warn('martial god', e); return null; }
-  };
-}
-{
-  const base = netApply;
-  netApply = (game, w, S, dt) => {
-    const N = game.net, V = S && !S.away ? S.omg : null, fresh = S !== N.applied;
-    if (fresh) {
-      if (S.omgb) N.omgB = S.omgb;
-      if (V && (!N.omg || N.omg.id !== V.id)) N.omgGot = null;
-      if (V && V.say && (!N.omg || N.omg.id !== V.id || !N.omg.say || N.omg.say[0] !== V.say[0])) N.omgSayAt = performance.now();
-      if (V && (!N.omg || N.omg.l !== V.l || N.omg.ph !== V.ph)) N.omgAt = performance.now();
-      N.omg = V || null;
-    }
-    const r = base(game, w, S, dt); if (!V) return r;
-    const W = game.world, a = W && W.actors.find(x => x.omg === V.id), now = performance.now();
-    if (a) {
-      if (V.ki) { if (!(a.chiT > 0)) a.chiAt = now; a.chi = CHI.max; a.chiT = a.chiMax = 1e9; if (V.ki > 1 && !a.kiSurge) { a.kiSurge = true; a.kiSurgeAt = now; } } else { a.chiT = 0; a.kiSurge = false; }
-      a.cannonCharge = V.b ? { t: V.b[0], over: V.b[1], dir: a.dir, show: true, fx: { dur: 1e9 } } : null;
-    }
-    const me = W && W.player, ms = V.pr && V.pr[N.gid] ? V.pr[N.gid] * 1000 : 0;
-    if (me) { me.status = me.status || {}; if (ms) { me.status.pressure = me.status.silence = ms; me.hushT = ms; me.omgHush = 1; } else if (me.omgHush) { me.omgHush = 0; me.hushT = 0; delete me.status.pressure; delete me.status.silence; } }
+  const base = netGuestSnap;
+  netGuestSnap = (game, N, s) => {
+    const r = base(game, N, s);
+    if (r && s && s.or) { N.or = s.or; N.orAt = performance.now(); if (s.orHeir) N.orHeir = s.orHeir; if (s.or.say && (!N.orSaid || s.or.say.n !== N.orSaid)) { if (N.orSaid != null) game.toast(s.or.say.s, OR_BOSS.col); N.orSaid = s.or.say.n; } }
     return r;
   };
 }
+// the order friends take over the room in if the host goes (orHandOff): the lowest player number first
+// (2026-12-23, item 95: the phone that can best run the fight first, in steps, so near equals keep their turn: netlight.js nltCost)
+const orHostRank = G => Math.floor((G.hs == null ? 50 : G.hs) / 20);
+const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => (a.inp && a.inp.brb ? 1 : 0) - (b.inp && b.inp.brb ? 1 : 0) || orHostRank(a) - orHostRank(b) || a.slot - b.slot).map(G => G.gid);
 
-;
-// ==== js/omegabrain.js ====
-'use strict';
-// HOW OMEGAKINGX FIGHTS (2026-12-24, the user: "any ways to improve the AI of OmegaKingX", then "BUILD IT: all 8"). His numbers stay the
-// hunter's own and one blow still takes no more than OMG.blow (martialgod.js): he is harder because he plays better.
-//   1 CARDS     each at the range and moment it suits, never on a roll of the dice (omkCard)
-//   2 PUNISH    a missed swing, the end of a combo or of a cast is answered
-//   3 DEFENCE   he sees a blow, a shot or a spell coming and answers after a human delay: each threat is judged once, so some get through
-//   4 FEET      he circles, steps in and out, and keeps to open ground
-//   5 COMBOS    two or three swings, a card if they landed, then away again
-//   6 HABITS    a hunter who guards is waited out, one who dashes away is cut off, a card used again and again is expected
-//   7 SERIOUS   below half health he presses harder; near the end one last push, with a warning before it and a tired moment after it
-//   8 SKILL     by level alone (OMK.lv0 to OMK.lv1), not by arena rank
-// Every pair below is [at skill 0, at skill 1]. Times are game milliseconds, so a slow phone meets the same opponent.
-const OMK = { lv0: 1, lv1: 60, react: [380, 170], jitter: 90, see: [0.3, 0.78], escape: [0.25, 0.65], juggle: [1500, 800], stand: [0.45, 0.8], punish: [0.35, 0.85],
-  rest: [1100, 420], cardGap: [2500, 1100], beamGap: [4600, 2200], reach: 36, ring: [62, 96], parryRest: 9000,
-  half: 0.5, last: 0.2, warn: 1500, push: 9000, tired: 3800 };
-const omkMix = (R, s) => R[0] + (R[1] - R[0]) * s;
-const omkSkill = lv => clamp(((lv || 1) - OMK.lv0) / (OMK.lv1 - OMK.lv0), 0, 1);
-function omkNew(O) {
-  return { t: 0, s: omkSkill(O.lv), side: Math.random() < 0.5 ? 1 : -1, plan: 'circle', until: 900, act: null, cardAt: 1200, beamAt: 2500, stepAt: 0, mx: 0, my: 0, swings: 0, want: 0,
-    seen: new WeakMap(), heroes: new WeakMap(), hab: { guard: 0, away: 0, casts: 0, by: {} }, was: 'free', stage: 0, parryAt: -1e9, clear: true, clearAt: 0 };
-}
-// a judgement made once: he notices it or not, and if so when he can answer
-const omkJudge = (B, more) => (Math.random() < omkMix(OMK.see, B.s) + (more || 0) ? B.t + omkMix(OMK.react, B.s) * (more ? 0.75 : 1) + rand(0, OMK.jitter) : Infinity);
-// eight ways to walk, kept a moment so he doesn't tremble
-function omkGo(w, a, B, x, y) {
-  if (B.t < B.stepAt) return; B.stepAt = B.t + 110; const n = Math.hypot(x, y);
-  if (n < 0.01) { B.mx = B.my = 0; return; }
-  const q = v => (Math.abs(v) > 0.38 ? Math.sign(v) : 0), open = (u, v) => !w.blocked(a.x + u * 14, a.y + v * 14, a);
-  let u = q(x / n), v = q(y / n);
-  if (!open(u, v)) { B.side = -B.side; if (u && open(u, 0)) v = 0; else if (v && open(0, v)) u = 0; else { u = -u; v = -v; } }
-  B.mx = u; B.my = v;
-}
-// is there open ground between them? (else he takes the path round, martialgod.js)
-function omkClear(w, a, p, B) {
-  if (B.t < B.clearAt) return B.clear; B.clearAt = B.t + 200;
-  const dx = p.x - a.x, dy = p.y - a.y, n = Math.ceil(Math.hypot(dx, dy) / 10); B.clear = true;
-  for (let i = 1; i < n; i++) if (w.blocked(a.x + dx * i / n, a.y + dy * i / n)) { B.clear = false; break; }
-  return B.clear;
-}
-// ---- 1. the card for this moment, or -1
-function omkCard(a, p, B, d, busy) {
-  const dx = Math.abs(p.x - a.x), dy = Math.abs(p.y - a.y), lane = Math.min(dx, dy) < 15, hit = !(p.invuln > 200) && p.state !== 'down' && p.state !== 'dashing' && p.state !== 'block';
-  let best = -1, top = 0;
-  a.spells.forEach((sp, i) => {
-    if (!sp || a.cds[i] > 0 || a.mp < sp.mp) return;
-    let v = 0;
-    if (sp.sx === 'cannon') v = lane && hit && d > 58 && d < 190 ? (busy ? 5 : d > 90 ? 3 : 0) : 0;
-    else if (sp.sx === 'kibomb') v = hit && d < 220 ? (busy && d > 50 ? 6 : d > 125 ? 4 : 0) : 0;
-    else if (sp.sup) v = sp.sup.now === 'hp' ? (a.hp < a.maxHp * 0.55 && d > 70 ? 4 : 0) : d > 80 ? 2 : 0;
-    else if (hit) switch (sp.arch) {
-      case 'nova': v = d < 44 ? 4 : 0; break;
-      case 'bolt': v = d > 48 && d < 180 ? 2.5 : 0; break;
-      case 'dash': v = lane && d > 44 && d < 105 ? 3.5 : 0; break;
-      case 'beam': v = lane && d < 125 ? 3 : 0; break;
-      case 'quake': v = lane && d < 95 ? 3 : 0; break;
-      default: v = d < 150 ? (busy ? 4 : 2.5) : 0;
-    }
-    if (v && busy) v += 1; if (v > top) { top = v; best = i; }
-  });
-  return best;
-}
-// a held charge (Spirit Cannon, Ki Bomb): longer while the hunter is far or busy, let go when they step out of the line or come close
-function omkCharge(a, p, B, d, busy) {
-  const c = a.cannonCharge; if (!c || c.show) return;
-  if (!c.want) c.want = c.bomb ? (d > 140 ? 2050 : 1050) : busy ? 1250 : rand(480, 900);
-  const off = c.dir % 2 ? Math.abs(p.y - a.y) : Math.abs(p.x - a.x);
-  c.cpuT = (c.bomb ? d < 60 : d < 46 || off > 20) ? 1 : c.want;
-}
-// ---- 6. what this hunter likes to do, and 2. when they are open
-function omkWatch(a, p, B, d) {
-  const H = B.hab, st = p.state, was = B.was; B.was = st;
-  if (st === was) return;
-  if (st === 'block') H.guard = Math.min(6, H.guard + 1);
-  if (st === 'attack') H.guard = Math.max(0, H.guard - 0.5);
-  if (st === 'dashing' && p.dashing) {
-    const away = (p.x - a.x) * p.dashing.dx + (p.y - a.y) * p.dashing.dy > 0; H.away = clamp(H.away + (away ? 1 : -0.5), 0, 6);
-    if (away && H.away >= 2 && d < 130 && Math.random() < omkMix(OMK.punish, B.s)) B.act = { k: 'cut', at: B.t + 90, end: B.t + 420, x: p.x + p.dashing.dx * 72, y: p.y + p.dashing.dy * 72 };
-  }
-  if (st === 'cast') { const i = p.castSlot != null ? p.castSlot : 'x'; H.casts++; H.by[i] = (H.by[i] || 0) + 1; H.lastCast = i; }
-  if ((was === 'attack' || was === 'cast') && st === 'free' && d < 125 && a.state !== 'hurt' && Math.random() < omkMix(OMK.punish, B.s)) B.act = { k: 'punish', at: B.t + omkMix(OMK.react, B.s) * 0.45, end: B.t + 900 };
-}
-const omkExpects = B => { const H = B.hab, n = H.by[H.lastCast] || 0; return n >= 3 && n > H.casts * 0.5 ? 0.15 : 0; };
-// ---- 3. what is coming at him: { k: 'blow' | 'spell', in: ms until it lands, x, y: the way out }
-function omkThreat(w, a, B) {
-  let T = null; const now = B.t, ex = omkExpects(B), take = (key, map, more, th) => { let at = map.get(key); if (at === undefined) map.set(key, at = omkJudge(B, more)); if (now >= at && (!T || th.in < T.in)) T = th; };
-  const foe = o => o && (o.team !== a.team || duelFoes(o, a));
-  for (const s of w.strikes || []) {
-    if (s.done || !foe(s.owner) || !(s.delay > 0) || s.delay > 700) continue;
-    const r = s.rect, inside = r ? a.x > r.x - 8 && a.x < r.x + r.w + 8 && a.y > r.y - 6 && a.y < r.y + r.h + 22 : Math.hypot(a.x - s.x, (a.y - s.y) * 1.3) < s.r + 8; if (!inside) continue;
-    const wide = r && r.w > r.h, ox = r ? (wide ? 0 : a.x - (r.x + r.w / 2) || B.side) : a.x - s.x || B.side, oy = r ? (wide ? a.y - (r.y + r.h / 2) || B.side : 0) : a.y - s.y;
-    take(s, B.seen, ex, { k: 'spell', in: s.delay, x: ox, y: oy, far: r ? 30 : s.r });
-  }
-  for (const q of w.projs || []) {
-    if (!(q.life > 0) || !(foe(q.owner) || (q.team != null && q.team !== a.team))) continue;
-    const v = Math.hypot(q.vx, q.vy) || 1, ux = q.vx / v, uy = q.vy / v, rx = a.x - q.x, ry = a.y - q.y, along = rx * ux + ry * uy, side = ry * ux - rx * uy; if (along < 0 || Math.abs(side) > (q.r || 12) + 10 || along / v > 0.7) continue;
-    const g = Math.sign(side) || B.side; take(q, B.seen, ex, { k: 'spell', in: along / v * 1000, x: -uy * g, y: ux * g, far: 26 });
-  }
-  for (const h of omgHeroes(w)) {
-    let R = B.heroes.get(h); if (!R) B.heroes.set(h, R = { anim: '', n: new Map() });
-    const c = h.cannonCharge, near = Math.hypot(h.x - a.x, (h.y - a.y) * 1.3);
-    // (a held Spirit Cannon points at him: out of its line before it goes off)
-    if (c && !c.show && !c.bomb) { const [cx, cy] = DV[c.dir], fx = a.x - h.x, fy = a.y - h.y, off = Math.abs(fx * cy - fy * cx); if (fx * cx + fy * cy > 0 && off < 24) take(c, B.seen, ex, { k: 'line', in: 400, x: cy ? Math.sign(fx) || B.side : 0, y: cx ? Math.sign(fy) || B.side : 0, far: 30 }); }
-    if (h.state !== 'attack') { R.anim = ''; continue; }
-    if (R.anim !== h.anim) { R.anim = h.anim; R.key = {}; }
-    if (near < 48) take(R.key, B.seen, 0, { k: 'blow', in: 120, x: a.x - h.x, y: a.y - h.y, far: 40 });
-  }
-  return T;
-}
-// ================================================================ one frame of him: the keys he presses
-function omgThink(w, a, p, O, dt) {
-  const B = O.brain && O.brain.id === a.id ? O.brain : (O.brain = Object.assign(omkNew(O), { id: a.id })); B.t += dt;
-  const dx = p.x - a.x, dy = p.y - a.y, d = Math.hypot(dx, dy) || 1, dm = Math.hypot(dx, dy * 1.4), s = B.s, t = B.t, inp = { mx: 0, my: 0, atk: false, block: false, dash: false, spell: [false, false, false], fusion: false };
-  const busy = p.state === 'cast' || !!p.cannonCharge || (p.state === 'hurt' && p.stun > 500), frac = a.hp / Math.max(1, a.maxHp), face = () => { a.dir = dirTo(dx, dy); };
-  omkWatch(a, p, B, d); omkCharge(a, p, B, d, busy);
-  // (a perfect parry of his turns the blow back and stuns: not twice in a short while)
-  if (a.state === 'block' && p.state === 'hurt' && p.stun > 900 && t - B.parryAt > 1500) B.parryAt = t;
-  if (a.state === 'block' && t - B.parryAt < OMK.parryRest && a.blockT < GUARD.perfect) a.blockT = GUARD.perfect;
-
-  // ---- 7. serious, then the last push: a warning he stands still for, and a tired moment after it
-  if (B.stage === 0 && frac < OMK.half) { B.stage = 1; omgSay(O, 'Good. Then I can stop holding back.'); w.rings.push({ x: a.x, y: a.y, r: 50, t: 0, col: '#9fe8ff' }); }
-  if (B.stage === 1 && frac < OMK.last && (a.state === 'free' || a.state === 'block')) { B.stage = 2; B.stageT = t; a.state = 'free'; omgSay(O, 'Everything I have left. Stand your ground!'); floatText(w, a.x, a.y - 52, 'LAST PUSH', '#ffb84a', 11); w.shake = Math.max(w.shake || 0, 2); }
-  if (B.stage === 2) {
-    if (t - B.stageT < OMK.warn) { if ((B.ringAt || 0) < t) { B.ringAt = t + 450; w.rings.push({ x: a.x, y: a.y, r: 44, t: 0, col: '#ffb84a' }); } inp.block = !a.gBroken; return inp; }   // (behind his guard: it can be worn down)
-    B.stage = 3; B.stageT = t;
-  }
-  if (B.stage === 3 && t - B.stageT > OMK.push) { B.stage = 4; B.stageT = t; B.act = null; omgSay(O, 'Hah... still standing.'); }
-  const push = B.stage === 3, tired = B.stage === 4 && t - B.stageT < OMK.tired, hurry = push ? 0.35 : tired ? 2.5 : B.stage ? 0.7 : 1;
-
-  // ---- knocked about: a dash out of it, judged once for each time
-  if (a.state === 'hurt' || a.state === 'air' || a.state === 'down') {
-    if (!B.knock) B.knock = { from: t, at: Math.random() < omkMix(OMK.escape, s) ? t + omkMix(OMK.react, s) + rand(0, 200) : Infinity };
-    // (kept up in the air for long: he gets out whatever it takes, if his dash is ready)
-    if (t >= B.knock.at || t - B.knock.from > omkMix(OMK.juggle, s)) { inp.dash = true; inp.mx = -Math.sign(dx) || B.side; inp.my = B.side; } B.act = null; B.swings = 0; return inp;
-  }
-  if (B.knock && a.state === 'free' && t - B.knock.from > 250) B.knock = null;
-
-  // ---- 3. an answer to what is coming
-  const T = tired ? null : omkThreat(w, a, B);
-  if (T && a.state !== 'cast') {
-    const n = Math.hypot(T.x, T.y) || 1;
-    if (T.k === 'line' || (T.in > 330 && T.far < 60)) { inp.mx = Math.abs(T.x / n) > 0.38 ? Math.sign(T.x) : 0; inp.my = Math.abs(T.y / n) > 0.38 ? Math.sign(T.y) : 0; if (!inp.mx && !inp.my) inp.my = B.side; if (T.k === 'line' && d < 90 && !(a.dashCd > 0)) inp.dash = true; return inp; }
-    if (T.k === 'spell' && T.in < 230 && !(a.dashCd > 0)) { inp.dash = true; inp.mx = Math.sign(Math.round(T.x / n)) || 0; inp.my = Math.sign(Math.round(T.y / n)) || 0; if (!inp.mx && !inp.my) inp.mx = B.side; return inp; }
-    if (!a.gBroken && (a.gst == null || a.gst > 25)) B.guardTo = Math.max(B.guardTo || 0, t + (T.k === 'blow' ? rand(320, 560) : T.in + 120));
-  }
-  if (t < (B.guardTo || 0) && !a.gBroken) { inp.block = true; inp.mx = Math.abs(dx) >= Math.abs(dy) ? Math.sign(dx) : 0; inp.my = inp.mx ? 0 : Math.sign(dy); if (a.state === 'block' && d < 40 && a.blockT > 220 && a.gst > 45 && p.state !== 'block' && !(B.bashAt > t)) { B.bashAt = t + 2600; inp.atk = Math.random() < 0.3 + 0.4 * s; } return inp; }
-
-  // ---- 5. in the middle of his own combo: the next swing, or a card if it landed, then away
-  if (a.state === 'attack') {
-    if (B.anim !== a.anim) { B.anim = a.anim; B.swings++; }
-    if (a.hitLanded && B.swings >= 2 && t > B.cardAt - 700) { const i = omkCard(a, p, B, d, true); if (i >= 0 && a.spells[i].sx !== 'kibomb' && Math.random() < 0.5) { inp.spell[i] = true; B.cardAt = t + omkMix(OMK.cardGap, s) * hurry; } }
-    inp.atk = B.swings < B.want && dm < 52; inp.mx = Math.sign(Math.round(dx / d)); inp.my = Math.sign(Math.round(dy / d));
-    B.plan = 'away'; B.until = t + rand(380, 800) * (push ? 0.3 : 1); B.act = null; return inp;
-  }
-  B.anim = null; if (a.state !== 'free') return inp;
-  const swing = n => { B.swings = 0; B.want = n; inp.atk = true; face(); };
-
-  // ---- 2 and 6. an opening, or the way a dash is going
-  if (B.act && t > B.act.end) B.act = null;
-  if (B.act && t >= B.act.at && !tired) {
-    const A = B.act;
-    if (A.k === 'cut') { if (!(a.dashCd > 0)) { inp.dash = true; inp.mx = Math.sign(Math.round((A.x - a.x) / 30)); inp.my = Math.sign(Math.round((A.y - a.y) / 30)); if (!inp.mx && !inp.my) inp.mx = Math.sign(dx); B.act = { k: 'punish', at: t + 180, end: t + 800 }; return inp; } B.act = null; }
-    else if (dm < OMK.reach && !(p.invuln > 150)) { swing(3); B.act = null; return inp; }
-    else if (d > 60 && d < 105 && !(a.dashCd > 0) && !A.dashed && Math.random() < 0.05 + 0.1 * s) { A.dashed = 1; inp.dash = true; inp.mx = Math.sign(Math.round(dx / d)); inp.my = Math.sign(Math.round(dy / d)); return inp; }
-    else { omkGo(w, a, B, dx, dy); inp.mx = B.mx; inp.my = B.my; return inp; }
-  }
-  // (somebody right on top of him: he stands and answers, not only steps away)
-  if (!tired && dm < OMK.reach && p.state !== 'block' && p.state !== 'down' && !(p.invuln > 150) && t > (B.standAt || 0)) { B.standAt = t + 280; if (Math.random() < omkMix(OMK.stand, s) + (push ? 0.2 : 0)) { swing(Math.random() < 0.35 + 0.45 * s ? 3 : 2); return inp; } }
-  // ---- 1. a card, when one fits
-  if (!tired && t > B.cardAt) { const i = omkCard(a, p, B, d, busy); if (i >= 0) { face(); inp.spell[i] = true; B.cardAt = t + omkMix(OMK.cardGap, s) * hurry * rand(0.8, 1.3); B.plan = 'circle'; B.until = t + 700; return inp; } B.cardAt = t + 90; }
-  // (in Ki form a swing is also a short beam: one now and then from afar, when they stand in line)
-  if (!tired && t > B.beamAt && d > 64 && d < 165 && Math.min(Math.abs(dx), Math.abs(dy)) < 11 && p.state !== 'block' && !(p.invuln > 0)) { B.beamAt = t + omkMix(OMK.beamGap, s) * hurry * rand(0.8, 1.4); swing(1); return inp; }
-
-  // ---- 4. his feet
-  const guards = p.state === 'block';
-  if (t > B.until) {
-    const r = Math.random();
-    if (B.plan === 'in' || B.plan === 'away') { B.plan = 'circle'; B.until = t + omkMix(OMK.rest, s) * hurry * rand(0.7, 1.4); B.ring = rand(OMK.ring[0], OMK.ring[1]); if (r < 0.45) B.side = -B.side; }
-    else if (tired || (guards && B.hab.guard >= 2)) { B.until = t + 300; }
-    else if (r < 0.2 && !push) { B.plan = 'feint'; B.until = t + rand(260, 420); }
-    else { B.plan = 'in'; B.until = t + 1500; }
-    if (B.plan === 'circle' && t > (B.feintAt || 0) && r > 0.9) B.feintAt = t + 1500;
-  }
-  if (B.plan === 'in') {
-    // (into a raised guard he doesn't swing: he steps back and waits for it to come down or wear out)
-    if (guards && !push && d < 60) { B.plan = 'away'; B.until = t + 400; }
-    else if (dm < OMK.reach && !(p.invuln > 150) && p.state !== 'down') { swing(Math.random() < 0.3 + 0.5 * s ? 3 : 2); return inp; }
-    else omkGo(w, a, B, dx, dy);
-  } else if (B.plan === 'feint') { omkGo(w, a, B, d > 48 ? dx : -dx, d > 48 ? dy : -dy); if (d < 48) { B.plan = 'away'; B.until = t + 450; } }
-  else if (B.plan === 'away') omkGo(w, a, B, -dx + -dy * B.side * 0.6, -dy + dx * B.side * 0.6);
-  else { const R = (B.ring || 78) + (tired ? 30 : 0), k = clamp((d - R) / 26, -1, 1); omkGo(w, a, B, dx / d * k + -dy / d * B.side * 0.9, dy / d * k + dx / d * B.side * 0.9); }
-  inp.mx = B.mx; inp.my = B.my; return inp;
-}
-
-;
-// ==== js/orshield.js ====
-'use strict';
-// THE BEHEMOTH'S SHIELD, AND ITS SECOND HALF (2026-12-23, the user: "boss health takes up alot of the screen and should also add his
-// shiled below health and make it regen his shild when below 50% x2 the effect of base debuff"; then "BUILD IT: debuffs x2").
-//   SHIELD       every fight starts with one (it used to be luck: a random Barrier passive, now taken off it), ORSH.size of its
-//                health. It takes hits first (combat.js a.shield). It shows under the health on the raid's bar (onlineraid.js orHud).
-//   BELOW HALF   from the first time its health is at half: a broken shield grows back in ORSH.back ms, filling dimly on the bar,
-//                then stands again whole. And the debuffs its blows leave are doubled: burn and poison hurt twice as much, the
-//                timed ones (freeze, shock, crack, slow) last twice as long. The scream's silence stays 10 s.
-// A fight carried on by a new host starts with the shield down.
-const ORSH = { size: 0.015, back: 25000, x: 2, col: '#bff4ff' };
-const orHalf = b => !!b && (b.orOwe || 0) >= 1;   // (orscream.js: the marks passed; it stays so though the boss heals a little)
-function orshTick(w, b, dt) {
-  if (!b.orSh) {
-    if (b.passives) delete b.passives.barrier;
-    b.orSh = { max: Math.max(1, Math.round(b.maxHp * ORSH.size)), grow: 0, up: b.hp >= b.maxHp };
-    b.shield = b.orSh.up ? b.orSh.max : 0;
-  }
-  const H = b.orSh, y = b.y - (b.h || 26) * (b.scale || 1) - 8;
-  if (H.up) { if (!(b.shield > 0)) { H.up = false; H.grow = 0; b.shield = 0; floatText(w, b.x, y, 'SHIELD BROKEN', ORSH.col, 9); } return; }
-  if (b.shield > 0) { H.up = true; return; }   // (a shield from somewhere else)
-  if (!orHalf(b)) return;
-  H.grow += dt;
-  if (H.grow >= ORSH.back) { H.up = true; H.grow = 0; b.shield = H.max; floatText(w, b.x, y, 'SHIELD UP', ORSH.col, 9); w.rings.push({ x: b.x, y: b.y, r: 34, t: 0, col: ORSH.col }); }
-}
-// what the bar shows, on every screen: [shield, its most, how far it has grown back 0-1, below half]
-const orshView = b => (b && b.orSh ? [Math.max(0, Math.round(b.shield || 0)), Math.max(b.orSh.max, Math.round(b.shield || 0)), b.orSh.up ? 0 : Math.round(b.orSh.grow / ORSH.back * 100) / 100, orHalf(b) ? 1 : 0] : null);
+// ---- JOINING: a friend's hero drops onto a free pad (or the one they had, coming back within a minute)
 {
-  const ua = updateActor;
-  updateActor = function (world, a, dt) { if (a.oraidBoss && !a.dead && !a.dying && a.hp > 0.5) orshTick(world, a, dt); return ua.apply(this, arguments); };
+  const base = netGuestJoined;
+  netGuestJoined = (game, gid, prof) => {
+    const w = game.world, R = w && w.oraid;
+    if (!R || !game.net.oraid) return base(game, gid, prof);
+    const name = netName(prof); let pad = null;
+    for (const [k, H] of Object.entries(R.held)) if (H.name === name) { pad = H.pad; delete R.held[k]; break; }
+    const used = new Set(Object.values(R.pads)); if (pad == null || used.has(pad)) pad = [1, 2, 3, 0].find(i => !used.has(i));
+    R.pads[gid] = pad == null ? 1 : pad; R.solo = false;
+    const toast = game.toast; game.toast = () => {}; try { base(game, gid, prof); } finally { game.toast = toast; }
+    orSay(game, `${name} dropped in · ${1 + Object.keys(game.net.guests).length} of 4 hunters`);
+    orListing(game); orWarm(game);
+  };
 }
-// its blows below half: whatever they add to a debuff, they add twice (outside debuffs.js's own doubling and stacking)
 {
+  const base = netSpawnGuest;
+  netSpawnGuest = (game, w, G) => {
+    const a = base(game, w, G); const R = w && w.oraid; if (!a || !R) return a;
+    const i = R.pads[G.gid] != null ? R.pads[G.gid] : 1, P = orPadXY(i), q = findOpen(w, P.x, P.y);
+    Object.assign(a, { x: q.x, y: q.y, z: 150, oraid: true, label: netName(G.prof) }); orBeam(w, q.x, q.y);
+    return a;
+  };
+}
+// a friend left or lost their connection: their pad is kept a minute for them
+{
+  const base = netGuestGone;
+  netGuestGone = (game, gid) => {
+    const w = game.world, R = w && w.oraid, G = game.net && game.net.guests[gid];
+    if (R && G && R.pads[gid] != null) R.held[gid] = { name: netName(G.prof), pad: R.pads[gid], at: performance.now() };
+    if (R) { delete R.ready[gid]; delete R.pads[gid]; }
+    const r = base(game, gid); if (R) orListing(game); return r;
+  };
+}
+// READY (Y or the button) and START (the host, once allowed): a friend's press goes to the host as a message
+{
+  const base = netPlayMsg;
+  netPlayMsg = (game, from, m) => {
+    if (m && m.t === 'ordy') { const w = game.world, R = w && w.oraid; if (R && R.ph === 'wait') { if (m.on) R.ready[from] = true; else delete R.ready[from]; } return; }
+    return base(game, from, m);
+  };
+}
+function orToggleReady(game) {
+  const V = orView(game); if (!V || V.ph !== 'wait') return;
+  const on = !V.ready[V.me];
+  if (game.net.role === 'host') { const R = game.world.oraid; if (on) R.ready.h = true; else delete R.ready.h; }
+  else { netPlaySend(game, { t: 'ordy', on: on ? 1 : 0 }); (game.net.or.ready = game.net.or.ready || {})[V.me] = on || undefined; }
+}
+// the buttons under the room panel (screen space)
+const OR_BTN = { ready: { x: VW / 2 - 62, y: 64, w: 124, h: 20 }, start: { x: VW / 2 + 70, y: 64, w: 110, h: 20 }, again: { x: VW / 2 - 66, y: 50, w: 132, h: 20 }, leave: { x: 8, y: VH - 30, w: 84, h: 18 }, leaveA: { x: 8, y: VH - 24, w: 50, h: 14 } };
+// (in the arena the LEAVE button is a small one: the calm fight screen)
+const orLeaveBtn = game => (orArena(game) ? OR_BTN.leaveA : OR_BTN.leave);
+// keys in the room, read before the world takes its own (main.js updateWorldScene; a friend's netGuestFrame)
+function orKeys(game) {
+  const V = orView(game); if (!V) return;
+  const B = OR_BTN;
+  if (V.ph === 'wait' && !V.resume) {
+    if (hit('KeyY') || clicked(B.ready.x, B.ready.y, B.ready.w, B.ready.h)) { consume('KeyY'); mouse.click = false; orToggleReady(game); }
+    if (game.net.role === 'host' && V.may && (hit('KeyG') || clicked(B.start.x, B.start.y, B.start.w, B.start.h))) { consume('KeyG'); mouse.click = false; game.world.oraid.go = true; if (!V.ready.h) game.world.oraid.ready.h = true; }
+  }
+  if (V.again && (hit('KeyG') || clicked(B.again.x, B.again.y, B.again.w, B.again.h))) { consume('KeyG'); mouse.click = false; orAgain(game); return; }
+  const L = orLeaveBtn(game); if (game.net.role === 'host' && clicked(L.x, L.y, L.w, L.h)) { mouse.click = false; orAskLeave(game); }
+}
+function orAskLeave(game) {
+  const go = () => orLeave(game);
+  if (typeof zAsk === 'function') zAsk({ title: orArena(game) ? 'LEAVE THE RAID?' : 'LEAVE THE RAID ROOM?', name: 'You go back home', nameCol: '#ffe9a8', lines: ['Another hunter in the room takes it over.'], yes: 'LEAVE', no: 'STAY', col: OR_BOSS.col, onYes: go });
+  else go();
+}
+// EVERY WAY OUT CLOSES THE ROOM (2026-12-23, the user: "leaving and joining back make me join my own room results in freezing"). Only
+// LEAVE did: RETURN TO MAIN MENU, HOME and SAVE & EXIT left the room open on the server, so ONLINE RAID a moment later found it,
+// joined it as a friend and waited in an empty town for a host who was gone. Now going anywhere else from the room closes it.
+function orCloseRoom(game) {
+  const N = game.net, w = game.world; if (!N || N.role !== 'host' || !N.oraid) return;
+  N.orLeaving = true; netApi('leave?room=' + N.room, {}).catch(() => {});
+  if (w && w.oraid) { w.actors = w.actors.filter(a => !a.netGid); N.guests = {}; try { orSweep(game, w); } catch (e) {} w.oraid = null; }
+  const S = orState(game.profile); S.last = null; orOwnRoom(S, N.room);
+  game.net = null;
+}
+function orLeaveHook(game) {
+  if (OR_ARENA.leaveHook) return; OR_ARENA.leaveHook = true;
+  for (const k of ['goHub', 'goTown', 'backToTitle', 'goAdventure', 'goTraining', 'goArena']) { const base = game[k]; if (typeof base !== 'function') continue; game[k] = function (...a) { if (orIn(game) && orHost(game)) orCloseRoom(game); return base.apply(this, a); }; }
+  // (and any way out not named here: a room its host has not been in for two looks closes)
+  let out = 0; setInterval(() => { if (!orHost(game) || orIn(game)) { out = 0; return; } if (++out >= 2) { out = 0; orCloseRoom(game); } }, 1000);
+}
+function orLeave(game) {
+  const N = game.net, w = game.world;
+  if (N && N.role === 'host') { N.orLeaving = true; netApi('leave?room=' + N.room, {}).catch(() => {}); }
+  if (N && N.role === 'guest') { netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); return; }
+  if (w) { w.actors = w.actors.filter(a => !a.netGid && !(a.kind === 'monster' && !a.ally)); orSweep(game, w); }   // (alone in the list now: all of it is yours)
+  { const S = orState(game.profile); S.last = null; if (N && N.room) orOwnRoom(S, N.room); } game.net = null;
+  if (w && game.outside) exitRift(game); game.save();
+  game.toast('You left the raid room', '#c9c1a8');
+}
+// THE ROOM'S WORLD each host frame: rifts.js runs a rift's own tick; this one is the room's
+{
+  const base = updateRift;
+  // (2026-12-23, the user: "droped items arnt able to be picked up in raid": every rift's own tick ends by collecting the drops
+  // near the heroes, and this one never did. The host's game does it for everyone: a friend's share goes to them, world.js)
+  updateRift = (game, w, dt) => { if (w.rift && w.rift.oraid) { orTick(game, w, dt); if (game.world === w && w.oraid && game.net && game.net.role === 'host') collectDrops(game, w, dt); return; } return base(game, w, dt); };
+}
+{
+  const base = updateWorldScene;
+  updateWorldScene = dt => { const g = window.GAME; if (g && orIn(g) && g.net) orKeys(g); return base(dt); };
+}
+{
+  const base = netGuestFrame;
+  netGuestFrame = (game, dt) => { if (orIn(game) && !game.menu) try { orKeys(game); } catch (e) {} return base(game, dt); };
+}
+// a raid hit counts toward its hunter's damage (a pet, partner or summon's for its owner)
+{
+  const base = dealDamage;
+  dealDamage = (world, att, def, opts) => {
+    if (world.oraid && world.oraid.ph !== 'fight' && def && def.kind === 'player' && att !== def && !def.duelLive) return false;   // (no blow lands on a hunter once the fight is over: orSafe)
+    if (!def || !def.oraidBoss || !world.oraid) return base(world, att, def, opts);
+    const before = def.hp, r = base(world, att, def, opts), lost = Math.max(0, before - Math.max(0, def.hp));
+    if (lost > 0) { let a = att, k = 0; while (a && a.owner && a.owner !== a && k++ < 4) a = a.owner; const pid = a === world.player ? 'h' : a && a.netGid; if (pid) world.oraid.dmg[pid] = (world.oraid.dmg[pid] || 0) + lost; }
+    return r;
+  };
+}
+// THE STEADY BOSS (2026-12-22, the user: "boss doesnt dodge in raid but cant be stun locked it can walk even after being hit
+// repeatidly"; BUILD IT). Only the Ashen Behemoth: no Evasion (orStartFight) and no COMBO BREAK dash; a blow flashes and nudges it,
+// and it goes on with what it was doing. Freeze still slows it, shock doesn't stop it. The two reels a hunter earns with a PERFECT
+// PARRY (its blow reflected, its crusher broken) stay: one short reel each, and more blows don't make it longer.
+const OR_STEADY = { nudge: 12, slide: 40 };
+const orReeling = b => b.orReel > performance.now();
+{
+  const base = react;
+  react = function (world, att, def, opts) {
+    if (!def.oraidBoss || def.hp <= 0 || def.dying) return base.apply(this, arguments);
+    if (orReeling(def)) return;
+    const dx = def.x - att.x, dy = def.y - att.y, n = Math.hypot(dx, dy) || 1;
+    def.vx = dx / n * OR_STEADY.nudge; def.vy = dy / n * OR_STEADY.nudge;
+  };
+  const brk = bossComboBreak;
+  bossComboBreak = function (world, att, def) { if (!def.oraidBoss) return brk.apply(this, arguments); };
   const dd = dealDamage;
   dealDamage = function (world, att, def, opts) {
-    const on = att && att.oraidBoss && orHalf(att) && def && def.kind === 'player' && def.status && !(opts && opts.reflected);
-    if (!on) return dd.apply(this, arguments);
-    const was = DB_OLD_KEYS.map(k => { const v = def.status[k]; return { v, t: dbLeft(v), dps: v && v.dps, x2: v && v.orX2 }; });
     const r = dd.apply(this, arguments);
-    if (def.status) DB_OLD_KEYS.forEach((k, i) => {
-      const v = def.status[k], W = was[i], t = dbLeft(v); if (!(t > 0) || (v === W.v && t === W.t)) return;
-      if (v && typeof v === 'object') { if (!(W.x2 && v.dps === W.dps)) v.dps = (v.dps || 0) * ORSH.x; v.orX2 = 1; return; }   // (the stronger tick already doubled: not again)
-      const add = t > W.t ? t - W.t : t, one = DB_OLD[k] * (dbOnHero(def) ? DB_HERO_X : 1);
-      def.status[k] = Math.min(Math.max(one, add) * ORSH.x * DBX.cap, t + add * (ORSH.x - 1));
-    });
+    // (its own blow met a guard and it reels now: a perfect parry's reward)
+    if (att && att.oraidBoss && !att.dead && att.hp > 0 && def && def.state === 'block' && att.state === 'hurt' && !orReeling(att)) { att.orReel = performance.now() + Math.min(2000, att.stun || 0); att.orWas = null; }   // (after it: a fresh start, not the parried swing)
     return r;
+  };
+  // what stops a foe without a blow (level cards, card forms, STEAM, a level-up's shockwave) sets its state from outside: before its
+  // turn it is put back to what it was doing, its swing or cast where it was
+  const STOP = { hurt: 1, air: 1, down: 1 }, KEEP = ['state', 'anim', 'loop', 't', 'dash', 'dashing', 'castLen', 'animMul', 'hitLanded'];
+  const ua = updateActor;
+  updateActor = function (world, b, dt, input) {
+    if (!b.oraidBoss || b.dead || b.dying || b.hp <= 0.5) return ua.apply(this, arguments);
+    const reel = orReeling(b);
+    if (!reel && STOP[b.state]) {
+      if (b.orWas) { Object.assign(b, b.orWas.k); for (const id of b.orWas.ids) b.hitIds.add(id); } else { b.state = 'free'; setAnim(b, 'idle', true); }
+      b.z = b.vz = b.stun = b.downT = b.juggled = 0; b.bounced = false;
+    }
+    const v = Math.hypot(b.vx || 0, b.vy || 0); if (v > OR_STEADY.slide) { b.vx *= OR_STEADY.slide / v; b.vy *= OR_STEADY.slide / v; }
+    const st = b.status, sh = st.shock || 0; if (sh) st.shock = 0;   // (its time still runs, for the icon and the reactions)
+    const r = ua.apply(this, arguments);
+    if (sh) { const left = Math.max(sh - dt, st.shock || 0); if (left > 0) st.shock = left; else delete st.shock; }
+    if (!STOP[b.state]) { const W = b.orWas = { k: {}, ids: [...b.hitIds] }; for (const k of KEEP) W.k[k] = b[k]; }
+    return r;
+  };
+}
+// (the party's size is in the boss's own health, so the party scaling of net.js leaves the boss and its claws alone)
+{
+  const base = netPartyScale;
+  netPartyScale = (att, def, dmg) => (def && (def.oraidBoss || def.raidAdd) && orIn(window.GAME)) || (att && (att.oraidBoss || att.raidAdd) && orIn(window.GAME)) ? dmg : base(att, def, dmg);
+}
+// in the raid a fallen friend is not stood up by the clock: a friend's hand (Enter), or a Revive Card
+{
+  const base = netGuestInputs;
+  netGuestInputs = (game, w, safe, dt) => {
+    if (w && w.oraid) for (const G of netGuestList(game)) { const a = netGuestActor(w, G.gid); if (a && (a.dead || a.hp <= 0)) a.coopDown = -1e9; }
+    return base(game, w, safe, dt);
+  };
+}
+// a friend's own save: the clear (+2 R)
+{
+  const base = netRewards;
+  netRewards = (game, w, list) => {
+    const N = game.net; try { for (const e of list || []) { if (e.n <= N.ack) continue; if (e.k === 'orwin') orPaid(game, e.v); else if (e.k === 'ordmg' && orDmgRec(game, e.v && e.v.dmg)) saveGame(netMine(game)); } } catch (e) { console.warn('raid reward', e); }
+    return base(game, w, list);
+  };
+}
+// (friend) the host's room: the court and its pads built here too
+{
+  const base = netWorldTag;
+  netWorldTag = (game, w) => { const T2 = base(game, w); if (w.rift && w.rift.oraid) { T2.or = 1; if (w.oraArena) T2.ora = 1; } return T2; };
+}
+{
+  const base = netGuestWorld;
+  netGuestWorld = (game, T2) => {
+    // (the room or the arena: no "Following the host into…" note, the screen fades instead)
+    const t0 = game.toast; if (T2 && T2.or) game.toast = () => {}; let w; try { w = base(game, T2); } finally { game.toast = t0; }
+    if (!w || !T2.or) return w;
+    w.rift = { oraid: true }; w.name = 'Raid Room'; w.orInAt = performance.now(); orFadeHook();
+    if (T2.ora) { w.oraArena = true; orDress(w, 'arena'); w.name = OR_ARENA.name; orCalmHud(game); return w; }
+    orWarm(game); orDress(w, 'room');   // (the arena: no pads, THE ARENA above)
+    for (let i = 0; i < 4; i++) { const P = orPadXY(i); w.objects.push({ ground: true, x: P.x, y: P.y, bottom: P.y, orPad: i, draw: (o, now) => orDrawPad(o, now) }); }
+    orCalmLater(game); return w;
+  };
+}
+// (friend) a reload with ?raid=1: this tab is a raid hunter
+{
+  const base = netGuestBoot;
+  netGuestBoot = game => { if (netParams().get('raid') === '1') game.oraidGuest = true; return base(game); };
+}
+
+// ---- THE SCREEN
+// names over every hunter, and READY marks, in the world (main.js draws this with the fallen friends' rings)
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => {
+    base(game, w, now);
+    if (!orIn(game)) return; const V = orView(game); if (!V) return;
+    for (const a of w.actors) {
+      if (a.kind !== 'player' || a.remove) continue;
+      const pid = a === w.player ? V.me : a.netWho || a.netGid || (a === w.player ? 'h' : null), name = (pid && V.names[pid]) || a.label; if (!name) continue;
+      const y = Math.round(a.y + 9), on = V.ph === 'wait' && pid && V.ready[pid];
+      const wv = textW(name, 7) + (on ? 14 : 8);
+      ctx.fillStyle = 'rgba(16,10,6,0.78)'; rrect(ctx, a.x - wv / 2, y - 6, wv, 11, 3); ctx.fill();
+      text(name, a.x - (on ? 3 : 0), y - 0.3, a === w.player ? '#ffe9a8' : '#e8f4ff', 7);
+      if (on) text('✓', a.x + wv / 2 - 6, y - 0.3, '#8fffd0', 7);
+    }
+  };
+}
+function orPanel(x, y, w, h, col) {
+  ctx.fillStyle = 'rgba(22,14,8,0.86)'; rrect(ctx, x, y, w, h, 6); ctx.fill();
+  ctx.strokeStyle = hexA(col || OR_BOSS.col, 0.7); ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 6); ctx.stroke();
+}
+const orFitName = (s, max) => { s = String(s || ''); if (textW(s, 7) <= max) return s; while (s.length > 1 && textW(s + '…', 7) > max) s = s.slice(0, -1); return s + '…'; };
+function orHud(game, w, now) {
+  const V = orView(game); if (!V) return;
+  const pids = Object.keys(V.names).sort((a, b) => (V.pads[a] ?? 9) - (V.pads[b] ?? 9));
+  if (V.ph === 'wait') {
+    // the room panel, top centre
+    orPanel(VW / 2 - 130, 8, 260, 50);
+    goldText('RAID ROOM', VW / 2, 19, 10, { spacing: 1 });
+    const allR = V.n > 0 && pids.every(k => V.ready[k]);
+    const line = V.resume ? `The fight carries on when the party is back · ${Math.ceil(V.resume / 1000)} s` : V.cd > 0 ? `The gate opens in ${Math.ceil(V.cd / 1000)}` : V.n >= ORAID.max ? (allR ? 'Everyone is ready' : 'Four hunters · press READY') :
+      V.may ? (V.n === 1 ? (allR ? 'You may start alone' : 'Alone · ready up to start') : allR ? `The host may start with ${V.n}` : `${V.n} hunters · ready up to start`) :
+      `Waiting for hunters · ${V.n} of 4${V.n >= ORAID.min ? ` · ${V.n === 1 ? 'start alone' : `start with ${V.n}`} in ${Math.ceil(V.wait / 1000)} s` : ''}`;
+    text(line, VW / 2, 34, V.cd > 0 ? '#ffd23f' : '#ffffff', 8);
+    const R = V.rec, mine = orState(game.profile).best;
+    text(`Week's record ${R && R.wbest ? orFmt(R.wbest.ms) : '—'}  ·  Your best ${mine ? orFmt(mine) : '—'}`, VW / 2, 47, '#c9c1a8', 7);
+    // the hunters, right
+    orPanel(VW - 140, 92, 132, 18 + pids.length * 22);
+    text('HUNTERS', VW - 74, 102, '#ffe9a8', 7.5);
+    // (the signal mark stands before the name, as in the fight's DAMAGE panel)
+    pids.forEach((k, i) => { const y = 117 + i * 22, on = V.ready[k]; orPingMark(VW - 133, y - 3.5, V.pg && V.pg[k]); if (V.rg && V.rg[k] && typeof pearlName === 'function') pearlName(V.names[k], VW - 120, y, 7.5, V.rg[k], 'left'); else text(V.names[k], VW - 120, y, k === V.me ? '#ffe9a8' : '#ffffff', 7.5, 'left'); text(`Lv ${V.lv ? V.lv[k] || 1 : 1}`, VW - 120, y + (V.rg && V.rg[k] ? 11 : 9), '#c9c1a8', 7, 'left'); text(on ? 'READY' : 'not ready', VW - 14, y + 4, on ? '#8fffd0' : '#c9c1a8', 7, 'right'); });
+    // the buttons
+    const me = V.ready[V.me];
+    if (!V.resume) popupButton({ ...OR_BTN.ready, label: me ? '✓ READY  [Y]' : 'READY  [Y]', primary: !me, col: me ? '#8fffd0' : OR_BOSS.col }, now);
+    if (V.may && game.net.role === 'host') popupButton({ ...OR_BTN.start, label: V.n === 1 ? 'START ALONE  [G]' : `START WITH ${V.n}  [G]`, primary: true, col: '#ffd23f' }, now);
+  } else {
+    // the boss bar and the clock, top centre
+    const bh = V.bh, k = bh ? Math.max(0, bh[0] / Math.max(1, bh[1])) : V.ph === 'won' ? 0 : 1;
+    // (2026-12-23, the user: "boss health takes up alot of the screen and should also add his shiled below health": was 300 x 36, now
+    // 200 x 32 with the shield's line under the health, orshield.js. On a phone it starts right of the menu buttons, which sat on it)
+    const BW = 200, bx = typeof TOUCH !== 'undefined' && TOUCH.on ? 258 : VW / 2 - BW / 2, bi = BW - 14, sh = V.sh;
+    orPanel(bx, 5, BW, 32, V.rage ? '#ff5a5a' : OR_BOSS.col);
+    const clock = V.ph === 'won' ? `CLEAR ${orFmt(V.won)}` : V.ph === 'lost' ? 'LOST' : orFmt(V.t);
+    text(clock, bx + BW - 7, 12.5, V.ph === 'won' ? '#ffd23f' : '#ffffff', 8, 'right');
+    // (the name, below half the DEBUFFS tag, and the clock share one line; a phone draws small text larger, so the longest pair that fits)
+    const cw = textW(clock, 8), nm = OR_BOSS.name.toUpperCase(), short = nm.replace('THE ', ''), tag = sh && sh[3] && V.ph === 'fight';
+    const fit = (tag ? [[nm, 'DEBUFFS ×2'], [short, 'DEBUFFS ×2'], [short, 'DEBUFF ×2'], ['BEHEMOTH', 'DEBUFFS ×2']] : [[nm, ''], [short, '']]).find(q => textW(q[0], 7) + (q[1] ? textW(q[1], 7) + 6 : 0) + cw + 6 <= bi) || ['BEHEMOTH', tag ? '×2' : ''];
+    text(fit[0], bx + 7, 12.5, OR_BOSS.col, 7, 'left');
+    if (fit[1]) text(fit[1], bx + BW - 13 - cw, 12.5, '#ff9a8a', 7, 'right');
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(bx + 7, 18, bi, 8);
+    ctx.fillStyle = V.rage ? '#ff5a5a' : OR_BOSS.col; ctx.fillRect(bx + 7, 18, Math.round(bi * k), 8);
+    text(bh ? `${bh[0].toLocaleString('en-US')} / ${bh[1].toLocaleString('en-US')}` : '', bx + BW / 2, 22.3, '#ffffff', 7);
+    // (the shield: bright while it stands; below half health a broken one fills dimly until it is whole again)
+    ctx.fillStyle = '#16303a'; ctx.fillRect(bx + 7, 28, bi, 4);
+    if (sh && V.ph === 'fight') {
+      const up = sh[0] > 0, q = Math.round(bi * clamp(up ? sh[0] / Math.max(1, sh[1]) : sh[2], 0, 1));
+      if (q > 0) { ctx.fillStyle = up ? '#bff4ff' : '#4a7f90'; ctx.fillRect(bx + 7, 28, q, 4); if (up) { ctx.fillStyle = '#ffffff'; ctx.fillRect(bx + 7, 28, q, 1); } }
+    }
+    // the party: health and damage dealt, right. (2026-12-22, the user: "party damage should be smaller and vertical less its
+    // taking on the screen"; they picked A, _mockups/raid_update/party_dmg_A.jpg) One 12 px row a hunter: the name, the damage
+    // shortened and its share, the health a 2 px line under it; up under the boss bar's right end (the arena has no Mail pill
+    // or daily line there). It was 142 x 96 with four hunters; now 116 x 64.
+    const tot = pids.reduce((s, q) => s + ((V.dmg && V.dmg[q]) || 0), 0) || 1, PW = 116, px0 = VW - PW - 6, py0 = 46, rh = 12;
+    const kd = d => (d >= 1e6 ? (d / 1e6).toFixed(1) + 'm' : d >= 1000 ? (d / 1000).toFixed(1) + 'k' : String(Math.round(d)));
+    orPanel(px0, py0, PW, 16 + pids.length * rh);
+    text('DAMAGE', px0 + PW / 2, py0 + 7.5, '#ffe9a8', 7);
+    pids.forEach((q, i) => {
+      const y = py0 + 14 + i * rh, H = (V.hp && V.hp[q]) || [0, 1, 1], down = H[2], d = (V.dmg && V.dmg[q]) || 0;
+      const rt = down ? 'DOWN' : `${kd(d)} · ${Math.round(d / tot * 100)}%`, pearl = V.rg && V.rg[q] && typeof pearlName === 'function';
+      orPingMark(px0 + 5, y + 0.5, V.pg && V.pg[q]);
+      const nm = orFitName(V.names[q], PW - 21 - textW(rt, 7) - 5 - (pearl ? 11 : 0));   // (a long name is cut with … so it never runs into the numbers)
+      if (pearl) pearlName(nm, px0 + 16, y + 4, 7, V.rg[q], 'left');   // (a regressed hero's pearl name, pearl.js)
+      else text(nm, px0 + 16, y + 4, q === V.me ? '#ffe9a8' : '#ffffff', 7, 'left');
+      text(rt, px0 + PW - 5, y + 4, down ? '#ff9a8a' : '#ffd23f', 7, 'right');
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(px0 + 5, y + 8.5, PW - 10, 2);
+      ctx.fillStyle = down ? '#7a3a3a' : '#7be38a'; ctx.fillRect(px0 + 5, y + 8.5, Math.round((PW - 10) * Math.max(0, H[0] / Math.max(1, H[1]))), 2);
+    });
+    if (V.again) popupButton({ ...OR_BTN.again, label: 'FIGHT AGAIN  [G]', primary: true, col: '#ffd23f' }, now);
+    const me = V.hp && V.hp[V.me]; if (me && me[2] && V.ph === 'fight') text('You are down · a friend can hold Enter beside you', VW / 2, 120, '#ff9a8a', 9);
+  }
+  orNetBanner(game, V.ph === 'wait' ? 90 : 42);
+  if (game.net.role === 'host') popupButton({ ...orLeaveBtn(game), label: 'LEAVE' }, now);
+  else text(orArena(game) ? 'Esc: leave the raid' : 'Esc: leave the room', 50, VH - 21, '#c9c1a8', 7);
+}
+{
+  const hb = netHostHud; netHostHud = (game, w, now) => orIn(game) ? orHud(game, w, now) : hb(game, w, now);
+  const gb = netGuestHud; netGuestHud = (game, w, now) => orIn(game) ? orHud(game, w, now) : gb(game, w, now);
+}
+// (the room is a rift to the game, so no rift clock: its own HUD is above)
+// (the day clock and its event banner sit where the room's own panel goes: the room is outside the day's time)
+{ const base = drawClock; drawClock = (...a) => (orIn(window.GAME) ? undefined : base(...a)); }
+{ const base = drawRiftOverlay; drawRiftOverlay = (w, now) => (w.rift && w.rift.oraid ? undefined : base(w, now)); }
+MAIN_MENU_UPDATE.orfind = (g, m, d) => updateOrFind(g, m, d);
+MAIN_MENU_DRAW.orfind = (g, m, n) => drawOrFind(g, m, n);
+// ---- THE HUB: ONLINE CO-OP is now ONLINE RAID (the user: "Remove it completely")
+{
+  const o = HUB_OPTS.find(x => x.id === 'online'); if (o) Object.assign(o, { title: 'ONLINE RAID', sub: 'Four hunters race one boss · strangers drop in to fill your room', icon: '⚔', col: OR_BOSS.col });
+  const base = hubChoose;
+  hubChoose = (game, id) => { if (id === 'online') { game.openMenu(orFindMenu()); return; } return base(game, id); };
+}
+// (the room has its own panels where the day's event line and the co-op party quests would go: neither runs in a raid room)
+{ const base = gevHud; gevHud = (game, now) => (orIn(game) ? undefined : base(game, now)); }
+{ const base = drawNetPq; drawNetPq = (game, w, now) => (orIn(game) ? undefined : base(game, w, now)); }
+// (2026-12-23, the user: "remove the raid name box from the left and also no need to show quest in this room so remove the quest from
+// the right along with the holy goddess wording pill": no quest lines anywhere in the raid; the waiting pill, waitchip.js, is drawn
+// with them. The THIS RAID box is gone from orHud)
+{ const base = drawQuestTracker; drawQuestTracker = (game, now) => (orIn(game) ? undefined : base(game, now)); }
+{ const base = drawStoryTracker; drawStoryTracker = (game, w, now, ...a) => (orIn(game) ? undefined : base(game, w, now, ...a)); }
+// (the boss's health is on the raid's own bar, with the clock: not twice)
+{ const base = drawBossBar; drawBossBar = (game, w, now) => (orIn(game) ? undefined : base(game, w, now)); }
+
+// ---- WHEN THE HOST GOES (net stability): the next hunter in line takes the room over under the same code (the server's
+// /net/raidtake), the others rejoin it as the same players, and a fight in progress carries on where it was
+// (a friend) the room gone, or the host silent for ORAID.take: the hand-off starts
+{
+  const base = netGuestRoomGone;
+  netGuestRoomGone = (game, N, code) => { if (game.oraidGuest && code !== 410) { orHandOff(game, N); return; } return base(game, N, code); };
+}
+// (2026-12-23, ONLINE_STABILITY_LIST.md items 6, 9 and 20; BUILD IT: first batch)
+// WHOSE SIGNAL IS IT? The server answers every second or so (netlink.js netPing), so a hunter hearing nothing from anyone has lost
+// their own signal: the screen says RECONNECTING with the time their place is kept, and nobody takes a room over. Only with the
+// server answering and the host silent is it the host: then the room passes on, after 6 s, or 25 s for one who only stepped away.
+const orLineOk = () => performance.now() - NETR.okAt < ORAID.line;
+function orHandOff(game, N) {
+  if (N.orHand || N.lost) return;
+  N.orHand = { at: performance.now(), findT: 0, busy: false, tried: 0 }; netNote('host gone');
+  game.toast(N.snap && N.snap.bh ? 'A faster game leads the raid from here · a moment' : 'The host is gone · the room passes to the next hunter', OR_BOSS.col);
+}
+// when the host was last known to be there: their last picture, or the moment this hunter's own signal came back
+// (giveAt: a host who put the game away in a fight has handed the room on: nethand.js)
+const orHostHeard = N => N.giveAt || Math.max(N.orAt || N.orJoinAt || 0, N.orLineAt || 0);
+const orTakeAfter = N => (N.giveAt ? ORAID.takeGive : !N.orAt ? ORAID.hear : N.snap && N.snap.brb ? ORAID.takeBrb : ORAID.take);
+function orGuestWatch(game, dt) {
+  const N = game.net; if (!N || N.role !== 'guest' || !game.oraidGuest || N.lost) return;
+  const now = performance.now();
+  // (joined, and never a word from its host: this hunter takes the room over, or after a while looks for another: orAnew)
+  if (!N.orJoinAt) N.orJoinAt = now;
+  // (nothing heard for a second: the server is asked, so a quiet host and a lost signal are told apart, on an older server too)
+  if (now - NETR.okAt > 1000 && now - (N.orAskAt || 0) > 1000) { N.orAskAt = now; netApi('ping').catch(() => {}); }
+  const ok = orLineOk(); if (!ok) N.orOff = N.orOff || now; else if (N.orOff) { N.orOff = 0; N.orLineAt = now; N.orJoinAt = Math.max(N.orJoinAt, now - 1000); }
+  if (N.orAt && !N.orHeard) { N.orHeard = true; try { sessionStorage.removeItem('zch_or_try'); } catch (e) {} }
+  if (!ok || N.rejoining || NETR.outage) return;
+  if (!N.orAt && now - N.orJoinAt > ORAID.hear * 4) { N.orJoinAt = now; if (orAnew(game)) return; }
+  if (!N.orHand) { if (now - orHostHeard(N) > orTakeAfter(N)) orHandOff(game, N); return; }
+  const H = N.orHand;
+  if (N.orAt > H.at && !N.giveAt) { N.orHand = null; netNote('host back'); return; }   // (the host's pictures come again: theirs or the new host's)
+  if (H.busy || (H.findT -= dt) > 0) return;
+  // (is the room there, and whose is it? A new host's: back in as the same player, once, and their game is given time to start.
+  // Nobody's: the next in line takes it, each hunter's turn ORAID.turn after the one before, so one who is gone too is passed over)
+  H.findT = 1500; H.busy = true;
+  netApi(`raidfind?want=${N.room}&q=1&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
+    if (!r.back) throw 404;   // (another room's: their own has no host. An older server answers so)
+    H.busy = false; if (game.net !== N || N.orHand !== H) return;
+    H.free = 0; if (r.loading) H.wait = true;
+    // (taken, and this hunter had asked for it: perhaps the yes got lost, so asked once more; a no means it is somebody else's)
+    if (r.loading && H.tk && H.own !== r.gen) { H.own = r.gen; orTake(game, N, H); return; }
+    if (!r.gen || r.gen !== N.gen) { if (!N.rejoining) { N.rejoining = true; N.holdAt = 0; netRejoin(game, N); } }
+  }).catch(e => {
+    H.busy = false; if (game.net !== N || N.orHand !== H || e !== 404) return;
+    H.wait = false; const t = performance.now(); H.free = H.free || t;
+    const order = N.orHeir || [], i = order.indexOf(N.gid);
+    if (t - H.free >= (i < 0 ? order.length : i) * ORAID.turn) orTake(game, N, H);
+  });
+}
+// (the host) another hunter runs this room now, as this game was silent too long (a call, another app, a lost signal): what was won
+// here is saved, and the hunter goes back into the same fight as a friend. The two games used to fight over the room.
+function orTaken(game, N) {
+  const S = orState(game.profile), room = N.room; N.orLeaving = true; game.save();
+  game.toast(N.bestTo ? 'A faster game leads the raid now · going back in' : 'You were away · another hunter leads the raid now · going back in', OR_BOSS.col);
+  let left = 8;
+  const go = () => {
+    if (game.net !== N) return;
+    netApi(`raidfind?want=${room}&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => {
+      if (game.net !== N) return;
+      S.last = { room, at: Date.now() }; S.own = orOwnList(S).filter(o => o.room !== room); game.save();
+      location.href = zchHref(`index.html?join=${room}&seed=${r.seed}&raid=1`);
+    }).catch(e => { if (game.net !== N) return; if (e !== 404 && --left > 0) { setTimeout(go, 1500); return; } netRoomLost(game); });
+  };
+  go();
+}
+// (the host) the room is gone for good: home, and a new search, instead of a raid room with nobody in it
+{
+  const base = netRoomLost;
+  netRoomLost = game => {
+    if (!orHost(game)) return base(game);
+    netNote('room lost'); orCloseRoom(game); game.goHub(); game.toast('The raid room closed · looking for another', OR_BOSS.col); game.openMenu(orFindMenu());
+  };
+}
+// WHAT THE CONNECTION IS DOING, in words, once it has been quiet for a moment (orHud): [the line, seconds left or null, colour]
+function orNetLine(game) {
+  const N = game.net, now = performance.now(); if (!N) return null;
+  const s = (from, all) => Math.max(0, Math.ceil((all - (now - from)) / 1000));
+  if (N.taken) return ['Going back into the raid…', null, '#ffd27a'];
+  if (NETR.outage) return ['The game server is restarting · waiting for it', s(NETR.outageAt, NETR.hold), '#ffb07a'];
+  if (!orLineOk()) {
+    const from = NETR.okAt; if (N.role === 'host' && !Object.keys(N.guests).length) return ['Reconnecting…', null, '#ffb07a'];
+    return N.role === 'host' ? ['Reconnecting · you lead the raid for', s(from, ORAID.take), '#ffb07a'] : ['Reconnecting · your place is kept for', s(from, NETR.drop), '#ffb07a'];
+  }
+  if (N.role !== 'guest' || !N.orAt) return null;
+  if (N.rejoining) return ['Going back into the room…', null, '#ffd27a'];
+  if (N.orHand) return [N.orHand.wait ? 'The next hunter takes over · the raid goes on in a moment' : 'The room passes to the next hunter', null, '#ffd27a'];
+  if (N.snap && N.snap.bh) return ['A faster game leads the raid from here · a moment', null, '#ffd27a'];
+  if (now - orHostHeard(N) < ORAID.quiet) return null;
+  const left = s(orHostHeard(N), orTakeAfter(N));
+  return N.snap && N.snap.brb ? ['The host stepped away · waiting', left, '#ffd27a'] : ['The host has a bad signal · waiting', left, '#ffd27a'];
+}
+function orNetBanner(game, y) {
+  const L = orNetLine(game); if (!L) return;
+  const s = L[1] == null ? L[0] : `${L[0]} ${L[1]} s`, wv = textW(s, 8) + 20;
+  // (a long one moves left, clear of the hunters' list on the right)
+  const x = Math.min(VW / 2 - wv / 2, VW - 144 - wv); orPanel(x, y, wv, 18, L[2]); text(s, x + wv / 2, y + 9.3, L[2], 8);
+}
+// A PING MARK beside each hunter's name: three pixel bars, green, amber or red, a red cross for one not heard from. Each hunter's own
+// trip to the game server and back
+const OR_PING = { ok: 130, mid: 260 };
+const orMyPings = N => { const p = Object.assign({}, N.or.pg), now = performance.now(); p[N.gid] = orLineOk() ? Math.round(N.rtt || 0) : -1; if (now - (N.orAt || now) > ORAID.quiet) p.h = -1; return p; };
+function orPingMark(x, y, ms) {
+  if (!ms) return;
+  x = Math.round(x); y = Math.round(y);
+  if (ms < 0) { ctx.fillStyle = '#ff6a5a'; for (let i = 0; i < 5; i++) { ctx.fillRect(x + 1 + i, y + 1 + i, 1, 1); ctx.fillRect(x + 5 - i, y + 1 + i, 1, 1); } return; }
+  const n = ms <= OR_PING.ok ? 3 : ms <= OR_PING.mid ? 2 : 1, col = n === 3 ? '#7be38a' : n === 2 ? '#ffd23f' : '#ff6a5a';
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = i < n ? col : 'rgba(200,190,170,0.35)'; ctx.fillRect(x + i * 3, y + 4 - i * 2, 2, 2 + i * 2); }
+}
+// start the search again from the hub, after a reload (?raidgo=1). At most three times in a row, then the title says why
+function orAnew(game) {
+  let n = 0; try { n = +sessionStorage.getItem('zch_or_try') || 0; if (n >= 3) { sessionStorage.removeItem('zch_or_try'); return false; } sessionStorage.setItem('zch_or_try', String(n + 1)); } catch (e) { return false; }
+  const N = game.net; if (N && N.role === 'guest') { N.lost = 1; netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); }
+  location.replace(zchHref('index.html?raidgo=1')); return true;
+}
+// (net.js: the join was refused: the room closed or filled up on the way in. A game of another version is told so, as before)
+const orJoinFailed = (game, e) => netParams().get('raid') === '1' && e !== 426 && orAnew(game);
+function orAnewBoot(game) {
+  if (netParams().get('raidgo') !== '1' || game.orAnewed) return false;
+  if (window.zchAllRun && !window.zchAllRunDone) { if (!window.zchAllRunHook) window.zchAllRunHook = window.zchAllRun.then(() => { window.zchAllRunDone = true; }); return true; }
+  if (!game.world || game.scene !== 'title') return true;
+  game.orAnewed = true; try { history.replaceState(null, '', zchHref('index.html')); } catch (e) {}
+  const pr = game.saved || loadGame(); if (!pr) return false;
+  game.profile = pr; game.closeMenu(); game.goHub(); game.openMenu(orFindMenu()); return true;
+}
+// (tk: asked again with the same mark when the answer got lost on the way, the server says yes again: before, the room then stood
+// 30 s with nobody loading it)
+function orTake(game, N, H) {
+  H.busy = true; H.tried = performance.now(); H.tk = H.tk || netRnd();
+  const mine = netMine(game);
+  netApi(`raidtake?room=${N.room}&tk=${H.tk}`, { seed: WORLD_SEED, profile: mine }).then(r => {
+    if (game.net !== N) return;
+    netNote('taking the room over');
+    // (what the new host's game carries on from: the boss's health and the clock as this screen last saw them)
+    const V = N.or || {}, rs = { ph: V.ph, frac: V.bh ? V.bh[0] / Math.max(1, V.bh[1]) : 1, t: V.t || 0, names: Object.entries(V.names || {}).filter(e => e[0] !== 'h').map(e => e[1]), dmg: {}, hk: r.hk };
+    for (const [k, nm] of Object.entries(V.names || {})) rs.dmg[nm] = (V.dmg && V.dmg[k]) || 0;
+    if (typeof nhBeforeTake === 'function') nhBeforeTake(game, N, rs);   // (the whole fight, and this hunter's own rewards: nethand.js)
+    try { sessionStorage.setItem('zch_oraid_resume', JSON.stringify(rs)); } catch (e) {}
+    saveGame(netMine(game)); N.lost = 1;
+    location.href = zchHref(`index.html?oraidown=${r.room}&seed=${WORLD_SEED}`);
+  }).catch(e => {
+    netNote('take-over not answered', String(e && e.message || e));
+    if (e !== 409 && e !== 503 && (H.again = (H.again || 0) + 1) <= 4) { setTimeout(() => { if (game.net === N && N.orHand === H) orTake(game, N, H); else H.busy = false; }, 400); return; }
+    H.busy = false; H.free = 0;   // (someone was quicker, or the host is back: looked at again in a moment)
+  });
+}
+{
+  const base = netGuestFrame;
+  netGuestFrame = (game, dt) => { try { orGuestWatch(game, dt); } catch (e) { console.warn('raid hand-off', e); } return base(game, dt); };
+}
+// (2026-12-23: while that game is still loading it already tells the server it is there, every 2 s, so a slow phone is not passed over
+// and one that failed is missed within seconds)
+if (new URLSearchParams(location.search).get('oraidown')) {
+  const room = new URLSearchParams(location.search).get('oraidown'); let left = 45;
+  try { const rs = JSON.parse(sessionStorage.getItem('zch_oraid_resume') || 'null'); if (rs && rs.hk) NET_KEYS[room] = rs.hk; } catch (e) {}
+  const iv = setInterval(() => { if (!NET_KEYS[room] || (window.GAME && GAME.net) || --left < 0) { clearInterval(iv); return; } netApi('hello?room=' + room).catch(() => {}); }, 2000);
+}
+// (the new host) the reload with ?oraidown=CODE: the hunter's own save, the room by its code, the raid room, the fight to carry on
+function orTakeBoot(game) {
+  const room = netParams().get('oraidown'); if (!room || game.orTook) return false;
+  if (window.zchAllRun && !window.zchAllRunDone) { if (!window.zchAllRunHook) window.zchAllRunHook = window.zchAllRun.then(() => { window.zchAllRunDone = true; }); return true; }
+  if (!game.world || game.scene !== 'title') return true;
+  game.orTook = true;
+  try { history.replaceState(null, '', zchHref('index.html')); } catch (e) {}   // (a reload later is an ordinary start)
+  let rs = null; try { rs = JSON.parse(sessionStorage.getItem('zch_oraid_resume') || 'null'); sessionStorage.removeItem('zch_oraid_resume'); } catch (e) {}
+  const pr = game.saved || loadGame() || newProfile(0); game.profile = JSON.parse(JSON.stringify(pr));
+  netDataPaths(); if (rs && rs.hk) NET_KEYS[room] = rs.hk;
+  game.net = { role: 'host', room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, oraid: true };
+  addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + N.room))); });
+  game.closeMenu(); game.goTown('home'); orEnterRoom(game, rs && rs.ph ? rs : null);
+  return true;
+}
+{
+  const base = MAIN_MENU_UPDATE.title;
+  MAIN_MENU_UPDATE.title = (g, m, d) => { if (orTakeBoot(g) || orAnewBoot(g)) return; return base(g, m, d); };
+}
+// ---- THE ASHEN BEHEMOTH'S LOOK (the user picked B on 2026-12-22, _mockups/raid_update/ru_boss_pick.jpg): the Inferno Behemoth
+// (001, its third palette) in ash grey and bone, its fire turned cold teal, its eyes ember red, holding the Colossus' (026) great
+// spear behind it. Every pixel is the game's own art, recoloured to stepped ramps (no smooth shades); the sheet is built here
+// once the two sprites have loaded, the recipe of _mockups/raid_update/boss_mock.js. The boss carries it as its own bank (a.bank,
+// world.js), so it moves with the Behemoth's own animations.
+const OR_ASH = { bank: null, pad: 16, spearAt: [-6, -14],
+  ramps: { main: ['#1c1a1e', '#34303a', '#55505c', '#7d7684', '#aaa2b0', '#d8d0dc'], fire: ['#0a4a4a', '#18a0a0', '#5ae8d8', '#d8fff8'], eye: ['#2a0a0a', '#8a1a1a', '#ff5a3a', '#ffd0a0'], st: ['#1a2a30', '#3a5a64', '#6a9aa4', '#b8e8f0', '#ffffff'] } };
+function orAshRecol(data, pick) {
+  const R = {}; for (const k in OR_ASH.ramps) R[k] = OR_ASH.ramps[k].map(h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]);
+  const p = data.data;
+  for (let i = 0; i < p.length; i += 4) {
+    if (p[i + 3] < 10) continue;
+    const r = p[i], g = p[i + 1], b = p[i + 2], L = (0.3 * r + 0.59 * g + 0.11 * b) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0; if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h = (h * 60 + 360) % 360; const s = mx ? d / mx : 0;
+    const k = pick(h, s, L); if (!k) continue;
+    const ramp = R[k], j = Math.max(0, Math.min(ramp.length - 1, Math.floor(L * ramp.length * 1.08)));
+    p[i] = ramp[j][0]; p[i + 1] = ramp[j][1]; p[i + 2] = ramp[j][2];
+  }
+  return data;
+}
+// (2026-12-23, lag report XPGGX4: a fight's first seconds were its slowest. The sheet used to be made in one go in the frame the boss
+// stood up, each of its frames read back from the graphics card. Now it is made a few frames at a time in the waiting room (orWarm),
+// on canvases kept in plain memory, so nothing is read back; orAshBank finishes whatever is left if the boss comes sooner)
+function orAshStep(n) {   // -> null: the sprites aren't loaded yet · false: more to do · true: done
+  if (OR_ASH.bank) return true;
+  const B = D.monsters[OR_BOSS.sp], C = D.monsters['026']; if (!B || !C) return null;
+  const im = img(B.imgs[Math.min(2, B.imgs.length - 1)]), ic = img(C.imgs[0]);
+  if (!im || !ic || !im.complete || !ic.complete || !im.naturalWidth || !ic.naturalWidth) return null;
+  const P = OR_ASH.pad, soft = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return [c, c.getContext('2d', { willReadFrequently: true })]; };
+  let J = OR_ASH.job;
+  if (!J) {
+    // the spear: the left strip of the Colossus' standing frame (facing down)
+    const cs = (C.anims.idle || Object.values(C.anims)[0])[2] || (C.anims.idle || Object.values(C.anims)[0])[0], cr = C.frames[cs[0][0]];
+    const [sp, sg] = soft(9, cr[3]);
+    sg.drawImage(ic, cr[0], cr[1], 9, cr[3], 0, 0, 9, cr[3]); sg.putImageData(orAshRecol(sg.getImageData(0, 0, 9, cr[3]), (h, s, L) => (L < 0.1 ? null : 'st')), 0, 0);
+    // every Behemoth frame, recoloured, with the spear behind it, laid out on one sheet
+    const cells = B.frames.map(f => [f[2] + P * 2, f[3] + P * 2]), W = 1024;
+    let x = 0, y = 0, rowH = 0; const at = cells.map(([w, h]) => { if (x + w > W) { x = 0; y += rowH; rowH = 0; } const a = [x, y]; x += w; rowH = Math.max(rowH, h); return a; });
+    const [sheet, g] = soft(W, y + rowH); g.imageSmoothingEnabled = false;
+    J = OR_ASH.job = { sp, at, sheet, g, i: 0 };
+  }
+  for (const end = Math.min(B.frames.length, J.i + n); J.i < end; J.i++) {
+    const f = B.frames[J.i], [cx, cy] = J.at[J.i], [fc, fg] = soft(f[2], f[3]);
+    fg.drawImage(im, f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]);
+    fg.putImageData(orAshRecol(fg.getImageData(0, 0, f[2], f[3]), (h, s, L) => (L < 0.1 ? null : s > 0.45 && h < 55 && L > 0.45 ? 'fire' : s > 0.4 && (h < 20 || h > 330) ? 'eye' : 'main')), 0, 0);
+    J.g.drawImage(J.sp, cx + P + OR_ASH.spearAt[0], cy + P + OR_ASH.spearAt[1]); J.g.drawImage(fc, cx + P, cy + P);
+  }
+  if (J.i < B.frames.length) return false;
+  // (the finished sheet on an ordinary canvas, which the graphics card keeps)
+  const out = document.createElement('canvas'); out.width = J.sheet.width; out.height = J.sheet.height; out.getContext('2d').drawImage(J.sheet, 0, 0);
+  const frames = B.frames.map((f, i) => [J.at[i][0], J.at[i][1], f[2] + P * 2, f[3] + P * 2, f[4] - P, f[5] - P]);
+  OR_ASH.bank = { canvas: out, frames, anims: B.anims, h: B.h }; OR_ASH.job = null;
+  return true;
+}
+function orAshBank() { return orAshStep(1e9) ? OR_ASH.bank : null; }
+// THE FIGHT MADE READY IN THE WAITING ROOM (both screens), one small job per idle moment (perfmemo.js PWARM): the arena's picture, the
+// boss's sheet, the minions, the spell sheets and the monsters of every hunter's cards, so none is decoded in the middle of a blow
+function orWarm(game) {
+  if (typeof pwarmAdd !== 'function') return;
+  pwarmAdd('or:arena', () => {
+    const im = img(OR_LOOK.arena); if (!im || !im.complete || !im.naturalWidth) return false;
+    if (!OR_LOOK.cv.arena) { const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0); OR_LOOK.cv.arena = c; }
+    pwarmGpu(OR_LOOK.cv.arena); return true;
+  });
+  pwarmAdd('or:ash', () => { const r = orAshStep(4); if (r === null) return false; if (!r) return 'step'; pwarmGpu(OR_ASH.bank.canvas); return true; });
+  pwarmImg(D.spellFx); pwarmImg(D.spellcraft);
+  const mon = sp => { const M = D.monsters[sp]; if (M && M.imgs) M.imgs.forEach(pwarmImg); }; mon('r032'); mon('026');
+  const N = game.net || {}, prs = [game.profile].concat(Object.values(N.guests || {}).map(G => G.prof), N.hostP || []);
+  for (const pr of prs) if (pr && Array.isArray(pr.cards)) for (const u of (pr.deck || [])) { const c = pr.cards.find(k => k && k.uid === u); if (c && typeof c.sp === 'string') mon(c.sp); }
+}
+// (both screens) the boss in the raid wears it: the host's actor, and each friend's copy from the snapshots
+function orAshDress(w) {
+  if (!w || !w.rift || !w.rift.oraid) return;
+  for (const a of w.actors) if (a.kind === 'monster' && !a.bank && a.sp === OR_BOSS.sp && (a.oraidBoss || a.boss || a.label === OR_BOSS.name)) { const b = orAshBank(); if (b) { a.bank = b; a.pal = 0; } }
+}
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => { try { orAshDress(w); } catch (e) {} return base(game, w, now); };
+}
+// (host) a menu open in the raid room (the bag, the Raid Trader) doesn't stop the room: main.js steps the world only with no menu
+// up, so the room is stepped here with the host's keys held back (the menu has had them), and the friends never freeze
+{
+  const base = netHostTick;
+  netHostTick = (game, w, dt) => {
+    if (game.menu && orIn(game) && w === game.world && game.scene === 'world') {
+      const K = [...keys], Pz = [...pressed], mc = mouse.click; keys.clear(); pressed.clear(); mouse.click = false;
+      try { updateWorldScene(dt); } catch (e) { console.warn('raid room under a menu', e); }
+      finally { for (const k of K) keys.add(k); for (const k of Pz) pressed.add(k); mouse.click = mc; }
+    }
+    return base(game, w, dt);
   };
 }
 
 ;
-// ==== js/netcare.js ====
+// ==== js/raidtrader.js ====
 'use strict';
-// THE CONNECTION'S OWN NOTES (2026-12-23, ONLINE_STABILITY_LIST.md, the user: "just played with someone its in the lag report when i
-// played with him and the stability was still bad"; BUILD IT: first batch). Items 1 and 17.
-//   NOTES   while online, every 5 s one row: the ping (middle and worst), the longest wait between two pictures, how many came and
-//           went and how big, how many were skipped as the upload was full. Beside them what happened and when: a line lost or dead,
-//           how long until it was back, the phone's network changing, the host gone, a room taken over. They ride in every lag report
-//           (rep.net; tools/lag_fetch.py prints them), kept over the reloads that joining and taking over a room do. The last day only,
-//           with the room's code (so both players' reports can be laid side by side) and nobody's name.
-//   PHONE   the phone says when its network changes or comes back: the line is asked at once, or opened again at once, instead of
-//           waiting to find out.
-const NETC = { every: 5000, maxRows: 240, maxEv: 160, keep: 864e5, store: 'zch_net', rows: [], ev: [], acc: null, at: 0, room: '', dirty: false, saveAt: 0, type: '' };
-try { const S = JSON.parse(localStorage.getItem(NETC.store) || 'null'); if (S && Date.now() - S.at < NETC.keep) { NETC.rows = (S.rows || []).filter(r => Date.now() - r[0] < NETC.keep); NETC.ev = (S.ev || []).filter(e => Date.now() - e[0] < NETC.keep); } } catch (e) {}
-function netCareNote(kind, more) {
-  NETC.ev.push([Date.now(), String(kind).slice(0, 40), more == null ? '' : String(more).slice(0, 60)]); if (NETC.ev.length > NETC.maxEv) NETC.ev.shift();
-  NETC.dirty = true;
+// THE RAID TRADER (2026-12-22, the user's item 2, with items 7, 8, 12 and 13 that feed into it; mockups _mockups/raid_update/
+// ru_2_trader.jpg, ru_7_raid_fight_revive.jpg, ru_12_smith_reforge_kit.jpg, ru_13_key_items_tab.jpg). A merchant in every raid
+// room (onlineraid.js) who takes RAID TOKENS (R): each raid boss a hunter helps to fell gives 2 R (pr.rtok; ORAID.pay). The user's prices:
+//   SSS+ ASCENSION CARD  12 R  you give it a card (any but a level card) and that card becomes rank SSS+
+//   HUNTER'S GRIMOIRE    20 R  the "book upgrade": "truly mix and match cards and use it in any slot": a fusion card may sit on
+//                              Q / E / R, and casting it casts every card it is mixed from, together. Fusing copies of one
+//                              card stacks it: each copy casts.
+//   AUTO PLANTER          8 R  a KEY item: seeds you pick up, and those already in your bag, go into free plots at home
+//   MENDING KIT           6 R  a KEY item with 3 uses: the moment a piece of gear breaks it is mended. A Smith reforges it.
+//   REVIVE CARD           2 R  raids only: beside a fallen partner, C (or the prompt) brings them straight back at full health
+// KEY ITEMS sit in the bag's KEY page (K, or its button): they never sell and never go to the pantry.
+const RTR = { npc: '125', name: 'Raid Trader', at: { x: 120, y: 246 }, near: 30, col: '#ffd27a',
+  price: { asc: 12, grim: 20, plant: 8, mend: 6, rv: 2 }, mendUses: 3, reforgeG: 600, plantEvery: 1500 };
+const rTok = pr => pr.rtok || 0;
+const keyItems = pr => pr.keyItems || (pr.keyItems = {});
+const grimOn = pr => !!(pr && pr.grimoire);
+// the R coin (the Z coin's own pixels with an R: assets/rtoken.png), drawn at any size without smoothing
+function drawRTok(cx, cy, s) {
+  const im = img('assets/rtoken.png'); if (!im || im.complete === false || !im.naturalWidth) return;
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, Math.round(cx - s / 2), Math.round(cy - s / 2), s, s); ctx.restore();
 }
-const netCareNew = () => ({ rtt: [], got: 0, gotB: 0, gap: 0, last: 0, sent: 0, sentB: 0, skip: 0 });
-function netCareStat(k, v) {
-  const A = NETC.acc = NETC.acc || netCareNew();
-  if (k === 'rtt') A.rtt.push(v);
-  else if (k === 'skip') A.skip++;
-  else if (k === 'sent') { A.sent++; A.sentB += v || 0; }
-  else if (k === 'got') { const now = performance.now(); if (A.last) A.gap = Math.max(A.gap, now - A.last); A.last = now; A.got++; A.gotB += v || 0; }
+// a round badge with a sign in it, for the rows with no item icon (the Grimoire, the Mending Kit)
+function rtrGem(x, y, col, sign) {
+  ctx.fillStyle = 'rgba(12,8,5,0.85)'; ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, 7.5, 0, Math.PI * 2); ctx.stroke(); text(sign, x, y + 0.5, col, 8);
 }
-setInterval(() => {
-  const G = window.GAME, N = G && G.net, now = performance.now();
-  if (!N) { if (NETC.room) { netCareNote('left the room'); NETC.room = ''; } NETC.acc = null; NETC.at = now; if (NETC.dirty) netCareSave(); return; }
-  if (N.room !== NETC.room) { NETC.room = N.room; netCareNote(N.role === 'host' ? 'hosting' : 'joined', N.room); }
-  if (now - NETC.at < NETC.every) return;
-  const A = NETC.acc || netCareNew(), held = NETC.at ? now - NETC.at : 0; NETC.at = now;
-  // (a picture that has not come yet counts as a wait too)
-  if (N.role === 'guest' && A.last) A.gap = Math.max(A.gap, now - A.last);
-  const R = A.rtt.sort((a, b) => a - b), n = N.role === 'host' ? 1 + Object.keys(N.guests || {}).length : N.or ? N.or.n || 0 : 0;
-  // [time, host 1 / friend 0, players, ping, worst ping, longest wait for a picture, pictures in, KB in, pictures out, KB out, skipped, on the line 1 / requests 0]
-  NETC.rows.push([Date.now(), N.role === 'host' ? 1 : 0, n, R.length ? Math.round(R[R.length >> 1]) : -1, R.length ? Math.round(R[R.length - 1]) : -1, Math.round(A.gap), A.got, +(A.gotB / 1024).toFixed(1), A.sent, +(A.sentB / 1024).toFixed(1), A.skip, N.wsUp ? 1 : 0]);
-  if (NETC.rows.length > NETC.maxRows) NETC.rows.shift();
-  if (held > 9000) netCareNote('the game stood still', `${Math.round(held / 1000)} s`);
-  NETC.acc = Object.assign(netCareNew(), { last: A.last }); NETC.dirty = true;
-  if (now - NETC.saveAt > 30000) netCareSave();
-}, 1000);
-function netCareSave() { NETC.dirty = false; NETC.saveAt = performance.now(); try { localStorage.setItem(NETC.store, JSON.stringify({ at: Date.now(), rows: NETC.rows, ev: NETC.ev })); } catch (e) {} }
-addEventListener('pagehide', () => { if (NETC.dirty) netCareSave(); });
-document.addEventListener('visibilitychange', () => {
-  if (window.GAME && GAME.net) netCareNote(document.hidden ? 'the game was hidden' : 'the game is back');
-  if (document.hidden && NETC.dirty) netCareSave();
-});
-// (lagreport.js: what the connection did, in every report; a report can be sent for it alone, with LAG REPORT never turned on)
-const netCareAny = () => NETC.rows.length > 0;
-function netCareReport() {
-  if (!NETC.rows.length && !NETC.ev.length) return null;
-  const c = navigator.connection || {};
-  return { now: Date.now(), type: NETC.type || c.type || '', eff: c.effectiveType || '', rtt: c.rtt || 0, down: c.downlink || 0, rows: NETC.rows.slice(), ev: NETC.ev.slice() };
+
+// ---- THE TRADER IN THE ROOM: drawn on every screen (each hunter shops with their own save), beside the pads
+function rtrObject() {
+  return { x: RTR.at.x, y: RTR.at.y, bottom: RTR.at.y, rtr: true, draw: (o, now) => {
+    const B = D.npcs[RTR.npc]; if (!B) return;
+    const seq = B.anims.idle[2] || B.anims.idle[0], e = seq[Math.floor(now / 260) % seq.length];
+    drawBankFrameF(B, e, o.x, o.y, { pal: 0 });
+  } };
 }
-// ---- THE PHONE'S NETWORK CHANGED (item 17)
-function netCareShift(type, back) {
-  const was = NETC.type; NETC.type = type || was;
-  if (!back && was === NETC.type) return;
-  const N = window.GAME && GAME.net; if (!N) return;
-  netCareNote(back ? 'the internet is back' : 'the network changed', back ? type || '' : `${was || '?'} to ${NETC.type}`);
-  if (type === 'none') return;
-  N.shakyTill = performance.now() + 4000; N.wsFails = 0; N.wsRetryAt = 0;
-  if (N.line) { N.line.pings.length = 0; netPing(N); }
-}
-addEventListener('online', () => netCareShift(NETC.type === 'none' ? '' : NETC.type, true));
-addEventListener('offline', () => { if (window.GAME && GAME.net) netCareNote('the internet is gone'); });
-try { const c = navigator.connection; if (c && c.addEventListener) { NETC.type = c.type || ''; c.addEventListener('change', () => { if (c.type) netCareShift(c.type); }); } } catch (e) {}
-// (the Android app hears it from the phone itself: ZenNetPlugin.java. While online it also keeps the Wi-Fi from napping between
-// messages, Android's own low-delay mode for games, item 75)
 {
-  const plug = typeof appPlugin === 'function' ? appPlugin('ZenNet') : null; let on = null;
-  if (plug) {
-    try { plug.addListener('net', e => { if (e && e.type) netCareShift(e.type); }); } catch (e) {}
-    setInterval(() => {
-      const want = !!(window.GAME && GAME.net) && !document.hidden; if (want === on) return; on = want;
-      try { Promise.resolve(plug.fast({ on: want })).then(r => { if (want) netCareNote('fast Wi-Fi', r && r.mode); }, () => {}); } catch (e) {}
-    }, 1000);
+  const base = orRoomWorld;
+  orRoomWorld = () => { const w = base(); w.objects.push(rtrObject()); return w; };
+}
+{
+  const base = netGuestWorld;
+  netGuestWorld = (game, T2) => { const w = base(game, T2); if (w && T2 && T2.or && !T2.ora) w.objects.push(rtrObject()); return w; };   // (not in the arena: onlineraid.js)
+}
+const rtrNear = w => { const p = w && w.player; return !!p && !w.oraArena && !p.dead && Math.hypot(p.x - RTR.at.x, p.y - RTR.at.y) < RTR.near; };
+// its name over its head, and "Enter: trade" when you stand by it (world space: onlineraid.js draws names here too)
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => {
+    base(game, w, now);
+    if (!orIn(game) || game.world.oraArena) return;   // (the trader stays in the waiting room)
+    const y = RTR.at.y - 40, s = RTR.name, wv = textW(s, 7) + 22;
+    ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, RTR.at.x - wv / 2, y - 6, wv, 12, 4); ctx.fill();
+    drawRTok(RTR.at.x - wv / 2 + 8, y, 9); text(s, RTR.at.x + 5, y + 0.2, RTR.col, 7);
+    if (rtrNear(w)) { const t = 'Enter: trade', tw = textW(t, 7) + 10; ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, RTR.at.x - tw / 2, RTR.at.y + 20, tw, 12, 4); ctx.fill(); text(t, RTR.at.x, RTR.at.y + 26.2, '#ffffff', 7); }
+  };
+}
+// Enter beside it opens the counter (before the room's own keys: onlineraid.js orKeys)
+{
+  const base = orKeys;
+  orKeys = game => {
+    const w = game.world;
+    if (!game.menu && rtrNear(w) && hit('Enter', 'NumpadEnter')) { consume('Enter'); consume('NumpadEnter'); game.openMenu(rtrMenu()); return; }
+    return base(game);
+  };
+}
+
+// ---- THE COUNTER
+function rtrMenu() { return { type: 'rtrader', cur: 0, scroll: 0 }; }
+function rtrRows(game) {
+  const pr = game.profile, K = keyItems(pr), now = performance.now(), have = rTok(pr), P = RTR.price;
+  const row = (id, o) => Object.assign({ id, right: `${P[id]} R`, rightCol: have >= P[id] ? '#ffd23f' : '#8a6a4a' }, o);
+  const back = (x, y, col) => { try { drawCardBack(x - 7, y - 10, 14, 20, now, { glow: col, blur: 5 * RES }); } catch (e) {} };
+  return [
+    row('asc', { draw: (x, y) => back(x, y, 'rgba(255,120,240,0.8)'), name: 'SSS+ Ascension Card', sub: 'Give it any card (not a level card): that card becomes rank SSS+', col: '#ff9af0' }),
+    grimOn(pr) ? row('grim', { draw: (x, y) => rtrGem(x, y, '#e0b0ff', '❖'), name: 'Hunter\'s Grimoire · yours', sub: 'Fusion cards fit Q/E/R and cast every card they are mixed from', right: 'OWNED', rightCol: '#8fffb0', col: '#e0b0ff' })
+      : row('grim', { draw: (x, y) => rtrGem(x, y, '#e0b0ff', '❖'), name: 'Hunter\'s Grimoire (book upgrade)', sub: 'Fusion cards fit Q/E/R and cast every card they are mixed from', col: '#e0b0ff' }),
+    K.planter ? row('plant', { icon: itemIcon('seed_wheat'), name: 'Auto Planter · KEY ITEM · yours', sub: 'Switch it on or off in your bag\'s KEY page (Tab, then K)', right: 'OWNED', rightCol: '#8fffb0', col: '#8fffb0' })
+      : row('plant', { icon: itemIcon('seed_wheat'), name: 'Auto Planter · KEY ITEM', sub: 'Seeds you pick up, and those in your bag, go into free plots at home', col: '#8fffb0' }),
+    row('rv', { draw: (x, y) => back(x, y, 'rgba(140,255,180,0.8)'), name: `Revive Card  (you have ${pr.rvCards || 0})`, sub: 'Raids only: C beside a fallen partner brings them straight back', col: '#8fffd0' }),
+    K.mend ? row('mend', { draw: (x, y) => rtrGem(x, y, '#ffb84a', '⚒'), name: `Mending Kit · KEY ITEM · ${K.mend.uses}/${RTR.mendUses} uses`, sub: 'Out of uses? A Smith reforges it (REPAIR tab)', right: 'OWNED', rightCol: '#8fffb0', col: '#ffd27a' })
+      : row('mend', { draw: (x, y) => rtrGem(x, y, '#ffb84a', '⚒'), name: 'Mending Kit · KEY ITEM', sub: `Mends gear the moment it breaks · ${RTR.mendUses} uses`, col: '#ffd27a' }),
+  ];
+}
+// (while the counter or the card list is up, what happened is said inside the panel: a toast would cover its top row)
+function rtrSay(game, s, col) {
+  const m = game.menu; if (m && (m.type === 'rtrader' || m.type === 'rtrasc')) m.say = { s, col: col || '#ffe9a8', at: performance.now() }; else game.toast(s, col);
+}
+{
+  const base = drawToasts;
+  drawToasts = (...a) => { const g = window.GAME, m = g && g.menu; if (!m || (m.type !== 'rtrader' && m.type !== 'rtrasc')) return base(...a); const T = g.toasts; g.toasts = []; try { return base(...a); } finally { g.toasts = T; } };
+}
+function rtrSayDraw(m) {
+  const S = m.say; if (!S || performance.now() - S.at > 4000) return;
+  const y = PM.y + PM.h - 44, wv = Math.min(PM.w - 40, textW(S.s, 7.5) + 20);
+  ctx.fillStyle = 'rgba(12,8,5,0.9)'; rrect(ctx, VW / 2 - wv / 2, y - 7, wv, 14, 4); ctx.fill();
+  ctx.strokeStyle = hexA(S.col, 0.7); ctx.lineWidth = 1; rrect(ctx, VW / 2 - wv / 2 + 0.5, y - 6.5, wv - 1, 13, 4); ctx.stroke();
+  text(S.s, VW / 2, y + 0.3, S.col, 7.5);
+}
+function rtrPay(game, id) {
+  const pr = game.profile, cost = RTR.price[id];
+  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). Each raid boss felled gives ${ORAID.pay} R.`, '#ff9a8a'); return false; }
+  pr.rtok = rTok(pr) - cost; return true;
+}
+function updateRtrader(game, m) {
+  const pr = game.profile, rows = rtrRows(game), nav = panelNav(m, rows.length), r = rows[m.cur];
+  if (nav.back) { game.closeMenu(); return; }
+  if (!nav.ok || !r || r.right === 'OWNED') return;
+  const K = keyItems(pr);
+  if (r.id === 'asc') { if (rTok(pr) < RTR.price.asc) { rtrPay(game, 'asc'); return; } game.openMenu(rtrAscMenu(m)); return; }
+  const P = RTR.price[r.id];
+  zAsk({ title: `BUY · ${P} R`, name: r.name.replace(/ ·.*$| \(.*$/, ''), nameCol: r.col, lines: [r.sub, `You have ${rTok(pr)} R`], yes: 'BUY', no: 'NOT NOW', col: RTR.col, onYes: () => {
+    if (!rtrPay(game, r.id)) return;
+    if (r.id === 'grim') { pr.grimoire = true; rtrSay(game, 'THE HUNTER\'S GRIMOIRE is yours: fusion cards now fit Q / E / R', '#e0b0ff'); }
+    else if (r.id === 'plant') { K.planter = { on: true, day: dayNo(), n: 0 }; rtrSay(game, 'AUTO PLANTER is on: seeds go straight into free plots at home', '#8fffb0'); }
+    else if (r.id === 'mend') { K.mend = { uses: RTR.mendUses }; rtrSay(game, `MENDING KIT: broken gear is mended at once · ${RTR.mendUses} uses`, '#ffd27a'); }
+    else if (r.id === 'rv') { pr.rvCards = (pr.rvCards || 0) + 1; rtrSay(game, `REVIVE CARD bought · you have ${pr.rvCards}`, '#8fffd0'); }
+    game.refreshPlayer(); game.save();
+  } });
+}
+function drawRtrader(game, m, now) {
+  const pr = game.profile;
+  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid boss you help to fell gives ${ORAID.pay} Raid tokens (R). Everything here costs tokens.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
+  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
+  rtrSayDraw(m);
+}
+MAIN_MENU_UPDATE.rtrader = (g, m, d) => updateRtrader(g, m, d);
+MAIN_MENU_DRAW.rtrader = (g, m, n) => drawRtrader(g, m, n);
+BG_MENU_FULL.add('rtrader');
+
+// ---- THE SSS+ ASCENSION CARD: pick the card that becomes SSS+ (level cards show a level, not a rank: never; SSS+ already: no)
+const rtrAscable = c => c && !c.hl && (c.tier || 0) < 9;
+function rtrAscMenu(back) { return { type: 'rtrasc', cur: 0, scroll: 0, back }; }
+function rtrAscList(pr) { return pr.cards.filter(rtrAscable).sort((a, b) => (b.tier || 0) - (a.tier || 0) || (inUse(pr, b) - inUse(pr, a))); }
+function rtrAscRows(game) {
+  const pr = game.profile, now = performance.now();
+  return rtrAscList(pr).map(c => ({ c, draw: (x, y) => drawCardArt(c, x - 7, y - 10, 14, 20, now, { small: true, label: false }),
+    name: cardName(c), sub: `${c.fusion ? 'Fusion card · ' : c.ki ? 'Ki card · ' : ''}rank ${RANKS[c.tier || 0]} → SSS+${inUse(pr, c) ? ' · in your deck' : ''}`, right: `${RANKS[c.tier || 0]} → SSS+`, rightCol: '#ff9af0', col: rankColor(c.tier || 0, now) }));
+}
+function updateRtrAsc(game, m) {
+  const pr = game.profile, rows = rtrAscRows(game), nav = panelNav(m, rows.length), r = rows[m.cur];
+  if (nav.back) { game.openMenu(m.back || rtrMenu()); return; }
+  if (!nav.ok || !r) return;
+  const c = r.c;
+  zAsk({ title: `ASCEND TO SSS+ · ${RTR.price.asc} R`, name: cardName(c), nameCol: rankColor(9, performance.now()), lines: [`Rank ${RANKS[c.tier || 0]} becomes SSS+`, `You have ${rTok(pr)} R`], yes: 'ASCEND', no: 'NOT NOW', col: '#ff9af0', onYes: () => {
+    if (!pr.cards.includes(c) || !rtrAscable(c) || !rtrPay(game, 'asc')) return;
+    c.tier = 9; bumpStat('ascended');
+    game.world && game.world.player && game.world.rings.push({ x: game.world.player.x, y: game.world.player.y, r: 24, t: 0, col: '#ff9af0' });
+    game.refreshPlayer(); game.save();
+    game.openMenu(m.back || rtrMenu()); rtrSay(game, `${cardName(c)} is rank SSS+ now`, '#ff9af0');
+  } });
+}
+function drawRtrAsc(game, m, now) {
+  const pr = game.profile;
+  panelMenu(m, { title: 'SSS+ ASCENSION', rows: rtrAscRows(game), empty: 'Every card you hold is SSS+ already, or a level card', info: 'Choose the card to become rank SSS+. Level cards have no rank, so they are not shown.', keys: '↑↓ choose · Enter pick · Esc back' }, now);
+  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
+  rtrSayDraw(m);
+}
+MAIN_MENU_UPDATE.rtrasc = (g, m, d) => updateRtrAsc(g, m, d);
+MAIN_MENU_DRAW.rtrasc = (g, m, n) => drawRtrAsc(g, m, n);
+BG_MENU_FULL.add('rtrasc');
+
+// ---- THE HUNTER'S GRIMOIRE: a fusion card on a spell key is a spell made of every card it is mixed from (copies stack: each
+// copy is cast), its power theirs added up, its cost a little under theirs together, its wait the longest of them
+function grimSpell(c) {
+  const parts = fusionSpells(c).filter(Boolean); if (!parts.length) return null;
+  const S = Object.assign({}, parts[0]);
+  return Object.assign(S, { name: c.name, parts, tier: c.tier, grim: true, power: parts.reduce((s, q) => s + q.power, 0),
+    mp: Math.round(parts.reduce((s, q) => s + q.mp, 0) * 0.7), cd: Math.max(...parts.map(q => q.cd)), desc: `Casts ${parts.map(q => q.name).join(' + ')} together` });
+}
+{
+  const base = profileStats;
+  profileStats = pr => {
+    const st = base(pr);
+    if (grimOn(pr) && st && st.spells) st.spells = (pr.spells || []).map((u, i) => { const c = u && pr.cards.find(x => x.uid === u); return c && c.fusion ? grimSpell(c) : st.spells[i]; });
+    return st;
+  };
+}
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, link, boost = 1) => {
+    if (!sp || !sp.parts) return base(world, a, sp, link, boost);
+    let r; sp.parts.forEach((q, i) => { const x = base(world, a, q, link, boost); if (!i) r = x; });
+    world.spellName = { str: `GRIMOIRE · ${sp.name}`, col: '#e0b0ff', t: 1600, team: a.team };
+    return r;
+  };
+}
+// the Spell Deck's card list for a spell key: fusion cards too, with the Grimoire
+{
+  const base = pickerList;
+  pickerList = (pr, m) => grimOn(pr) && !pickFuse(m) ? tfList(pr, m) : base(pr, m);   // (the FUSION place lists fusion cards only: inventory.js)
+}
+// (N / Shift+N, the best deck, keeps your spells: a fusion card on a key too)
+{
+  const base = deckKeep;
+  deckKeep = pr => { const out = base(pr); if (grimOn(pr)) for (const u of pr.spells || []) if (u && !out.includes(u) && pr.cards.some(c => c.uid === u)) out.push(u); return out.slice(0, deckMax(pr)); };
+}
+
+// ---- THE MENDING KIT: the moment a piece breaks it is mended (a charge used); a Smith reforges an empty or used kit
+{
+  const base = gearWearOne;
+  gearWearOne = (game, g, n) => {
+    const K = keyItems(game.profile).mend;
+    if (g && K && K.uses > 0 && K.auto !== false && !gearBroken(g) && gearDur(g) - n <= 0) {
+      g.dur = gearDurMax(g); K.uses--;
+      game.toast(`✦ Mending Kit mended ${g.name} · ${K.uses} use${K.uses === 1 ? '' : 's'} left${K.uses ? '' : ': a Smith can reforge it'}`, '#ffd27a'); game.save(); return;
+    }
+    return base(game, g, n);
+  };
+}
+{
+  const base = repairRows;
+  repairRows = game => {
+    const rows = base(game), pr = game.profile, K = keyItems(pr).mend; if (!K || K.uses >= RTR.mendUses) return rows;
+    const price = (RTR.mendUses - K.uses) * RTR.reforgeG;
+    rows.unshift({ reforge: true, icon: null, draw: (x, y) => rtrGem(x, y, '#ffb84a', '⚒'), name: 'Reforge Mending Kit', sub: `${K.uses}/${RTR.mendUses} uses · back to ${RTR.mendUses}`, right: `${price} G`, price, rightCol: (pr.gold || 0) >= price ? '#ffd23f' : '#8a6a4a' });
+    return rows;
+  };
+}
+{
+  const base = repairPick;
+  repairPick = (game, r) => {
+    if (!r || !r.reforge) return base(game, r);
+    const pr = game.profile, K = keyItems(pr).mend; if (!K) return;
+    if ((pr.gold || 0) < r.price) { game.toast(`Not enough gold (${r.price} G)`, '#ff8a8a'); return; }
+    pr.gold -= r.price; K.uses = RTR.mendUses; game.toast(`Mending Kit reforged · ${RTR.mendUses} uses`, '#ffd27a'); game.save();
+  };
+}
+
+// CHOOSE WHAT TO MEND (2026-12-24, the user: "dont have an option to select what to repair with the mending repair kit"): Enter on the
+// kit (bag, KEY page) lists every worn-down piece, what you wear first, the most worn at the top. Enter asks once, then mends it for
+// one use. A switches the kit's own mending at the moment something breaks on or off.
+const MEND_AUTO = () => ({ x: PM.x + 18, y: PM.y + PM.h - 26, w: 190, h: 17 });
+function mendMenu(back) { return { type: 'mend', cur: 0, scroll: 0, back }; }
+function mendRows(pr) {
+  const worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean)), part = g => gearDur(g) / Math.max(1, gearDurMax(g));
+  return (pr.gear || []).filter(g => g && gearDur(g) < gearDurMax(g)).sort((a, b) => (worn.has(b.uid) - worn.has(a.uid)) || part(a) - part(b)).map(g => {
+    const d = Math.max(0, Math.ceil(gearDur(g))), mx = gearDurMax(g), bad = gearBroken(g);
+    return { ref: g, icon: g.icon, name: `[${RANKS[g.tier]}] ${g.name}`, col: rankColor(g.tier), sub: worn.has(g.uid) ? 'You wear this' : typeof partnerHolds === 'function' && partnerHolds(pr, g.uid) ? 'Your partner holds this' : 'In your bag', right: bad ? 'BROKEN' : `${d} / ${mx}`, rightCol: bad ? '#ff8a8a' : d < mx * 0.3 ? '#ffb060' : '#8fffb0' };
+  });
+}
+MAIN_MENU_UPDATE.mend = (game, m) => {
+  const pr = game.profile, K = keyItems(pr).mend, leave = () => { if (m.back) game.openMenu(m.back); else game.closeMenu(); }; if (!K) { leave(); return; }
+  const B = MEND_AUTO();
+  if (hit('KeyA') || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; K.auto = K.auto === false; game.save(); return; }
+  const rows = mendRows(pr), nav = panelNav(m, rows.length, 0);
+  if (nav.back) { consume(...KEYS_BACK); leave(); return; }
+  const r = nav.ok && rows[m.cur]; if (!r) return;
+  consume(...KEYS_OK);
+  if (!(K.uses > 0)) { game.toast(`The Mending Kit is used up: a Smith reforges it for ${RTR.mendUses * RTR.reforgeG} G`, '#ff9a8a'); return; }
+  const g = r.ref;
+  zAsk({ title: 'MEND THIS PIECE?', name: r.name, nameCol: r.col, lines: [`${r.right} now, good as new after.`, `Takes 1 use: ${K.uses} left, ${K.uses - 1} after.`], yes: 'MEND', no: 'NOT NOW', col: '#ffd27a', onYes: () => {
+    if (!(K.uses > 0) || !pr.gear.includes(g)) return;
+    const was = gearBroken(g); g.dur = gearDurMax(g); K.uses--; if (was && game.refreshPlayer) game.refreshPlayer();
+    if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
+    game.toast(`✦ Mended ${g.name} · ${K.uses} use${K.uses === 1 ? '' : 's'} left`, '#ffd27a'); game.save();
+  } });
+};
+MAIN_MENU_DRAW.mend = (game, m, now) => {
+  const pr = game.profile, K = keyItems(pr).mend; if (!K) return;
+  panelMenu(m, { title: `MENDING KIT · ${K.uses} / ${RTR.mendUses} USES`, rows: mendRows(pr), empty: 'All your gear is as good as new.',
+    buttons: [{ ...MEND_AUTO(), label: `Mend what breaks by itself: ${K.auto === false ? 'OFF' : 'ON'} [A]`, col: K.auto === false ? '#c9c1a8' : '#8fffb0' }], keys: '↑↓ choose · Enter mend · A auto · Esc back' }, now);
+};
+
+// ---- THE AUTO PLANTER: every so often, while it is on, seeds in the bag (just picked up, or there before) go into free plots at
+// home: Hearthvale's, and each outpost home's you own. A free plot is empty soil with nothing growing.
+function rtrPlantTick(game, dt) {
+  const pr = game.profile, P = pr && keyItems(pr).planter; if (!P || !P.on) return;
+  if ((rtrPlantTick.t = (rtrPlantTick.t || 0) - dt) > 0) return; rtrPlantTick.t = RTR.plantEvery;
+  const seeds = seedIds(pr); if (!seeds.length) return;
+  const farm = farmOf(pr), free = farm.map((F, i) => i).filter(i => !plotLocked(pr, i) && !(farm[i] && farm[i].crop));
+  if (!free.length) return;
+  if (P.day !== dayNo()) { P.day = dayNo(); P.n = 0; }
+  let n = 0;
+  for (const id of seeds) while (itemCount(pr, id) > 0 && free.length) {
+    const i = free.splice(Math.floor(Math.random() * free.length), 1)[0];
+    addItem(pr, id, -1); const F = farm[i] = { tilled: true, crop: ITEMS[id].crop, grown: 0, t: Date.now(), wet: 0 };
+    if (typeof fertilize === 'function') fertilize(pr, F); n++;
   }
+  if (!n) return;
+  P.n += n; game.toast(`Auto Planter: ${n} seed${n === 1 ? '' : 's'} planted at home · ${P.n} today`, '#8fffb0'); game.save();
+}
+{
+  const base = updateWorldScene;
+  updateWorldScene = dt => { const g = window.GAME; if (g && g.profile) try { rtrPlantTick(g, dt); } catch (e) { console.warn('auto planter', e); } return base(dt); };
+}
+{
+  const base = netGuestFrame;
+  netGuestFrame = (game, dt) => { try { rtrPlantTick(game, dt); } catch (e) {} return base(game, dt); };
+}
+
+// ---- THE REVIVE CARD (raids): beside a fallen partner, C uses one: they stand up at full health at once. A friend's card goes
+// to the host's game as a message; the host's own works on the spot.
+function rtrReviveActor(game, w, a, by) {
+  Object.assign(a, { dead: false, dying: false, hp: a.maxHp, mp: a.maxMp, state: 'free', coopDown: 0, reviveHold: 0, invuln: 1500 }); setAnim(a, 'idle', true);
+  w.rings.push({ x: a.x, y: a.y, r: 24, t: 0, col: '#8fffd0' });
+  orSay(game, `${a === w.player ? netName(game.profile) : a.label} is back at full health · ${by}'s Revive Card`);
+}
+function rtrFallenNear(w) {
+  const me = w.player; if (!me || me.dead) return null;
+  return w.actors.find(a => a !== me && a.kind === 'player' && a.dead && !a.remove && Math.hypot(a.x - me.x, a.y - me.y) < NPARTY.reviveR + 6) || null;
+}
+function rtrReviveKey(game) {
+  const w = game.world, V = orView(game); if (!V || V.ph !== 'fight' || !hit('KeyC')) return;
+  const pr = game.profile, a = rtrFallenNear(w); if (!a) return;
+  consume('KeyC');
+  if (!(pr.rvCards > 0)) { game.toast('No Revive Cards: the Raid Trader sells them for 2 R', '#ff9a8a'); return; }
+  pr.rvCards--; game.save();
+  if (game.net.role === 'host') rtrReviveActor(game, w, a, netName(pr));
+  else netPlaySend(game, { t: 'orrv', who: a.netWho || a.netGid || 'h' });
+  game.toast(`Revive Card used · ${pr.rvCards} left`, '#8fffd0');
+}
+{
+  const base = orKeys;
+  orKeys = game => { try { rtrReviveKey(game); } catch (e) { console.warn('revive card', e); } return base(game); };
+}
+{
+  const base = netPlayMsg;
+  netPlayMsg = (game, from, m) => {
+    if (m && m.t === 'orrv') {
+      const w = game.world, R = w && w.oraid; if (!R || R.ph !== 'fight') return;
+      const a = m.who === 'h' ? w.player : netGuestActor(w, m.who), G = game.net.guests[from];
+      if (a && a.dead) rtrReviveActor(game, w, a, G ? netName(G.prof) : 'a friend');
+      return;
+    }
+    return base(game, from, m);
+  };
+}
+// the prompt beside a fallen partner says so
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => {
+    base(game, w, now);
+    const V = orIn(game) && orView(game); if (!V || V.ph !== 'fight') return;
+    const a = rtrFallenNear(w), n = game.profile.rvCards || 0; if (!a) return;
+    text(n ? `C: Revive Card (${n})` : 'Revive Cards: the Raid Trader', a.x, a.y - 66, n ? '#ffffff' : '#c9c1a8', 7);
+  };
+}
+
+// ---- THE BAG'S KEY PAGE (K on the bag tab, or its button): what each key item does, the Auto Planter's switch
+const RTR_KEYBTN = { x: PAGE_L.x + PAGE_L.w - 58, y: PAGE_L.y + 4, w: 48, h: 13 };
+function rtrKeyList(pr) {
+  const K = keyItems(pr), L = [];
+  if (K.planter) L.push({ id: 'planter', name: 'Auto Planter', col: '#8fffb0', icon: itemIcon('seed_wheat'), line: `${K.planter.on ? 'ON' : 'OFF'} · planted ${K.planter.day === dayNo() ? K.planter.n : 0} seeds today`, desc: 'Seeds you pick up or carry are planted in free plots at home.' });
+  if (K.mend) L.push({ id: 'mend', name: 'Mending Kit', col: '#ffd27a', gem: '⚒', line: `${K.mend.uses} / ${RTR.mendUses} uses · Enter: choose what to mend`, desc: `Mends any piece you pick. Auto ${K.mend.auto === false ? 'OFF' : 'ON'}: also gear the moment it breaks. A Smith refills it.` });
+  if (grimOn(pr)) L.push({ id: 'grim', name: 'Hunter\'s Grimoire', col: '#e0b0ff', gem: '❖', line: 'Fusion cards fit Q / E / R', desc: 'A fusion card on Q/E/R casts every card in it at once. Fused copies stack.' });
+  if (pr.rvCards) L.push({ id: 'rv', name: `Revive Cards × ${pr.rvCards}`, col: '#8fffd0', card: true, line: 'Raids only', desc: 'Beside a fallen partner in a raid, C brings them back at full health.' });
+  return L;
+}
+{
+  const base = updateBagTab;
+  updateBagTab = (game, m) => {
+    const pr = game.profile;
+    if (m.tab && m.tab !== 'bag') return base(game, m);   // (2026-12-24, the user: "can see key button in level card menu": the level tab borrows the bag's page)
+    if (hit('KeyK') || clicked(RTR_KEYBTN.x, RTR_KEYBTN.y, RTR_KEYBTN.w, RTR_KEYBTN.h)) { m.slotFilter = m.slotFilter === 'key' ? null : 'key'; m.cur = 0; m.scroll = 0; mouse.click = false; return; }
+    if (m.slotFilter !== 'key') return base(game, m);
+    if (hit('KeyG')) { m.slotFilter = 'goods'; m.cur = 0; return; }
+    if (hit('KeyF')) { m.slotFilter = null; m.cur = 0; return; }
+    const L = rtrKeyList(pr), k = navInput();
+    if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(Math.max(0, L.length - 1), m.cur + 1);
+    let ok = k.ok;
+    const top0 = Math.max(0, m.cur - 3);   // (four rows fit: the list moves with the choice)
+    L.forEach((e, i) => { if (i >= top0 && i < top0 + 4 && clicked(PAGE_L.x + 14, PAGE_L.y + 34 + (i - top0) * 54, PAGE_L.w - 28, 50)) { if (m.cur === i) ok = true; m.cur = i; } });
+    const e = L[m.cur];
+    if (ok && e && e.id === 'planter') { const P = keyItems(pr).planter; P.on = !P.on; game.toast(`Auto Planter ${P.on ? 'ON' : 'OFF'}`, '#8fffb0'); game.save(); }
+    if (ok && e && e.id === 'mend') { consume(...KEYS_OK); game.openMenu(mendMenu(m)); return; }
+    if (ok && e && e.use) e.use(game, e);
+  };
+}
+{
+  const base = drawBagPage;
+  drawBagPage = (game, m, now) => {
+    if (m.tab && m.tab !== 'bag') return base(game, m, now);
+    if (m.slotFilter !== 'key') { base(game, m, now); rtrKeyButton(m, now); return; }
+    const pr = game.profile, L = rtrKeyList(pr);
+    pageHeader('KEY ITEMS', PAGE_L); rtrKeyButton(m, now);
+    if (!L.length) { ink('No key items yet.', PAGE_L.x + PAGE_L.w / 2, 150, INK_SOFT, 9, 'center'); ink('The Raid Trader in every raid room sells them.', PAGE_L.x + PAGE_L.w / 2, 166, INK_SOFT, 7.5, 'center'); }
+    const top0 = Math.max(0, m.cur - 3); if (L.length > 4) text(`${m.cur + 1} / ${L.length} ↑↓`, PAGE_L.x + 40, PAGE_L.y + 11, '#ffe9a8', 7);
+    L.forEach((e, i) => {
+      if (i < top0 || i >= top0 + 4) return;
+      const x = PAGE_L.x + 14, y = PAGE_L.y + 34 + (i - top0) * 54, w = PAGE_L.w - 28, sel = i === m.cur;
+      ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x, y, w, 50, 4); ctx.fill();
+      if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, 49, 4); ctx.stroke(); }
+      const ix = x + 14, iy = y + 14;
+      if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
+      text(e.name, x + 30, y + 9, e.col, 8, 'left'); text(e.line, x + 30, y + 20, '#ffffff', 7, 'left');
+      wrap(e.desc, w - 14, 7).slice(0, 2).forEach((ln, j) => text(ln, x + 8, y + 32 + j * 9, '#e8e2cf', 7, 'left'));
+    });
+    ink('Key items never sell, never go to the pantry', PAGE_L.x + PAGE_L.w / 2, PAGE_L.y + PAGE_L.h - 14, INK_SOFT, 7, 'center');
+  };
+}
+function rtrKeyButton(m, now) {
+  const B = RTR_KEYBTN, on = m.slotFilter === 'key', hov = hovered(B.x, B.y, B.w, B.h);
+  ctx.fillStyle = on ? 'rgba(255,215,120,0.32)' : hov ? 'rgba(255,215,120,0.18)' : 'rgba(0,0,0,0.4)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
+  ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.7)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
+  text('KEY [K]', B.x + B.w / 2, B.y + B.h / 2 + 0.4, '#ffe9a8', 7);
+}
+
+;
+// ==== js/castlight.js ====
+'use strict';
+// LIGHTER BIG CASTS (2026-12-23, lag report FJZQE9: in the Raid Arena the phone fell to 5-10 fps with 1000-2000 sparks and 50-90
+// effects at once: fusion cards on Q / E / R, the Hunter's Grimoire, cast every card in them together, and each hit throws its own
+// sparks). Only pictures are left out, never a blow: the strikes, projectiles and damage are lists of their own.
+//   SPARKS    at most CLIGHT.sparks alive; past that the oldest go, which are nearly faded
+//   EFFECTS   of your own side's spells and hits, as each one starts: one that is the twin of another (the same picture, place and
+//             moment) is left out, and so is any past CLIGHT.fx showing at once. A foe's effects are never touched: they warn you.
+const CLIGHT = { sparks: 450, sparksFast: 300, fx: 44, fxFast: 34, near: 8, ms: 120, mine: new WeakSet(), shown: new WeakSet(), cut: { sparks: 0, twins: 0, over: 0 } };
+const clFast = () => typeof SET !== 'undefined' && !!SET.fast;
+// a plain picture effect: nothing holds on to it and nothing else is done with it (charges, beams, gates and the like are left be)
+const clPlain = f => !!f && (!!f.vfx || !!(f.seq && f.bank)) && !f.held && !f.owner && !f.kbeam && !f.kcharge && !f.ivGates && !f.rgDevour;
+const clSide = (w, a) => !!a && !!w && !!w.player && a.team === w.player.team;
+function clTag(w, from) { for (let i = from; i < w.fx.length; i++) if (clPlain(w.fx[i])) CLIGHT.mine.add(w.fx[i]); }
+function clTwin(L, f) {
+  for (const g of L) if (g !== f && CLIGHT.shown.has(g) && g.dur > 0 && (f.vfx ? g.vfx === f.vfx : g.seq === f.seq) && Math.abs(g.x - f.x) < CLIGHT.near && Math.abs(g.y - f.y) < CLIGHT.near
+    && Math.abs(g.t - f.t) < CLIGHT.ms && Math.abs(g.scale - f.scale) < 0.15 && (g.filter || '') === (f.filter || '')) return true;
+  return false;
+}
+{
+  const base = castSpell;
+  castSpell = (world, a, ...r) => { const n = world && world.fx ? world.fx.length : 0, out = base(world, a, ...r); if (world && world.fx && clSide(world, a)) clTag(world, n); return out; };
+}
+{
+  const base = xfHit;
+  xfHit = (world, att, ...r) => { const n = world && world.fx ? world.fx.length : 0, out = base(world, att, ...r); if (world && world.fx && clSide(world, att)) clTag(world, n); return out; };
+}
+{
+  const base = updateEntities;
+  updateEntities = (world, dt) => {
+    const r = base(world, dt), P = world.particles, max = clFast() ? CLIGHT.sparksFast : CLIGHT.sparks;
+    if (P && P.length > max) { CLIGHT.cut.sparks += P.length - max; P.splice(0, P.length - max); }
+    const L = world.fx; if (!L || !L.length) return r;
+    const cap = clFast() ? CLIGHT.fxFast : CLIGHT.fx; let on = 0, cut = false;
+    for (const f of L) if (CLIGHT.shown.has(f)) on++;
+    for (const f of L) {
+      if (f.t < 0 || CLIGHT.shown.has(f) || !CLIGHT.mine.has(f)) continue;
+      const twin = clTwin(L, f);
+      if (twin || on >= cap) { f.dur = -1; cut = true; CLIGHT.cut[twin ? 'twins' : 'over']++; } else { CLIGHT.shown.add(f); on++; }
+    }
+    if (cut) compactIn(L, f => f.t < f.dur);
+    return r;
+  };
 }
 
 ;

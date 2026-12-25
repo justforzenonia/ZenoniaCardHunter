@@ -155,11 +155,12 @@ function nearestEnemy(world, a, maxD = 999) {
 // ---------------------------------------------------------------- damage
 function floatText(world, x, y, str, col = '#fff', size = 10) {
   const num = /^\d/.test(str), x0 = x, y0 = y;
-  if (num && /^\d+$/.test(str)) {   // MERGE: a quick hit on the same spot, in the same colour, adds to the number already showing (a calmer screen)
-    const same = world.floats.find(f => f.num && f.t < 250 && !f.netSent && f.col === col && /^\d+$/.test(f.str) && Math.abs(f.x0 - x0) < 14 && Math.abs(f.y0 - y0) < 14);
-    if (same) { same.str = String(+same.str + +str); same.size = Math.min(size + 3, Math.max(same.size, size) + 0.5); same.t = Math.min(same.t, 60); return; }   // (it grows a touch with each hit; not after it went to co-op friends)
+  const tick = size < 9 && /^\d+!$/.test(str);   /* (small critical ticks, burn and thorns, add up too) */
+  if (num && (tick || /^\d+$/.test(str))) {   // MERGE: a quick hit on the same spot, in the same colour, adds to the number already showing (a calmer screen)
+    const same = world.floats.find(f => f.num && f.t < 250 && !f.netSent && f.col === col && (tick ? /^\d+!$/ : /^\d+$/).test(f.str) && Math.abs(f.x0 - x0) < 14 && Math.abs(f.y0 - y0) < 14);
+    if (same) { same.str = parseInt(same.str, 10) + parseInt(str, 10) + (tick ? '!' : ''); same.size = Math.min(size + 3, Math.max(same.size, size) + 0.5); same.t = Math.min(same.t, 60); return; }   // (it grows a touch with each hit; not after it went to co-op friends)
   }
-  if (num) { const near = world.floats.filter(f => f.num && f.t < 300 && Math.abs(f.x0 - x0) < 14 && Math.abs(f.y0 - y0) < 14).length; y -= Math.min(4, near) * 9; }   // (fast hits on one spot stack into a little column instead of piling up)
+  if (num) { const tall = z => (z >= 13 ? 21 : z < 9 ? 11 : 14); let up = 0, last = 0; for (const f of world.floats) if (f.num && f.t < 300 && Math.abs(f.x0 - x0) < 14 && Math.abs(f.y0 - y0) < 14) up += last = tall(f.size); if (up) y -= Math.min(60, up + Math.max(0, tall(size) - last) / 2); }   // (fast hits on one spot stack into a little column instead of piling up)
   else if (!/^[+\-~]/.test(str) && str !== 'PAYBACK!') {   // the same message again (a spell on cooldown, Not enough MP, pressed over and over) refreshes the one already showing instead of piling up copies
     const key = str.replace(/[\d.]+/g, '#'), same = world.floats.find(f => !f.num && f.t < 600 && Math.abs(f.x0 - x0) < 34 && typeof f.str === 'string' && f.str.replace(/[\d.]+/g, '#') === key);
     if (same) { const t = Math.min(same.t, 120); same.y -= (same.t - t) * 0.035; same.str = str; same.col = col; same.t = t; return; }   /* (it stays where it is and simply lasts longer) */
@@ -311,7 +312,7 @@ function dealDamage(world, att, def, opts) {
   if (def.driving && typeof vehShieldHit === 'function') { vehShieldHit(world, def, dmg); impactBurst(world, def.x, def.y - 14, '#8fd8ff', 6, 1, 0); return true; }   // at the wheel: the car's shield takes the whole blow, the hero doesn't even flinch (vehicles.js)
   if (def.chiOn && dmg > 0) kiAdd(def, CHI.hurt, true);   // (a hit your shield soaks up feeds the Ki too)
   if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; if (ab) floatText(world, def.x, def.y - 44 - def.z, '-' + ab + ' shield', '#9fd3ff', 8); }
-  def.hp = Math.max(0, def.hp - dmg);
+  def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg);
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
   if (def.pet && !def.heroPartner && !def.netOf && typeof petBowlGuard === 'function') petBowlGuard(world, def);
   if (def.kind === 'monster' && !def.ally && !def.dummy && att && att.team === 0) chaseCall(world, def);
@@ -345,6 +346,7 @@ function dealDamage(world, att, def, opts) {
   const asc = att.kind === 'player' && att.transcend > 0;   // ascended: numbers come out huge and gold; hits the hero takes show in soft red, so taken and dealt read apart
   floatText(world, def.x, def.y - (def.h || 26) * (def.scale || 1) * 0.55 - def.z, crit && !opts.plain ? dmg + '!' : String(dmg),   /* (from the middle of the body, clear of the health capsule above the head: world.js) */   // (plain: no "!" on a crit — the layer swords' small chip hits)
  def.kind === 'player' && att.kind !== 'player' ? (crit ? '#ff5a6a' : '#ff8a8a') : asc ? (crit ? '#ffffff' : '#fff0a0') : crit ? '#ffd23f' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : '#fff', asc ? (crit ? 18 : opts.echo ? 11 : 14) : crit ? 13 : 10);
+  if (crit && !opts.plain && typeof dmgWord === 'function') dmgWord(world, att, def, dmg);   // (DAMAGE on the biggest: dmgfont.js)
   def.flashT = 90;
   const HL = att.kind === 'player' && !opts.spell ? heroLayer(att) : null;   // (a hero's blows spark in their Layer's colours)
   const hitCol = HL ? (crit ? HL.inner : HL.bloom) : opts.fist && !crit ? '#ffd27a' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : crit ? '#ff5a3a' : '#ffa632';
@@ -363,7 +365,7 @@ function dealDamage(world, att, def, opts) {
   if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), r = Math.round(dmg * P.thorns / 100) * (cr ? 2 : 1); if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? '#ffd23f' : '#ff8a8a', 8); } }
   // on-hit passives & element statuses
   if (AP.frost && Math.random() * 100 < AP.frost) def.status.slow = 1500;
-  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / 2 : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) };   // (its ticks roll their own crits)
+  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / 2 : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) }, dmgOwn(def.status.poison, att);   // (its ticks roll their own crits)
   if (opts.status) applyStatus(def, opts.el, opts.base, att);
   // meters
   if (att.kind === 'player') {
@@ -488,8 +490,8 @@ function react(world, att, def, opts) {
 
 function applyStatus(def, el, base, att) {
   const s = def.status;
-  if (el === 'fire') s.burn = { t: 3000, dps: base * 0.12, cc: critTick(att), ki: kiMine(att) };
-  if (el === 'poison') s.poison = { t: 4000, dps: base * 0.18, cc: critTick(att), ki: kiMine(att) };
+  if (el === 'fire') dmgOwn(s.burn = { t: 3000, dps: base * 0.12, cc: critTick(att), ki: kiMine(att) }, att);
+  if (el === 'poison') dmgOwn(s.poison = { t: 4000, dps: base * 0.18, cc: critTick(att), ki: kiMine(att) }, att);
   if (el === 'ice') s.freeze = 2000;
   if (el === 'lightning') s.shock = 500;
   if (el === 'earth') s.crack = 4000;
@@ -519,7 +521,7 @@ function updateActor(world, a, dt, input) {
   if (a.legionT != null && (a.legionT -= dt) <= 0 && !a.remove) { a.remove = true; world.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: '#ffe08a' }); }   // King's Legion: its time is up
   if (a.exhausted > 0) a.exhausted -= dt;
   if (a.trail) { for (const g of a.trail) g.t += dt; a.trail = a.trail.filter(g => g.t < 160); }
-  a.comboT -= dt; if (a.comboT <= 0) a.combo = 0;
+  a.comboT -= dt; if (a.comboT <= 0) a.combo = 0; if (a.tallyT > 0) a.tallyT -= dt;
   if (a.hitStreakT > 0) a.hitStreakT -= dt;
   if (a.spellHitT > 0) a.spellHitT -= dt;
   if (a.dashBuf > 0) a.dashBuf -= dt;
@@ -533,7 +535,7 @@ function updateActor(world, a, dt, input) {
     s[k].t -= dt; s[k].acc = (s[k].acc || 0) + s[k].dps * dt / 1000;
     // (2026-12-02: a duellist, invasions too, is held at 1 HP by poison and burn as by blows, and that ends the duel; before,
     // a poison tick could take them to 0 and kill them)
-    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d = cr ? d0 * 2 : d0; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
+    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d = cr ? d0 * 2 : d0; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); if (typeof dmgTallyTick === 'function') dmgTallyTick(s[k], d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
     if (s[k] && s[k].t <= 0) delete s[k];
   }
   // anything left at 0 HP (burn/poison ticks, regen rounding) falls over and dies instead of standing around

@@ -396,7 +396,7 @@ function drawHUD(a, side, now, label) {
   // (2026-12-03: out in the world the area's name is written on the clock's banner, daynight.js drawClock, so this ribbon is
   // drawn only where that clock isn't)
   if (world && GAME.world && !GAME.world.interior && typeof drawClock !== 'function') drawAreaRibbon(label, now);
-  if (side === 0) drawComboCounter(a, now);
+  if (side === 0) { drawComboCounter(a, now); if (typeof drawDmgTally === 'function') drawDmgTally(a, now); }
 }
 // Big combo counter (right side): punches in on every hit, warms from white to gold to red to rainbow,
 // with a rating word as the chain grows.

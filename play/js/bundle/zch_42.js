@@ -1,5 +1,5 @@
 'use strict';
-(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_40.js'] = 1;
+(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_42.js'] = 1;
 // ==== js/netfeel.js ====
 'use strict';
 // HOW ONLINE PLAY FEELS (2026-12-23, ONLINE_STABILITY_LIST.md, the user: "build second batch"). Items 88, 25, 90, 26, 23, 83, 24, 32,
@@ -792,7 +792,7 @@ NET_PROTO.v = 5;
 // ---- ONE ENTRY AND ITS CLOCKS. An entry is {v: fields, m: which clocks run (1 up, -1 down)}
 // (how far a running clock may be off before it is told again, in ms, and which way it usually goes)
 const NP_CLOCK = { t: [30, 1], 'wu.0': [10, -1], cw: [10, -1], ct: [60, -1], ru: [60, -1], tc: [60, -1], 'fa.0': [30, -1],
-  comboT: [80, -1], dashCd: [40, -1], layerCd: [60, -1], hushT: [60, -1], chainLeft: [60, -1], blockT: [25, 1], 'cds.0': [40, -1], 'cds.1': [40, -1], 'cds.2': [40, -1],
+  comboT: [80, -1], tallyT: [80, -1], dashCd: [40, -1], layerCd: [60, -1], hushT: [60, -1], chainLeft: [60, -1], blockT: [25, 1], 'cds.0': [40, -1], 'cds.1': [40, -1], 'cds.2': [40, -1],
   wait: [60, -1], resume: [60, -1], clock: [60, 1] };
 const npClock = k => NP_CLOCK[k] || (k.startsWith('ss.') ? NP_SS : null), NP_SS = [100, -1];
 const npRun = (v, m, el) => (m > 0 ? v + el : m < 0 ? (v >= 0 ? Math.max(0, v - el) : v - el) : v);
@@ -1112,4 +1112,4 @@ function npAge(k, o, ms, u) {
 }
 
 ;
-//# sourceMappingURL=zch_40.js.map
+//# sourceMappingURL=zch_42.js.map

@@ -61,7 +61,7 @@ function netDataPaths() {
   return NET_DATA;
 }
 // the guest's own HUD: what their bars and spell slots read from their hero, which only the host's game keeps up to date
-const NET_ME = ['cds', 'shield', 'combo', 'comboT', 'lastCombo', 'fusionUsed', 'dashCd', 'dashCdMax', 'blockT', 'blockHeld', 'blockFlash', 'layerCd', 'layerCdMax', 'layerSel', 'selReq', 'exhausted', 'sup', 'coopDown', 'chainN', 'chainSlot', 'chainLeft'];   // (chainN/Slot/Left: a friend's card chain, for their slot chips: cardchain.js)
+const NET_ME = ['cds', 'shield', 'combo', 'comboT', 'lastCombo', 'tally', 'tallyN', 'tallyT', 'fusionUsed', 'dashCd', 'dashCdMax', 'blockT', 'blockHeld', 'blockFlash', 'layerCd', 'layerCdMax', 'layerSel', 'selReq', 'exhausted', 'sup', 'coopDown', 'chainN', 'chainSlot', 'chainLeft'];   // (chainN/Slot/Left: a friend's card chain, for their slot chips: cardchain.js)
 let NET_ID = 0;
 const netIdOf = a => a.netId || (a.netId = ++NET_ID);
 

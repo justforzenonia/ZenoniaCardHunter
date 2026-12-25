@@ -2608,7 +2608,7 @@ function drawActor(a, now, opts = {}) {
       // ascended: a crisp white rim and a thin glow in the layer's colour; the weapon brightens instead of bleaching
       if (tr && b === B.body && f === 'none') { ctx.save(); ctx.filter = `drop-shadow(0 0 0.6px #ffffff) drop-shadow(0 0 2px rgba(${L.glow},0.9))`; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
       else if (tr && b !== B.body && f === 'none') { ctx.save(); ctx.filter = `saturate(0.45) brightness(1.4) drop-shadow(0 0 2px ${L.mote})`; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
-      else if (a.chiT > 0 && b === B.body && f === 'none') { ctx.save(); ctx.filter = kiFormFilter(pn, a.kiSurge); drawBankFrameF(b, e, a.x, y); ctx.restore(); }
+      else if (a.chiT > 0 && b === B.body && f === 'none') { ctx.save(); ctx.filter = kiFormFilter(pn, kiIsBlue(a)); drawBankFrameF(b, e, a.x, y); ctx.restore(); }
       else if (b === B.weapon && B.glow && f === 'none') { ctx.save(); ctx.filter = B.glow; drawBankFrameF(b, e, a.x, y); ctx.restore(); }
       else drawBankFrameF(b, e, a.x, y);
     }
@@ -2969,6 +2969,7 @@ function drawFx(f) {
   if (f.t < 0) return;
   if (f.kcharge) { drawCannonCharge(f); return; }
   if (f.kibomb || f.kibombfly || f.kiblast) { drawKiBomb(f); return; }
+  if (f.tybomb || f.tyfly || f.tyopen) { drawThanksBomb(f); return; }   // (the Thank You card's letter: thankyou.js)
   if (f.kigather) { drawKiGather(f); return; }
   if (f.kiburst) { drawKiBurst(f); return; }
   if (f.kbeam) { drawCannonBeam(f); return; }
@@ -4867,7 +4868,7 @@ function heroCovered(w, p) {
 function drawHeroGhost(w, cam, vw, vh) {
   const p = w.player; if (!p || p.dead || !p.banks || p.driving || w.interior || !heroCovered(w, p)) return;   // (at the wheel: no hero to show through)
   const e = seqFrame(animSeq(p, p.anim), p.t, p.loop, animSpeed(p)), B = p.transcend > 0 && p.banksWhite ? p.banksWhite : p.banks;
-  ctx.save(); ctx.globalAlpha = HERO_GHOST.alpha; if (p.chiT > 0) ctx.filter = kiFormFilter(performance.now(), p.kiSurge);
+  ctx.save(); ctx.globalAlpha = HERO_GHOST.alpha; if (p.chiT > 0) ctx.filter = kiFormFilter(performance.now(), kiIsBlue(p));
   for (const b of [B.body, B.weapon].filter(Boolean)) drawBankFrameF(b, e, p.x, p.y - (p.z || 0));
   ctx.restore();
 }

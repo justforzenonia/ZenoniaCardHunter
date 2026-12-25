@@ -794,6 +794,26 @@ function drawDuel(game, m, now) {
 // Pick it on the inventory's KI tab and it takes the Layer button's place: with about a third of the gauge, the button releases it all at once: a shockwave that throws back everything near you, then Ki form:
 // harder hits for as long as the gauge lasts, Spirit Cannon shots on every basic attack, and a faster Ki Bomb. It can't be refilled until it runs dry. The fuller the gauge, the bigger the release. Every release trains Ki, up to level 5.
 const CHI = { max: 100, hit: 8, parry: 20, need: 30, formDrain: 0.01 / 9, drain: 0.0012, reach: 110, levels: [5, 15, 30, 50] };
+// (2026-12-24, the user: "Ki should be able to fill up from all source of damage"): a blow as before; each hit of a spell, a pet's,
+// partner's or summon's hit, each burn or poison tick of yours and each hit you take give a little too. All of those but blows share
+// one cap (CHI.flow a second), so a spell of twenty small hits doesn't fill the whole gauge at once.
+Object.assign(CHI, { spell: 4, helper: 3, tick: 1, hurt: 4, flow: 22 });
+function kiAdd(a, n, small) {
+  if (!a || !a.chiOn || a.chiT > 0 || a.dead || !(n > 0)) return;
+  if (small) {
+    const now = performance.now(), F = a.kiFlow || (a.kiFlow = { at: now, left: CHI.flow });
+    F.left = Math.min(CHI.flow, F.left + (now - F.at) * CHI.flow / 1000); F.at = now;
+    n = Math.min(n, F.left); F.left -= n;
+  }
+  a.chi = Math.min(CHI.max, (a.chi || 0) + n);
+}
+// the hero a hit belongs to: themself, or the hunter of a pet, partner or summon (combat.js critHero)
+function kiGain(att, opts) {
+  if (!att) return;
+  if (att.chiOn) { if (opts.spell) kiAdd(att, CHI.spell, true); else kiAdd(att, CHI.hit + (att.kiGather || 0)); return; }
+  if (att.ally || att.pet) { const h = critHero(att); if (h && h.chiOn) kiAdd(h, CHI.helper, true); }
+}
+const kiMine = att => { const h = att && critHero(att); return h && h.chiOn ? 1 : 0; };   // (kept on a burn or poison: its ticks are yours)
 const chiPower = lv => 1.3 + 0.1 * lv;
 function chiUnlock(game) { const pr = game.profile; pr.chi = pr.chi || { lv: 1, xp: 0 }; game.refreshPlayer(); kiBombGrant(game); }
 const kiPicked = pr => !!(pr && pr.chi && pr.layerChoice === 'ki');
@@ -835,7 +855,7 @@ function chiTick(game, w, dt) {
   }
   if (p.chiT > 0) {
     const dr = kiDrain(pr.chi); p.chi = Math.max(0, p.chi - dr * dt); p.chiT = p.chi / dr; if (!(p.chiT > 0)) kiSurgeEnd(p);   // Ki form lasts exactly as long as the gauge
-    if (Math.random() < 0.3) w.particles.push({ x: p.x + rand(-9, 9), y: p.y - rand(0, 26), vx: 0, vy: -36, t: 0, life: 420, col: p.kiSurge ? '#9fe8ff' : '#ffe08a', size: 2 });
+    if (Math.random() < 0.3) w.particles.push({ x: p.x + rand(-9, 9), y: p.y - rand(0, 26), vx: 0, vy: -36, t: 0, life: 420, col: kiIsBlue(p) ? '#9fe8ff' : '#ffe08a', size: 2 });
   } else p.chi = Math.max(0, p.chi - CHI.drain * dt);
 }
 // the Layer button, with Ki picked on the inventory's KI tab (combat.js tryLayer)
@@ -908,7 +928,7 @@ function drawKiPage(game, m, now) {
     });
     return;
   }
-  [['Replaces Layer', 'Switch it on and the Layer button releases Ki instead.'], ['Gathering', `Each landed blow +${CHI.hit}, each perfect parry +${CHI.parry}. It drains slowly.`], ['Release', `From ${CHI.need} up: a shockwave that throws back everything near you.`], ['Afterwards', `Ki form: hits at ×${(chiPower(K.lv) + kiM(K, 'power') * 0.06).toFixed(2).replace(/0$/, '')} until the gauge runs dry, up to ${Math.round(CHI.max / kiDrain(K) / 1000)} s.`], ['Spirit Cannon', 'Equipped: in Ki form every basic attack fires one, free.'], ['Ki Bomb', `Charges ×${KIB.kiRate} in Ki form. Hold once full to absorb it: all stats ×2.`]].forEach(([a, b], i) => { const y = 106 + i * 30; ink(a, P.x + 14, y, INK, 8); ink(b, P.x + 14, y + 13, INK_SOFT, 6.8, 'left', false); });
+  [['Replaces Layer', 'Switch it on and the Layer button releases Ki instead.'], ['Gathering', `Blow +${CHI.hit}, perfect parry +${CHI.parry}, spell hit +${CHI.spell}; burns, pets and hits taken a little.`], ['Release', `From ${CHI.need} up: a shockwave that throws back everything near you.`], ['Afterwards', `Ki form: hits at ×${(chiPower(K.lv) + kiM(K, 'power') * 0.06).toFixed(2).replace(/0$/, '')} until the gauge runs dry, up to ${Math.round(CHI.max / kiDrain(K) / 1000)} s.`], ['Spirit Cannon', 'Equipped: in Ki form every basic attack fires one, free.'], ['Ki Bomb', `Charges ×${KIB.kiRate} in Ki form. Hold once full to absorb it: all stats ×2.`]].forEach(([a, b], i) => { const y = 106 + i * 30; ink(a, P.x + 14, y, INK, 8); ink(b, P.x + 14, y + 13, INK_SOFT, 6.8, 'left', false); });
 }
 // with Ki picked, the Layer button is a cup of Ki: glowing liquid fills it from the bottom as Ki builds, with a rippling
 // surface. The dragon sits in it, gold below the surface and grey above. During a release the cup becomes a little sky
@@ -1025,7 +1045,7 @@ function drawKiBurst(f) {
   ctx.restore();
 }
 function kiDragonCoil(a, y, age, now) {
-  const D = KI_DRAGON, im = img(D.sheet); if (!im || !im.complete || !im.naturalWidth) return;
+  const D = KI_DRAGON, im = kiSheet(D.sheet, kiIsBlue(a)); if (!im || !im.complete || !im.naturalWidth) return;
   if (age >= D.coilLife) return;   // it stays for the first few seconds only
   const k = Math.min(1, age / D.coilIn), fade = Math.min(1, (D.coilLife - age) / D.coilOut), ga = ctx.globalAlpha, n = D.coils * 2 - 2, s = Math.floor(now / D.coilMs) % n, fr = s < D.coils ? s : n - s, dw = Math.round(D.coilW * D.coilScale), h = Math.round(D.coilH * D.coilScale * k), sm = ctx.imageSmoothingEnabled; ctx.imageSmoothingEnabled = false; ctx.globalAlpha = ga * fade;   // (it rises up out of the ground, breathes back and forth, and fades away)
   ctx.drawImage(im, fr * D.coilW, D.stripH, D.coilW, D.coilH, Math.round(a.x - dw / 2), Math.round(y) + 8 - h, dw, h);
@@ -1039,27 +1059,43 @@ const KI_AURA = { sheet: 'assets/ki_aura.png', cw: 80, ch: 84, frames: 6, frame:
 function kiFormFilter(now, surge) { if (surge) return `sepia(1) hue-rotate(170deg) saturate(2.2) brightness(${(1.25 + 0.1 * Math.sin(now / 70)).toFixed(2)}) drop-shadow(0 0 0.6px #ffffff) drop-shadow(0 0 3px rgba(90,190,255,0.95))`; return `sepia(0.6) saturate(2) brightness(${(1.2 + 0.1 * Math.sin(now / 90)).toFixed(2)}) drop-shadow(0 0 0.6px #fff6c8) drop-shadow(0 0 2.5px rgba(255,190,60,0.95))`; }
 // energy rising from the feet, over the flame and behind the hero (Aura38 by Soluna Software, CC0, recoloured and pixelated)
 function kiRise(a, cx, base, now, flameW) {
-  const R = KI_RISE, im = img(R.sheet); if (!im || !im.complete || !im.naturalWidth) return;
+  const R = KI_RISE, im = kiSheet(R.sheet, kiIsBlue(a)); if (!im || !im.complete || !im.naturalWidth) return;
   const n = Math.floor(now / R.frame) % R.frames, s = R.cell * R.scale, w = flameW * R.fit;   // (as wide as the flame around it)
   ctx.drawImage(im, (n % R.cols) * R.cell, Math.floor(n / R.cols) * R.cell, R.cell, R.cell, Math.round(cx - w / 2), Math.round(base - R.feet * R.scale), w, s);
 }
+// THE BLUE FLAME (2026-12-24, the user: "when absorbing ki bomb aura sprite needed to turn blue it stayed orange"): it turned by a
+// canvas filter, which PERFORMANCE = Fast skips and some phones don't have, and only after the bomb was in. Now the flame, the rising
+// energy and the dragon have blue sheets of their own, made once from the orange ones (red and blue swapped, a little lighter), and
+// they are used from the moment the bomb starts to sink in.
+const KI_BLUE = {};
+function kiSheet(path, blue) {
+  const im = img(path); if (!blue || !im || !im.complete || !im.naturalWidth) return im;
+  if (KI_BLUE[path]) return KI_BLUE[path];
+  try {
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    const q = g.getImageData(0, 0, c.width, c.height), d = q.data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { const r = d[i], b = d[i + 2]; d[i] = b; d[i + 1] = Math.min(255, d[i + 1] * 0.85 + r * 0.22); d[i + 2] = Math.max(r, b); }
+    g.putImageData(q, 0, 0); Object.defineProperty(c, 'complete', { value: true }); c.naturalWidth = c.width; c.naturalHeight = c.height;
+    return (KI_BLUE[path] = c);
+  } catch (e) { return im; }
+}
+const kiIsBlue = a => !!(a && (a.kiSurge || (a.cannonCharge && a.cannonCharge.over)));
 function kiAura(a, y, behind, now) {
-  const A = KI_AURA, surge = a.kiSurge, age = now - (a.chiAt || 0), flare = Math.max(0, 1 - age / A.flare, surge ? 1 - (now - a.kiSurgeAt) / KI_SURGE.flare : 0), ending = a.chiT < 700, f = Math.floor(now / A.flicker);
+  const A = KI_AURA, surge = a.kiSurge, blue = kiIsBlue(a), age = now - (a.chiAt || 0), flare = Math.max(0, 1 - age / A.flare, surge ? 1 - (now - a.kiSurgeAt) / KI_SURGE.flare : 0), ending = a.chiT < 700, f = Math.floor(now / A.flicker);
   if (ending && f % 2) return;   // it stutters out
   const cx = Math.round(a.x), base = Math.round(y) + 3, S = (surge ? 1.25 : 1) + flare * 0.7, W = A.w * S, H = A.h * S, r = rng(f * 7 + 3), box = (x, y0, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x, y0, w, h); };
   ctx.save();
   if (behind) {
-    const f0 = ctx.filter; if (surge) ctx.filter = KI_SURGE.filter;   // absorbed: the flame burns blue-white
     kiDragonCoil(a, y, age, now);   // (behind the flame, so it rises out of the fire)
-    const im = img(A.sheet), dw = A.cw * S * A.fit, dh = A.ch * S * A.tall, sm = ctx.imageSmoothingEnabled;   // the flame
+    const im = kiSheet(A.sheet, blue), dw = A.cw * S * A.fit, dh = A.ch * S * A.tall, sm = ctx.imageSmoothingEnabled;   // the flame
     if (im && im.complete && im.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(im, Math.floor(now / A.frame) % A.frames * A.cw, 0, A.cw, A.ch, Math.round(cx - dw / 2), Math.round(base + A.foot - dh), Math.round(dw), Math.round(dh)); kiRise(a, cx, base, now, dw); ctx.imageSmoothingEnabled = sm; }
-    ctx.filter = f0; ctx.globalCompositeOperation = 'lighter';
-    const g = ctx.createRadialGradient(cx, base - 2, 2, cx, base - 2, W * 1.3); g.addColorStop(0, surge ? 'rgba(90,190,255,0.5)' : 'rgba(255,170,60,0.45)'); g.addColorStop(1, surge ? 'rgba(60,140,255,0)' : 'rgba(255,120,20,0)');
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(cx, base - 2, 2, cx, base - 2, W * 1.3); g.addColorStop(0, blue ? 'rgba(90,190,255,0.5)' : 'rgba(255,170,60,0.45)'); g.addColorStop(1, blue ? 'rgba(60,140,255,0)' : 'rgba(255,120,20,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, base, W * 1.3, W * 0.4, 0, 0, Math.PI * 2); ctx.fill();
   } else {
     for (let i = 0; i < 9; i++) {   // white streaks tearing upward
       const q = ((now / 240) + i * 0.37) % 1, x = cx + Math.round((r() - 0.5) * W * 1.7), len = 4 + r() * 8;
-      box(x, Math.round(base - q * H - len), 1, len, i % 3 ? (surge ? '#ffffff' : '#fffbe0') : surge ? '#9fe8ff' : '#ffe08a');
+      box(x, Math.round(base - q * H - len), 1, len, i % 3 ? (blue ? '#ffffff' : '#fffbe0') : blue ? '#9fe8ff' : '#ffe08a');
     }
     if (flare > 0) { ctx.globalAlpha = flare * 0.8; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(cx, base - H * 0.45, W * 0.9, H * 0.55, 0, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1; }   // the flash of the release
     ctx.strokeStyle = '#d8f4ff'; ctx.lineWidth = 1;
@@ -2561,7 +2597,7 @@ function farmOf(pr) {
   return pr.farm;
 }
 // growth so far, counting only the time the soil has been wet since the last tally
-const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1);   // (fertilized soil grows faster: craft.js)
+const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1) * (typeof fpGrow === 'function' ? fpGrow(pr, P) : 1);   // (fertilized soil grows faster: craft.js)
 function plotGrown(P, pr, now = Date.now()) {
   const wet = Math.max(0, Math.min(now, P.wet) - P.t), dry = Math.max(0, now - Math.max(P.t, P.wet));
   return P.grown + (wet + dry * DRY_GROW) * plotMul(P, pr);
@@ -2622,7 +2658,7 @@ function harvestPlot(game, i, auto = false) {
   const rich = r < sk.harvest * 0.04 ? 2 : r < sk.harvest * 0.14 ? 1 : 0; n += rich;
   // (2026-12-20, farm idea 20) Rich Harvest's bonus pops up over the plot ("+2!"), only when you pick it yourself
   if (rich && !auto && onMap && typeof floatText === 'function') floatText(w, c.x, c.y - 26, `+${rich}!`, '#8fffb0', 8);
-  if (built(pr, 'silo', c.town)) n++;
+  n += builtLv(pr, 'silo', c.town);
   if (P.fert) n++;
   if (richPlot(pr, i)) n++;
   // (2026-12-20, farm idea 32) the truck's bed carries a little more: with the pickup in your garage, 1 in 5 harvests you pick yourself +1
@@ -2638,7 +2674,8 @@ function harvestPlot(game, i, auto = false) {
   let extra = '';
   if (!CROPS[crop].long && Math.random() < 0.25 + sk.harvest * 0.07) { const sid = 'seed_' + crop, m = 1 + (Math.random() < 0.3); addItem(pr, sid, m); extra = ` + ${m} ${ITEMS[sid].name}`; }
   // GOLDEN CROPS: a gold-star crop, bought on the spot for three times its price (paid in gold, so no new item kind)
-  if (sk.gold && Math.random() < sk.gold * 0.03 && ITEMS['gold_' + crop]) {
+  const straw = built(pr, 'straw', c.town);   // (the Straw Guardian: farmplus.js)
+  if ((sk.gold || straw) && Math.random() < sk.gold * 0.03 + (straw ? FPLUS.gold : 0) && ITEMS['gold_' + crop]) {
     addItem(pr, 'gold_' + crop, 1); note.goldN++; (note.goldK = note.goldK || {})[crop] = (note.goldK[crop] || 0) + 1;
     if (onMap) for (let k = 0; k < 2; k++) w.rings.push({ x: c.x, y: c.y, r: 12 + k * 8, t: -k * 80, col: '#ffd23f' });
   }
@@ -2650,9 +2687,13 @@ function harvestPlot(game, i, auto = false) {
     game.toast(`Harvested ${n} × ${ITEMS[crop].name}${extra}! (${hot ? `worth ${n * ITEMS[crop].sell * MARKET.mul} G at the store today: in demand!` : `worth ${n * ITEMS[crop].sell} G, or cook it`})`, '#8fffb0');
   }
   // GOLDEN HARVEST: a monster card turns up in the soil
-  if (Math.random() < 0.06 + sk.harvest * 0.005) {
+  if (Math.random() < 0.06 + sk.harvest * 0.005 + (straw ? FPLUS.cardSoil : 0)) {
     const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
-    game.pickup({ kind: 'card', item: makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3))) });
+    // (2026-12-24, the user: "everytime I get back on im rewarded with 3 random cards": Auto Harvest gathers while you are away, and each
+    // card it dug up flipped open on your screen. Its cards now wait quietly in the harvest basket by the Farm Board, BASKET_CARDS at most)
+    const found = makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3)));
+    if (auto) { const Q = pr.basketCards = pr.basketCards || []; if (Q.length < BASKET_CARDS) Q.push(found); }
+    else game.pickup({ kind: 'card', item: found });
     // (2026-12-20, farm bug check) Auto Harvest's cards are counted and told once (farmNoteFlush), not one message a card
     if (auto) note.cards = (note.cards || 0) + 1; else game.toast('GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
     if (onMap) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x, y: c.y, r: 16 + k * 10, t: -k * 90, col: '#ffd23f' });
@@ -2762,7 +2803,7 @@ function farmNoteFlush(game) {
   const sn = Object.values(N.seed).reduce((t, v) => t + v, 0);
   if (sn) game.toast(`Replanted ${sn}: ${Object.entries(N.seed).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0');
   if (N.goldN) game.toast(`Golden Crops! ${Object.entries(N.goldK || {}).map(([k, v]) => `${v} × Golden ${ITEMS[k].name}`).join(', ')} into your bag`, '#ffd23f');
-  if (N.cards) game.toast(N.cards > 1 ? `GOLDEN HARVEST! ${N.cards} cards were buried in the soil` : 'GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
+  if (N.cards) game.toast(`Golden Harvest: ${N.cards} card${N.cards > 1 ? 's wait' : ' waits'} in the basket by the Farm Board`, '#ffd23f');
 }
 // THE FARM SKILLS THAT WORK ON THEIR OWN, once a second wherever you are (from ripeTick):
 //   RAIN CHARM at its top level: a light rain waters every growing plot once each game morning
@@ -2823,6 +2864,7 @@ function farmSkillTick(game) {
       while (made < 3) { const inChest = (P.wheat || 0) >= 3; if (!inChest && itemCount(pr, 'wheat') < 3) break; if (inChest) { P.wheat -= 3; if (!P.wheat) delete P.wheat; } else addItem(pr, 'wheat', -3); made++; }
       if (made) { addItem(pr, 'flour', made); game.toast(`The Water Mill ground ${made * 3} wheat into ${made} Flour`, '#ffe9a8'); saved = true; } }
     if (itemCount(pr, 'beebox') && typeof matGive === 'function') { matGive(pr, 1032, 1); game.toast('Your bees made a jar of Natural Honey', '#ffd27a'); saved = true; }
+    if (typeof fpMorning === 'function' && fpMorning(game)) saved = true;
   }
   // (2026-12-20, farm idea 25) YOUR DOG at the farm: now and then it digs up a seed while you are by the field
   if (sk.hound && typeof canHudShown === 'function' && canHudShown(game) && now >= (F.dogAt || 0)) {
@@ -2976,19 +3018,21 @@ function fieldHelpers(w, pr, now) {
 const BASKET_AT = [14, 27];   // (the end of the grass gap between the field's first two rows, beside the Farm Board)
 const basketSpot = () => spotAt(BASKET_AT);
 const nearBasket = w => { if (!w.overworld || w.interior) return false; const b = basketSpot(); return Math.hypot(w.player.x - b.x, w.player.y - b.y) < 16; };
+const BASKET_CARDS = 30, basketC = pr => (pr.basketCards || []).length;
 const basketN = pr => Object.values(pr.basket || {}).reduce((s, n) => s + n, 0);
 function drawBasket(b, pr, w) {
-  const x = Math.round(b.x), y = Math.round(b.y), n = basketN(pr);
+  const x = Math.round(b.x), y = Math.round(b.y), n = basketN(pr), nc = basketC(pr), inside = [n ? `${n} crops` : '', nc ? `${nc} card${nc > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 7, y + 1, 14, 2);
   ctx.fillStyle = '#7a4a22'; ctx.fillRect(x - 7, y - 7, 14, 8); ctx.fillStyle = '#a8703a'; for (let r = 0; r < 4; r++) ctx.fillRect(x - 7 + (r % 2), y - 7 + r * 2, 13, 1);
   ctx.fillStyle = '#5a3418'; ctx.fillRect(x - 7, y - 8, 14, 1); ctx.fillRect(x - 5, y - 13, 1, 5); ctx.fillRect(x + 4, y - 13, 1, 5); ctx.fillRect(x - 4, y - 14, 8, 1);
   if (n) { const ks = Object.keys(pr.basket).filter(k => pr.basket[k] > 0).slice(0, 3); ctx.save(); ctx.imageSmoothingEnabled = false; ks.forEach((k, j) => iconCentered('items', itemIcon(k), x - 4 + j * 4, y - 9, 9)); ctx.restore(); }
-  if (nearBasket(w)) text(n ? `Enter: take the basket (${n} crops)` : 'The harvest basket: empty', x, farmPromptY(w, x, y - 24), '#ffe9a8', 7);
+  if (nearBasket(w)) text(inside ? `Enter: take the basket (${inside})` : 'The harvest basket: empty', x, farmPromptY(w, x, y - 24), '#ffe9a8', 7);
 }
 function basketTake(game) {
-  const pr = game.profile, B = pr.basket || {}, n = basketN(pr); if (!n) { game.toast('The basket is empty · Auto Harvest fills it while you are away', '#c9c1a8'); return; }
+  const pr = game.profile, B = pr.basket || {}, n = basketN(pr), Q = pr.basketCards || []; if (!n && !Q.length) { game.toast('The basket is empty · Auto Harvest fills it while you are away', '#c9c1a8'); return; }
   for (const [k, v] of Object.entries(B)) if (v > 0 && ITEMS[k]) addItem(pr, k, v);
-  game.toast(`Took the basket: ${Object.entries(B).filter(([, v]) => v > 0).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); pr.basket = {}; game.save();
+  if (Q.length) { pr.basketCards = []; for (const c of Q) { game.pickup({ kind: 'card', item: c }); } game.reveals.length = 0; game.toast(`Took ${Q.length} card${Q.length > 1 ? 's' : ''} from the basket: ${Q.slice(0, 3).map(cardName).join(', ')}${Q.length > 3 ? '…' : ''}`, '#ffd23f'); }
+  if (n) game.toast(`Took the basket: ${Object.entries(B).filter(([, v]) => v > 0).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); pr.basket = {}; game.save();
 }
 // (2026-12-20, farm idea 18) the plots one watering reaches (the same walk as plotInteract): small blue pixel corners
 function canReachMarks(pr, farm, i, now) {
@@ -4691,7 +4735,21 @@ function drawSeasonPill(game, now) {
 // checkpoint you can start from later. It runs on the Survival Rift's world (rifts.js), with w.rift.tower set. A floor pays
 // the first time it is cleared; falling sends you home and keeps everything earned. Open it with U.
 // pr.tower = { best }: the highest floor cleared.
-const TOWER = { base: 5, perFloors: 2, maxMon: 12, hpStep: 0.15, atkStep: 0.08, boss: 5, bossHp: 6, bossScale: 1.8, gap: 1800, heal: 0.3, spawnMs: 260, tint: '#4a2a90', col: '#c8a0ff', seasonPts: 5, pill: { x: 6, y: VH - 94, w: 74, h: 14 } };
+// (2026-12-24, the user: "the tower is lack luster not alot of enemies they look to be the same amount spawns each round"): it was 5
+// monsters, one more every two floors, in one trickle. Now 10 on floor 1, growing to 24, in two or three waves from all sides, and the
+// floors take turns (TOWER_KINDS): a horde, a swarm of small ones, casters, elites, an ambush all at once, a treasure floor. A boss
+// floor's Warden brings guards, and more of them at half its health.
+const TOWER_KINDS = {
+  horde:   { name: 'HORDE', n: 1 },
+  swarm:   { name: 'SWARM', n: 1.35, hp: 0.5, atk: 0.75, scale: 0.82, ms: 130 },
+  casters: { name: 'CASTERS', n: 0.9, casters: true },
+  ambush:  { name: 'AMBUSH', n: 1, ms: 40, waves: 2 },
+  elites:  { name: 'ELITES', n: 0.6, elite: 0.35 },
+  hoard:   { name: 'TREASURE HOARD', n: 0.8, gold: 5, elite: 0.1 },
+};
+const TOWER_TURNS = ['horde', 'swarm', 'casters', 'ambush', 'elites', 'swarm', 'horde', 'hoard'];
+const towerKind = f => { const k = TOWER_TURNS[(f - 1 - Math.floor((f - 1) / TOWER.boss)) % TOWER_TURNS.length]; return TOWER_KINDS[k]; };
+const TOWER = { base: 10, perFloors: 0.75, maxMon: 24, alive: 13, alivePhone: 10, clearG: 40, elite: { hp: 2.2, atk: 1.25, scale: 1.28 }, hpStep: 0.15, atkStep: 0.08, boss: 5, bossHp: 6, bossScale: 1.8, gap: 1800, heal: 0.3, spawnMs: 260, tint: '#4a2a90', col: '#c8a0ff', seasonPts: 5, pill: { x: 6, y: VH - 94, w: 74, h: 14 } };
 const towerOf = pr => pr.tower || (pr.tower = { best: 0 });
 const towerZone = f => Math.min(ZONES.length - 1, Math.floor((f - 1) / 8));
 const towerRank = f => Math.min(9, Math.floor((f - 1) / 4));
@@ -4726,18 +4784,24 @@ function enterTower(game, floor) {
   towerFloor(game, w);
 }
 function towerFloor(game, w) {
-  const Rf = w.rift, f = Rf.floor; Rf.left = towerBoss(f) ? 1 : Math.min(TOWER.maxMon, TOWER.base + Math.floor(f / TOWER.perFloors)); Rf.spawnT = 500; Rf.gap = 0;
-  game.toast(towerBoss(f) ? `FLOOR ${f} · BOSS` : `FLOOR ${f}`, TOWER.col);
+  const Rf = w.rift, f = Rf.floor; Rf.spawnT = 500; Rf.gap = 0;
+  // (the waves are set out on the first tick, after online co-op has added its share to Rf.left: netdungeon.js)
+  Rf.total = null; Rf.wave = 0; Rf.waveLeft = 0; Rf.bossOut = false; w.towerBossA = null;
+  Rf.left = towerBoss(f) ? 1 + Math.min(10, 4 + Math.floor(f / TOWER.boss)) : Math.max(4, Math.min(TOWER.maxMon, Math.round((TOWER.base + (f - 1) * TOWER.perFloors) * towerKind(f).n)));
+  game.toast(towerBoss(f) ? `FLOOR ${f} · BOSS` : `FLOOR ${f} · ${towerKind(f).name}`, TOWER.col);
 }
 function towerSpawn(w) {
-  const p = w.player, Rf = w.rift, f = Rf.floor, Z = ZONES[Rf.zone], M = w.map, boss = towerBoss(f);
+  const p = w.player, Rf = w.rift, f = Rf.floor, Z = ZONES[Rf.zone], M = w.map, boss = towerBoss(f) && !Rf.bossOut, K = towerBoss(f) ? TOWER_KINDS.horde : towerKind(f), slot = Rf.slot = (Rf.slot || 0) + 1;
   for (let k = 0; k < 40; k++) {
-    const a = Math.random() * Math.PI * 2, d = rand(80, 150), x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7;
+    // (round you in turn, from every side; a spot that is blocked is tried anywhere)
+    const a = k < 6 ? slot * 2.4 + k * 0.3 : Math.random() * Math.PI * 2, d = rand(95, 170), x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7;
     if (x < T || y < T * 2 || x > (M.w - 1) * T || y > (M.h - 1) * T || !mapReach(M, x, y) || w.blocked(x, y)) continue;
-    const pool = Z.mobs.filter(id => D.monsters[id]), sp = boss ? pool.slice().sort((a2, b) => SPECIES[b].hp - SPECIES[a2].hp)[0] : pick(pool), m = makeMonster(sp, towerRank(f), x, y), hp = 1 + f * TOWER.hpStep;
-    m.maxHp = m.hp = Math.round(m.maxHp * hp * (boss ? TOWER.bossHp : 1)); m.atk *= 1 + f * TOWER.atkStep;
+    const all = Z.mobs.filter(id => D.monsters[id]), cast = K.casters ? all.filter(id => { const S = SPECIES[id]; return S && S.spell && S.spell.a === 'bolt'; }) : [], pool = cast.length ? cast : all, elite = !boss && K.elite && Math.random() < K.elite, sp = boss ? pool.slice().sort((a2, b) => SPECIES[b].hp - SPECIES[a2].hp)[0] : pick(pool), m = makeMonster(sp, towerRank(f), x, y), hp = 1 + f * TOWER.hpStep;
+    m.maxHp = m.hp = Math.round(m.maxHp * hp * (boss ? TOWER.bossHp : elite ? TOWER.elite.hp : K.hp || 1)); m.atk *= (1 + f * TOWER.atkStep) * (boss ? 1 : elite ? TOWER.elite.atk : K.atk || 1);
+    if (!boss) m.scale = (m.scale || 1) * (elite ? TOWER.elite.scale : K.scale || 1);
+    if (elite) Object.assign(m, { heavy: true, shiny: true, label: `Elite ${(SPECIES[sp] || {}).name || ''}`.trim() });
     m.home = { x, y }; m.dir = dirTo(p.x - x, p.y - y); m.aggro = true;
-    if (boss) Object.assign(m, { boss: true, scale: TOWER.bossScale, heavy: true, label: `Warden of Floor ${f}`, shiny: true }), giveWildKit(m);
+    if (boss) Object.assign(m, { boss: true, scale: TOWER.bossScale, heavy: true, label: `Warden of Floor ${f}`, shiny: true }), giveWildKit(m), Rf.bossOut = true, w.towerBossA = m;
     w.actors.push(m);
     for (let i = 0; i < 8; i++) w.particles.push({ x, y: y - 10, vx: rand(-40, 40), vy: rand(-60, -10), t: 0, life: 380, col: i % 2 ? TOWER.col : '#302014', size: 2, puff: true });
     return true;
@@ -4750,6 +4814,7 @@ function towerCleared(game, w) {
   for (const d of w.drops) if (d.kind === 'card' || d.kind === 'gear' || d.kind === 'goods') game.pickup(d);
   w.drops = [];
   p.hp = Math.min(p.maxHp, p.hp + p.maxHp * TOWER.heal); p.mp = Math.min(p.maxMp, p.mp + p.maxMp * TOWER.heal);
+  { const gg = Math.round(TOWER.clearG * (1 + f * 0.25) * (towerBoss(f) ? 3 : towerKind(f).gold || 1)); pr.gold = (pr.gold || 0) + gg; floatText(w, p.x, p.y - 46, `+${gg} G`, '#ffd23f', 9); }   // (gold for every floor cleared, five times as much on a treasure floor)
   if (f > T2.best) {
     T2.best = f; const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
     if (towerBoss(f)) { game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · new best · +${coins} coins and a card`, '#ffd23f'); }
@@ -4766,16 +4831,26 @@ function updateTower(game, w, dt) {
     if (Rf.gap <= 0) { Rf.floor++; const z = towerZone(Rf.floor); Rf.zone = z; towerFloor(game, w); }
     return;
   }
-  if (Rf.left > 0 && (Rf.spawnT -= dt) <= 0) { Rf.spawnT = TOWER.spawnMs; if (towerSpawn(w)) Rf.left--; return; }
+  const f = Rf.floor, B = towerBoss(f), K = towerKind(f), alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length;
+  if (Rf.total == null) { Rf.total = Rf.left; Rf.wave = 0; Rf.waveLeft = 0; Rf.waves = B ? 2 : K.waves || (f < 6 ? 2 : 3); }
+  // the next wave: once two or fewer are left of the last one; a boss floor's second when the Warden is at half health
+  const boss = w.towerBossA, next = Rf.wave === 0 || (B ? !boss || boss.dead || boss.hp < boss.maxHp * 0.5 : alive <= 2);
+  if (Rf.left > 0 && Rf.waveLeft <= 0 && Rf.wave < Rf.waves && next) {
+    Rf.wave++; Rf.waveLeft = Rf.wave >= Rf.waves ? Rf.left : Math.min(Rf.left, B ? 3 : Math.ceil(Rf.total / Rf.waves)); Rf.slot = randi(0, 20); if (Rf.wave > 1) Rf.spawnT = 700;
+    if (Rf.wave > 1) { floatText(w, w.player.x, w.player.y - 58, B ? 'MORE GUARDS!' : `WAVE ${Rf.wave} OF ${Rf.waves}`, TOWER.col, 11); w.rings.push({ x: w.player.x, y: w.player.y, r: 90, t: 0, col: TOWER.col }); }
+  }
+  const cap = typeof TOUCH !== 'undefined' && TOUCH.on ? TOWER.alivePhone : TOWER.alive;
+  if (Rf.waveLeft > 0 && (Rf.spawnT -= dt) <= 0 && alive < cap) { Rf.spawnT = K.ms && !B ? K.ms : TOWER.spawnMs; if (towerSpawn(w)) { Rf.left--; Rf.waveLeft--; } return; }
   if (Rf.left <= 0 && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead)) { towerCleared(game, w); Rf.gap = TOWER.gap; }
 }
 function drawTowerOverlay(w, now) {
   const Rf = w.rift, alive = Rf.left + w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length, C = TOWER.col;
   ctx.fillStyle = 'rgba(30,20,13,0.75)'; rrect(ctx, VW / 2 - 70, 8, 140, 34, 8); ctx.fill();
   ctx.strokeStyle = C; ctx.lineWidth = 1; rrect(ctx, VW / 2 - 69.5, 8.5, 139, 33, 8); ctx.stroke();
-  text('ABYSS TOWER', VW / 2, 16, '#e0d0ff', 7);
+  text(towerBoss(Rf.floor) ? 'ABYSS TOWER · BOSS' : `ABYSS TOWER · ${towerKind(Rf.floor).name}`, VW / 2, 16, '#e0d0ff', 7);
+  if (Rf.wave && Rf.waves && !(Rf.gap > 0)) text(`wave ${Rf.wave}/${Rf.waves}`, VW / 2 - 64, 36, '#d8c8ff', 7, 'left');
   text(`FLOOR ${Rf.floor}`, VW / 2, 29, towerBoss(Rf.floor) ? '#ffd25a' : '#ffffff', 13);
-  text(Rf.gap > 0 ? 'cleared!' : `${alive} left`, VW / 2 + 64, 36, '#d8c8ff', 6.5, 'right');
+  text(Rf.gap > 0 ? 'cleared!' : `${alive} left`, VW / 2 + 64, 36, '#d8c8ff', 7, 'right');
 }
 function drawTowerPill(game, now) {
   const P = TOWER.pill, pr = game.profile, w = game.world; if (!pr || !w || game.menu || w.rift || w.cave) return;

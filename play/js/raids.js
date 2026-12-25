@@ -84,6 +84,8 @@ function enterRaid(game, R) {
 // a frame in the raid: shadow claws crawl out on a timer, the enrage, and the haul when it falls
 function raidTick(game, w, dt) {
   const Rf = w.rift, R = raidOf(Rf.raid), m = w.raidBoss; if (Rf.failed || Rf.done) return;
+  // (the boss itself stays on the floor: pushed or carried into a wall it steps back to the last open spot)
+  if (m && !m.dead && m.state !== 'air' && w.blocked) { if (!w.blocked(m.x, m.y, m)) { m.okX = m.x; m.okY = m.y; } else if (m.okX != null) { m.x = m.okX; m.y = m.okY; } }
   if (!m || m.dead) { Rf.done = true; raidReward(game, w, R); w.leaveT = 4500; return; }
   if (Rf.t > 0) { Rf.t -= dt; if (Rf.t <= 0) { m.atk *= 3; m.kitHaste = RAID.haste * 1.6; w.flash = { t: 0, dur: 700, col: '#ff2a2a' }; w.shake = 10; game.toast(`${R.name} ENRAGES — triple damage!`, '#ff5a5a'); } }
   if ((Rf.addT -= dt) <= 0) {
@@ -119,6 +121,17 @@ function drawRaidOverlay(w, now) {
   text(Rf.done ? 'VICTORY' : rage ? 'ENRAGED' : `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`, VW / 2, 31, rage ? `rgba(255,${80 + 60 * Math.sin(now / 90)},80,1)` : '#ffffff', 13);
 }
 
+// NEVER THROUGH A WALL (2026-12-24, the user: "raid umbra grasp goes beyond wall"): the Grasp of the Abyss reached foes behind walls and
+// dragged them through by setting their place. raidSee: open ground all the way between two spots; raidPull: drags one along as far
+// as the ground is open and no further.
+function raidWalk(world, o, x, y) {
+  const x0 = o.x, y0 = o.y, L = Math.hypot(x - x0, y - y0), n = Math.max(1, Math.ceil(L / 6)); let ox = x0, oy = y0;
+  for (let i = 1; i <= n; i++) { const nx = x0 + (x - x0) * i / n, ny = y0 + (y - y0) * i / n; if (world.blocked && world.blocked(nx, ny, o.kind ? o : undefined)) return { x: ox, y: oy, cut: true }; ox = nx; oy = ny; }
+  return { x: ox, y: oy, cut: false };
+}
+const raidSee = (world, p, q) => !raidWalk(world, { x: p.x, y: p.y }, q.x, q.y).cut;
+function raidPull(world, o, tp, k) { if (o.dead || o.driving || o.devGod) return; const e = raidWalk(world, o, o.x + (tp.x - o.x) * k, o.y + (tp.y - o.y) * k); o.x = e.x; o.y = e.y; }
+
 // ---- the cards' signature skills (castSpell, any caster: you, or the boss itself)
 // (2026-11-26: each skill also plays effects from the free packs, xf_*: tools/build_extra_fx.py; the user chose them for the raid cards)
 function raidSkill(world, a, sp, base, opts, tp) {
@@ -142,13 +155,13 @@ function raidSkill(world, a, sp, base, opts, tp) {
     }
     case 'claw': {   // claws under six foes at once, a drain, and everything dragged together
       big('GRASP OF THE ABYSS');
-      const foes = enemiesOf(world, a).filter(o => !o.dead && dist(o, a) < 220).sort((p, q) => dist(a, p) - dist(a, q)).slice(0, 6);
+      const foes = enemiesOf(world, a).filter(o => !o.dead && dist(o, a) < 220 && raidSee(world, a, o)).sort((p, q) => dist(a, p) - dist(a, q)).slice(0, 6);
       if (!foes.length) foes.push({ x: tp.x, y: tp.y });
       foes.forEach((o, k) => {
         const dl = 120 + k * 90; world.summons.push({ sp: R.sp, x: o.x, y: o.y + 4, dir: 2, t: -dl, dur: 800, pal: 0, team: a.team, glow: true });
         world.fx.push(fxAt(FX.VORTEX, o.x, o.y, 1.1, { delay: dl, filter: elementFilter('dark') })); fx('xf_gv_darkbolt', o.x, o.y, 0.9, { delay: dl + 60 });
         strike(world, a, o.x, o.y, 30, dl + 200, opts({ base: base * 0.7, pop: 160, status: true }));
-        if (o.kind) world.timers.push({ t: dl + 260, fn: () => { if (!o.dead) { o.x += (tp.x - o.x) * 0.6; o.y += (tp.y - o.y) * 0.6; } } });
+        if (o.kind) world.timers.push({ t: dl + 260, fn: () => raidPull(world, o, tp, 0.6) });
       });
       world.timers.push({ t: 800, fn: () => { if (!a.dead) heal(world, a, Math.round(base * 0.25 * foes.length)); } });
       return true;
@@ -277,7 +290,7 @@ function raidSkill(world, a, sp, base, opts, tp) {
       }
       const pull = enemiesOf(world, a).filter(o => !o.dead && dist(o, tp) < 120);
       world.timers.push({ t: 1150, fn: () => { world.shake = 12; world.flash = { t: 0, dur: 600, col: '#ff4a6a' }; world.rings.push({ x: tp.x, y: tp.y, r: 110, t: 0, col }, { x: tp.x, y: tp.y, r: 70, t: -80, col: '#ffffff' });
-        for (const o of pull) if (!o.dead) { o.x += (tp.x - o.x) * 0.5; o.y += (tp.y - o.y) * 0.5; } } });
+        for (const o of pull) raidPull(world, o, tp, 0.5); } });
       world.fx.push(fxAt(FX.VORTEX, tp.x, tp.y, 2.4, { delay: 1150, filter: elementFilter('dark') }));
       strike(world, a, tp.x, tp.y, 110, 1250, opts({ base: base * 1.4, launch: 300, pop: 280, status: true }));
       return true;

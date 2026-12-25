@@ -36,6 +36,9 @@ const yardOf = pr => { const Y = pr.yard || (pr.yard = {}); Y.fed = Y.fed || {};
 // one farm's upgrades: Hearthvale's (town null or undefined) or an outpost's
 const yardAt = (pr, town) => { const Y = yardOf(pr); if (town == null) return Y; const t = Y.tb[town] || (Y.tb[town] = {}); t.built = t.built || {}; t.kept = t.kept || []; return t; };
 const built = (pr, id, town) => !!yardAt(pr, town).built[id];
+const builtLv = (pr, id, town) => +(yardAt(pr, town).built[id] || 0);   // (0, 1, or 2 with its second level: farmplus.js, 2026-12-24)
+// how long an animal takes: half as long for one kept in a Level 2 Barn
+const yardMake = (pr, A) => YARD.make / (A && /^(k|t\d+k)\d/.test(A.yardKey || '') && builtLv(pr, 'barn', A.town) > 1 ? 2 : 1);
 const yardTowns = () => [null, ...OUTPOSTS.map(O => O.i)];
 const farmName = town => town == null ? 'Hearthvale' : OUTPOSTS[town].name;
 // where a farm's kept animals graze
@@ -59,7 +62,7 @@ function yardTick(game, w) {
   w.yardNear = near;
 }
 // 'hungry', 'busy' or 'ready'
-function yardState(pr, A) { const at = yardOf(pr).fed[A.yardKey]; return at == null ? 'hungry' : wellClock(pr) >= at + YARD.make ? 'ready' : 'busy'; }
+function yardState(pr, A) { const at = yardOf(pr).fed[A.yardKey]; return at == null ? 'hungry' : wellClock(pr) >= at + yardMake(pr, A) ? 'ready' : 'busy'; }
 // Enter beside a farm animal (home.js)
 const yardName = (pr, A) => { const Y = yardOf(pr), N = Y.names = Y.names || {}; if (!N[A.yardKey]) { const used = Object.values(N); N[A.yardKey] = YARD.names.find(n => !used.includes(n)) || pick(YARD.names); } return N[A.yardKey]; };
 const yardLove = (pr, A) => ((yardOf(pr).love || {})[A.yardKey]) || 0;
@@ -74,10 +77,10 @@ function yardTend(game, w) {
     addItem(pr, food, -1); Y.fed[A.yardKey] = wellClock(pr); if (food === 'feed') (Y.rich = Y.rich || {})[A.yardKey] = true; farmXp(game, 1);
     { const L = Y.love = Y.love || {}; if ((L[A.yardKey] || 0) < YARD.hearts) { L[A.yardKey] = (L[A.yardKey] || 0) + 1; if (L[A.yardKey] === YARD.hearts) game.toast(`${yardName(pr, A)} loves you! Five hearts: one more ${ITEMS[good].name.toLowerCase()} every time`, '#ff9ab8'); } }
     game.save();
-    game.toast(`Fed ${yardName(pr, A)} the ${A.k} ${ITEMS[food].name.toLowerCase()}. It will have ${YARD.goodsSay[good]} in ${Math.round(YARD.make / (DAY.len / 24))} hours`, '#b8ff8a'); return true;
+    game.toast(`Fed ${yardName(pr, A)} the ${A.k} ${ITEMS[food].name.toLowerCase()}. It will have ${YARD.goodsSay[good]} in ${Math.round(yardMake(pr, A) / (DAY.len / 24))} hours`, '#b8ff8a'); return true;
   }
-  if (st === 'busy') { const h = Math.ceil((Y.fed[A.yardKey] + YARD.make - wellClock(pr)) / (DAY.len / 24)); game.toast(`The ${A.k} is content. ${YARD.goodsSay[good][0].toUpperCase() + YARD.goodsSay[good].slice(1)} in ${h} hour${h === 1 ? '' : 's'}`, '#c9c1a8'); return true; }
-  const coop = A.k === 'chicken' && built(pr, 'coop', A.town), rich = Y.rich && Y.rich[A.yardKey], brushed = Y.brushed && Y.brushed[A.yardKey], n = (coop ? 2 : 1) + (rich ? 1 : 0) + (brushed ? 1 : 0) + (yardLove(pr, A) >= YARD.hearts ? 1 : 0);
+  if (st === 'busy') { const h = Math.ceil((Y.fed[A.yardKey] + yardMake(pr, A) - wellClock(pr)) / (DAY.len / 24)); game.toast(`The ${A.k} is content. ${YARD.goodsSay[good][0].toUpperCase() + YARD.goodsSay[good].slice(1)} in ${h} hour${h === 1 ? '' : 's'}`, '#c9c1a8'); return true; }
+  const coop = A.k === 'chicken' && built(pr, 'coop', A.town), rich = Y.rich && Y.rich[A.yardKey], brushed = Y.brushed && Y.brushed[A.yardKey], n = (coop ? 1 + builtLv(pr, 'coop', A.town) : 1) + (rich ? 1 : 0) + (brushed ? 1 : 0) + (yardLove(pr, A) >= YARD.hearts ? 1 : 0);
   addItem(pr, good, n); delete Y.fed[A.yardKey]; if (rich) delete Y.rich[A.yardKey]; if (brushed) delete Y.brushed[A.yardKey];
   if (coop && (Y.chicks = Y.chicks || []).length < YARD.chickMax && Math.random() < YARD.chickOdds) { Y.chicks.push({ born: wellClock(pr), town: A.town ?? null }); game.toast('An egg hatched! A little chick joined the yard', '#ffe9a8'); } farmXp(game, YARD.xp); seasonGain(game, SEASON.pts.harvest, 'farm');
   w.rings.push({ x: A.x, y: A.y, r: 18, t: 0, col: '#ffd27a' }); game.toast(`Collected ${n} × ${ITEMS[good].name}`, '#ffd27a'); game.save(); return true;
@@ -99,20 +102,23 @@ function barnKeep(game, w) {
 }
 // once a second, wherever you are (ripeTick): each farm's Water Mill keeps its own field wet
 function millTick(pr) {
-  if (!pr.farm) return; const on = {}; let any = false; for (const t of yardTowns()) if ((on[t] = built(pr, 'mill', t))) any = true; if (!any) return;
-  farmPlots().forEach((c, i) => { const P = pr.farm[i]; if (!on[c.town] || !P || !P.crop || plotWet(P)) return; settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(farmer(pr).sk.soak)); });
+  if (!pr.farm) return; const on = {}; let any = false; for (const t of yardTowns()) { if ((on[t] = built(pr, 'mill', t)) || built(pr, 'green', t)) any = true; } if (!any) return;
+  farmPlots().forEach((c, i) => { const P = pr.farm[i]; if (!P || !P.crop || plotWet(P) || !(on[c.town] || (typeof fpGreen === 'function' && fpGreen(pr, i)))) return; settlePlot(P, pr); P.wet = Date.now() + (CROPS[P.crop].long ? LONG_WET : wetMs(farmer(pr).sk.soak)); });
 }
 // buying a building (home.js, the Farm Board's lower rows)
-function yardBuild(game, id, town) {
-  const pr = game.profile, B = YARD.builds[id], Y = yardAt(pr, town), F = farmer(pr);
+function yardBuild(game, id, town, sure) {
+  const pr = game.profile, Y = yardAt(pr, town), F = farmer(pr), B0 = YARD.builds[id], up = Y.built[id] && B0.up && builtLv(pr, id, town) < 2, B = up ? { name: `${B0.name} Lv 2`, ...B0.up } : B0;
   if (town != null && !ownsTownHome(pr, town)) { game.toast(`Buy the house in ${farmName(town)} to build its farm`, '#ffd27a'); return; }
-  if (Y.built[id]) { game.toast(`${B.name}: ${B.desc}`, '#c9c1a8'); return; }
+  if (Y.built[id] && !up) { game.toast(`${B.name}: ${B0.up ? B0.up.desc : B.desc}`, '#c9c1a8'); return; }
   if (F.lv < B.lv) { game.toast(`${B.name} needs Farm Level ${B.lv}`, '#ff8a8a'); return; }
   if ((pr.gold || 0) < B.gold) { game.toast(`${B.name} costs ${fmtG(B.gold)}`, '#ff8a8a'); return; }
-  pr.gold -= B.gold; Y.built[id] = true; game.toast(`${B.name} built in ${farmName(town)}! ${B.desc}`, '#ffd23f'); game.save();
+  // (the second level sits on the same row as the first: a click too many must not spend the gold)
+  if (up && !sure && typeof zAsk === 'function') { zAsk({ title: `${B0.name.toUpperCase()} · LEVEL 2?`, name: fmtG(B.gold), nameCol: '#ffe9a8', lines: [B.desc, `For the farm in ${farmName(town)}.`], yes: 'BUILD', no: 'NOT NOW', col: '#ffd27a', onYes: () => yardBuild(game, id, town, true) }); return; }
+  for (const P of farmOf(pr)) if (P && P.crop) settlePlot(P, pr);   // (growth so far counts at the old speed)
+  pr.gold -= B.gold; Y.built[id] = up ? 2 : true; game.toast(`${B.name} built in ${farmName(town)}! ${B.desc}`, '#ffd23f'); game.save();
 }
-const yardRows = (pr, town) => YARD_KEYS.map(id => { const B = YARD.builds[id], F = farmer(pr), has = built(pr, id, town), sale = town != null && !ownsTownHome(pr, town), can = !sale && F.lv >= B.lv && (pr.gold || 0) >= B.gold;
-  return { draw: objRow(B.sprite[0], B.sprite[1]), name: `BUILD: ${B.name}`, sub: `${B.desc} · needs Farm Level ${B.lv}`, right: has ? 'BUILT' : sale ? 'LOCKED' : fmtG(B.gold), rightCol: has ? '#ffd23f' : can ? '#8fffb0' : '#9a917c', has, can, sale }; });
+const yardRows = (pr, town) => YARD_KEYS.map(id => { const B0 = YARD.builds[id], F = farmer(pr), one = built(pr, id, town), up = one && B0.up && builtLv(pr, id, town) < 2, has = one && !up, B = up ? { ...B0, ...B0.up, name: `${B0.name} · LEVEL 2` } : has && B0.up ? { ...B0, name: `${B0.name} · LEVEL 2`, desc: B0.up.desc } : B0, sale = town != null && !ownsTownHome(pr, town), can = !sale && F.lv >= B.lv && (pr.gold || 0) >= B.gold;
+  return { B, one, draw: B.item ? (x, y) => iconCentered('items', itemIcon(B.item), x, y, 26) : objRow(B.sprite[0], B.sprite[1]), name: `BUILD: ${B.name}`, sub: `${B.desc} · needs Farm Level ${B.lv}`, right: has ? 'BUILT' : sale ? 'LOCKED' : fmtG(B.gold), rightCol: has ? '#ffd23f' : can ? '#8fffb0' : '#9a917c', has, can, sale }; });
 // what a farm animal shows over its head (animals.js)
 function drawYardMark(pr, A, near) {
   if (!A.yardKey) return; const st = yardState(pr, A), y = A.y - (A.k === 'chicken' ? 22 : 40), good = YARD.goods[A.k];

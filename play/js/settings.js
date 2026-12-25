@@ -91,15 +91,20 @@ const srvNeeded = () => !/^https?:$/.test(location.protocol) || ['localhost', ''
 // WHERE THE SERVER IS (2026-12-23, ONLINE_STABILITY_LIST.md item 61): the website's server.json names the game server (tools/
 // deploy_github.py), so it can move to a nearer place without a new app. Read at each start and kept for the next one; taken at once
 // unless a room is open. Only https, only in the published game; no answer: the last known one, else the one built in.
-const ZSRV = { url: '', store: 'zch_srv', ok: u => typeof u === 'string' && /^https:\/\/[a-z0-9.-]+$/i.test(u) };
+// (off, item 109: parts of the online play turned off for everyone from outside, tools/net_switch.py; asked again every 10 minutes)
+const ZSRV = { url: '', store: 'zch_srv', off: [], ok: u => typeof u === 'string' && /^https:\/\/[a-z0-9.-]+$/i.test(u) };
 if (window.ZCH_SERVER) {
   try { const u = localStorage.getItem(ZSRV.store); if (ZSRV.ok(u)) ZSRV.url = u; } catch (e) {}
-  if (window.ZCH_SITE) fetch(String(window.ZCH_SITE).replace(/\/?$/, '/') + 'server.json?t=' + Date.now(), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => {
+  try { const L = JSON.parse(localStorage.getItem('zch_net_off') || '[]'); if (Array.isArray(L)) ZSRV.off = L; } catch (e) {}
+  const ask = () => fetch(String(window.ZCH_SITE).replace(/\/?$/, '/') + 'server.json?t=' + Date.now(), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(j => {
+    if (j) { ZSRV.off = Array.isArray(j.off) ? j.off.map(String).slice(0, 20) : []; try { localStorage.setItem('zch_net_off', JSON.stringify(ZSRV.off)); } catch (e) {} }
     const u = j && String(j.server || '').replace(/\/+$/, ''); if (!ZSRV.ok(u)) return;
     try { localStorage.setItem(ZSRV.store, u); } catch (e) {}
     if (!(window.GAME && GAME.net)) ZSRV.url = u;
   }).catch(() => {});
+  if (window.ZCH_SITE) { ask(); setInterval(() => { if (!document.hidden) ask(); }, 600000); }
 }
+const netSw = name => !ZSRV.off.includes(name);
 const srvBase = () => { const s = SET.server || ZSRV.url || window.ZCH_SERVER || ''; return !s ? '' : /^https?:\/\//i.test(s) ? s.replace(/\/+$/, '') : `http://${s}`; };
 const srvHost = () => srvBase().replace(/^https?:\/\//i, '');
 function srvUrl(path) { path = String(path).replace(/^\//, ''); const b = srvBase(); return b ? `${b}/${path}` : path; }

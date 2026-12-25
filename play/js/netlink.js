@@ -91,11 +91,12 @@ function netWsOpen(game, N) {
     if (typeof ev.data !== 'string') {
       if (N.role !== 'guest') return;
       L.got++; netStat('got', ev.data.byteLength);
+      N.zInN = (N.zInN || 0) + 1;
       N.zIn = (N.zIn || Promise.resolve()).then(() => netUnsqueeze(ev.data)).then(t => {
         if (gone() || N.ws !== ws) return;
         const m = JSON.parse(t);
         netGuestSnap(game, N, m);
-      }).catch(e => console.warn('net line', e));
+      }).catch(e => console.warn('net line', e)).then(() => { N.zInN--; });
       return;
     }
     try {
@@ -103,7 +104,12 @@ function netWsOpen(game, N) {
       if (m && m.pong !== undefined) { netPong(N, L, m.pong); return; }
       if (m && m.z !== undefined && m.at === undefined) { N.wsZ = m.z === 1; L.pp = !!m.pp; if (L.pp) netPing(N); return; }
       if (N.role === 'host') { const G = m && N.guests[m.g]; if (G) { G.lastIn = performance.now(); NETR.okAt = G.lastIn; netHostInput(game, G, m.i); } }
-      else { L.got++; netStat('got', ev.data.length); netGuestSnap(game, N, m); }
+      else {
+        L.got++; netStat('got', ev.data.length);
+        // (2026-12-23: a picture too small to be squeezed waits for the squeezed ones before it, or it would overtake them)
+        if (N.zInN > 0) N.zIn = N.zIn.then(() => { if (!gone() && N.ws === ws) netGuestSnap(game, N, m); }).catch(e => console.warn('net line', e));
+        else netGuestSnap(game, N, m);
+      }
     } catch (e) { console.warn('net line', e); }
   };
   ws.onerror = ws.onclose = () => drop('closed');

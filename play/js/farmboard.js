@@ -42,8 +42,12 @@ function fbAutoToggle(game) {
   const F = farmer(game.profile); F.autoSeedOff = !F.autoSeedOff; game.save();
   game.toast(F.autoSeedOff ? 'Auto Seed is OFF: harvested plots stay empty for you to plant' : 'Auto Seed is ON: harvested plots are replanted from your bag', '#b8ff8a');
 }
+// (four fit, 2026-12-24: the list moves only when the choice leaves it, so a second click lands on the row it was meant for; the two
+// arrows by the title turn it by four, for a finger)
+const fbTop = m => { let t = m.yt || 0; const c = m.tab === 2 ? m.cur || 0 : 0; if (c < t) t = c; if (c > t + 3) t = c - 3; return (m.yt = Math.max(0, Math.min(YARD_KEYS.length - 4, t))); };
+const fbYardArrow = d => ({ x: PU_R.x + PU_R.w - (d ? 32 : 56), y: PU_R.y + 9, w: 20, h: 18 });
 const fbYard = i => ({ x: PU_R.x + 12, y: PU_R.y + 36 + i * 58, w: PU_R.w - 24, h: 52 });
-const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : fbYard(i);
+const fbRect = (m, i) => m.tab === 0 ? fbFarmCard(i) : m.tab === 1 ? fbSkill(i) : m.tab === 3 ? vehRow(i) : i >= fbTop(m) && i < fbTop(m) + 4 ? fbYard(i - fbTop(m)) : { x: -999, y: -999, w: 0, h: 0 };
 function fbAct(game, m) {
   const pr = game.profile, F = farmer(pr);
   if (m.tab === 0) { if (m.cur === 0) deliverOrder(game); else plotBuy(game, m.town ?? null); return; }
@@ -66,6 +70,7 @@ function updateFarmMenu(game, m) {
   const n = fbCount(m), cols = m.tab === 1 ? 2 : 1;
   if (k.u) m.cur = (m.cur + n - cols) % n; if (k.d) m.cur = (m.cur + cols) % n; if (cols > 1 && k.l) m.cur = (m.cur + n - 1) % n; if (cols > 1 && k.r) m.cur = (m.cur + 1) % n;
   for (let i = 0; i < n; i++) { const R = fbRect(m, i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
+  if (m.tab === 2) for (const d of [0, 1]) { const A = fbYardArrow(d); if (clicked(A.x, A.y, A.w, A.h)) { const t = Math.max(0, Math.min(n - 4, fbTop(m) + (d ? 4 : -4))); m.yt = t; m.cur = Math.max(t, Math.min(t + 3, m.cur)); return; } }
   if (m.tab === 3) vehCustom(game, m, k);   // paint and tint (vehicles.js)
   if (m.tab === 0 && m.cur === 0 && (k.l || k.r)) { const F = farmer(game.profile); farmOrder(game.profile); F.oi = (F.oi + (k.r ? 1 : F.orders.length - 1)) % F.orders.length; farmOrder(game.profile); }
   if (m.tab === 0) for (const [d, A] of [[-1, fbOrdArrow(0)], [1, fbOrdArrow(1)]]) if (clicked(A.x, A.y, A.w, A.h)) { const F = farmer(game.profile); farmOrder(game.profile); F.oi = (F.oi + d + F.orders.length) % F.orders.length; farmOrder(game.profile); m.cur = 0; return; }
@@ -166,8 +171,11 @@ function drawFarmMenu(game, m, now) {
     petInk(key === 'seed' ? `${how} · O: Auto Seed ${F.autoSeedOff ? 'OFF' : 'ON'} · K: keep 1 ${F.keepSeed ? 'ON' : 'OFF'}` : how, X + 7, Y + 34, '#9aa4b8', 7, 'left', false);
   } else {
     partnerHeading(m.town == null ? 'THE FARMYARD' : `THE ${OUTPOSTS[m.town].name.toUpperCase()} FARMYARD`, PU_R.y + 18, now);
+    const top0 = fbTop(m); text(`${m.cur + 1} / ${YARD_KEYS.length}`, PU_R.x + 14, PU_R.y + 18, '#ffe9a8', 7.5, 'left');
+    for (const d of [0, 1]) { const A = fbYardArrow(d), on = d ? top0 < YARD_KEYS.length - 4 : top0 > 0; ctx.fillStyle = 'rgba(22,15,9,0.82)'; rrect(ctx, A.x, A.y, A.w, A.h, 3); ctx.fill(); ctx.strokeStyle = on ? '#e8b84a' : '#563924'; ctx.lineWidth = 1; rrect(ctx, A.x + 0.5, A.y + 0.5, A.w - 1, A.h - 1, 3); ctx.stroke(); text(d ? '▼' : '▲', A.x + A.w / 2, A.y + A.h / 2, on ? '#ffe9a8' : '#7a6a58', 8); }
     yardRows(pr, m.town ?? null).forEach((r, i) => {
-      const R = fbYard(i), id = YARD_KEYS[i], has = r.has, B = YARD.builds[id], can = r.can; fbCard(R, m.cur === i, has ? '#ffd23f' : can ? '#8fffb0' : '#563924'); fbSocket(R.x + 28, R.y + R.h / 2, 19, has ? '#ffd23f' : '#8fd8ff', has); r.draw(R.x + 28, R.y + R.h / 2);
+      if (i < top0 || i >= top0 + 4) return;
+      const R = fbYard(i - top0), has = r.has, B = r.B, can = r.can; fbCard(R, m.cur === i, has ? '#ffd23f' : can ? '#8fffb0' : '#563924'); fbSocket(R.x + 28, R.y + R.h / 2, 19, has ? '#ffd23f' : '#8fd8ff', has); r.draw(R.x + 28, R.y + R.h / 2);
       petInk(B.name, R.x + 56, R.y + 16, m.cur === i ? '#ffffff' : '#e0e6f0', 10, 'left'); petInk(B.desc, R.x + 56, R.y + 29, '#c8d0e0', 7.5, 'left', false); petInk(has ? 'Built: working for this farm' : r.sale ? `Buy the house in ${OUTPOSTS[m.town].name} first` : `Needs Farm Level ${B.lv}`, R.x + 56, R.y + 41, has ? '#ffd23f' : !r.sale && F.lv >= B.lv ? '#8fffb0' : '#ff9a8a', 7.5, 'left', false); text(r.right, R.x + R.w - 12, R.y + R.h / 2, r.rightCol, 10, 'right');
     });
   }

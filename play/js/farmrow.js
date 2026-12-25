@@ -66,7 +66,7 @@ const FARM_TEND = { r: 70 };
 function yardReadyTick(game) {
   const pr = game.profile; if (!pr || !pr.yard || !pr.yard.fed) return;
   const Y = yardOf(pr), T0 = Y.told = Y.told || {}, now = wellClock(pr); let n = 0;
-  for (const k in Y.fed) { if (now >= Y.fed[k] + YARD.make && T0[k] !== Y.fed[k]) { T0[k] = Y.fed[k]; n++; } }
+  for (const k in Y.fed) { if (now >= Y.fed[k] + yardMake(pr, { yardKey: k, town: /^t\d+k/.test(k) ? +k.match(/\d+/)[0] : null }) && T0[k] !== Y.fed[k]) { T0[k] = Y.fed[k]; n++; } }
   for (const k in T0) if (!(k in Y.fed)) delete T0[k];   // (collected: forget it)
   if (n) game.toast(`${n > 1 ? `${n} of your farm animals have` : 'One of your farm animals has'} something for you: collect it at the farm (Enter)`, '#ffd27a');
 }

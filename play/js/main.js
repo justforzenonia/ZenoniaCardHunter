@@ -927,11 +927,12 @@ const MAIN_MENU_DRAW = {
   soulaltar: (g, m2, n) => drawSoulAltar(g, m2, n), rank: (g, m2, n) => drawRank(g, m2, n), heart: (g, m2, n) => drawHeart(g, m2, n)
 };
 let last = performance.now();
+let FRAME_ALL = 0;
 function frame(now) {
   requestAnimationFrame(frame);   // asked for first, so an error in one frame can't stop the game for good
   // (FRAME RATE caps at the chosen rate, 2026-11-27: 60 ran at 90-120 on fast phone screens, hot and hungry for battery)
   if (now - last < (typeof SET !== 'undefined' && SET.fps === 30 ? 29 : 15)) return;   // FRAME RATE 30 (settings.js; phones start there): every other screen frame is skipped, so a phone runs cooler
-  const dt = Math.max(0, Math.min(50, now - last)); last = now;
+  const dt = Math.max(0, Math.min(50, now - last)); FRAME_ALL = now - last; last = now;   // (FRAME_ALL: the whole of it. Online the rest is played too: netlight.js)
   // SAFETY NET (2026-12-19, lag report DK6XA7: the dog page threw on every frame on a newer phone Chrome, so endFrameInput was never
   // reached; the last tap and keys stayed pressed and fired again each frame, flipping the tabs back and forth). A frame that throws
   // still forgets this frame's taps and keys (the error goes on to the console and the lag report, lagreport.js LAGE).

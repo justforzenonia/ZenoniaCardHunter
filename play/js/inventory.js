@@ -690,7 +690,7 @@ function drawInventory(game, m, now) {
     deck: 'D: details · Q/E/R: set · X: remove · N / Shift+N: best / focus · H: finish synergy · L: lock · U: undo · O: sort · K: draw pile',   // (N and O: deckplus.js)
     // J5: / finds a card by name (cardsearch.js); J3: rank A+ cards ask in a panel instead of X twice
     cards: 'Click a card for details · Q/E/R: spell slot · G: fusion · F: element · /: find · O: sort · L: lock · X×2: sell · M: to Storage · P: auto-sell',
-    bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : m.slotFilter === 'key' ? '↑↓ choose · Enter: switch the Auto Planter on / off · K: back to gear · G: goods' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
+    bag: m.slotFilter === 'goods' ? 'Enter / click twice: use · G: back to gear · X×2: sell' : m.slotFilter === 'key' ? '↑↓ choose · Enter: switch it on / off · K: back to gear · G: goods' : 'Enter / click ×2: equip · U: take off · F: filter · G: goods · B: best · O: sort · L: lock · X×2: sell · V×2: sell weaker · P: auto-sell',
     stats: `↑↓ choose · Enter / → / click +: spend a point · R: reset all points (free, from level ${RESET_LV}, ${RESET_MAX} times)`,
     ki: 'Enter / click the button: put Ki on the Layer button, or go back to Layer',
     titles: '↑↓ choose a title · Enter / click WEAR: wear it or take it off · Y: the full Titles screen',

@@ -32,6 +32,8 @@ const CREDITS = [
   { name: 'Raid spell effects: Gothicvania Magic Pack 9', sub: 'ansimuz (OpenGameArt) · CC0' },
   { name: 'Hit sparks and bursts: Free Pixel Effects', sub: 'cs5475 (Godot Asset Store) · CC0 1.0' },
   { name: 'Rare-drop twinkles: Pixel FX Pack', sub: 'CodeManu (OpenGameArt) · CC0' },
+  { name: 'Debuff icons: Status Effect Icons', sub: 'GlitchedSpirit (itch.io) · CC-BY 3.0, some recoloured' },
+  { name: 'Phone button pictures', sub: '7Soul1 and ArlanTR (OpenGameArt) · CC0; the backpack by the creator, with Google Gemini' },
   { name: 'Casino hall backdrop', sub: 'Generated with Pollinations' },
   // H10: art the creator designed and painted with Google Gemini (DESIGN.md)
   { name: 'Painted art: title logo, Ki, journey map, Relic Hall, card frames, cars, event pictures', sub: 'Designed by the creator, painted with Google Gemini' },

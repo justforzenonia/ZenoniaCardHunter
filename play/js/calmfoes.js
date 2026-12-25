@@ -12,8 +12,11 @@ function calmLv(a) {   // a hero's level: yours from your save, a co-op friend's
 }
 {
   const ai = monsterAI;
+  // (2026-12-24, the user: "when hitting a box and takes you to another instance and it says survive ... enemies just walk away and never
+  // chase the player": a high-level hero was left alone there too. Calm is for walking the open fields, never a rift, the tower, a raid
+  // or a black hole, nor for monsters sent at you)
   monsterAI = (world, m, dt) => {
-    if (m.ally || m.boss || m.miniBoss || m.elite || m.alphaKey || m.guardian != null || m.dummy || world.dojo || world.peaceful || (typeof SET !== 'undefined' && SET.calm === false)) { m.calm = false; return ai(world, m, dt); }   // (Settings > CALM FIELDS off)
+    if (m.ally || m.boss || m.miniBoss || m.elite || m.alphaKey || m.guardian != null || m.dummy || m.aggro || m.hunter || m.evil || world.rift || world.cave || world.dojo || world.peaceful || (typeof SET !== 'undefined' && SET.calm === false)) { m.calm = false; return ai(world, m, dt); }   // (Settings > CALM FIELDS off)
     if (m.provoked || (m.maxHp && m.hp < m.maxHp)) { m.provoked = true; return ai(world, m, dt); }
     const now = performance.now(), C = world.calmHeroes;   // (the heroes, found once a frame and shared by every monster's check)
     const all = C && now - C.at < 8 ? C.list : (world.calmHeroes = { at: now, list: world.actors.filter(a => a.kind === 'player' && !a.dead) }).list;

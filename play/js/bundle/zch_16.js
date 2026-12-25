@@ -856,19 +856,19 @@ function animeTitle(kanji, str, x, y, col, slam, shake, now, alpha = 1) {
 }
 function drawCannonWords(w, now) {
   const c = w && w.player && w.player.cannonCharge; if (!c) return;
-  const W = c.bomb ? KIB.words : CANNON_WORDS, k = Math.min(1, c.t / (c.bomb ? KIB.max : CANNON.max)), st = c.over ? KIB.absorbWord : W.filter(s => c.t >= s.at).pop(), since = (c.over || 0) + c.t - st.at, slam = Math.max(0, 1 - since / 170), x = VW / 2, y = c.bomb ? 256 : 84;   // (the Ki Bomb's sphere fills the top of the screen)
+  const four = c.bomb || c.K, W = c.K ? c.K.words : c.bomb ? KIB.words : CANNON_WORDS, max = c.K ? c.K.max : c.bomb ? KIB.max : CANNON.max, k = Math.min(1, c.t / max), st = c.over ? KIB.absorbWord : W.filter(s => c.t >= s.at).pop(), since = (c.over || 0) + c.t - st.at, slam = Math.max(0, 1 - since / 170), x = VW / 2, y = four ? 256 : 84;   // (the Ki Bomb's sphere fills the top of the screen)
   const last = c.over || st === W[W.length - 1];
-  if (last) animeLines(now, 0.5);
+  if (last && !c.K) animeLines(now, 0.5);
   cannonBand(x, y, 150 + 40 * k, 0.72);
   cannonGlow(x, y, 90 + 170 * k, st.col, (0.14 + 0.26 * k) * (0.8 + 0.2 * Math.sin(now / 55)));
-  if (last) animeTitle(c.over ? '吸収' : c.bomb ? '最大' : '限界突破', st.s, x, y + 2, '#ffffff', slam, 1.3, now);
+  if (last) animeTitle(c.over ? '吸収' : c.K ? c.K.kanji : c.bomb ? '最大' : '限界突破', st.s, x, y + 2, '#ffffff', slam, 1.3, now);
   else { ctx.save(); ctx.translate(x, y); const sc = (0.95 + 0.3 * k) * (1 + 0.75 * slam); ctx.scale(sc, sc); cannonLetters(st.s, 9, slam > 0.5 ? '#ffffff' : st.col, 0.5 + 1.2 * k, k * k * 0.9, now); ctx.restore(); }
   if (k > 0.33) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = st.col; ctx.lineWidth = 0.8;   // sparks off the words
     for (let i = 0; i < Math.round(k * 7); i++) { const sx = x + rand(-110, 110) * k - 0, sy = y + rand(-11, 11); ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + rand(-7, 7), sy + rand(-6, 6)); ctx.stroke(); } ctx.restore(); }
   const bw = 120, bx = x - bw / 2, by = y + (last ? 28 : 13);   // the gauge and the multiplier counting up
   ctx.fillStyle = 'rgba(8,6,16,0.8)'; ctx.fillRect(bx - 1, by - 1, bw + 2, 5); ctx.fillStyle = st.col; ctx.fillRect(bx, by, bw * k, 3);
-  ctx.fillStyle = 'rgba(255,255,255,0.7)'; for (const at of c.bomb ? W.slice(1).map(s => s.at / KIB.max) : [1 / 3, 2 / 3]) ctx.fillRect(bx + bw * at, by - 1, 1, 5);
-  ctx.save(); ctx.translate(x, by + 12); const m = 1 + 0.25 * k + 0.3 * Math.max(0, 1 - (c.t % 500) / 90) * k; ctx.scale(m, m); cannonLetters(c.bomb ? `CHARGE ${kiBombLevel(c.t)}/4` : `×${cannonMul(c.t).toFixed(1)}`, 9, st.col, 0.3, k * 0.8, now); ctx.restore();
+  ctx.fillStyle = 'rgba(255,255,255,0.7)'; for (const at of four ? W.slice(1).map(s => s.at / max) : [1 / 3, 2 / 3]) ctx.fillRect(bx + bw * at, by - 1, 1, 5);
+  ctx.save(); ctx.translate(x, by + 12); const m = 1 + 0.25 * k + 0.3 * Math.max(0, 1 - (c.t % 500) / 90) * k; ctx.scale(m, m); cannonLetters(four ? `CHARGE ${W.filter(s => c.t >= s.at).length}/4` : `×${cannonMul(c.t).toFixed(1)}`, 9, st.col, 0.3, k * 0.8, now); ctx.restore();
 }
 // and the moment it fires: the shout slams down and shudders, harder the longer you held
 function drawCannonShout(s, now) {

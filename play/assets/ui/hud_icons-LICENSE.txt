@@ -1,0 +1,6 @@
+The phone's button pictures (assets/ui/hud_*.png), trimmed to their pixels, chosen by the player as "Set A" (2026-12-24).
+
+hud_bag.png     a backpack made by the game's creator with Google Gemini
+hud_map.png     a map by 7Soul1 (OpenGameArt)               CC0 1.0
+hud_meals.png   a steak by 7Soul1 (OpenGameArt)             CC0 1.0
+hud_potion.png  a red potion by ArlanTR (OpenGameArt)       CC0 1.0

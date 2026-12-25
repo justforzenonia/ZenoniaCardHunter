@@ -6,14 +6,14 @@
 //   1. TOP RANK FROM LEVEL 1, AND A REAL ULTIMATE. A card's whole cast is set from a damage-per-second goal (LVB.dps, in ordinary
 //      SSS cards' worth: an SSS spell's power over its cooldown, measured at load), times the cast's cycle (its cooldown; the
 //      Armoury's open time too). Rare cards: about two SSS spells' worth at level 1, +9% a level to level 10 (1.8x), then +5% of
-//      the start every level for ever. Thank You (everyone has it): about two thirds of one SSS spell. The steps a card wakes
+//      the start every level for ever. Thank You: the same since 2026-12-24. The steps a card wakes
 //      share that damage out (LVB_S: what a cast's shares add up to), so a new step adds variety, not a sudden jump.
 //   2. EVERY STEP BY LEVEL 5. The old wake levels 1/3/5/7/8/10 become 1/2/3/4/5/5 (lvEff gives a card's casts the old level they
 //      used to need: 1, 3, 5, 7, then level + 5), and the lists on the cards say so.
 //   3. AN ALWAYS-ON BONUS while the card sits in the level slot (LVB.bonus; the first line of the card's list).
 // Loaded last (boot.js), after every level-card file.
 const LVB = {
-  dps: { dark: 2.05, holy: 1.85, twilight: 2.3, star: 2.0, moon: 2.0, portrait: 2.0, armoury: 2.0, chain: 2.0, thanks: 0.68 },
+  dps: { dark: 2.05, holy: 1.85, twilight: 2.3, star: 2.0, moon: 2.0, portrait: 2.0, armoury: 2.0, chain: 2.0, thanks: 2.0 },   // (thanks: 0.68 until 2026-12-24, the user: "garbage stats its a level card"; as strong as the others now, on a full letter)
   grow: L => (L <= 10 ? 1 + 0.09 * (L - 1) : 1.81 + 0.05 * (L - 10)),
   bonus: {
     dark: ['Life drink', 'always on: 4% of the damage you deal heals you'],
@@ -23,6 +23,7 @@ const LVB = {
     moon: ['Moon shield', 'always on: you take 10% less damage'],
     portrait: ['Collector', 'always on: +10% card drops'],
     armoury: ['Royal arms', 'always on: +10% attack'],
+    thanks: ['Warm fuzzies', 'always on: +5% attack, +5% health and +5 critical chance'],
   },
   ref: 0,
 };
@@ -120,6 +121,7 @@ const lvbMe = a => !!(a && window.GAME && GAME.world && a === GAME.world.player)
     const st = base(pr), th = lvbTheme(pr);
     if (th === 'star') st.crit = (st.crit || 0) + 8;
     if (th === 'armoury') st.atk = Math.round(st.atk * 1.1);
+    if (th === 'thanks') { st.atk = Math.round(st.atk * 1.05); st.hp = Math.round(st.hp * 1.05); st.crit = (st.crit || 0) + 5; }
     return st;
   };
 }

@@ -866,8 +866,31 @@ function rgDraw(game, m, now) {
   else if (m.phase === 'no') rgSay('The Goddess', RG_TALK.no, Math.floor((m.no && m.no.shown) || 0), now);
   else if (m.phase === 'show' && t > 700) text('Esc: skip', VW - 10, VH - 10, 'rgba(255,248,224,0.75)', 7, 'right');
 }
+// THE OFFER, AGAIN (2026-12-24, the user: "you decline the offer ever 2 days she will send a screen message saying the offer to regress
+// is still on the table yes or no option if yes telephones player next to the door"): every two real days after a "Not yet", in a quiet
+// moment out in the open. Yes sets you down beside the gate of light by your house; no, and she asks again in two days.
+const REGR_ASK = { every: 2 * 864e5, calm: 4000 };
+function rgAskTick(g, w, p, R) {
+  if (R.askAt == null) R.askAt = Date.now();   // (declined before this came: she asks in the next quiet moment)
+  if (Date.now() < R.askAt || g.levelFx || typeof zAsk !== 'function' || (typeof ZASK !== 'undefined' && ZASK.cur) || g.net) { REGR_ASK.t = 0; return; }
+  const busy = p.duelLive || g.invChamp || g.omg || g.invOmen || p.driving || p.state !== 'free' || p.hp < p.maxHp * 0.6 || w.event || w.actors.some(a => (a.chasing || a.boss) && !a.dead && Math.hypot(a.x - p.x, a.y - p.y) < 320);
+  if (busy) { REGR_ASK.t = 0; return; }
+  const now = performance.now(); if (!REGR_ASK.t) { REGR_ASK.t = now; return; } if (now - REGR_ASK.t < REGR_ASK.calm) return;
+  REGR_ASK.t = 0; R.askAt = Date.now() + REGR_ASK.every; g.save();
+  zAsk({ title: 'THE GODDESS', name: '"The offer to regress is still on the table."', nameCol: '#ffe9a8', lines: ['Yes takes you to the gate of light beside your house.', 'You still choose there. No: she asks again in 2 days.'],
+    yes: 'YES', no: 'NOT YET', col: '#ffe9a8', onYes: () => rgToGate(g) });
+}
+function rgToGate(g) {
+  const w = g.world, p = w && w.player; if (!w || !w.overworld || w.interior || !p) return;
+  const G = rgHomeGate(), at = findOpen(w, G.x - 44, G.y + 10), R = rgOf(g.profile);
+  w.rings.push({ x: p.x, y: p.y, r: 26, t: 0, col: '#ffe9a8' });
+  for (const a of w.actors) if (a === p || (a.ally && a.owner === p) || a.heroPartner) { a.x = at.x + (a === p ? 0 : rand(-14, 14)); a.y = at.y + (a === p ? 0 : rand(4, 10)); a.vx = a.vy = 0; if (a.steps) a.steps = null; }
+  p.dir = 1; p.lastGoodPos = { x: at.x, y: at.y }; R.away = true;
+  w.flash = { t: 0, dur: 500, col: '#fff8e0' }; w.rings.push({ x: at.x, y: at.y, r: 30, t: 0, col: '#ffe9a8' });
+  g.toast('The gate of light is right beside you: walk into it when you are ready', '#ffe9a8');
+}
 function rgDecline(game) {
-  const pr = game.profile, R = rgOf(pr); R.seen = true; R.offer = true; R.away = false;
+  const pr = game.profile, R = rgOf(pr); R.seen = true; R.offer = true; R.away = false; R.askAt = Date.now() + REGR_ASK.every;
   game.closeMenu();
   game.toast('The gate of light waits beside your house in Hearthvale: walk into it when you are ready', '#ffe9a8');
   game.save();
@@ -961,6 +984,7 @@ MAIN_MENU_DRAW.rgking = (g, m, now) => rgKingDraw(g, m, now);
       }
       // the gate beside your house
       if (R.offer && !R.n && w.overworld) {
+        rgAskTick(g, w, p, R);
         const G = rgHomeGate(), d = Math.hypot(p.x - G.x, (p.y - G.y) * 1.6);
         if (d > 34) R.away = true;
         else if (d < 12 && R.away) { R.away = false; rgOpen(g, 'first', { house: true, gx: G.x, gy: G.y, phase: 'show' }); }

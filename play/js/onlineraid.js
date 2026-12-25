@@ -2,7 +2,7 @@
 // ONLINE RAID (2026-12-22, the user: "Replace coop with online raid play up to 4 people to defeat a boss as fast as possible this
 // will require alot of net stability, when entering online raid drop down in a room waiting for 3 other people to drop in").
 // Their choices: online co-op is gone (the hub's ONLINE tile is ONLINE RAID); rooms take strangers only (no codes); the gate opens
-// when 4 are READY, or after 60 s of waiting the host may start with 2 or 3; one new raid-only boss, The Ashen Behemoth;
+// when 4 are READY, or after 15 s of waiting the host may start with 2 or 3; one new raid-only boss, The Ashen Behemoth;
 // each clear pays 2 Raid tokens (R; ORAID.pay). In the room everyone walks about freely ("able to walk around in the waiting room").
 // It runs on the online play of net.js and netlink.js: the HOST's game runs the room and the fight, the others see it and send
 // their keys. tools/serve.py matches the rooms (/net/raidfind, raidopen, raidcount, raidrec).
@@ -11,8 +11,8 @@
 //           A fallen hunter stays down until a friend holds Enter beside them (or a Revive Card: the Raid Trader). All down:
 //           the raid is lost. The boss falls: everyone +2 R, the clear time, the week's record.
 //   AFTER   back in the room with the same party, ready for another go.
-// (solo: the user, 2026-12-22: "let solo start after 45 seconds": a lone hunter may START ALONE after 45 s; 2 or 3 still wait 60 s)
-const ORAID = { pay: 2, resumeWait: 12000, take: 6000, takeBrb: 25000, turn: 2500, quiet: 2500, line: 2200, wait: 60000, solo: 45000, soloHold: 15000, min: 1, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 720000, hpX: 4, addHp: 0.003, hear: 8000, own: 20000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
+// (solo: the user, 2026-12-22: "let solo start after 45 seconds": a lone hunter may START ALONE after 45 s; 2 or 3 still wait 60 s. 2026-12-24, the user: "Raid timer 15 seconds": both are 15 s now)
+const ORAID = { pay: 2, resumeWait: 12000, take: 6000, takeBrb: 25000, turn: 2500, quiet: 2500, line: 2200, wait: 15000, solo: 15000, soloHold: 15000, min: 1, max: 4, count: 3000, back: 6000, mergeEvery: 5000, recEvery: 30000, padHold: 60000, enrage: 720000, hpX: 4, addHp: 0.003, hear: 8000, own: 20000, adds: 30000, nAdds: 2, maxAdds: 3, addScale: 0.8, sendOr: 1,
   fadeOut: 450, fadeIn: 700 };
 // (take: a host silent this long loses the room to the next hunter; takeBrb: one whose phone said they only stepped away for a moment;
 // turn: each hunter's turn to take it after the one before; quiet: silence shown on screen; line: no answer from the server for this
@@ -231,7 +231,7 @@ function orHeroes(game, w) {
 }
 function orSay(game, s) { const w = game.world; if (w && w.oraid) { w.oraid.say = { s, at: performance.now(), n: (w.oraid.say ? w.oraid.say.n : 0) + 1 }; } game.toast(s, OR_BOSS.col); }
 function orFetchRec(R) { netApi('raidrec?x=' + ORAID.hpX).then(r => { R.rec = r && r.x === ORAID.hpX ? r : null; }).catch(() => {}); }
-// how long a room waits before its host may start short of four: alone 45 s, two or three 60 s
+// how long a room waits before its host may start short of four: 15 s, alone or with two or three (2026-12-24)
 // (the user, 2026-12-23: "when solo you can just replay if you want to no need to wait": after a raid fought alone, at once, until
 // another hunter drops in)
 const orStartAfter = (n, R) => (n === 1 ? (R && R.solo ? 0 : ORAID.solo) : ORAID.wait);
@@ -447,7 +447,9 @@ function orView(game) {
   };
 }
 // the order friends take over the room in if the host goes (orHandOff): the lowest player number first
-const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => (a.inp && a.inp.brb ? 1 : 0) - (b.inp && b.inp.brb ? 1 : 0) || a.slot - b.slot).map(G => G.gid);
+// (2026-12-23, item 95: the phone that can best run the fight first, in steps, so near equals keep their turn: netlight.js nltCost)
+const orHostRank = G => Math.floor((G.hs == null ? 50 : G.hs) / 20);
+const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => (a.inp && a.inp.brb ? 1 : 0) - (b.inp && b.inp.brb ? 1 : 0) || orHostRank(a) - orHostRank(b) || a.slot - b.slot).map(G => G.gid);
 
 // ---- JOINING: a friend's hero drops onto a free pad (or the one they had, coming back within a minute)
 {
@@ -792,7 +794,7 @@ const orLineOk = () => performance.now() - NETR.okAt < ORAID.line;
 function orHandOff(game, N) {
   if (N.orHand || N.lost) return;
   N.orHand = { at: performance.now(), findT: 0, busy: false, tried: 0 }; netNote('host gone');
-  game.toast('The host is gone · the room passes to the next hunter', OR_BOSS.col);
+  game.toast(N.snap && N.snap.bh ? 'A faster game leads the raid from here · a moment' : 'The host is gone · the room passes to the next hunter', OR_BOSS.col);
 }
 // when the host was last known to be there: their last picture, or the moment this hunter's own signal came back
 // (giveAt: a host who put the game away in a fight has handed the room on: nethand.js)
@@ -834,7 +836,7 @@ function orGuestWatch(game, dt) {
 // here is saved, and the hunter goes back into the same fight as a friend. The two games used to fight over the room.
 function orTaken(game, N) {
   const S = orState(game.profile), room = N.room; N.orLeaving = true; game.save();
-  game.toast('You were away · another hunter leads the raid now · going back in', OR_BOSS.col);
+  game.toast(N.bestTo ? 'A faster game leads the raid now · going back in' : 'You were away · another hunter leads the raid now · going back in', OR_BOSS.col);
   let left = 8;
   const go = () => {
     if (game.net !== N) return;
@@ -867,6 +869,7 @@ function orNetLine(game) {
   if (N.role !== 'guest' || !N.orAt) return null;
   if (N.rejoining) return ['Going back into the room…', null, '#ffd27a'];
   if (N.orHand) return [N.orHand.wait ? 'The next hunter takes over · the raid goes on in a moment' : 'The room passes to the next hunter', null, '#ffd27a'];
+  if (N.snap && N.snap.bh) return ['A faster game leads the raid from here · a moment', null, '#ffd27a'];
   if (now - orHostHeard(N) < ORAID.quiet) return null;
   const left = s(orHostHeard(N), orTakeAfter(N));
   return N.snap && N.snap.brb ? ['The host stepped away · waiting', left, '#ffd27a'] : ['The host has a bad signal · waiting', left, '#ffd27a'];

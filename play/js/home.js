@@ -466,7 +466,7 @@ function farmOf(pr) {
   return pr.farm;
 }
 // growth so far, counting only the time the soil has been wet since the last tally
-const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1);   // (fertilized soil grows faster: craft.js)
+const plotMul = (P, pr) => (CROPS[P.crop].long ? 1 : growMul(pr, plotTown(pr, P))) * (P.fert ? CRAFT.fertGrow : 1) * (typeof fpGrow === 'function' ? fpGrow(pr, P) : 1);   // (fertilized soil grows faster: craft.js)
 function plotGrown(P, pr, now = Date.now()) {
   const wet = Math.max(0, Math.min(now, P.wet) - P.t), dry = Math.max(0, now - Math.max(P.t, P.wet));
   return P.grown + (wet + dry * DRY_GROW) * plotMul(P, pr);
@@ -527,7 +527,7 @@ function harvestPlot(game, i, auto = false) {
   const rich = r < sk.harvest * 0.04 ? 2 : r < sk.harvest * 0.14 ? 1 : 0; n += rich;
   // (2026-12-20, farm idea 20) Rich Harvest's bonus pops up over the plot ("+2!"), only when you pick it yourself
   if (rich && !auto && onMap && typeof floatText === 'function') floatText(w, c.x, c.y - 26, `+${rich}!`, '#8fffb0', 8);
-  if (built(pr, 'silo', c.town)) n++;
+  n += builtLv(pr, 'silo', c.town);
   if (P.fert) n++;
   if (richPlot(pr, i)) n++;
   // (2026-12-20, farm idea 32) the truck's bed carries a little more: with the pickup in your garage, 1 in 5 harvests you pick yourself +1
@@ -543,7 +543,8 @@ function harvestPlot(game, i, auto = false) {
   let extra = '';
   if (!CROPS[crop].long && Math.random() < 0.25 + sk.harvest * 0.07) { const sid = 'seed_' + crop, m = 1 + (Math.random() < 0.3); addItem(pr, sid, m); extra = ` + ${m} ${ITEMS[sid].name}`; }
   // GOLDEN CROPS: a gold-star crop, bought on the spot for three times its price (paid in gold, so no new item kind)
-  if (sk.gold && Math.random() < sk.gold * 0.03 && ITEMS['gold_' + crop]) {
+  const straw = built(pr, 'straw', c.town);   // (the Straw Guardian: farmplus.js)
+  if ((sk.gold || straw) && Math.random() < sk.gold * 0.03 + (straw ? FPLUS.gold : 0) && ITEMS['gold_' + crop]) {
     addItem(pr, 'gold_' + crop, 1); note.goldN++; (note.goldK = note.goldK || {})[crop] = (note.goldK[crop] || 0) + 1;
     if (onMap) for (let k = 0; k < 2; k++) w.rings.push({ x: c.x, y: c.y, r: 12 + k * 8, t: -k * 80, col: '#ffd23f' });
   }
@@ -555,9 +556,13 @@ function harvestPlot(game, i, auto = false) {
     game.toast(`Harvested ${n} × ${ITEMS[crop].name}${extra}! (${hot ? `worth ${n * ITEMS[crop].sell * MARKET.mul} G at the store today: in demand!` : `worth ${n * ITEMS[crop].sell} G, or cook it`})`, '#8fffb0');
   }
   // GOLDEN HARVEST: a monster card turns up in the soil
-  if (Math.random() < 0.06 + sk.harvest * 0.005) {
+  if (Math.random() < 0.06 + sk.harvest * 0.005 + (straw ? FPLUS.cardSoil : 0)) {
     const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
-    game.pickup({ kind: 'card', item: makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3))) });
+    // (2026-12-24, the user: "everytime I get back on im rewarded with 3 random cards": Auto Harvest gathers while you are away, and each
+    // card it dug up flipped open on your screen. Its cards now wait quietly in the harvest basket by the Farm Board, BASKET_CARDS at most)
+    const found = makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3)));
+    if (auto) { const Q = pr.basketCards = pr.basketCards || []; if (Q.length < BASKET_CARDS) Q.push(found); }
+    else game.pickup({ kind: 'card', item: found });
     // (2026-12-20, farm bug check) Auto Harvest's cards are counted and told once (farmNoteFlush), not one message a card
     if (auto) note.cards = (note.cards || 0) + 1; else game.toast('GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
     if (onMap) for (let k = 0; k < 3; k++) w.rings.push({ x: c.x, y: c.y, r: 16 + k * 10, t: -k * 90, col: '#ffd23f' });
@@ -667,7 +672,7 @@ function farmNoteFlush(game) {
   const sn = Object.values(N.seed).reduce((t, v) => t + v, 0);
   if (sn) game.toast(`Replanted ${sn}: ${Object.entries(N.seed).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0');
   if (N.goldN) game.toast(`Golden Crops! ${Object.entries(N.goldK || {}).map(([k, v]) => `${v} × Golden ${ITEMS[k].name}`).join(', ')} into your bag`, '#ffd23f');
-  if (N.cards) game.toast(N.cards > 1 ? `GOLDEN HARVEST! ${N.cards} cards were buried in the soil` : 'GOLDEN HARVEST! A card was buried in the soil', '#ffd23f');
+  if (N.cards) game.toast(`Golden Harvest: ${N.cards} card${N.cards > 1 ? 's wait' : ' waits'} in the basket by the Farm Board`, '#ffd23f');
 }
 // THE FARM SKILLS THAT WORK ON THEIR OWN, once a second wherever you are (from ripeTick):
 //   RAIN CHARM at its top level: a light rain waters every growing plot once each game morning
@@ -728,6 +733,7 @@ function farmSkillTick(game) {
       while (made < 3) { const inChest = (P.wheat || 0) >= 3; if (!inChest && itemCount(pr, 'wheat') < 3) break; if (inChest) { P.wheat -= 3; if (!P.wheat) delete P.wheat; } else addItem(pr, 'wheat', -3); made++; }
       if (made) { addItem(pr, 'flour', made); game.toast(`The Water Mill ground ${made * 3} wheat into ${made} Flour`, '#ffe9a8'); saved = true; } }
     if (itemCount(pr, 'beebox') && typeof matGive === 'function') { matGive(pr, 1032, 1); game.toast('Your bees made a jar of Natural Honey', '#ffd27a'); saved = true; }
+    if (typeof fpMorning === 'function' && fpMorning(game)) saved = true;
   }
   // (2026-12-20, farm idea 25) YOUR DOG at the farm: now and then it digs up a seed while you are by the field
   if (sk.hound && typeof canHudShown === 'function' && canHudShown(game) && now >= (F.dogAt || 0)) {
@@ -881,19 +887,21 @@ function fieldHelpers(w, pr, now) {
 const BASKET_AT = [14, 27];   // (the end of the grass gap between the field's first two rows, beside the Farm Board)
 const basketSpot = () => spotAt(BASKET_AT);
 const nearBasket = w => { if (!w.overworld || w.interior) return false; const b = basketSpot(); return Math.hypot(w.player.x - b.x, w.player.y - b.y) < 16; };
+const BASKET_CARDS = 30, basketC = pr => (pr.basketCards || []).length;
 const basketN = pr => Object.values(pr.basket || {}).reduce((s, n) => s + n, 0);
 function drawBasket(b, pr, w) {
-  const x = Math.round(b.x), y = Math.round(b.y), n = basketN(pr);
+  const x = Math.round(b.x), y = Math.round(b.y), n = basketN(pr), nc = basketC(pr), inside = [n ? `${n} crops` : '', nc ? `${nc} card${nc > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 7, y + 1, 14, 2);
   ctx.fillStyle = '#7a4a22'; ctx.fillRect(x - 7, y - 7, 14, 8); ctx.fillStyle = '#a8703a'; for (let r = 0; r < 4; r++) ctx.fillRect(x - 7 + (r % 2), y - 7 + r * 2, 13, 1);
   ctx.fillStyle = '#5a3418'; ctx.fillRect(x - 7, y - 8, 14, 1); ctx.fillRect(x - 5, y - 13, 1, 5); ctx.fillRect(x + 4, y - 13, 1, 5); ctx.fillRect(x - 4, y - 14, 8, 1);
   if (n) { const ks = Object.keys(pr.basket).filter(k => pr.basket[k] > 0).slice(0, 3); ctx.save(); ctx.imageSmoothingEnabled = false; ks.forEach((k, j) => iconCentered('items', itemIcon(k), x - 4 + j * 4, y - 9, 9)); ctx.restore(); }
-  if (nearBasket(w)) text(n ? `Enter: take the basket (${n} crops)` : 'The harvest basket: empty', x, farmPromptY(w, x, y - 24), '#ffe9a8', 7);
+  if (nearBasket(w)) text(inside ? `Enter: take the basket (${inside})` : 'The harvest basket: empty', x, farmPromptY(w, x, y - 24), '#ffe9a8', 7);
 }
 function basketTake(game) {
-  const pr = game.profile, B = pr.basket || {}, n = basketN(pr); if (!n) { game.toast('The basket is empty · Auto Harvest fills it while you are away', '#c9c1a8'); return; }
+  const pr = game.profile, B = pr.basket || {}, n = basketN(pr), Q = pr.basketCards || []; if (!n && !Q.length) { game.toast('The basket is empty · Auto Harvest fills it while you are away', '#c9c1a8'); return; }
   for (const [k, v] of Object.entries(B)) if (v > 0 && ITEMS[k]) addItem(pr, k, v);
-  game.toast(`Took the basket: ${Object.entries(B).filter(([, v]) => v > 0).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); pr.basket = {}; game.save();
+  if (Q.length) { pr.basketCards = []; for (const c of Q) { game.pickup({ kind: 'card', item: c }); } game.reveals.length = 0; game.toast(`Took ${Q.length} card${Q.length > 1 ? 's' : ''} from the basket: ${Q.slice(0, 3).map(cardName).join(', ')}${Q.length > 3 ? '…' : ''}`, '#ffd23f'); }
+  if (n) game.toast(`Took the basket: ${Object.entries(B).filter(([, v]) => v > 0).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); pr.basket = {}; game.save();
 }
 // (2026-12-20, farm idea 18) the plots one watering reaches (the same walk as plotInteract): small blue pixel corners
 function canReachMarks(pr, farm, i, now) {

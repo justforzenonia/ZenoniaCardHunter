@@ -29,7 +29,7 @@ const BELTMOVE = { drag: null, seen: 0, tabTap: 0 };
     if (!hide) { const s = saved(); if (s) { const c = clampAt(s.x, s.y), { w, h } = size(); if (Math.abs(c.x - s.x) > w / 2 || Math.abs(c.y - s.y) > h / 2) goHome(); } }   // (lost off the screen: home again)
     setSave(); BELTMOVE.drag = null;
     const g = game || window.GAME;
-    if (g && g.toast) g.toast(hide ? (mode() === 'touch' ? 'Item slot hidden: the ITEMS button left of Q/E/R brings it back' : 'Item slot hidden: keys 5-8 still work, and the button left of the skill bar brings it back')
+    if (g && g.toast) g.toast(hide ? (mode() === 'touch' ? 'Item slot hidden (MORE: ITEM SLOT)' : 'Item slot hidden: keys 5-8 still work, and the button left of the skill bar brings it back')
       : 'Item slot back: drag it anywhere, the x hides it', '#c9c1a8');
   };
   // input: number keys and P go to hud.js as before; a click on the plate (or the buttons) is held back from it, so a press can become a drag
@@ -105,7 +105,9 @@ const BELTMOVE = { drag: null, seen: 0, tabTap: 0 };
     if (mouse.click && hov) { mouse.click = false; BELTMOVE.setHidden(!hid, game); }
   }
   // the phone's ITEMS button, left of Q/E/R (touch.js builds the other buttons; this one joins them in #tc)
-  (function touchBtn() {
+  // (2026-12-24, the user: "remove items from button pad": no ITEMS button any more. The bag's GOODS page has the same things, and
+  // MORE > ITEM SLOT shows or hides the slot itself: touch.js)
+  if (BELTMOVE.pad) (function touchBtn() {
     const tc = document.getElementById('tc');
     if (!tc || typeof TOUCH === 'undefined' || !TOUCH.on) { setTimeout(touchBtn, 500); return; }
     const b = document.createElement('div'); b.className = 'b'; b.dataset.id = 'items'; b.innerHTML = 'ITEMS';

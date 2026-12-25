@@ -92,6 +92,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             ips = NET_IPS
             return out({ 'ips': ips if self.server.server_address[0] == '0.0.0.0' and not PUBLIC else [], 'port': self.server.server_address[1] })
         if u.path == '/net/raidrec': r = raid_records(body if method == 'POST' else None, self.server.server_address[1]); return out(r, code=400 if 'error' in r else 200)
+        # (2026-12-23, online stability item 108) POST /net/raidstat {numbers}: how one game's connection was in a raid; GET: the last ones
+        if u.path == '/net/raidstat': r = raid_stats(body if method == 'POST' else None, self.server.server_address[1], market_ip(self)); return out(r, code=400 if 'error' in r else 200)
         # (2026-12-23, online stability item 5, two hosts at once) hk: the host's key, given when a room is opened or taken over and
         # sent with every call only its host may make. A host who was away while a friend took the room over has the old key: told so
         # (409), instead of both games running the fight. A game from before keys sends none: to it the room is gone (404).
@@ -1647,6 +1649,51 @@ def raid_records_save(f):
         except Exception as e: print('raid record not saved:', e, flush=True)
         with RAIDREC_LOCK:
             if not RAIDREC_SAVE['again']: RAIDREC_SAVE['busy'] = False; return
+
+
+# A RECORD OF THE CONNECTION FROM EVERY RAID (2026-12-23, online stability item 108; js/netlight.js, shown by tools/net_record.py).
+# Numbers only: no name, room, hero or address is kept with them. The last RAIDSTAT_MAX, saved at most once a minute by a thread of its own.
+RAIDSTAT_MAX, RAIDSTAT_KEY, RAIDSTAT_LOCK = 600, 'zch_raidstat', threading.Lock()
+RAIDSTAT = { 'rows': None, 'saving': False }
+RAIDSTAT_TOP = { 'h': 1, 'n': 4, 's': 7200, 'rt': 9999, 'rw': 60000, 'g': 60000, 'gw': 600000, 'gl': 9999, 'sk': 99999, 'dr': 999, 'tk': 99, 'fps': 240, 'sl': 100, 'kb': 9999, 'lv': 2, 'ph': 1, 'ws': 1, 'sm': 1, 'w': 1 }
+
+
+def raid_stats(body, port, ip):   # body: one game's numbers (POST), or None -> the last ones
+    import json, re
+    f = os.path.join(ROOT, 'saves', 'raid_stats_%d.json' % port)
+    with RAIDSTAT_LOCK:
+        if RAIDSTAT['rows'] is None:
+            RAIDSTAT['rows'] = []
+            try:
+                if KV_URL: v = kv(['GET', RAIDSTAT_KEY]); RAIDSTAT['rows'] = json.loads(v) if v else []
+                elif os.path.exists(f): RAIDSTAT['rows'] = json.load(open(f, encoding='utf-8'))
+            except Exception: pass
+        L = RAIDSTAT['rows']
+        if body is None: return { 'rows': L }
+        now = time.time()
+        if not market_rate('raidstat', ip, now, 3600, 60): return { 'ok': True }
+        try: E = json.loads(body or b'{}')
+        except ValueError: return { 'error': 'bad numbers' }
+        if not isinstance(E, dict) or E.get('v') != 1: return { 'error': 'bad numbers' }
+        r = { 'at': int(now // 3600 * 3600), 'b': re.sub(r'[^0-9A-Za-z.-]', '', str(E.get('b') or ''))[:24] }
+        for k, top in RAIDSTAT_TOP.items():
+            v = E.get(k); r[k] = max(0, min(top, v)) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else 0
+        L.append(r); del L[:-RAIDSTAT_MAX]
+        if not RAIDSTAT['saving']: RAIDSTAT['saving'] = True; threading.Thread(target=raid_stats_save, args=(f,), daemon=True).start()
+    return { 'ok': True }
+
+
+def raid_stats_save(f):
+    import json
+    time.sleep(60 if KV_URL else 2)
+    with RAIDSTAT_LOCK: RAIDSTAT['saving'] = False; s = json.dumps(RAIDSTAT['rows'], separators=(',', ':'))
+    try:
+        if KV_URL: kv(['SET', RAIDSTAT_KEY, s])
+        else:
+            os.makedirs(os.path.dirname(f), exist_ok=True); tmp = f + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as o: o.write(s)
+            os.replace(tmp, f)
+    except Exception as e: print('raid numbers not saved:', e, flush=True)
 
 
 # GAME VERSIONS (2026-12-13, js/netlink.js NET_PROTO): each game says which online version it speaks (v) and the oldest it can

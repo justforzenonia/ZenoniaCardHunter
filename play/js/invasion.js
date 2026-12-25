@@ -85,7 +85,7 @@ const BY4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
 // ---------------------------------------------------------------- the server side of the pact (host)
 // not open to a new invader: mid-hunt, resting after one, or indoors (an invader can only land out in the world)
-const invBusy = game => { const w = game.world, I = game.inv; return !!invLive(game) || (I && performance.now() < I.coolUntil) || game.scene !== 'world' || !w || !w.overworld || !!w.interior; };
+const invBusy = game => { const w = game.world, I = game.inv; return !!invLive(game) || !!game.omg || (I && performance.now() < I.coolUntil) || game.scene !== 'world' || !w || !w.overworld || !!w.interior; };
 function invAnnounce(game) {
   const N = game.net, I = game.inv; if (!N || N.role !== 'host' || !I) return;
   const busy = invBusy(game);
@@ -226,7 +226,7 @@ function invChampMirror(a, p, k) {
 // Champion away; INV.champ.bossGap and miniGap are left unused)
 function invChampCalm(game) {
   const w = game.world, p = w && w.player; if (!p) return false;
-  return !(w.event || p.hp < p.maxHp * INV.champ.hpMin);
+  return !(w.event || game.omg || p.hp < p.maxHp * INV.champ.hpMin);
 }
 // once a minute, out in the wilds with the pact open and nothing else going on: 1 in 6. Then 5 s of warning (the omen) first.
 // (the practice hunt, FACE A CHAMPION on the INVADE screen, was removed 2026-12-04 at the user's word)

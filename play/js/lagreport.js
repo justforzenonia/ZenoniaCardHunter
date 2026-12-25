@@ -82,16 +82,52 @@ function lagPlace(w) {
     return [w.overworld ? 'overworld' : 'other', (w.name || '-') + ''];
   } catch (e) { return ['other', '-']; }
 }
+// the open menu's name, with its tab ('inv:bag'): 2026-12-24, lag report 7AZR6D had a slow inventory and could not say which tab
+function lagMenuName(m) {
+  const t = typeof m.tab === 'string' || typeof m.tab === 'number' ? ':' + String(m.tab).slice(0, 24) : '';
+  return m.type + (m.view ? ':' + m.view : '') + t;
+}
+// KEPT PER PLACE (2026-12-24, lag report 7AZR6D: the ring holds the last 400 hitches only, so the slowest areas, played early on, had
+// none left). Each area and menu keeps its LAGK.worst longest hitches (k: 1) and LAGK.some drawn evenly by chance from all of them
+// (k: 2, the usual slow frame there, not only the one-off freezes). They go in the report's own hitches list, so the server needs
+// nothing new.
+const LAGK = { worst: 4, some: 4, by: {} };
+const lagKeepKey = H => (H.zone || H.sc || '-') + '|' + (H.menu || '');
+const lagSize = H => Math.max(H.gap || 0, H.work || 0);
+function lagKeep(H) {
+  const key = lagKeepKey(H), K = LAGK.by[key] || (LAGK.by[key] = { n: 0, worst: [], some: [] });
+  K.n++;
+  let least = 0; for (let i = 1; i < K.worst.length; i++) if (lagSize(K.worst[i]) < lagSize(K.worst[least])) least = i;
+  if (K.worst.length < LAGK.worst) { K.worst.push(H); H.k = 1; return; }
+  if (lagSize(H) > lagSize(K.worst[least])) { delete K.worst[least].k; K.worst[least] = H; H.k = 1; return; }
+  if (K.some.length < LAGK.some) { K.some.push(H); H.k = 2; return; }
+  const i = Math.floor(Math.random() * K.n);
+  if (i < LAGK.some) { delete K.some[i].k; K.some[i] = H; H.k = 2; }
+}
+// the last hitches and the kept ones as one list, oldest first
+function lagHitchList() {
+  const S = new Set(LAG.ring);
+  for (const key in LAGK.by) for (const L of [LAGK.by[key].worst, LAGK.by[key].some]) for (const H of L) S.add(H);
+  return [...S].sort((a, b) => a.t - b.t);
+}
+// (after a restart: the kept ones are known by their mark; n is at least the kept ones, so later hitches still get their turn)
+function lagKeepRestore(list) {
+  LAGK.by = {};
+  for (const H of list) {
+    const key = lagKeepKey(H), K = LAGK.by[key] || (LAGK.by[key] = { n: 0, worst: [], some: [] });
+    K.n++; if (H.k === 1) K.worst.push(H); else if (H.k === 2) K.some.push(H);
+  }
+}
 function lagKeyNow() {
   const G = window.GAME, m = G && G.menu, w = G && G.world;
   const [kind, zone] = G && G.scene === 'world' ? lagPlace(w) : [G ? G.scene || '-' : '-', '-'];
-  LAG.key = (G ? G.scene || '-' : '-') + (m ? ' / menu ' + m.type : ' / ' + kind);
+  LAG.key = (G ? G.scene || '-' : '-') + (m ? ' / menu ' + lagMenuName(m) : ' / ' + kind);
   LAG.zone = G && G.scene === 'world' ? zone : '-';
 }
 function lagCtx(cast) {
   const G = window.GAME, w = G && G.world, p = w && w.player, m = G && G.menu, o = {};
   o.sc = G ? G.scene || '-' : '-';
-  if (m) o.menu = m.type + (m.view ? ':' + m.view : '');
+  if (m) o.menu = lagMenuName(m);
   if (w && o.sc === 'world') {
     const [kind, zone] = lagPlace(w); o.kind = kind; o.zone = zone;
     let mon = 0; for (const a of w.actors || []) if (a.kind === 'monster' && !a.dead) mon++;
@@ -155,6 +191,7 @@ function lagAfter(now, work) {
     const H = Object.assign({ t: Math.round(now - LAG.t0), gap: Math.round(gap), work: +work.toFixed(1), prev: +prevWork.toFixed(1), up: +up.toFixed(1), dr: +dr.toFixed(1) }, lagCtx(cast));
     if (idle.length) H.idle = idle.map(([n, ms]) => `${n} ${ms.toFixed(1)}`);
     else if (LAG.lastIdle && now - LAG.lastIdle[2] < 100) H.idleJust = `${LAG.lastIdle[0]} ${LAG.lastIdle[1].toFixed(1)}`;
+    lagKeep(H);
     LAG.ring.push(H); if (LAG.ring.length > LAG.max) LAG.ring.shift();
   }
   LAG.castNow = '';
@@ -198,7 +235,12 @@ function lagProbe() {
   if (LAGP.pres) E.pr = LAGP.pres;
   const L = LAGP.list; L.push(E);
   // (full: every second one of the older half goes, so a long session keeps its whole length, more thinly further back)
-  if (L.length > LAGP.max) { const h = L.length >> 1; LAGP.list = L.slice(0, h).filter((e, i) => i % 2 === 0).concat(L.slice(h)); }
+  // (2026-12-24: but a place's first three probes always stay, or a short visit to a slow area ends with none)
+  if (L.length > LAGP.max) {
+    const h = L.length >> 1, seen = {};
+    LAGP.list = L.slice(0, h).filter((e, i) => { const k = e.at + '|' + e.zone; seen[k] = (seen[k] || 0) + 1; return i % 2 === 0 || seen[k] <= 3; }).concat(L.slice(h));
+    if (LAGP.list.length > LAGP.max) LAGP.list = LAGP.list.filter((e, i) => i % 2 === 0);
+  }
 }
 {
   const base = frame;
@@ -282,7 +324,7 @@ function lagChip(on) {
 }
 // ---------------------------------------------------------------- on / off (the settings row only changes SET.lagRec: looked at twice a second)
 function lagReset() {
-  LAGP.list = []; LAGP.at = 0; LAGP.skip = false;
+  LAGP.list = []; LAGP.at = 0; LAGP.skip = false; LAGK.by = {};
   Object.assign(LAG, { gaps: [], works: [], hz: 0, hzAt: 0, t0: performance.now(), recMs: 0, runs: 1, ring: [], idle: [], long: [], heap: [], by: {}, zones: {}, frames: 0, drawn: 0, hitches: 0, h60: 0, h100: 0, worst: 0, workMax: 0, code: null, copyNext: false });
 }
 function lagStart(quiet) {
@@ -324,7 +366,8 @@ function lagRestore() {
     // (the summary keeps work and holes as per-frame averages: back to totals, so new frames add to them rightly)
     for (const O of [R.sum.byScene || {}, R.sum.byZone || {}]) for (const k in O) { const C = O[k]; C.wk = (C.wk || 0) * (C.f || 0); C.holes = (C.holes || 0) * (C.f || 0); C.up = (C.up || 0) * (C.f || 0); C.dr = (C.dr || 0) * (C.f || 0); }
     LAGP.list = move(R.probes);
-    Object.assign(LAG, { recMs: R.recMs || 0, runs: (R.runs || 1) + 1, ring: move(R.hitches), idle: move(R.idle), long: move(R.long), by: R.sum.byScene || {}, zones: R.sum.byZone || {},
+    const HL = move(R.hitches); lagKeepRestore(HL);
+    Object.assign(LAG, { recMs: R.recMs || 0, runs: (R.runs || 1) + 1, ring: HL.slice(-LAG.max), idle: move(R.idle), long: move(R.long), by: R.sum.byScene || {}, zones: R.sum.byZone || {},
       frames: R.sum.frames || 0, drawn: R.sum.drawn || 0, hitches: R.sum.hitches || 0, h60: R.sum.over60 || 0, h100: R.sum.over100 || 0, worst: R.sum.worst || 0, workMax: R.sum.workMax || 0 });
     return true;
   } catch (e) { return false; }
@@ -344,7 +387,7 @@ function lagReport() {
     sum: { frames: LAG.frames, drawn: LAG.drawn, fps: LAG.recMs ? +(LAG.drawn * 1000 / LAG.recMs).toFixed(1) : 0, hitches: LAG.hitches, over60: LAG.h60, over100: LAG.h100,
       worst: Math.round(LAG.worst), workMax: +LAG.workMax.toFixed(1), hz: LAG.hz, fpsCap: SET.fps === 30 ? 30 : 60, fpsNow: LAG.sec.fps, workMed: lagPct(LAG.works, 0.5), workP90: lagPct(LAG.works, 0.9), hitchMs: LAG.hitchMs, idleLong: LAG.idle.length, longTasks: LAG.long.length, longTaskApi: !!LAG.obs,
       byScene: round(LAG.by), byZone: round(LAG.zones) },
-    hitches: LAG.ring.slice(), idle: LAG.idle.slice(), long: LAG.long.slice(), heap: LAG.heap.slice(),
+    hitches: lagHitchList(), idle: LAG.idle.slice(), long: LAG.long.slice(), heap: LAG.heap.slice(),
     probes: LAGP.list.slice(), probeEvery: LAGP.every, pressureApi: typeof PressureObserver === 'function', batteryApi: !!LAGP.bat,
   };
   // (2026-11-30, after report YUF3UZ: the ground painter's steps of each kind, world.js BG_TUNE: [size now, steps, slowest ms], so
@@ -358,8 +401,14 @@ function lagReport() {
   if (LAGE.list.length) rep.frameErr = LAGE.list.map(({ k, ...e }) => e);
   // (the server takes 200 KB at most: the oldest hitches go first)
   let s = JSON.stringify(rep);
-  while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches.splice(0, Math.ceil(rep.hitches.length / 5)); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); rep.probes = rep.probes.filter((e, i) => i % 3 !== 0); s = JSON.stringify(rep); }
+  while (s.length > 190000 && rep.hitches.length > 20) { rep.hitches = lagTrim(rep.hitches); rep.idle.splice(0, Math.ceil(rep.idle.length / 5)); rep.long.splice(0, Math.ceil(rep.long.length / 5)); rep.probes = rep.probes.filter((e, i) => i % 3 !== 0); s = JSON.stringify(rep); }
   return rep;
+}
+// a fifth of the hitches taken out: the oldest that no place kept, then the oldest chance picks, then the oldest of all
+function lagTrim(L) {
+  let n = Math.ceil(L.length / 5);
+  for (const k of [undefined, 2, 1]) L = L.filter(H => !(n > 0 && H.k === k && n--));
+  return L;
 }
 // (a percentile of a list of times, in ms with one decimal)
 function lagPct(L, q) { if (!L.length) return 0; const s = L.slice().sort((x, y) => x - y); return +s[Math.min(s.length - 1, Math.floor(s.length * q))].toFixed(1); }

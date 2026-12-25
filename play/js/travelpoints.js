@@ -22,6 +22,8 @@ const GODDESSES = [
 const stopArea = (z, k) => { const L = zoneAreas(z); return (k === TP.at[0] && typeof isGoddessTown === 'function' && L.find(isGoddessTown)) || L[k]; };
 function midStones(w) {
   if (w.midStones) return w.midStones;
+  // (2026-12-24, lag report 7AZR6D: a black hole's world has no map, so no stones either; not kept, so nothing is remembered wrongly)
+  if (!w.map) return [];
   const out = [];
   ZONES.forEach((Z, z) => {
     const L = zoneAreas(z);

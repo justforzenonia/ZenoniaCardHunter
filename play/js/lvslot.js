@@ -86,7 +86,7 @@ function lvCast(game, w, a) {
 const LV_POSE = { max: 1100 };
 function lvSkillPose(a) {
   const C = a && CLASSES[a.cls];
-  if (!C || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || C.bodySheet || C.mon) return;
+  if (!C || a.cannonCharge || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || C.bodySheet || C.mon) return;
   const A = actorAnims(a); if (!A.skill || !A.skill.some(s => s && s.length)) return;
   setAnim(a, 'skill'); const ms = Math.min(LV_POSE.max, animLen(a, 'skill'));
   a.castLen = Math.max(a.castLen || 0, ms); fitAnim(a, 'skill', ms); a.invuln = Math.max(a.invuln || 0, a.castLen);

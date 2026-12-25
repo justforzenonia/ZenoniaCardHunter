@@ -1,6 +1,104 @@
 {
  "released": [
   {
+   "date": "2026-12-24",
+   "build": "1.0.0-20261224192940",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Online raids send about a quarter of the data, so they run steadier on a weak signal"
+    },
+    {
+     "kind": "fixed",
+     "text": "A raid no longer runs in slow motion for everyone when the host's phone is slow"
+    },
+    {
+     "kind": "changed",
+     "text": "If the host's phone struggles in the raid room, a friend with a faster one leads the raid"
+    },
+    {
+     "kind": "changed",
+     "text": "On a bad signal the game shows fewer sparks by itself, until it is better"
+    },
+    {
+     "kind": "new",
+     "text": "After a raid your game tells the server how the connection was: only numbers, no names"
+    },
+    {
+     "kind": "fixed",
+     "text": "Black holes no longer freeze the game while you have the Mimic's Curse"
+    },
+    {
+     "kind": "changed",
+     "text": "Lag reports now say which menu page was open and keep slow moments from every area"
+    },
+    {
+     "kind": "new",
+     "text": "A daily invader from level 30: the Martial God, OmegaKingX. Your own strength against you"
+    },
+    {
+     "kind": "new",
+     "text": "Beat him four times for the Crown Seal, a key item that keeps him away"
+    },
+    {
+     "kind": "new",
+     "text": "The Thank You card throws a giant thank-you letter: hold to make it grow"
+    },
+    {
+     "kind": "new",
+     "text": "Garden upgrades: Greenhouse, Compost Heap, Flower Border, Preserves Shed, Straw Guardian and Level 2 buildings"
+    },
+    {
+     "kind": "changed",
+     "text": "Ki fills from all your damage: cards, pets, burns and poison too"
+    },
+    {
+     "kind": "changed",
+     "text": "The Abyss Tower has far more enemies, in waves, and every floor is different"
+    },
+    {
+     "kind": "changed",
+     "text": "Survive rifts come in rising waves, and the monsters really hunt you"
+    },
+    {
+     "kind": "changed",
+     "text": "Monsters chase further, and hitting one brings its friends"
+    },
+    {
+     "kind": "changed",
+     "text": "Ground Swords is now Card Protection: your fused cards float overhead and strike"
+    },
+    {
+     "kind": "changed",
+     "text": "Phones: pictures for BAG, MAP and MEALS, and a potion button you can move or remove"
+    },
+    {
+     "kind": "changed",
+     "text": "Raids can start after 15 seconds"
+    },
+    {
+     "kind": "new",
+     "text": "The goddess of Regression asks again every two days if you said not yet"
+    },
+    {
+     "kind": "new",
+     "text": "SELL ALL GEAR, and choose which piece the Mending Kit repairs"
+    },
+    {
+     "kind": "fixed",
+     "text": "Umbral Grasp no longer pulls through walls"
+    },
+    {
+     "kind": "fixed",
+     "text": "The aura turns blue when you absorb the Ki Bomb"
+    },
+    {
+     "kind": "fixed",
+     "text": "Cards from Auto Harvest wait in the basket instead of flipping open each time you come back"
+    }
+   ]
+  },
+  {
    "date": "2026-12-23",
    "build": "1.0.0-20261223055817",
    "items": [

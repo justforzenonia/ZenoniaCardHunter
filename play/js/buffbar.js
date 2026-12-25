@@ -28,7 +28,7 @@ const BUFFS = [
   { key: 'mcurse', name: "Mimic's Curse",  mark: '☾', col: '#c04aff', bad: true, get: (a, pr) => pr && pr.mimicCurse && window.GAME && GAME.world && a === GAME.world.player ? Infinity : 0 },
   { key: 'taunt',  name: 'Taunted',        mark: '✶', col: '#ff9a5a', bad: true, get: a => a.tauntT > 0 ? a.tauntT : 0 },
 ];
-const BUFF_LIST = { x: 6, row: 13, w: 110, maxRows: 7 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer)
+const BUFF_LIST = { x: 6, row: 13, w: 122, maxRows: 7 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer; 122 2026-12-24: "Spiritual Pressure")
 function drawBuffList(a, pr, y0, now) {
   if (!a) return;
   const seen = a._buffMax || (a._buffMax = {}), on = [];

@@ -1,0 +1,265 @@
+'use strict';
+// THE MARTIAL GOD: OMEGAKINGX (2026-12-24, the user: "add a random event happens every day, player gets invaded by an invader called
+// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: once each real day,
+// after a random stretch of play (OMG.wait), he comes for a hero of Lv 30 and up, wherever they are: the wilds, a town, at home, a
+// cave, a raid. (FIX_LIST_2026-12-24.md item 17)
+//   ARRIVAL   a short warning, then he falls out of the sky, and nothing can hurt him until he is done gathering:
+//   PRESSURE  three waves of SPIRITUAL PRESSURE: silenced for 30 s (no spells, level card, fusion or Layer), five zones wide.
+//             A raised guard as it passes halves it. A cure potion lifts it, as any debuff.
+//   POWER     he takes on his Layer Ki, then gathers a Ki Bomb and draws it into himself (his aura turns blue). Then his
+//             invincibility ends and he speaks.
+//   THE FIGHT the Assassin's body, your own numbers exactly (profileStats, as he lands), three cards: Ki Bomb, Spirit Cannon, one at
+//             random. Nobody dies of it: a duel to 1 HP (duelLive, as an invasion), and losing costs nothing.
+//   LEAVING   he follows through doors. The hub or the title lets him go, and he comes back later the same day.
+//   REWARD    100 summon coins and 10 R coins; his card the first time, now and then after. The 4th win gives the CROWN SEAL, a
+//             key item (bag, KEY page): ON keeps him away, OFF lets him come.
+// Only the host's (or a lone player's) game brings him; in a raid every hunter can fight him. Rival invasions stay as they were: they
+// only wait while he is here.
+const OMG = { sp: 'omgk', cls: 2, minLv: 30, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
+  wait: [6 * 60000, 40 * 60000], again: 20 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
+  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200,
+  coins: 100, rtok: 10, keyWins: 4, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
+const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
+const omgLive = game => (game && game.omg) || null;
+const omgSealed = pr => { const O = pr && pr.omg; return !!(O && O.key && O.on); };
+
+// ---- his card: the Assassin's art, his Spiritual Pressure
+SPECIES[OMG.sp] = { name: OMG.short, hero: OMG.cls, raid: true, hp: 400, dmg: 30, spd: 30, sig: 'brutal', trait: 'Countless Lives',
+  spell: { n: 'Spiritual Pressure', a: 'nova', el: 'dark', fx: FX.VORTEX, icon: 31, sx: 'pressure', always: true, mp: 40, cd: 16000,
+    d: 'Three waves of pressure roll out from you: each hits every foe near, and slows and weakens them', short: 'Three waves of pressure that hit, slow and weaken.' } };
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, link, boost) => {
+    if (!sp || sp.sx !== 'pressure') return base(world, a, sp, link, boost);
+    const b = sp.power * spellMult(a, sp, link || 0, boost || 1); a.castLen = 520; a.invuln = Math.max(a.invuln || 0, 420);
+    world.spellName = { str: 'SPIRITUAL PRESSURE', col: OMG.col, t: 1500, team: a.team, big: true };
+    [0, 1, 2].forEach(i => { const R = 80 + i * 35, d = 80 + i * 330;
+      world.timers.push({ t: d, fn: () => { if (a.dead) return; omgRing(world, a.x, a.y, R + 20); world.shake = Math.max(world.shake || 0, 1.5);
+        for (const o of enemiesOf(world, a)) if (Math.hypot(o.x - a.x, o.y - a.y) < R && o.status) { o.status.slow = Math.max(o.status.slow || 0, 2500); if (o.kind === 'monster') o.status.weak = Math.max(o.status.weak || 0, 5000); } } });
+      strike(world, a, a.x, a.y, R, d, { base: b * 0.45, el: 'dark', spell: true, pop: 130, push: 60 }); });
+    return undefined;
+  };
+}
+
+// ---- Spiritual Pressure on a hunter: Silenced and hushed (orscream.js) for 30 s, under a name and icon of its own
+DEBUFFS.pressure = { name: 'Spiritual Pressure', col: OMG.col, ms: OMG.silence, tier: 3, nostack: 1 };
+if (typeof BUFFS !== 'undefined') {
+  const L = BUFFS.find(B => B.key === 'silence'), at = BUFFS.findIndex(B => B.bad);
+  if (L) { const g = L.get; L.get = a => (a.status && a.status.pressure > 0 ? 0 : g(a)); }   // (one row, not two)
+  BUFFS.splice(at < 0 ? BUFFS.length : at, 0, { key: 'pressure', name: DEBUFFS.pressure.name, mark: '!', col: OMG.col, bad: true, get: a => (a.status && a.status.pressure > 0 ? a.status.pressure : 0) });
+}
+function omgPress(w, h) {
+  if (!h || h.dead || !h.status) return;
+  const guard = h.state === 'block', ms = guard ? OMG.silence / 2 : OMG.silence;
+  h.status.pressure = Math.max(h.status.pressure || 0, ms); h.status.silence = Math.max(h.status.silence || 0, ms); h.hushT = Math.max(h.hushT || 0, ms);
+  h._silT = performance.now() + 900;
+  floatText(w, h.x, h.y - 50, guard ? 'GUARDED · 15 s' : 'SPIRITUAL PRESSURE', OMG.col, 9);
+}
+{
+  const ua = updateActor;
+  updateActor = function (world, a, dt) {
+    const s = a && a.status; if (s && s.pressure > 0) { s.pressure -= dt; if (!(s.silence > 0) || s.pressure <= 0) delete s.pressure; else if (!(a.hushT > 0)) a.hushT = s.pressure; }   // (cured, or run out; a hero rebuilt by a level or new gear stays hushed)
+    return ua.apply(this, arguments);
+  };
+}
+
+// ---- when he comes: once a real day, after a random stretch of that day's play
+function omgCan(game) {
+  const w = game.world, p = w && w.player, pr = game.profile;
+  if (!pr || !p || game.scene !== 'world' || game.menu || p.dead || game.omg || omgSealed(pr) || (pr.lv || 1) < OMG.minLv) return false;
+  if ((game.net && (game.net.role === 'guest' || game.net.duel)) || invLive(game) || game.invOmen || w.arena || w.dojoRoom || w.train || p.driving || p.duelLive) return false;
+  if (w.oraid && w.oraid.ph !== 'fight') return false;
+  if (w.rift && (w.rift.done || w.rift.failed)) return false;
+  return !(typeof ZASK !== 'undefined' && ZASK.cur) && p.state === 'free' && p.hp > p.maxHp * 0.35;
+}
+function omgClock(game, dt) {
+  const pr = game.profile, w = game.world, p = w && w.player; if (!pr || !p || game.scene !== 'world' || (pr.lv || 1) < OMG.minLv) return;
+  const O = omgOf(pr), day = dayNo();
+  if (O.day !== day) Object.assign(O, { day, play: 0, due: Math.round(rand(OMG.wait[0], OMG.wait[1])), done: false });
+  if (O.done) return;
+  // (somebody has to be there: he waits for a hero who has moved in the last while)
+  const now = performance.now(); if (!OMG.at || Math.hypot(p.x - OMG.at.x, p.y - OMG.at.y) > 6) OMG.at = { x: p.x, y: p.y, t: now };
+  if (game.menu || now - OMG.at.t > OMG.moved) return;
+  O.play = (O.play || 0) + dt;
+  if (O.play >= O.due && omgCan(game)) omgStart(game);
+}
+// ---- his body: the Assassin with your numbers
+function omgProfile(pr) {
+  const deck = new Set(pr.deck || []), T0 = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0), tier = clamp(T0.length ? Math.max(...T0) : 3, 0, 9);
+  const P = randomProfile(OMG.cls, tier); P.lv = pr.lv || 1; P.look = Object.assign({}, P.look, { name: OMG.short });
+  const cs = ['kibomb', 'spiritcannon', pick(SPECIES_IDS.filter(id => { const s = SPECIES[id]; return s.spell && !s.arcana && !s.npc && s.spell.sx !== 'legion' && id !== 'merc'; }))].map(sp => makeCard(sp, tier));
+  P.cards.push(...cs); P.deck = cs.map(c => c.uid); P.spells = cs.map(c => c.uid);
+  return P;
+}
+function omgMirror(a, pr) {
+  const st = profileStats(pr);
+  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: st.cdr || 0, passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
+}
+function omgStart(game) {
+  if (!omgCan(game)) return false;
+  const w = game.world;
+  game.omg = { id: 'omg' + Date.now(), phase: 'omen', t: 0, world: w, cards: null }; Object.defineProperty(game.omg, 'world', { enumerable: false, writable: true });
+  if (typeof invSound === 'function') invSound('drone');
+  game.toast('The air grows heavy. Someone is coming for you', OMG.col); return true;
+}
+const omgBody = O => (O && O.world ? O.world.actors.find(a => a.omg === O.id && !a.remove) || null : null);
+// an open spot a few steps from the hero
+function omgSpot(w, p, r) {
+  for (let i = 0; i < 14; i++) { const an = i * 2.4, k = i < 9 ? r : r * 0.6, x = p.x + Math.cos(an) * k, y = p.y + Math.sin(an) * k * 0.7; if (!w.blocked(x, y)) { const q = findOpen(w, x, y); if (Math.hypot(q.x - p.x, q.y - p.y) > 26) return q; } }
+  return findOpen(w, p.x + 30, p.y);
+}
+function omgArrive(game, O) {
+  const w = game.world, p = w.player, pr = game.profile, at = omgSpot(w, p, 74), P = omgProfile(pr), a = makePlayerActor(P, 1, at.x, at.y);
+  omgMirror(a, pr); O.cards = P.cards.slice(-3).map(c => cardName(c)); O.lv = pr.lv || 1;
+  Object.assign(a, { omg: O.id, coop2: true, pvp: 1, marker: OMG.col, label: OMG.name, z: OMG.fallZ, vz: 0, invuln: 1e9, dir: 2, layerCd: 1e9, chiLv: 1, kiPower: OMG.kiPower, driving: null });
+  O.world = w; O.phase = 'fall'; O.t = 0; O.land = { x: at.x, y: at.y }; w.actors.push(a);
+  if (typeof invSound === 'function') invSound('arrive');
+  omgNews(game, `${OMG.name} has found you`); omgSay(O, 'So this is where you were. Show me how far you have come.');
+}
+function omgNews(game, s) { if (game.net && typeof netDuelNews === 'function') netDuelNews(game, s); else game.toast(s, OMG.col); }
+function omgSay(O, s) { O.say = { s, t: 0 }; }
+// the hunters he can reach: you, and in online play the friends in the same world
+const omgHeroes = w => w.actors.filter(a => a.kind === 'player' && a.team === 0 && !a.dead && !a.heroPartner);
+const omgZoneW = () => { try { const R = REGIONS.filter(r => r.x1 > r.x0); return R.length ? R.reduce((s, r) => s + r.x1 - r.x0, 0) / R.length : 1600; } catch (e) { return 1600; } };
+function omgFlags(O, a, p) { for (const x of [a, p]) if (x) { x.duelId = O.id; x.duelLive = true; } }
+function omgTick(game, dt) {
+  const O = game.omg; if (!O) return;
+  const w = game.world, p = w && w.player; dt = Math.min(dt, 60);
+  if (O.say && !game.menu) O.say.t += dt;
+  if (game.scene !== 'world' || !p) { omgGone(game); return; }
+  if (O.phase === 'omen') { if (game.menu) return; if (!(p.state !== 'dead') || p.dead) { omgGone(game); return; } if ((O.t += dt) >= OMG.omen) { if (w.oraid && w.oraid.ph !== 'fight') omgGone(game); else omgArrive(game, O); } return; }
+  let a = omgBody(O);
+  if (O.phase === 'over') { O.t += dt; if (a) { a.alpha = Math.max(0, 1 - O.t / 2600); a.vx = a.vy = 0; } if (O.t > OMG.end) omgClear(game); return; }
+  if (!a) { omgGone(game); return; }
+  // (through a door, down a hole, into a raid's court: he comes after you)
+  if (O.world !== w) {
+    if (w.oraid && w.oraid.ph !== 'fight') { omgGone(game); return; }
+    p.duelLive = false; if ((O.gap = (O.gap || 0) + dt) < OMG.follow) return; O.gap = 0;
+    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; if (O.phase === 'rite') O.t = Math.min(O.t, OMG.bombAt); }
+    O.flow = null; O.land = { x: q.x, y: q.y }; w.actors.push(a); O.world = w; w.rings.push({ x: q.x, y: q.y, r: 24, t: 0, col: OMG.col });
+  }
+  if (game.menu) return;
+  O.t += dt;
+  if (O.phase === 'fall') {
+    const k = Math.min(1, O.t / OMG.fall), e = 1 - Math.pow(1 - k, 2); a.z = Math.round(OMG.fallZ * (1 - e)); a.vz = 0; a.x = O.land.x; a.y = O.land.y; a.vx = a.vy = 0;
+    if (k >= 1) { a.z = 0; O.phase = 'rite'; O.t = 0; O.wave = 0; w.shake = Math.max(w.shake || 0, 2); w.rings.push({ x: a.x, y: a.y, r: 40, t: 0, col: OMG.col }); if (typeof invSound === 'function') invSound('land'); game.toast('Nothing can hurt him yet. Raise your guard against the waves', OMG.col); }
+    return;
+  }
+  if (O.phase === 'rite') { omgRite(game, w, O, a, p, dt); return; }
+  omgFlags(O, a, p); a.chiT = 1e9;
+  if (O.t > OMG.time) { omgOver(game, 'time'); return; }
+  if (a.hp <= 1) omgOver(game, 'won'); else if (p.hp <= 1) omgOver(game, 'lost');
+}
+// the gathering, in his own time: the three waves, his Layer Ki, the Ki Bomb drawn in
+function omgRite(game, w, O, a, p, dt) {
+  a.invuln = 1e9; a.vx = a.vy = 0; if (a.state === 'free' || a.state === 'cast') { a.state = 'cast'; a.castLen = 400; if (a.anim !== 'charge' && a.anim !== 'cast') setAnim(a, actorAnims(a).charge ? 'charge' : 'cast', true); }
+  a.dir = dirTo(p.x - a.x, p.y - a.y);
+  while (O.wave < 3 && O.t >= OMG.waves[O.wave]) { O.wave++; O.rings = O.rings || []; O.rings.push({ x: a.x, y: a.y, t: 0, done: new Set() }); omgRing(w, a.x, a.y, 460); w.shake = Math.max(w.shake || 0, 2.5); if (typeof rgSound === 'function') rgSound('roar'); }
+  for (const R of O.rings || []) { R.t += dt; const r = Math.min(R.t / 1000 * OMG.waveSpd, OMG.zones * omgZoneW()); for (const h of omgHeroes(w)) if (!R.done.has(h) && Math.hypot(h.x - R.x, h.y - R.y) <= r) { R.done.add(h); omgPress(w, h); } }
+  if (O.t >= OMG.layerAt && !O.ki) { O.ki = 1; omgSay(O, 'Layer: Ki.'); w.fx.push({ kigather: true, owner: a, t: 0, dur: KI_TRANS.gather }); }
+  if (O.ki === 1 && O.t >= OMG.layerAt + KI_TRANS.gather) {
+    O.ki = 2; a.chi = CHI.max; a.chiT = a.chiMax = 1e9; a.chiAt = performance.now(); w.fx.push({ kiburst: true, owner: a, t: 0, dur: KI_TRANS.burst });
+    w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#ffe08a' }, { x: a.x, y: a.y, r: 100, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI RELEASE', '#ffd23f', 11);
+  }
+  // (the Ki Bomb over his head: kibomb.js draws it from a.cannonCharge; the clock is this one, so it can never be thrown)
+  const b = O.t - OMG.bombAt;
+  if (b >= 0 && !O.absorbed) {
+    if (!O.bombFx) { O.bombFx = { kibomb: true, owner: a, t: 0, dur: 1e9 }; w.fx.push(O.bombFx); omgSay(O, 'And this one is not for you.'); }
+    a.cannonCharge = { t: Math.min(KIB.max, b / OMG.bombMs * KIB.max), over: Math.max(0, b - OMG.bombMs), dir: a.dir, fx: O.bombFx, show: true }; kiBombGather(w, a, a.cannonCharge);
+    if (b >= OMG.bombMs + OMG.absorb) {
+      O.absorbed = true; a.cannonCharge = null; O.bombFx.dur = 0; O.bombFx = null; a.kiSurge = true; a.kiSurgeAt = performance.now();   // (the blue aura; his numbers stay yours)
+      w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#9fe8ff' }, { x: a.x, y: a.y, r: 110, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI BOMB ABSORBED', '#9fe8ff', 11);
+      omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?'); omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
+      O.phase = 'fight'; O.t = 0; a.invuln = 500; a.state = 'free'; setAnim(a, 'idle', true); omgFlags(O, a, p);
+    }
+  }
+}
+// ---- the end
+function omgFree(O) { for (const W of [O.world, window.GAME && GAME.world]) if (W && W.player && W.player.duelId === O.id) Object.assign(W.player, { duelLive: false, duelId: null }); }
+function omgOver(game, how) {
+  const O = game.omg, w = game.world, p = w.player, a = omgBody(O), pr = game.profile, S = omgOf(pr); if (!O || O.phase === 'over') return;
+  O.phase = 'over'; O.t = 0; O.how = how; S.done = true; omgFree(O);
+  for (const x of [p, a]) if (x) Object.assign(x, { hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free', invuln: Math.max(x.invuln || 0, 2500) });
+  for (const k of ['pressure', 'silence', 'poison', 'burn']) for (const h of omgHeroes(w)) if (h.status) delete h.status[k];
+  if (a) Object.assign(a, { invuln: 1e9, duelLive: false, chiT: 0, kiSurge: false, cannonCharge: null });
+  if (how === 'won') {
+    S.wins++; pr.coins = (pr.coins || 0) + OMG.coins; pr.rtok = (pr.rtok || 0) + OMG.rtok; O.got = [`+${OMG.coins} summon coins`, `+${OMG.rtok} R coins`];
+    if (S.wins === 1 || Math.random() < OMG.cardAgain) { game.pickup({ kind: 'card', item: makeCard(OMG.sp, 9), force: true }); O.got.push('his card'); }
+    if (S.wins >= OMG.keyWins && !S.key) { S.key = true; S.on = true; O.got.push('the Crown Seal'); game.toast('Key item: the CROWN SEAL. While it is ON he stays away (bag, KEY page)', OMG.col); }
+    omgSay(O, S.wins >= OMG.keyWins ? 'Four times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
+    if (typeof logAdd === 'function') logAdd(game, `${OMG.name} defeated (${S.wins})`, OMG.col); omgNews(game, `${OMG.short} has fallen!`);
+  } else omgSay(O, how === 'time' ? 'Enough for today. You last longer than most.' : 'Not yet. Get stronger. I will be back.');
+  game.save();
+}
+// he lets you go: the hub, the title, a raid that ended. He tries again later the same day
+function omgGone(game) { const O = game.omg; if (!O) return; const S = game.profile && omgOf(game.profile); if (S && O.phase !== 'over') { S.done = false; S.due = (S.play || 0) + OMG.again; } omgClear(game); }
+function omgClear(game) { const O = game.omg; if (!O) return; omgFree(O); for (const W of [O.world, game.world, game.outside]) if (W && W.actors) { W.actors = W.actors.filter(a => a.omg !== O.id); for (const h of omgHeroes(W)) if (h.status && h.status.pressure) { delete h.status.pressure; delete h.status.silence; } } if (O.bombFx) O.bombFx.dur = 0; game.omg = null; }
+
+// ---- his moves: the arena's computer player up close, a path round walls from afar (invasion.js)
+function omgInput(w, a, dt) {
+  const G = window.GAME, O = G && G.omg, p = w.player; if (!O || a.omg !== O.id || O.phase !== 'fight' || !p || p.dead || O.world !== w) return NO_INPUT;
+  const d = Math.hypot(p.x - a.x, p.y - a.y), moved = Math.hypot(a.x - (a.omgX ?? a.x), a.y - (a.omgY ?? a.y)), still = moved < 0.05 * dt / 16 && a.state === 'free'; a.omgX = a.x; a.omgY = a.y;
+  a.omgStuck = d > 60 && still ? (a.omgStuck || 0) + dt : 0; a.omgFar = d > 340 ? (a.omgFar || 0) + dt : 0;
+  if (a.omgStuck > 2200 || a.omgFar > 4000) { const q = omgSpot(w, p, 80); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: OMG.col }, { x: q.x, y: q.y, r: 22, t: 0, col: OMG.col }); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, omgStuck: 0, omgFar: 0 }); return NO_INPUT; }
+  if (d > 110 || a.omgStuck > 500) { const s = invPathDir(w, a, p, O); return { mx: s.x, my: s.y, atk: false, spell: [false, d < 200 && Math.random() < 0.01, false], fusion: false, dash: d > 200 && Math.random() < 0.004 }; }
+  const L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(G.profile).rp || 0) : 0, keep = G.arena; G.arena = { cpuSkill: Math.min(1.6, cpuSkillFor(L) + 0.2) };
+  try { return cpuInput(w, a, p, dt); } finally { G.arena = keep; }
+}
+{ const base = stepWorld; stepWorld = (w, dt, inputFor) => {
+  const r = base(w, dt, a => (a && a.omg ? omgInput(w, a, dt) : inputFor(a))), G = window.GAME;
+  if (G && w === G.world) try { if (!(G.net && G.net.role === 'guest')) { if (G.omg) omgTick(G, dt); else omgClock(G, dt); } } catch (e) { console.warn('martial god', e); omgClear(G); }
+  return r;
+}; }
+// (down to 1 HP: his own tick decides it, a moment later)
+{ const base = netDuelDown; netDuelDown = def => { const G = window.GAME, O = G && G.omg; if (O && def && def.duelId === O.id) return; return base(def); }; }
+// one blow of his, a Ki Bomb too, never takes more than OMG.blow of your health
+{ const base = dealDamage; dealDamage = (world, att, def, opts) => {
+  if (!att || !att.omg || !def || def.kind !== 'player') return base(world, att, def, opts);
+  const h0 = def.hp, r = base(world, att, def, opts), most = Math.round(def.maxHp * OMG.blow); if (h0 - def.hp > most) def.hp = Math.max(1, h0 - most); return r;
+}; }
+// the hub and the title let him go
+for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base = GAME[k]; if (typeof base === 'function') GAME[k] = function (...a) { if (this.omg) omgGone(this); return base.apply(this, a); }; }
+
+// ---- the key item (raidtrader.js KEY page)
+{ const base = rtrKeyList; rtrKeyList = pr => {
+  const L = base(pr), O = pr.omg; if (!O || !O.key) return L;
+  L.push({ id: 'crownseal', name: 'Crown Seal', col: OMG.col, gem: '♛', line: `${O.on ? 'ON · he stays away' : 'OFF · he may come'} · Enter: switch`, desc: `${OMG.short}'s own seal. ON keeps him from your world. Rival invaders can still come.`,
+    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he may come, once a day', OMG.col); game.save(); } });
+  return L;
+}; }
+
+// ---- drawing: the waves, the beam he falls in, his words and the fight's panel
+function omgRing(w, x, y, R) { w.fx.push({ omgwave: true, x, y, R, t: 0, dur: Math.round(R / OMG.waveSpd * 1000) }); }
+{
+  const base = drawFx;
+  drawFx = function (f) {
+    if (!f || !f.omgwave) return base.apply(this, arguments); if (f.t < 0) return;
+    const r = f.t / 1000 * OMG.waveSpd, al = Math.min(1, (1 - f.t / f.dur) * 2.2); if (r < 4 || al <= 0) return;
+    ctx.save();
+    for (const [dr, col, k, gap] of [[3, '#1a0f04', 0.6, 2.2], [1, '#fff4d0', 0.9, 2.2], [-1, OMG.col, 0.9, 2.2], [-3, OMG.dark, 0.8, 2.2], [-9, OMG.col, 0.35, 5], [-16, OMG.dark, 0.25, 8]]) {
+      const q = r + dr; if (q < 4) continue; const n = Math.ceil(Math.PI * 2 * q / gap); let px = null, py = null; ctx.globalAlpha = al * k; ctx.fillStyle = col; ctx.beginPath();
+      for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, x = Math.round((f.x + Math.cos(t) * q) / 2) * 2, y = Math.round((f.y + Math.sin(t) * q * 0.72) / 2) * 2; if (x === px && y === py) continue; px = x; py = y; ctx.rect(x, y, 2, 2); }
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+}
+function omgPanel(game, now) {
+  const O = game.omg; if (!O) return; resetView(); const x = VW / 2, W = 262, W0 = game.world, me = W0.player, boss = !!W0.rift || W0.actors.some(a => a.boss && !a.dead && me && Math.hypot(a.x - me.x, a.y - me.y) < 420), room = !!W0.interior || boss;   // (indoors the panel goes to the top: a small room is fought in where it stands; so it does with a boss about, whose own bar is down there)
+  // his words, a strip as the God of War's is
+  if (O.say && O.say.t < 5200) {
+    const t = O.say.t, a = Math.min(1, t / 300, (5200 - t) / 500), y = boss ? 102 : room ? 72 : VH - 136, wd = Math.min(VW - 40, Math.max(200, textW(O.say.s, 8) + 28)); ctx.save(); ctx.globalAlpha = Math.max(0, a);
+    ctx.fillStyle = 'rgba(16,10,4,0.92)'; rrect(ctx, x - wd / 2, y - 12, wd, 32, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,63,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, x - wd / 2 + 0.5, y - 11.5, wd - 1, 31, 4); ctx.stroke();
+    text(OMG.name.toUpperCase(), x, y - 2, OMG.col, 7.5); text(O.say.s, x, y + 11, '#fff4d8', 8); ctx.restore();
+  }
+  if (O.phase === 'omen') return;
+  const y = boss ? 50 : room ? 20 : VH - 92, h = 38, a = omgBody(O), p = game.world.player;
+  ctx.fillStyle = 'rgba(16,10,4,0.86)'; rrect(ctx, x - W / 2, y - 9, W, h, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,63,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - W / 2 + 0.4, y - 8.6, W - 0.8, h - 0.8, 4); ctx.stroke();
+  if (O.phase === 'over') { text(O.how === 'won' ? 'YOU BEAT THE MARTIAL GOD' : O.how === 'time' ? 'HE LEAVES, UNDEFEATED' : 'HE WAS STRONGER TODAY', x, y + 1, O.how === 'won' ? OMG.col : '#ffb0a0', 9.5); text(O.how === 'won' ? O.got.join(' · ') : 'Nothing lost. He comes again another day', x, y + 17, '#fff4d8', 7.5); return; }
+  text(OMG.name, x - W / 2 + 8, y - 1, OMG.col, 7.5, 'left'); text(`Lv ${O.lv} · ??? regressions`, x + W / 2 - 8, y - 1, '#f0e0b8', 7, 'right');
+  const k = a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, safe = O.phase !== 'fight';
+  ctx.fillStyle = '#3a2e1a'; ctx.fillRect(x - W / 2 + 8, y + 7, W - 16, 5); ctx.fillStyle = safe ? '#9a9a9a' : '#e8a83a'; ctx.fillRect(x - W / 2 + 8, y + 7, Math.round((W - 16) * k), 5);
+  if (safe) text(O.phase === 'fall' ? 'HE IS COMING' : 'INVINCIBLE · he is gathering power', x, y + 21, Math.sin(now / 300) > 0 ? '#ffffff' : '#ffe9a8', 7.5);
+  else { const s = Math.max(0, Math.ceil((OMG.time - O.t) / 1000)); text(`You ${Math.round(100 * p.hp / Math.max(1, p.maxHp))}%  ·  him ${Math.round(100 * k)}%  ·  ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, x, y + 21, '#fff4d8', 7.5); }
+}
+{ const base = drawCannonWords; drawCannonWords = (w, now, ...r) => { const q = base(w, now, ...r); try { const G = window.GAME; if (G && G.scene === 'world' && !G.menu && G.omg) omgPanel(G, now); } catch (e) {} return q; }; }

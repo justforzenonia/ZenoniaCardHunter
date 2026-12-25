@@ -69,6 +69,7 @@ cv.addEventListener('pointerdown', e => {
   mouse.x = p.x; mouse.y = p.y; mouse.down = true;
   const id = e.pointerId;
   TPRESS.timer = setTimeout(() => { if (TPRESS.id === id && !TPRESS.fired) { TPRESS.long = true; mouse.x = TPRESS.x; mouse.y = TPRESS.y; } }, TPRESS.hold);
+  if (typeof tyPress === 'function') tyPress();   // (the Thank You letter is held, not tapped: thankyou.js)
 });
 // (a long press must not open the phone's own menu or text picker: J6)
 cv.addEventListener('contextmenu', e => { if (TOUCH.on) e.preventDefault(); });
@@ -319,6 +320,8 @@ function touchOn() {
       background: rgba(34,22,14,0.55); border: 2px solid rgba(255,216,96,0.65); box-shadow: 0 2px 8px rgba(0,0,0,0.45); line-height: 1.05; }
     #tc .b.on { background: rgba(255,216,96,0.45); border-color: #fff; }
     #tc .b.sq { border-radius: 10px; }
+    #tc .b[data-id="bag"], #tc .b[data-id="map"], #tc .b[data-id="meal"] { background: rgba(34,22,14,0.78); }
+    #tc .b.sq.on { background: rgba(255,216,96,0.45) !important; }
     #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 132px; height: 132px; border-radius: 50%; pointer-events: auto;
       background: rgba(34,22,14,0.35); border: 2px solid rgba(255,216,96,0.4); }
     #tc .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,216,96,0.55); border: 2px solid #fff4d8; }
@@ -338,11 +341,11 @@ function touchOn() {
   const fit = () => {
     // SMALL PHONES (2026-11-27, improvement list E12): the zoom never went below 1, so on a phone ~360 px tall the MORE button ran
     // into the stick. The controls now scale with the screen from 0.6 up (a phone is about 390 px tall held sideways; a tablet gets
-    // bigger buttons), and on a short screen they shrink until the left column (ends 234 px below the game's top) and the stick
+    // bigger buttons), and on a short screen they shrink until the left column (ends 238 px below the game's top) and the stick
     // (152 px tall from the bottom) fit one above the other. Settings TOUCH BUTTONS (small, normal, large) applies, within that cap.
     const sb = sbProbe.offsetHeight || 0, top0 = Math.max(0, cv.getBoundingClientRect().top);
     let z = Math.max(0.6, Math.min(1.6, Math.min(innerWidth, innerHeight) / 390)) * ((typeof SET !== 'undefined' && SET.tsize) || 1);
-    z = Math.max(0.6, Math.min(z, (innerHeight - top0 - sb) / (234 + 152 + 6)));
+    z = Math.max(0.6, Math.min(z, (innerHeight - top0 - sb) / (238 + 152 + 6)));
     tc.style.zoom = String(z); tc.style.setProperty('--ct', (cv.getBoundingClientRect().top / z) + 'px');
     tc.style.setProperty('--sb', (sb / z) + 'px');
     // (E13: the hint floor in game y: 16 page px above the screen's bottom edge plus its safe inset, less any band below the game)
@@ -356,7 +359,7 @@ function touchOn() {
     const bw = Math.min(40 * z, 25 * k), bh = Math.min(32 * z, (47 * k - 3) / 2);
     tc.style.setProperty('--tbx', ((r.left + 227 * k) / z) + 'px'); tc.style.setProperty('--tby', ((r.top + 3 * k) / z) + 'px');
     tc.style.setProperty('--tbw', (bw / z) + 'px'); tc.style.setProperty('--tbh', (bh / z) + 'px'); tc.style.setProperty('--tbf', Math.max(9, bh * 0.62 / z) + 'px'); };   // (--ct: where the game starts, below any letterbox band, so the left column clears the HUD)   // (a phone is about 390 px tall held sideways; a tablet gets bigger buttons)
-  fit(); addEventListener('resize', fit); TOUCH.refit = fit;
+  fit(); addEventListener('resize', fit); TOUCH.refit = () => { fit(); if (TOUCH.potion && TOUCH.potion.place) TOUCH.potion.place(); };
   // (E18, 2026-11-27: a phone turning, its address bar sliding or its keyboard opening changes the visual viewport without always
   // firing resize: the controls re-fit then too, and once more a moment later, when the new size has settled)
   { let again = 0; const later = () => { fit(); clearTimeout(again); again = setTimeout(fit, 300); };
@@ -389,7 +392,10 @@ function touchOn() {
   // phone with a camera cut-out on the right every button nearer the edge than the cut-out was pushed to the same line and they
   // stacked. Now each keeps its own distance from the safe edge: v + the inset.)
   const R = (v, b, w) => ({ right: `calc(${v}px + env(safe-area-inset-right, 0px))`, bottom: `calc(${b}px + var(--sb, 0px))`, width: w + 'px', height: w + 'px' });
-  const L = (top, w = 62) => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: w + 'px', height: '30px' });   // (a column down the left edge, clear of the HUD panels)
+  // (2026-12-24, the user: the bag picture and the three dots "look ugly, revert it back to original": BAG and MORE are words again, as
+  // they were; MAP and MEALS keep their pictures. Later that day the user made a backpack of their own with Gemini: BAG shows it. TX: a word button's place, L: a picture's)
+  const TX = (top, w = 62) => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: w + 'px', height: '30px' });
+  const L = top => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: '65px', height: '33px', boxSizing: 'border-box', background: '' });   // (a column down the left edge, clear of the HUD panels)
   const ui = {
     atk: btn('atk', 'ATTACK', R(22, 24, 84)),
     dash: btn('dash', 'DASH', R(118, 22, 58)),
@@ -399,10 +405,11 @@ function touchOn() {
     talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
     ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(108, 24, 58), { tap: true, pass: tPassOK }),
     // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
-    potion: btn('potion', 'POTION', Object.assign(R(240, 158, 42), { fontSize: '9px' }), { tap: true }),
+    // (2026-12-24, the user: "have the option to move the potion button around or get rid of it with a small x": below, tPotion)
+    potion: btn('potion', '', R(240, 158, 42)),
     menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }, { sq: true, tap: true }),
-    bag: btn('bag', 'BAG', L(96), { sq: true, tap: true }), map: btn('map', 'MAP', L(130), { sq: true, tap: true }),
-    meal: btn('meal', 'MEALS', L(164), { sq: true, tap: true }), more: null,
+    bag: btn('bag', '', L(94), { sq: true, tap: true }), map: btn('map', '', L(129), { sq: true, tap: true }),
+    meal: btn('meal', '', L(164), { sq: true, tap: true }), more: null,
   };
   // LIST2 item 14 (2026-11-28): the spell buttons read Q / E / R, which mean nothing on a phone. Each now shows the HUD's own slot for
   // that card (its monster picture, element glow, rank ring, MP cost and cooldown sweep: hud.js skillSlot), copied from the screen
@@ -415,20 +422,55 @@ function touchOn() {
     b.appendChild(c); b.appendChild(plus);
     return { b, c, g: c.getContext('2d'), plus, had: null };
   });
-  ui.potion.addEventListener('pointerdown', () => {
-    const G = window.GAME, pr = G && G.profile; if (!G || G.menu || typeof quickPotion !== 'function') return;
-    const q = quickPotion(pr); if (q && typeof useBeltEntry === 'function') useBeltEntry(G, q); else if (G.toast) G.toast('No potions — monsters and chests drop them', '#c9c1a8');
+  // the pictures (assets/ui/hud_*.png, credits in hud_icons-LICENSE.txt), one art pixel to one page pixel of the button
+  const pic = (b, path, label) => {
+    const c = document.createElement('canvas'); c.width = c.height = 1; Object.assign(c.style, { imageRendering: 'pixelated', pointerEvents: 'none', display: 'block' });
+    b.appendChild(c); b.title = label; b.setAttribute('role', 'button'); b.setAttribute('aria-label', label);
+    (function put(n) { const im = img(path); if (im && im.complete && im.naturalWidth) { c.width = im.naturalWidth; c.height = im.naturalHeight; c.style.width = c.width + 'px'; c.style.height = c.height + 'px'; c.getContext('2d').drawImage(im, 0, 0); } else if (n < 200) setTimeout(put, 300, n + 1); })(0);
+  };
+  pic(ui.bag, 'assets/ui/hud_bag.png', 'Bag'); pic(ui.map, 'assets/ui/hud_map.png', 'Map'); pic(ui.meal, 'assets/ui/hud_meals.png', 'Meals'); pic(ui.potion, 'assets/ui/hud_potion.png', 'Potion');
+  // THE POTION BUTTON: a tap drinks; hold it a moment (or push it) and it moves with the finger, its place kept on this device
+  // (SET.potAt: the button's middle as a share of the screen); the small x takes it away (SET.potHide), MORE > POTION brings it back
+  const tPotion = TOUCH.potion = { id: null, moved: false, hold: 380, slop: 12 };
+  tPotion.place = () => {
+    const A = SET.potAt, s = ui.potion.style, z = parseFloat(tc.style.zoom) || 1; if (!A) { Object.assign(s, { left: '', top: '' }, R(240, 158, 42)); return; }
+    const w = innerWidth / z, h = innerHeight / z, x = Math.max(4, Math.min(w - 46, A.x * w - 21)), y = Math.max(10, Math.min(h - 50, A.y * h - 21));
+    Object.assign(s, { right: 'auto', bottom: 'auto', left: x + 'px', top: y + 'px', width: '42px', height: '42px' });
+  };
+  tPotion.show = (on, G) => { SET.potHide = !on; if (on) delete SET.potAt; setSave(); tPotion.place(); if (G && G.toast) G.toast(on ? 'Potion button on: hold it to move it' : 'Potion button hidden (MORE: POTION)', '#c9c1a8'); };
+  { const x = document.createElement('div'); x.textContent = '×'; x.dataset.id = 'potionX'; x.setAttribute('aria-label', 'Hide the potion button');
+    Object.assign(x.style, { position: 'absolute', right: '-8px', top: '-8px', width: '17px', height: '17px', borderRadius: '50%', background: '#1a120c', border: '1.5px solid #ffd860', color: '#fff4d8', fontSize: '14px', lineHeight: '16px', textAlign: 'center', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'center', paddingBottom: '1px', pointerEvents: 'auto' });
+    // (a little wider to the touch than it looks)
+    const pad = document.createElement('div'); Object.assign(pad.style, { position: 'absolute', inset: '-7px -9px -3px -3px', borderRadius: '50%' }); x.appendChild(pad);
+    x.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); tPotion.show(false, window.GAME); }); ui.potion.appendChild(x); }
+  ui.potion.addEventListener('pointerdown', e => { Object.assign(tPotion, { id: e.pointerId, moved: false, x0: e.clientX, y0: e.clientY, t0: performance.now() }); });
+  ui.potion.addEventListener('pointermove', e => {
+    if (tPotion.id !== e.pointerId) return;
+    if (!tPotion.moved && (Math.hypot(e.clientX - tPotion.x0, e.clientY - tPotion.y0) > tPotion.slop || (performance.now() - tPotion.t0 > tPotion.hold && Math.hypot(e.clientX - tPotion.x0, e.clientY - tPotion.y0) > 3))) tPotion.moved = true;
+    if (tPotion.moved) { SET.potAt = { x: e.clientX / innerWidth, y: e.clientY / innerHeight }; tPotion.place(); }
   });
+  const potEnd = (e, ok) => {
+    if (tPotion.id !== e.pointerId) return; tPotion.id = null;
+    if (tPotion.moved) { setSave(); return; }
+    if (!ok || performance.now() - tPotion.t0 > 900) return;   // (held still a long time: not a drink)
+    const G = window.GAME, pr = G && G.profile; if (!G || G.menu || typeof quickPotion !== 'function') return;
+    const q = quickPotion(pr); if (q && typeof useBeltEntry === 'function') useBeltEntry(G, q); else if (G.toast) G.toast('No potions: monsters and chests drop them', '#c9c1a8');
+  };
+  ui.potion.addEventListener('pointerup', e => potEnd(e, true)); ui.potion.addEventListener('pointercancel', e => potEnd(e, false));
+  addEventListener('resize', () => setTimeout(tPotion.place, 60)); tPotion.place();
   // MORE: the screens that have a pill or a key of their own
-  const more = document.createElement('div'); Object.assign(more.style, { position: 'absolute', left: 'calc(max(8px, env(safe-area-inset-left)) + 70px)', top: 'calc(var(--ct, 0px) + 96px)', display: 'none', gap: '6px', flexWrap: 'wrap', width: '220px', pointerEvents: 'auto' }); tc.appendChild(more);
-  ui.more = btn('moreBtn', 'MORE', L(198), { sq: true });
+  const more = document.createElement('div'); Object.assign(more.style, { position: 'absolute', left: 'calc(max(8px, env(safe-area-inset-left)) + 58px)', top: 'calc(var(--ct, 0px) + 94px)', display: 'none', gap: '6px', flexWrap: 'wrap', width: '294px', pointerEvents: 'auto' }); tc.appendChild(more);
+  ui.more = btn('moreBtn', 'MORE', TX(199), { sq: true });
   ui.more.addEventListener('pointerdown', () => { more.style.display = more.style.display === 'none' ? 'flex' : 'none'; });
   const moreBtns = {};   // (a locked system's button hides, as BLOCK and LAYER do: unlocks.js)
-  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['tower', 'TOWER'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE']]) {
+  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['tower', 'TOWER'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE'], ['potShow', 'POTION'], ['beltShow', 'ITEM SLOT']]) {
     // (36 px tall, was 30: improvement list E9. CHAT and EMOTE, online co-op only, open the quick-chat and emote wheels: E7, 2026-11-27)
     const b = btn(id, label, { position: 'relative', width: '68px', height: '36px', fontSize: '10px' }, { sq: true, tap: true }); more.appendChild(b);
     b.addEventListener('pointerup', () => { more.style.display = 'none'; });
     if (id === 'log') b.addEventListener('pointerdown', () => { const G = window.GAME; if (G && !G.menu && G.scene === 'world' && G.world && (typeof unlocked !== 'function' || unlocked(G.profile, 'log'))) G.openMenu(logMenu()); });   // (opens the log at once: a quick X press could be missed)
+    // (2026-12-24: the potion button and the item slot, brought back or hidden from here)
+    if (id === 'potShow') b.addEventListener('pointerdown', () => tPotion.show(!!SET.potHide, window.GAME));
+    if (id === 'beltShow') b.addEventListener('pointerdown', () => { if (typeof BELTMOVE !== 'undefined') BELTMOVE.setHidden(!SET.beltHide, window.GAME); });
     moreBtns[id] = b;
   }
   const full = document.createElement('div'); full.className = 'b sq'; full.innerHTML = '⛶'; Object.assign(full.style, { top: 'calc(var(--tby, 8px) + var(--tbh, 30px) + 3px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }); tc.appendChild(full);
@@ -516,7 +558,7 @@ function touchOn() {
     { const net = !!(G && G.net) && !(typeof coopOn === 'function' && coopOn(G)); show(moreBtns.chat, net); show(moreBtns.emote, net); }
     // (the POTION button: in a fight in the world while the bag holds a potion, looked up every 20 frames; E7)
     if (tc._n % 20 === 1) tc._pot = !!(play && G.scene === 'world' && !calm && typeof quickPotion === 'function' && quickPotion(pr));
-    show(ui.potion, !!tc._pot && play && G.scene === 'world' && !calm);
+    show(ui.potion, !!tc._pot && !SET.potHide && play && G.scene === 'world' && !calm);
     show(ui.menu, play || !!(G && G.menu)); show(ui.ok, !play); show(ui.back, !play);
     // OK / BACK IN MENUS (2026-11-27, improvement list E6): smaller and tucked into the bottom-right corner, a little see-through, while
     // a menu is open (they sat over the bag's grid, ALL STATS and the Season claim); taps on a menu button go through them (tPassOK)

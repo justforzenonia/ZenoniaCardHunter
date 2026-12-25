@@ -28,7 +28,7 @@ const DBX = {
 const DB_ICON = { burn: [0, 8], poison: [1, 8], freeze: [2, 8], shock: [3, 8], exhaust: [4, 2, 1], slow: [5, 2, 1], crack: [6, 2, 1],
   taunt: [7, 2, 1], mcurse: [8, 2, 1], soak: [9, 6], charm: [10, 8], blind: [11, 2, 1], weak: [12, 2, 1], daze: [13, 5],
   silence: [14, 2, 1], bleed: [15, 2, 1], frostbite: [16, 2, 1], cursed: [17, 2, 1], confuse: [18, 2, 1], doom: [19, 2, 1],
-  petrify: [20, 2, 1], venom: [21, 8] };
+  petrify: [20, 2, 1], venom: [21, 8], pressure: [22, 2, 1] };   // (pressure: Spiritual Pressure, martialgod.js, 2026-12-24)
 function dbIcon(key, x, y, s, now) {
   const R = DB_ICON[key], im = R && img(DBX.sheet);
   if (!R || !im || !im.naturalWidth) return false;

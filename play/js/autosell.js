@@ -101,6 +101,7 @@ const asTally = S => `Today: ${S.ng} gear +${S.gold.toLocaleString('en-US')} G �
 // (three buttons: DONE, SEE SOLD, GIVE CARDS 2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess")
 // (four since 2026-12-10: SELL BAG [B], the user: "auto sell also includes inventory")
 const asBtn = i => ({ x: VW / 2 - 210 + i * 106, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
+const asAllBtn = () => ({ x: AS.B.x + AS.B.w - 24 - 128, y: AS.B.y + 203, w: 128, h: 17 });   // SELL ALL GEAR (2026-12-24)
 const asIn = (R, x, y) => x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h;
 const asSoldRows = (S, tab) => S.sold.filter(e => !tab || (tab === 1 ? e.k === 'g' : e.k === 'c')).map(e => {
   const d = new Date(e.at), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -127,6 +128,7 @@ function asUpdate(game) {
   else if (hit('KeyX')) U.sold = { tab: 0, cur: 0, scroll: 0 };
   else if (hit('KeyG')) asGiveOpen(game, 'auto');
   else if (hit('KeyB')) asBagSell(game, U);
+  else if (hit('KeyR')) asSellAllGear(game, U);
   else if (k.u) U.sel = U.sel >= 2 ? 1 : Math.max(0, U.sel - 1);
   else if (k.d) U.sel = U.sel < 2 ? U.sel + 1 : U.sel;
   else if ((k.l || k.r) && U.sel >= 2) U.sel = U.sel === 2 ? 3 : 2;
@@ -147,6 +149,7 @@ function asUpdate(game) {
     else if (asIn(asBtn(1), mx, my)) U.sold = { tab: 0, cur: 0, scroll: 0 };
     else if (asIn(asBtn(2), mx, my)) asGiveOpen(game, 'auto');
     else if (asIn(asBtn(3), mx, my)) asBagSell(game, U);
+    else if (asIn(asAllBtn(), mx, my)) asSellAllGear(game, U);
     else if (!asIn(AS.B, mx, my)) done = true;
   }
   eat();
@@ -217,17 +220,17 @@ function asDraw(now) {
   ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, B.x + 20, B.y + 140, B.w - 40, 58, 4); ctx.fill();
   petInk('NEVER SOLD', B.x + 28, B.y + 150, '#8fffd0', 7.5, 'left');
   ['• what you wear, locked (L), in your deck or in Storage (SELL BAG: bag spares only)',
-    '• LEVEL cards, fusions, skill cards, socketed gear, an upgrade for you, SSS+',
+    '• LEVEL cards, fusions, skill cards, socketed gear, your best upgrade, SSS+',
     '• one-of-a-kind rewards, quest rewards, summons, mail, trades, market buys'].forEach((s, i) => petInk(s, B.x + 28, B.y + 163 + i * 11, '#e8dcc0', 7, 'left'));
   petInk(`Today: ${asTally(S).slice(7)}`, B.x + 24, B.y + 212, '#ffd23f', 8, 'left');
-  petInk('SEE SOLD lists each one', B.x + B.w - 24, B.y + 212, '#c9c1a8', 7, 'right');
+  popupButton(Object.assign(asAllBtn(), { label: 'SELL ALL GEAR [R]', col: '#ffb88a' }), now);
   popupButton(Object.assign(asBtn(0), { label: 'DONE [Esc]', primary: true, col: '#ffd27a' }), now);
   popupButton(Object.assign(asBtn(1), { label: 'SEE SOLD [X]', col: '#c8d0de' }), now);
   popupButton(Object.assign(asBtn(2), { label: 'SELL CARDS [G]', col: '#ffc8e8' }), now);
   // (the count of what SELL BAG would sell right now, lit gold while there is any, 2026-12-12)
   const nb = asBagNow(pr, U);
   popupButton(Object.assign(asBtn(3), { label: nb ? `SELL BAG ${nb > 999 ? '999+' : nb} [B]` : 'SELL BAG [B]', col: '#ffe9a8', on: nb > 0 }), now);
-  petInk('↑↓ row · ←→ rank · Enter tick · G sell cards · B sell bag · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
+  petInk('↑↓ row · ←→ rank · Enter tick · G sell cards · B sell bag · R all gear · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
   ctx.restore();
   // (SELL BAG's confirm, 2026-12-10, over this panel)
   asZAskOnTop(now);
@@ -555,7 +558,13 @@ if (typeof updateStorage === 'function') {
 function asBagPlan(pr) {
   const S = asState(pr), gl = pr.gearLock || [], worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean));
   const gear = S.gear < 0 ? [] : (pr.gear || []).filter(g => g && (g.tier | 0) <= Math.min(S.gear, AS.top) && !worn.has(g.uid) && !gl.includes(g.uid)
-    && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)) && !(g.set && S.keepSet !== false) && !g.sock && !(typeof isUpgrade === 'function' && isUpgrade(pr, g)));
+    && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)) && !(g.set && S.keepSet !== false) && !g.sock);
+  // (2026-12-24, the user: "Unable to sell all gears in bag": with a slot empty every piece for it counted as an upgrade and none was
+  // ever sold. Only the best spare upgrade of each slot stays now)
+  const bestUp = {};
+  if (typeof isUpgrade === 'function') for (const g of pr.gear || []) if (g && !worn.has(g.uid) && isUpgrade(pr, g) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)) && (!bestUp[g.slot] || gearScore(g) > gearScore(bestUp[g.slot]))) bestUp[g.slot] = g;
+  const upKeep = new Set(Object.values(bestUp)), upN = gear.filter(g => upKeep.has(g)).length;
+  for (let i = gear.length - 1; i >= 0; i--) if (upKeep.has(gear[i])) gear.splice(i, 1);
   const bag = new Set((pr.cards || []).filter(Boolean).map(c => c.uid)), cards = [];
   if (S.card >= 0) for (const st of asGiveStacks(pr)) {
     if (st.tier > Math.min(S.card, AS.top) || st.spare <= 0) continue;
@@ -574,7 +583,31 @@ function asBagPlan(pr) {
     for (const c of [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])]) if (c && c.sp && (!best[c.sp] || (c.tier | 0) > (best[c.sp].tier | 0))) best[c.sp] = c;
     for (const c of pr.cards || []) if (c && use.has(c.uid) && best[c.sp] !== c && (c.tier | 0) <= Math.min(S.card, AS.top) && asGivable(c, none)) inDeck++;
   }
-  return { S, gear, cards, gold, nc, souls, inDeck };
+  return { S, gear, cards, gold, nc, souls, inDeck, upN };
+}
+// SELL ALL GEAR (2026-12-24): every piece in the bag, any rank, sets and socketed ones too. Only what you wear, what your partner
+// holds and what you locked (L) stays. One confirm says how many go, the best rank among them and the gold.
+function asAllGear(pr) {
+  const gl = pr.gearLock || [], worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean));
+  return (pr.gear || []).filter(g => g && !worn.has(g.uid) && !gl.includes(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)));
+}
+function asSellAllGear(game, U, sure) {
+  if (sure && U && AS.ui !== U) return;
+  const pr = game.profile, L = asAllGear(pr), S = asState(pr), gold = L.reduce((t, g) => t + sellGear(g), 0), kept = (pr.gear || []).filter(Boolean).length - L.length;
+  if (!L.length) { game.toast('No spare gear in your bag: the rest is worn, locked or held by your partner', '#c9c1a8'); return; }
+  const what = `${L.length} gear · +${gold.toLocaleString('en-US')} G`;
+  if (!sure) {
+    const top = Math.max(...L.map(g => g.tier | 0)), nSet = L.filter(g => g.set).length, nSock = L.filter(g => g.sock).length, X = [nSet ? `${nSet} set piece${nSet > 1 ? 's' : ''}` : '', nSock ? `${nSock} socketed` : ''].filter(Boolean).join(', ');
+    zAsk({ title: 'SELL ALL SPARE GEAR?', name: what, nameCol: '#ffe9a8', lines: [`Every rank, up to ${RANKS[top]}${X ? `, with ${X}` : ''}.`, `Kept: ${kept} worn, locked (L) or held by your partner.`, 'Sold things do not come back.'],
+      yes: 'SELL ALL', no: 'KEEP', col: '#ffd27a', onYes: () => asSellAllGear(game, U, true) });
+    return;
+  }
+  const at = Date.now(), gone = new Set(L);
+  for (const g of L) S.sold.unshift({ k: 'g', n: g.name, t: g.tier | 0, g: sellGear(g), s: 0, at, i: g.icon, sp: null, more: 0 });
+  if (S.sold.length > AS.keep) S.sold.length = AS.keep;
+  pr.gear = pr.gear.filter(g => !gone.has(g)); pr.gold = (pr.gold || 0) + gold; S.ng += L.length; S.gold += gold;
+  if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
+  logAdd(game, `Sold from your bag: ${what}`, '#ffe9a8'); game.toast(`Sold from your bag: ${what}`, '#ffe9a8'); game.save();
 }
 // U: the open panel (null: asked as the panel closed, asClose); onKeep: what KEEP does on that closing confirm
 function asBagSell(game, U, sure, onKeep) {
@@ -586,7 +619,7 @@ function asBagSell(game, U, sure, onKeep) {
   if (!sure && typeof zAsk === 'function') {
     zAsk({ title: U ? 'SELL FROM YOUR BAG?' : 'ALSO SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8', onNo: onKeep,
       lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, cards ${S.card < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.card, AS.top)]} (your best copy of each stays)`}.`,
-        P.inDeck ? `Kept: worn, locked, set, socketed, upgrades; ${P.inDeck} card${P.inDeck > 1 ? 's' : ''} in deck.` : 'Kept: what you wear, locked, set, socketed and upgrade pieces.', 'Sold things do not come back.'],
+        P.inDeck ? `Kept: worn, locked, set, socketed, best upgrades; ${P.inDeck} card${P.inDeck > 1 ? 's' : ''} in deck.` : 'Kept: worn, locked, set, socketed, and the best upgrade for a slot.', 'Sold things do not come back.'],
       yes: 'SELL', no: 'KEEP', col: '#ffd27a', onYes: () => asBagSell(game, U, true) });
     return;
   }

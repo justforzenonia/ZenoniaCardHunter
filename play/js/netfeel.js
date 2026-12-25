@@ -18,9 +18,10 @@
 //   MENUS (14)          with the bag open the pictures, the rewards and the line go on.
 //   DROPPED (19)        nothing hurts a hunter whose line is gone, and they are safe for a moment when it is back.
 // slide: how long a correction takes; back: how far the host looks back; min / max: how far in the past a friend's screen may be;
+// rough: the same on a very uneven line, item 100;
 // quiet: a friend silent this long is safe, safe: and stays so this long after coming back; grace: how much longer than the line's own
 // delay the host may still be busy with a move this screen has finished (move: counted from when it began it, too)
-const NFEEL = { slide: 100, back: 200, min: 55, max: 250, jump: 160, ahead: 100, quiet: 700, safe: 2000, grace: 150, move: 300, wait: 800, menuSend: 120, keepQ: 60, hist: 80 };
+const NFEEL = { slide: 100, back: 200, min: 55, max: 250, rough: 330, jump: 160, ahead: 100, quiet: 700, safe: 2000, grace: 150, move: 300, wait: 800, menuSend: 120, keepQ: 60, hist: 80 };
 NET_ME.push('gBroken');
 
 // ---- THE SHARED CLOCK (88)
@@ -46,7 +47,7 @@ const nfEarly = lag => clamp(lag - NFEEL.back, 0, 250);
 function nfTime(N) {
   const now = performance.now(), O = N.io; if (!O) return 0;
   const late = O.late && O.late.length ? O.late.slice().sort((a, b) => a - b)[Math.floor(O.late.length * 0.9)] : 20;
-  const D = N.delay = clamp(O.gap + late + 8, NFEEL.min, NFEEL.max), want = now - O.off - D, el = Math.min(500, now - (N.rtAt || now));
+  const D = N.delay = clamp(O.gap + late + 8, NFEEL.min, late > 170 && netSw('light') ? NFEEL.rough : NFEEL.max), want = now - O.off - D, el = Math.min(500, now - (N.rtAt || now));
   if (!N.rt || Math.abs(want - N.rt - el) > 400) N.rt = want;
   else N.rt += el + clamp(want - N.rt - el, -0.1 * el, 0.1 * el);
   N.rtAt = now; return N.rt;
@@ -79,6 +80,7 @@ function nfJoin(a, b) {
   if (a.away || b.away) return b;
   if (a.fl && a.fl.length) b.fl = a.fl.concat(b.fl || []).slice(-40);
   if (a.sx && a.sx.length) b.sx = a.sx.concat(b.sx || []).slice(-12);
+  if (a.vx && b.pk) b.vx = a.vx.concat(b.vx || []);
   for (const k of ['host', 'gp', 'ob']) if (a[k] && !b[k]) b[k] = a[k];
   const nf = (a.acts || []).filter(e => e.nf); if (nf.length) { const B = nfBy(b); for (const e of nf) { const q = B.get(e.i); if (q && !q.nf) q.nf = e.nf; } }
   return b;
@@ -132,7 +134,7 @@ function nfOwnNow(N, me, dt, was) {
 function nfFresh(N, w, X, rt) {
   const lag = clamp(rt - X.at, 0, 400);
   for (const e of X.acts) { const a = N.acts[e.i]; if (!a) continue; a.t = (e.t || 0) + lag; if (a.crushWind > 0) a.crushWind = Math.max(1, a.crushWind - lag); }
-  for (const p of w.projs || []) nfFly(p, lag);
+  if (!X.pk) for (const p of w.projs || []) nfFly(p, lag);
   const L = N.loc; if (!L) return;
   const now = performance.now();
   // (the host's copies of what this screen has shown already: its own plain shots, the dash's ring)
@@ -157,6 +159,8 @@ function nfPlaces(N, w, X, rt, dt) {
     }
     // (pictures again after a dry spell: it slides to where it belongs)
     if (N.dry && !dry && lx != null) nfSlide(a, lx, ly, x, y);
+    // (one far away is told every third picture, netpack.js: it glides there)
+    if (p.fw && lx != null && Math.hypot(lx - x, ly - y) < NFEEL.jump) { const k = 1 - Math.exp(-Math.min(dt || 16, 100) / 110); x = lx + (x - lx) * k; y = ly + (y - ly) * k; }
     const o = nfOff(a); a._bx = x; a._by = y; if (o) { x += o[0]; y += o[1]; }
     a.x = a._lx = x; a.y = a._ly = y; a.tx = x; a.ty = y;
   }
@@ -395,7 +399,7 @@ function netGuestMenuFrame(game, dt) {
     return base(game, G, i);
   };
 }
-const nfBack = G => (G && G.sv && performance.now() - G.svAt < 3000 ? Math.min(NFEEL.back, G.lag || 0) : 0);
+const nfBack = G => (G && G.sv && netSw('lookback') && performance.now() - G.svAt < 3000 ? Math.min(NFEEL.back, G.lag || 0) : 0);
 {
   const base = netSnapshot;
   netSnapshot = (game, w) => {
@@ -464,7 +468,7 @@ const nfRaid = w => !!(w && w.oraid && w.oraid.ph === 'fight' && window.GAME && 
   dealDamage = function (world, att, def, opts) {
     if (!NFJ.on && def && def.netGid && att && att !== def && opts && !def.dead && def.hp > 0 && att.team !== def.team && nfRaid(world) && (!(def.invuln > 0) || def.state === 'dashing')) {
       const G = GAME.net.guests[def.netGid];
-      if (G && G.sv && (G.lag || 0) > 25) { NFJ.L.push({ t: performance.now(), gid: def.netGid, att, opts, F: nfShape(world, att, opts), w: world }); return true; }
+      if (G && G.sv && (G.lag || 0) > 25 && netSw('lookback')) { NFJ.L.push({ t: performance.now(), gid: def.netGid, att, opts, F: nfShape(world, att, opts), w: world }); return true; }
     }
     return dd.apply(this, arguments);
   };

@@ -1728,7 +1728,7 @@ function dealDamage(world, att, def, opts) {
   if (att.chiT > 0) dmg *= chiPower(att.chiLv || 1) + (att.kiPower || 0);   // after a Chi release (chi.js)
   dmg *= seasonDamage(att, def, opts);   // the week's theme (season.js)
   if (opts.el) dmg *= 1 + spellSetBonus(att, opts.el);   // the SPELL SET: a triple +15%, a pair +10% to its element, three different +5% each
-  if (att.chiOn && !opts.spell && !(att.chiT > 0)) att.chi = Math.min(CHI.max, (att.chi || 0) + CHI.hit + (att.kiGather || 0));
+  kiGain(att, opts);   // every blow, spell and helper of yours fills the Ki gauge (chi.js)
   if (def.pet) dmg *= 1 - def.pet.guard;           // the dog's Thick Coat
   if (att.hungerMul) dmg *= att.hungerMul;            // hungry heroes hit softer
   if (att.heatT > 0) dmg *= 1.3;                      // Turn Up the Heat
@@ -1771,10 +1771,12 @@ function dealDamage(world, att, def, opts) {
   if (rankedOn(world)) dmg = Math.max(1, Math.round(dmg * RANKED_RULES.dmg));   // (ranked rules: after every cap, so a blow lands for 5% of what it would)
   if (typeof netPartyScale === 'function') dmg = netPartyScale(att, def, dmg);   // online co-op: a bigger party, tougher monsters (netparty.js)
   if (def.driving && typeof vehShieldHit === 'function') { vehShieldHit(world, def, dmg); impactBurst(world, def.x, def.y - 14, '#8fd8ff', 6, 1, 0); return true; }   // at the wheel: the car's shield takes the whole blow, the hero doesn't even flinch (vehicles.js)
+  if (def.chiOn && dmg > 0) kiAdd(def, CHI.hurt, true);   // (a hit your shield soaks up feeds the Ki too)
   if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; if (ab) floatText(world, def.x, def.y - 44 - def.z, '-' + ab + ' shield', '#9fd3ff', 8); }
   def.hp = Math.max(0, def.hp - dmg);
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
   if (def.pet && !def.heroPartner && !def.netOf && typeof petBowlGuard === 'function') petBowlGuard(world, def);
+  if (def.kind === 'monster' && !def.ally && !def.dummy && att && att.team === 0) chaseCall(world, def);
   if (def.duelLive && def.hp <= 1) { def.hp = 1; if (typeof netDuelDown === 'function') netDuelDown(def); }   // a friendly duel (netduel.js): down to 1 HP and out, never dead
   if (def.dojoGuard && def.hp < 1) def.hp = 1;   // the dojo (dojo.js): a sparring match never kills   // the dog's food bag holds it at 1% HP
   if (def.kind === 'player' && att.hunter) def.hunterHitT = 3000;   // a mercenary's blow (rent.js: a death to them costs your gold)
@@ -1823,7 +1825,7 @@ function dealDamage(world, att, def, opts) {
   if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), r = Math.round(dmg * P.thorns / 100) * (cr ? 2 : 1); if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? '#ffd23f' : '#ff8a8a', 8); } }
   // on-hit passives & element statuses
   if (AP.frost && Math.random() * 100 < AP.frost) def.status.slow = 1500;
-  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / 2 : dmg) * AP.venom / 100 / 3, cc: critTick(att) };   // (its ticks roll their own crits)
+  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / 2 : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) };   // (its ticks roll their own crits)
   if (opts.status) applyStatus(def, opts.el, opts.base, att);
   // meters
   if (att.kind === 'player') {
@@ -1948,8 +1950,8 @@ function react(world, att, def, opts) {
 
 function applyStatus(def, el, base, att) {
   const s = def.status;
-  if (el === 'fire') s.burn = { t: 3000, dps: base * 0.12, cc: critTick(att) };
-  if (el === 'poison') s.poison = { t: 4000, dps: base * 0.18, cc: critTick(att) };
+  if (el === 'fire') s.burn = { t: 3000, dps: base * 0.12, cc: critTick(att), ki: kiMine(att) };
+  if (el === 'poison') s.poison = { t: 4000, dps: base * 0.18, cc: critTick(att), ki: kiMine(att) };
   if (el === 'ice') s.freeze = 2000;
   if (el === 'lightning') s.shock = 500;
   if (el === 'earth') s.crack = 4000;
@@ -1993,7 +1995,7 @@ function updateActor(world, a, dt, input) {
     s[k].t -= dt; s[k].acc = (s[k].acc || 0) + s[k].dps * dt / 1000;
     // (2026-12-02: a duellist, invasions too, is held at 1 HP by poison and burn as by blows, and that ends the duel; before,
     // a poison tick could take them to 0 and kill them)
-    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d = cr ? d0 * 2 : d0; s[k].acc -= d0; a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
+    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d = cr ? d0 * 2 : d0; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
     if (s[k] && s[k].t <= 0) delete s[k];
   }
   // anything left at 0 HP (burn/poison ticks, regen rounding) falls over and dies instead of standing around
@@ -2279,6 +2281,15 @@ function monsterCast(world, m, sp) {
   m.windup = { t: BOSS_WINDUP, sp };
   floatText(world, m.x, m.y - (m.h || 26) * (m.scale || 1) - 10, '!', '#ffffff', 16);
 }
+// HOW FAR A MONSTER COMES AFTER YOU (2026-12-24, the user: "enemies in general seem to not really chase players"): it was 150 and it
+// gave up at once. see: it notices you; keep: once it has seen you it follows this far, for ms after it last did; hunt: the ones sent
+// at you (the tower, a survive rift, raid helpers, mercenaries). call: a hit monster brings its neighbours along.
+const CHASE = { see: 230, keep: 360, ms: 5000, hunt: 700, call: 110 };
+// one that is hit comes for you, and so do those of its kind close by
+function chaseCall(world, m) {
+  m.chaseT = CHASE.ms; const now = performance.now(); if (now - (m.calledAt || 0) < 900) return; m.calledAt = now;
+  for (const o of world.actors) if (o !== m && o.kind === 'monster' && !o.ally && !o.dead && o.sp === m.sp && Math.hypot(o.x - m.x, o.y - m.y) < CHASE.call) { o.chaseT = Math.max(o.chaseT || 0, CHASE.ms); o.provoked = true; }   // (provoked: no longer calm, calmfoes.js)
+}
 function monsterAI(world, m, dt) {
   if (m.dummy) { m.vx = m.vy = 0; return; }   // the training dummy just stands there (training.js)
   if (m.riding) { m.vx = m.vy = 0; return; }   // riding in the car (vehicles.js)
@@ -2286,7 +2297,8 @@ function monsterAI(world, m, dt) {
   const ai = m.ai;
   // familiars never pick fights inside the (peaceful) town
   if (m.tauntT > 0) m.tauntT -= dt;
-  const foe = m.tauntT > 0 && m.tauntBy && !m.tauntBy.dead ? m.tauntBy : world.peaceful || (m.ally && world.isTown && world.isTown(m.x)) ? null : (!m.ally && animalPrey(world, m)) || nearestEnemy(world, m, m.ally ? 130 : m.hunter || m.evil ? 600 : 150);   // (mercenaries and the Dark Court's pair hunt you from afar)
+  const foe = m.tauntT > 0 && m.tauntBy && !m.tauntBy.dead ? m.tauntBy : world.peaceful || (m.ally && world.isTown && world.isTown(m.x)) ? null : (!m.ally && animalPrey(world, m)) || nearestEnemy(world, m, m.ally ? 130 : m.hunter || m.evil || m.aggro ? CHASE.hunt : m.chaseT > 0 ? CHASE.keep : CHASE.see);   // (mercenaries and the Dark Court's pair hunt you from afar)
+  if (!m.ally) { if (foe) m.chaseT = CHASE.ms; else if (m.chaseT > 0) m.chaseT -= dt; }   // (it keeps after you a while, further than it first saw you)
   m.chasing = !!foe && !m.ally;   // (wild animals run from a monster on the hunt: animals.js)
   if (m.ally && (!foe || dist(m, m.owner) > 200)) {
     // familiars stay close to their summoner
@@ -3050,23 +3062,25 @@ function fireCannon(world, a, dir, base, opts, ms, quick = false) {
 }
 // the hero holding the charge: it grows while the key is held; letting go (or reaching full power) fires it
 function cannonChargeTick(world, a, dt) {
-  const c = a.cannonCharge;
+  const c = a.cannonCharge; if (c.show) return;   // (only a picture of a charge: martialgod.js)
   if (a.dead || a.state === 'hurt' || a.state === 'air' || a.state === 'down') {   // knocked out of the charge
     a.cannonCharge = null; c.fx.dur = 0; floatText(world, a.x, a.y - 50, 'BROKEN!', '#ff9a8a', 9); return;
   }
-  const was = c.t, W = c.bomb ? KIB.words : CANNON_WORDS, min = c.bomb ? KIB.min : CANNON.min, max = c.bomb ? KIB.max : CANNON.max; c.t += dt * (c.bomb && a.chiT > 0 ? KIB.kiRate : 1); a.state = 'cast'; a.castLen = Math.max(a.castLen || 0, 200); a.vx = a.vy = 0;
+  const was = c.t, W = c.K ? c.K.words : c.bomb ? KIB.words : CANNON_WORDS, min = c.K ? c.K.min : c.bomb ? KIB.min : CANNON.min, max = c.K ? c.K.max : c.bomb ? KIB.max : CANNON.max;   // (c.K: a charge of another kind, with its own words, times, held test and throw: thankyou.js)
+   c.t += dt * (c.bomb && a.chiT > 0 ? KIB.kiRate : 1); a.state = 'cast'; a.castLen = Math.max(a.castLen || 0, 200); a.vx = a.vy = 0;
   if (c.bomb) kiBombGather(world, a, c);
+  if (c.K && c.K.gather) c.K.gather(world, a, c);
   // each stage of the charge lands with a ring and a jolt (the words themselves: drawCannonWords, hud.js)
   for (const { at, col } of W.slice(1))
     if (was < at && c.t >= at) { world.rings.push({ x: a.x, y: a.y, r: 22 + at / 100, t: 0, col }); world.shake = Math.max(world.shake, 1 + at / 1000); }
-  const held = typeof SOLO !== 'undefined' && isDown(...SOLO.spell[c.slot]);
+  const held = a.omg ? c.t < (c.cpuT = c.cpuT || rand(700, 2300)) : c.K ? c.K.held(world, a, c) : typeof SOLO !== 'undefined' && isDown(...SOLO.spell[c.slot]);
   if (c.bomb && c.t >= max && held && a.chiT > 0 && !a.kiSurge) {   // Ki form, full and still held: it sinks into you
     c.t = max; c.over = (c.over || 0) + dt; if (c.over >= KIB.absorb) kiAbsorb(world, a, c);
     return;
   }
   if (c.t >= min && (!held || c.t >= max)) {
     a.cannonCharge = null; c.fx.dur = 0; a.castLen = 380;
-    (c.bomb ? fireKiBomb : fireCannon)(world, a, c.dir, c.base, c.opts, c.t);
+    (c.K ? c.K.fire : c.bomb ? fireKiBomb : fireCannon)(world, a, c.dir, c.base, c.opts, c.t);
   }
 }
 // a support card on its caster: an amount at once, or a timed addition to a passive (kept in a.sup, taken off when it ends)

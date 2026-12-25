@@ -207,7 +207,7 @@ function netHostTick(game, w, dt) {
   // (2026-12-08: one snapshot on its way at a time, so a slow upload can't pile them up and starve the polls)
   // (2026-12-12: over the fast connection each snapshot is pushed at once; one is skipped only while the last ones are still
   // leaving a slow phone, so they never pile up)
-  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (!netLineBusy(N)) netWsSnap(N, JSON.stringify(netSnapshot(game, w))); else netStat('skip'); }
+  if (N.sendT <= 0 && N.wsUp) { N.sendT = NET.send; if (!netLineBusy(N)) netWsSnap(N, typeof npSend === 'function' ? npSend(game, N, w) : JSON.stringify(netSnapshot(game, w))); else netStat('skip'); }
   else if (N.sendT <= 0 && !N.sendBusy) { N.sendT = NET.send; N.sendBusy = true; netApi('snap?room=' + N.room, netSnapshot(game, w)).catch(lost).finally(() => { N.sendBusy = false; }); }
 }
 // one message from a friend (their keys, a trade move, a chat line), whichever way it came: the keys poll or the fast connection
@@ -595,8 +595,10 @@ function netApply(game, w, S, dt) {   // (w can change: the host went down a bla
     }
     w.actors = w.actors.filter(a => keep.has(a.netId)); for (const id in N.acts) if (!keep.has(+id)) delete N.acts[id];
     for (const f of S.fl || []) { floatText(w, f.x, f.y, f.s, f.c, f.z); if (typeof netFloatChime === 'function') netFloatChime(game, w, f); }   // (a friend's own Rally or Flawless chimes on their side: rally.js)
-    const dp = netDataPaths().byPath, V = S.vis ? JSON.parse(S.vis, (k, v) => !v || typeof v !== 'object' ? v : v.$a !== undefined ? (N.acts[v.$a] || null) : v.$d !== undefined ? (dp[v.$d] || null) : v) : {};
-    for (const k in NET_VIS) w[k] = (V[k] || []).filter(o => o);
+    // (2026-12-23: small pictures tell each effect once: netpack.js)
+    if (S.pk) npEffects(N, w, S);
+    else { N.vx = null; const dp = netDataPaths().byPath, V = S.vis ? JSON.parse(S.vis, (k, v) => !v || typeof v !== 'object' ? v : v.$a !== undefined ? (N.acts[v.$a] || null) : v.$d !== undefined ? (dp[v.$d] || null) : v) : {};
+    for (const k in NET_VIS) w[k] = (V[k] || []).filter(o => o); }
     w.shake = S.shake || 0; w.flash = S.flash; w.spellName = S.spell; w.rift = S.rift || null;
     if (S.ob) netObjApply(game, w, S.ob);
   }

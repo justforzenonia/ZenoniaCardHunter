@@ -201,7 +201,7 @@ function grimSpell(c) {
   const base = gearWearOne;
   gearWearOne = (game, g, n) => {
     const K = keyItems(game.profile).mend;
-    if (g && K && K.uses > 0 && !gearBroken(g) && gearDur(g) - n <= 0) {
+    if (g && K && K.uses > 0 && K.auto !== false && !gearBroken(g) && gearDur(g) - n <= 0) {
       g.dur = gearDurMax(g); K.uses--;
       game.toast(`✦ Mending Kit mended ${g.name} · ${K.uses} use${K.uses === 1 ? '' : 's'} left${K.uses ? '' : ': a Smith can reforge it'}`, '#ffd27a'); game.save(); return;
     }
@@ -226,6 +226,41 @@ function grimSpell(c) {
     pr.gold -= r.price; K.uses = RTR.mendUses; game.toast(`Mending Kit reforged · ${RTR.mendUses} uses`, '#ffd27a'); game.save();
   };
 }
+
+// CHOOSE WHAT TO MEND (2026-12-24, the user: "dont have an option to select what to repair with the mending repair kit"): Enter on the
+// kit (bag, KEY page) lists every worn-down piece, what you wear first, the most worn at the top. Enter asks once, then mends it for
+// one use. A switches the kit's own mending at the moment something breaks on or off.
+const MEND_AUTO = () => ({ x: PM.x + 18, y: PM.y + PM.h - 26, w: 190, h: 17 });
+function mendMenu(back) { return { type: 'mend', cur: 0, scroll: 0, back }; }
+function mendRows(pr) {
+  const worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean)), part = g => gearDur(g) / Math.max(1, gearDurMax(g));
+  return (pr.gear || []).filter(g => g && gearDur(g) < gearDurMax(g)).sort((a, b) => (worn.has(b.uid) - worn.has(a.uid)) || part(a) - part(b)).map(g => {
+    const d = Math.max(0, Math.ceil(gearDur(g))), mx = gearDurMax(g), bad = gearBroken(g);
+    return { ref: g, icon: g.icon, name: `[${RANKS[g.tier]}] ${g.name}`, col: rankColor(g.tier), sub: worn.has(g.uid) ? 'You wear this' : typeof partnerHolds === 'function' && partnerHolds(pr, g.uid) ? 'Your partner holds this' : 'In your bag', right: bad ? 'BROKEN' : `${d} / ${mx}`, rightCol: bad ? '#ff8a8a' : d < mx * 0.3 ? '#ffb060' : '#8fffb0' };
+  });
+}
+MAIN_MENU_UPDATE.mend = (game, m) => {
+  const pr = game.profile, K = keyItems(pr).mend, leave = () => { if (m.back) game.openMenu(m.back); else game.closeMenu(); }; if (!K) { leave(); return; }
+  const B = MEND_AUTO();
+  if (hit('KeyA') || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; K.auto = K.auto === false; game.save(); return; }
+  const rows = mendRows(pr), nav = panelNav(m, rows.length, 0);
+  if (nav.back) { consume(...KEYS_BACK); leave(); return; }
+  const r = nav.ok && rows[m.cur]; if (!r) return;
+  consume(...KEYS_OK);
+  if (!(K.uses > 0)) { game.toast(`The Mending Kit is used up: a Smith reforges it for ${RTR.mendUses * RTR.reforgeG} G`, '#ff9a8a'); return; }
+  const g = r.ref;
+  zAsk({ title: 'MEND THIS PIECE?', name: r.name, nameCol: r.col, lines: [`${r.right} now, good as new after.`, `Takes 1 use: ${K.uses} left, ${K.uses - 1} after.`], yes: 'MEND', no: 'NOT NOW', col: '#ffd27a', onYes: () => {
+    if (!(K.uses > 0) || !pr.gear.includes(g)) return;
+    const was = gearBroken(g); g.dur = gearDurMax(g); K.uses--; if (was && game.refreshPlayer) game.refreshPlayer();
+    if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
+    game.toast(`✦ Mended ${g.name} · ${K.uses} use${K.uses === 1 ? '' : 's'} left`, '#ffd27a'); game.save();
+  } });
+};
+MAIN_MENU_DRAW.mend = (game, m, now) => {
+  const pr = game.profile, K = keyItems(pr).mend; if (!K) return;
+  panelMenu(m, { title: `MENDING KIT · ${K.uses} / ${RTR.mendUses} USES`, rows: mendRows(pr), empty: 'All your gear is as good as new.',
+    buttons: [{ ...MEND_AUTO(), label: `Mend what breaks by itself: ${K.auto === false ? 'OFF' : 'ON'} [A]`, col: K.auto === false ? '#c9c1a8' : '#8fffb0' }], keys: '↑↓ choose · Enter mend · A auto · Esc back' }, now);
+};
 
 // ---- THE AUTO PLANTER: every so often, while it is on, seeds in the bag (just picked up, or there before) go into free plots at
 // home: Hearthvale's, and each outpost home's you own. A free plot is empty soil with nothing growing.
@@ -307,7 +342,7 @@ const RTR_KEYBTN = { x: PAGE_L.x + PAGE_L.w - 58, y: PAGE_L.y + 4, w: 48, h: 13 
 function rtrKeyList(pr) {
   const K = keyItems(pr), L = [];
   if (K.planter) L.push({ id: 'planter', name: 'Auto Planter', col: '#8fffb0', icon: itemIcon('seed_wheat'), line: `${K.planter.on ? 'ON' : 'OFF'} · planted ${K.planter.day === dayNo() ? K.planter.n : 0} seeds today`, desc: 'Seeds you pick up or carry are planted in free plots at home.' });
-  if (K.mend) L.push({ id: 'mend', name: 'Mending Kit', col: '#ffd27a', gem: '⚒', line: `${K.mend.uses} / ${RTR.mendUses} uses`, desc: 'Mends gear the moment it breaks. Used up? A Smith reforges it.' });
+  if (K.mend) L.push({ id: 'mend', name: 'Mending Kit', col: '#ffd27a', gem: '⚒', line: `${K.mend.uses} / ${RTR.mendUses} uses · Enter: choose what to mend`, desc: `Mends any piece you pick. Auto ${K.mend.auto === false ? 'OFF' : 'ON'}: also gear the moment it breaks. A Smith refills it.` });
   if (grimOn(pr)) L.push({ id: 'grim', name: 'Hunter\'s Grimoire', col: '#e0b0ff', gem: '❖', line: 'Fusion cards fit Q / E / R', desc: 'A fusion card on Q/E/R casts every card in it at once. Fused copies stack.' });
   if (pr.rvCards) L.push({ id: 'rv', name: `Revive Cards × ${pr.rvCards}`, col: '#8fffd0', card: true, line: 'Raids only', desc: 'Beside a fallen partner in a raid, C brings them back at full health.' });
   return L;
@@ -316,6 +351,7 @@ function rtrKeyList(pr) {
   const base = updateBagTab;
   updateBagTab = (game, m) => {
     const pr = game.profile;
+    if (m.tab && m.tab !== 'bag') return base(game, m);   // (2026-12-24, the user: "can see key button in level card menu": the level tab borrows the bag's page)
     if (hit('KeyK') || clicked(RTR_KEYBTN.x, RTR_KEYBTN.y, RTR_KEYBTN.w, RTR_KEYBTN.h)) { m.slotFilter = m.slotFilter === 'key' ? null : 'key'; m.cur = 0; m.scroll = 0; mouse.click = false; return; }
     if (m.slotFilter !== 'key') return base(game, m);
     if (hit('KeyG')) { m.slotFilter = 'goods'; m.cur = 0; return; }
@@ -323,20 +359,26 @@ function rtrKeyList(pr) {
     const L = rtrKeyList(pr), k = navInput();
     if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(Math.max(0, L.length - 1), m.cur + 1);
     let ok = k.ok;
-    L.forEach((e, i) => { if (clicked(PAGE_L.x + 14, PAGE_L.y + 34 + i * 54, PAGE_L.w - 28, 50)) { if (m.cur === i) ok = true; m.cur = i; } });
+    const top0 = Math.max(0, m.cur - 3);   // (four rows fit: the list moves with the choice)
+    L.forEach((e, i) => { if (i >= top0 && i < top0 + 4 && clicked(PAGE_L.x + 14, PAGE_L.y + 34 + (i - top0) * 54, PAGE_L.w - 28, 50)) { if (m.cur === i) ok = true; m.cur = i; } });
     const e = L[m.cur];
     if (ok && e && e.id === 'planter') { const P = keyItems(pr).planter; P.on = !P.on; game.toast(`Auto Planter ${P.on ? 'ON' : 'OFF'}`, '#8fffb0'); game.save(); }
+    if (ok && e && e.id === 'mend') { consume(...KEYS_OK); game.openMenu(mendMenu(m)); return; }
+    if (ok && e && e.use) e.use(game, e);
   };
 }
 {
   const base = drawBagPage;
   drawBagPage = (game, m, now) => {
+    if (m.tab && m.tab !== 'bag') return base(game, m, now);
     if (m.slotFilter !== 'key') { base(game, m, now); rtrKeyButton(m, now); return; }
     const pr = game.profile, L = rtrKeyList(pr);
     pageHeader('KEY ITEMS', PAGE_L); rtrKeyButton(m, now);
     if (!L.length) { ink('No key items yet.', PAGE_L.x + PAGE_L.w / 2, 150, INK_SOFT, 9, 'center'); ink('The Raid Trader in every raid room sells them.', PAGE_L.x + PAGE_L.w / 2, 166, INK_SOFT, 7.5, 'center'); }
+    const top0 = Math.max(0, m.cur - 3); if (L.length > 4) text(`${m.cur + 1} / ${L.length} ↑↓`, PAGE_L.x + 40, PAGE_L.y + 11, '#ffe9a8', 7);
     L.forEach((e, i) => {
-      const x = PAGE_L.x + 14, y = PAGE_L.y + 34 + i * 54, w = PAGE_L.w - 28, sel = i === m.cur;
+      if (i < top0 || i >= top0 + 4) return;
+      const x = PAGE_L.x + 14, y = PAGE_L.y + 34 + (i - top0) * 54, w = PAGE_L.w - 28, sel = i === m.cur;
       ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x, y, w, 50, 4); ctx.fill();
       if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, 49, 4); ctx.stroke(); }
       const ix = x + 14, iy = y + 14;

@@ -171,7 +171,9 @@ let mcurseCasting = 0;
       hooked = true;
       if (typeof bsPray === 'function') { const bp = bsPray; bsPray = function (game) { const r = bp.apply(this, arguments); const w = game && game.world; mimicCurseLift(w, w && w.player, 'the goddess heard your prayer'); return r; }; }
     }
-    if (a && a.kind === 'player' && mcursed(a) && !a.dead && typeof midStones === 'function' && typeof SANCT === 'object') {
+    // (2026-12-24, lag report 7AZR6D: only outdoors, where the goddesses are. A black hole's world has no map, so looking for them
+    // there threw on every frame and the picture stood still for as long as the hero was cursed)
+    if (a && a.kind === 'player' && world.overworld && mcursed(a) && !a.dead && typeof midStones === 'function' && typeof SANCT === 'object') {
       for (const S of midStones(world)) if (Math.abs(S.gx - a.x) <= SANCT.r && Math.hypot(S.gx - a.x, S.gy - a.y) <= SANCT.r) { mimicCurseLift(world, a, 'the goddess lifted it'); break; }
     }
     return ua.apply(this, arguments);

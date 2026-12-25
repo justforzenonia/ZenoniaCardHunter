@@ -1,766 +1,1505 @@
 'use strict';
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_39.js'] = 1;
-// ==== js/netfeel.js ====
+// ==== js/pearl.js ====
 'use strict';
-// HOW ONLINE PLAY FEELS (2026-12-23, ONLINE_STABILITY_LIST.md, the user: "build second batch"). Items 88, 25, 90, 26, 23, 83, 24, 32,
-// 30, 84, 14 and 19. The host's game still runs the fight; this file is what a friend's phone does so it doesn't feel far away, and
-// what the host does so a friend is judged by what they saw.
-//   ONE CLOCK (88)      each message carries the sender's time and comes back with the host's, so every phone knows the host's clock to
-//                       a few ms (N.ck, netHostNow). Asked at the start and once a second after.
-//   ONE MOMENT (25)     a friend's screen shows one moment of the host's fight, N.rt, a little in the past: places, swings, wind-ups,
-//                       shots, numbers and sounds all of that same moment. Pictures wait in N.q till their moment has come.
-//   TELEGRAPHS (90)     a wind-up travels with the time it will land and is drawn to end then (earlier on a slow line, by as much as
-//                       the host can't look back).
-//   SHOTS (26)          fly by themselves between pictures, along their own line.
-//   YOUR OWN HERO (23)  walks, dashes, guards, swings the whole combo and starts a spell at once. Each press has a number (aq); the
-//                       host says which it has played, so an older picture never pulls the hero back. A correction slides over
-//                       NFEEL.slide ms (24). A swing that reaches a foe flashes and sounds at once; the number is the host's (32).
-//   THE HOST LOOKS BACK (30, 84)   a friend's keys say which moment their screen showed (sv). A blow against them waits, at most
-//                       NFEEL.back ms, for the keys of the moment it landed on their screen: guarding, parrying, dashing or already
-//                       out of it there counts. Their own swings meet the monsters where they saw them.
-//   MENUS (14)          with the bag open the pictures, the rewards and the line go on.
-//   DROPPED (19)        nothing hurts a hunter whose line is gone, and they are safe for a moment when it is back.
-// slide: how long a correction takes; back: how far the host looks back; min / max: how far in the past a friend's screen may be;
-// quiet: a friend silent this long is safe, safe: and stays so this long after coming back; grace: how much longer than the line's own
-// delay the host may still be busy with a move this screen has finished (move: counted from when it began it, too)
-const NFEEL = { slide: 100, back: 200, min: 55, max: 250, jump: 160, ahead: 100, quiet: 700, safe: 2000, grace: 150, move: 300, wait: 800, menuSend: 120, keepQ: 60, hist: 80 };
-NET_ME.push('gBroken');
-
-// ---- THE SHARED CLOCK (88)
-// (friend) the host's time now, as this phone knows it
-const netHostNow = N => performance.now() + (N && N.ck ? N.ck.off : N && N.io ? -N.io.off : 0);
-function nfClock(N, s) {
-  const E = s.me && s.me[N.gid] && s.me[N.gid].ce; if (!E || E[0] === N.ckLast) return;
-  N.ckLast = E[0]; const now = performance.now(), trip = (now - E[0]) - (s.at - E[1]); if (!(trip >= 0 && trip < 5000)) return;
-  const C = N.ck = N.ck || { L: [], off: 0, n: 0 };
-  C.L.push({ off: ((E[1] - E[0]) + (s.at - now)) / 2, trip, at: now }); C.n++;
-  // (the quickest trip of the last half minute says it best: the least time lost on the way)
-  C.L = C.L.filter(e => now - e.at < 30000).slice(-30);
-  const B = C.L.reduce((a, b) => (b.trip < a.trip ? b : a)); C.off = B.off; C.trip = B.trip;
+// PEARL NAMES (2026-12-22, raid update item 10; the user picked "C · PEARL" from _mockups/raid_update/ru_10_regressed_names.jpg).
+// A hero who has walked through the Regression gate (regression.js, pr.regress.n) wears a pearl name: white letters, a gold rule
+// under them, and a small round seal with how many times they have regressed. It shows over that hero's head (only regressed
+// heroes get a name there; friends online see it too), on the HUD plate (hud.js), on the ranking rows (rank.js; the server keeps
+// the count as rg, tools/serve.py rank_rg) and in the online raid's party panel (onlineraid.js). Everyone else is unchanged.
+const PEARL = { ink: '#fffaf0', rule: '#ffd23f', fade: 'rgba(255,210,90,0.5)', ring: '#ffffff', seal: 'rgba(12,8,5,0.92)' };
+const pearlRg = pr => (pr && pr.regress && pr.regress.n) || 0;
+const pearlSealR = (n, size) => Math.max(5, size * 0.62) + (n >= 10 ? 1.4 : 0);
+// the room a pearl name takes: its letters, a gap, the seal
+const pearlW = (s, size, n) => textW(s, size) + 3 + pearlSealR(n, size) * 2;
+function pearlName(s, x, y, size, n, align = 'left') {
+  const w = textW(s, size), r = pearlSealR(n, size), tot = w + 3 + r * 2, x0 = align === 'center' ? x - tot / 2 : align === 'right' ? x - tot : x;
+  text(s, x0, y, PEARL.ink, size, 'left');
+  const ry = Math.round(y + size * 0.6);
+  ctx.fillStyle = PEARL.rule; ctx.fillRect(x0, ry, w, 1);
+  ctx.fillStyle = PEARL.fade; ctx.fillRect(x0 - 3, ry, 3, 1); ctx.fillRect(x0 + w, ry, 2, 1);
+  const sx = x0 + w + 3 + r;
+  ctx.fillStyle = PEARL.seal; ctx.beginPath(); ctx.arc(sx, y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = PEARL.ring; ctx.lineWidth = 0.9; ctx.stroke();
+  text(String(n), sx, y + 0.4, '#ffffff', 7);
+  return tot;
 }
-// (friend) which moment of the host's fight this screen shows right now
-const nfShown = N => (N.rt ? N.rt + Math.min(250, performance.now() - N.rtAt) : 0);
-// (friend) how long the host's word takes to be seen here and answered there, as the host measures it
-const nfLagOf = N => (N && N.lag) || 0;
-// how much sooner a warning ends on a line the host can't look back all the way for
-const nfEarly = lag => clamp(lag - NFEEL.back, 0, 250);
-// the moment to show: behind the newest picture by one gap between pictures and what the slower ones are late, held steady
-// (it runs up to a tenth faster or slower to follow the line, never in jumps)
-function nfTime(N) {
-  const now = performance.now(), O = N.io; if (!O) return 0;
-  const late = O.late && O.late.length ? O.late.slice().sort((a, b) => a - b)[Math.floor(O.late.length * 0.9)] : 20;
-  const D = N.delay = clamp(O.gap + late + 8, NFEEL.min, NFEEL.max), want = now - O.off - D, el = Math.min(500, now - (N.rtAt || now));
-  if (!N.rt || Math.abs(want - N.rt - el) > 400) N.rt = want;
-  else N.rt += el + clamp(want - N.rt - el, -0.1 * el, 0.1 * el);
-  N.rtAt = now; return N.rt;
+// how many times the hero playing actor a has regressed: this player, or a friend online (the host's copy of a guest's save, or
+// a guest's copy of the host's and the other guests')
+function pearlOf(a) {
+  const G = window.GAME; if (!G || !a || a.kind !== 'player') return { n: 0 };
+  if (G.world && a === G.world.player) return { n: pearlRg(G.profile), name: (G.profile && G.profile.look && G.profile.look.name) || 'Hero' };
+  const N = G.net; if (!N || !a.netWho) return { n: 0 };
+  const pr = N.role === 'host' ? (N.guests && N.guests[a.netWho] || {}).prof : a.netWho === 'h' ? N.host : (N.peers || {})[a.netWho];
+  return { n: pearlRg(pr), name: a.label || (typeof netName === 'function' ? netName(pr) : 'Friend') };
 }
-function netInterpNote(N, s) {   // (netlink.js netGuestSnap: a picture came)
-  if (!s || s.at == null || s.away) return;
-  const O = N.io = N.io || { offs: [], late: [], gap: 60, last: 0, off: 0 }, d = performance.now() - s.at;
-  O.offs.push(d); if (O.offs.length > 100) O.offs.shift();
-  O.off = Math.min.apply(null, O.offs);
-  O.late.push(Math.min(400, d - O.off)); if (O.late.length > 40) O.late.shift();
-  if (O.last && s.at > O.last) O.gap = O.gap * 0.85 + Math.min(300, s.at - O.last) * 0.15;
-  O.last = s.at;
-}
-
-// ---- ONE MOMENT (25): pictures wait for theirs
-{
-  const base = netGuestSnap;
-  netGuestSnap = (game, N, s) => {
-    const r = base(game, N, s); if (!r || !s) return r;
-    netTry('clock', () => nfClock(N, s));
-    const M = s.me && s.me[N.gid]; if (M && M.lg != null) N.lag = M.lg;
-    const Q = N.q = N.q || []; Q.push(s); Object.defineProperty(s, '_got', { value: performance.now(), enumerable: false });
-    // (a page that drew nothing for a while: its pictures become one)
-    if (Q.length > NFEEL.keepQ) Q.splice(0, 2, nfJoin(Q[0], Q[1]));
-    return r;
+// over the head, on a soft pill (world.js drawActor), drawn late like the title so trees and furniture never cover it: where the
+// title badge would be (24 px over the head, above the buff tiles), or just above the badge for a hero who wears a title
+function pearlOverHead(a, y) {
+  const G = window.GAME; if (!G || G.scene !== 'world' || a.dead || a.dying || a.hidden) return;
+  const P = pearlOf(a); if (!P.n) return;
+  const me = G.world && a === G.world.player, titled = me && typeof TITLE_BY === 'object' && G.profile && TITLE_BY[G.profile.title];
+  const draw = () => {
+    const size = 8, w = pearlW(P.name, size, P.n), ty = Math.round(y - (a.h || 28) * (a.scale || 1) - (titled ? 41 : 24));
+    ctx.fillStyle = 'rgba(46,28,18,0.55)'; rrect(ctx, a.x - w / 2 - 5, ty - 7, w + 10, 15, 5); ctx.fill();
+    pearlName(P.name, a.x, ty, size, P.n, 'center');
   };
-}
-// a picture passed over: what it alone told (words, sounds, profiles, the things on the ground) goes into the next
-function nfJoin(a, b) {
-  if (a.away || b.away) return b;
-  if (a.fl && a.fl.length) b.fl = a.fl.concat(b.fl || []).slice(-40);
-  if (a.sx && a.sx.length) b.sx = a.sx.concat(b.sx || []).slice(-12);
-  for (const k of ['host', 'gp', 'ob']) if (a[k] && !b[k]) b[k] = a[k];
-  const nf = (a.acts || []).filter(e => e.nf); if (nf.length) { const B = nfBy(b); for (const e of nf) { const q = B.get(e.i); if (q && !q.nf) q.nf = e.nf; } }
-  return b;
-}
-const nfBy = s => s._by || (Object.defineProperty(s, '_by', { value: new Map((s.acts || []).map(e => [e.i, e])), enumerable: false }), s._by);
-const nfMine = (N, s) => (s && s.acts ? s.acts.find(e => e.who === N.gid) : null);
-const nfNewest = N => (N.q && N.q.length ? N.q[N.q.length - 1] : N.applied || N.snap);
-// a correction seen: from where it was drawn to where it belongs, over NFEEL.slide ms (24)
-function nfSlide(a, x, y, tx, ty) { const d = Math.hypot(x - tx, y - ty); a._o = d > 0.5 && d < NFEEL.jump ? { x: x - tx, y: y - ty, at: performance.now() } : null; }
-function nfOff(a) {
-  const o = a._o; if (!o) return null; const k = 1 - (performance.now() - o.at) / NFEEL.slide; if (k <= 0) { a._o = null; return null; }
-  const e = k * k * (3 - 2 * k); return [o.x * e, o.y * e];
-}
-{
-  const base = netApply;
-  netApply = (game, w, S, dt) => {
-    const N = game.net; if (!N || N.role !== 'guest' || !S) return base(game, w, S, dt);
-    const Q = N.q = N.q || [], rt = nfTime(N) || S.at;
-    let A = null; while (Q.length && (!N.applied || Q[0].away || Q[0].at <= rt)) { const s = Q.shift(); A = A ? nfJoin(A, s) : s; if (!N.applied && !A.away) break; }
-    const old = N.applied, X = A || old || S, me0 = w && w.player, P = N.pred && N.pred.me === me0 && N.pred.on ? N.pred : null;
-    const keep = P ? nfKeep(P, me0) : null, wt = me0 ? me0.t : 0, was = me0 ? [me0.x, me0.y] : null;
-    const r = base(game, w, X, dt);
-    if (X.away) return r;
-    netTry('one moment', () => {
-      const W = game.world, me = W && W.player; if (!W) return;
-      if (A && W === w) nfFresh(N, W, X, rt);
-      if (A) N.prevX = old && old !== X && !old.away && W === w ? old : null;
-      nfPlaces(N, W, X, rt, dt);
-      nfTells(N, W, X, rt);
-      if (me && !nfOwnHero(game)) nfOwnNow(N, me, dt, was);
-      if (me && me === me0) {
-        // (this screen's own swing or cast runs on with its own clock while the host's is the same one)
-        const T = N.pred && N.pred.over; if (!P && T) { if (me.anim === T.anim && performance.now() - T.at < 1500) me.t = Math.max(me.t, wt); else N.pred.over = null; }
-        if (A) nfHost(N, W, me, X, was);
-        if (P && P.on) nfPut(P, me, keep, X, N);
-      }
-    });
-    return r;
-  };
-}
-// who walks and fights on their own screen (netPredStep). A co-op friend doesn't: the host pulls them along and through doors, so
-// their hero is the one thing shown from the newest picture instead of the moment the rest is at: any sooner is better
-const nfOwnHero = game => !!(game.invGuest || game.oraidGuest);
-function nfOwnNow(N, me, dt, was) {
-  const S = nfNewest(N), e = S && !S.away && nfMine(N, S); if (!e) return;
-  me.dir = e.d; me.anim = e.an; me.loop = e.lp; me.animMul = e.am || 1; me.state = e.st; me.t = (e.t || 0) + performance.now() - (S._got || performance.now());
-  const x = was ? was[0] : e.x, y = was ? was[1] : e.y, far = Math.hypot(e.x - x, e.y - y) > NFEEL.jump, k = far ? 1 : 1 - Math.exp(-Math.min(dt, 100) / 45);
-  me.x = me._lx = me.tx = x + (e.x - x) * k; me.y = me._ly = me.ty = y + (e.y - y) * k; me.z = far ? e.z || 0 : (me.z || 0) + ((e.z || 0) - (me.z || 0)) * Math.max(k, 0.5); me._o = null;
-}
-// a new picture is in: its timers moved on to the moment shown, shots along their line, this screen's own effects put back
-function nfFresh(N, w, X, rt) {
-  const lag = clamp(rt - X.at, 0, 400);
-  for (const e of X.acts) { const a = N.acts[e.i]; if (!a) continue; a.t = (e.t || 0) + lag; if (a.crushWind > 0) a.crushWind = Math.max(1, a.crushWind - lag); }
-  for (const p of w.projs || []) nfFly(p, lag);
-  const L = N.loc; if (!L) return;
-  const now = performance.now();
-  // (the host's copies of what this screen has shown already: its own plain shots, the dash's ring)
-  if (now < (L.shotTill || 0)) w.projs = (w.projs || []).filter(p => !(p.owner === w.player && (p.arrow || p.orb) && L.speeds.has(Math.round(Math.hypot(p.vx, p.vy)))));
-  if (L.dash && now - L.dash.at < 900) w.rings = (w.rings || []).filter(q => !(q.r === 14 && q.col === '#9fe8ff' && Math.hypot(q.x - L.dash.x, q.y - L.dash.y) < 26));
-  for (const k in L.fx) { L.fx[k] = L.fx[k].filter(o => nfAlive(k, o)); if (L.fx[k].length) w[k] = (w[k] || []).concat(L.fx[k]); }
-}
-const nfAlive = (k, o) => { const life = NET_VIS[k]; return k === 'projs' ? o.life > 0 : o.t < (life === 'dur' ? o.dur : life === 'life' ? o.life : life === 'impact' ? IMPACT_MS : life); };
-// SHOTS FLY BY THEMSELVES (26): net.js netAgeVis moves each one every frame
-function nfFly(p, dt) { p.t = (p.t || 0) + dt; p.life -= dt; p.x += (p.vx || 0) * dt / 1000; p.y += (p.vy || 0) * dt / 1000; }
-// everyone's place at the moment shown: between the picture before it and the one after; run dry, on for a moment and then still
-function nfPlaces(N, w, X, rt, dt) {
-  const B = N.q && N.q.find(s => !s.away && s.at > X.at), P = N.pred, dry = !B && rt > X.at + 5, XB = nfBy(X), BB = B && nfBy(B), VB = N.prevX && nfBy(N.prevX);
-  for (const a of w.actors) {
-    if (P && P.on && a === P.me) continue;
-    const p = XB.get(a.netId); if (!p) continue;
-    let x = p.x, y = p.y; const q = BB && BB.get(a.netId), v = VB && VB.get(a.netId), lx = a._lx, ly = a._ly;
-    if (q && Math.hypot(q.x - p.x, q.y - p.y) < NFEEL.jump) {
-      const k = clamp((rt - X.at) / Math.max(1, B.at - X.at), 0, 1); x += (q.x - p.x) * k; y += (q.y - p.y) * k; if (q.z || p.z) a.z = (p.z || 0) + ((q.z || 0) - (p.z || 0)) * k;
-    } else if (dry && v && Math.hypot(v.x - p.x, v.y - p.y) < NFEEL.jump) {
-      const k = Math.min(NFEEL.ahead, rt - X.at) / Math.max(1, X.at - N.prevX.at); x += (p.x - v.x) * k; y += (p.y - v.y) * k;
-    }
-    // (pictures again after a dry spell: it slides to where it belongs)
-    if (N.dry && !dry && lx != null) nfSlide(a, lx, ly, x, y);
-    const o = nfOff(a); a._bx = x; a._by = y; if (o) { x += o[0]; y += o[1]; }
-    a.x = a._lx = x; a.y = a._ly = y; a.tx = x; a.ty = y;
-  }
-  N.dry = dry;
-}
-// TELEGRAPHS (90): the newest word on when each blow lands. On a line slower than the host can look back they end that much sooner
-function nfTells(N, w, X, rt) {
-  const S = nfNewest(N); if (!S || S.away || !S.acts) return;
-  const E = nfEarly(nfLagOf(N)), XB = nfBy(X);
-  for (const e of S.acts) {
-    if (!e.wu && !e.cw && !(XB.get(e.i) || {}).wu) continue;
-    const a = N.acts[e.i], x = XB.get(e.i); if (!a) continue;
-    const full = e.wu ? (e.wu[1] ? FOE_WINDUP.ms : BOSS_WINDUP) : 0, src = e.wu ? e : x && x.wu ? x : null;
-    if (src && src.wu) { const at = src === e ? S.at : X.at, left = src.wu[0] + at - rt - E; a.windup = left > 0 && (left <= (full || BOSS_WINDUP) || (x && x.wu)) ? { t: left, small: !!src.wu[1], net: true } : null; }
-    if (e.cw) { const left = e.cw + S.at - rt - E; a.crushWind = left > 0 && left <= GCRUSH.wind ? left : a.crushWind > 0 && left > 0 ? left : 0; }
-  }
-}
-
-// ---- YOUR OWN HERO (23, 83, 24, 32)
-// P (N.pred): on: this screen has the hero; st: 'free' | 'dash' | 'block' | 'swing' | 'cast'; x, y: where it stands; wait: the number of
-// the last press begun here; since: the picture on which control came back; endRt: the moment the last move here ended
-const nfEdges = p => !!(p && (p.atk || p.dash || p.layer || p.spell.some(Boolean)));
-function netPredStamp(N, body) {   // (netlink.js netWsIn: with the keys)
-  const P = N.pred, now = performance.now();
-  if (body.atk || body.dash || body.layer || (body.spell && body.spell.some(Boolean))) { N.aq = (N.aq || 0) + 1; N.aqAt = now;
-    // (pressed while the host has the hero: this screen waits for the host to have played it before it takes over again)
-    if (P && !P.on) { P.wait = N.aq; P.at = P.wAt = now; } }
-  if (N.aq) body.aq = N.aq;
-  if (N.rt) body.sv = Math.round(nfShown(N));
-  // (the clock: every message at first, then once a second)
-  if (!N.ck || N.ck.n < 8 || now - (N.ctAt || 0) > 1000) { body.ct = Math.round(now * 10) / 10; N.ctAt = now; }
-  if (P && P.on && P.me) { body.px = Math.round(P.x * 10) / 10; body.py = Math.round(P.y * 10) / 10; body.pd = P.me.dir; }
-}
-function nfKeep(P, me) { const K = {}; for (const k of ['x', 'y', 'z', 'dir', 'anim', 't', 'loop', 'state', 'running', 'animMul', 'blockT', 'trail', 'castLen']) K[k] = me[k]; return K; }
-function nfPut(P, me, K, X, N) {
-  Object.assign(me, K);
-  const M = X.me && X.me[N.gid] || {}, now = performance.now();
-  // (cooldowns begun here, till the host has begun them too)
-  if (P.dashAt && !(M.aq >= P.dq)) me.dashCd = Math.max(me.dashCd || 0, DASH.cd - (now - P.dashAt)), me.dashCdMax = DASH.cd;
-  if (P.cd && !(M.aq >= P.cd.q)) { if (me.cds) me.cds[P.cd.i] = Math.max(me.cds[P.cd.i] || 0, P.cd.ms - (now - P.cd.at)); } else P.cd = null;
-}
-function nfLose(P, me) { P.on = false; P.over = me.anim === 'idle' || me.anim === 'walk' ? null : { anim: me.anim, at: performance.now() }; P.st = 'host'; P.moveT = 0; me.running = false; }
-// a new picture: does the host have the hero (hit, thrown, moved, a move this screen didn't begin)?
-function nfHost(N, w, me, X, was) {
-  const P = N.pred; if (!P || P.me !== me || !P.on || X.at <= P.since) return;
-  const M = X.me && X.me[N.gid] || {}, H = nfMine(N, X) || {}, st = H.st, acked = nfAcked(P, M);
-  // (when the host began the last press: a line that stood still for a moment began it late)
-  if (acked && P.ack !== P.wait) { P.ack = P.wait; P.ackRt = X.at; }
-  let lose = false, back = false;
-  if (H.dd) lose = true;
-  else if ((M.rj || 0) !== P.rj) { P.rj = M.rj || 0; lose = true; }
-  else if (st === 'hurt' || st === 'air' || st === 'down') lose = !(P.st === 'dash' && !acked);   // (a dash on its way breaks out of it)
-  else if (st === 'cast') lose = P.st !== 'cast' || acked;   // (its own cast: the host's from here, with its effects)
-  else if (P.st === 'cast' && acked) back = st === 'free';   // (the host didn't cast: out of mana by a hair, silenced)
-  else if (P.st === 'free' && (st !== 'free' || M.pv === 0)) lose = acked && X.at > Math.max((P.endRt || 0) + nfLagOf(N), (P.ackRt || 0) + NFEEL.move) + NFEEL.grace;   // (still busy with a move finished here long ago)
-  if (back) { P.st = 'free'; P.endRt = X.at; }
-  if (!lose) return;
-  const x = was ? was[0] : me.x, y = was ? was[1] : me.y; nfLose(P, me);
-  nfSlide(me, x, y, H.x == null ? x : H.x, H.y == null ? y : H.y);
-  me.x = me._lx = x; me.y = me._ly = y;
-}
-const nfMute = { m: {} };
-// a sound this screen has played already: the host's copy is left out once (netsfx.js)
-const nfMuteAdd = k => { const L = nfMute.m[k] = (nfMute.m[k] || []).filter(t => performance.now() < t); if (L.length < 4) L.push(performance.now() + 700); };
-const nfMuted = k => { const L = nfMute.m[k]; if (!L || !L.length) return false; const now = performance.now(); while (L.length && L[0] < now) L.shift(); return L.length ? (L.shift(), true) : false; };
-// effects made here and only here: kept beside the host's lists, which every picture replaces
-function nfLocal(N, w, fn) {
-  const L = N.loc = N.loc || { fx: {}, speeds: new Set() }, n = {}; for (const k in NET_VIS) { w[k] = w[k] || []; n[k] = w[k].length; }
-  const st = w.strikes, sh = w.shake, hs = w.hitStop; w.strikes = [];
-  try { fn(); } finally { w.strikes = st || []; w.shake = sh; w.hitStop = hs; }
-  for (const k in NET_VIS) if (k !== 'drops' && w[k].length > n[k]) L.fx[k] = (L.fx[k] || []).concat(w[k].slice(n[k]));
-  return L;
-}
-const nfSound = (k, ...a) => { if (typeof SFX === 'undefined' || !SFX[k]) return; nfMuteAdd(k); SFX[k](...a); };
-// A HIT YOU FEEL AT ONCE (32): the foe flashes and shudders, a small spark, the sound. Its number comes with the host's word
-function nfHitFeel(N, w, me, o, x, y) {
-  const now = performance.now(); if (o._felt > now - 60) return; o._felt = now;
-  o.flashT = 90; o.vibUntil = now + 96;
-  const L = heroLayer(me), dx = o.x - me.x || 1, dy = o.y - me.y;
-  nfLocal(N, w, () => impactBurst(w, x == null ? o.x - clamp(dx * 0.15, -6, 6) : x, (y == null ? o.y : y) - 14 - (o.z || 0), L ? L.bloom : '#ffd27a', 5, dx, dy));
-  nfSound('hit', { big: false, crit: false, magic: false, hurtPlayer: false });
-}
-function nfFace(me, pad) { if (pad && (pad.mx || pad.my)) me.dir = pad.mx ? (pad.mx > 0 ? 1 : 3) : (pad.my > 0 ? 2 : 0); }
-function nfIdle(P, me, N) { P.st = 'free'; P.endRt = nfShown(N); me.state = 'free'; setAnim(me, 'idle', true); }
-function nfSwing(N, w, P, me, name) {   // (combat.js startSwing: turn to a foe close by)
-  let best = null, bd = AIM_RANGE;
-  for (const o of enemiesOf(w, me)) { if (o.state === 'down') continue; const d = Math.hypot(o.x - me.x, (o.y - me.y) * 1.4); if (d < bd) { bd = d; best = o; } }
-  if (best) me.dir = dirTo(best.x - me.x, best.y - me.y);
-  P.st = 'swing'; P.queued = false; P.hit = new Set(); P.shot = false; me.state = 'attack'; me.running = false; setAnim(me, name); me.t = 0;
-  if (me.style !== 'mage' && me.style !== 'archer') nfSound('swing', name === 'atk3');
-}
-function nfDash(N, w, P, me, pad) {
-  let dx = pad.mx, dy = pad.my; if (!dx && !dy) [dx, dy] = DV[me.dir]; const n = Math.hypot(dx, dy) || 1; nfFace(me, pad);
-  P.st = 'dash'; P.dash = { t: DASH.dur, dx: dx / n, dy: dy / n }; P.dashAt = performance.now(); P.dq = nfWait(P, N); P.moveT = RUN.after + 1;
-  me.state = 'dashing'; me.z = 0; me.trail = []; me.dashCd = me.dashCdMax = DASH.cd; setAnim(me, 'walk', true);
-  const L = nfLocal(N, w, () => w.rings.push({ x: P.x, y: P.y, r: 14, t: 120, col: '#9fe8ff' })); L.dash = { x: P.x, y: P.y, at: P.dashAt };
-  nfSound('dash');
-}
-// the number of the press being played: the one just sent, or the next to go
-const nfPress = N => (performance.now() - (N.aqAt || -1e9) < 5 ? N.aq : (N.aq || 0) + 1);
-const nfWait = (P, N) => { P.wAt = performance.now(); return (P.wait = nfPress(N)); };
-// has the host played it? (one on the older version never says: taken as played after a while)
-const nfAcked = (P, M) => !P.wait || M.aq >= P.wait || (M.ce === undefined && M.aq === undefined && performance.now() - P.wAt > 450);
-// may this press begin here? By the newest word from the host, moved on to when the press gets there
-const nfDashOk = (N, P, M, S) => (P.dashAt && !(M.aq >= P.dq) ? performance.now() - P.dashAt >= DASH.cd : (M.dashCd || 0) - (netHostNow(N) - S.at) <= 30);
-function nfCastable(N, P, me, M, S, i) {
-  const sp = me.spells && me.spells[i]; if (!sp || me.transcend > 0 || me.hushT > 0 || me.mp < sp.mp) return null;
-  const left = P.cd && P.cd.i === i && !(M.aq >= P.cd.q) ? P.cd.ms : ((M.cds || [])[i] || 0) - (netHostNow(N) - S.at); return left <= 30 ? sp : null;
-}
-function nfCast(N, w, P, me, sp, i) {   // (only its beginning: the pose, the sound, a small sigil. The spell itself is the host's)
-  P.st = 'cast'; P.at = performance.now(); nfWait(P, N); me.state = 'cast'; me.running = false;
-  setAnim(me, 'cast'); me.castLen = Math.min(CAST_FIT.max, Math.max(CAST_FIT.min, animLen(me, 'cast'))); fitAnim(me, 'cast', me.castLen);
-  if (sp) { const ms = sp.cd * (1 - (me.cdr || 0) / 100); P.cd = { i, ms, at: P.at, q: P.wait }; if (me.cds) me.cds[i] = ms; const L = heroLayer(me); nfLocal(N, w, () => w.rings.push({ x: P.x, y: P.y, r: 12, t: 60, col: L.bloom })); }
-  nfSound('cast', false);
-}
-// each frame, once the picture is in
-function netPredStep(game, dt) {
-  const N = game.net, w = game.world, me = w && w.player;
-  if (!N || N.role !== 'guest' || !nfOwnHero(game) || !me || me.netWho !== N.gid || N.lost || N.away || !N.applied) { if (N) N.pred = null; return; }
-  const now = performance.now(), S = nfNewest(N), M = (S.me && S.me[N.gid]) || {}, H = nfMine(N, S);
-  let P = N.pred; if (!P || P.me !== me) P = N.pred = { me, on: false, st: 'host', rj: M.rj || 0, x: me.x, y: me.y, since: 0, wait: 0, endRt: 0, moveT: 0 };
-  nfOwnFx(N, w, me, dt);
-  const pad = game.menu ? null : readPad(SOLO), known = H && !H.dd && me.hp > 0 && !me.dead;
-  if (!P.on) {
-    // (down, thrown or reeling: a dash that is ready breaks out of it at once, as it will on the host)
-    if (pad && pad.dash && known && ['hurt', 'air', 'down'].includes(me.state) && ['hurt', 'air', 'down'].includes(H.st) && nfDashOk(N, P, M, S)) { P.on = true; P.since = S.at; P.rj = M.rj || 0; P.x = me.x; P.y = me.y; nfDash(N, w, P, me, pad); }
-    else if (known && ((M.pv === 1 && H.st === 'free') || (H.st === 'block' && !me.gBroken)) && (nfAcked(P, M) || now - P.wAt > NFEEL.wait) && (M.rj || 0) >= 0 && S.at > P.since) {
-      P.on = true; P.since = S.at; P.rj = M.rj || 0; P.over = null; P.x = H.x; P.y = H.y; P.moveT = 0; nfSlide(me, me.x, me.y, H.x, H.y); nfIdle(P, me, N); P.endRt = S.at;
-      if (H.st === 'block' && pad && pad.block) { P.st = 'block'; me.state = 'block'; me.blockT = (M.blockT || 0) + Math.max(0, netHostNow(N) - S.at); }   // (still guarding)
-    } else return;
-  }
-  const x0 = me.x, y0 = me.y; me.x = P.x; me.y = P.y;
-  const step = Math.min(dt, 100);
-  if (pad && pad.dash && P.st !== 'dash' && P.st !== 'cast' && nfDashOk(N, P, M, S)) nfDash(N, w, P, me, pad);
-  switch (P.st) {
-    case 'dash': {
-      const d = P.dash; d.t -= dt; netPredMove(w, me, d.dx * DASH.speed * dt / 1000, d.dy * DASH.speed * dt / 1000);
-      (me.trail = me.trail || []).push({ x: me.x, y: me.y, t: 0 });
-      if (d.t <= 0) nfIdle(P, me, N);
-      break;
-    }
-    case 'block':
-      me.blockT = (me.blockT || 0) + dt; nfFace(me, pad);
-      if (!pad || !pad.block || me.gBroken) nfIdle(P, me, N);
-      break;
-    case 'swing': nfSwinging(N, w, P, me, pad, dt, M, S); break;
-    case 'cast': if (now - P.at > NFEEL.wait) nfIdle(P, me, N); break;
-    default: nfFree(N, w, P, me, pad, step, M, S);
-  }
-  if (P.on) { P.x = me.x; P.y = me.y; const o = nfOff(me); if (o) { me.x += o[0]; me.y += o[1]; } me._lx = me.x; me._ly = me.y; } else { me.x = x0; me.y = y0; }
-}
-function nfFree(N, w, P, me, pad, dt, M, S) {   // (combat.js playerFree)
-  me.state = 'free';
-  if (pad && pad.layer && !(me.transcend > 0) && !((M.layerCd || 0) > 0) && !(me.hushT > 0)) { nfCast(N, w, P, me); return; }
-  if (pad && pad.block && !me.gBroken) { P.st = 'block'; me.state = 'block'; me.blockT = 0; me.running = false; setAnim(me, 'idle', true); return; }
-  if (pad) for (let i = 0; i < 3; i++) if (pad.spell[i]) { const sp = nfCastable(N, P, me, M, S, i); if (sp) { nfFace(me, pad); nfCast(N, w, P, me, sp, i); return; } }
-  if (pad && pad.atk && !(me.counterT > 0) && !me.driving) { nfSwing(N, w, P, me, 'atk1'); P.chain = 0; nfWait(P, N); return; }
-  if (pad && (pad.mx || pad.my)) {
-    nfFace(me, pad); P.moveT += dt; me.running = P.moveT > RUN.after;
-    const n = Math.hypot(pad.mx, pad.my), sp = (me.pspd || speedOf(me)) * (me.running ? RUN.mul : 1) * dt / 1000;
-    netPredMove(w, me, pad.mx / n * sp, pad.my / n * sp); setAnim(me, 'walk', true);
-  } else { P.moveT = 0; me.running = false; setAnim(me, 'idle', true); }
-}
-function nfSwinging(N, w, P, me, pad, dt, M, S) {   // (combat.js 'attack' and meleeHits)
-  const len = animLen(me), k = me.t / Math.max(1, len);
-  if (k < 0.6) netPredMove(w, me, DV[me.dir][0] * LUNGE * dt / 1000, DV[me.dir][1] * LUNGE * dt / 1000);
-  if (k >= 0.25 && k <= 0.72) {
-    if (me.style === 'mage' || me.style === 'archer') { if (!P.shot) { P.shot = true; nfShoot(N, w, P, me); } }
-    else {
-      const box = meleeBox(me, (me.style === 'summoner' ? 24 : me.style === 'fist' ? 21 : 28) * (me.transcend > 0 && lsk(me, 'ascend') ? 1.35 : 1));
-      for (const o of enemiesOf(w, me)) if (!P.hit.has(o.netId) && overlap(box, hurtbox(o))) { P.hit.add(o.netId); P.landed = performance.now(); nfHitFeel(N, w, me, o); }
-    }
-  }
-  if (pad && pad.atk && k > 0.2) P.queued = true;
-  // (a spell out of a combo needs a hit that landed)
-  if (pad && performance.now() - (P.landed || -1e9) < 600) for (let i = 0; i < 3; i++) if (pad.spell[i]) { const sp = nfCastable(N, P, me, M, S, i); if (sp) { nfFace(me, pad); nfCast(N, w, P, me, sp, i); return; } }
-  if (k < 1) return;
-  const air = enemiesOf(w, me).some(o => o.state === 'air' && !o.dead && dist(o, me) < 60);
-  let next = { atk1: 'atk2', atk2: 'atk3', atk3: air ? 'atk1' : null }[me.anim];
-  if (me.style === 'fist') { P.chain = (P.chain || 0) + 1; next = FIST_CHAIN[P.chain] || (air ? (P.chain = 0, 'atk1') : null); }
-  if (P.queued && next) { nfFace(me, pad); nfSwing(N, w, P, me, next); } else nfIdle(P, me, N);
-}
-// a mage's or archer's plain shot leaves at once, flies here and is felt here; the host's copy of it is not drawn (nfFresh)
-function nfShoot(N, w, P, me) {
-  if (me.style === 'mage' && me.anim === 'atk3' && !(typeof isEcneGun === 'function' && isEcneGun(me))) { nfSound('cast', true); return; }   // (the third bursts at the foe: the host's)
-  me.hitIds.delete('shot'); nfMuteAdd(me.style === 'archer' ? 'bow' : 'cast');
-  const x = me.x, n = (w.projs || []).length, L = nfLocal(N, w, () => (me.style === 'mage' ? mageShot : arrowShot)(w, me, MELEE[me.anim]));
-  for (const p of w.projs.slice(n)) { p.mine = true; p.hit = new Set(); L.speeds.add(Math.round(Math.hypot(p.vx, p.vy))); }
-  L.shotTill = performance.now() + 2000;
-}
-// this screen's own shots meeting a foe or a wall, and every foe's flash fading (netAgeVis has moved them)
-function nfOwnFx(N, w, me, dt) {
-  for (const a of w.actors) { if (a.flashT > 0) a.flashT -= dt; }
-  if (me.trail && me.trail.length) { for (const g of me.trail) g.t += dt; me.trail = me.trail.filter(g => g.t < 160); }
-  const L = N.loc && N.loc.fx.projs; if (!L || !L.length) return;
-  for (const p of L) {
-    if (!p.mine || p.life <= 0) continue;
-    if (w.tileSolid && w.tileSolid(p.x, p.y)) { p.life = 0; continue; }
-    for (const o of enemiesOf(w, me)) if (!p.hit.has(o.netId) && Math.hypot(o.x - p.x, o.y - p.y) < p.r + 6) { p.hit.add(o.netId); nfHitFeel(N, w, me, o, p.x, p.y); if (!p.pierce) p.life = 0; break; }
-  }
-  w.projs = w.projs.filter(p => p.life > 0);
-}
-// a press goes out the moment it is made, not with the next message (up to 50 ms later); so does raising or lowering the guard
-{
-  const base = netGuestFrame;
-  netGuestFrame = (game, dt) => {
-    const N = game.net; if (N && !N.lost && !game.menu) { const p = readPad(SOLO); if (nfEdges(p) || !!p.block !== !!N.wasBlock) N.sendT = 0; N.wasBlock = !!p.block; }
-    return base(game, dt);
-  };
-}
-
-// ---- AN OPEN MENU (14): main.js calls this for a friend with any menu up. No keys are read: the menu has them
-function netGuestMenuFrame(game, dt) {
-  const N = game.net, w = game.world; if (!N || !w || !N.wObj) return;
-  netTry('menu line', () => { if (typeof orGuestWatch === 'function') orGuestWatch(game, dt); netWsTick(game, N); });
-  if (N.lost) { N.lost += dt; if (N.lost > 2500) location.href = zchHref('index.html'); return; }
-  if ((N.sendT -= dt) <= 0) { N.sendT = NFEEL.menuSend; N.sentAt = performance.now(); netApi(N.IN, { mx: 0, my: 0, ack: N.ack, prof: N.profDirty ? netMine(game) : undefined }).catch(() => {}); N.held = {}; N.wasBlock = false; N.profDirty = false; }
-  if (game.menu && game.menu.type !== 'ntrade') netGuestPoll(game, dt);   // (the trade window asks for them itself)
-  if (N.snap) netApply(game, w, N.snap, dt);
-  const W = game.world; for (const a of W.actors) a.t = (a.t || 0) + dt;
-  netTry('vis', () => netAgeVis(W, dt));
-  W.floats = (W.floats || []).filter(f => (f.t += dt) < 900); for (const f of W.floats) { f.y -= dt * 0.03; f.x += (f.vx || 0) * dt / 1000; }
-  netTry('own steps', () => netPredStep(game, dt));
-}
-
-// ---- THE HOST: WHAT EACH FRIEND SAW (30, 84)
-{
-  const base = netHostInput;
-  netHostInput = (game, G, i) => {
-    if (i && i.mx !== undefined) {
-      const now = performance.now();
-      if (i.ct != null) G.ct = [i.ct, now];
-      if (i.sv) { G.sv = i.sv; G.svAt = now; const L = clamp(now - i.sv, 0, 1000); G.lag = G.lag == null ? L : G.lag * 0.85 + L * 0.15; }
-      if (i.aq) G.aqIn = i.aq;
-    }
-    return base(game, G, i);
-  };
-}
-const nfBack = G => (G && G.sv && performance.now() - G.svAt < 3000 ? Math.min(NFEEL.back, G.lag || 0) : 0);
-{
-  const base = netSnapshot;
-  netSnapshot = (game, w) => {
-    const S = base(game, w);
-    netTry('answers', () => { if (S && S.me && !S.away) for (const G of netGuestList(game)) { const m = S.me[G.gid]; if (!m) continue; if (G.aqDone) m.aq = G.aqDone; if (G.lag != null) m.lg = Math.round(G.lag); if (G.ct) { m.ce = [G.ct[0], Math.round(G.ct[1] * 10) / 10]; } } });
-    return S;
-  };
-}
-// a shot travels as what draws it: not its damage, nor whom it has hit
-{
-  const base = netVisPack;
-  netVisPack = (w, near) => {
-    const L = w.projs; if (!L || !L.length) return base(w, near);
-    w.projs = L.map(p => { const { opts, hit: h, team, boomBase, ...r } = p; return r; });
-    try { return base(w, near); } finally { w.projs = L; }
-  };
-}
-// (a frame frozen by a blow plays no presses: a friend's are kept for the next one, as the host's own are, main.js stepWorld. Before,
-// they were lost. So are the ones that reach a hero still in their dash, by a message that came early)
-{
-  const base = netGuestInputs;
-  netGuestInputs = (game, w, safe, dt) => {
-    const now = performance.now(), stop = w && w.hitStop > 0, was = new Map();
-    for (const G of netGuestList(game)) was.set(G.gid, Object.assign({}, G.edges));
-    const out = base(game, w, safe, dt);
-    netTry('presses', () => {
-      for (const G of netGuestList(game)) {
-        const e = was.get(G.gid), o = out && out[G.gid]; if (!e) continue;
-        const a = netGuestActor(w, G.gid), held = a && a.state === 'dashing' && (e.atk || e.s0 || e.s1 || e.s2 || e.layer) && now - (G.heldAt || now) < 200;
-        if (!stop && !held) { G.heldAt = 0; G.aqDone = G.aqIn; continue; }
-        if (held && !G.heldAt) G.heldAt = now;
-        const k = Object.assign({}, e, G.edges); delete k.dash; G.edges = k;
-        if (o && o !== NO_INPUT) out[G.gid] = Object.assign({}, o, { atk: false, layer: false, fsel: false, spell: [false, false, false] });
-      }
-    });
-    return out;
-  };
-}
-// THE LAST MOMENTS, kept each frame: each friend's hero as their keys made it, by the moment their screen showed; where the monsters were
-function nfRecord(game, w) {
-  const now = performance.now(); let any = false;
-  for (const G of netGuestList(game)) {
-    const a = netGuestActor(w, G.gid); if (!a || !G.sv) continue; any = true;
-    const L = G.hist = G.hist || []; L.push({ sv: G.sv + (now - G.svAt), st: a.state, bt: a.blockT || 0, inv: a.invuln || 0, x: a.x, y: a.y, z: a.z || 0 }); if (L.length > NFEEL.hist) L.shift();
-  }
-  if (any) for (const m of w.actors) if (m.kind === 'monster' && !m.ally && !m.dead) { const L = m._nh = m._nh || []; L.push([now, m.x, m.y]); while (L.length > 2 && now - L[1][0] > 260) L.shift(); }
-}
-const nfThen = (G, t) => { const L = G.hist; if (!L || !L.length) return null; for (let i = L.length - 1; i >= 0; i--) if (L[i].sv <= t) return L[i]; return L[0]; };
-// the shape of a blow, so one already left on the friend's screen misses: a strike's circle or box, a shot, a monster's own swing
-function nfShape(w, att, opts) {
-  const s = (w.strikes || []).find(q => q.opts === opts); if (s) return s.rect ? { rect: Object.assign({}, s.rect) } : { x: s.x, y: s.y, r: s.r };
-  const p = (w.projs || []).find(q => q.opts === opts); if (p) return { x: p.x, y: p.y, r: p.r, shot: true };
-  if (att.kind === 'monster' && att.state === 'attack' && opts.melee) return { box: meleeBox(att, 18 + (att.h || 26) * 0.35 * att.scale) };
-  return null;
-}
-function nfOut(F, x, y) {
-  const by = 3; if (!F) return false;
-  if (F.rect) return !overlap({ x: F.rect.x - by, y: F.rect.y - by, w: F.rect.w + by * 2, h: F.rect.h + by * 2 }, { x: x - 6, y: y - 20, w: 12, h: 22 });
-  if (F.box) return !overlap({ x: F.box.x - by, y: F.box.y - by, w: F.box.w + by * 2, h: F.box.h + by * 2 }, { x: x - 8, y: y - 26, w: 16, h: 28 });
-  return Math.hypot(x - F.x, (y - F.y) * (F.shot ? 1 : 1.3)) >= F.r + 6 + by;
-}
-const NFJ = { L: [], on: false };
-const nfRaid = w => !!(w && w.oraid && w.oraid.ph === 'fight' && window.GAME && GAME.world === w && GAME.net && GAME.net.role === 'host');
-{
-  const dd = dealDamage;
-  dealDamage = function (world, att, def, opts) {
-    if (!NFJ.on && def && def.netGid && att && att !== def && opts && !def.dead && def.hp > 0 && att.team !== def.team && nfRaid(world) && (!(def.invuln > 0) || def.state === 'dashing')) {
-      const G = GAME.net.guests[def.netGid];
-      if (G && G.sv && (G.lag || 0) > 25) { NFJ.L.push({ t: performance.now(), gid: def.netGid, att, opts, F: nfShape(world, att, opts), w: world }); return true; }
-    }
-    return dd.apply(this, arguments);
-  };
-}
-// a blow that waited: judged once the friend's keys of that moment are here, or after NFEEL.back ms by the last ones there are
-function nfJudge(game, w) {
-  if (!NFJ.L.length) return; const now = performance.now(), L = NFJ.L; NFJ.L = [];
-  for (const B of L) {
-    const G = game.net && game.net.guests && game.net.guests[B.gid]; if (!G || B.w !== w || !nfRaid(w)) continue;
-    const age = now - B.t, still = now - G.svAt;
-    if (G.sv < B.t - nfEarly(G.lag || 0) && age < Math.min(NFEEL.back, (G.lag || 0) + 60)) { NFJ.L.push(B); continue; }
-    // (nothing heard since the blow: the line may be gone, and a dropped hunter is not hurt: item 19)
-    if (still > 350) { if (age < NFEEL.quiet) NFJ.L.push(B); continue; }
-    const def = netGuestActor(w, B.gid); if (!def || def.dead || def.hp <= 0) continue;
-    NFJ.on = true; try { nfLand(G, w, B, def); } catch (e) { console.warn('a blow looked back at', e); } finally { NFJ.on = false; }
-  }
-}
-function nfLand(G, w, B, def) {
-  // (a line slower than the look back: that screen's warnings ended this much sooner, nfTells)
-  const R = nfThen(G, B.t - nfEarly(G.lag || 0)), was = { state: def.state, blockT: def.blockT, invuln: def.invuln }; if (!R) { dealDamage(w, B.att, def, B.opts); return; }
-  const guard = R.st === 'block', dash = R.st === 'dashing' && R.inv > 0;
-  if (!guard && !dash && !(def.invuln > 0) && nfOut(B.F, R.x, R.y)) return;   // (already out of it on their screen)
-  if (guard) { def.state = 'block'; def.blockT = R.bt; } else if (dash) { def.state = 'dashing'; def.invuln = R.inv; }
-  else if (def.state === 'block') def.blockT = 1e4;   // (raised a moment too late for a parry: it is a plain guard)
-  const set = def.state, bt = def.blockT;
-  dealDamage(w, B.att, def, B.opts);
-  if (def.state === set) def.state = was.state;
-  if (def.blockT === bt) def.blockT = was.blockT;
-  if (dash) def.invuln = Math.max(was.invuln, 0);
-}
-{
-  const base = stepWorld;
-  stepWorld = (w, dt, inputFor) => {
-    const G = window.GAME, on = G && G.net && G.net.role === 'host' && G.world === w; if (on) netTry('look back', () => nfJudge(G, w));
-    const r = base(w, dt, inputFor);
-    if (on) netTry('last moments', () => nfRecord(G, w));
-    return r;
-  };
-}
-// a friend's turn: the monsters stand where that friend saw them, for as long as their swing or spell takes aim
-{
-  const ua = updateActor;
-  updateActor = function (world, a, dt, input) {
-    const G = a.netGid && nfRaid(world) ? GAME.net.guests[a.netGid] : null, back = nfBack(G); if (back < 25) return ua.apply(this, arguments);
-    const t = performance.now() - back, L = [];
-    for (const m of world.actors) {
-      const H = m._nh; if (!H || m.dead || m.ally || m.remove || Math.abs(m.x - a.x) > 260) continue;
-      let q = H[H.length - 1]; for (let i = H.length - 1; i >= 0; i--) if (H[i][0] <= t) { q = H[i]; break; } else q = H[i];
-      const dx = q[1] - m.x, dy = q[2] - m.y, d = Math.hypot(dx, dy); if (d < 1 || d > 60) continue; L.push([m, dx, dy]); m.x = q[1]; m.y = q[2];
-    }
-    if (!L.length) return ua.apply(this, arguments);
-    try { return ua.apply(this, arguments); } finally { for (const [m, dx, dy] of L) { m.x -= dx; m.y -= dy; } }
-  };
-}
-
-// ---- A DROPPED HUNTER IS SAFE (19), and for NFEEL.safe ms once back. (An invader keeps the hunt's own rules, invasion.js)
-{
-  const base = netGuestInputs;
-  netGuestInputs = (game, w, safe, dt) => {
-    const out = base(game, w, safe, dt);
-    netTry('dropped', () => {
-      const now = performance.now();
-      for (const G of netGuestList(game)) {
-        const a = netGuestActor(w, G.gid); if (!a || G.inv) continue;
-        const q = now - (G.lastIn || now), away = !!(G.inp && G.inp.brb), gone = away || q > (G.sv ? NFEEL.quiet : 1500);
-        if (gone && !a.dead) {
-          if (!G.goneAt) { G.goneAt = now; G.goneHp = a.hp; }
-          if (out && out[G.gid]) out[G.gid] = NO_INPUT;
-          a.invuln = Math.max(a.invuln || 0, 300); a.hp = Math.max(a.hp, Math.min(a.maxHp, G.goneHp));   // (a burn waits too)
-        } else if (G.goneAt) {
-          const long = now - G.goneAt > 800; G.goneAt = 0;
-          if (!a.dead && nfRaid(w)) { a.invuln = Math.max(a.invuln || 0, long ? NFEEL.safe : 600); if (long) floatText(w, a.x, a.y - 46, 'BACK · SAFE 2 s', '#9fe8ff', 9); }
-        }
-      }
-    });
-    return out;
-  };
-}
-{   // (one who was gone so long that they had to come in again)
-  const base = netGuestJoined;
-  netGuestJoined = (game, gid, prof) => { const r = base(game, gid, prof); netTry('safe landing', () => { const w = game.world, a = netGuestActor(w, gid); if (a && nfRaid(w)) a.invuln = Math.max(a.invuln || 0, NFEEL.safe); }); return r; };
+  const W = G.world; if (W) (W.lateDraw = W.lateDraw || []).push(draw); else draw();
 }
 
 ;
-// ==== js/nethand.js ====
+// ==== js/layerart.js ====
 'use strict';
-// THE RAID CARRIES ON, AND EVERY REWARD COMES ONCE (2026-12-23, ONLINE_STABILITY_LIST.md items 77, 97, 102, with 11; the user: "build
-// second batch").
-//   THE WHOLE FIGHT (77, 11)   twice a second the host's pictures carry the fight as it stands (S.ofs): the boss's place, health,
-//                    shield, scream marks and rage, its minions, every hunter's health, mana, cooldowns and debuffs, the damage board,
-//                    and rewards still on their way. Whoever takes the room over goes on from exactly there.
-//   HANDED OVER      a host who puts the game away in a fight hands the room on: their phone says so to the friends and to the server
-//                    (raidgive), and after NHAND.give ms (a glance at a message is no hand-over) the next hunter takes it. The host
-//                    comes back as a friend (onlineraid.js orTaken). LEAVE and closing the game hand it over at once, as before.
-//                    In the waiting room, with no fight to save, a host who steps away is waited for as before.
-//   REJOIN (97)      for NHAND.back ms after a crash the hub has a REJOIN YOUR RAID button, while that raid is still there.
-//   REWARDS (102)    each has its own number (u), kept in the hero's save beside what it gave (pr.rwGot): the same one again gives
-//                    nothing. The raid's own pay goes by the fight's number, and a hunter who saw the win but whose host was gone
-//                    before the pay came is paid by their own game.
-const NHAND = { every: 500, give: 3000, back: 180000, mark: 5000, look: 8000, keep: 120, owed: 60, late: 3000, key: 'zch_raid_live' };
-ORAID.takeGive = NHAND.give;
+// LAYER ART (2026-12-22, raid update item 5; mockup _mockups/raid_update/ru_5_layer_art_slot.jpg). The user: "your old Layer looks
+// as a new slot", then picked all four arts, bought for R tokens, with One Man Army staying the default. A slot at the foot of the
+// LAYER tab: whatever art sits in it fires in place of One Man Army, on the same roll as the Layer bursts open (onemanarmy.js
+// layerBurst / armyChance, a fusion card of two or more cards set) and for as long as the Layer lasts:
+//   ONE MAN ARMY   the circuit field and dome (onemanarmy.js), as before
+//   HALO LANCES    the Nov 18 look: the halo's three lights shoot a lance of light each with every hit you land
+//                  (_scrapped/layerswords_beams.js)
+//   SWORD CROWN    three swords fanned over your head; each blow you land sends them out through the foes and home
+//                  (_scrapped/layerswords_overhead.js)
+//   CARD PROTECTION  (id 'ground'; GROUND SWORDS until 2026-12-24, the user: "ground sword layer skill is called card protection float
+//                  above head and attacks nearby enemies attack speed/rate increase every 3 attack, the cards that float are the
+//                  equipped fusion cards if only 2 cards fused only 2 show up"): one card for each card in your fusion floats over your
+//                  head and flies at foes that come near; every third attack makes them all faster, up to LA.rate.max
+//   GREAT SWORD    the three swords spiral into the Big Sword over your head (layerswords.js bigSwordTick / drawBigSword,
+//                  which nothing could start any more), its fuel the fusion card's power
+// Each art's hits come from the fusion card's power raised by attack, the Big Sword's own measure (lartFP). Bought once for R
+// (raidtrader.js pr.rtok), kept in pr.lart = { slot, own }. Online friends see the Layer but not its art, as with One Man Army.
+const LART = [
+  { id: 'oma', name: 'ONE MAN ARMY', d: 'The circuit field and dome you have now', price: 0 },
+  { id: 'halo', name: 'HALO LANCES', d: 'A halo of three lights: every hit you land shoots three lances', price: 4 },
+  { id: 'crown', name: 'SWORD CROWN', d: 'Three swords fanned over your head strike with each blow', price: 3 },
+  { id: 'ground', name: 'CARD PROTECTION', d: 'Your fused cards float overhead and strike near foes, ever faster', price: 3 },
+  { id: 'great', name: 'GREAT SWORD', d: 'Your three swords merge into one blade that burns fusion', price: 5 },
+];
+const LART_BY = Object.fromEntries(LART.map(x => [x.id, x]));
+// (strengths measured against One Man Army on 8768, 2026-12-22: three foes, 4 s, a blow every 0.5 s, Lv 100: One Man Army 626,
+// Halo Lances 986 at 0.045 (now 0.03, about 660), Sword Crown 613, Ground Swords 558, Great Sword 498 on one foe at 2.5x fuel
+// and then gone, so its fuel is now 3.5x: some 1,200 over about 10 s)
+const LA = { lance: 0.03, lanceCool: 380, crown: 0.06, ground: 0.07, groundR: 80, groundCool: 700, rate: { every: 3, step: 0.15, max: 2.5 }, most: 5, fly: 480, trail: 6, great: 3.5,
+  circle: { rx: 24, ry: 9, spin: 1700, lift: 13, alpha: 0.75 } };
+const lartOf = pr => { const L = pr.lart = pr.lart || {}; L.own = L.own || {}; L.own.oma = true; if (!LART_BY[L.slot] || !L.own[L.slot]) L.slot = 'oma'; return L; };
+const lartSlot = pr => (pr ? lartOf(pr).slot : 'oma');
+// the save behind a hero on the field: this player, or (hosting) a friend's
+function lartProfile(a) {
+  const G = window.GAME; if (!G || !a || a.kind !== 'player') return null;
+  if (G.world && a === G.world.player) return G.profile;
+  const N = G.net; return N && N.role === 'host' && a.netWho && N.guests && N.guests[a.netWho] ? N.guests[a.netWho].prof : null;
+}
+const lartFP = a => { try { return fusionPower(a.fusion) * (1 + (a.atk || 10) / 40); } catch (e) { return (a.atk || 10) * 4; } };
+const lartFoes = (world, a, r) => enemiesOf(world, a).filter(o => !o.dead && !o.remove && dist(a, o) < r).sort((p, q) => dist(a, p) - dist(a, q));
+const lartAim = o => ({ x: o.x, y: o.y - (o.h || 26) * (o.scale || 1) * 0.45 });
 
-// ---- REWARDS (102)
-const nhGot = pr => (Array.isArray(pr.rwGot) ? pr.rwGot : (pr.rwGot = []));
-function nhMark(pr, u) { const L = nhGot(pr); if (L.includes(u)) return false; L.push(u); if (L.length > NHAND.keep) L.splice(0, L.length - NHAND.keep); return true; }
-// (the raid's own pay carries the fight's number, v.fid, and is told apart by that: orPaid below)
-const nhStamp = L => { for (const e of L || []) if (!e.u && !(e.v && e.v.fid)) e.u = netRnd() + netRnd().slice(0, 2); };
+// ---- the roll: the art in the slot answers instead of One Man Army
 {
-  const base = netRewards;
-  netRewards = (game, w, list) => {
-    const N = game.net, pr = game.profile;
-    const L = (list || []).map(e => (e.n > N.ack && e.u && !nhMark(pr, e.u) ? { n: e.n, k: 'got' } : e));
-    return base(game, w, L);
+  const base = armyStart;
+  armyStart = (world, a) => {
+    const pr = lartProfile(a), id = pr ? lartSlot(pr) : 'oma';
+    if (id === 'oma') return base(world, a);
+    const parts = fusionParts(a.fusion).slice(0, id === 'ground' ? LA.most : 3); if (parts.length < 2) return;
+    lartStart(world, a, id, parts);
   };
 }
-{
-  const base = orPaid;
-  orPaid = function (game, v) { if (v && v.fid && !nhMark(game.profile, 'w' + v.fid)) return; return base.apply(this, arguments); };
-}
-// (a friend) the win was on this screen and no pay came with it
-function nhOwnPay(game, N, now) {
-  const O = N.orWin; if (!O || (!now && performance.now() - O.at < NHAND.late)) return; N.orWin = null;
-  if (!nhGot(game.profile).includes('w' + O.v.fid)) { netNote('paid itself'); orPaid(game, O.v); }
-}
-
-// ---- THE WHOLE FIGHT, in the host's pictures
-const nhR = v => Math.round(v * 1000) / 1000;
-// (only what is plain numbers: a status may point at who left it)
-function nhStatus(st) {
-  const o = {}; for (const k in st || {}) { const v = st[k]; if (typeof v === 'number') { if (v > 0) o[k] = Math.round(v); } else if (v && typeof v === 'object' && v.t > 0) { const q = {}; for (const j in v) if (typeof v[j] === 'number' || typeof v[j] === 'boolean') q[j] = typeof v[j] === 'number' ? nhR(v[j]) : v[j]; o[k] = q; } }
-  return o;
-}
-function nhFight(game, w) {
-  const R = w.oraid, m = w.orBoss, N = game.net, now = performance.now(), F = { fid: R.fid, ph: R.ph, t: Math.round(R.ph === 'fight' ? now - R.t0 : R.won || 0), rage: R.rage ? 1 : 0, addT: Math.round(R.addT || 0), h: {}, ow: {} };
-  if (R.ph === 'fight' && m && !m.dead) {
-    const H = m.orSh; F.b = { x: Math.round(m.x), y: Math.round(m.y), d: m.dir, hp: nhR(m.hp / m.maxHp), sh: H ? [nhR((m.shield || 0) / H.max), Math.round(H.grow), H.up ? 1 : 0] : null, owe: m.orOwe || 0, scr: m.orScr || 0, wait: Math.round(m.scrWait || 0), st: nhStatus(m.status) };
-    F.a = w.actors.filter(a => a.raidAdd && !a.dead && !a.remove && a.hp > 0).map(a => [Math.round(a.x), Math.round(a.y), nhR(a.hp / a.maxHp)]);
+function lartStart(world, a, id, parts) {
+  const now = performance.now(), L = layerPal(a), A = LART_BY[id], cols = parts.map(c => (ELEMENTS[(cardSpell(c) || {}).el] || {}).col || '#ffd23f');
+  a.lart = { id, t0: now, fp: lartFP(a), lances: [], n: 0, cards: id === 'ground' ? parts : null, swords: id === 'crown' || id === 'ground' ? (id === 'ground' ? parts : [0, 1, 2]).map((_, i) => ({ i, mode: 'rest', u: 0, trail: [], cool: 0, intro: now + i * 90 })) : null, cool: [0, 0, 0] };
+  if (id === 'great') {   // the Big Sword, as C once made it: the fusion card's power is its fuel (it does not spend the card)
+    const fuel = a.lart.fp * LA.great;
+    a.fsword = { fuel, max: fuel, t0: now, mode: 'rest', wait: BIGSWORD.fuse + 200, trail: [], name: (a.fusion && a.fusion.name) || 'Fusion' };
+    world.rings.push({ x: a.x, y: a.y - 40, r: 22, t: -BIGSWORD.fuse, col: L.mote }, { x: a.x, y: a.y, r: 34, t: -BIGSWORD.fuse - 80, col: L.bloom });
   }
-  for (const h of orHeroes(game, w)) {
-    const a = h.a; F.h[h.pid] = { nm: h.name, dmg: Math.round((R.dmg && R.dmg[h.pid]) || 0), hp: a.dead ? 0 : nhR(a.hp / Math.max(1, a.maxHp)), mp: nhR((a.mp || 0) / Math.max(1, a.maxMp || 1)), x: Math.round(a.x), y: Math.round(a.y), cds: (a.cds || []).map(c => Math.round(c || 0)), lc: Math.round(a.layerCd || 0), fu: a.fusionUsed ? 1 : 0, hush: Math.round(a.hushT || 0), st: nhStatus(a.status) };
+  world.spellName = { str: A.name, word: A.name, tag: `FUSION ×${parts.length + 1} · LAYER ART`, col: '#ffd23f', cols, t: 1800, life: 1800, team: a.team, big: true, cannon: 0, layerA: true };
+  if (typeof SFX !== 'undefined' && SFX.cast) SFX.cast();
+}
+
+// ---- every frame of the Layer (layerswords.js layerSwordsTick, which the game already runs for the hero)
+{
+  const base = layerSwordsTick;
+  layerSwordsTick = (world, a, dt) => {
+    const r = base(world, a, dt);
+    try { if (a.lart) lartTick(world, a, dt); } catch (e) { console.warn('layer art', e); a.lart = null; }
+    return r;
+  };
+}
+// CARD PROTECTION's speed: a step up for every third attack
+const lartRate = A => Math.min(LA.rate.max, 1 + LA.rate.step * Math.floor((A.n || 0) / LA.rate.every));
+function lartTick(world, a, dt) {
+  const A = a.lart;
+  if (!(a.transcend > 0) || a.dead) { if (A.id === 'great') a.fsword = null; a.lart = null; return; }
+  const now = performance.now(), L = layerPal(a);
+  A.cool = A.cool.map(c => Math.max(0, c - dt));
+  // lances in flight: they land after their flight and deal their share
+  A.lances = A.lances.filter(B => { B.t += dt; if (!B.hit && B.t >= B.delay + LBEAM.fly) { B.hit = true; if (!B.foe.dead) dealDamage(world, a, B.foe, { base: A.fp * LA.lance, el: L.dmg, spell: true, plain: true, pop: 90 }); } return B.t < B.delay + LBEAM.fly + LBEAM.fade; });
+  if (!A.swords) return;
+  for (const s of A.swords) {
+    s.cool = Math.max(0, s.cool - dt);
+    if (s.mode !== 'fly') continue;
+    s.u += dt / LA.fly * (A.id === 'ground' ? Math.sqrt(lartRate(A)) : 1);
+    if (!s.hit && s.u >= 0.45) { s.hit = true; if (s.foe && !s.foe.dead) dealDamage(world, a, s.foe, { base: A.fp * (A.id === 'ground' ? LA.ground * 3 / A.swords.length : LA.crown), el: L.dmg, spell: true, plain: true, pop: 90 }); }
+    const q = lartSwordPos(a, s, now); s.trail.unshift(q); s.trail.length = Math.min(s.trail.length, LA.trail);
+    if (s.u >= 1) Object.assign(s, { mode: 'rest', trail: [], foe: null, cool: A.id === 'ground' ? LA.groundCool / lartRate(A) : 0 });
   }
-  // (one who is out for a moment keeps their place on the board)
-  for (const pid in R.dmg || {}) if (!F.h[pid] && R.dmg[pid] > 0) F.h[pid] = { nm: (R.names || {})[pid] || '', dmg: Math.round(R.dmg[pid]) };
-  for (const G of netGuestList(game)) if (G.rw.length) F.ow[G.gid] = G.rw.slice(-NHAND.owed);
-  for (const gid in N.mem || {}) if (N.mem[gid].rw && N.mem[gid].rw.length) F.ow[gid] = N.mem[gid].rw.slice(-NHAND.owed);
-  return F;
+  if (A.id === 'ground') {   // a foe that comes near is met by a resting card, one at a time
+    if (A.swords.some(s => s.mode === 'fly' && s.u < 0.3)) return;
+    const foes = lartFoes(world, a, LA.groundR); if (!foes.length) return;
+    const s = A.swords.find(s => s.mode === 'rest' && !s.cool && !(s.intro > now - 380)); if (!s) return;
+    const was = lartRate(A); A.n++; lartLaunch(a, s, foes[s.i % foes.length], now);
+    if (lartRate(A) > was) { world.rings.push({ x: a.x, y: a.y, r: 20, t: 0, col: '#ffd23f' }); if (A.n % 9 === 0) floatText(world, a.x, a.y - 74, `CARDS ×${lartRate(A).toFixed(1)}`, '#ffe9a8', 8); }
+  }
 }
-const nhGiving = game => { const N = game.net, w = game.world; return !!(N && N.role === 'host' && N.oraid && w && w.oraid && w.oraid.ph === 'fight' && Object.keys(N.guests).length); };
+// a blow landed (combat.js calls fireLayerBeams once for each basic attack while LAYERED)
 {
-  const base = netSnapshot;
-  netSnapshot = (game, w) => {
-    const N = game.net; netTry('numbers', () => { for (const G of netGuestList(game)) nhStamp(G.rw); });
-    const S = base(game, w);
-    netTry('the fight', () => {
-      const R = w && w.oraid; if (!S || S.away || !N.oraid || !R) return;
-      if (S.or && R.fid) S.or.fid = R.fid;
-      const now = performance.now(), give = !!(N.brb && nhGiving(game)); if (give) S.give = 1;
-      if (R.ph === 'wait' || !Object.keys(N.guests).length || (!give && now - (R.fsAt || 0) < NHAND.every)) return;
-      R.fsAt = now; S.ofs = nhFight(game, w);
-    });
-    return S;
-  };
-}
-{
-  const base = netGuestSnap;
-  netGuestSnap = (game, N, s) => {
-    const r = base(game, N, s); if (!r || !s) return r;
-    if (s.ofs) N.ofs = s.ofs;
-    if (s.give) N.giveAt = N.giveAt || performance.now(); else if (!s.away) N.giveAt = 0;
-    netTry('the win', () => {
-      const V = s.or; if (!V) return;
-      if (V.ph === 'won' && V.fid && N.orWinFid !== V.fid && V.names && V.names[N.gid]) { N.orWinFid = V.fid; N.orWin = { at: performance.now(), v: { ms: V.won, n: Object.keys(V.names).length, dmg: Math.round((V.dmg && V.dmg[N.gid]) || 0), x: ORAID.hpX, fid: V.fid } }; }
-      nhOwnPay(game, N);
-    });
+  const base = fireLayerBeams;
+  fireLayerBeams = (world, a) => {
+    const r = base(world, a), A = a.lart; if (!A) return r;
+    try {
+      const now = performance.now();
+      if (A.id === 'halo') {
+        const foes = lartFoes(world, a, LBEAM.range).slice(0, 3); if (!foes.length) return r;
+        for (let i = 0, k = 0; i < 3; i++) { if (A.cool[i] > 0) continue; A.cool[i] = LA.lanceCool; const h = haloPoint(a, i, now); A.lances.push({ i, t: 0, delay: k * 55, x0: h.x, y0: h.y, foe: foes[k % foes.length], hit: false }); k++; }
+      } else if (A.id === 'crown') {
+        const foes = lartFoes(world, a, LSWORD.range).slice(0, 3); if (!foes.length) return r;
+        A.swords.forEach((s, k) => { if (s.mode === 'fly') return; lartLaunch(a, s, foes[k % foes.length], now); s.u = -k * 0.12; });
+      }
+    } catch (e) { console.warn('layer art', e); }
     return r;
   };
 }
+// where a sword waits: fanned over the head (the crown), or the fused cards side by side above it (Card Protection)
+// (a hero with a title wears its plate over the head: the cards float above it, not behind it)
+const lartTitleLift = a => { const G = window.GAME, pr = G && G.world && a === G.world.player && G.profile; return pr && pr.title && typeof TITLE_BY !== 'undefined' && TITLE_BY[pr.title] ? 19 : 0; };
+function lartRest(a, i, now, id) {
+  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * 14, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - 24 - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
+  // the crown: fanned round the back of the head, pointing out, drawn behind the hero (lartDrawBehind) so the head, the Layer's
+  // buff tile and a title badge stay on top and readable
+  const th = (i - 1) * 0.55, cy = a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) * 0.72;
+  return { x: a.x + Math.sin(th) * 15, y: cy - Math.cos(th) * 15 + Math.sin(now / 380 + i * 2) * 1.2, rot: th + Math.PI };   // (blades out, hilts to the head)
+}
+function lartLaunch(a, s, foe, now) { const r = lartRest(a, s.i, now, a.lart.id); Object.assign(s, { mode: 'fly', foe, u: 0, sx: r.x, sy: r.y, side: s.i % 2 ? 1 : -1, hit: false, trail: [] }); }
+// a flying sword's place on its loop: out through the foe and a little past, round and home (layerswords.js lswordPos)
+function lartSwordPos(a, s, now) {
+  const r = lartRest(a, s.i, now, a.lart.id); if (s.u < 0) return { x: r.x, y: r.y };
+  const o = s.foe, t = o ? lartAim(o) : r, dx = t.x - s.sx, dy = t.y - s.sy, len = Math.hypot(dx, dy) || 1, ax = dx / len, ay = dy / len, L = (len + 14) / 2, W = Math.max(10, L * 0.45) * s.side;
+  const th = s.u * Math.PI * 2, cx = s.sx + ax * L, cy = s.sy + ay * L, home = Math.max(0, s.u - 0.8) / 0.2;
+  const x = cx - ax * L * Math.cos(th) - ay * W * Math.sin(th), y = cy - ay * L * Math.cos(th) + ax * W * Math.sin(th);
+  return { x: x + (r.x - s.sx) * home, y: y + (r.y - s.sy) * home };
+}
 
-// ---- THE NEXT HUNTER goes on from it
-// before this hunter's game starts again as the host: what was still on its way to them is theirs now (onlineraid.js orTake)
-function nhBeforeTake(game, N, rs) {
-  netTry('own rewards', () => {
-    const L = N.ofs && N.ofs.ow && N.ofs.ow[N.gid]; if (L && L.length) { const ack = N.ack; netRewards(game, game.world, L); N.ack = Math.max(ack, N.ack); }
-    nhOwnPay(game, N, true);
+// ---- drawing: over the hero (with the Layer's own swords and halo, drawn late), and the crown behind them
+{
+  const base = drawLayerSwords;
+  drawLayerSwords = (a, now) => { const r = base(a, now); try { if (a.lart) lartDraw(a, now); } catch (e) { console.warn('layer art', e); } return r; };
+}
+{
+  const base = transcendAura;
+  transcendAura = (a, y, behind) => {
+    if (behind && a.lart && a.lart.id === 'crown' && a.transcend > 0 && !a.dead) try { lartDrawCrown(a, performance.now()); } catch (e) {}
+    return base(a, y, behind);
+  };
+}
+function lartDraw(a, now) {
+  const A = a.lart, P = layerPal(a);
+  if (A.id === 'halo') {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) {   // the three lights on the halo, dimmed while they recharge
+      const h = haloPoint(a, i, now), ready = 1 - A.cool[i] / LA.lanceCool, al = (0.3 + 0.7 * ready) * (0.75 + 0.25 * Math.sin(now / 200 + i * 2));
+      const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, 4); g.addColorStop(0, `rgba(255,255,255,${0.9 * al})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(h.x - 4, h.y - 4, 8, 8);
+      if (ready >= 1) { ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(h.x - 0.5), Math.round(h.y - 0.5), 1, 1); }
+    }
+    for (const B of A.lances) {   // a lance of light streaks from its light to the foe, then fades with a small flash where it struck
+      const e = B.t - B.delay; if (e < 0) continue; const t = lartAim(B.foe), k = Math.min(1, e / LBEAM.fly), f = e > LBEAM.fly ? 1 - (e - LBEAM.fly) / LBEAM.fade : 1;
+      const hx = B.x0 + (t.x - B.x0) * k, hy = B.y0 + (t.y - B.y0) * k;
+      for (const [w, col] of [[4, `rgba(${P.glow},${0.3 * f})`], [2, `rgba(${P.glow},${0.8 * f})`], [1, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(B.x0, B.y0); ctx.lineTo(hx, hy); ctx.stroke(); }
+      if (e >= LBEAM.fly) { const r = 3 + 7 * (1 - f), g = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, r); g.addColorStop(0, `rgba(255,255,255,${0.75 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(t.x - r, t.y - r, r * 2, r * 2); }
+    }
+    ctx.restore(); return;
+  }
+  if (!A.swords) return;
+  const im = lswordArt(a.layerEl || 'holy');
+  for (const s of A.swords) {
+    const k = s.intro ? Math.max(0, Math.min(1, (now - s.intro) / 380)) : 1;
+    if (s.mode === 'fly' && s.u >= 0) {
+      const q = lartSwordPos(a, s, now), nx = lartSwordPos(a, { ...s, u: Math.min(1, s.u + 0.03) }, now), rot = Math.atan2(nx.y - q.y, nx.x - q.x) + Math.PI / 2;
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+      for (let i = 1; i < s.trail.length; i++) { ctx.strokeStyle = `rgba(${P.glow},${0.4 * (1 - i / s.trail.length)})`; ctx.lineWidth = 2.5 * (1 - i / s.trail.length) + 0.5; ctx.beginPath(); ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y); ctx.lineTo(s.trail[i].x, s.trail[i].y); ctx.stroke(); }
+      ctx.restore();
+      if (A.cards) lcardBlit(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
+    } else if (A.id !== 'crown') {   // (the crown's resting swords are drawn behind the hero: lartDrawCrown)
+      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - 8, p.y - 8, 16, 16); ctx.restore();
+      if (A.cards) lcardBlit(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), 1, now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
+    }
+  }
+}
+
+function lartDrawCrown(a, now) {
+  const A = a.lart, P = layerPal(a), im = lswordArt(a.layerEl || 'holy');
+  for (const s of A.swords || []) {
+    if (s.mode === 'fly' && s.u >= 0) continue;
+    const k = s.intro ? Math.max(0, Math.min(1, (now - s.intro) / 380)) : 1, r = lartRest(a, s.i, now, 'crown'), from = { x: a.x, y: a.y - 20 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8); g.addColorStop(0, `rgba(${P.glow},${0.3 * k})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - 8, p.y - 8, 16, 16); ctx.restore();
+    swordBlit(im, p.x, p.y, r.rot, k, 0.8, 1);
+  }
+}
+
+// ---- the slot on the LAYER tab: a button at the foot of the element list (↓ from the last element reaches it)
+const LART_BTN = () => ({ x: PAGE_L.x + 34, y: 305, w: PAGE_L.w - 68, h: 16 });
+{
+  const base = updateLayerTab;
+  updateLayerTab = (game, m) => {
+    const n = LAYER_ROWS.length, B = LART_BTN();
+    if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; m.cur = n; m.col = 0; game.openMenu(lartMenu(m)); return; }
+    if (!m.col) {
+      if (m.cur === n) {   // on the button: the keys are its own
+        const k = navInput();
+        if (k.u) m.cur = n - 1; else if (k.d) m.cur = 0; else if (k.ok) { consume(...KEYS_OK); game.openMenu(lartMenu(m)); }
+        return;
+      }
+      if (m.cur === n - 1 && hit('ArrowDown', 'KeyS')) { consume('ArrowDown', 'KeyS'); m.cur = n; return; }
+      if (m.cur === 0 && hit('ArrowUp', 'KeyW')) { consume('ArrowUp', 'KeyW'); m.cur = n; return; }
+    }
+    return base(game, m);
+  };
+  const dl = drawLayerPage;
+  drawLayerPage = (game, m, now) => {
+    const n = LAYER_ROWS.length, cur = m.cur; if (cur === n) m.cur = -1;   // (no element row lit while the button is chosen)
+    try { dl(game, m, now); } finally { m.cur = cur; }
+    const B = LART_BTN(), A = LART_BY[lartSlot(game.profile)];
+    popupButton({ ...B, label: `LAYER ART · ${A.name}`, col: '#ffd27a', primary: cur === n }, now);
+  };
+  // (while the button is chosen the page beside it keeps showing the equipped layer's mastery)
+  const ds = drawLayerSkillsPage;
+  drawLayerSkillsPage = (game, m, now) => {
+    const cur = m.cur; if (cur === LAYER_ROWS.length) m.cur = Math.max(0, LAYER_CHOICES.indexOf(game.profile.layerChoice));
+    try { ds(game, m, now); } finally { m.cur = cur; }
+  };
+}
+
+// ---- the LAYER ART list (its own screen; Esc goes back to the LAYER tab)
+const LART_W = { x: 40, y: 30, w: 560, h: 300 };
+const lartRow = i => ({ x: LART_W.x + 166, y: LART_W.y + 58 + i * 34, w: 360, h: 30 });
+function lartMenu(back) { const pr = GAME.profile, i = LART.findIndex(x => x.id === lartSlot(pr)); return { type: 'lart', cur: Math.max(0, i), back, t: 0, confirm: null, say: null }; }
+function lartSay(m, s, col) { m.say = { s, col: col || '#ffe9a8', t: performance.now() }; }
+function updateLartMenu(game, m, dt) {
+  m.t += dt; const pr = game.profile, L = lartOf(pr), k = navInput(), n = LART.length;
+  if (k.back && m.t > 120) { consume(...KEYS_BACK); game.openMenu(m.back || inventoryMenu()); return; }
+  if (k.u) { m.cur = (m.cur + n - 1) % n; m.confirm = null; }
+  if (k.d) { m.cur = (m.cur + 1) % n; m.confirm = null; }
+  let ok = k.ok;
+  for (let i = 0; i < n; i++) { const R = lartRow(i); if (clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; if (m.cur === i) ok = true; else { m.cur = i; m.confirm = null; ok = true; } } }
+  if (!ok) return;
+  const A = LART[m.cur];
+  if (L.own[A.id]) { if (L.slot !== A.id) { L.slot = A.id; game.save(); lartSay(m, `${A.name} is in the slot`, '#8fffb0'); } else lartSay(m, `${A.name} is already in the slot`); m.confirm = null; return; }
+  const have = pr.rtok || 0;
+  if (have < A.price) { lartSay(m, `${A.name} costs ${A.price} R · you have ${have} R (clear online raids for more)`, '#ff9a8a'); m.confirm = null; return; }
+  if (m.confirm !== A.id) { m.confirm = A.id; lartSay(m, `Press again to buy ${A.name} for ${A.price} R`); return; }
+  pr.rtok = have - A.price; L.own[A.id] = true; L.slot = A.id; m.confirm = null; game.save();
+  lartSay(m, `${A.name} is yours and in the slot · ${pr.rtok} R left`, '#8fffb0');
+}
+// the slot's picture: the hero with the chosen art, drawn by the art's own pieces at 2x
+function lartPreview(game, id, S, now) {
+  const pr = game.profile, w = game.world, base = w && w.player;
+  ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + 96); ctx.scale(2, 2);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
+  const a = Object.assign({}, base || {}, { x: 0, y: 0, z: 0, h: 28, scale: 1, transcend: 1, layerEl: (base && base.layerEl) || pr.layerChoice || 'holy', kind: 'player' });
+  if (id === 'oma') { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = 'rgba(255,210,122,0.75)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.ellipse(0, 1, 26, 10, 0, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + now / 2400; ctx.fillStyle = i % 2 ? '#ffd27a' : '#b884ff'; ctx.fillRect(Math.round(Math.cos(an) * 26) - 0.5, Math.round(1 + Math.sin(an) * 10) - 0.5, 1.4, 1.4); } ctx.restore(); }
+  if (id === 'crown') for (let i = 0; i < 3; i++) { const r = lartRest(a, i, now, id); swordBlit(lswordArt(a.layerEl), r.x, r.y, r.rot, 1, 0.8, 1); }   // (behind the hero, as in the field)
+  try { drawPlayerPreview(pr.cls, pr.look, null, 'idle', 2, 0, 0, 1, now); } catch (e) {}
+  try { drawLayerHalo(a, now); } catch (e) {}
+  const im = lswordArt(a.layerEl);
+  if (id === 'halo') { const P = layerPal(a); ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 3; i++) { const h = haloPoint(a, i, now), e = (now + i * 160) % 1100, k = Math.min(1, e / 140), f = e > 140 ? Math.max(0, 1 - (e - 140) / 300) : 1, tx = 19 + (i - 1) * 2, ty = -8 + (i - 1) * 7, hx = h.x + (tx - h.x) * k, hy = h.y + (ty - h.y) * k;
+      for (const [lw, col] of [[2, `rgba(${P.glow},${0.5 * f})`], [0.8, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(hx, hy); ctx.stroke(); }
+      if (k >= 1 && f > 0) { const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 4); g.addColorStop(0, `rgba(255,255,255,${0.8 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(tx - 4, ty - 4, 8, 8); } }
+    ctx.restore(); }
+  if (id === 'ground') { const F = fusionParts(base && base.fusion).slice(0, LA.most), D3 = (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3), cs = F.length > 1 ? F : D3; a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lcardBlit(c, r.x, r.y, r.rot, 1, 1, now); }); }   // (your fusion's cards; with none ready, three from your deck)
+  if (id === 'great') { const r = bigRest(a, now); swordBlit(im, r.x, r.y, 0, 1, BIGSWORD.scale, Math.cos(now / 900)); }
+  ctx.restore();
+}
+function drawLartMenu(game, m, now) {
+  const pr = game.profile, L = lartOf(pr), B = LART_W;
+  ctx.fillStyle = 'rgba(14,8,4,0.75)'; ctx.fillRect(0, 0, VW, VH); drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle('LAYER ART', VW / 2, B.y + 22, 13, now);
+  text('The art in this slot fires when your Layer would trigger One Man Army', VW / 2, B.y + 38, '#f0e6d2', 7.5);
+  // the slot, with the chosen row's art in it
+  const S = { x: B.x + 34, y: B.y + 58, w: 110, h: 150 }, A = LART[m.cur];
+  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.fill();
+  ctx.save(); ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1.4; ctx.setLineDash([4, 3]); rrect(ctx, S.x + 0.5, S.y + 0.5, S.w - 1, S.h - 1, 6); ctx.stroke(); ctx.restore();
+  lartPreview(game, A.id, S, now);
+  text(A.name, S.x + S.w / 2, S.y + S.h - 28, '#ffe9a8', 8.5);
+  text(L.slot === A.id ? 'in the slot' : L.own[A.id] ? 'yours · Enter: use' : `${A.price} R`, S.x + S.w / 2, S.y + S.h - 15, L.slot === A.id ? '#8fffb0' : '#f0e6d2', 7.5);
+  // the arts
+  LART.forEach((x, i) => {
+    const R = lartRow(i), sel = i === m.cur, inSlot = L.slot === x.id, own = !!L.own[x.id], hov = mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h;
+    ctx.fillStyle = sel ? 'rgba(255,215,120,0.18)' : hov ? 'rgba(255,215,120,0.1)' : i % 2 ? 'rgba(0,0,0,0.14)' : 'rgba(0,0,0,0.26)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
+    if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke(); }
+    text(x.name, R.x + 10, R.y + 10, inSlot ? '#ffe9a8' : '#f4ecd8', 8.5, 'left');
+    text(x.d, R.x + 10, R.y + 22, '#e0d6bf', 7, 'left');
+    const rs = inSlot ? 'in slot' : own ? 'owned' : m.confirm === x.id ? 'buy?' : `${x.price} R`, rc = inSlot ? '#ffd23f' : own ? '#8fffb0' : m.confirm === x.id ? '#ffd27a' : '#ffe9a8';
+    text(rs, R.x + R.w - 10, R.y + 15, rc, 8, 'right');
+    if (!own && typeof drawRTok === 'function') drawRTok(R.x + R.w - 22 - textW(rs, 8), R.y + 15, 10);
   });
-  if (!N.ofs) return;
-  rs.me = N.gid; rs.fs = Object.assign({}, N.ofs, { ow: Object.assign({}, N.ofs.ow) }); delete rs.fs.ow[N.gid];
-  // (the clock stood still while nobody led the fight)
-  if (rs.ph === 'fight' && N.ofs.ph === 'fight') { rs.t = N.or && N.or.t ? N.or.t : N.ofs.t; if (rs.frac === 1 && N.ofs.b) rs.frac = N.ofs.b.hp; }
+  text(`You have ${pr.rtok || 0} R  ·  R tokens come from online raid clears`, B.x + 166 + 180, B.y + 58 + LART.length * 34 + 6, '#ffe9a8', 7.5);
+  const sy = B.y + B.h - 34, say = m.say && performance.now() - m.say.t < 2600 ? m.say : null;
+  if (say) { const w = textW(say.s, 7.5) + 20; ctx.fillStyle = 'rgba(40,26,14,0.96)'; rrect(ctx, VW / 2 - w / 2, sy - 7, w, 14, 7); ctx.fill(); ctx.strokeStyle = hexA(say.col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, VW / 2 - w / 2 + 0.4, sy - 6.6, w - 0.8, 13.2, 7); ctx.stroke(); text(say.s, VW / 2, sy, say.col, 7.5); }
+  else text('One art fits the slot · arts you own can be swapped in any time, free', VW / 2, sy, '#d8cfb8', 7.5);
+  text('↑↓ choose · Enter: put in the slot (or buy) · Esc: back', VW / 2, B.y + B.h - 18, '#d8cfb8', 7);
 }
-{
-  const base = orEnterRoom;
-  orEnterRoom = function (game, rs) {
-    const r = base.apply(this, arguments), R = game.world && game.world.oraid;
-    if (R && rs && rs.fs) R.carry = { fs: rs.fs, me: rs.me, h: rs.ph === 'fight' ? Object.assign({}, rs.fs.h) : {}, ow: rs.fs.ow || {} };
-    return r;
-  };
-}
-// each hunter as they were: by their player number, else by name (the old host has a new number now)
-function nhMine(C, pid, name) {
-  const L = C.h; if (!L) return null; let k = pid === 'h' ? C.me : pid; if (!(L[k] && L[k].nm === name)) k = Object.keys(L).find(q => L[q].nm === name && (q === 'h' || !/^g/.test(pid) || !L[pid]));
-  const E = k && L[k]; if (!E) return null; delete L[k]; return E;
-}
-function nhHero(w, h, E, up) {
-  const a = h.a, R = w.oraid; if (E.dmg && R.dmg) R.dmg[h.pid] = Math.max(R.dmg[h.pid] || 0, E.dmg);
-  if (E.hp == null) return;
-  a.mp = Math.round(a.maxMp * (E.mp || 0)); if (Array.isArray(E.cds) && a.cds) a.cds = a.cds.map((c, i) => Math.max(c || 0, E.cds[i] || 0));
-  if (E.lc) { a.layerCd = Math.max(a.layerCd || 0, E.lc); a.layerCdMax = Math.max(a.layerCdMax || 0, a.layerCd); } if (E.fu) a.fusionUsed = true;
-  a.status = Object.assign(a.status || {}, JSON.parse(JSON.stringify(E.st || {}))); if (E.hush > 0) a.hushT = E.hush;
-  orPlace(w, h, E.x, E.y);
-  const hp = up && !(E.hp > 0) ? 0.3 : E.hp;
-  if (hp > 0) { a.hp = Math.max(1, Math.round(a.maxHp * hp)); a.invuln = Math.max(a.invuln || 0, NFEEL.safe); }
-  else { Object.assign(a, { hp: 0, dead: true, state: 'dead', status: {}, hushT: 0 }); setAnim(a, 'die'); }
-}
-{
-  const base = orStartFight;
-  orStartFight = function (game, w, heroes, Z) {
-    const r = base.apply(this, arguments), R = w.oraid, C = R.carry, F = C && C.fs;
-    R.fid = (Z && F && F.fid) || netRnd() + netRnd();
-    if (!Z || !F || !F.b) { R.carry = null; return r; }
-    netTry('carry on', () => {
-      const m = w.orBoss, b = F.b, q = findOpen(w, b.x, b.y);
-      m.x = q.x; m.y = q.y; if (b.d != null) m.dir = b.d; m.hp = Math.max(1, Math.round(m.maxHp * clamp(b.hp, 0, 1)));
-      m.orOwe = b.owe; m.orScr = b.scr; m.scrWait = Math.max(3000, b.wait || 0); m.status = Object.assign(m.status || {}, b.st);
-      if (b.sh) { if (m.passives) delete m.passives.barrier; const max = Math.max(1, Math.round(m.maxHp * ORSH.size)); m.orSh = { max, grow: b.sh[1], up: !!b.sh[2] }; m.shield = Math.round(max * clamp(b.sh[0], 0, 1)); }
-      if (F.rage) { R.rage = true; m.atk *= 2; m.kitHaste = RAID.haste * 1.5; }
-      R.addT = Math.max(5000, F.addT || ORAID.adds);
-      for (const [x, y, hp] of F.a || []) { const n = w.actors.length; const o = ORAID.nAdds; ORAID.nAdds = 1; try { orAdds(game, w, m, 0); } finally { ORAID.nAdds = o; } const a = w.actors[n]; if (a) { const s = findOpen(w, x, y); a.x = s.x; a.y = s.y; a.hp = Math.max(1, Math.round(a.maxHp * hp)); } }
-      // (with nobody left standing, as the one who was has gone: everyone gets up again)
-      const L = heroes.map(h => [h, nhMine(C, h.pid, h.name)]), up = !L.some(([, E]) => !E || E.hp == null || E.hp > 0);
-      for (const [h, E] of L) if (E) nhHero(w, h, E, up);
-    });
-    return r;
-  };
-}
-{
-  const base = netGuestJoined;
-  netGuestJoined = (game, gid, prof) => {
-    const r = base(game, gid, prof);
-    netTry('carried', () => {
-      const w = game.world, R = w && w.oraid, C = R && R.carry, G = game.net && game.net.guests[gid]; if (!C || !G) return;
-      const E0 = C.fs.h && C.fs.h[gid], ow = C.ow[gid];
-      if (ow && E0 && E0.nm === netName(prof)) { delete C.ow[gid]; for (const e of ow) { G.rwSeq++; G.rw.push(Object.assign({}, e, { n: G.rwSeq })); } }
-      // (in late, the fight already on: the old host coming back as a friend)
-      if (R.ph !== 'fight') return; const E = nhMine(C, gid, netName(prof)), a = netGuestActor(w, gid); if (E && a) nhHero(w, { pid: gid, a, G, name: netName(prof) }, E, false);
-    });
-    return r;
-  };
-}
-{ const base = orBackToRoom; orBackToRoom = function (game, w) { if (w.oraid && w.oraid.carry) w.oraid.carry.h = {}; return base.apply(this, arguments); }; }
+MAIN_MENU_UPDATE.lart = (g, m2, d) => updateLartMenu(g, m2, d);
+MAIN_MENU_DRAW.lart = (g, m2, t) => drawLartMenu(g, m2, t);
 
-// ---- THE HOST PUTS THE GAME AWAY: the server is told too, so it lets the next hunter have the room
-document.addEventListener('visibilitychange', () => {
-  const game = window.GAME, N = game && game.net; if (!N || N.role !== 'host' || N.taken) return;
-  netTry('hand over', () => {
-    if (document.hidden) { if (nhGiving(game)) { N.gave = true; navigator.sendBeacon(srvUrl('net/' + netKeyed('raidgive?room=' + N.room + '&on=1'))); } }
-    else if (N.gave) { N.gave = false; netApi('raidgive?room=' + N.room + '&on=0', {}).catch(() => {}); }
+;
+// ==== js/msgfeed.js ====
+'use strict';
+// THE CORNER FEED (2026-12-09, the user: "words appearing on screen for everything is there a better option", then picked A
+// "with ligned up icons"): out in the world, messages no longer show as lines across the top. They go to a small feed in the
+// bottom-right corner (where the log's feed was, gamelog.js): at most two rows, each a little icon on a dark plate and one short
+// line, every icon in one column, and a row fades after about two seconds. The same words again count up (x2) instead of adding
+// a row. Inside a menu, messages still show at the top as before (they answer what you just did there); guidance toasts
+// (calmpop.js calmPriorityToast: Grandpa's errand, First Steps) keep their place at the top; the hub keeps its news strip.
+// SETTINGS > POP-UPS: Corner (the new default), Few, All. The full history is still the log (X).
+const MSGF = { life: 2000, fade: 400, max: 2, w: 210, rowH: 14, size: 7.5, items: [],
+  // the game's own item icons (the 'items' sheet), picked by the words; the first match wins
+  icons: [
+    [/soul/i, 83], [/\bcards?\b|summon/i, 155], [/\b(coins?|gold|sold|bought)\b|\+\d[\d,]* ?G\b/i, 81],
+    [/harvest|crops?\b|plant|seeds?\b|water|farm|milk|eggs?\b|wool|ripe|tilled/i, 143], [/\b(pets?|hound|wolf|dog|drake|bone)\b/i, 140],
+    [/\blevel\b|\bLv\b|\bexp\b|\bXP\b/i, 138], [/cave|grotto|hollow|door|\bkey\b|ruins/i, 151],
+    [/defeat|boss|monster|elite|black hole|invad|fight|slain|hunt/i, 12], [/crystal|\bore\b|\bgems?\b|mined|gather/i, 86],
+    [/\bheal|\bHP\b|revive|potion/i, 125], [/mail|letter|goddess/i, 133], [/quest|task|challenge|✔|done|found/i, 82]],
+  icon0: 133 };
+const msgfOn = () => (SET.popups || 'feed') === 'feed';
+// (a save from before the corner feed had 'few', the old default: moved to the new default once; a later choice stays)
+if (!SET.feedV) { SET.feedV = 1; if (!SET.popups || SET.popups === 'few') SET.popups = 'feed'; try { setSave(); } catch (e) {} }
+{ const R = SET_ROWS.find(R => R.id === 'popups');
+  if (R) { R.steps = ['feed', 'few', 'all']; R.label = v => (v === 'all' ? 'All' : v === 'few' ? 'Few  (top line)' : 'Corner  (calm)'); } }
+const msgfIcon = s => { for (const [re, i] of MSGF.icons) if (re.test(s)) return i; return MSGF.icon0; };
+function msgfPush(str, col) {
+  const s = String(str), now = performance.now(), L = MSGF.items, same = L.find(e => e.s === s && now - e.t < MSGF.life + MSGF.fade);
+  if (same) { same.n++; same.t = now; same.c = col || same.c; return; }
+  L.push({ s, c: col === 'rainbow' ? '#ffd23f' : col || '#fff', i: msgfIcon(s), n: 1, t: now, y: null, x: 14 });
+  // (a third row: the oldest goes at once, fading out over a short moment)
+  while (L.length > MSGF.max) L.shift();
+}
+// the toasts: a new one, out in the world with no menu open, goes to the feed; the guidance ones stay up top
+{ const base = drawToasts; drawToasts = dt => {
+  const G = window.GAME; if (!G || !G.toasts) return base(dt);
+  const feed = msgfOn() && G.scene === 'world' && !G.menu;
+  const prio = t => t.calmPrio === true || (t.calmPrio == null && typeof CALM_PRIO !== 'undefined' && CALM_PRIO.words.has(String(t.str)));
+  for (const t of G.toasts) if (!t.fed) { t.fed = 1; if (feed && !prio(t)) { t.feed = 1; msgfPush(t.str, t.col); } }
+  if (!G.toasts.some(t => t.feed)) return base(dt);
+  // (the ones sent to the feed are not drawn up top: they age out quietly, the rest are drawn as before)
+  const quiet = G.toasts.filter(t => t.feed); G.toasts = G.toasts.filter(t => !t.feed);
+  try { base(dt); } finally { G.toasts = G.toasts.concat(quiet.filter(t => (t.t += dt || 0) < 3000)); }
+}; }
+// the feed itself, in the log feed's place (the log's own feed of passive lines is not drawn while the corner feed is on)
+{ const base = drawLogFeed; drawLogFeed = (game, now) => {
+  if (!msgfOn()) return base(game, now);
+  const w = game.world; if (!game.profile || !w || game.menu || game.scene !== 'world') return;
+  const t = performance.now(), L = MSGF.items = MSGF.items.filter(e => t - e.t < MSGF.life + MSGF.fade); if (!L.length) return;
+  // (on a phone the corner is under ATTACK, LAYER and the spells: the feed sits left of the buttons, as the log's feed did)
+  const ph = typeof TOUCH !== 'undefined' && TOUCH.on, gR = ph ? 430 : GLOG.right, gB = ph ? 250 : GLOG.bottom, x0 = gR - MSGF.w, S = MSGF.size;
+  L.forEach((e, i) => {
+    const ty = gB - (L.length - 1 - i) * MSGF.rowH, age = t - e.t;
+    e.y = e.y == null ? ty + 6 : e.y + (ty - e.y) * Math.min(1, 0.25);
+    e.x = e.x * 0.75;
+    const a = Math.max(0, Math.min(1, age / 150, (MSGF.life + MSGF.fade - age) / MSGF.fade)); if (a <= 0) return;
+    const cnt = e.n > 1 ? `  ×${e.n}` : '', room = MSGF.w - 22 - textW(cnt, S);
+    let s = e.s; if (textW(s, S) > room) { while (s.length > 4 && textW(s + '…', S) > room) s = s.slice(0, -1); s += '…'; }
+    const str = s + cnt, tw = 20 + textW(str, S) + 6, x = x0 + e.x, y = e.y;
+    ctx.save(); ctx.globalAlpha = a;
+    // the plate: warm cocoa with a soft gold edge, like the message pills; the icon in its own little round well
+    ctx.fillStyle = 'rgba(30,18,12,0.82)'; rrect(ctx, x, y - 6, tw, 12, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,214,150,0.45)'; ctx.lineWidth = 0.6; rrect(ctx, x + 0.3, y - 5.7, tw - 0.6, 11.4, 5.7); ctx.stroke();
+    ctx.fillStyle = '#0e0806'; ctx.beginPath(); ctx.arc(x + 7, y, 5.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(224,166,58,0.8)'; ctx.lineWidth = 0.7; ctx.stroke();
+    iconCentered('items', e.i, x + 7, y, 9);
+    text(str, x + 15, y + 0.3, e.c, S, 'left');
+    ctx.restore();
   });
-});
+}; }
 
-// ---- REJOIN YOUR RAID (97)
-const NHB = { at: 0, busy: false, r: null };
-const nhLive = () => { try { const M = JSON.parse(localStorage.getItem(NHAND.key) || 'null'); return M && Date.now() - M.at < NHAND.back && Date.now() >= M.at - 5000 ? M : null; } catch (e) { return null; } };
-const nhForget = () => { NHB.r = null; try { localStorage.removeItem(NHAND.key); } catch (e) {} };
-setInterval(() => { const g = window.GAME, N = g && g.net; if (!N || N.lost || N.taken || N.orLeaving || !orIn(g) || !(orHost(g) || g.oraidGuest)) return; try { localStorage.setItem(NHAND.key, JSON.stringify({ room: N.room, at: Date.now(), seed: WORLD_SEED })); } catch (e) {} }, NHAND.mark);
-// (left on purpose: no button)
-{ const base = orCloseRoom; orCloseRoom = function () { nhForget(); return base.apply(this, arguments); }; }
-{ const base = orLeave; orLeave = function (game) { nhForget(); if (game.net) game.net.orLeaving = true; return base.apply(this, arguments); }; }
-function nhLook(game, now) {
-  const M = nhLive(); if (!M) { NHB.r = null; return; }
-  if (NHB.busy || now - NHB.at < NHAND.look) return; NHB.busy = true; NHB.at = now;
-  // (a hero who is new on this phone, or one with raids still locked, has no raid to go back to)
-  netApi(`raidfind?want=${M.room}&q=1&pv=${NET_PROTO.v}&pmin=${NET_PROTO.min}`).then(r => { NHB.r = r && r.back && r.room === M.room ? r : null; }, () => { NHB.r = null; }).finally(() => { NHB.busy = false; });
+;
+// ==== js/lagfix_xf.js ====
+'use strict';
+// LAG REPORTS XFVKAU + GZ2VJY (2026-12-07, the user's phone and tablet, then BUILD IT). Loaded last, so these wrappers sit outside
+// every other one. (The rest of this round is in place: zonemood.js flat grade, daynight.js / rockcaves.js veil at DARK_RES,
+// main.js HUD TILES.)
+//
+// 1. RAINBOW LABELS IN STEPS. A rainbow colour (an hsl() whose hue turns with the time: SSS+ ranks, rainbow titles and their stars,
+//    big combo counts) made a new label every time it was drawn, as no two frames had the same hue: the text drawn afresh, its
+//    hard edge worked out pixel by pixel (core.js textHardEdge, a read of the label's pixels), ~180 labels a second on the HUD alone,
+//    and the label store (PIX, 900 kept) churned, so ordinary labels were pushed out and made again too. The hue now moves in
+//    LAGFIX.hueStep degree steps: each step's label is made once and kept. (At the fastest rainbow, now / 3, a step lasts 30 ms,
+//    two frames: the colour still runs smoothly round.)
+const LAGFIX = { hueStep: 10, made: 0 };
+function hueStepCol(s) {
+  if (typeof s !== 'string' || s.charCodeAt(0) !== 104 || s.charCodeAt(3) !== 40 || !s.startsWith('hsl(')) return s;
+  return s.replace(/^hsl\(\s*(-?[\d.]+)/, (m, h) => 'hsl(' + ((((Math.round(+h / LAGFIX.hueStep) * LAGFIX.hueStep) % 360) + 360) % 360));
 }
-function nhBox() {
-  const M = nhLive(); if (!M || !NHB.r) return null; const s = Math.max(0, Math.ceil((NHAND.back - (Date.now() - M.at)) / 1000));
-  const label = `REJOIN YOUR RAID${typeof TOUCH !== 'undefined' && TOUCH.on ? '' : ' (R)'} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, w = Math.ceil(textW(label, 8)) + 22;
-  return { x: 18, y: 14, w, h: 20, label };   // (over the hero card, left of the title: the seals have the right side)
+const hueStepShades = sh => {
+  if (!Array.isArray(sh)) return sh;
+  let any = false; for (const c of sh) if (typeof c === 'string' && c.charCodeAt(0) === 104) { any = true; break; }
+  if (!any) return sh;
+  const out = sh.map(hueStepCol); if (sh.k !== undefined) out.k = out.join('/'); return out;
+};
+{
+  const base = text;
+  text = function (str, x, y, col) {
+    if (typeof col === 'string' && col.charCodeAt(0) === 104) { const a = Array.prototype.slice.call(arguments); a[3] = hueStepCol(col); return base.apply(this, a); }
+    return base.apply(this, arguments);
+  };
 }
-function nhRejoin(game) {
-  const r = NHB.r; if (!r || NHB.going) return; NHB.going = true; const S = orState(game.profile);
-  S.last = { room: r.room, at: Date.now() }; S.own = orOwnList(S).filter(o => o.room !== r.room); game.save(); game.toast('Back to your raid…', OR_BOSS.col);
-  setTimeout(() => { location.href = zchHref(`index.html?join=${r.room}&seed=${r.seed}&raid=1`); }, 300);
+{ const base = shadeOf; shadeOf = col => base(hueStepCol(col)); }
+{ const base = pixText; pixText = (str, px, weight, shades, outline) => base(str, px, weight, hueStepShades(shades), outline); }
+// (goldText's colours, opt.cols, reach pixText as its shades: stepped there)
+// 4a. LABEL WARM-UP without the rainbow. perfmemo.js notes the labels a page makes, to make them again at the next start; a rainbow
+//     label was noted once per hue, so the list (400 kept) filled with colours of the same few words and the warm-up made hundreds
+//     of labels nobody would draw again. Rainbow labels are no longer noted, and the old ones are taken off the list.
+if (typeof PLABEL !== 'undefined' && typeof plabelNote === 'function') {
+  const hasHsl = a => Array.isArray(a) && Array.isArray(a[3]) && a[3].some(c => typeof c === 'string' && c.indexOf('hsl(') >= 0);
+  const n0 = PLABEL.list.length;
+  PLABEL.list = PLABEL.list.filter(a => !hasHsl(a));
+  if (PLABEL.list.length !== n0) {
+    PLABEL.seen = new Set(PLABEL.list.map(a => JSON.stringify(a)));
+    try { localStorage.setItem(PLABEL.key, JSON.stringify(PLABEL.list)); } catch (e) {}
+  }
+  const base = plabelNote;
+  plabelNote = a => { if (!hasHsl(a)) base(a); };
+}
+// 4b. THE TILESETS' CPU COPIES AHEAD. A ground chunk painted on the CPU needs a CPU copy of each tileset it uses (world.js
+//     tilesetSoft), made the first time from the graphics card's copy: a read that waits for everything the graphics card has to do,
+//     on the phone the frame being shown too (the longest idle jobs in both reports, 60-150 ms, in the Wilds). They are now made in
+//     idle time at the title screen and the hub, where a short wait shows nothing, for every tileset the Wilds and the water use.
+//     (One by one, as PWARM jobs; one not loaded yet is tried again later.)
+function lagfixWarmTilesets() {
+  if (typeof REGIONS === 'undefined' || typeof tilesetImg !== 'function' || typeof tilesetSoft !== 'function' || typeof pwarmAdd !== 'function') return;
+  const sets = new Set();
+  for (const r of REGIONS) for (const q of [r, ...(r.subs || [])]) if (q && q.tileset !== undefined) sets.add(q.tileset);
+  for (const t of sets) pwarmAdd('tsoft:' + t, () => {
+    const c = tilesetImg(t); if (!(c instanceof HTMLCanvasElement)) return false;
+    if (!TILESET_SOFT.has(c)) { tilesetSoft(c); LAGFIX.made++; }
+    return true;
+  });
+  pwarmAdd('tsoft:water', () => {
+    const W = typeof waterRef === 'function' ? waterRef() : null; if (!W || !W.tile) return false;
+    if (W.tile instanceof HTMLCanvasElement && !TILESET_SOFT.has(W.tile)) { tilesetSoft(W.tile); LAGFIX.made++; }
+    return true;
+  });
+}
+// (once the title is up, as the label warm-up)
+setTimeout(() => { try { lagfixWarmTilesets(); } catch (e) {} }, 4500);
+
+;
+// ==== js/lagfix_cd.js ====
+'use strict';
+// LAG REPORTS CDHWUX + WKBECS (2026-12-12, the user's phone and tablet, then BUILD IT). Loaded last, after lagfix_xf.js.
+//
+// CARD PICTURES. The small card frames (inventory.js drawMiniFrameArt: the fusion screen, the inventory, the deck board, the
+//    picker) were drawn from scratch every frame: the frame on a blurred shadow, the portrait's light, the monster, five labels.
+//    ~0.14 ms a card on this PC, 28 cards on the fusion page (the tablet: ~23 ms a frame, 23 fps). A card is a still picture
+//    (CARD_STILL), so once a card has been drawn at the same size twice, it is drawn once into a picture of its own and that is
+//    put down after. A different card, rank, skin, size, language or pick gives a new picture; a card whose art was still loading
+//    is drawn again (CCACHE.again).
+
+// ---------------------------------------------------------------- card pictures
+const CCACHE = { on: true, map: new Map(), seen: new Map(), keys: new WeakMap(), max: 140, refreshMs: 400, hits: 0, made: 0 };
+function ccacheCardKey(c) {
+  const rt = performance.now(); let k = CCACHE.keys.get(c);
+  if (!k || rt - k.t > CCACHE.refreshMs) { k = { s: JSON.stringify(c), t: rt }; CCACHE.keys.set(c, k); }
+  return k.s;
 }
 {
-  const base = updateHub;
+  const base = drawMiniFrameArt;
+  drawMiniFrameArt = function (c, x0, y0, w0, h0, now, opt = {}) {
+    const direct = () => base.call(this, c, x0, y0, w0, h0, now, opt);
+    if (!CCACHE.on || !c || !(w0 > 0 && h0 > 0)) return direct();
+    const t = ctx.getTransform(), S = t.a;
+    // (a card drawn turned, scaled in a pop or through a filter or a blend is drawn as before)
+    if (t.b || t.c || Math.abs(S - t.d) > 1e-6 || Math.abs(S - RES) > 1e-3 || ctx.filter !== 'none' || ctx.globalCompositeOperation !== 'source-over' || ctx.shadowBlur) return direct();
+    let key;
+    try {
+      const pv = typeof SKIN_PV !== 'undefined' && SKIN_PV && SKIN_PV.uid === c.uid ? SKIN_PV.id : '';
+      key = `${ccacheCardKey(c)}|${JSON.stringify(opt)}|${(w0 * S).toFixed(1)}x${(h0 * S).toFixed(1)}|${S}|${pv}|${(window.SET && SET.lang) || ''}`;
+    } catch (e) { return direct(); }
+    const rt = performance.now();
+    let E = CCACHE.map.get(key);
+    if (!E) {
+      // (a size seen once may be a card growing in an animation: drawn as before until it is seen again)
+      const n = CCACHE.seen.get(key);
+      if (!n || rt - n > 1500) { if (CCACHE.seen.size > 3000) CCACHE.seen.clear(); CCACHE.seen.set(key, rt); return direct(); }
+    }
+    if (!E || rt > E.again) {
+      const pad = Math.ceil(10 * RES + 3), cw = Math.ceil(w0 * S) + 2 * pad, chh = Math.ceil(h0 * S) + 2 * pad;
+      const cv = E ? E.c : document.createElement('canvas'); cv.width = cw; cv.height = chh;
+      const g = cv.getContext('2d'); g.setTransform(S, 0, 0, S, pad - x0 * S, pad - y0 * S);
+      const keep = ctx, imgBase = img; let miss = false, r;
+      img = src => { const i = imgBase(src); if (i instanceof HTMLImageElement && (!i.complete || !i.naturalWidth)) miss = true; return i; };
+      ctx = g;
+      try { r = base.call(this, c, x0, y0, w0, h0, now, opt); } catch (e) { r = false; } finally { ctx = keep; img = imgBase; }
+      if (!r) { if (E) CCACHE.map.delete(key); return direct(); }
+      const gen = E ? E.gen + 1 : 0;
+      // (drawn again a little later, twice, in case a monster's sprite was still loading; at once while a picture is missing)
+      E = { c: cv, pad, gen, again: miss ? rt + 250 : gen === 0 ? rt + 1200 : gen === 1 ? rt + 4000 : Infinity };
+      CCACHE.made++;
+    } else CCACHE.hits++;
+    CCACHE.map.delete(key); CCACHE.map.set(key, E);
+    while (CCACHE.map.size > CCACHE.max) CCACHE.map.delete(CCACHE.map.keys().next().value);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(E.c, Math.round(x0 * S + t.e) - E.pad, Math.round(y0 * S + t.f) - E.pad);
+    ctx.restore();
+    return true;
+  };
+}
+
+;
+// ==== js/hubtapguard.js ====
+'use strict';
+// THE HUB'S FIRST MOMENT TAKES NO TAPS (2026-12-22, the user: "CONTINUE goes to HUB always goes to HUB seems to be pressing more
+// then once and that leads to also clicking invade"; BUILD IT). The title's CONTINUE button sits inside the hub's big INVADE tile
+// (invasion.js INV_TILE), so a second tap, or a tap made again while a slow phone held the title, landed on INVADE the moment the
+// hub came up. Now, for the hub's first HUBTAP.ms of shown time (m.t, which grows by at most 50 ms a frame, so a freeze cannot
+// use it up), a tap or click on the hub does nothing. Keys still work. The same goes for a hub that comes back after Deck, Summon
+// and the rest (main.js makes a fresh hubMenu then). Loaded last, so it wraps every other updateHub from outside.
+const HUBTAP = { ms: 400 };
+{
+  const uh = updateHub;
   updateHub = (game, m, dt) => {
-    netTry('rejoin', () => { if (game.profile && !hubLocked(game.profile, 'online')) nhLook(game, performance.now()); else NHB.r = null; });
-    const B = nhBox(); if (B && (hit('KeyR') || clicked(B.x - 2, B.y - 4, B.w + 4, B.h + 8))) { consume('KeyR'); mouse.click = false; nhRejoin(game); return; }
-    return base(game, m, dt);
+    if (m && (m.t || 0) < HUBTAP.ms && mouse.click) mouse.click = false;
+    return uh(game, m, dt);
   };
-  const dh = drawHub;
-  drawHub = (game, m, now) => { dh(game, m, now); const B = nhBox(); if (B) { popupButton(B, now); ctx.strokeStyle = hexA(OR_BOSS.col, 0.55 + 0.35 * Math.sin(now / 600)); ctx.lineWidth = 1; rrect(ctx, B.x - 1.5, B.y - 1.5, B.w + 3, B.h + 3, 6); ctx.stroke(); } };
+}
+
+;
+// ==== js/advcard.js ====
+'use strict';
+// THE WAY INTO THE WORLD (2026-12-22, lag report ERFDP8: pressing ADVENTURE builds the whole world, makeOverworld, in one go:
+// 330-450 ms on this PC, the hub stood still for 0.6-0.7 s on the user's phone. The user picked mock-up A,
+// _mockups/adventure_card_options.jpg). ADVENTURE from the hub now shows a card first: the hub's own picture of Hearthvale
+// (pvp.js HUB_SNAP) fades in over ADVCARD.inMs, the place's name in gold on a dark band at the bottom, "The road out of the
+// hub is opening..." under it. The world is built behind the whole card (the screen keeps showing it while the build runs),
+// and the card then fades out over the first moments in the world (ADVCARD.outMs).
+//   Words: HEARTHVALE, or the area you left off in (main.js goAdventure, pr.lastPos) with "Back where you left off...".
+//   Not for: a first day or the beach start (firstday.js, beachstart.js: their own way in), an online room, a hub with no
+//   picture yet, or ADVCARD.on = false; those go in at once, as before.
+//   While the card fades in the hub takes no taps or keys. If something else takes the game out of the hub meanwhile (an
+//   invasion crossing), the card goes and nothing is built.
+// Loaded last (boot.js FILES), so it wraps every other goAdventure from outside.
+const ADVCARD = { on: true, inMs: 220, outMs: 380, s: null, go: false };
+{
+  const ga = GAME.goAdventure;
+  GAME.goAdventure = function (...a) {
+    const S = ADVCARD, pr = this.profile;
+    let skip = ADVCARD.go || !S.on || !!S.s || this.scene !== 'hub' || !!this.net || typeof HUB_SNAP === 'undefined' || !HUB_SNAP || !pr;
+    try { if (!skip && ((typeof fdIsFresh === 'function' && fdIsFresh(pr)) || (typeof bsOn === 'function' && bsOn(pr)))) skip = true; } catch (e) { skip = true; }
+    if (skip) return ga.apply(this, a);
+    S.s = { t: 0, a, self: this, phase: 'in', words: advCardWords(pr), call: ga };
+  };
+}
+// the name in gold and the line under it
+function advCardWords(pr) {
+  let place = 'HEARTHVALE', line = 'The road out of the hub is opening...';
+  try {
+    const L = pr && pr.lastPos;
+    if (L && isFinite(L.x) && isFinite(L.y) && typeof regionIndexAt === 'function' && typeof regionName === 'function') {
+      const R = REGIONS[regionIndexAt(L.x)], nm = String(regionName(regionIndexAt(L.x)) || '').replace(/^.*· /, '').replace(/ \(.*$/, '');
+      if (R && !R.town && nm) { place = nm.toUpperCase(); line = 'Back where you left off...'; }
+    }
+  } catch (e) {}
+  return { place, line };
+}
+function advCardDraw(k, S) {
+  if (!(k > 0) || typeof HUB_SNAP === 'undefined' || !HUB_SNAP) return;
+  const W = VW, H = VH;
+  resetView(); ctx.save(); ctx.globalAlpha = Math.min(1, k); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(HUB_SNAP, 0, 0, W, H);
+  ctx.fillStyle = 'rgba(14,9,6,0.18)'; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createLinearGradient(0, H - 100, 0, H - 40); g.addColorStop(0, 'rgba(14,9,6,0)'); g.addColorStop(0.35, 'rgba(14,9,6,0.72)'); g.addColorStop(1, 'rgba(14,9,6,0.82)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const P = S.words.place; let sz = 26; while (sz > 14 && textW(P, sz) > W - 40) sz -= 2;
+  text(P, W / 2, H - 58, '#ffd27a', sz);
+  text(S.words.line, W / 2, H - 34, '#ffe9a8', 10);
+  // (three small lights, the middle one lit, stepping along while the card fades in)
+  const on = Math.floor(S.t / 120) % 3;
+  for (let i = 0; i < 3; i++) { ctx.fillStyle = i === on ? '#ffd27a' : 'rgba(255,233,168,0.35)'; ctx.fillRect(Math.round(W / 2 - 10 + i * 8), H - 22, 4, 4); }
+  ctx.restore(); resetView();
+}
+{
+  const fb = frameBody;
+  frameBody = (now, dt) => {
+    const S = ADVCARD.s;
+    if (!S) return fb(now, dt);
+    const g = S.self;
+    if (S.phase === 'in') {
+      if (g.scene !== 'hub') { ADVCARD.s = null; return fb(now, dt); }
+      pressed.clear(); typed.length = 0; mouse.click = false;
+      fb(now, dt);
+      S.t += Math.min(dt, 50);
+      advCardDraw(S.t / ADVCARD.inMs, S);
+      if (S.t >= ADVCARD.inMs) S.phase = 'build';
+      return;
+    }
+    if (S.phase === 'build') {
+      // (the whole card was shown last frame and stays on screen while the world is built)
+      if (g.scene !== 'hub') { ADVCARD.s = null; return fb(now, dt); }
+      pressed.clear(); typed.length = 0; mouse.click = false;
+      // (the hub's button closed its menu, but main.js frameBody made a fresh hub menu while the card faded in: closed again here,
+      // or it stayed open over the world)
+      if (g.menu && g.menu.type === 'hub') g.closeMenu();
+      ADVCARD.go = true;
+      try { S.call.apply(g, S.a); } catch (e) { ADVCARD.s = null; throw e; } finally { ADVCARD.go = false; }
+      S.phase = 'out'; S.t = 0;
+      fb(now, dt);
+      advCardDraw(1, S);
+      return;
+    }
+    fb(now, dt);
+    S.t += Math.min(dt, 50);
+    if (S.t >= ADVCARD.outMs || g.scene === 'hub' || g.scene === 'title') { ADVCARD.s = null; return; }
+    advCardDraw(1 - S.t / ADVCARD.outMs, S);
+  };
+}
+
+;
+// ==== js/debuffs.js ====
+'use strict';
+// DEBUFFS (2026-12-22, DEBUFFS_PLAN.md; the user: "every enemy NPC can give you debuffs at random ... give them a debuff some
+// mild other life threatning", "being hit by the same debuff stacks the timer", icons: "B: GlitchedSpirit tiles").
+//   ICONS     one sheet for every debuff (assets/ui/status_icons.png, tools/build_status_icons.py; GlitchedSpirit's animated
+//             tiles, CC-BY 3.0, and tiles drawn to match). dbIcon() draws one; the list on the left (buffbar.js), the tile over
+//             the hero's head (hud.js) and the chips by a monster's bar (world.js) all use it.
+//   STACKING  the same debuff again adds its time to what is left, up to DBX.cap times one hit's length (burn and poison also
+//             keep the stronger tick). Goes for the old ones too (combat.js applyStatus, wrapped here) and for monsters.
+//   ON HIT    any monster's blow that lands on you has a small chance (DBX.chance; more from a strong one) to leave a debuff:
+//             mostly the one its element gives, else a mild one; now and then (DBX.deadly) a life-threatening one, but only
+//             from a strong monster (rank A and up, or an elite / mini-boss / alpha). Bosses keep their own. Never in the dojo,
+//             a duel, or on the training dummy.
+//   WAYS OUT  the cure potion and the full potion (inventory.js: they clear every status), resting, the Purge bond card, a
+//             goddess's prayer; a dash shakes off Charmed, five dashes break Petrify.
+// Every new debuff lives in a.status like the old ones (times in ms; a monster is kept as its id, never the object), so
+// anything that clears a.status clears these too.
+const DBX = {
+  sheet: 'assets/ui/status_icons.png',
+  cap: 3,                 // stacking: at most 3x one hit's length
+  chance: 0.06,           // a normal monster's landed blow
+  chanceStrong: 0.10,     // rank A and up, elites, mini-bosses, alphas
+  deadly: 0.05,           // of the debuffs a strong monster leaves, this share is a life-threatening one
+  serious: 0.3,           // of the rest (when the element gives none), this share is a serious one
+  elemental: 0.7,         // how often the monster's element picks the debuff (when it has one)
+  frame: 150, frameDrawn: 600,   // ms per frame: GlitchedSpirit's tiles, the two-frame drawn ones
+};
+// key: [sheet row, frames, drawn here (slower frames)]
+const DB_ICON = { burn: [0, 8], poison: [1, 8], freeze: [2, 8], shock: [3, 8], exhaust: [4, 2, 1], slow: [5, 2, 1], crack: [6, 2, 1],
+  taunt: [7, 2, 1], mcurse: [8, 2, 1], soak: [9, 6], charm: [10, 8], blind: [11, 2, 1], weak: [12, 2, 1], daze: [13, 5],
+  silence: [14, 2, 1], bleed: [15, 2, 1], frostbite: [16, 2, 1], cursed: [17, 2, 1], confuse: [18, 2, 1], doom: [19, 2, 1],
+  petrify: [20, 2, 1], venom: [21, 8], pressure: [22, 2, 1] };   // (pressure: Spiritual Pressure, martialgod.js, 2026-12-24)
+function dbIcon(key, x, y, s, now) {
+  const R = DB_ICON[key], im = R && img(DBX.sheet);
+  if (!R || !im || !im.naturalWidth) return false;
+  const f = Math.floor((now || performance.now()) / (R[2] ? DBX.frameDrawn : DBX.frame)) % R[1];
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, f * 16, R[0] * 16, 16, 16, x, y, s, s); ctx.restore();
+  return true;
+}
+// the new debuffs: name, colour (list bar, float), one hit's length (ms), tier
+// (2026-12-22, the user: "double the base debuff timer": every ms below doubled, 3 s -> 6 s and so on)
+const DEBUFFS = {
+  soak:      { name: 'Soaked',      col: '#7aa8ff', ms: 6000, tier: 1 },
+  charm:     { name: 'Charmed',     col: '#ff9ad0', ms: 3000, tier: 1 },
+  blind:     { name: 'Blinded',     col: '#e8e0ff', ms: 6000, tier: 1 },
+  weak:      { name: 'Weakened',    col: '#c8c0d0', ms: 8000, tier: 1 },
+  daze:      { name: 'Dazed',       col: '#fff08a', ms: 1600, tier: 1, immune: 5000 },
+  silence:   { name: 'Silenced',    col: '#ffffff', ms: 8000, tier: 2 },
+  bleed:     { name: 'Bleeding',    col: '#ff5a6a', ms: 10000, tier: 2, stacks: 5, dps: 0.06 },
+  frostbite: { name: 'Frostbite',   col: '#aee2ff', ms: 10000, tier: 2, stacks: 5, freeze: 1500 },
+  cursed:    { name: 'Cursed',      col: '#ff6a8a', ms: 12000, tier: 2, heal: 0.5 },
+  confuse:   { name: 'Confused',    col: '#ff9ad0', ms: 4000, tier: 2 },
+  doom:      { name: 'Doom',        col: '#ff4a5a', ms: 20000, tier: 3, nostack: 1 },
+  petrify:   { name: 'Petrify',     col: '#c0b8c8', ms: 8000, tier: 3, nostack: 1, stuck: 2000, taps: 5 },
+  venom:     { name: 'Deep Venom',  col: '#ff7ad8', ms: 12000, tier: 3, nostack: 1, dps: 0.08 },
+};
+// the old ones' single-hit lengths (combat.js applyStatus) for the stacking cap
+const DB_OLD = { burn: 3000, poison: 4000, freeze: 2000, shock: 500, crack: 4000, slow: 2500 };
+// the old ones last twice as long on the hero too (the user, 2026-12-22); a monster's own statuses from your spells stay as they were
+const DB_HERO_X = 2, DB_OLD_KEYS = Object.keys(DB_OLD);
+const dbOnHero = a => { try { return !!a && a === GAME.world.player; } catch (e) { return false; } };
+const dbLeft = v => (typeof v === 'number' ? v : v && typeof v.t === 'number' ? v.t : 0);
+const dbHas = (a, k) => !!(a && a.status && dbLeft(a.status[k]) > 0);
+// a status's time (number or {t}) grows by ms, up to cap x one hit
+function dbStackTime(old, ms, one) { return Math.min(Math.max(one, ms) * DBX.cap, Math.max(0, dbLeft(old)) + ms); }
+// the slow from bosses, cave hazards and traps: now it stacks too
+function dbAddSlow(a, ms) { if (!a || !a.status) return; const m = dbOnHero(a) ? DB_HERO_X : 1; a.status.slow = dbStackTime(a.status.slow, ms * m, Math.max(ms, DB_OLD.slow) * m); }
+
+// ---- putting one on
+function applyDebuff(world, def, key, att) {
+  const D = DEBUFFS[key], s = def && def.status; if (!D || !s || def.dead) return false;
+  const now = performance.now();
+  if (key === 'daze' && def._dazeImm > now) return false;
+  const had = s[key], aid = att && att.id;
+  if (key === 'bleed') s.bleed = { t: dbStackTime(had, D.ms, D.ms), n: Math.min(D.stacks, ((had && had.n) || 0) + 1), dps: Math.max((had && had.dps) || 0, ((att && att.atk) || 10) * D.dps) };
+  else if (key === 'frostbite') {
+    const n = ((had && had.n) || 0) + 1;
+    if (n >= D.stacks) { delete s.frostbite; s.freeze = dbStackTime(s.freeze, D.freeze * (s.soak ? 2 : 1), DB_OLD.freeze); floatText(world, def.x, def.y - 50, 'FROZEN SOLID', '#bff0ff', 9); return true; }
+    s.frostbite = { t: dbStackTime(had, D.ms, D.ms), n };
+  }
+  else if (key === 'charm') s.charm = { t: dbStackTime(had, D.ms, D.ms), src: aid };
+  else if (key === 'doom') { if (had) return false; s.doom = { t: D.ms, src: aid }; }
+  else if (key === 'petrify') { if (had) return false; s.petrify = { t: D.ms, taps: 0, stuck: 0 }; }
+  else if (key === 'venom') { if (had) return false; s.venom = { t: D.ms, k: 0, dps: ((att && att.atk) || 10) * D.dps, acc: 0 }; }
+  else s[key] = dbStackTime(had, D.ms, D.ms);
+  if (key === 'daze') def._dazeImm = now + D.ms + D.immune;
+  floatText(world, def.x, def.y - 50, D.name.toUpperCase(), D.col, D.tier >= 3 ? 10 : 8);
+  if (D.tier >= 3 && world.player === def && window.GAME && typeof GAME.toast === 'function') {
+    GAME.toast({ doom: 'Doom! Beat that monster or heal to full within 10 s', petrify: 'Turning to stone! Dash five times to break free',
+      venom: 'Deep Venom! It grows stronger: drink a potion or heal' }[key], D.col);
+  }
+  return true;
+}
+// the old elements' statuses, through combat.js applyStatus (stacking, Soaked doubling freeze and shock)
+function dbOldStatus(def, el, base) { applyStatus(def, el, base); }
+
+// ---- which one a monster's blow leaves
+const DB_ELEM = { fire: ['burn'], ice: ['frostbite', 'frostbite', 'freeze'], lightning: ['shock'], poison: ['poison'], earth: ['crack'],
+  wind: ['daze', 'confuse'], dark: ['cursed', 'silence'], holy: ['blind'] };
+const DB_MILD = ['soak', 'charm', 'blind', 'weak', 'daze', 'slow'], DB_SERIOUS = ['silence', 'bleed', 'frostbite', 'cursed', 'confuse'], DB_DEADLY = ['doom', 'petrify', 'venom'];
+const dbStrong = m => (m.tier || 0) >= 4 || !!(m.eliteEvt || m.miniBoss || m.alphaKey || m.elite);
+function dbMonsterEl(m) { try { const S = SPECIES[m.sp]; return S && S.spell ? S.spell.el : null; } catch (e) { return null; } }
+function dbRollOnHit(world, att, def) {
+  if (!att || att.kind !== 'monster' || att.ally || att.pet || att.boss || att.dummy || !def || def !== world.player) return;
+  if (world.dojoRoom || def.dojoGuard || def.duelLive || def.dead || def.hp <= 0) return;
+  const strong = dbStrong(att);
+  if (Math.random() >= (strong ? DBX.chanceStrong : DBX.chance)) return;
+  const pick = L => L[Math.floor(Math.random() * L.length)];
+  if (strong && Math.random() < DBX.deadly) { applyDebuff(world, def, pick(DB_DEADLY), att); return; }
+  const E = DB_ELEM[dbMonsterEl(att)];
+  const k = E && Math.random() < DBX.elemental ? pick(E) : Math.random() < DBX.serious ? pick(DB_SERIOUS) : pick(DB_MILD);
+  const base = att.atk || 10;
+  if (k === 'burn') dbOldStatus(def, 'fire', base); else if (k === 'poison') dbOldStatus(def, 'poison', base);
+  else if (k === 'freeze') dbOldStatus(def, 'ice', base); else if (k === 'shock') dbOldStatus(def, 'lightning', base);
+  else if (k === 'crack') dbOldStatus(def, 'earth', base); else if (k === 'slow') dbAddSlow(def, DB_OLD.slow);
+  else { applyDebuff(world, def, k, att); return; }
+  const nm = { burn: 'BURNING', poison: 'POISONED', freeze: 'FROZEN', shock: 'SHOCKED', crack: 'ARMOUR CRACKED', slow: 'SLOWED' }[k];
+  floatText(world, def.x, def.y - 50, nm, '#ffb0a0', 8);
+}
+
+// ---- stacking for the old statuses (combat.js applyStatus replaced them before)
+{
+  const as = applyStatus;
+  const EL_KEY = { fire: 'burn', poison: 'poison', ice: 'freeze', lightning: 'shock', earth: 'crack' };
+  applyStatus = function (def, el, base, att) {
+    const s = def && def.status, k = EL_KEY[el]; if (!s || !k) return as.apply(this, arguments);
+    // on the hero: twice as long (mAdd) and a cap of three doubled hits (m); inside a monster's blow the blow's own wrapper below
+    // doubles what it added, so here only the cap grows
+    const old = s[k], wet = !!s.soak, m = dbOnHero(def) ? DB_HERO_X : 1, mAdd = DBX._inHit ? 1 : m;
+    const r = as.apply(this, arguments);
+    if (!s[k]) return r;
+    if (k === 'burn' || k === 'poison') {
+      if (s[k] !== old) {
+        s[k].t *= mAdd;
+        if (old) { s[k].t = dbStackTime(old, s[k].t, DB_OLD[k] * m); s[k].dps = Math.max(s[k].dps || 0, old.dps || 0); s[k].acc = old.acc || 0; s[k].cc = Math.max(s[k].cc || 0, old.cc || 0); }
+      }
+    } else {
+      const add = s[k] * mAdd * (wet && k !== 'crack' ? 2 : 1);   // Soaked: freeze and shock last twice as long
+      s[k] = old ? dbStackTime(old, add, DB_OLD[k] * m) : add;
+    }
+    return r;
+  };
+}
+
+// ---- their effects on a blow: Blinded misses, Weakened hits softer; and the roll for a new one after a monster's blow lands
+{
+  const dd = dealDamage;
+  dealDamage = function (world, att, def, opts) {
+    if (att && att.status && def && att !== def && opts && !opts.reflected) {
+      if (dbHas(att, 'blind') && !opts.spell && Math.random() < 0.25) { floatText(world, def.x, def.y - 34 - (def.z || 0), 'MISS', '#e8e0ff'); return true; }
+      if (dbHas(att, 'weak')) opts = Object.assign({}, opts, { base: opts.base * 0.8 });
+    }
+    const hp0 = def ? def.hp : 0, guarded = def && def.state === 'block';
+    // a monster's blow on the hero: whatever time it adds to an old status (its venom and frost passives, its chill twist, its spell)
+    // is added twice (the user, 2026-12-22: "double the base debuff timer")
+    const onHero = dbOnHero(def) && att && att.kind === 'monster' && !att.ally && !att.pet && def.status;
+    const before = onHero ? DB_OLD_KEYS.map(k => dbLeft(def.status[k])) : null;
+    let r; DBX._inHit = !!onHero;
+    try { r = dd.call(this, world, att, def, opts); } finally { DBX._inHit = false; }
+    if (onHero && def.status) DB_OLD_KEYS.forEach((k, i) => {
+      const v = def.status[k], now = dbLeft(v); if (!(now > 0) || now === before[i]) return;
+      // more time: add it again. Less time (a passive that sets a fresh 1.5 s over a longer one): that is a new hit, so it stacks
+      const add = now > before[i] ? now - before[i] : now, base = now > before[i] ? now : before[i];
+      const t = Math.max(base, Math.min(Math.max(DB_OLD[k], add) * DB_HERO_X * DBX.cap, base + add * (now > before[i] ? 1 : DB_HERO_X)));
+      if (typeof v === 'number') def.status[k] = t; else if (v && typeof v.t === 'number') v.t = t;
+    });
+    if (def && def.hp < hp0 && !guarded && !(opts && opts.reflected)) dbRollOnHit(world, att, def);   // (a blocked blow leaves none)
+    return r;
+  };
+}
+// Cursed halves healing; any heal stops Deep Venom
+{
+  const hl = heal;
+  heal = function (world, a, amt, quiet) {
+    if (a && a.status) {
+      if (dbHas(a, 'cursed')) amt *= DEBUFFS.cursed.heal;
+      if (a.status.venom && amt >= 1) { delete a.status.venom; floatText(world, a.x, a.y - 58, 'VENOM CURED', '#b8ffb0', 8); }
+    }
+    return hl.call(this, world, a, amt, quiet);
+  };
+}
+// Soaked and Petrify slow you
+{
+  const so = speedOf;
+  speedOf = function (a) {
+    let s = so.apply(this, arguments); const S = a && a.status; if (!S) return s;
+    if (dbHas(a, 'soak')) s *= 0.85;
+    if (S.petrify) s *= S.petrify.stuck > 0 ? 0 : 0.2 + 0.8 * Math.max(0, S.petrify.t) / DEBUFFS.petrify.ms;
+    return s;
+  };
+}
+
+// ---- every frame: the clocks, the damage, and what they do to your controls
+function dbTick(world, a, dt, input) {
+  const s = a.status, now = performance.now();
+  for (const k of ['soak', 'blind', 'weak', 'daze', 'silence', 'cursed', 'confuse']) if (s[k]) { s[k] -= dt; if (s[k] <= 0) delete s[k]; }
+  const hurt = (d, col) => {
+    const floor = a.dojoGuard || a.duelLive ? 1 : 0; a.hp = Math.max(floor, a.hp - d);
+    floatText(world, a.x, a.y - 30 - (a.z || 0), String(d), col, 8);
+  };
+  const moving = !!(input && (input.mx || input.my));
+  if (s.bleed) {   // each drop bleeds; standing still lets it close twice as fast
+    const B = s.bleed; B.t -= dt * (moving ? 1 : 2); B.acc = (B.acc || 0) + B.dps * B.n * dt / 1000;
+    if (B.acc >= 1) { const d = Math.floor(B.acc); B.acc -= d; hurt(d, '#ff5a6a'); }
+    if (B.t <= 0) delete s.bleed;
+  }
+  if (s.frostbite) { s.frostbite.t -= dt; if (s.frostbite.t <= 0) delete s.frostbite; }
+  if (s.charm) {   // drift toward the one who charmed you
+    s.charm.t -= dt; const src = s.charm.src != null && world.actors.find(o => o.id === s.charm.src);
+    if (s.charm.t <= 0 || !src || src.dead) delete s.charm;
+    else { const dx = src.x - a.x, dy = src.y - a.y, d = Math.hypot(dx, dy); if (d > 18) moveBy(world, a, dx / d * 30 * dt / 1000, dy / d * 30 * dt / 1000); }
+  }
+  if (s.venom) {   // grows every second
+    const V = s.venom; V.t -= dt; V.k += dt; V.acc += V.dps * (1 + V.k / 2000) * dt / 1000;   // (grows half as fast since its time doubled, so it hurts twice as much, not 3.5x)
+    if (V.acc >= 1) { const d = Math.floor(V.acc); V.acc -= d; hurt(d, '#ff7ad8'); }
+    if (V.t <= 0) delete s.venom;
+  }
+  if (s.doom) {   // a countdown: at 0 you drop to 1 HP (never dead: a calm game); lifted if its monster falls or you heal to full
+    const Dm = s.doom; Dm.t -= dt; const src = Dm.src != null && world.actors.find(o => o.id === Dm.src);
+    if (!src || src.dead || src.dying || a.hp >= a.maxHp - 0.5) { delete s.doom; floatText(world, a.x, a.y - 58, 'DOOM LIFTED', '#ffe9a8', 9); world.rings.push({ x: a.x, y: a.y - 10, r: 22, t: 0, col: '#ffe9a8' }); }
+    else if (Dm.t <= 0) { delete s.doom; if (a.hp > 1) a.hp = 1; floatText(world, a.x, a.y - 58, 'DOOM', '#ff4a5a', 11); world.shake = Math.max(world.shake || 0, 2); }
+  }
+  if (s.petrify) {
+    const Pt = s.petrify;
+    if (Pt.stuck > 0) { Pt.stuck -= dt; if (Pt.stuck <= 0) { delete s.petrify; floatText(world, a.x, a.y - 50, 'FREE', '#e8e0ff', 8); } }
+    else { Pt.t -= dt; if (Pt.t <= 0) { Pt.t = 0; Pt.stuck = DEBUFFS.petrify.stuck; floatText(world, a.x, a.y - 50, 'STONE', '#c0b8c8', 10); } }
+  }
+  if (!input) return input;
+  // dash presses: shake off Charmed; five break Petrify
+  const dashNow = !!input.dash, press = dashNow && !a._dbDash; a._dbDash = dashNow;
+  if (press && s.charm) { delete s.charm; floatText(world, a.x, a.y - 50, 'SHOOK IT OFF', '#ffd0e8', 8); }
+  if (press && s.petrify) { if (++s.petrify.taps >= DEBUFFS.petrify.taps) { delete s.petrify; floatText(world, a.x, a.y - 50, 'BROKE FREE', '#e8e0ff', 9); world.rings.push({ x: a.x, y: a.y - 10, r: 20, t: 0, col: '#e8e0ff' }); } }
+  const dazed = dbHas(a, 'daze'), stone = s.petrify && s.petrify.stuck > 0;
+  if (!dazed && !stone && !dbHas(a, 'silence') && !dbHas(a, 'confuse')) return input;
+  const inp = Object.assign({}, input);
+  if (dazed || stone) { inp.mx = 0; inp.my = 0; inp.atk = false; inp.dash = false; inp.spell = inp.spell ? inp.spell.map(() => false) : inp.spell; return inp; }
+  if (dbHas(a, 'silence') && inp.spell && inp.spell.some(Boolean)) {
+    inp.spell = inp.spell.map(() => false);
+    if (!(a._silT > now)) { a._silT = now + 900; floatText(world, a.x, a.y - 50, 'SILENCED', '#ffffff', 8); }
+  }
+  if (dbHas(a, 'confuse')) { inp.mx = -(inp.mx || 0); inp.my = -(inp.my || 0); }
+  return inp;
+}
+{
+  const ua = updateActor;
+  let hooked = false;
+  updateActor = function (world, a, dt, input) {
+    if (!hooked) {   // a goddess's prayer lifts every debuff too (after every file has run: bsPray lives in a later file)
+      hooked = true;
+      if (typeof bsPray === 'function') { const bp = bsPray; bsPray = function (game) { const r = bp.apply(this, arguments); const p = game && game.world && game.world.player; if (p) dbCureAll(p); return r; }; }
+    }
+    if (a && a.status && !a.dead && dt > 0) {
+      const inp = dbTick(world, a, dt, input);
+      if (inp !== input) return ua.call(this, world, a, dt, inp);
+    }
+    return ua.apply(this, arguments);
+  };
+}
+// clears every debuff (the Purge bond card, a goddess)
+function dbCureAll(a) {
+  if (!a || !a.status) return;
+  for (const k of Object.keys(DEBUFFS).concat(['burn', 'poison', 'freeze', 'shock', 'crack', 'slow'])) delete a.status[k];
+}
+if (typeof BOND_MAIN !== 'undefined') for (const B of BOND_MAIN) if (B.key === 'purge') {
+  const run = B.run, when = B.when;
+  B.run = function (w, a, p) { const r = run.apply(this, arguments); bondParty(w, a).forEach(dbCureAll); return r; };
+  B.when = function (w, a) { return when.apply(this, arguments) || bondParty(w, a).some(q => q.status && Object.keys(DEBUFFS).some(k => q.status[k])); };
+}
+
+// ---- the list on the left (buffbar.js BUFFS): the new ones, after the old bad ones
+if (typeof BUFFS !== 'undefined') {
+  const at = BUFFS.findIndex(B => B.key === 'taunt');
+  const rows = Object.keys(DEBUFFS).map(k => ({ key: k, name: DEBUFFS[k].name, mark: '!', col: DEBUFFS[k].col, bad: true,
+    get: a => { const v = a.status && a.status[k]; if (!v) return 0; if (k === 'petrify' && v.stuck > 0) return v.stuck; return dbLeft(v); },
+    val: k === 'bleed' || k === 'frostbite' ? a => { const v = a.status[k], t = dbLeft(v); return `${v.n}x ${(t / 1000).toFixed(t < 10000 ? 1 : 0)}s`; } : null }));
+  for (const R of rows) if (!R.val) delete R.val;
+  // the life-threatening ones go first of the bad ones, so the list never hides them under "+N more"; the rest after the old ones
+  const deadly = rows.filter(R => DEBUFFS[R.key].tier >= 3), rest = rows.filter(R => DEBUFFS[R.key].tier < 3);
+  BUFFS.splice(at < 0 ? BUFFS.length : at, 0, ...rest);
+  const firstBad = BUFFS.findIndex(B => B.bad);
+  BUFFS.splice(firstBad < 0 ? BUFFS.length : firstBad, 0, ...deadly);
+}
+
+;
+// ==== js/orscream.js ====
+'use strict';
+// THE BEHEMOTH'S SCREAM (2026-12-23, the user: "if raid boss scream a shockwave hits you blocking/silence your player unable to use
+// skills or layer for 10second if hit does it at 50% low Hp does also below 25% so it does the AOE shoxk wave 2 times"; BUILD IT).
+//   WHEN     once at half and once at a quarter of the boss's health. One great blow past both marks: the second waits until the
+//            first one's silence is over. A fight carried on by a new host starts past the marks its health is already under.
+//   WARNING  ORSC.warn ms: the boss stands still and rears up, a pixel ring closes on it, then the wave runs out over the floor.
+//   HIT      each hunter on their own as the wave passes their feet: silenced ORSC.hush ms flat. A dash (or anything else that
+//            can't be hurt just then) goes through it, also one up to ORSC.dashEase ms before; a perfect parry turns it; a plain guard does not. No damage.
+//   HUSHED   a.hushT: no Q / E / R, level card or fusion, no Layer (nor Ki, which sits in its place). A Layer already on runs on.
+//            It is the Silenced debuff (debuffs.js, status.silence) with the Layer added: a cure potion ends both.
+// The host's game decides; the wave is one entry of world.fx, which every friend's screen gets (net.js NET_VIS), and a friend's
+// own hushT comes with the rest of their hero's numbers (NET_ME).
+const ORSC = { marks: [0.5, 0.25], warn: 1500, speed: 300, hush: 10000, parryEase: 450, dashEase: 700, flat: 1.4, rear: 0.1, col: '#5ae8d8', heard: null, slots: false };
+NET_ME.push('hushT');
+const hushed = a => !!a && a.hushT > 0;
+const orscFloor = () => ({ x0: OR_LOOK.floor.x0 * T, x1: (OR_LOOK.floor.x1 + 1) * T, y0: OR_LOOK.floor.y0 * T, y1: (OR_LOOK.floor.y1 + 1) * T });
+const orscDist = (S, x, y) => Math.hypot(x - S.x, (y - S.y) * ORSC.flat);
+function orscSay(world, a) { const now = performance.now(); if (a._silT > now) return; a._silT = now + 900; floatText(world, a.x, a.y - 50, 'SILENCED', '#ffffff', 8); }
+function orscLift(w) { for (const a of w.actors) if (a.hushT > 0) { a.hushT = 0; if (a.status) delete a.status.silence; } }
+
+// ---- the boss (host): when it screams, and the wave
+function orscStart(w, b) {
+  const F = orscFloor(), S = { orscream: true, id: Math.round(performance.now()), x: Math.round(b.x), y: Math.round(b.y), t: 0, warn: ORSC.warn };
+  const far = Math.max(...[[F.x0, F.y0], [F.x1, F.y0], [F.x0, F.y1], [F.x1, F.y1]].map(q => orscDist(S, q[0], q[1])));
+  S.dur = S.warn + far / ORSC.speed * 1000 + 200;
+  w.fx.push(S); b.orScr++; b.scream = { S, r: 0, base: b.scale, done: new Set() }; b.scrWait = S.warn + 1000 + ORSC.hush; b.vx = b.vy = 0;
+  floatText(w, b.x, b.y - (b.h || 26) * (b.scale || 1) - 8, 'SCREAM!', ORSC.col, 12);
+  if (window.GAME && GAME.world === w) orSay(GAME, 'The Behemoth draws breath · dash through its scream');
+}
+function orscHit(w, a) {
+  if (a.dead || a.hp <= 0 || a.devGod) return;
+  // (a dash just before it counts: one away from the boss outruns the wave, which would catch the hunter as the dash ends)
+  const dashed = a.dashCd > 0 && (a.dashCdMax || DASH.cd) - a.dashCd < ORSC.dashEase;
+  if (a.state === 'dashing' || dashed || a.invuln > 0) { floatText(w, a.x, a.y - 44, 'DODGED', '#9fe8ff', 9); return; }
+  if (a.state === 'block' && a.blockT < guardPerfect(a) + ORSC.parryEase) {
+    a.blockFlash = 160; floatText(w, a.x, a.y - 44, 'PARRY!', '#ffe08a', 11); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: '#ffe08a' });
+    if (typeof SFX !== 'undefined') SFX.parry(); return;
+  }
+  a.hushT = ORSC.hush; a.status.silence = Math.max(a.status.silence || 0, ORSC.hush); a._silT = performance.now() + 900;
+  floatText(w, a.x, a.y - 50, 'SILENCED · 10 s', '#ffffff', 9);
+}
+function orscTick(w, b, dt) {
+  const f = b.hp / Math.max(1, b.maxHp);
+  if (b.orScr == null) { b.orScr = ORSC.marks.filter(k => f <= k).length; b.scrWait = 0; }
+  while ((b.orOwe || 0) < ORSC.marks.length && f <= ORSC.marks[b.orOwe || 0]) b.orOwe = (b.orOwe || 0) + 1;   // (marks passed: it heals a little, a mark once passed stays owed)
+  const X = b.scream;
+  if (X) {
+    const S = X.S; S.t = X.t = (X.t || 0) + dt;
+    if (S.t < S.warn) { const k = S.t / S.warn; b.scale = X.base * (1 + ORSC.rear * Math.sin(Math.min(1, k * 1.25) * Math.PI / 2)); return; }
+    if (!X.out) { X.out = true; b.scale = X.base; w.shake = Math.max(w.shake || 0, 3); }
+    // (2026-12-23: a friend is met by the wave where their own screen shows it, a moment behind: netfeel.js nfBack)
+    const r = (S.t - S.warn) / 1000 * ORSC.speed;
+    for (const h of orHeroes(window.GAME, w)) if (!X.done.has(h.pid) && orscDist(S, h.a.x, h.a.y) <= r - (h.G && typeof nfBack === 'function' ? nfBack(h.G) / 1000 * ORSC.speed : 0)) { X.done.add(h.pid); orscHit(w, h.a); }
+    X.r = r; if (S.t >= S.dur) b.scream = null;
+    return;
+  }
+  if (b.scrWait > 0) b.scrWait -= dt;
+  if (b.orScr < (b.orOwe || 0) && !(b.scrWait > 0) && b.state === 'free' && !b.windup && !b.dash && !(b.fadeT > 0) && !orReeling(b)) orscStart(w, b);
+}
+const orscWarning = b => !!(b.scream && b.scream.S.t < b.scream.S.warn);
+{
+  const base = monsterAI;
+  monsterAI = function (world, m, dt) {
+    if (m.oraidBoss && orscWarning(m)) { m.vx = m.vy = 0; setAnim(m, 'idle', true); return; }   // (rooted while it draws breath)
+    return base.apply(this, arguments);
+  };
+  const kit = bossKitTick;
+  bossKitTick = function (w, a, dt) { if (a.oraidBoss && orscWarning(a)) for (const k in a.kitT) a.kitT[k] = Math.max(a.kitT[k], 900); return kit.apply(this, arguments); };   // (no new hazards over the warning)
+}
+{ const won = orWon; orWon = function (game, w) { orscLift(w); return won.apply(this, arguments); }; }
+{ const lost = orLost; orLost = function (game, w) { orscLift(w); return lost.apply(this, arguments); }; }
+
+// ---- the hushed hunter's controls
+{
+  const ua = updateActor;
+  updateActor = function (world, a, dt, input) {
+    if (a.oraidBoss && !a.dead && !a.dying && a.hp > 0.5) orscTick(world, a, dt);
+    if (a.hushT > 0) {
+      if (!(a.status && a.status.silence > 0) || a.dead) a.hushT = 0;   // (cured)
+      else {
+        a.hushT = Math.max(0, a.hushT - dt);
+        if (input && (input.layer || input.fusion || a.layerReq)) orscSay(world, a);
+        a.layerReq = false; a.selReq = null; a.haloHoldAt = 0;
+        if (input && (input.layer || input.layerHeld || input.fusion)) input = Object.assign({}, input, { layer: false, layerHeld: false, fusion: false });
+        return ua.call(this, world, a, dt, input);
+      }
+    }
+    return ua.apply(this, arguments);
+  };
+  const lv = lvCast;
+  lvCast = function (game, w, a) { if (hushed(a)) { orscSay(w, a); return; } return lv.apply(this, arguments); };
+}
+
+// ---- the screen: the wave on the floor, the greyed slots
+// a ring of 2 px blocks, only where the floor is (the crypt's walls stay clean)
+function orscRing(S, r, col, al, F, gap) {
+  if (r < 4) return; const n = Math.ceil(Math.PI * 2 * r / (gap || 2.2)); let px = -1, py = -1;
+  ctx.globalAlpha = al; ctx.fillStyle = col; ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const t = i / n * Math.PI * 2, x = Math.round((S.x + Math.cos(t) * r) / 2) * 2, y = Math.round((S.y + Math.sin(t) * r / ORSC.flat) / 2) * 2;
+    if ((x === px && y === py) || x < F.x0 || x > F.x1 - 2 || y < F.y0 || y > F.y1 - 2) continue; px = x; py = y; ctx.rect(x, y, 2, 2);
+  }
+  ctx.fill();
+}
+function orscDraw(S) {
+  const F = orscFloor(); ctx.save();
+  if (S.t < S.warn) {
+    const k = S.t / S.warn, r = 30 + (1 - k) * 62;
+    orscRing(S, r + 2, '#0a1a22', 0.7, F); orscRing(S, r, ORSC.col, 0.55 + 0.4 * k, F);
+    orscRing(S, 30, '#ffffff', 0.25 + 0.5 * k, F, 7);
+  } else {
+    const r = (S.t - S.warn) / 1000 * ORSC.speed;
+    orscRing(S, r + 3, '#0a1a22', 0.75, F); orscRing(S, r + 1, '#ffffff', 0.95, F); orscRing(S, r - 1, ORSC.col, 0.95, F); orscRing(S, r - 3, ORSC.col, 0.8, F);
+    orscRing(S, r - 9, ORSC.col, 0.4, F, 4.4); orscRing(S, r - 16, ORSC.col, 0.22, F, 7);
+  }
+  ctx.restore();
+}
+function orscHear(S) {   // (each screen plays its own: a low breath in, then a short soft roar)
+  const part = S.t < S.warn ? 'in' : 'out', key = S.id + part; if (ORSC.heard === key) return; ORSC.heard = key;
+  if (typeof rgSound === 'function') rgSound(part === 'in' ? 'rise' : 'roar');
+}
+{
+  const base = drawBossFx;
+  drawBossFx = function (w, now) { base.apply(this, arguments); for (const f of w.fx || []) if (f && f.orscream && f.t < f.dur) { orscDraw(f); orscHear(f); } };
+  const fx = drawFx;
+  drawFx = function (f) { if (f && f.orscream) return; return fx.apply(this, arguments); };
+}
+// the slots: dark, the Silenced icon on them, and the seconds left on LAYER (skillSlot draws o.hush, hud.js; so the phone's
+// buttons, which draw their slot themselves, get it too: touch.js)
+{
+  const base = drawSpellBar;
+  drawSpellBar = function (a) { ORSC.slots = hushed(a); try { return base.apply(this, arguments); } finally { ORSC.slots = false; } };
+  const lb = drawLayerButton;
+  drawLayerButton = function (a, cx, cy, key, now) { const r = lb.apply(this, arguments); if (hushed(a)) ORSC.after = { cx, cy, s: Math.ceil(a.hushT / 1000), now }; return r; };
+  // (after the Ki cup, which is drawn over the crest)
+  const ki = drawKiOnLayer;
+  drawKiOnLayer = function (game, a, cx, cy, now) { const r = ki.apply(this, arguments); orscCrest(); return r; };
+}
+function orscCrest() {
+  const C = ORSC.after; if (!C) return; ORSC.after = null; const R = 15;
+  ctx.save(); ctx.fillStyle = 'rgba(8,8,18,0.74)'; ctx.beginPath(); for (let i = 0; i < 8; i++) { const t = Math.PI / 8 + i * Math.PI / 4; ctx.lineTo(C.cx + Math.cos(t) * R, C.cy + Math.sin(t) * R); } ctx.fill(); ctx.restore();
+  dbIcon('silence', C.cx - 6, C.cy - 11, 12, C.now); text(String(C.s), C.cx, C.cy + 7, '#ffffff', 8);
+}
+// the phone's own LAYER button
+if (typeof TOUCH !== 'undefined') {
+  let el = null, last = '';
+  const f = () => {
+    const G = window.GAME, a = G && G.world && G.world.player, s = hushed(a) ? String(Math.ceil(a.hushT / 1000)) : ''; if (s === last) return;
+    el = el || document.querySelector('.b[data-id="layer"]'); if (!el) return;
+    last = s; el.textContent = s ? s + ' s' : 'LAYER'; el.style.filter = s ? 'grayscale(1) brightness(0.8)' : '';
+  };
+  const ef = endFrameInput; endFrameInput = (...a) => { if (TOUCH.on) try { f(); } catch (e) {} return ef(...a); };
+}
+// the list on the left: a friend's screen has only hushT (their statuses stay with the host)
+{ const B = typeof BUFFS !== 'undefined' && BUFFS.find(q => q.key === 'silence'); if (B) { const g = B.get; B.get = a => g(a) || a.hushT || 0; } }
+
+;
+// ==== js/martialgod.js ====
+'use strict';
+// THE MARTIAL GOD: OMEGAKINGX (2026-12-24, the user: "add a random event happens every day, player gets invaded by an invader called
+// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: once each real day,
+// after a random stretch of play (OMG.wait), he comes for a hero of Lv 30 and up, wherever they are: the wilds, a town, at home, a
+// cave, a raid. (FIX_LIST_2026-12-24.md item 17)
+//   ARRIVAL   a short warning, then he falls out of the sky, and nothing can hurt him until he is done gathering:
+//   PRESSURE  three waves of SPIRITUAL PRESSURE: silenced for 30 s (no spells, level card, fusion or Layer), five zones wide.
+//             A raised guard as it passes halves it. A cure potion lifts it, as any debuff.
+//   POWER     he takes on his Layer Ki, then gathers a Ki Bomb and draws it into himself (his aura turns blue). Then his
+//             invincibility ends and he speaks.
+//   THE FIGHT the Assassin's body, your own numbers exactly (profileStats, as he lands), three cards: Ki Bomb, Spirit Cannon, one at
+//             random. Nobody dies of it: a duel to 1 HP (duelLive, as an invasion), and losing costs nothing.
+//   LEAVING   he follows through doors. The hub or the title lets him go, and he comes back later the same day.
+//   REWARD    100 summon coins and 10 R coins; his card the first time, now and then after. The 4th win gives the CROWN SEAL, a
+//             key item (bag, KEY page): ON keeps him away, OFF lets him come.
+// Only the host's (or a lone player's) game brings him; in a raid every hunter can fight him. Rival invasions stay as they were: they
+// only wait while he is here.
+const OMG = { sp: 'omgk', cls: 2, minLv: 30, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
+  wait: [6 * 60000, 40 * 60000], again: 20 * 60000, moved: 25000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
+  waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200,
+  coins: 100, rtok: 10, keyWins: 4, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
+const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
+const omgLive = game => (game && game.omg) || null;
+const omgSealed = pr => { const O = pr && pr.omg; return !!(O && O.key && O.on); };
+
+// ---- his card: the Assassin's art, his Spiritual Pressure
+SPECIES[OMG.sp] = { name: OMG.short, hero: OMG.cls, raid: true, hp: 400, dmg: 30, spd: 30, sig: 'brutal', trait: 'Countless Lives',
+  spell: { n: 'Spiritual Pressure', a: 'nova', el: 'dark', fx: FX.VORTEX, icon: 31, sx: 'pressure', always: true, mp: 40, cd: 16000,
+    d: 'Three waves of pressure roll out from you: each hits every foe near, and slows and weakens them', short: 'Three waves of pressure that hit, slow and weaken.' } };
+{
+  const base = castSpell;
+  castSpell = (world, a, sp, link, boost) => {
+    if (!sp || sp.sx !== 'pressure') return base(world, a, sp, link, boost);
+    const b = sp.power * spellMult(a, sp, link || 0, boost || 1); a.castLen = 520; a.invuln = Math.max(a.invuln || 0, 420);
+    world.spellName = { str: 'SPIRITUAL PRESSURE', col: OMG.col, t: 1500, team: a.team, big: true };
+    [0, 1, 2].forEach(i => { const R = 80 + i * 35, d = 80 + i * 330;
+      world.timers.push({ t: d, fn: () => { if (a.dead) return; omgRing(world, a.x, a.y, R + 20); world.shake = Math.max(world.shake || 0, 1.5);
+        for (const o of enemiesOf(world, a)) if (Math.hypot(o.x - a.x, o.y - a.y) < R && o.status) { o.status.slow = Math.max(o.status.slow || 0, 2500); if (o.kind === 'monster') o.status.weak = Math.max(o.status.weak || 0, 5000); } } });
+      strike(world, a, a.x, a.y, R, d, { base: b * 0.45, el: 'dark', spell: true, pop: 130, push: 60 }); });
+    return undefined;
+  };
+}
+
+// ---- Spiritual Pressure on a hunter: Silenced and hushed (orscream.js) for 30 s, under a name and icon of its own
+DEBUFFS.pressure = { name: 'Spiritual Pressure', col: OMG.col, ms: OMG.silence, tier: 3, nostack: 1 };
+if (typeof BUFFS !== 'undefined') {
+  const L = BUFFS.find(B => B.key === 'silence'), at = BUFFS.findIndex(B => B.bad);
+  if (L) { const g = L.get; L.get = a => (a.status && a.status.pressure > 0 ? 0 : g(a)); }   // (one row, not two)
+  BUFFS.splice(at < 0 ? BUFFS.length : at, 0, { key: 'pressure', name: DEBUFFS.pressure.name, mark: '!', col: OMG.col, bad: true, get: a => (a.status && a.status.pressure > 0 ? a.status.pressure : 0) });
+}
+function omgPress(w, h) {
+  if (!h || h.dead || !h.status) return;
+  const guard = h.state === 'block', ms = guard ? OMG.silence / 2 : OMG.silence;
+  h.status.pressure = Math.max(h.status.pressure || 0, ms); h.status.silence = Math.max(h.status.silence || 0, ms); h.hushT = Math.max(h.hushT || 0, ms);
+  h._silT = performance.now() + 900;
+  floatText(w, h.x, h.y - 50, guard ? 'GUARDED · 15 s' : 'SPIRITUAL PRESSURE', OMG.col, 9);
+}
+{
+  const ua = updateActor;
+  updateActor = function (world, a, dt) {
+    const s = a && a.status; if (s && s.pressure > 0) { s.pressure -= dt; if (!(s.silence > 0) || s.pressure <= 0) delete s.pressure; else if (!(a.hushT > 0)) a.hushT = s.pressure; }   // (cured, or run out; a hero rebuilt by a level or new gear stays hushed)
+    return ua.apply(this, arguments);
+  };
+}
+
+// ---- when he comes: once a real day, after a random stretch of that day's play
+function omgCan(game) {
+  const w = game.world, p = w && w.player, pr = game.profile;
+  if (!pr || !p || game.scene !== 'world' || game.menu || p.dead || game.omg || omgSealed(pr) || (pr.lv || 1) < OMG.minLv) return false;
+  if ((game.net && (game.net.role === 'guest' || game.net.duel)) || invLive(game) || game.invOmen || w.arena || w.dojoRoom || w.train || p.driving || p.duelLive) return false;
+  if (w.oraid && w.oraid.ph !== 'fight') return false;
+  if (w.rift && (w.rift.done || w.rift.failed)) return false;
+  return !(typeof ZASK !== 'undefined' && ZASK.cur) && p.state === 'free' && p.hp > p.maxHp * 0.35;
+}
+function omgClock(game, dt) {
+  const pr = game.profile, w = game.world, p = w && w.player; if (!pr || !p || game.scene !== 'world' || (pr.lv || 1) < OMG.minLv) return;
+  const O = omgOf(pr), day = dayNo();
+  if (O.day !== day) Object.assign(O, { day, play: 0, due: Math.round(rand(OMG.wait[0], OMG.wait[1])), done: false });
+  if (O.done) return;
+  // (somebody has to be there: he waits for a hero who has moved in the last while)
+  const now = performance.now(); if (!OMG.at || Math.hypot(p.x - OMG.at.x, p.y - OMG.at.y) > 6) OMG.at = { x: p.x, y: p.y, t: now };
+  if (game.menu || now - OMG.at.t > OMG.moved) return;
+  O.play = (O.play || 0) + dt;
+  if (O.play >= O.due && omgCan(game)) omgStart(game);
+}
+// ---- his body: the Assassin with your numbers
+function omgProfile(pr) {
+  const deck = new Set(pr.deck || []), T0 = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0), tier = clamp(T0.length ? Math.max(...T0) : 3, 0, 9);
+  const P = randomProfile(OMG.cls, tier); P.lv = pr.lv || 1; P.look = Object.assign({}, P.look, { name: OMG.short });
+  const cs = ['kibomb', 'spiritcannon', pick(SPECIES_IDS.filter(id => { const s = SPECIES[id]; return s.spell && !s.arcana && !s.npc && s.spell.sx !== 'legion' && id !== 'merc'; }))].map(sp => makeCard(sp, tier));
+  P.cards.push(...cs); P.deck = cs.map(c => c.uid); P.spells = cs.map(c => c.uid);
+  return P;
+}
+function omgMirror(a, pr) {
+  const st = profileStats(pr);
+  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: st.cdr || 0, passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
+}
+function omgStart(game) {
+  if (!omgCan(game)) return false;
+  const w = game.world;
+  game.omg = { id: 'omg' + Date.now(), phase: 'omen', t: 0, world: w, cards: null }; Object.defineProperty(game.omg, 'world', { enumerable: false, writable: true });
+  if (typeof invSound === 'function') invSound('drone');
+  game.toast('The air grows heavy. Someone is coming for you', OMG.col); return true;
+}
+const omgBody = O => (O && O.world ? O.world.actors.find(a => a.omg === O.id && !a.remove) || null : null);
+// an open spot a few steps from the hero
+function omgSpot(w, p, r) {
+  for (let i = 0; i < 14; i++) { const an = i * 2.4, k = i < 9 ? r : r * 0.6, x = p.x + Math.cos(an) * k, y = p.y + Math.sin(an) * k * 0.7; if (!w.blocked(x, y)) { const q = findOpen(w, x, y); if (Math.hypot(q.x - p.x, q.y - p.y) > 26) return q; } }
+  return findOpen(w, p.x + 30, p.y);
+}
+function omgArrive(game, O) {
+  const w = game.world, p = w.player, pr = game.profile, at = omgSpot(w, p, 74), P = omgProfile(pr), a = makePlayerActor(P, 1, at.x, at.y);
+  omgMirror(a, pr); O.cards = P.cards.slice(-3).map(c => cardName(c)); O.lv = pr.lv || 1;
+  Object.assign(a, { omg: O.id, coop2: true, pvp: 1, marker: OMG.col, label: OMG.name, z: OMG.fallZ, vz: 0, invuln: 1e9, dir: 2, layerCd: 1e9, chiLv: 1, kiPower: OMG.kiPower, driving: null });
+  O.world = w; O.phase = 'fall'; O.t = 0; O.land = { x: at.x, y: at.y }; w.actors.push(a);
+  if (typeof invSound === 'function') invSound('arrive');
+  omgNews(game, `${OMG.name} has found you`); omgSay(O, 'So this is where you were. Show me how far you have come.');
+}
+function omgNews(game, s) { if (game.net && typeof netDuelNews === 'function') netDuelNews(game, s); else game.toast(s, OMG.col); }
+function omgSay(O, s) { O.say = { s, t: 0 }; }
+// the hunters he can reach: you, and in online play the friends in the same world
+const omgHeroes = w => w.actors.filter(a => a.kind === 'player' && a.team === 0 && !a.dead && !a.heroPartner);
+const omgZoneW = () => { try { const R = REGIONS.filter(r => r.x1 > r.x0); return R.length ? R.reduce((s, r) => s + r.x1 - r.x0, 0) / R.length : 1600; } catch (e) { return 1600; } };
+function omgFlags(O, a, p) { for (const x of [a, p]) if (x) { x.duelId = O.id; x.duelLive = true; } }
+function omgTick(game, dt) {
+  const O = game.omg; if (!O) return;
+  const w = game.world, p = w && w.player; dt = Math.min(dt, 60);
+  if (O.say && !game.menu) O.say.t += dt;
+  if (game.scene !== 'world' || !p) { omgGone(game); return; }
+  if (O.phase === 'omen') { if (game.menu) return; if (!(p.state !== 'dead') || p.dead) { omgGone(game); return; } if ((O.t += dt) >= OMG.omen) { if (w.oraid && w.oraid.ph !== 'fight') omgGone(game); else omgArrive(game, O); } return; }
+  let a = omgBody(O);
+  if (O.phase === 'over') { O.t += dt; if (a) { a.alpha = Math.max(0, 1 - O.t / 2600); a.vx = a.vy = 0; } if (O.t > OMG.end) omgClear(game); return; }
+  if (!a) { omgGone(game); return; }
+  // (through a door, down a hole, into a raid's court: he comes after you)
+  if (O.world !== w) {
+    if (w.oraid && w.oraid.ph !== 'fight') { omgGone(game); return; }
+    p.duelLive = false; if ((O.gap = (O.gap || 0) + dt) < OMG.follow) return; O.gap = 0;
+    const q = omgSpot(w, p, 60); O.world.actors = O.world.actors.filter(x => x !== a); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, steps: null, cannonCharge: null }); if (O.bombFx) { O.bombFx.dur = 0; O.bombFx = null; if (O.phase === 'rite') O.t = Math.min(O.t, OMG.bombAt); }
+    O.flow = null; O.land = { x: q.x, y: q.y }; w.actors.push(a); O.world = w; w.rings.push({ x: q.x, y: q.y, r: 24, t: 0, col: OMG.col });
+  }
+  if (game.menu) return;
+  O.t += dt;
+  if (O.phase === 'fall') {
+    const k = Math.min(1, O.t / OMG.fall), e = 1 - Math.pow(1 - k, 2); a.z = Math.round(OMG.fallZ * (1 - e)); a.vz = 0; a.x = O.land.x; a.y = O.land.y; a.vx = a.vy = 0;
+    if (k >= 1) { a.z = 0; O.phase = 'rite'; O.t = 0; O.wave = 0; w.shake = Math.max(w.shake || 0, 2); w.rings.push({ x: a.x, y: a.y, r: 40, t: 0, col: OMG.col }); if (typeof invSound === 'function') invSound('land'); game.toast('Nothing can hurt him yet. Raise your guard against the waves', OMG.col); }
+    return;
+  }
+  if (O.phase === 'rite') { omgRite(game, w, O, a, p, dt); return; }
+  omgFlags(O, a, p); a.chiT = 1e9;
+  if (O.t > OMG.time) { omgOver(game, 'time'); return; }
+  if (a.hp <= 1) omgOver(game, 'won'); else if (p.hp <= 1) omgOver(game, 'lost');
+}
+// the gathering, in his own time: the three waves, his Layer Ki, the Ki Bomb drawn in
+function omgRite(game, w, O, a, p, dt) {
+  a.invuln = 1e9; a.vx = a.vy = 0; if (a.state === 'free' || a.state === 'cast') { a.state = 'cast'; a.castLen = 400; if (a.anim !== 'charge' && a.anim !== 'cast') setAnim(a, actorAnims(a).charge ? 'charge' : 'cast', true); }
+  a.dir = dirTo(p.x - a.x, p.y - a.y);
+  while (O.wave < 3 && O.t >= OMG.waves[O.wave]) { O.wave++; O.rings = O.rings || []; O.rings.push({ x: a.x, y: a.y, t: 0, done: new Set() }); omgRing(w, a.x, a.y, 460); w.shake = Math.max(w.shake || 0, 2.5); if (typeof rgSound === 'function') rgSound('roar'); }
+  for (const R of O.rings || []) { R.t += dt; const r = Math.min(R.t / 1000 * OMG.waveSpd, OMG.zones * omgZoneW()); for (const h of omgHeroes(w)) if (!R.done.has(h) && Math.hypot(h.x - R.x, h.y - R.y) <= r) { R.done.add(h); omgPress(w, h); } }
+  if (O.t >= OMG.layerAt && !O.ki) { O.ki = 1; omgSay(O, 'Layer: Ki.'); w.fx.push({ kigather: true, owner: a, t: 0, dur: KI_TRANS.gather }); }
+  if (O.ki === 1 && O.t >= OMG.layerAt + KI_TRANS.gather) {
+    O.ki = 2; a.chi = CHI.max; a.chiT = a.chiMax = 1e9; a.chiAt = performance.now(); w.fx.push({ kiburst: true, owner: a, t: 0, dur: KI_TRANS.burst });
+    w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#ffe08a' }, { x: a.x, y: a.y, r: 100, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI RELEASE', '#ffd23f', 11);
+  }
+  // (the Ki Bomb over his head: kibomb.js draws it from a.cannonCharge; the clock is this one, so it can never be thrown)
+  const b = O.t - OMG.bombAt;
+  if (b >= 0 && !O.absorbed) {
+    if (!O.bombFx) { O.bombFx = { kibomb: true, owner: a, t: 0, dur: 1e9 }; w.fx.push(O.bombFx); omgSay(O, 'And this one is not for you.'); }
+    a.cannonCharge = { t: Math.min(KIB.max, b / OMG.bombMs * KIB.max), over: Math.max(0, b - OMG.bombMs), dir: a.dir, fx: O.bombFx, show: true }; kiBombGather(w, a, a.cannonCharge);
+    if (b >= OMG.bombMs + OMG.absorb) {
+      O.absorbed = true; a.cannonCharge = null; O.bombFx.dur = 0; O.bombFx = null; a.kiSurge = true; a.kiSurgeAt = performance.now();   // (the blue aura; his numbers stay yours)
+      w.rings.push({ x: a.x, y: a.y, r: 60, t: 0, col: '#9fe8ff' }, { x: a.x, y: a.y, r: 110, t: -100, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 4); floatText(w, a.x, a.y - 50, 'KI BOMB ABSORBED', '#9fe8ff', 11);
+      omgSay(O, 'I have regressed so many times I lost count. Will this be the day I fall?'); omgNews(game, `${OMG.short}: "I have regressed so many times I lost count. Will this be the day I fall?"`);
+      O.phase = 'fight'; O.t = 0; a.invuln = 500; a.state = 'free'; setAnim(a, 'idle', true); omgFlags(O, a, p);
+    }
+  }
+}
+// ---- the end
+function omgFree(O) { for (const W of [O.world, window.GAME && GAME.world]) if (W && W.player && W.player.duelId === O.id) Object.assign(W.player, { duelLive: false, duelId: null }); }
+function omgOver(game, how) {
+  const O = game.omg, w = game.world, p = w.player, a = omgBody(O), pr = game.profile, S = omgOf(pr); if (!O || O.phase === 'over') return;
+  O.phase = 'over'; O.t = 0; O.how = how; S.done = true; omgFree(O);
+  for (const x of [p, a]) if (x) Object.assign(x, { hp: x.maxHp, mp: x.maxMp, dead: false, dying: false, state: 'free', invuln: Math.max(x.invuln || 0, 2500) });
+  for (const k of ['pressure', 'silence', 'poison', 'burn']) for (const h of omgHeroes(w)) if (h.status) delete h.status[k];
+  if (a) Object.assign(a, { invuln: 1e9, duelLive: false, chiT: 0, kiSurge: false, cannonCharge: null });
+  if (how === 'won') {
+    S.wins++; pr.coins = (pr.coins || 0) + OMG.coins; pr.rtok = (pr.rtok || 0) + OMG.rtok; O.got = [`+${OMG.coins} summon coins`, `+${OMG.rtok} R coins`];
+    if (S.wins === 1 || Math.random() < OMG.cardAgain) { game.pickup({ kind: 'card', item: makeCard(OMG.sp, 9), force: true }); O.got.push('his card'); }
+    if (S.wins >= OMG.keyWins && !S.key) { S.key = true; S.on = true; O.got.push('the Crown Seal'); game.toast('Key item: the CROWN SEAL. While it is ON he stays away (bag, KEY page)', OMG.col); }
+    omgSay(O, S.wins >= OMG.keyWins ? 'Four times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
+    if (typeof logAdd === 'function') logAdd(game, `${OMG.name} defeated (${S.wins})`, OMG.col); omgNews(game, `${OMG.short} has fallen!`);
+  } else omgSay(O, how === 'time' ? 'Enough for today. You last longer than most.' : 'Not yet. Get stronger. I will be back.');
+  game.save();
+}
+// he lets you go: the hub, the title, a raid that ended. He tries again later the same day
+function omgGone(game) { const O = game.omg; if (!O) return; const S = game.profile && omgOf(game.profile); if (S && O.phase !== 'over') { S.done = false; S.due = (S.play || 0) + OMG.again; } omgClear(game); }
+function omgClear(game) { const O = game.omg; if (!O) return; omgFree(O); for (const W of [O.world, game.world, game.outside]) if (W && W.actors) { W.actors = W.actors.filter(a => a.omg !== O.id); for (const h of omgHeroes(W)) if (h.status && h.status.pressure) { delete h.status.pressure; delete h.status.silence; } } if (O.bombFx) O.bombFx.dur = 0; game.omg = null; }
+
+// ---- his moves: the arena's computer player up close, a path round walls from afar (invasion.js)
+function omgInput(w, a, dt) {
+  const G = window.GAME, O = G && G.omg, p = w.player; if (!O || a.omg !== O.id || O.phase !== 'fight' || !p || p.dead || O.world !== w) return NO_INPUT;
+  const d = Math.hypot(p.x - a.x, p.y - a.y), moved = Math.hypot(a.x - (a.omgX ?? a.x), a.y - (a.omgY ?? a.y)), still = moved < 0.05 * dt / 16 && a.state === 'free'; a.omgX = a.x; a.omgY = a.y;
+  a.omgStuck = d > 60 && still ? (a.omgStuck || 0) + dt : 0; a.omgFar = d > 340 ? (a.omgFar || 0) + dt : 0;
+  if (a.omgStuck > 2200 || a.omgFar > 4000) { const q = omgSpot(w, p, 80); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: OMG.col }, { x: q.x, y: q.y, r: 22, t: 0, col: OMG.col }); Object.assign(a, { x: q.x, y: q.y, vx: 0, vy: 0, omgStuck: 0, omgFar: 0 }); return NO_INPUT; }
+  if (d > 110 || a.omgStuck > 500) { const s = invPathDir(w, a, p, O); return { mx: s.x, my: s.y, atk: false, spell: [false, d < 200 && Math.random() < 0.01, false], fusion: false, dash: d > 200 && Math.random() < 0.004 }; }
+  const L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(G.profile).rp || 0) : 0, keep = G.arena; G.arena = { cpuSkill: Math.min(1.6, cpuSkillFor(L) + 0.2) };
+  try { return cpuInput(w, a, p, dt); } finally { G.arena = keep; }
+}
+{ const base = stepWorld; stepWorld = (w, dt, inputFor) => {
+  const r = base(w, dt, a => (a && a.omg ? omgInput(w, a, dt) : inputFor(a))), G = window.GAME;
+  if (G && w === G.world) try { if (!(G.net && G.net.role === 'guest')) { if (G.omg) omgTick(G, dt); else omgClock(G, dt); } } catch (e) { console.warn('martial god', e); omgClear(G); }
+  return r;
+}; }
+// (down to 1 HP: his own tick decides it, a moment later)
+{ const base = netDuelDown; netDuelDown = def => { const G = window.GAME, O = G && G.omg; if (O && def && def.duelId === O.id) return; return base(def); }; }
+// one blow of his, a Ki Bomb too, never takes more than OMG.blow of your health
+{ const base = dealDamage; dealDamage = (world, att, def, opts) => {
+  if (!att || !att.omg || !def || def.kind !== 'player') return base(world, att, def, opts);
+  const h0 = def.hp, r = base(world, att, def, opts), most = Math.round(def.maxHp * OMG.blow); if (h0 - def.hp > most) def.hp = Math.max(1, h0 - most); return r;
+}; }
+// the hub and the title let him go
+for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base = GAME[k]; if (typeof base === 'function') GAME[k] = function (...a) { if (this.omg) omgGone(this); return base.apply(this, a); }; }
+
+// ---- the key item (raidtrader.js KEY page)
+{ const base = rtrKeyList; rtrKeyList = pr => {
+  const L = base(pr), O = pr.omg; if (!O || !O.key) return L;
+  L.push({ id: 'crownseal', name: 'Crown Seal', col: OMG.col, gem: '♛', line: `${O.on ? 'ON · he stays away' : 'OFF · he may come'} · Enter: switch`, desc: `${OMG.short}'s own seal. ON keeps him from your world. Rival invaders can still come.`,
+    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he may come, once a day', OMG.col); game.save(); } });
+  return L;
+}; }
+
+// ---- drawing: the waves, the beam he falls in, his words and the fight's panel
+function omgRing(w, x, y, R) { w.fx.push({ omgwave: true, x, y, R, t: 0, dur: Math.round(R / OMG.waveSpd * 1000) }); }
+{
+  const base = drawFx;
+  drawFx = function (f) {
+    if (!f || !f.omgwave) return base.apply(this, arguments); if (f.t < 0) return;
+    const r = f.t / 1000 * OMG.waveSpd, al = Math.min(1, (1 - f.t / f.dur) * 2.2); if (r < 4 || al <= 0) return;
+    ctx.save();
+    for (const [dr, col, k, gap] of [[3, '#1a0f04', 0.6, 2.2], [1, '#fff4d0', 0.9, 2.2], [-1, OMG.col, 0.9, 2.2], [-3, OMG.dark, 0.8, 2.2], [-9, OMG.col, 0.35, 5], [-16, OMG.dark, 0.25, 8]]) {
+      const q = r + dr; if (q < 4) continue; const n = Math.ceil(Math.PI * 2 * q / gap); let px = null, py = null; ctx.globalAlpha = al * k; ctx.fillStyle = col; ctx.beginPath();
+      for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, x = Math.round((f.x + Math.cos(t) * q) / 2) * 2, y = Math.round((f.y + Math.sin(t) * q * 0.72) / 2) * 2; if (x === px && y === py) continue; px = x; py = y; ctx.rect(x, y, 2, 2); }
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+}
+function omgPanel(game, now) {
+  const O = game.omg; if (!O) return; resetView(); const x = VW / 2, W = 262, W0 = game.world, me = W0.player, boss = !!W0.rift || W0.actors.some(a => a.boss && !a.dead && me && Math.hypot(a.x - me.x, a.y - me.y) < 420), room = !!W0.interior || boss;   // (indoors the panel goes to the top: a small room is fought in where it stands; so it does with a boss about, whose own bar is down there)
+  // his words, a strip as the God of War's is
+  if (O.say && O.say.t < 5200) {
+    const t = O.say.t, a = Math.min(1, t / 300, (5200 - t) / 500), y = boss ? 102 : room ? 72 : VH - 136, wd = Math.min(VW - 40, Math.max(200, textW(O.say.s, 8) + 28)); ctx.save(); ctx.globalAlpha = Math.max(0, a);
+    ctx.fillStyle = 'rgba(16,10,4,0.92)'; rrect(ctx, x - wd / 2, y - 12, wd, 32, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,63,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, x - wd / 2 + 0.5, y - 11.5, wd - 1, 31, 4); ctx.stroke();
+    text(OMG.name.toUpperCase(), x, y - 2, OMG.col, 7.5); text(O.say.s, x, y + 11, '#fff4d8', 8); ctx.restore();
+  }
+  if (O.phase === 'omen') return;
+  const y = boss ? 50 : room ? 20 : VH - 92, h = 38, a = omgBody(O), p = game.world.player;
+  ctx.fillStyle = 'rgba(16,10,4,0.86)'; rrect(ctx, x - W / 2, y - 9, W, h, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,63,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x - W / 2 + 0.4, y - 8.6, W - 0.8, h - 0.8, 4); ctx.stroke();
+  if (O.phase === 'over') { text(O.how === 'won' ? 'YOU BEAT THE MARTIAL GOD' : O.how === 'time' ? 'HE LEAVES, UNDEFEATED' : 'HE WAS STRONGER TODAY', x, y + 1, O.how === 'won' ? OMG.col : '#ffb0a0', 9.5); text(O.how === 'won' ? O.got.join(' · ') : 'Nothing lost. He comes again another day', x, y + 17, '#fff4d8', 7.5); return; }
+  text(OMG.name, x - W / 2 + 8, y - 1, OMG.col, 7.5, 'left'); text(`Lv ${O.lv} · ??? regressions`, x + W / 2 - 8, y - 1, '#f0e0b8', 7, 'right');
+  const k = a ? clamp(a.hp / Math.max(1, a.maxHp), 0, 1) : 1, safe = O.phase !== 'fight';
+  ctx.fillStyle = '#3a2e1a'; ctx.fillRect(x - W / 2 + 8, y + 7, W - 16, 5); ctx.fillStyle = safe ? '#9a9a9a' : '#e8a83a'; ctx.fillRect(x - W / 2 + 8, y + 7, Math.round((W - 16) * k), 5);
+  if (safe) text(O.phase === 'fall' ? 'HE IS COMING' : 'INVINCIBLE · he is gathering power', x, y + 21, Math.sin(now / 300) > 0 ? '#ffffff' : '#ffe9a8', 7.5);
+  else { const s = Math.max(0, Math.ceil((OMG.time - O.t) / 1000)); text(`You ${Math.round(100 * p.hp / Math.max(1, p.maxHp))}%  ·  him ${Math.round(100 * k)}%  ·  ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, x, y + 21, '#fff4d8', 7.5); }
+}
+{ const base = drawCannonWords; drawCannonWords = (w, now, ...r) => { const q = base(w, now, ...r); try { const G = window.GAME; if (G && G.scene === 'world' && !G.menu && G.omg) omgPanel(G, now); } catch (e) {} return q; }; }
+
+;
+// ==== js/orshield.js ====
+'use strict';
+// THE BEHEMOTH'S SHIELD, AND ITS SECOND HALF (2026-12-23, the user: "boss health takes up alot of the screen and should also add his
+// shiled below health and make it regen his shild when below 50% x2 the effect of base debuff"; then "BUILD IT: debuffs x2").
+//   SHIELD       every fight starts with one (it used to be luck: a random Barrier passive, now taken off it), ORSH.size of its
+//                health. It takes hits first (combat.js a.shield). It shows under the health on the raid's bar (onlineraid.js orHud).
+//   BELOW HALF   from the first time its health is at half: a broken shield grows back in ORSH.back ms, filling dimly on the bar,
+//                then stands again whole. And the debuffs its blows leave are doubled: burn and poison hurt twice as much, the
+//                timed ones (freeze, shock, crack, slow) last twice as long. The scream's silence stays 10 s.
+// A fight carried on by a new host starts with the shield down.
+const ORSH = { size: 0.015, back: 25000, x: 2, col: '#bff4ff' };
+const orHalf = b => !!b && (b.orOwe || 0) >= 1;   // (orscream.js: the marks passed; it stays so though the boss heals a little)
+function orshTick(w, b, dt) {
+  if (!b.orSh) {
+    if (b.passives) delete b.passives.barrier;
+    b.orSh = { max: Math.max(1, Math.round(b.maxHp * ORSH.size)), grow: 0, up: b.hp >= b.maxHp };
+    b.shield = b.orSh.up ? b.orSh.max : 0;
+  }
+  const H = b.orSh, y = b.y - (b.h || 26) * (b.scale || 1) - 8;
+  if (H.up) { if (!(b.shield > 0)) { H.up = false; H.grow = 0; b.shield = 0; floatText(w, b.x, y, 'SHIELD BROKEN', ORSH.col, 9); } return; }
+  if (b.shield > 0) { H.up = true; return; }   // (a shield from somewhere else)
+  if (!orHalf(b)) return;
+  H.grow += dt;
+  if (H.grow >= ORSH.back) { H.up = true; H.grow = 0; b.shield = H.max; floatText(w, b.x, y, 'SHIELD UP', ORSH.col, 9); w.rings.push({ x: b.x, y: b.y, r: 34, t: 0, col: ORSH.col }); }
+}
+// what the bar shows, on every screen: [shield, its most, how far it has grown back 0-1, below half]
+const orshView = b => (b && b.orSh ? [Math.max(0, Math.round(b.shield || 0)), Math.max(b.orSh.max, Math.round(b.shield || 0)), b.orSh.up ? 0 : Math.round(b.orSh.grow / ORSH.back * 100) / 100, orHalf(b) ? 1 : 0] : null);
+{
+  const ua = updateActor;
+  updateActor = function (world, a, dt) { if (a.oraidBoss && !a.dead && !a.dying && a.hp > 0.5) orshTick(world, a, dt); return ua.apply(this, arguments); };
+}
+// its blows below half: whatever they add to a debuff, they add twice (outside debuffs.js's own doubling and stacking)
+{
+  const dd = dealDamage;
+  dealDamage = function (world, att, def, opts) {
+    const on = att && att.oraidBoss && orHalf(att) && def && def.kind === 'player' && def.status && !(opts && opts.reflected);
+    if (!on) return dd.apply(this, arguments);
+    const was = DB_OLD_KEYS.map(k => { const v = def.status[k]; return { v, t: dbLeft(v), dps: v && v.dps, x2: v && v.orX2 }; });
+    const r = dd.apply(this, arguments);
+    if (def.status) DB_OLD_KEYS.forEach((k, i) => {
+      const v = def.status[k], W = was[i], t = dbLeft(v); if (!(t > 0) || (v === W.v && t === W.t)) return;
+      if (v && typeof v === 'object') { if (!(W.x2 && v.dps === W.dps)) v.dps = (v.dps || 0) * ORSH.x; v.orX2 = 1; return; }   // (the stronger tick already doubled: not again)
+      const add = t > W.t ? t - W.t : t, one = DB_OLD[k] * (dbOnHero(def) ? DB_HERO_X : 1);
+      def.status[k] = Math.min(Math.max(one, add) * ORSH.x * DBX.cap, t + add * (ORSH.x - 1));
+    });
+    return r;
+  };
+}
+
+;
+// ==== js/netcare.js ====
+'use strict';
+// THE CONNECTION'S OWN NOTES (2026-12-23, ONLINE_STABILITY_LIST.md, the user: "just played with someone its in the lag report when i
+// played with him and the stability was still bad"; BUILD IT: first batch). Items 1 and 17.
+//   NOTES   while online, every 5 s one row: the ping (middle and worst), the longest wait between two pictures, how many came and
+//           went and how big, how many were skipped as the upload was full. Beside them what happened and when: a line lost or dead,
+//           how long until it was back, the phone's network changing, the host gone, a room taken over. They ride in every lag report
+//           (rep.net; tools/lag_fetch.py prints them), kept over the reloads that joining and taking over a room do. The last day only,
+//           with the room's code (so both players' reports can be laid side by side) and nobody's name.
+//   PHONE   the phone says when its network changes or comes back: the line is asked at once, or opened again at once, instead of
+//           waiting to find out.
+const NETC = { every: 5000, maxRows: 240, maxEv: 160, keep: 864e5, store: 'zch_net', rows: [], ev: [], acc: null, at: 0, room: '', dirty: false, saveAt: 0, type: '' };
+try { const S = JSON.parse(localStorage.getItem(NETC.store) || 'null'); if (S && Date.now() - S.at < NETC.keep) { NETC.rows = (S.rows || []).filter(r => Date.now() - r[0] < NETC.keep); NETC.ev = (S.ev || []).filter(e => Date.now() - e[0] < NETC.keep); } } catch (e) {}
+function netCareNote(kind, more) {
+  NETC.ev.push([Date.now(), String(kind).slice(0, 40), more == null ? '' : String(more).slice(0, 60)]); if (NETC.ev.length > NETC.maxEv) NETC.ev.shift();
+  NETC.dirty = true;
+}
+const netCareNew = () => ({ rtt: [], got: 0, gotB: 0, gap: 0, last: 0, sent: 0, sentB: 0, skip: 0 });
+function netCareStat(k, v) {
+  const A = NETC.acc = NETC.acc || netCareNew();
+  if (k === 'rtt') A.rtt.push(v);
+  else if (k === 'skip') A.skip++;
+  else if (k === 'sent') { A.sent++; A.sentB += v || 0; }
+  else if (k === 'got') { const now = performance.now(); if (A.last) A.gap = Math.max(A.gap, now - A.last); A.last = now; A.got++; A.gotB += v || 0; }
+}
+setInterval(() => {
+  const G = window.GAME, N = G && G.net, now = performance.now();
+  if (!N) { if (NETC.room) { netCareNote('left the room'); NETC.room = ''; } NETC.acc = null; NETC.at = now; if (NETC.dirty) netCareSave(); return; }
+  if (N.room !== NETC.room) { NETC.room = N.room; netCareNote(N.role === 'host' ? 'hosting' : 'joined', N.room); }
+  if (now - NETC.at < NETC.every) return;
+  const A = NETC.acc || netCareNew(), held = NETC.at ? now - NETC.at : 0; NETC.at = now;
+  // (a picture that has not come yet counts as a wait too)
+  if (N.role === 'guest' && A.last) A.gap = Math.max(A.gap, now - A.last);
+  const R = A.rtt.sort((a, b) => a - b), n = N.role === 'host' ? 1 + Object.keys(N.guests || {}).length : N.or ? N.or.n || 0 : 0;
+  // [time, host 1 / friend 0, players, ping, worst ping, longest wait for a picture, pictures in, KB in, pictures out, KB out, skipped, on the line 1 / requests 0]
+  NETC.rows.push([Date.now(), N.role === 'host' ? 1 : 0, n, R.length ? Math.round(R[R.length >> 1]) : -1, R.length ? Math.round(R[R.length - 1]) : -1, Math.round(A.gap), A.got, +(A.gotB / 1024).toFixed(1), A.sent, +(A.sentB / 1024).toFixed(1), A.skip, N.wsUp ? 1 : 0]);
+  if (NETC.rows.length > NETC.maxRows) NETC.rows.shift();
+  if (held > 9000) netCareNote('the game stood still', `${Math.round(held / 1000)} s`);
+  NETC.acc = Object.assign(netCareNew(), { last: A.last }); NETC.dirty = true;
+  if (now - NETC.saveAt > 30000) netCareSave();
+}, 1000);
+function netCareSave() { NETC.dirty = false; NETC.saveAt = performance.now(); try { localStorage.setItem(NETC.store, JSON.stringify({ at: Date.now(), rows: NETC.rows, ev: NETC.ev })); } catch (e) {} }
+addEventListener('pagehide', () => { if (NETC.dirty) netCareSave(); });
+document.addEventListener('visibilitychange', () => {
+  if (window.GAME && GAME.net) netCareNote(document.hidden ? 'the game was hidden' : 'the game is back');
+  if (document.hidden && NETC.dirty) netCareSave();
+});
+// (lagreport.js: what the connection did, in every report; a report can be sent for it alone, with LAG REPORT never turned on)
+const netCareAny = () => NETC.rows.length > 0;
+function netCareReport() {
+  if (!NETC.rows.length && !NETC.ev.length) return null;
+  const c = navigator.connection || {};
+  return { now: Date.now(), type: NETC.type || c.type || '', eff: c.effectiveType || '', rtt: c.rtt || 0, down: c.downlink || 0, rows: NETC.rows.slice(), ev: NETC.ev.slice() };
+}
+// ---- THE PHONE'S NETWORK CHANGED (item 17)
+function netCareShift(type, back) {
+  const was = NETC.type; NETC.type = type || was;
+  if (!back && was === NETC.type) return;
+  const N = window.GAME && GAME.net; if (!N) return;
+  netCareNote(back ? 'the internet is back' : 'the network changed', back ? type || '' : `${was || '?'} to ${NETC.type}`);
+  if (type === 'none') return;
+  N.shakyTill = performance.now() + 4000; N.wsFails = 0; N.wsRetryAt = 0;
+  if (N.line) { N.line.pings.length = 0; netPing(N); }
+}
+addEventListener('online', () => netCareShift(NETC.type === 'none' ? '' : NETC.type, true));
+addEventListener('offline', () => { if (window.GAME && GAME.net) netCareNote('the internet is gone'); });
+try { const c = navigator.connection; if (c && c.addEventListener) { NETC.type = c.type || ''; c.addEventListener('change', () => { if (c.type) netCareShift(c.type); }); } } catch (e) {}
+// (the Android app hears it from the phone itself: ZenNetPlugin.java. While online it also keeps the Wi-Fi from napping between
+// messages, Android's own low-delay mode for games, item 75)
+{
+  const plug = typeof appPlugin === 'function' ? appPlugin('ZenNet') : null; let on = null;
+  if (plug) {
+    try { plug.addListener('net', e => { if (e && e.type) netCareShift(e.type); }); } catch (e) {}
+    setInterval(() => {
+      const want = !!(window.GAME && GAME.net) && !document.hidden; if (want === on) return; on = want;
+      try { Promise.resolve(plug.fast({ on: want })).then(r => { if (want) netCareNote('fast Wi-Fi', r && r.mode); }, () => {}); } catch (e) {}
+    }, 1000);
+  }
 }
 
 ;

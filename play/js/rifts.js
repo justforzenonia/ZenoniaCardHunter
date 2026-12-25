@@ -6,7 +6,12 @@
 // back with a big reward; fall and you are thrown out empty-handed.
 
 const CHESTS = { first: [6000, 15000], gap: [25000, 50000], perZone: 2, life: 240000, riftChance: 0.2 };
-const RIFT = { dur: 30000, every: 550, burst: 2, maxMon: 24 };
+// (2026-12-24, the user: "it feels lack luster enemies just walk away and never chase the player"): three waves of 10 s now, each
+// thicker than the last and a rank stronger, everything runs straight at you (calmfoes.js, CHASE in combat.js), and the last wave has
+// a leader. The more you beat, the better the reward (RIFT.more, RIFT.most kills).
+const RIFT = { dur: 30000, every: 550, burst: 2, maxMon: 24, more: 15, most: 30,
+  waves: [{ max: 12, up: 0, s: 'THEY ARE COMING!' }, { max: 18, up: 1, s: 'WAVE 2 · STRONGER' }, { max: 24, up: 1, s: 'LAST WAVE · THEIR LEADER' }] };
+const riftWave = Rf => clamp(Math.floor((RIFT.dur - Rf.t) / (RIFT.dur / RIFT.waves.length)), 0, RIFT.waves.length - 1);
 
 function regionOfX(x) { return REGIONS.find(r => x >= r.ox * T && x < (r.ox + r.w) * T) || null; }
 
@@ -83,12 +88,13 @@ function enterRift(game, chest) {
   game.toast(`SURVIVAL RIFT — survive ${RIFT.dur / 1000} seconds!`, '#ff6a6a');
 }
 function riftSpawn(w) {
-  const p = w.player, Z = ZONES[w.rift.zone], M = w.map;
+  const p = w.player, Rf = w.rift, Z = ZONES[Rf.zone], M = w.map, V = RIFT.waves[riftWave(Rf)], lead = V === RIFT.waves[2] && !Rf.leadOut, slot = Rf.slot = (Rf.slot || 0) + 1;
   for (let k = 0; k < 40; k++) {
-    const a = Math.random() * Math.PI * 2, d = rand(80, 150);
+    const a = k < 6 ? slot * 2.4 + k * 0.3 : Math.random() * Math.PI * 2, d = rand(90, 160);   // (from every side in turn)
     const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7;
     if (x < T || y < T * 2 || x > (M.w - 1) * T || y > (M.h - 1) * T || !mapReach(M, x, y) || w.blocked(x, y)) continue;
-    const m = makeMonster(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, rollRank(Z) + (Math.random() < 0.25 ? 1 : 0)), x, y);
+    const m = makeMonster(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, rollRank(Z) + V.up + (Math.random() < 0.25 ? 1 : 0)), x, y);
+    if (lead) { Rf.leadOut = true; m.maxHp = m.hp = Math.round(m.maxHp * 3.5); m.atk *= 1.35; Object.assign(m, { heavy: true, shiny: true, scale: (m.scale || 1) * 1.45, riftLead: true, label: `${(SPECIES[m.sp] || {}).name || 'Rift'} Leader` }); }
     m.home = { x, y }; m.dir = dirTo(p.x - x, p.y - y); m.aggro = true;
     w.actors.push(m);
     for (let i = 0; i < 8; i++) w.particles.push({ x, y: y - 10, vx: rand(-40, 40), vy: rand(-60, -10), t: 0, life: 380, col: i % 2 ? '#ff3a5a' : '#2a0010', size: 2, puff: true });
@@ -105,7 +111,9 @@ function updateRift(game, w, dt) {
     Rf.t -= dt;
     Rf.spawnT -= dt;
     const alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length;
-    if (Rf.spawnT <= 0) { Rf.spawnT = RIFT.every; for (let i = 0; i < RIFT.burst && alive + i < RIFT.maxMon; i++) riftSpawn(w); }
+    const wv = riftWave(Rf), V = RIFT.waves[wv];
+    if (Rf.wv !== wv) { Rf.wv = wv; floatText(w, p.x, p.y - 58, V.s, '#ff8a9a', 11); w.rings.push({ x: p.x, y: p.y, r: 100, t: 0, col: '#ff3a5a' }); w.shake = Math.max(w.shake || 0, 2); }
+    if (Rf.spawnT <= 0) { Rf.spawnT = RIFT.every; for (let i = 0; i < RIFT.burst && alive + i < Math.min(V.max, RIFT.maxMon); i++) riftSpawn(w); }
     if (Rf.t <= 0) { riftReward(game, w); exitRift(game); return; }
   }
   collectDrops(game, w, dt);
@@ -120,9 +128,12 @@ function riftReward(game, w) {
   game.pickup({ kind: 'card', item: card });
   game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.min(9, Z.ranks[1] + 1), pr.cls) });
   if (Math.random() < 0.3) pickCoin(game);
+  // (2026-12-24: fighting back pays: a second card past RIFT.more kills, two summon coins past RIFT.most)
+  const nk = w.rift.kills; if (nk >= RIFT.more) game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, Z.ranks[1])) });
+  if (nk >= RIFT.most) { pickCoin(game); pickCoin(game); }
   game.gainExp(killExp(Z.ranks[1]) * (10 + w.rift.kills));
   questEvent(game, 'rift');
-  game.toast(`RIFT SURVIVED! ${w.rift.kills} kills — rare card & gear claimed`, '#ffd23f');
+  game.toast(`RIFT SURVIVED! ${w.rift.kills} kills · ${nk >= RIFT.most ? 'two cards, gear and 2 summon coins' : nk >= RIFT.more ? 'two cards and gear' : `a rare card and gear (${RIFT.more} kills: one more card)`}`, '#ffd23f');
 }
 function exitRift(game) {
   const w = game.world, out = game.outside, p = w.player;
@@ -146,9 +157,9 @@ function drawRiftOverlay(w, now) {
   ctx.fillStyle = 'rgba(30,0,8,0.7)'; rrect(ctx, VW / 2 - 70, 8, 140, 34, 8); ctx.fill();
   ctx.strokeStyle = '#ff3a5a'; ctx.lineWidth = 1; rrect(ctx, VW / 2 - 69.5, 8.5, 139, 33, 8); ctx.stroke();
   ctx.restore();
-  text('SURVIVE', VW / 2, 16, '#ffb0b8', 7);
+  text(Rf.failed ? 'SURVIVE' : `SURVIVE · WAVE ${riftWave(Rf) + 1} OF ${RIFT.waves.length}`, VW / 2, 16, '#ffb0b8', 7);
   text(Rf.failed ? '—' : secs.toFixed(1), VW / 2, 30, low ? '#ffffff' : '#ff5a6a', Math.round(15 * pulse));
-  text(`${Rf.kills} kills`, VW / 2 + 62, 30, '#ffd0d4', 6.5, 'right');
+  text(`${Rf.kills} kills`, VW / 2 + 62, 30, '#ffd0d4', 7, 'right');
   // red vignette that tightens as time runs out
   const k = 0.25 + 0.25 * (1 - secs / (RIFT.dur / 1000));
   const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.35, VW / 2, VH / 2, VH * 0.85);

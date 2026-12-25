@@ -8,8 +8,10 @@
 //                  (_scrapped/layerswords_beams.js)
 //   SWORD CROWN    three swords fanned over your head; each blow you land sends them out through the foes and home
 //                  (_scrapped/layerswords_overhead.js)
-//   GROUND SWORDS  a magic circle flat on the ground under you, three swords riding its rim; a foe that steps in close is met
-//                  by a sword leaping out at it (_scrapped/layerswords_groundcircle.js)
+//   CARD PROTECTION  (id 'ground'; GROUND SWORDS until 2026-12-24, the user: "ground sword layer skill is called card protection float
+//                  above head and attacks nearby enemies attack speed/rate increase every 3 attack, the cards that float are the
+//                  equipped fusion cards if only 2 cards fused only 2 show up"): one card for each card in your fusion floats over your
+//                  head and flies at foes that come near; every third attack makes them all faster, up to LA.rate.max
 //   GREAT SWORD    the three swords spiral into the Big Sword over your head (layerswords.js bigSwordTick / drawBigSword,
 //                  which nothing could start any more), its fuel the fusion card's power
 // Each art's hits come from the fusion card's power raised by attack, the Big Sword's own measure (lartFP). Bought once for R
@@ -18,14 +20,14 @@ const LART = [
   { id: 'oma', name: 'ONE MAN ARMY', d: 'The circuit field and dome you have now', price: 0 },
   { id: 'halo', name: 'HALO LANCES', d: 'A halo of three lights: every hit you land shoots three lances', price: 4 },
   { id: 'crown', name: 'SWORD CROWN', d: 'Three swords fanned over your head strike with each blow', price: 3 },
-  { id: 'ground', name: 'GROUND SWORDS', d: 'Swords rest on your circle and leap at foes that step in', price: 3 },
+  { id: 'ground', name: 'CARD PROTECTION', d: 'Your fused cards float overhead and strike near foes, ever faster', price: 3 },
   { id: 'great', name: 'GREAT SWORD', d: 'Your three swords merge into one blade that burns fusion', price: 5 },
 ];
 const LART_BY = Object.fromEntries(LART.map(x => [x.id, x]));
 // (strengths measured against One Man Army on 8768, 2026-12-22: three foes, 4 s, a blow every 0.5 s, Lv 100: One Man Army 626,
 // Halo Lances 986 at 0.045 (now 0.03, about 660), Sword Crown 613, Ground Swords 558, Great Sword 498 on one foe at 2.5x fuel
 // and then gone, so its fuel is now 3.5x: some 1,200 over about 10 s)
-const LA = { lance: 0.03, lanceCool: 380, crown: 0.06, ground: 0.07, groundR: 80, groundCool: 700, fly: 480, trail: 6, great: 3.5,
+const LA = { lance: 0.03, lanceCool: 380, crown: 0.06, ground: 0.07, groundR: 80, groundCool: 700, rate: { every: 3, step: 0.15, max: 2.5 }, most: 5, fly: 480, trail: 6, great: 3.5,
   circle: { rx: 24, ry: 9, spin: 1700, lift: 13, alpha: 0.75 } };
 const lartOf = pr => { const L = pr.lart = pr.lart || {}; L.own = L.own || {}; L.own.oma = true; if (!LART_BY[L.slot] || !L.own[L.slot]) L.slot = 'oma'; return L; };
 const lartSlot = pr => (pr ? lartOf(pr).slot : 'oma');
@@ -45,13 +47,13 @@ const lartAim = o => ({ x: o.x, y: o.y - (o.h || 26) * (o.scale || 1) * 0.45 });
   armyStart = (world, a) => {
     const pr = lartProfile(a), id = pr ? lartSlot(pr) : 'oma';
     if (id === 'oma') return base(world, a);
-    const parts = fusionParts(a.fusion).slice(0, 3); if (parts.length < 2) return;
+    const parts = fusionParts(a.fusion).slice(0, id === 'ground' ? LA.most : 3); if (parts.length < 2) return;
     lartStart(world, a, id, parts);
   };
 }
 function lartStart(world, a, id, parts) {
   const now = performance.now(), L = layerPal(a), A = LART_BY[id], cols = parts.map(c => (ELEMENTS[(cardSpell(c) || {}).el] || {}).col || '#ffd23f');
-  a.lart = { id, t0: now, fp: lartFP(a), lances: [], swords: id === 'crown' || id === 'ground' ? [0, 1, 2].map(i => ({ i, mode: 'rest', u: 0, trail: [], cool: 0, intro: now + i * 90 })) : null, cool: [0, 0, 0] };
+  a.lart = { id, t0: now, fp: lartFP(a), lances: [], n: 0, cards: id === 'ground' ? parts : null, swords: id === 'crown' || id === 'ground' ? (id === 'ground' ? parts : [0, 1, 2]).map((_, i) => ({ i, mode: 'rest', u: 0, trail: [], cool: 0, intro: now + i * 90 })) : null, cool: [0, 0, 0] };
   if (id === 'great') {   // the Big Sword, as C once made it: the fusion card's power is its fuel (it does not spend the card)
     const fuel = a.lart.fp * LA.great;
     a.fsword = { fuel, max: fuel, t0: now, mode: 'rest', wait: BIGSWORD.fuse + 200, trail: [], name: (a.fusion && a.fusion.name) || 'Fusion' };
@@ -70,6 +72,8 @@ function lartStart(world, a, id, parts) {
     return r;
   };
 }
+// CARD PROTECTION's speed: a step up for every third attack
+const lartRate = A => Math.min(LA.rate.max, 1 + LA.rate.step * Math.floor((A.n || 0) / LA.rate.every));
 function lartTick(world, a, dt) {
   const A = a.lart;
   if (!(a.transcend > 0) || a.dead) { if (A.id === 'great') a.fsword = null; a.lart = null; return; }
@@ -81,15 +85,17 @@ function lartTick(world, a, dt) {
   for (const s of A.swords) {
     s.cool = Math.max(0, s.cool - dt);
     if (s.mode !== 'fly') continue;
-    s.u += dt / LA.fly;
-    if (!s.hit && s.u >= 0.45) { s.hit = true; if (s.foe && !s.foe.dead) dealDamage(world, a, s.foe, { base: A.fp * (A.id === 'ground' ? LA.ground : LA.crown), el: L.dmg, spell: true, plain: true, pop: 90 }); }
+    s.u += dt / LA.fly * (A.id === 'ground' ? Math.sqrt(lartRate(A)) : 1);
+    if (!s.hit && s.u >= 0.45) { s.hit = true; if (s.foe && !s.foe.dead) dealDamage(world, a, s.foe, { base: A.fp * (A.id === 'ground' ? LA.ground * 3 / A.swords.length : LA.crown), el: L.dmg, spell: true, plain: true, pop: 90 }); }
     const q = lartSwordPos(a, s, now); s.trail.unshift(q); s.trail.length = Math.min(s.trail.length, LA.trail);
-    if (s.u >= 1) Object.assign(s, { mode: 'rest', trail: [], foe: null, cool: A.id === 'ground' ? LA.groundCool : 0 });
+    if (s.u >= 1) Object.assign(s, { mode: 'rest', trail: [], foe: null, cool: A.id === 'ground' ? LA.groundCool / lartRate(A) : 0 });
   }
-  if (A.id === 'ground') {   // a foe that steps onto the circle's reach is met by a resting sword, one leap at a time
+  if (A.id === 'ground') {   // a foe that comes near is met by a resting card, one at a time
     if (A.swords.some(s => s.mode === 'fly' && s.u < 0.3)) return;
     const foes = lartFoes(world, a, LA.groundR); if (!foes.length) return;
-    const s = A.swords.find(s => s.mode === 'rest' && !s.cool && !(s.intro > now - 380)); if (s) lartLaunch(a, s, foes[s.i % foes.length], now);
+    const s = A.swords.find(s => s.mode === 'rest' && !s.cool && !(s.intro > now - 380)); if (!s) return;
+    const was = lartRate(A); A.n++; lartLaunch(a, s, foes[s.i % foes.length], now);
+    if (lartRate(A) > was) { world.rings.push({ x: a.x, y: a.y, r: 20, t: 0, col: '#ffd23f' }); if (A.n % 9 === 0) floatText(world, a.x, a.y - 74, `CARDS ×${lartRate(A).toFixed(1)}`, '#ffe9a8', 8); }
   }
 }
 // a blow landed (combat.js calls fireLayerBeams once for each basic attack while LAYERED)
@@ -110,9 +116,11 @@ function lartTick(world, a, dt) {
     return r;
   };
 }
-// where a sword waits: fanned over the head (the crown), or riding the ground circle's rim (the ground swords)
+// where a sword waits: fanned over the head (the crown), or the fused cards side by side above it (Card Protection)
+// (a hero with a title wears its plate over the head: the cards float above it, not behind it)
+const lartTitleLift = a => { const G = window.GAME, pr = G && G.world && a === G.world.player && G.profile; return pr && pr.title && typeof TITLE_BY !== 'undefined' && TITLE_BY[pr.title] ? 19 : 0; };
 function lartRest(a, i, now, id) {
-  if (id === 'ground') { const C = LA.circle, th = now / C.spin + i * Math.PI * 2 / 3; return { x: a.x + Math.cos(th) * (C.rx - 4), y: a.y + Math.sin(th) * (C.ry - 2) - C.lift + Math.sin(now / 380 + i * 2) * 1.2, rot: Math.PI }; }
+  if (id === 'ground') { const n = (a.lart && a.lart.swords || a.lartN || [0, 0, 0]).length, q = i - (n - 1) / 2; return { x: a.x + q * 14, y: a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - 24 - lartTitleLift(a) + Math.abs(q) * 2.5 + Math.sin(now / 380 + i * 1.7) * 1.6, rot: q * 0.12 }; }
   // the crown: fanned round the back of the head, pointing out, drawn behind the hero (lartDrawBehind) so the head, the Layer's
   // buff tile and a title badge stay on top and readable
   const th = (i - 1) * 0.55, cy = a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) * 0.72;
@@ -128,7 +136,7 @@ function lartSwordPos(a, s, now) {
   return { x: x + (r.x - s.sx) * home, y: y + (r.y - s.sy) * home };
 }
 
-// ---- drawing: over the hero (with the Layer's own swords and halo, drawn late), and the ground circle under them
+// ---- drawing: over the hero (with the Layer's own swords and halo, drawn late), and the crown behind them
 {
   const base = drawLayerSwords;
   drawLayerSwords = (a, now) => { const r = base(a, now); try { if (a.lart) lartDraw(a, now); } catch (e) { console.warn('layer art', e); } return r; };
@@ -137,13 +145,6 @@ function lartSwordPos(a, s, now) {
   const base = transcendAura;
   transcendAura = (a, y, behind) => {
     if (behind && a.lart && a.lart.id === 'crown' && a.transcend > 0 && !a.dead) try { lartDrawCrown(a, performance.now()); } catch (e) {}
-    if (behind && a.lart && a.lart.id === 'ground' && a.transcend > 0 && !a.dead) {
-      const P = layerPal(a), fade = Math.min(1, a.transcend / 500, (performance.now() - a.lart.t0) / 400), prev = CIRCLE_TINT, C = LA.circle;
-      CIRCLE_TINT = a.layerEl !== 'lightning' ? [P.body, P.bloom, P.inner, P.mote, P.edge, P.bloom, P.inner, P.body] : null;
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.filter = 'none';
-      try { drawGroundCircle(ctx, a.x, a.y, C.rx, C.ry, performance.now(), C.alpha * fade); } catch (e) {}
-      ctx.restore(); CIRCLE_TINT = prev;
-    }
     return base(a, y, behind);
   };
 }
@@ -173,11 +174,11 @@ function lartDraw(a, now) {
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
       for (let i = 1; i < s.trail.length; i++) { ctx.strokeStyle = `rgba(${P.glow},${0.4 * (1 - i / s.trail.length)})`; ctx.lineWidth = 2.5 * (1 - i / s.trail.length) + 0.5; ctx.beginPath(); ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y); ctx.lineTo(s.trail[i].x, s.trail[i].y); ctx.stroke(); }
       ctx.restore();
-      swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
+      if (A.cards) lcardBlit(A.cards[s.i], q.x, q.y, now / 90 + s.i, 1, 1, now); else swordBlit(im, q.x, q.y, rot, 1, 0.8, Math.cos(now / 60 + s.i));
     } else if (A.id !== 'crown') {   // (the crown's resting swords are drawn behind the hero: lartDrawCrown)
-      const r = lartRest(a, s.i, now, A.id), from = A.id === 'ground' ? { x: a.x, y: a.y - LA.circle.lift } : { x: a.x, y: a.y - 30 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
+      const r = lartRest(a, s.i, now, A.id), from = { x: a.x, y: a.y - 30 }, p = { x: from.x + (r.x - from.x) * k, y: from.y + (r.y - from.y) * k };
       ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 8); g.addColorStop(0, `rgba(${P.glow},${0.3 * k * (s.cool ? 0.5 : 1)})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(p.x - 8, p.y - 8, 16, 16); ctx.restore();
-      swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
+      if (A.cards) lcardBlit(A.cards[s.i], p.x, p.y, r.rot, k * Math.min(1, a.transcend / 400) * (s.cool ? 0.75 : 1), 1, now); else swordBlit(im, p.x, p.y, r.rot, k * (s.cool ? 0.6 : 1), 0.8, 1);
     }
   }
 }
@@ -251,7 +252,6 @@ function lartPreview(game, id, S, now) {
   const pr = game.profile, w = game.world, base = w && w.player;
   ctx.save(); rrect(ctx, S.x, S.y, S.w, S.h, 6); ctx.clip(); ctx.translate(S.x + S.w / 2 - (id === 'great' ? 18 : 0), S.y + 96); ctx.scale(2, 2);   // (the Great Sword rests by the right shoulder: the hero steps left to fit it)
   const a = Object.assign({}, base || {}, { x: 0, y: 0, z: 0, h: 28, scale: 1, transcend: 1, layerEl: (base && base.layerEl) || pr.layerChoice || 'holy', kind: 'player' });
-  if (id === 'ground') { const P = layerPal(a), prev = CIRCLE_TINT; CIRCLE_TINT = [P.body, P.bloom, P.inner, P.mote, P.edge, P.bloom, P.inner, P.body]; ctx.save(); ctx.globalCompositeOperation = 'lighter'; try { drawGroundCircle(ctx, 0, 0, LA.circle.rx, LA.circle.ry, now, 0.8); } catch (e) {} ctx.restore(); CIRCLE_TINT = prev; }
   if (id === 'oma') { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = 'rgba(255,210,122,0.75)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.ellipse(0, 1, 26, 10, 0, 0, Math.PI * 2); ctx.stroke();
     for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2 + now / 2400; ctx.fillStyle = i % 2 ? '#ffd27a' : '#b884ff'; ctx.fillRect(Math.round(Math.cos(an) * 26) - 0.5, Math.round(1 + Math.sin(an) * 10) - 0.5, 1.4, 1.4); } ctx.restore(); }
   if (id === 'crown') for (let i = 0; i < 3; i++) { const r = lartRest(a, i, now, id); swordBlit(lswordArt(a.layerEl), r.x, r.y, r.rot, 1, 0.8, 1); }   // (behind the hero, as in the field)
@@ -263,7 +263,7 @@ function lartPreview(game, id, S, now) {
       for (const [lw, col] of [[2, `rgba(${P.glow},${0.5 * f})`], [0.8, `rgba(255,255,255,${0.95 * f})`]]) { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(h.x, h.y); ctx.lineTo(hx, hy); ctx.stroke(); }
       if (k >= 1 && f > 0) { const g = ctx.createRadialGradient(tx, ty, 0, tx, ty, 4); g.addColorStop(0, `rgba(255,255,255,${0.8 * f})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(tx - 4, ty - 4, 8, 8); } }
     ctx.restore(); }
-  if (id === 'ground') for (let i = 0; i < 3; i++) { const r = lartRest(a, i, now, id); swordBlit(im, r.x, r.y, r.rot, 1, 0.8, 1); }
+  if (id === 'ground') { const F = fusionParts(base && base.fusion).slice(0, LA.most), D3 = (pr.deck || []).map(u => pr.cards.find(c => c.uid === u)).filter(c => c && !c.hl).slice(0, 3), cs = F.length > 1 ? F : D3; a.lart = null; a.lartN = cs; cs.forEach((c, i) => { const r = lartRest(a, i, now, id); lcardBlit(c, r.x, r.y, r.rot, 1, 1, now); }); }   // (your fusion's cards; with none ready, three from your deck)
   if (id === 'great') { const r = bigRest(a, now); swordBlit(im, r.x, r.y, 0, 1, BIGSWORD.scale, Math.cos(now / 900)); }
   ctx.restore();
 }

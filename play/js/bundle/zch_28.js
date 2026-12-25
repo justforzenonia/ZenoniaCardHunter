@@ -1377,6 +1377,7 @@ function ctrapPlace(w, door) {
 // a sting: a few percent of max HP, never below 1 HP, then a moment's grace
 function ctrapSting(w, p, t, k = 1, col = '#ffb08a') {
   if (!p || p.dead || (p.invuln || 0) > 0 || (p.trapSafe || 0) > performance.now()) return false;
+  if (p.chance && p.chance.left > 0) { p.trapSafe = performance.now() + CTRAP.safe; oneStop(w, p, t); return false; }   // (onechance.js)
   const dmg = Math.max(1, Math.round((p.maxHp || 100) * CTRAP.sting * k));
   p.hp = Math.max(1, p.hp - dmg); p.trapSafe = performance.now() + CTRAP.safe; p.hitFlash = 1;
   floatText(w, p.x, p.y - 34, `-${dmg}`, col, 9); w.shake = Math.max(w.shake || 0, 2);

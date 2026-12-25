@@ -1238,8 +1238,8 @@ def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most
 
 # the score boards (2026-12-12): the most each may hold, and the least play time one step of it takes (a loose check: a number far
 # beyond what that much play could earn is turned down). Each keeps its best SCORE_KEEP heroes.
-SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'rdmg': 100000000, 'rtime': 3600000, 'rtime4': 3600000 }
-SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'rdmg': 0, 'rtime': 0, 'rtime4': 0 }
+SCORE_MAX = { 'asc': 100000, 'tower': 10000, 'arena': 1000000, 'book': 2000, 'combo': 1000000000, 'rdmg': 100000000, 'rtime': 3600000, 'rtime4': 3600000 }
+SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'combo': 0, 'rdmg': 0, 'rtime': 0, 'rtime4': 0 }
 # (2026-12-22, raid update item 9: two online-raid boards in the POWER group. rdmg: the most damage one hero dealt in one raid fight;
 # rtime: the fastest raid clear in ms, where LOWER is better (SCORE_LOW), and no clear is under RTIME_MIN.)
 # (2026-12-23: rtime4 is the same board for the boss with four times the health; rtime is kept for games not updated yet)

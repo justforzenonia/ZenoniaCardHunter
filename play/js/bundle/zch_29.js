@@ -793,7 +793,7 @@ async function rankCall(path, body) {
 //   COLLECTION  the Monster Book (book.js pr.book pages out of every species): /rank/score board=book
 //   HUNTERS     Invaders and Defenders, the invasion boards as before (invasion.js INV_BOARDS, /invboard/)
 // A score board's SHARE sends your number as it is now; SHARE AGAIN sends a newer one. ←→ (or Q / E) change the group, Tab the board.
-const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
+const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'combo', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
 const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
 const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
 const RK_BOARDS = {
@@ -801,6 +801,8 @@ const RK_BOARDS = {
   asc: { chip: 'Ascension', sub: `Ascension levels earned past level ${MAX_LV}`, mine: pr => (pr.asc && pr.asc.lv) || 0, fmt: n => `Ascension ${n}`, need: `Earn an Ascension level past level ${MAX_LV} to join` },
   tower: { chip: 'Tower', sub: 'The highest Abyss Tower floor cleared', mine: pr => (pr.tower && pr.tower.best) || 0, fmt: n => `Floor ${n}`, need: 'Clear a floor of the Abyss Tower to join' },
   arena: { chip: 'Arena', sub: 'The best Ranked Arena points, against CPU rivals', mine: pr => pr.pvp ? Math.max(pr.pvp.best || 0, pr.pvp.rp || 0) : 0, fmt: n => `${n} RP`, need: 'Win a Ranked Arena match to join' },
+  // (2026-12-25: the TOTAL DAMAGE counter's best, dmgfont.js comboBestTick)
+  combo: { chip: 'Combo', sub: 'The most damage in one combo, before a 3 second rest', mine: pr => pr.comboBest || 0, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Land a few hits in a row to join' },
   // (2026-12-22, raid update item 9: the online raid's two boards; rtime ranks the lowest time first, tools/serve.py SCORE_LOW)
   rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
   // (rtime4, 2026-12-23: the boss has four times the health, so its clear times are a board of their own; the old one is kept, unshown)
@@ -823,7 +825,8 @@ const rankListBot = m => rankBoard(m) === 'journey' ? RG.lb - 5 : RG.lb;
 // the chips under the group pills, right-aligned under them
 function rankChips(m) {
   const G = RK_GROUPS[m.g]; if (G.boards.length < 2) return [];
-  const ws = G.boards.map(b => textW(RK_BOARDS[b].chip, 7.5) + 14), gap = 4; let x = RG.lx + RG.lw - ws.reduce((a, b) => a + b, 0) - gap * (ws.length - 1);
+  // (a row too wide for the list's width sits closer together, so it never covers the words under the title)
+  const tw = G.boards.map(b => textW(RK_BOARDS[b].chip, 7.5)), N = tw.length, room = RG.lw - tw.reduce((a, b) => a + b, 0), wide = room >= N * 14 + (N - 1) * 4, gap = wide ? 4 : 3, ws = tw.map(w => w + (wide ? 14 : Math.max(5, (room - (N - 1) * 3) / N))); let x = RG.lx + RG.lw - ws.reduce((a, b) => a + b, 0) - gap * (ws.length - 1);
   return G.boards.map((b, i) => { const r = { b, i, x, y: RG.chipY, w: ws[i], h: RG.chipH }; x += ws[i] + gap; return r; });
 }
 const rankFmtTime = ms => { const h = Math.floor((ms || 0) / 3600000), m = Math.floor((ms || 0) / 60000) % 60; return h ? `${h}h ${m}m` : `${m}m`; };
@@ -885,7 +888,7 @@ function rankShare(game, m) {
     pr.rankShared = pr.rankShared || {}; pr.rankPlace = pr.rankPlace || {};
     if (b === 'journey') { for (const l of Object.keys(body[1].lines)) pr.rankShared[l] = true; } else pr.rankShared[b] = body[1].n;
     pr.rankPlace[b] = r.place; game.save();
-    m.msg = r.place ? `Shared: you are ${rankOrd(r.place)} on this board` : 'Shared'; rankLoad(m, b);
+    m.msg = r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared'; rankLoad(m, b);
   }).catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
 }
 // has this hero shared on board b (for the journey: any of its lines)?
@@ -1248,7 +1251,7 @@ function drawRank(game, m, now) {
     if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (rankShared(pr, b) ? placeLine() : 'Not shared yet'); can = true; }
     else s2 = m.msg || K.need;
   }
-  if (big) { text(big, lx + 12, py + 27, '#ffd27a', fitSize(big, 150, 14, 10), 'left'); const bw = Math.min(150, textW(big, 14)); rgLine(s2, lx + 18 + bw, py + 28, SB.x - 8 - lx - 18 - bw); }
+  if (big) { let bz = fitSize(big, 150, 14, 10); while (bz > 10 && textW(s2, 7) > SB.x - 26 - lx - textW(big, bz)) bz -= 0.5; text(big, lx + 12, py + 27, '#ffd27a', bz, 'left'); const bw = Math.min(150, textW(big, bz)); rgLine(s2, lx + 18 + bw, py + 28, SB.x - 8 - lx - 18 - bw); }
   else rgLine(s2, lx + 12, py + 27, SB.x - 8 - lx - 12);
   can = can && !m.busy;
   rgPlate(SB.x, SB.y, SB.w, SB.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');

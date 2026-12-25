@@ -2337,7 +2337,9 @@ function chunkCanvas(bg, ch) {
 // its job is done. Chunks up to BG_JOB.ahead chunks past the view get jobs, nearest first. A chunk needed on screen before its job
 // is done is finished at once (chunkCanvas): the steps left run in one go; one not started is painted the quickest way (J.sync:
 // each step in one go, no one-pixel reads).
-const BG_JOB = { slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, last: null, syncs: 0, early: 0 };
+// (lag: the usual time between frames now. Over struggle ms, lag report QHQ732 2026-12-25, only the ground next to the view is painted
+// ahead, and a step that ran long gives the game a quarter second before the next: such a step waited up to 0.5 s on the graphics chip)
+const BG_JOB = { lag: 16, struggle: 50, rest: 250, slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, last: null, syncs: 0, early: 0 };
 // PHONE FRAME WORK, ROUND 2 (2026-11-29; the user's phone, report PFY67D: 150 idle calls of 20-43 ms, the phone ~10-15x slower
 // than this PC at this work). STEPS SIZED BY THE DEVICE (bgTune): each kind of step whose size can be chosen (tiles of a map, the
 // ground's parts between two draw-outs, z2tint's bands, the bands put on the graphics card) measures how long it took (bgJobRun
@@ -2537,7 +2539,7 @@ function bgJobRun(bg, ch, budget) {
 const BG_IDLE = { bg: null, cam: { x: 0 }, vw: 0, id: 0, ms: [] };
 function bgIdleNext(bg, cam, vw) {
   // (ROUND 2: a chunk takes longer on a phone, so a touch device starts its jobs a chunk further ahead: BG_JOB.aheadTouch)
-  let best = null, bd = Infinity; const mid = cam.x + vw / 2, far = BG_CHUNK * (monCapOn() ? BG_JOB.aheadTouch : BG_JOB.ahead);
+  let best = null, bd = Infinity; const mid = cam.x + vw / 2, far = BG_CHUNK * (BG_JOB.lag > BG_JOB.struggle ? 1 : monCapOn() ? BG_JOB.aheadTouch : BG_JOB.ahead);
   for (const ch of bg.chunks) if (!ch.c && ch.x < cam.x + vw + far && ch.x + ch.w > cam.x - far) { const d = Math.abs(ch.x + ch.w / 2 - mid); if (d < bd) { bd = d; best = ch; } }
   return best;
 }
@@ -2564,6 +2566,7 @@ function bgIdlePaint(dl) {
   if (!bgIdleNext(bg, Q.cam, Q.vw)) return;
   // (LAG REPORT HF5FUT, 2026-12-03: a call that ran long (a step that could not be cut smaller) is followed by a frame before the
   // next one is asked for, so two long steps never run back to back between two frames)
+  if (took > BG_JOB.slice * 2.4 && BG_JOB.lag > BG_JOB.struggle) { Q.id = -1; Q.held = (Q.held || 0) + 1; setTimeout(() => { if (Q.id === -1) Q.id = 0; bgIdleAsk(); }, BG_JOB.rest); return; }
   if (took > BG_JOB.slice * 2.4) { Q.id = -1; Q.held = (Q.held || 0) + 1; requestAnimationFrame(() => { if (Q.id === -1) Q.id = 0; bgIdleAsk(); }); return; }
   bgIdleAsk();
 }
@@ -2571,7 +2574,8 @@ function bgIdleAsk() { if (!BG_IDLE.id) BG_IDLE.id = requestIdleCallback(bgIdleP
 // is this ground being drawn now? (drawWorld's tendChunks stamps it each frame; 400 ms leaves room for a slow frame or two)
 const bgShown = bg => !!bg && performance.now() - (bg.tendAt || 0) < 400;
 function tendChunks(bg, cam, vw) {
-  const now = performance.now();
+  const now = performance.now(), gap = now - (bg.tendAt || 0);
+  if (gap > 0 && gap < 1500) BG_JOB.lag += (gap - BG_JOB.lag) * 0.1;
   bg.tendAt = now;
   const ahead = bgIdleNext(bg, cam, vw);
   if (ahead) {

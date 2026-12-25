@@ -1829,16 +1829,12 @@ function drawJourney(w, now) {
       ctx.fillRect(Math.round(x - 2 + (i % 2) * 3), Math.round(y0 + h - k * h), 2, 3);
     }
     ctx.restore();
-    text('SEALED', x, y0 - 10, '#d8b8ff', 7);
-    text(`defeat the Guardian · Lv ${GUARDIAN_LV[G.zi]}`, x, y0 - 2, 'rgba(216,184,255,0.8)', 5.5);
+    { const s = (G.m && G.m.ward) || w.actors.some(a => a.wardNeed && a.wardNeed[0] === G.zi) ? 'SEALED' : 'SEALED · defeat the Guardian', wv = textW(s, 7) + 10; ctx.fillStyle = 'rgba(18,12,30,0.8)'; rrect(ctx, x - wv / 2, y0 - 13, wv, 12, 4); ctx.fill(); text(s, x, y0 - 6.8, '#d8b8ff', 7); }
   }
-  for (const G of w.guardians) {   // a warded Guardian says what it waits for
+  for (const G of w.guardians) {   // a warded Guardian's glow (what it waits for: the sign in guardsign.js)
     const m = G.m; if (!m || m.dead || !m.ward) continue;
-    const y = m.y - (m.h || 26) * (m.scale || 1) - 22;
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = `rgba(200,150,255,${0.45 + 0.2 * Math.sin(now / 250)})`; ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.ellipse(m.x, m.y - 20, 30, 40, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-    const C = CHAPTERS.find(C => C.zone === G.zi), pr = GAME.profile, lvOk = (pr.lv || 1) >= GUARDIAN_LV[G.zi];
-    text(lvOk && C ? `WARDED · needs the ${C.key}` : `WARDED · reach Lv ${GUARDIAN_LV[G.zi]}`, m.x, y, '#d8b8ff', 7);
   }
 }
 

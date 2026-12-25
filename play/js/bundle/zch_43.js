@@ -732,8 +732,11 @@ function omrDraw(game, w, now) {
 //   1  at most 160 sparks and 40 floating numbers at once, no butterflies, no drifting motes over towns
 //   2  at most 80 sparks and 24 numbers, no cloud shadows, no rings on the water, no dust at the feet
 //   3  at most 40 sparks, no falling snow, leaves or sand, and no colour layers over the lands (zonemood.js, world.js drawGloom)
+// (2026-12-25, lag report QHQ732: AUTO stopped at step 2, and a phone at 9 frames a second was left there. Now a phone still under about
+// 22 frames a second at step 2 goes on to step 3, and stays at least a minute. A look every 90 frames took 10 s at that speed: now every
+// 4 s at most. Frames of 0.4 to 1.5 s count as late too; they were left out)
 // A hot phone (the app tells: MainActivity.java, zchHeat) holds at least step 1, a very hot one step 2.
-const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, lateShare: 0.16, last: 0,
+const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, winMs: 4000, few: 12, slow: 45, t0: 0, lateShare: 0.16, last: 0,
   sparks: [1e9, 160, 80, 40], floats: [1e9, 40, 24, 24], max: 3 };
 if (SET.fx == null) SET.fx = 'full';
 if (SET.autoFx == null) SET.autoFx = true;
@@ -742,16 +745,17 @@ function qlSet() { QL.lv = Math.min(QL.max, Math.max(qlBase(), SET.autoFx ? QL.a
 // one played frame: how long since the one before (menus, loading and a hidden page do not count)
 function qlFrame(now) {
   const G = window.GAME, gap = now - QL.last; QL.last = now;
-  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 400)) return;
+  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; return; }
   const want = SET.fps === 30 ? 33.4 : 16.7;
+  if (!QL.n) QL.t0 = now - gap;
   QL.n++; if (gap > want * 1.55) QL.late++;
-  if (QL.n < QL.win) return;
-  const share = QL.late / QL.n; QL.n = QL.late = 0;
+  if (QL.n < QL.win && (now - QL.t0 < QL.winMs || QL.n < QL.few)) return;
+  const share = QL.late / QL.n, slow = (now - QL.t0) / QL.n > QL.slow; QL.n = QL.late = 0;
   if (share > QL.lateShare) {
     // (down a step; if this comes soon after a step up, the next try up waits twice as long, two minutes at most)
-    if (now - QL.cool > 2500 && QL.auto < 2) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
+    if (now - QL.cool > 2500 && (QL.auto < 2 || (QL.auto === 2 && slow))) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
     QL.calm = 0;
-  } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > QL.hold) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
+  } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > (QL.auto === 3 ? Math.max(60000, QL.hold) : QL.hold)) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
   qlSet();
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { qlFrame(performance.now()); return ef(...a); }; }
@@ -829,6 +833,79 @@ if (window.ZCH_BUILD && !window.ZCH_LIVE && !(typeof APPB !== 'undefined' && APP
 }, 12000);
 
 ;
+// ==== js/curselight.js ====
+'use strict';
+// THE CURSE, IN ONE LIGHT LAYER (2026-12-25, lag reports QHQ732 and JQ8GFY: a TECNO phone at 9 frames a second in Twilight Grove
+// and 44 to 55 in town; the S22 too runs that land at half the speed of the Verdant Fields; the user: "BUILD IT").
+// A land whose seal still holds had three whole-screen layers: the gloom's multiply and its saturation (world.js drawGloom) and the
+// land's own multiply (zonemood.js). Each of those blends makes a phone's graphics chip read the whole screen back before it can go
+// on. On a phone (or with PERFORMANCE Fast) they are now one plain see-through picture. It is worked out per spot of the screen so
+// that the land's usual colours (CURSE.see, measured from the undarkened ground) come out as the three layers made them, with the
+// least error. The dawn after a Guardian falls, and every land without a curse, are drawn as before.
+const CURSE = { on: true, w: 96, h: 54, key: '', c: null, mul: {}, painted: 0,
+  // the average colour (0 to 1) of a land with no layers on, and how its colours spread and go together (rr, gg, bb, rg, rb, gb)
+  see: { 1: { m: [0.255, 0.416, 0.304], v: [0.0368, 0.03, 0.0235, 0.0161, 0.0201, 0.0206] }, 3: { m: [0.523, 0.627, 0.727], v: [0.0537, 0.0511, 0.0799, 0.0409, 0.0456, 0.0596] } } };
+const curseWanted = () => CURSE.on && ((typeof SET !== 'undefined' && SET.fast) || (typeof TOUCH !== 'undefined' && TOUCH.on)) && !(typeof QL !== 'undefined' && QL.lv >= 3);
+// the land's own multiply, small: [r, g, b] 0 to 1 for each spot
+function curseMul(key) {
+  const D = ctx.canvas.width / VW, B = zmoodBake(key, D), M = CURSE.mul[key]; if (M && M.of === B) return M.d;
+  const c = document.createElement('canvas'); c.width = CURSE.w; c.height = CURSE.h; const g = c.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high'; g.drawImage(B.mul, 0, 0, CURSE.w, CURSE.h); const p = g.getImageData(0, 0, CURSE.w, CURSE.h).data, d = new Float32Array(CURSE.w * CURSE.h * 3);
+  for (let i = 0, j = 0; i < p.length; i += 4, j += 3) { d[j] = p[i] / 255; d[j + 1] = p[i + 1] / 255; d[j + 2] = p[i + 2] / 255; }
+  CURSE.mul[key] = { of: B, d }; return d;
+}
+// the one layer for this frame, or null when the full layers must be drawn: no curse on screen, or a dawn sweeping over it
+function cursePicture(w, cam) {
+  const pr = window.GAME && GAME.profile; if (!pr || !w || !w.overworld || w.interior || w.cave || w.rift || w.arena || GAME.scene !== 'world') return null;
+  const Z = w.zoom || ZOOM, cleared = pr.cleared || {}, L = [];
+  for (let z = 1; z < 4; z++) {
+    if (!(GLOOM.str[z] > 0)) continue; const s = gloomSpan(z); if (!s) continue;
+    const a = (s[0] - cam.x) * Z, b = (s[1] - cam.x) * Z; if (b < -60 || a > VW + 60) continue;
+    if (cleared[z]) { if (w.wasDark && w.wasDark[z] && (!w.dawnT || w.dawnT[z] == null || performance.now() - w.dawnT[z] < GLOOM.dawn + 200)) return null; continue; }
+    L.push({ z, a: Math.max(-61, Math.round(a)), b: Math.min(VW + 61, Math.round(b)) });
+  }
+  if (!L.length) return null;
+  const nk = typeof nightK === 'function' ? nightK(pr) : 0, W = zmoodWeights(cam.x + VW / Z / 2), moods = [];
+  for (const z in W) { const key = ZMOOD_KEY[z], k = Math.round(W[z] * ZMOOD[key || 'grove'].a * (1 - 0.45 * nk) * 100) / 100; if (key && W[z] > 0.01 && k > 0) moods.push([key, k]); }
+  const id = `${VW}x${VH}x${ctx.canvas.width}|${L.map(q => `${q.z},${q.a},${q.b}`)}|${moods}`;
+  if (id !== CURSE.key) { cursePaint(L, moods); CURSE.key = id; CURSE.painted++; }
+  return CURSE.c;
+}
+function cursePaint(L, moods) {
+  const { w, h } = CURSE, c = CURSE.c || (CURSE.c = document.createElement('canvas')); if (c.width !== w) { c.width = w; c.height = h; }
+  const g = c.getContext('2d'), im = g.createImageData(w, h), out = im.data, S = CURSE.see[L[0].z], [mr, mg, mb] = S.m, [rr, gg, bb, rg, rb, gb] = S.v, vs = rr + gg + bb;
+  const lay = L.map(q => ({ q, c: GLOOM.col[q.z].match(/\d+/g).slice(0, 3).map(n => n / 255), s: GLOOM.str[q.z] })), M = moods.map(([key, k]) => [curseMul(key), k]);
+  for (let x = 0; x < w; x++) {
+    // how strong the gloom is in this column: whole inside the land, fading over 60 px outside it
+    const X = (x + 0.5) / w * VW; let r1 = 1, g1 = 1, b1 = 1, grey = 0;
+    for (const { q, c, s } of lay) { const f = X < q.a ? 1 - (q.a - X) / 60 : X > q.b ? 1 - (X - q.b) / 60 : 1; if (f <= 0) continue; const k = s * f; r1 *= 1 - k * (1 - c[0]); g1 *= 1 - k * (1 - c[1]); b1 *= 1 - k * (1 - c[2]); if (f === 1) grey = Math.max(grey, s * 0.9); }
+    // after the grey a colour is (1 - grey) of itself and grey of its brightness (0.3, 0.59, 0.11)
+    const R = 0.3 * grey * r1, G = 0.59 * grey * g1, B = 0.11 * grey * b1, kr = (1 - grey) * r1, kg = (1 - grey) * g1, kb = (1 - grey) * b1;
+    const cr = kr * rr + R * rr + G * rg + B * rb, cg = kg * gg + R * rg + G * gg + B * gb, cb = kb * bb + R * rb + G * gb + B * bb, Y = R * mr + G * mg + B * mb;
+    for (let y = 0; y < h; y++) {
+      const i = y * w + x, j = i * 3; let ar = 1, ag = 1, ab = 1;
+      for (const [d, k] of M) { ar *= 1 - k * (1 - d[j]); ag *= 1 - k * (1 - d[j + 1]); ab *= 1 - k * (1 - d[j + 2]); }
+      // keep: how much of the picture under it stays (one number for all three colours, all a plain layer can do); the rest is its colour
+      const keep = Math.max(0, Math.min(0.996, (ar * cr + ag * cg + ab * cb) / vs)), cov = 1 - keep, o = i * 4;
+      out[o] = 255 * (ar * (kr * mr + Y) - keep * mr) / cov; out[o + 1] = 255 * (ag * (kg * mg + Y) - keep * mg) / cov; out[o + 2] = 255 * (ab * (kb * mb + Y) - keep * mb) / cov; out[o + 3] = 255 * cov;
+    }
+  }
+  g.putImageData(im, 0, 0);
+}
+{
+  const base = drawGloom, none = [0, 0, 0, 0];
+  drawGloom = (w, cam, now) => {
+    ZMOOD.graded = false; let c = null;
+    if (curseWanted()) try { c = cursePicture(w, cam); } catch (e) { CURSE.on = false; console.warn('curse layer', e); }
+    if (!c) return base(w, cam, now);
+    // (the rest of the gloom's work goes on, with its own layers at no strength)
+    const str = GLOOM.str; GLOOM.str = none; try { base(w, cam, now); } finally { GLOOM.str = str; }
+    ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.imageSmoothingEnabled = true; ctx.drawImage(c, 0, 0, VW, VH); ctx.restore();
+    ZMOOD.graded = true;   // (zonemood.js leaves its multiply out this frame)
+  };
+}
+
+;
 // ==== js/trackfold.js ====
 'use strict';
 // FOLD THE QUEST LIST (2026-12-25, the user: "have option to minimize the quest and holy goddess with a minus but press again opens
@@ -896,6 +973,1150 @@ function tfoldMute(fn) {
     const G = window.GAME, R = TFOLD.rect;
     if (R && G && G.scene === 'world' && !G.menu && performance.now() - TFOLD.at < 250 && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; SET.trackFold = !SET.trackFold; setSave(); }
     return uw(dt);
+  };
+}
+
+;
+// ==== js/onechance.js ====
+'use strict';
+// I JUST NEED 1 CHANCE! (2026-12-25, the user: "a new card that has golden cards … 3 swirling around and this card negates 5 hits of any
+// kind wears of when the hits are used up", then gold on our own card frame, wings and a halo on the swirling cards, small, slow, "uses the
+// face of the character/player thats using it", a blank card free by mail once per character, SSS+, and "50% reduction for the 5 hits", then
+// "10 seconds after shield is gone").
+//   THE CARDS   three small gold cards go round the caster, 12 s a lap, in front and behind: the small card frame in gold (assets/
+//               chance_float.png), the game's white-gold wings (journey.js WING_SPR), a pixel halo, the caster's own face in the window
+//   THE GUARD   a.chance = { left, t0, hit, which, end }: each blow, shot or spell that would land takes one of ONE.hits instead and does
+//               nothing. No timer. A raised guard, a dodge and the Guardian Halo come first, so they save a hit (combat.js dealDamage).
+//   HALF        once used, whatever else hurts (burn, poison, what gets through a raised guard) is halved while a hit is left, and for
+//               10 seconds after the last one (oneSoft)
+//   ONLINE      the host runs it; the hits left travel with each hero (net.js oc), the pictures are made on every screen (oneNet)
+// It is an Arcana card (summons, chests, the Monster Book) and OmegaKingX's third skill (martialgod.js, omegabrain.js).
+const ONE = { sp: 'onechance', key: 'onechance1', tier: 9, hits: 5, soft: 0.5, after: 10000, lap: 12000, rx: 29, ry: 10, w: 14.6, fade: 700, flash: 220, num: '#ffd75a',
+  full: 'assets/card_frame_chance.png', mini: 'assets/mini_frame_chance.png', float: 'assets/chance_float.png',
+  ink: '#fff2d0', soft2: '#ffd98a', line: 'rgba(255,220,140,0.3)', name: ['#fffdf0', '#ffe27a', '#b8791c', '#3a1c06', '#1c0c02'] };
+D.uiImgs.push(ONE.full, ONE.mini, ONE.float);   // (loaded with the other frames: core.js)
+const oneUp = a => !!(a && a.chance && a.chance.left > 0);
+
+// ---------------------------------------------------------------- the card
+{
+  const words = 'Gold cards stop the next 5 hits of any kind';
+  SPECIES[ONE.sp] = { name: 'I JUST NEED 1 CHANCE!', arcana: true, sig: 'barrier', trait: 'Golden Guard', note: '. Card used: 50% less damage, until 10s after the last hit',
+    spell: { n: 'I JUST NEED 1 CHANCE!', a: 'nova', el: 'holy', fx: FX.HOLY, icon: 31, sx: 'onechance', mp: 30, cd: 45000, d: words,
+      sup: { flat: true, v: ONE.hits, secs: 0, also: null, label: 'Hit Guard', sign: '', unit: ' hits', fmt: () => words } } };
+  if (!ARCANA_CARDS.includes(ONE.sp)) ARCANA_CARDS.push(ONE.sp);
+}
+function oneCast(world, a) {
+  a.sup = (a.sup || []).filter(b => b.id !== ONE.sp); a.chance = { left: ONE.hits, t0: performance.now(), hit: 0, which: 0, end: 0 };
+  world.rings.push({ x: a.x, y: a.y, r: 24, t: 0, col: '#ffe08a' });
+  for (let i = 0; i < 9; i++) { const an = i / 9 * Math.PI * 2; world.particles.push({ x: a.x + Math.cos(an) * 20, y: a.y - 6 + Math.sin(an) * 7, vx: 0, vy: rand(-45, -20), t: 0, life: rand(350, 600), col: i % 2 ? '#ffe08a' : '#fffbe8', size: 2 }); }
+}
+{ const base = chefSkill; chefSkill = function (world, a, sp, ...r) { if (sp.sx === 'onechance') { oneCast(world, a); return true; } return base.call(this, world, a, sp, ...r); }; }
+// a hit that would have landed: one of the five takes it (combat.js dealDamage, cavetraps.js)
+function oneStop(world, def, att) {
+  const C = def.chance, now = performance.now(), z = def.z || 0; C.left--; C.hit = now; C.which = C.left % 3;
+  const tx = att && att !== def ? att.x - def.x : 1, ty = att && att !== def ? att.y - def.y : 0, tl = Math.hypot(tx, ty) || 1;
+  impactBurst(world, def.x + tx / tl * 16, def.y - 13 - z + ty / tl * 9, '#ffe08a', 7, tx || 1, ty);
+  floatText(world, def.x, def.y - 66 - z, 'BLOCKED', '#ffe9a0', 9);
+  if (typeof SFX !== 'undefined' && SFX.block) SFX.block();
+  if (C.left <= 0) oneEnd(def, now);
+  return true;
+}
+// the last hit is used: the cards fly off, and half damage stays ONE.after more (the user: "10 seconds after shield is gone"), kept as one of
+// the buffs under the status panel (gamelog.js), so its seconds show there and a menu or new gear can't lose it
+function oneEnd(a, now) {
+  const C = a.chance; C.left = 0; C.end = now;
+  a.sup = (a.sup || []).filter(b => b.id !== ONE.sp); a.sup.push({ id: ONE.sp, k: 'hide', v: 0, t: ONE.after, max: ONE.after, label: 'Half damage', stat: '', col: '#ffd75a' });
+}
+// the rest of the harm is halved: while a hit is left, and for those seconds after
+const oneSoft = (def, dmg) => ((def.chance && def.chance.left > 0) || (def.sup && def.sup.some(b => b.id === ONE.sp)) ? Math.max(1, Math.round(dmg * ONE.soft)) : dmg);
+// each step: gone with its owner, and tidied away once the cards have flown off
+{
+  const base = updateActor; updateActor = function (world, a, ...r) {
+    const C = a.chance; if (C && (a.dead || (C.left <= 0 && performance.now() - C.end > ONE.fade))) a.chance = null;
+    return base.call(this, world, a, ...r);
+  };
+}
+// (a friend's screen, net.js: n is the hits left the host tells, or nothing)
+function oneNet(a, n) {
+  const C = a.chance, now = performance.now();
+  if (!(n > 0)) { if (C && C.left > 0) { C.hit = now; C.end = now; C.left = 0; } return C && now - C.end < ONE.fade ? C : null; }
+  if (!C || C.end || n > C.left) return { left: n, t0: now, hit: 0, which: 0, end: 0, net: true };
+  if (n < C.left) { C.left = n; C.hit = now; C.which = n % 3; }
+  return C;
+}
+
+// ---------------------------------------------------------------- the little cards
+const oneCv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const ONE_HALO = (() => {
+  const rows = ['...ooooooooo...', '.oowwwwwwwyyoo.', 'owwyyyyyyyyyggo', 'oyyo.......oygo', 'oyyyooooooogggo', '.ooyyywwyyggoo.', '...ooooooooo...'], K = { o: '#9a5a12', w: '#ffffff', y: '#fff0a8', g: '#ffcf4a' };
+  const c = oneCv(15, 7), g = c.getContext('2d'); rows.forEach((r, y) => [...r].forEach((ch, x) => { if (K[ch]) { g.fillStyle = K[ch]; g.fillRect(x, y, 1, 1); } })); return c;
+})();
+// each wing on its own: only its biggest connected shape is kept (the sheet has specks and neighbours round it)
+const ONE_WINGS = {};
+function oneWing(side) {
+  if (ONE_WINGS[side]) return ONE_WINGS[side];
+  if (!WING_IMG.complete || !WING_IMG.naturalWidth) return null;
+  const [bx, by, w, h] = WING_SPR.whitegold[side], c = oneCv(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(WING_IMG, bx, by, w, h, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), id = new Int32Array(w * h); let best = 0, most = 0, n = 0;
+  for (let k = 0; k < w * h; k++) {
+    if (id[k] || d.data[k * 4 + 3] < 90) continue;
+    n++; let cnt = 0; const st = [k]; id[k] = n;
+    while (st.length) { const q = st.pop(), x = q % w; cnt++; for (const z of [x > 0 ? q - 1 : -1, x < w - 1 ? q + 1 : -1, q - w, q + w]) if (z >= 0 && z < w * h && !id[z] && d.data[z * 4 + 3] >= 90) { id[z] = n; st.push(z); } }
+    if (cnt > most) { most = cnt; best = n; }
+  }
+  for (let k = 0; k < w * h; k++) if (id[k] !== best) d.data[k * 4 + 3] = 0;
+  g.putImageData(d, 0, 0); return (ONE_WINGS[side] = c);
+}
+// the caster's face: 18 x 17 pixels of their own body sprite, facing you, no weapon. null while the sheet is loading
+const ONE_FACES = new WeakMap();
+function oneFace(a) {
+  const B = a.banks; if (!B || !B.body || !B.anims) return null; if (ONE_FACES.has(B.body)) return ONE_FACES.get(B.body);
+  const im = B.body.canvas || img(B.body.imgs ? B.body.imgs[0] : B.body.img); if (!im || im.complete === false || !(im.width || im.naturalWidth)) return null;
+  const N = 200, t = oneCv(N, N), g = t.getContext('2d', { willReadFrequently: true }), A = B.anims.idle || B.anims.walk, e = seqFrame(A[2] || A[0], 0, true), keep = ctx; g.imageSmoothingEnabled = false;
+  try { ctx = g; drawBankFrame(B.body, e, 100, 150); } finally { ctx = keep; }
+  const d = g.getImageData(0, 0, N, N).data, at = (x, y) => d[(y * N + x) * 4 + 3] > 40; let X0 = N, X1 = 0, Y0 = N, Y1 = 0;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (at(x, y)) { if (y < Y0) Y0 = y; if (y > Y1) Y1 = y; }
+  if (Y1 <= Y0) return null;
+  // (a small body has a big head, so more of it is face; the Iron Sentinel's helmet is not)
+  const hh = Math.round((Y1 - Y0) * (a.cls !== 10 && Y1 - Y0 < 31 ? 0.87 : 0.74));
+  for (let y = Y0 + 5; y < Y0 + hh; y++) for (let x = 0; x < N; x++) if (at(x, y)) { if (x < X0) X0 = x; if (x > X1) X1 = x; }
+  const f = oneCv(18, 17); f.getContext('2d').drawImage(t, Math.round((X0 + X1 + 1) / 2) - 9, Y0 + hh - 17, 18, 17, 0, 0, 18, 17); ONE_FACES.set(B.body, f); return f;
+}
+// one card, W screen pixels wide (its wings and halo reach past that); no face: the blank card's pale gold window. null while art loads
+function oneBuild(W, face) {
+  const f = img(ONE.float), L = oneWing('L'), R = oneWing('R'); if (!f || !f.complete || !f.naturalWidth || !L || !R) return null;
+  const q = W / f.naturalWidth, H = Math.round(f.naturalHeight * q), wh = Math.round(H * 0.86), ww = Math.round(wh * L.width / L.height), px = Math.max(1, Math.round(W / 20)), top = 8 * px;
+  const c = oneCv(W + ww * 2 - Math.round(W * 0.2), top + H), g = c.getContext('2d'), cx = Math.round(c.width / 2), wy = Math.max(0, top + Math.round(H * 0.42 - wh / 2)), x0 = Math.round(cx - W / 2);
+  g.imageSmoothingQuality = 'high'; g.drawImage(L, cx - W * 0.4 - ww, wy, ww, wh); g.drawImage(R, cx + W * 0.4, wy, ww, wh); g.drawImage(f, x0, top, W, H);
+  const ax = Math.round(x0 + 45 * q), ay = Math.round(top + 44 * q), aw = Math.round(125 * q), ah = Math.round(119 * q), lg = g.createRadialGradient(ax + aw / 2, ay + ah / 2, 1, ax + aw / 2, ay + ah / 2, aw * 0.7);
+  lg.addColorStop(0, face ? '#5a6ab0' : '#fff8dc'); lg.addColorStop(1, face ? '#1a1c40' : '#e6b64e'); g.fillStyle = lg; g.fillRect(ax, ay, aw, ah); g.imageSmoothingEnabled = false;
+  if (face) { const r = Math.max(aw / 18, ah / 17), n = r < 1.25 ? 1 : r; g.save(); g.beginPath(); g.rect(ax, ay, aw, ah); g.clip(); g.drawImage(face, Math.round(ax + aw / 2 - 9 * n), Math.round(ay + ah / 2 - 8.5 * n), Math.round(18 * n), Math.round(17 * n)); g.restore(); }
+  const lw = Math.max(2, Math.round(W / 22)); g.strokeStyle = '#3a1c06'; g.lineWidth = lw; g.strokeRect(x0 + lw / 2, top + lw / 2, W - lw, H - lw);
+  g.drawImage(ONE_HALO, Math.round(cx - 7.5 * px), 0, 15 * px, 7 * px); return c;
+}
+function oneTint(s, col) { const c = oneCv(s.width, s.height), g = c.getContext('2d'); g.drawImage(s, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height); return c; }
+// kept per face and size: the card, the one behind you (a little darker) and the one just struck (white)
+const ONE_SET = new WeakMap(), ONE_BLANK = {};
+function oneSprites(a, W) {
+  const face = oneFace(a), key = face || ONE_BLANK; let M = ONE_SET.get(key); if (!M) ONE_SET.set(key, M = new Map()); let S = M.get(W); if (S) return S;
+  const front = oneBuild(W, face); if (!front) return null; if (M.size > 5) M.clear();
+  M.set(W, S = { front, back: oneTint(front, 'rgba(70,30,10,0.2)'), white: oneTint(front, 'rgba(255,255,230,0.85)') }); return S;
+}
+function oneRing(a, front, now) {
+  const C = a.chance, t = ctx.getTransform(), S = oneSprites(a, Math.max(18, Math.round(ONE.w * t.a))); if (!S) return;
+  // in: they grow out from the caster; out: they drift away and fade
+  const born = Math.min(1, (now - C.t0) / 450), gone = C.end ? Math.min(1, (now - C.end) / ONE.fade) : 0, reach = (0.3 + 0.7 * (1 - (1 - born) ** 2)) * (1 + gone * 0.8), al = Math.min(1, born * 1.5) * (1 - gone); if (al <= 0) return;
+  const cy = a.y - 12 - (a.z || 0), rx = ONE.rx * reach, ry = ONE.ry * reach;
+  ctx.save();
+  for (let i = 0; i < 3; i++) {
+    const th = (now % ONE.lap) / ONE.lap * Math.PI * 2 + i * Math.PI * 2 / 3, s = Math.sin(th); if ((s >= 0) !== front) continue;
+    const x = a.x + Math.cos(th) * rx, y = cy + s * ry + Math.sin(now / 500 + i * 2) * 0.8 - gone * 10, wk = 0.42 + 0.58 * Math.abs(s);
+    for (let q = 1; q < 4; q++) { const u = th - q * 0.16; ctx.globalAlpha = al * (0.42 - q * 0.1); ctx.fillStyle = '#ffdc6e'; ctx.fillRect(Math.round(a.x + Math.cos(u) * rx) - 1, Math.round(cy + Math.sin(u) * ry + q * 5 - 9), 2, 2); }
+    const im = C.hit && now - C.hit < ONE.flash && C.which === i ? S.white : front ? S.front : S.back, w = Math.max(2, Math.round(im.width * wk));
+    ctx.save(); ctx.globalAlpha = al; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(im, Math.round(t.a * x + t.e - w / 2), Math.round(t.d * y + t.f - im.height / 2), w, im.height); ctx.restore();
+  }
+  ctx.restore();
+}
+// how many hits are left, over the head (above a title, when one is worn there)
+function oneCount(a) {
+  const pr = window.GAME && GAME.profile, mine = pr && GAME.world && a === GAME.world.player, up = mine && typeof TITLE_BY !== 'undefined' && TITLE_BY[pr.title] ? 38 : 24;
+  text(String(a.chance.left), a.x, Math.round(a.y - (a.z || 0) - (a.h || 28) * (a.scale || 1) - up), ONE.num, 11);
+}
+{
+  const base = drawActor; drawActor = function (a, now, ...r) {
+    if (!a || !a.chance || a.dead || a.kind !== 'player') return base.call(this, a, now, ...r);
+    const t = performance.now(); oneRing(a, false, t); const o = base.call(this, a, now, ...r); oneRing(a, true, t);
+    if (a.chance.left > 0) { const W = window.GAME && GAME.scene === 'world' && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => { if (oneUp(a)) oneCount(a); }); else oneCount(a); }
+    return o;
+  };
+}
+
+// ---------------------------------------------------------------- the card's own look: our frames in gold at every rank, three blank cards in the window
+let oneWorn = 0;
+function oneWear(c, fn) {
+  if (!c || c.sp !== ONE.sp || c.fusion || oneWorn) return fn();
+  const F = CARD_FRAMES.map(q => [q.src, q.ink, q.soft, q.line]), M = MINI_FRAMES.slice(), N = NAME_METAL[c.tier];
+  // (a frame colour bought with Souls still colours it: soulframes.js)
+  if (typeof skinImgs === 'function') { const S = skinImgs(); S.add(img(ONE.full)); S.add(img(ONE.mini)); }
+  oneWorn++; for (const q of CARD_FRAMES) { q.src = ONE.full; q.ink = ONE.ink; q.soft = ONE.soft2; q.line = ONE.line; } MINI_FRAMES.fill(ONE.mini); if (N) NAME_METAL[c.tier] = ONE.name;
+  try { return fn(); } finally { oneWorn--; CARD_FRAMES.forEach((q, i) => { [q.src, q.ink, q.soft, q.line] = F[i]; }); M.forEach((v, i) => { MINI_FRAMES[i] = v; }); if (N) NAME_METAL[c.tier] = N; }
+}
+{ const b = drawCardFrameArt; drawCardFrameArt = function (c, ...a) { return oneWear(c, () => b.call(this, c, ...a)); }; }
+{ const b = drawMiniFrameArt; drawMiniFrameArt = function (c, ...a) { return oneWear(c, () => b.call(this, c, ...a)); }; }
+// is all its art in? (asked for as soon as a hero plays, oneMailTick, so the card is never drawn before its frame has loaded)
+const oneReady = () => [ONE.full, ONE.mini, ONE.float].map(img).every(i => i && i.complete && i.naturalWidth) && !!oneWing('L') && !!oneWing('R');
+// (the foil view of an SSS+ card keeps its first picture: not made until the art is in, cardfoil.js)
+if (typeof foilBase === 'function') { const b = foilBase; foilBase = function (c, ...a) { return c && c.sp === ONE.sp && !c.fusion && !oneReady() ? null : b.call(this, c, ...a); }; }
+const ONE_ART = new Map();
+{
+  const base = arcanaArt; arcanaArt = function (sp, x, y, w, h) {
+    if (sp !== ONE.sp) return base.call(this, sp, x, y, w, h);
+    const t = ctx.getTransform(), sz = Math.min(w, h) * Math.abs(t.a), W = Math.max(5, Math.round(sz * 0.21)); let im = ONE_ART.get(W);
+    if (!im) { im = oneBuild(W, null); if (im) { if (ONE_ART.size > 30) ONE_ART.clear(); ONE_ART.set(W, im); } }
+    ctx.save(); const g = ctx.createRadialGradient(x + w / 2, y + h / 2, 1, x + w / 2, y + h / 2, w * 0.8); g.addColorStop(0, '#8a5a1c'); g.addColorStop(0.55, '#3a2030'); g.addColorStop(1, '#140c22');
+    if (oneWorn) { ctx.fillStyle = g; ctx.fillRect(x - w * 0.1, y - h * 0.1, w * 1.2, h * 1.25); }   // (in the card's window, which clips it)
+    else { const R = Math.min(w, h) * 0.63, s = ctx.createRadialGradient(x + w / 2, y + h / 2, 1, x + w / 2, y + h / 2, R); s.addColorStop(0, '#c8882ecc'); s.addColorStop(1, '#c8882e00'); ctx.fillStyle = s; ctx.beginPath(); ctx.arc(x + w / 2, y + h / 2, R, 0, Math.PI * 2); ctx.fill(); }   // (on its own, a soft glow like the other Arcana: ui.js arcanaArt)
+    if (im) { const k = 1 / (Math.abs(t.a) || 1); ctx.imageSmoothingQuality = 'high'; for (const [dx, dy] of [[-0.245, 0.2], [0.245, 0.2], [0, -0.17]]) ctx.drawImage(im, x + w / 2 + (dx * sz - im.width / 2) * k, y + h / 2 + (dy * sz - im.height / 2) * k, im.width * k, im.height * k); }
+    ctx.restore();
+  };
+}
+
+// ---------------------------------------------------------------- the letter: one for every hero, new or old, once
+const ONE_MAIL = { key: ONE.key, title: 'I JUST NEED 1 CHANCE!', text: 'A blank card for you, Hunter: it takes the face of whoever uses it, and stops 5 hits of any kind. Everyone deserves one chance.' };
+function oneMailTick(game) {
+  if (!ONE.ready) ONE.ready = oneReady();
+  const pr = game.profile; if (!pr || typeof sendMail !== 'function' || (pr.mailKeys || {})[ONE.key]) return;
+  sendMail(game, { ...ONE_MAIL, gifts: { cards: [{ sp: ONE.sp, tier: ONE.tier }] } });
+}
+{ const ok = collectionTick; collectionTick = game => { const r = ok(game); oneMailTick(game); return r; }; }
+
+;
+// ==== js/constellation.js ====
+'use strict';
+// THE GREAT CONSTELLATION (2026-12-25, the user: "add a path of exile skill tree to the list", "try doing the same skills tree and
+// method as guardian tales", then BUILD IT: D). A star tree for the end game, one for each hero (pr.gc), opened from the bag's STARS tab.
+//   19 circles of six small stars round one big middle star, in a snowflake, and six far stars past its corners: 139 stars.
+//   A small star: +1% attack (red), guard (blue) or life (green). A middle star opens when its six are lit: a power of its own.
+//   Tap any star, near or far: the whole road to it is chosen and lit together. AUTO LIGHT picks what the hero can pay for.
+//   Paid with shards (red: caves and rifts, blue: raids and the Abyss Tower, green: farm and fishing), Dream stars (OmegaKingX,
+//   the weekly raid challenge, the Raid Arena, the tower's high boss floors) and gold. Take back returns all but the gold.
+//   It opens in three steps: level 101; level 101 again after Regression; Ascension 50.
+// The look and the layout: _mockups/constellation/mock2.js (look D). Loaded last (boot.js).
+const GC = { col: '#ffd860', D: 53, RR: 14.5, pct: 1, asc: 50,
+  star: [5, 10, 20], gold: [2000, 3000, 5000], mid: [1, 2, 4], midGold: [10000, 20000, 40000], tip: 8, tipGold: 100000,
+  gift: { a: 30, s: 1 }, harvDay: 60, omgDay: 2, towerFrom: 20 };
+const GC_TY = {
+  a: { n: 'attack', N: 'Attack', sh: 'Red shards', c: '#ff5a4e', hi: '#ffb0a0', lo: '#7a1a1a', from: 'Caves, black holes and rifts' },
+  g: { n: 'guard', N: 'Guard', sh: 'Blue shards', c: '#4a9aff', hi: '#b8dcff', lo: '#163a7a', from: 'Raids and the Abyss Tower' },
+  l: { n: 'life', N: 'Life', sh: 'Green shards', c: '#5ad86a', hi: '#c4ffc0', lo: '#17582a', from: 'Harvests and fishing' },
+  s: { n: 'dream', N: 'Dream', sh: 'Dream stars', c: '#ffc83c', hi: '#fff4b8', lo: '#7a4a10', from: 'OmegaKingX, the weekly raid, the Raid Arena, high tower bosses' } };
+const GC_GL = { a: ['.....#.', '....##.', '...##..', '#.##...', '.##....', '#.#....', '.......'], g: ['.......', '.#####.', '.#####.', '.#####.', '..###..', '...#...', '.......'], l: ['.......', '.##.##.', '.#####.', '.#####.', '..###..', '...#...', '.......'] };
+// ---- the circles: hex place, ring, kind, the middle star's power (id, name, icon, words)
+const GC_C = [
+  [0, 0, 0, 'a', 'finish', 'Crimson Finish', 5, 'The last blow of a combo hits 30% harder.'],
+  [1, -1, 1, 'a', 'heavy', 'Heavy Hand', 13, 'Foes above 80% health take 20% more damage from you.'],
+  [1, 0, 1, 'g', 'stone', 'Stone Skin', 18, 'You take 8% less damage.'],
+  [0, 1, 1, 'l', 'wind2', 'Second Wind', 4, 'Falling under 30% health heals 25% of it, once a minute.'],
+  [-1, 1, 1, 'a', 'burn', 'Burning Edge', 34, 'Fire cards also burn the ground for 3 seconds.'],
+  [-1, 0, 1, 'g', 'bright', 'Bright Shield', 23, 'Every 15 seconds you gain a shield worth 10% of your health.'],
+  [0, -1, 1, 'l', 'breath', 'Deep Breath', 6, '1% of your mana comes back every second.'],
+  [2, -2, 2, 'l', 'road', 'Long Road', 30, 'You walk 8% faster.'],
+  [2, -1, 2, 'a', 'sun', 'Sunfire', 25, 'Burning foes take 15% more damage from you.'],
+  [2, 0, 2, 'g', 'wall', 'Living Wall', 28, 'Stand still for a second: you take 20% less damage until you move.'],
+  [1, 1, 2, 'l', 'forest', 'Old Forest', 32, 'After 5 seconds without a hit you heal 2% a second.'],
+  [0, 2, 2, 'a', 'cry', 'War Cry', 10, 'Every kill: 3% more damage for 8 seconds, up to 15%.'],
+  [-1, 2, 2, 'g', 'oath', 'Oath', 14, 'A perfect parry gives you a shield worth 12% of your health.'],
+  [-2, 2, 2, 'l', 'meal', 'Warm Meal', 17, 'All healing on you is 20% stronger.'],
+  [-2, 1, 2, 'a', 'red', 'Red Edge', 7, 'Under 40% health you deal 20% more damage.'],
+  [-2, 0, 2, 'g', 'will', 'Iron Will', 27, 'A blow that would end you leaves 1 health, once every 3 minutes.'],
+  [-1, -1, 2, 'l', 'reader', 'Star Reader', 0, 'Your cards are ready 8% sooner.'],
+  [0, -2, 2, 'a', 'dragon', 'Dragon Step', 8, 'For 2 seconds after a dash you deal 20% more damage.'],
+  [1, -2, 2, 'g', 'sharp', 'Sharp Wind', 1, 'For 2 seconds after a dash you take 25% less damage.'],
+].map(([q, r, ring, ty, id, name, ic, d]) => ({ q, r, ring, ty, id, name, ic, d, x: (q + r / 2) * GC.D, y: r * GC.D * 0.866 }));
+const GC_DIR = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];   // (ring star i of a circle points way i)
+const gcAt = (q, r) => GC_C.findIndex(c => c.q === q && c.r === r);
+const gcPos = (c, i) => [GC_C[c].x + Math.cos(i * Math.PI / 3) * GC.RR, GC_C[c].y + Math.sin(i * Math.PI / 3) * GC.RR];
+const GC_E = [];
+GC_C.forEach((c, i) => GC_DIR.forEach(([a, b], d) => { const j = gcAt(c.q + a, c.r + b); if (j > i && GC_C[j].ring !== c.ring) GC_E.push([i, d, j, (d + 3) % 6]); }));
+const GC_TIP = [
+  [2, 0, 0, 'fall', 'Falling Star', 35, 'Every 8th blow of yours calls down a star that strikes again.'],
+  [0, 2, 1, 'echo', 'Golden Echo', 12, 'Your cards have a 15% chance to be cast twice.'],
+  [-2, 2, 2, 'sky', 'Whole Sky', 21, 'Attack, guard and life: 8% more of each.'],
+  [-2, 0, 3, 'veil', 'Moon Veil', 11, 'No single blow takes more than 35% of your health.'],
+  [0, -2, 4, 'luck', 'Traveller\'s Luck', 2, '15% more EXP, and 25% more shards.'],
+  [2, -2, 5, 'clear', 'Clear Sky', 33, 'Above 90% health you deal 15% more damage.'],
+].map(([q, r, d, id, name, ic, w]) => { const c = gcAt(q, r), a = d * Math.PI / 3; return { c, i: d, id, name, ic, d: w, x: GC_C[c].x + Math.cos(a) * 36, y: GC_C[c].y + Math.sin(a) * 36 }; });
+const GC_N = GC_C.length * 7 + GC_TIP.length;
+// nodes: a small star c * 7 + i, a middle c * 7 + 6, a far star GC_C.length * 7 + t
+const GC_T0 = GC_C.length * 7, GC_ADJ = Array.from({ length: GC_N }, () => []);
+{
+  const link = (a, b) => { GC_ADJ[a].push(b); GC_ADJ[b].push(a); };
+  GC_C.forEach((c, k) => { for (let i = 0; i < 6; i++) link(k * 7 + i, k * 7 + (i + 1) % 6); });
+  GC_E.forEach(([a, i, b, j]) => link(a * 7 + i, b * 7 + j));
+  GC_TIP.forEach((T, t) => link(T.c * 7 + T.i, GC_T0 + t));
+}
+// ---------------------------------------------------------------- the hero's own tree
+function gcOf(pr) {
+  const g = pr.gc = pr.gc || {}; if (!Array.isArray(g.c)) g.c = []; while (g.c.length < GC_C.length) g.c.push(0);
+  g.t = g.t || 0; g.sh = Object.assign({ a: 0, g: 0, l: 0, s: 0 }, g.sh); return g;
+}
+const gcLit = (g, n) => !!g && (n >= GC_T0 ? (g.t >> (n - GC_T0)) & 1 : (g.c[Math.floor(n / 7)] >> (n % 7)) & 1) === 1;
+function gcSet(g, n) { if (n >= GC_T0) g.t |= 1 << (n - GC_T0); else g.c[Math.floor(n / 7)] |= 1 << (n % 7); }
+function gcCount(g) { let n = 0; if (g && g.c) for (let i = 0; i < GC_N; i++) if (gcLit(g, i)) n++; return n; }
+// the three steps: 1 = the inner circles, 2 = the outer ring, 3 = the far stars
+function gcStage(pr) {
+  if (!pr || lvPeak(pr) < MAX_LV) return 0;
+  const R = pr.regress; if (!(R && R.n && (R.king || (pr.lv || 1) >= MAX_LV))) return 1;
+  return ((pr.asc && pr.asc.lv) || 0) >= GC.asc ? 3 : 2;
+}
+const gcNeedStage = n => (n >= GC_T0 ? 3 : GC_C[Math.floor(n / 7)].ring < 2 ? 1 : 2);
+const GC_WHEN = ['', `Level ${MAX_LV}`, `Level ${MAX_LV} again`, `Ascension ${GC.asc}`];
+function gcCost(n, into = { a: 0, g: 0, l: 0, s: 0, gold: 0 }) {
+  if (n >= GC_T0) { into.s += GC.tip; into.gold += GC.tipGold; return into; }
+  const c = GC_C[Math.floor(n / 7)];
+  if (n % 7 === 6) { into.s += GC.mid[c.ring]; into.gold += GC.midGold[c.ring]; } else { into[c.ty] += GC.star[c.ring]; into.gold += GC.gold[c.ring]; }
+  return into;
+}
+const gcCostAll = L => { const K = { a: 0, g: 0, l: 0, s: 0, gold: 0 }; L.forEach(n => gcCost(n, K)); return K; };
+const gcPays = (W, K) => W.a >= K.a && W.g >= K.g && W.l >= K.l && W.s >= K.s && W.gold >= K.gold;
+const gcPurse = pr => Object.assign({}, gcOf(pr).sh, { gold: pr.gold || 0 });
+// the shortest road from the lit stars to one of `goals`, unlit stars only (nothing lit yet: it starts in the centre circle)
+function gcRoad(g, stage, goals) {
+  const want = new Set(goals), from = new Map(), q = []; let any = false;
+  for (let n = 0; n < GC_N; n++) if (n % 7 !== 6 && n < GC_T0 && gcLit(g, n)) { any = true; from.set(n, -1); q.push(n); }
+  if (!any) for (let i = 0; i < 6; i++) { from.set(i, -1); q.push(i); }
+  for (let h = 0; h < q.length; h++) {
+    const n = q[h];
+    if (want.has(n)) { const out = []; for (let k = n; k !== -1; k = from.get(k)) if (!gcLit(g, k)) out.unshift(k); return out; }
+    if (n < GC_T0) for (const k of GC_ADJ[n]) if (!from.has(k) && gcNeedStage(k) <= stage) { from.set(k, n); q.push(k); }
+  }
+  return null;
+}
+// what a choice would light, in order. S: { c } a circle, { c, i } a small star, { t } a far star, { auto: true }
+function gcPlan(pr, S) {
+  const g = gcOf(pr), stage = gcStage(pr); if (!S) return [];
+  if (S.auto) return gcAuto(pr);
+  const top = S.t != null ? GC_T0 + S.t : S.c * 7 + (S.i != null ? S.i : 6); if (gcNeedStage(top) > stage || gcLit(g, top)) return [];
+  if (S.t != null || S.i != null) return gcRoad(g, stage, [top]) || [];
+  const h = { c: g.c.slice(), t: g.t }, out = [], take = L => L.forEach(n => { gcSet(h, n); out.push(n); });
+  const mine = [0, 1, 2, 3, 4, 5].map(i => S.c * 7 + i), left = () => mine.filter(n => !gcLit(h, n));
+  if (left().length === 6) { const L = gcRoad(h, stage, mine); if (!L) return []; take(L); }
+  while (left().length) { const L = gcRoad(h, stage, left()); if (!L || !L.length) return out; take(L); }
+  out.push(top); return out;
+}
+// AUTO LIGHT: middles that are ready, then the circle nearest to done, the inner rings first, while the purse holds
+function gcAuto(pr) {
+  const g = gcOf(pr), stage = gcStage(pr), h = { c: g.c.slice(), t: g.t }, W = gcPurse(pr), out = []; if (!stage) return out;
+  for (;;) {
+    let best = -1, bs = -1, none = !h.c.some(v => v & 63);
+    for (let n = 0; n < GC_N; n++) {
+      if (gcLit(h, n) || gcNeedStage(n) > stage) continue;
+      const c = Math.floor(n / 7), mid = n < GC_T0 && n % 7 === 6;
+      if (mid ? (h.c[c] & 63) !== 63 : none ? n > 5 : !GC_ADJ[n].some(k => k < GC_T0 && gcLit(h, k))) continue;
+      if (!gcPays(W, gcCost(n))) continue;
+      const v = n >= GC_T0 ? 50 : mid ? 100 - GC_C[c].ring : [0, 1, 2, 3, 4, 5].filter(i => (h.c[c] >> i) & 1).length + (2 - GC_C[c].ring) * 8;
+      if (v > bs) { bs = v; best = n; }
+    }
+    if (best < 0) return out;
+    const K = gcCost(best); for (const k in K) W[k] -= K[k]; gcSet(h, best); out.push(best);
+  }
+}
+// the first stars of a plan the hero can pay for
+function gcAfford(pr, L) { const W = gcPurse(pr), out = []; for (const n of L) { const K = gcCost(n); if (!gcPays(W, K)) break; for (const k in K) W[k] -= K[k]; out.push(n); } return out; }
+// ---------------------------------------------------------------- what the lit stars do
+// { a, g, l: percent, on: { power: true } } of a tree; null when nothing is lit
+function gcSum(pr) {
+  const g = pr && pr.gc; if (!g || !Array.isArray(g.c)) return null;
+  const S = { a: 0, g: 0, l: 0, on: {} }; let any = false;
+  g.c.forEach((v, k) => { const C = GC_C[k]; if (!v || !C) return; any = true; for (let i = 0; i < 6; i++) if ((v >> i) & 1) S[C.ty] += GC.pct; if ((v >> 6) & 1) S.on[C.id] = true; });
+  GC_TIP.forEach((T, t) => { if (((g.t || 0) >> t) & 1) { S.on[T.id] = true; any = true; } });
+  if (S.on.sky) { S.a += 8; S.g += 8; S.l += 8; }
+  return any ? S : null;
+}
+{
+  const base = profileStats;
+  profileStats = (pr, ...rest) => {
+    const st = base(pr, ...rest), S = gcSum(pr); if (!S) return st;
+    st.atk = Math.round(st.atk * (1 + S.a / 100)); st.hp = Math.round(st.hp * (1 + S.l / 100)); st.def = Math.round(st.def * (1 + S.g / 100) * 10) / 10;
+    if (S.on.road) st.spd = Math.round(st.spd * 1.08 * 10) / 10;
+    if (S.on.reader) st.cdr = (st.cdr || 0) + 8;
+    return st;
+  };
+}
+// the powers ride on the hero's body (a.gc), so a friend's hero has them in the host's world too. OmegaKingX has no tree of his own
+{
+  const base = makePlayerActor;
+  makePlayerActor = (pr, ...rest) => { const a = base(pr, ...rest), S = gcSum(pr); if (a && S && Object.keys(S.on).length) a.gc = S.on; return a; };
+  const kf = keepFightState;
+  keepFightState = (old, fresh) => { const r = kf(old, fresh); if (old.gcs) fresh.gcs = old.gcs; return r; };
+}
+const gcs = a => a.gcs || (a.gcs = { still: 0, calm: 0, dash: 0, wind: 0, will: 0, bright: 4000, cry: 0, cryT: 0, hits: 0 });
+const gcSay = (w, a, s, col) => { floatText(w, a.x, a.y - 52, s, col, 9); w.rings.push({ x: a.x, y: a.y, r: 20, t: 0, col }); };
+function gcShield(w, a, part) { const v = Math.round(a.maxHp * part); if ((a.shield || 0) < v) { a.shield = v; w.rings.push({ x: a.x, y: a.y, r: 18, t: 0, col: '#b8dcff' }); return true; } return false; }
+{
+  const base = dealDamage;
+  dealDamage = (w, att, def, opts) => {
+    const A = att && att.gc, B = def && def.gc; if ((!A && !B) || att === def) return base(w, att, def, opts);
+    let m = 1; const live = !def.dead && !def.dying && def.hp > 0;
+    if (A && !opts.echo && !opts.reflected) {
+      const S = gcs(att), full = def.hp / Math.max(1, def.maxHp), me = att.hp / Math.max(1, att.maxHp);
+      if (A.finish && opts.launch && !opts.spell) m *= 1.3;   // (the mage's burst and the archer's volley too: they are no melee)
+      if (A.heavy && full > 0.8) m *= 1.2;
+      if (A.sun && def.status && def.status.burn) m *= 1.15;
+      if (A.cry && S.cryT > 0) m *= 1 + 0.03 * S.cry;
+      if (A.red && me < 0.4) m *= 1.2;
+      if (A.clear && me > 0.9) m *= 1.15;
+      if (A.dragon && S.dash > 0) m *= 1.2;
+    }
+    if (B) {
+      const S = gcs(def);
+      if (B.stone) m *= 0.92;
+      if (B.wall && S.still >= 1000) m *= 0.8;
+      if (B.sharp && S.dash > 0) m *= 0.75;
+    }
+    if (A && A.oath && opts.reflected && gcShield(w, att, 0.12)) floatText(w, att.x, att.y - 58, 'OATH', '#b8dcff', 8);
+    const h0 = def.hp, r = base(w, att, def, m === 1 ? opts : Object.assign({}, opts, { base: opts.base * m }));
+    if (B && def.hp < h0) gcs(def).calm = 0;
+    if (A && live && r) {
+      const S = gcs(att);
+      if (A.cry && def.kind === 'monster' && def.hp <= 0) { S.cry = Math.min(5, S.cryT > 0 ? S.cry + 1 : 1); S.cryT = 8000; }
+      if (A.fall && !opts.echo && !opts.reflected && def.hp < h0 && ++S.hits >= 8) { S.hits = 0; gcFall(w, att, def, opts); }
+    }
+    return r;
+  };
+}
+// the blow about to be taken, asked right before the health goes (combat.js): Moon Veil, then Iron Will
+function gcLast(w, a, dmg) {
+  if (!a.gc) return dmg;
+  if (a.gc.veil) dmg = Math.min(dmg, Math.max(1, Math.round(a.maxHp * 0.35)));
+  if (a.gc.will && dmg >= a.hp && a.hp > 0 && !(gcs(a).will > 0) && !a.duelLive) { gcs(a).will = 180000; a.invuln = Math.max(a.invuln || 0, 1500); gcSay(w, a, 'IRON WILL', '#ffe08a'); return Math.max(0, a.hp - 1); }
+  return dmg;
+}
+// FALLING STAR: a small golden star drops on the foe and strikes for part of the same blow
+function gcFall(w, att, def, opts) {
+  w.fx.push(fxAt(FX.HOLY, def.x, def.y, 0.7));
+  w.timers.push({ t: 220, fn: () => { if (!def.dead && !def.dying && !def.remove && !att.dead) dealDamage(w, att, def, { base: opts.base * 0.8, el: 'holy', spell: true, echo: true, launch: 0, pop: 120 }); } });
+}
+// BURNING EDGE: a patch of fire under the foe a fire card was thrown at: whoever stands in it keeps burning (quiet ticks, no stagger)
+function gcGround(w, a, sp, link, boost) {
+  const T = nearestEnemy(w, a, 170), x = T ? T.x : a.x + DV[a.dir][0] * 50, y = T ? T.y : a.y + DV[a.dir][1] * 50, base = sp.power * spellMult(a, sp, link, boost), B = ctrapBank('flame'), seq = B && (B.anims.idle[2] || B.anims.idle[0]); let left = 6;
+  // (the caves' own ground fire: four small flames)
+  const spots = [[-17, -3], [15, -5], [-4, 7], [6, -12]].map(([u, v]) => [x + u + rand(-3, 3), y + v + rand(-2, 2)]);
+  const tick = () => {
+    if (left-- <= 0 || a.dead || a.remove) return;
+    for (const o of enemiesOf(w, a)) if (!o.dying && Math.hypot(o.x - x, (o.y - y) * 1.5) < 34 && !(o.invuln > 0)) { const b = o.status.burn; if (b && b.dps > base * 0.13) b.t = Math.max(b.t, 1500); else applyStatus(o, 'fire', base * 1.5, a); }
+    if (seq) spots.forEach(([u, v], i) => w.fx.push({ bank: B, seq, x: u, y: v, t: -i * 40, scale: left ? 0.8 : 0.55, dur: 520 }));
+    w.timers.push({ t: 500, fn: tick });
+  };
+  w.timers.push({ t: 350, fn: tick });
+}
+{
+  const base = castSpell;
+  castSpell = (w, a, sp, link, boost = 1, ...rest) => {
+    const r = base(w, a, sp, link, boost, ...rest), P = a && a.gc; if (!P || !sp || a.gcEcho) return r;
+    if (P.burn && sp.el === 'fire') gcGround(w, a, sp, link || 0, boost);
+    // GOLDEN ECHO: the plain cards only (a card with its own signature runs its own course)
+    if (P.echo && !sp.sx && !sp.chance && Math.random() < 0.15) w.timers.push({ t: 420, fn: () => {
+      if (a.dead || a.dying || a.remove || a.hp <= 0 || !['free', 'cast', 'attack'].includes(a.state)) return;
+      a.gcEcho = true; try { floatText(w, a.x, a.y - 56, 'ECHO', '#ffe08a', 9); base(w, a, sp, 0, 0.7); } finally { a.gcEcho = false; }
+    } });
+    return r;
+  };
+  const hl = heal;
+  heal = (w, a, amt, ...rest) => hl(w, a, a && a.gc && a.gc.meal ? amt * 1.2 : amt, ...rest);
+  const up = updateActor;
+  updateActor = (w, a, dt, input) => {
+    const P = a.gc; if (!P || a.dead || a.dying) return up(w, a, dt, input);
+    const S = gcs(a), x0 = a.x, y0 = a.y, r = up(w, a, dt, input), sec = dt / 1000;
+    S.still = Math.hypot(a.x - x0, a.y - y0) > 0.05 || a.state === 'dashing' ? 0 : S.still + dt; S.calm += dt;
+    S.dash = a.state === 'dashing' ? 2000 : Math.max(0, S.dash - dt);
+    for (const k of ['wind', 'will', 'cryT']) if (S[k] > 0) S[k] -= dt;
+    if (a.dead || a.dying || a.hp <= 0) return r;
+    if (P.breath && a.maxMp) a.mp = Math.min(a.maxMp, a.mp + a.maxMp * 0.01 * sec);
+    if (P.forest && S.calm > 5000) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * 0.02 * sec * (P.meal ? 1.2 : 1));
+    if (P.wind2 && a.hp < a.maxHp * 0.3 && !(S.wind > 0)) { S.wind = 60000; heal(w, a, a.maxHp * 0.25); gcSay(w, a, 'SECOND WIND', '#8df09a'); }
+    if (P.bright && (S.bright -= dt) <= 0) { S.bright = 15000; gcShield(w, a, 0.1); }
+    return r;
+  };
+}
+setTimeout(function wait() {   // TRAVELLER'S LUCK: more EXP
+  const g = window.GAME; if (!g || !g.gainExp) return void setTimeout(wait, 200);
+  const ge = g.gainExp.bind(g); g.gainExp = (n, ...a) => { const S = g.profile && gcSum(g.profile); return ge(S && S.on.luck ? Math.round(n * 1.15) : n, ...a); };
+}, 0);
+// ---------------------------------------------------------------- the shards
+// give: { a, g, l, s }; nothing until the tree has opened. why: a word for the message; quiet: no message
+function gcGive(game, give, quiet) {
+  const pr = game && game.profile; if (!pr || !gcStage(pr)) return false;
+  gcHello(game);
+  const g = gcOf(pr), S = gcSum(pr), out = [];
+  for (const k of ['a', 'g', 'l', 's']) { let n = give[k] || 0; if (!n) continue; if (k !== 's' && S && S.on.luck) n = Math.floor(n * 1.25 + Math.random()); g.sh[k] += n; out.push(`+${n} ${n === 1 ? GC_TY[k].sh.slice(0, -1) : GC_TY[k].sh}`); }
+  if (!quiet && out.length) game.toast(out.join('  ·  '), give.s ? GC_TY.s.c : GC_TY[Object.keys(give).find(k => give[k])].hi);
+  if (game.net) game.net.profDirty = true; return true;
+}
+// the first time: a word that it is there, and enough to light the centre circle
+function gcHello(game) {
+  const pr = game.profile; if (!pr || !gcStage(pr)) return; const g = gcOf(pr); if (g.hi) return;
+  g.hi = 1; for (const k in GC.gift) g.sh[k] += GC.gift[k];
+  game.toast('THE GREAT CONSTELLATION is open: find it in your bag, on the STARS tab', GC.col); if (typeof SFX !== 'undefined') SFX.unlock(); game.save();
+}
+function gcDay(pr) { const g = gcOf(pr), d = dayNo(); if (!g.day || g.day.d !== d) g.day = { d }; return g.day; }
+{
+  const mk = onMonsterKill; onMonsterKill = (game, ...a) => { const r = mk(game, ...a); if (game.profile && !(game.profile.gc && game.profile.gc.hi)) gcHello(game); return r; };
+  // red: a cave's chest, a vault, a black hole's boss, a rift survived
+  const oc = openChest;
+  openChest = (w, o) => { const was = o.opened, r = oc(w, o); if (!was && o.opened && window.GAME) { if (o.rcVault) gcGive(GAME, { a: 10 }); else if (o.rcChest) gcGive(GAME, { a: o.rcRich ? randi(6, 9) : randi(8, 12) }); } return r; };
+  // (a garden cave's chest, nearly every cave's, opens on its own way: rockcaves.js rcFoodOpen; its mimic pays when beaten)
+  const ro = rcFoodOpen; rcFoodOpen = (w, o) => { const r = ro(w, o); if (o.opened && window.GAME) gcGive(GAME, { a: randi(4, 6) }); return r; };
+  const rl = rcFoodLoot; rcFoodLoot = (game, ...a) => { const r = rl(game, ...a); gcGive(game, { a: randi(6, 9) }); return r; };
+  const bs = bumpStat; bumpStat = (k, ...a) => { const r = bs(k, ...a); if (k === 'holeBosses' && window.GAME) gcGive(GAME, { a: randi(8, 12) }); return r; };
+  const qe = questEvent; questEvent = (game, k, ...a) => { const r = qe(game, k, ...a); if (k === 'rift') gcGive(game, { a: randi(8, 12) }); return r; };
+  // blue: raids (the day's first of each pays most), tower floors
+  const blue = (game, id) => { const D = gcDay(game.profile), K = D.raid = D.raid || {}, first = !K[id]; K[id] = 1; return first ? randi(24, 30) : randi(8, 11); };
+  const rr = raidReward;
+  raidReward = (game, w, R) => {
+    const wk = w.rift && w.rift.weekly, S = wk && typeof wrState === 'function' ? wrState(game.profile) : null, c0 = S ? S.cleared || 0 : 0, r = rr(game, w, R);
+    if (!(w.rift && w.rift.echo) && gcStage(game.profile)) { const s = S && !c0 && (S.cleared || 0) > 0 ? 3 : 0; gcGive(game, { g: blue(game, R.id), s }); game.save(); } return r;
+  };
+  const nd = netDungeonPaid;
+  netDungeonPaid = (game, v) => { const r = nd(game, v); if (gcStage(game.profile)) { if (v.kind === 'raid') gcGive(game, { g: blue(game, v.id) }); else if (v.kind === 'tower') tower(game, v.floor); } return r; };
+  // (a floor pays once a day; a boss floor from GC.towerFrom up also gives a Dream star, once a week)
+  const tower = (game, f) => {
+    const pr = game.profile; if (!gcStage(pr)) return; const D = gcDay(pr), F = D.fl = D.fl || {}; if (F[f]) return; F[f] = 1;
+    const g = gcOf(pr), wk = weekNo(), boss = towerBoss(f); if (!g.tw || g.tw.wk !== wk) g.tw = { wk, f: {} };
+    const s = boss && f >= GC.towerFrom && !g.tw.f[f] ? 1 : 0; if (s) g.tw.f[f] = 1; gcGive(game, { g: boss ? 6 : 2, s }, !boss); game.save();
+  };
+  const tc = towerCleared; towerCleared = (game, w) => { const r = tc(game, w); if (w.rift) tower(game, w.rift.floor); return r; };
+  // green: harvests (a few a hundred, up to GC.harvDay a day; the farm's own hands count too), a catch
+  const hp = harvestPlot;
+  harvestPlot = (game, i, auto = false) => {
+    const r = hp(game, i, auto), pr = game.profile;
+    if (gcStage(pr) && Math.random() < (auto ? 0.05 : 0.2)) { const D = gcDay(pr); if ((D.h || 0) < GC.harvDay) { D.h = (D.h || 0) + 1; gcGive(game, { l: 1 }, true); GC.note = (GC.note || 0) + 1; GC.noteAt = performance.now(); } }
+    return r;
+  };
+  const cf = catchFish; catchFish = (game, m) => { const f = m && m.fish, r = cf(game, m); if (f) { gcGive(game, { l: 1 + (f.rar || 0) }); game.save(); } return r; };
+  const rt = ripeTick; ripeTick = (game, ...a) => {
+    const F = game.profile && game.profile.farmer, at = F && F.fishAt, r = rt(game, ...a);
+    if (F && at && F.fishAt > at && F.sk && F.sk.fisher && itemCount(game.profile, 'fish')) gcGive(game, { l: 2 });
+    // (harvested shards are told together, not one by one)
+    if (GC.note && performance.now() - GC.noteAt > 1500) { game.toast(`+${GC.note} ${GC.note === 1 ? 'Green shard' : 'Green shards'}`, GC_TY.l.hi); GC.note = 0; }
+    return r;
+  };
+  // Dream stars: OmegaKingX (the first GC.omgDay wins of a day), the Raid Arena (the first clear of a day)
+  const op = omgPaid; omgPaid = (game, ...a) => { const got = op(game, ...a), pr = game.profile; if (gcStage(pr)) { const D = gcDay(pr); if ((D.omg || 0) < GC.omgDay) { D.omg = (D.omg || 0) + 1; gcGive(game, { s: 2 }); if (Array.isArray(got)) got.push('+2 Dream stars'); game.save(); } } return got; };
+  const pd = orPaid; orPaid = (game, v, ...a) => { const r = pd(game, v, ...a), pr = game.profile; if (gcStage(pr)) { const D = gcDay(pr), first = !D.or; D.or = 1; gcGive(game, { g: first ? 30 : 10, s: first ? 1 : 0 }); if (game.net && game.net.role === 'guest') saveGame(netMine(game)); else game.save(); } return r; };
+  // the wallet shows them
+  const zw = zwRows;
+  zwRows = pr => {
+    const rows = zw(pr); if (!pr || !gcStage(pr)) return rows; const g = gcOf(pr), at = rows.findIndex(r => r.name === 'Raid Marks') + 1;
+    rows.splice(at, 0, ...['a', 'g', 'l', 's'].map(k => ({ name: GC_TY[k].sh, amt: g.sh[k].toLocaleString(), col: GC_TY[k].hi, icon: (x, y) => gcGem(ctx, k, x - 5, y - 5, 1.25), sub: GC_TY[k].from, where: 'Spent in the Great Constellation (the bag, STARS)' })));
+    return rows;
+  };
+}
+// ---------------------------------------------------------------- lighting and taking back
+function gcLight(game, m) {
+  const pr = game.profile, g = gcOf(pr), L = gcAfford(pr, m.plan || []); if (!L.length) return false;
+  const K = gcCostAll(L); for (const k of ['a', 'g', 'l', 's']) g.sh[k] -= K[k]; pr.gold = (pr.gold || 0) - K.gold;
+  const now = performance.now(); L.forEach((n, i) => { gcSet(g, n); m.fx.push({ n, at: now + Math.min(i * 70, 900) }); });
+  const big = L.filter(n => n >= GC_T0 || n % 7 === 6);
+  if (typeof SFX !== 'undefined') big.length ? SFX.unlock() : SFX.notice();
+  for (const n of big) { const P = n >= GC_T0 ? GC_TIP[n - GC_T0] : GC_C[Math.floor(n / 7)]; game.toast(`${P.name}: ${P.d}`, GC.col); }
+  game.save(); if (game.net) game.net.profDirty = true; gcLook(game, m, m.sel && m.sel.auto ? null : m.sel); return true;
+}
+function gcTakeBack(game, m) {
+  const pr = game.profile, g = gcOf(pr), L = []; for (let n = 0; n < GC_N; n++) if (gcLit(g, n)) L.push(n); if (!L.length) { game.toast('No star is lit yet', '#c9c1a8'); return; }
+  const K = gcCostAll(L);
+  zAsk({ title: 'TAKE BACK ALL STARS?', name: `${L.length} stars go dark`, lines: ['Every shard and Dream star comes back.', `The ${K.gold.toLocaleString('en-US')} gold does not.`], yes: 'TAKE BACK', no: 'KEEP', col: GC.col,
+    onYes: () => { for (const k of ['a', 'g', 'l', 's']) g.sh[k] += K[k]; g.c = g.c.map(() => 0); g.t = 0; game.save(); if (game.net) game.net.profDirty = true; gcLook(game, m, m.sel && m.sel.auto ? null : m.sel); } });
+}
+// ---------------------------------------------------------------- the screen
+const GC_V = { x0: 158, x1: 476, y0: 27, y1: 337, zs: [1, 1.5, 2.2, 2.75], big: 2.1 };
+function gcMenu() { return { type: 'gc', z: 1, cx: 318, cy: 184, sel: null, plan: [], fx: [], t0: performance.now() }; }
+// choose something: the plan, its cost and what the hero's numbers would be are worked out once
+function gcLook(game, m, S) {
+  const pr = game.profile, g = gcOf(pr); m.sel = S; m.plan = gcPlan(pr, S); m.can = gcAfford(pr, m.plan); m.cost = gcCostAll(m.plan);
+  const L = m.can.length ? m.can : m.plan, h = { c: g.c.slice(), t: g.t }; L.forEach(n => gcSet(h, n));
+  const st = p => { const s = profileStats(p); return [s.atk, s.def, s.hp]; };
+  m.s0 = st(Object.assign({}, pr)); m.s1 = L.length ? st(Object.assign({}, pr, { gc: Object.assign({}, g, h) })) : m.s0; m.lit = gcCount(g); m.dirty = true;
+}
+function gcClamp(m) { const k = m.z, w = 130 * k, h = 135 * k; m.cx = clamp(m.cx, 318 - w, 318 + w); m.cy = clamp(m.cy, 184 - h, 184 + h); m.dirty = true; }
+function gcZoom(m, z, x = 318, y = 184) { z = clamp(z, 1, 2.75); if (z === m.z) return; m.cx = x + (m.cx - x) * z / m.z; m.cy = y + (m.cy - y) * z / m.z; m.z = z; if (z <= 1.02) { m.cx = 318; m.cy = 184; } gcClamp(m); }
+function gcStep(m, d) {   // (− and +: round the chosen star when there is one)
+  const Z = GC_V.zs, i = Z.findIndex(v => v >= m.z - 0.01), z = Z[clamp((i < 0 ? Z.length - 1 : i) + d, 0, Z.length - 1)], P = gcSelXY(m.sel);
+  if (P && d > 0) { const px = m.cx + P[0] * m.z, py = m.cy + P[1] * m.z; m.cx += 318 - px; m.cy += 178 - py; gcZoom(m, z, 318, 178); } else gcZoom(m, z);
+}
+const gcSelXY = S => (!S || S.auto ? null : S.t != null ? [GC_TIP[S.t].x, GC_TIP[S.t].y] : S.i != null ? gcPos(S.c, S.i) : [GC_C[S.c].x, GC_C[S.c].y]);
+// what lies under a tap: seen from far away a whole circle, close by the star itself
+function gcPick(m, x, y) {
+  const wx = (x - m.cx) / m.z, wy = (y - m.cy) / m.z; let best = null, bd = 1e9;
+  GC_TIP.forEach((T, t) => { const d = Math.hypot(T.x - wx, T.y - wy); if (d < 13 && d < bd) { bd = d; best = { t }; } });
+  GC_C.forEach((C, c) => {
+    const d = Math.hypot(C.x - wx, C.y - wy); if (d > 24) return;
+    let i = -1, e = 1e9; for (let k = 0; k < 6; k++) { const P = gcPos(c, k), q = Math.hypot(P[0] - wx, P[1] - wy); if (q < e) { e = q; i = k; } }
+    const near = TOUCH.on ? (m.z < 1.4 ? 0 : 7) : m.z < 1.4 ? 4 : 6.5, star = e < near && e < d;
+    if ((star ? e : d) < bd) { bd = star ? e : d; best = star ? { c, i } : { c }; }
+  });
+  return best;
+}
+const GC_B = { x: [612, 4, 22, 17], auto: [8, 341, 76, 16], back: [88, 341, 62, 16], how: [154, 341, 92, 16], minus: [580, 341, 25, 16], plus: [608, 341, 25, 16], go: [493, 216, 126, 20] };
+const gcHit = k => clicked(...GC_B[k]);
+function updateGC(game, m) {
+  GC_B.x = TOUCH.on ? [604, 1, 35, 23] : [612, 4, 22, 17];
+  if (!m.s0) { gcHello(game); gcLook(game, m, { c: 0 }); }
+  if (m.how) { updateGCHow(game, m); return; }
+  const k = navInput(), act = v => { if (v && gcLook) gcLook(game, m, v); };
+  if (k.back || gcHit('x')) { m.press = null; gcClose(game, m); return; }
+  if (m.bag && hit('Tab', 'BracketRight', 'PageDown')) { gcClose(game, m, 1); return; }
+  if (m.bag && hit('BracketLeft', 'PageUp')) { gcClose(game, m, -1); return; }
+  if (gcHit('how') || hit('KeyH')) { m.press = null; m.how = gcShort(game, m) || 'a'; return; }
+  { const t = ['a', 'g', 'l', 's'].find((t, i) => clicked(480, 259 + i * 16.5, 152, 16.5)); if (t) { m.press = null; m.how = t; return; } }
+  if (gcHit('go') || k.ok) { if (m.plan.length && !m.can.length && gcShort(game, m)) { m.how = gcShort(game, m); return; } if (m.plan.length) { if (!gcLight(game, m)) game.toast('Not enough yet: the right side shows what is missing', '#ffb88a'); } return; }
+  if (gcHit('auto') || hit('KeyQ')) { act({ auto: true }); if (!m.plan.length) { game.toast(gcStage(game.profile) ? 'Nothing you can pay for yet' : `Opens at level ${MAX_LV}`, '#c9c1a8'); act({ c: 0 }); } return; }
+  if (gcHit('back') || hit('KeyT')) { gcTakeBack(game, m); return; }
+  if (gcHit('minus') || hit('Minus', 'NumpadSubtract')) { gcStep(m, -1); return; }
+  if (gcHit('plus') || hit('Equal', 'NumpadAdd')) { gcStep(m, 1); return; }
+  const V = GC_V, inside = mouse.x > V.x0 && mouse.x < V.x1 && mouse.y > V.y0 && mouse.y < V.y1;
+  // two fingers (the listeners below): zoom round the point between them
+  if (GC.pinch) { const P = GC.pinch; m.press = null; if (P.d0 > 0 && P.d > 0) { gcZoom(m, m.z * P.d / P.d0, P.x, P.y); P.d0 = P.d; } m.held = true; mouse.wheel = 0; return; }
+  if (mouse.wheel) { if (!m.press && inside && !mouse.down) gcZoom(m, m.z * (mouse.wheel > 0 ? 0.87 : 1.15), mouse.x, mouse.y); mouse.wheel = 0; }
+  // a drag moves the sky, a tap chooses (when the finger or button lifts, so a drag never chooses)
+  if (mouse.down) {
+    if (!m.held && inside) m.press = { x: mouse.x, y: mouse.y, lx: mouse.x, ly: mouse.y, go: false };
+    m.held = true; const P = m.press;
+    if (P) { if (!P.go && Math.hypot(mouse.x - P.x, mouse.y - P.y) > 5) P.go = true; if (P.go) { m.cx += mouse.x - P.lx; m.cy += mouse.y - P.ly; gcClamp(m); } P.lx = mouse.x; P.ly = mouse.y; }
+  } else {
+    const P = m.press; m.press = null;
+    if (P ? !P.go : mouse.click && inside && !m.held) { const S = gcPick(m, P ? P.x : mouse.x, P ? P.y : mouse.y); if (S) act(S); }
+    m.held = false;
+  }
+  // the arrows walk from circle to circle
+  const dx = (k.r ? 1 : 0) - (k.l ? 1 : 0), dy = (k.d ? 1 : 0) - (k.u ? 1 : 0);
+  if (dx || dy) {
+    const A = gcSelXY(m.sel && m.sel.i != null ? { c: m.sel.c } : m.sel) || [0, 0]; let best = null, bd = 1e9;
+    const at = (S, x, y) => { const u = (x - A[0]) * dx + (y - A[1]) * dy, v = Math.abs((x - A[0]) * dy) + Math.abs((y - A[1]) * dx); if (u > 4 && v < u * 1.9) { const d = u + v * 1.2; if (d < bd) { bd = d; best = S; } } };
+    GC_C.forEach((C, c) => at({ c }, C.x, C.y)); GC_TIP.forEach((T, t) => at({ t }, T.x, T.y));
+    if (best) { act(best); const P = gcSelXY(best), x = m.cx + P[0] * m.z, y = m.cy + P[1] * m.z; if (x < 200 || x > 436 || y < 66 || y > 300) { m.cx += 318 - x; m.cy += 184 - y; gcClamp(m); } }
+  }
+}
+// ---- HOW TO GET SHARDS (2026-12-25, the user: "player can click how to obtain and it explains"): a window over the page, one tab for each
+// kind, every way with what it pays and how far you are today. Opened by its button, a line of the purse, H, or the button of a
+// star you can't pay for yet (at the kind that is missing).
+const gcShort = (game, m) => { const g = gcOf(game.profile); return ['s', 'a', 'g', 'l'].find(k => (m.cost[k] || 0) > g.sh[k]) || null; };
+const GC_HOW = { x: 104, y: 34, w: 432, h: 292, tab: i => [116 + i * 103, 60, 99, 18], close: [270, 302, 100, 17] };
+function gcWays(pr, k) {
+  const D = gcDay(pr), g = gcOf(pr), n = o => Object.keys(o || {}).length, any = ['No limit', '#8ad8ff'], prog = (a, b, w) => [`${a} of ${b} ${w}`, a >= b ? '#8df09a' : '#ffe08a'], once = (done, w) => done ? [`Done ${w}`, '#8df09a'] : [`Not yet ${w}`, '#ffe08a'];
+  if (k === 'a') return [
+    ['Black hole bosses', 'In the Wilds. Holes open twice as often at night', '8–12', any],
+    ['Rifts', '1 in 5 treasure chests in the Wilds. Survive 30 seconds', '8–12', any],
+    ['Cave chests', 'Caves hide in the cliffs: walk along the foot of them', '4–6', ['Daily, each cave', '#ffe08a']],
+    ['Cave mimics and monster caves', 'Beat the mimic, or open the chest at the end', '6–12', ['Daily, each cave', '#ffe08a']],
+    ['Secret vaults', 'Hidden rooms deep in some monster caves', '10', ['Daily, each vault', '#ffe08a']]];
+  const R = RAIDS.filter(q => !q.secret);   // (the secret ones pay too, but aren't given away here)
+  if (k === 'g') return [
+    ['Raids', 'At the Raid Herald. The same raid again that day: 8–11', '24–30', prog(R.filter(q => (D.raid || {})[q.id]).length, R.length, 'today')],
+    ['Online Raid Arena', 'The first win of the day pays most, then 10 each', '30', once(D.or, 'today')],
+    ['Abyss Tower', 'Each floor pays once a day. A boss floor pays 6', '2', [`${n(D.fl)} ${n(D.fl) === 1 ? 'floor' : 'floors'} today`, '#ffe08a']]];
+  if (k === 'l') return [
+    ['Fishing', 'Every fish you catch. Rarer fish give more', '1 or more', any],
+    ['Harvesting', 'By hand 1 crop in 5, by your farm skills 1 in 20', '1', prog(D.h || 0, GC.harvDay, 'today')],
+    ['Godly Fisher', 'Farm skill: every time it fishes for you', '2', any]];
+  const W = typeof wrState === 'function' ? wrState(pr) : null, tw = g.tw && g.tw.wk === weekNo() ? n(g.tw.f) : 0;
+  return [
+    ['OmegaKingX', 'He comes for you once a day, and in ranked fights', '2', prog(Math.min(D.omg || 0, GC.omgDay), GC.omgDay, 'today')],
+    ['Weekly raid challenge', 'At the Raid Herald. The first win of the week', '3', once(W && (W.cleared || 0) > 0, 'this week')],
+    ['Tower boss floors', `From floor ${GC.towerFrom} up, each once a week`, '1', [`${tw} this week`, '#ffe08a']],
+    ['Online Raid Arena', 'The first win of the day', '1', once(D.or, 'today')]];
+}
+function updateGCHow(game, m) {
+  const k = navInput(), T = ['a', 'g', 'l', 's'], i = T.indexOf(m.how), H = GC_HOW; mouse.wheel = 0; m.press = null; m.held = !!mouse.down;
+  const out = mouse.click && !(mouse.x > H.x && mouse.x < H.x + H.w && mouse.y > H.y && mouse.y < H.y + H.h);
+  if (k.back || k.ok || out || hit('KeyH') || clicked(...H.close)) { m.how = null; mouse.click = false; return; }
+  T.forEach((t, j) => { if (clicked(...H.tab(j))) m.how = t; });
+  if (k.r || hit('Tab')) m.how = T[(i + 1) % 4]; else if (k.l) m.how = T[(i + 3) % 4];
+}
+function drawGCHow(game, m) {
+  const H = GC_HOW, pr = game.profile, T = GC_TY[m.how], g = gcOf(pr), L = gcWays(pr, m.how), S = gcSum(pr), rh = Math.min(48, Math.floor(190 / L.length)), bh = rh - 3, y0 = Math.floor(bh / 2) - 6;
+  ctx.fillStyle = 'rgba(4,4,16,0.72)'; ctx.fillRect(0, 26, 640, 311); zWindow(H.x, H.y, H.w, H.h, { fill: '#12143a' }); ctx.imageSmoothingEnabled = false;
+  goldText('HOW TO GET SHARDS', 320, H.y + 14, 11, { spacing: 1 });
+  ['a', 'g', 'l', 's'].forEach((t, i) => { const [x, y, w, h] = H.tab(i), on = t === m.how, Q = GC_TY[t]; ctx.fillStyle = on ? gcMix(Q.lo, Q.c, 0.25) : hovered(x, y, w, h) ? '#2a2c5c' : '#1a1c44'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = on ? Q.hi : '#5c68a8'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); gcGem(ctx, t, x + 6, y + 5, 1); gcFit(Q.sh, x + 18 + (w - 22) / 2, y + h / 2 + 0.5, w - 24, on ? '#ffffff' : '#d8dcf8', 8, 'center'); });
+  L.forEach(([name, how, pay, st], i) => {
+    const x = H.x + 12, y = 84 + i * rh, w = H.w - 24; ctx.fillStyle = 'rgba(6,7,30,0.75)'; ctx.fillRect(x, y, w, bh); ctx.fillStyle = T.c; ctx.fillRect(x, y, 2, bh);
+    gcFit(name, x + 10, y + y0, 250, '#ffffff', 9); gcFit(how, x + 10, y + y0 + 13, 296, '#f4e6c8', 8);
+    const pw = Math.min(60, textW(pay, 10)); gcFit(pay, x + w - 8, y + y0, 60, T.hi, 10, 'right'); gcGem(ctx, m.how, Math.round(x + w - 21 - pw), y + y0 - 4, 1); gcFit(st[0], x + w - 8, y + y0 + 13, 94, st[1], 8, 'right');
+  });
+  const y = 84 + L.length * rh + 9; if (y < 296) gcFit(S && S.on.luck && m.how !== 's' ? `You have ${g.sh[m.how].toLocaleString('en-US')} · Traveller's Luck adds 25% more` : `You have ${g.sh[m.how].toLocaleString('en-US')}`, 320, y, 380, '#ffe08a', 8, 'center');
+  gcBtn(H.close, 'CLOSE', true);
+}
+// two fingers on the picture
+{
+  const F = new Map(), on = () => !!(window.GAME && GAME.menu && GAME.menu.type === 'gc'), upd = () => {
+    if (F.size < 2 || !on()) { if (GC.pinch) GC.pinch = null; return; } const [a, b] = [...F.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (!GC.pinch) GC.pinch = { d0: d, d }; Object.assign(GC.pinch, { d, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  };
+  cv.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') { if (!on()) F.clear(); F.set(e.pointerId, tGameXY(e)); upd(); } }, true);
+  cv.addEventListener('pointermove', e => { if (F.has(e.pointerId)) { F.set(e.pointerId, tGameXY(e)); upd(); } }, true);
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { if (F.delete(e.pointerId)) upd(); }, true);
+}
+// (a phone's own buttons lie over the picture: this page has its own, so they step aside while it is up)
+{
+  const css = document.createElement('style'); css.textContent = '#tc.gc > * { display: none !important; }'; document.head.appendChild(css);
+  const ef = endFrameInput; endFrameInput = (...a) => { const t = document.getElementById('tc'), on = !!(window.GAME && GAME.menu && GAME.menu.type === 'gc'); if (t && t.classList.contains('gc') !== on) t.classList.toggle('gc', on); return ef(...a); };
+}
+// ---- pixels
+const GC_SK = 'assets/icons_SkillIcon.png', GC_BASE = '#0d1030', GC_INK = '#ffe9a8', GC_FR = '#c9a85a';
+const gcHex = h => { const n = parseInt(h.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const gcMix = (a, b, t) => { const A = gcHex(a), B = gcHex(b); return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
+function gcDisc(g, x, y, r, col) { g.fillStyle = col; const R = r + 0.35; for (let j = -r; j <= r; j++) { const w = Math.floor(Math.sqrt(Math.max(0, R * R - j * j))); g.fillRect(x - w, y + j, w * 2 + 1, 1); } }
+function gcDia(g, x, y, r, col) { g.fillStyle = col; for (let j = -r; j <= r; j++) { const w = r - Math.abs(j); g.fillRect(x - w, y + j, w * 2 + 1, 1); } }
+function gcIcon(g, i, x, y, k, dark) { const s = Math.round(12 * k); x = Math.round(x - s / 2); y = Math.round(y - s / 2); g.drawImage(img(GC_SK), i * 13, 0, 12, 12, x, y, s, s); if (dark) { g.fillStyle = dark; g.fillRect(x, y, s, s); } }
+function gcLine(g, x0, y0, x1, y1, col, w) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1); g.fillStyle = col; const n = Math.max(1, Math.abs(x1 - x0), Math.abs(y1 - y0)), o = Math.floor(w / 2);
+  if (Math.max(x0, x1) < -4 || Math.min(x0, x1) > 644 || Math.max(y0, y1) < -4 || Math.min(y0, y1) > 364) return;
+  for (let i = 0; i <= n; i++) g.fillRect(Math.round(x0 + (x1 - x0) * i / n) - o, Math.round(y0 + (y1 - y0) * i / n) - o, w, w);
+}
+function gcGem(g, t, x, y, k) { const T = GC_TY[t], M = { o: '#0a0614', h: T.hi, c: T.c, L: T.lo }; ['...oo...', '..ohco..', '.ohhcco.', 'ohhcccLo', 'ohcccLLo', '.occcLo.', '..ocLo..', '...oo...'].forEach((row, j) => [...row].forEach((ch, i) => { if (M[ch]) { g.fillStyle = M[ch]; g.fillRect(x + i * k, y + j * k, k, k); } })); }
+function gcLock(g, x, y, k) { ['.ooo.', 'o...o', 'ooooo', 'ohhho', 'ohhho', 'ooooo'].forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') { g.fillStyle = ch === 'o' ? '#1a1206' : '#ffd860'; g.fillRect(x + i * k, y + j * k, k, k); } })); g.fillStyle = '#d8c8a0'; g.fillRect(x + k, y, 3 * k, k); g.fillRect(x, y + k, k, k); g.fillRect(x + 4 * k, y + k, k, k); }
+// small pictures made once: key -> canvas (its middle is the star's middle)
+const GC_SP = new Map();
+function gcSprite(key, R, make) { let c = GC_SP.get(key); if (!c) { c = document.createElement('canvas'); c.width = c.height = R * 2 + 1; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; make(g, R); GC_SP.set(key, c); } return c; }
+const gcPut = (g, c, x, y) => { const R = (c.width - 1) / 2; x = Math.round(x); y = Math.round(y); if (x > -R && x < 640 + R && y > -R && y < 360 + R) g.drawImage(c, x - R, y - R); };
+const gcGlow = (g, x, y, r, col) => { for (const [q, a] of [[1, 0.1], [0.8, 0.13], [0.6, 0.2]]) gcDisc(g, x, y, Math.round(r * q), hexA(col, a)); };
+// the small stars are gold-rimmed medals (2026-12-25, the user picked look 3 of _mockups/constellation/stars_options.jpg, with a plain
+// shield): coloured glass and the sign of what it gives; dimmed while not lit, blue steel while its circle isn't open yet
+const GC_SIGN = {
+  a: ['.......##', '......###', '.....###.', '#...###..', '##.###...', '.####....', '..##.....', '.#.##....', '#...#....'],
+  g: ['.........', '#########', '#########', '#########', '#########', '#########', '.#######.', '..#####..', '....#....'],
+  l: ['.##...##.', '####.####', '#########', '#########', '#########', '.#######.', '..#####..', '...###...', '....#....'] };
+function gcStarPic(ty, on, open, big, road) {
+  return gcSprite(`s${ty}${+on}${+open}${+big}${+road}`, big ? 24 : 10, (g, c) => {
+    const T = GC_TY[ty], r = big ? 10 : 4, q = v => gcMix(v, '#080a20', on ? 0 : open ? 0.4 : 0.64), G = on ? ['#fff6c8', '#ffc83c', '#8a5414'] : open ? ['#d8c088', '#94743a', '#4a3618'] : ['#7480bc', '#48528c', '#262c58'];
+    if (on) gcGlow(g, c, c, big ? 21 : 8, T.c); if (road) gcDisc(g, c, c, r + (big ? 4 : 2), '#ffffff');
+    gcDisc(g, c, c, r + 1, '#05061a'); gcDisc(g, c, c, r, G[2]); g.save(); g.beginPath(); g.rect(0, 0, c * 2 + 1, c + (big ? 2 : 1)); g.clip(); gcDisc(g, c, c, r, G[0]); g.restore();
+    if (big) gcDisc(g, c, c, r - 1, G[1]); gcDisc(g, c, c, r - (big ? 2 : 1), q(T.lo));
+    const sign = (dy, col) => GC_SIGN[ty].forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') { g.fillStyle = col(j); g.fillRect(c - 4 + i, c - 4 + j + dy, 1, 1); } }));
+    if (big) { gcDisc(g, c, c - 1, r - 4, q(gcMix(T.lo, T.c, 0.55))); sign(1, () => q('#05061a')); sign(0, j => q(j < 4 ? '#ffffff' : T.hi)); }
+    else { g.fillStyle = q(T.c); g.fillRect(c - 1, c, 3, 1); g.fillRect(c, c - 1, 1, 3); g.fillStyle = on ? '#ffffff' : q(T.hi); g.fillRect(c, c, 1, 1); }
+  });
+}
+function gcMidPic(C, on, open, ready, big, road) {
+  return gcSprite(`m${C.id}${+on}${+open}${+ready}${+big}${+road}`, big ? 42 : 18, (g, c) => {
+    const r = big ? 20 : 8; if (on) gcGlow(g, c, c, big ? 40 : 17, '#ffc83c'); if (road) gcDisc(g, c, c, r + (big ? 3 : 2), '#ffffff');
+    gcDisc(g, c, c, r + 1, '#05061a'); gcDisc(g, c, c, r, on ? GC_INK : ready ? '#ffffff' : open ? '#c9a85a' : '#5c68a8'); gcDisc(g, c, c, r - (big ? 2 : 1), on ? '#8a4a10' : '#0a0c28');
+    gcIcon(g, C.ic, c + (big ? 0 : 0.5), c + (big ? 0 : 0.5), big ? 2 : 1, on ? null : hexA(GC_BASE, open ? 0.35 : 0.62)); if (!open) gcLock(g, c + (big ? 11 : 3), c + (big ? 9 : 2), big ? 2 : 1);
+  });
+}
+function gcTipPic(T, on, open, big, road) {
+  return gcSprite(`t${T.id}${+on}${+open}${+big}${+road}`, big ? 42 : 20, (g, c) => {
+    const r = big ? 24 : 11; if (on) gcGlow(g, c, c, big ? 40 : 18, '#ffc83c'); if (road) gcDia(g, c, c, r + 3, '#ffffff');
+    gcDia(g, c, c, r + 1, '#05061a'); gcDia(g, c, c, r, on ? GC_INK : open ? '#c9a85a' : '#6a76b8'); gcDia(g, c, c, r - (big ? 2 : 1), on ? '#8a4a10' : '#0a0c28');
+    gcIcon(g, T.ic, c, c, big ? 1.5 : 0.75, on ? null : hexA(GC_BASE, open ? 0.2 : 0.45));
+  });
+}
+// the night sky, painted once a little bigger than the screen; it slides slowly behind the stars
+function gcSky() {
+  return gcSprite('sky', 0, () => {}) && (GC.sky || (GC.sky = (() => {
+    const W = 760, H = 460, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'), id = g.createImageData(W, H), d = id.data, rnd = seededRng(77), t = Array.from({ length: 4096 }, () => rnd());
+    const v = (x, y) => t[((y & 63) << 6) | (x & 63)], s = q => q * q * (3 - 2 * q), N = (x, y) => { const X = Math.floor(x), Y = Math.floor(y), fx = s(x - X), fy = s(y - Y); return (v(X, Y) * (1 - fx) + v(X + 1, Y) * fx) * (1 - fy) + (v(X, Y + 1) * (1 - fx) + v(X + 1, Y + 1) * fx) * fy; };
+    const pal = ['#080a22', '#0d1030', '#151640', '#231c56', '#38246c', '#4e2e7c'].map(gcHex), B = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const e = Math.pow(N(x / 60 + 9, y / 40 + 9) * 0.6 + N(x / 24 + 30, y / 18 + 5) * 0.28 + N(x / 9, y / 9) * 0.12, 1.5) * 1.5 - 0.05, q = Math.max(0, Math.min(pal.length - 1.001, e * (pal.length - 1))), i = Math.floor(q), p = pal[q - i > (B[(y & 3) * 4 + (x & 3)] + 0.5) / 16 ? i + 1 : i], o = (y * W + x) * 4;
+      d[o] = p[0]; d[o + 1] = p[1]; d[o + 2] = p[2]; d[o + 3] = 255;
+    }
+    g.putImageData(id, 0, 0); const r = seededRng(5);
+    for (let i = 0; i < 620; i++) { const x = Math.floor(r() * W), y = Math.floor(r() * H), b = r(); g.fillStyle = b < 0.6 ? '#4c58a0' : b < 0.92 ? '#96a4e0' : '#ffffff'; g.fillRect(x, y, 1, 1); if (b > 0.985) { g.fillStyle = '#8a98e0'; g.fillRect(x - 1, y, 3, 1); g.fillRect(x, y - 1, 1, 3); g.fillStyle = '#ffffff'; g.fillRect(x, y, 1, 1); } }
+    return c;
+  })()));
+}
+// the sky and the stars on a 640 x 360 picture, painted again only when something changed
+function gcPaint(game, m) {
+  const im = img(GC_SK), ok = im && (im.complete !== false) && (im.naturalWidth || im.width); if (!ok) { GC_SP.clear(); }
+  if (!GC.low) { GC.low = document.createElement('canvas'); GC.low.width = 640; GC.low.height = 360; }
+  if (!m.dirty && m.inked) return GC.low; m.dirty = false; m.inked = !!ok;
+  const g = GC.low.getContext('2d'), pr = game.profile, T = gcOf(pr), st = gcStage(pr), z = m.z, big = z >= GC_V.big, X = v => m.cx + v * z, Y = v => m.cy + v * z, W = z >= 1.9 ? 3 : 1, plan = new Set(m.plan), sky = gcSky();
+  g.imageSmoothingEnabled = false; g.drawImage(sky, Math.round(clamp(-60 + (m.cx - 318) * 0.12, -120, 0)), Math.round(clamp(-50 + (m.cy - 184) * 0.12, -100, 0)));
+  const lit = n => gcLit(T, n), open = n => gcNeedStage(n) <= st, ln = (a, b, p, q) => {
+    const on = lit(a) && lit(b), way = !on && (plan.has(a) || plan.has(b)) && (plan.has(a) || lit(a)) && (plan.has(b) || lit(b)), A = [X(p[0]), Y(p[1]), X(q[0]), Y(q[1])];
+    if (way) { gcLine(g, ...A, '#ffffff', W + 1); return; } if (on) gcLine(g, ...A, '#c07a20', W + 2); gcLine(g, ...A, on ? GC_INK : open(a) && open(b) ? '#8a96dc' : '#46508e', W);
+  };
+  GC_TIP.forEach((P, t) => ln(P.c * 7 + P.i, GC_T0 + t, gcPos(P.c, P.i), [P.x, P.y]));
+  GC_E.forEach(([a, i, b, j]) => ln(a * 7 + i, b * 7 + j, gcPos(a, i), gcPos(b, j)));
+  GC_C.forEach((C, c) => { for (let i = 0; i < 6; i++) ln(c * 7 + i, c * 7 + (i + 1) % 6, gcPos(c, i), gcPos(c, (i + 1) % 6)); });
+  GC_TIP.forEach((P, t) => { const n = GC_T0 + t; gcPut(g, gcTipPic(P, lit(n), open(n), big, plan.has(n)), X(P.x), Y(P.y)); });
+  GC_C.forEach((C, c) => {
+    const n = c * 7 + 6, op = open(n); gcPut(g, gcMidPic(C, lit(n), op, op && !lit(n) && (T.c[c] & 63) === 63, big, plan.has(n)), X(C.x), Y(C.y));
+    for (let i = 0; i < 6; i++) { const p = gcPos(c, i); gcPut(g, gcStarPic(C.ty, lit(c * 7 + i), op, big, plan.has(c * 7 + i)), X(p[0]), Y(p[1])); }
+  });
+  const S = gcSelXY(m.sel);
+  if (S) { const x = Math.round(X(S[0])), y = Math.round(Y(S[1])), q = m.sel.i != null ? (big ? 17 : 8) : m.sel.t != null ? (big ? 30 : 15) : Math.round(GC.RR * z + (big ? 18 : 9)), l = big ? 9 : 5, w = big ? 2 : 1; g.fillStyle = '#ffffff'; for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const px = x + a * q, py = y + b * q; g.fillRect(a < 0 ? px : px - l + w, py, l, w); g.fillRect(px, b < 0 ? py : py - l + w, w, l); } }
+  return GC.low;
+}
+function gcBtn(B, label, main, off) {
+  const [x, y, w, h] = B, hov = !off && hovered(x, y, w, h); ctx.fillStyle = off ? '#241a18' : main ? (hov ? '#8a5418' : '#6e4212') : hov ? '#4a3420' : '#2a1c14'; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = off ? '#5a4c40' : hov ? '#fff0b0' : main ? '#ffd860' : GC_FR; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  let s = main && h > 17 ? 9 : 8; while (s > 7 && textW(label, s) > w - 6) s -= 0.5; text(label, x + w / 2, y + h / 2 + 0.3, off ? '#a89880' : main ? '#fff3b0' : '#f4e6c8', s);
+}
+const gcN = v => (Math.abs(v) < 100 && v % 1 ? (Math.round(v * 10) / 10).toString() : Math.round(v).toLocaleString('en-US'));
+// a line of words that always fits: smaller first, never under 7
+const gcFit = (s, x, y, w, col, size, al = 'left') => { while (size > 7 && textW(s, size) > w) size -= 0.5; text(s, x, y, col, size, al); };
+function drawGC(game, m, now) {
+  if (!m.s0) return;
+  const pr = game.profile, g = gcOf(pr), st = gcStage(pr);
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(gcPaint(game, m), 0, 0);
+  // a star just lit: a soft bloom that fades
+  if (m.fx.length) {
+    m.fx = m.fx.filter(F => now - F.at < 700);
+    for (const F of m.fx) { const k = (now - F.at) / 700; if (k < 0) continue; const n = F.n, C = GC_C[Math.floor(n / 7)], P = n >= GC_T0 ? [GC_TIP[n - GC_T0].x, GC_TIP[n - GC_T0].y] : n % 7 === 6 ? [C.x, C.y] : gcPos(Math.floor(n / 7), n % 7), big = n >= GC_T0 || n % 7 === 6, r = Math.round((big ? 14 : 6) * Math.min(1.8, m.z) * (0.6 + k * 0.7)); ctx.globalAlpha = (1 - k) * 0.55; gcDisc(ctx, Math.round(m.cx + P[0] * m.z), Math.round(m.cy + P[1] * m.z), r, '#fff6d0'); }
+    ctx.globalAlpha = 1;
+  }
+  const bar = (y, h) => { ctx.fillStyle = 'rgba(16,9,7,0.94)'; ctx.fillRect(0, y, 640, h); ctx.fillStyle = GC_FR; ctx.fillRect(0, y ? y - 1 : h, 640, 1); }, box = (x, y, w, h) => { ctx.fillStyle = 'rgba(16,10,22,0.94)'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = GC_FR; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); };
+  bar(0, 25); bar(338, 22);
+  goldText('THE GREAT CONSTELLATION', 320, 13, 13, { spacing: 1 }); text(`${m.lit} of ${GC_N} stars`, GC_B.x[0] - 8, 13, '#f4e6c8', 8, 'right'); gcBtn(GC_B.x, '✕');
+  // the hero, and what the chosen stars would change
+  box(8, 34, 146, 104); const face = game.world && game.world.player && typeof oneFace === 'function' ? oneFace(game.world.player) : null; ctx.fillStyle = '#4a2030'; ctx.fillRect(14, 40, 38, 36); ctx.imageSmoothingEnabled = false; if (face) ctx.drawImage(face, 15, 41, 36, 34); ctx.strokeStyle = GC_INK; ctx.strokeRect(14.5, 40.5, 37, 35);
+  gcFit((pr.look && pr.look.name) || CLASSES[pr.cls].name, 58, 47, 92, '#ffffff', 9); text(`Lv ${pr.lv || 1}`, 58, 59, '#ffe08a', 8, 'left'); for (let i = 0; i < 4; i++) text('✦', 62 + i * 11, 70.5, i <= st && st ? '#8ad8ff' : '#5a5474', 9);
+  ['a', 'g', 'l'].forEach((t, i) => {
+    const y = 87 + i * 15, T = GC_TY[t], a = gcN(m.s0[i]), b = gcN(m.s1[i]), up = m.s1[i] > m.s0[i]; ctx.fillStyle = hexA(T.c, 0.28); ctx.fillRect(12, y, 138, 13); ctx.fillStyle = T.hi; GC_GL[t].forEach((row, j) => [...row].forEach((ch, q) => { if (ch === '#') ctx.fillRect(16 + q, y + 3 + j, 1, 1); }));
+    text(T.N, 27, y + 7, '#ffffff', 8, 'left'); if (!up) { text(a, 146, y + 7, '#f4e6c8', 8, 'right'); return; } const w = textW(b, 8); text(b, 146, y + 7, '#8df09a', 8, 'right'); text('›', 142 - w, y + 6.6, '#ffffff', 8, 'right'); text(a, 135 - w, y + 7, '#f4e6c8', 8, 'right');
+  });
+  // the steps in which it opens
+  box(8, 262, 146, 67); [1, 2, 3].forEach(s => { const y = 273 + (s - 1) * 15, on = st >= s; text('✦'.repeat(s + 1), 14, y, on ? '#8ad8ff' : '#d8c8a8', 8, 'left'); gcFit(on ? 'open' : GC_WHEN[s], 148, y, 84, on ? '#8ad8ff' : '#d8c8a8', 8, 'right'); }); gcFit(st < 3 ? 'More open as you grow' : 'The whole sky is open', 81, 319, 138, '#ffe08a', 8, 'center');
+  gcPanel(game, m, st, g);
+  // the purse
+  box(480, 255, 152, 74); ['a', 'g', 'l', 's'].forEach((t, i) => { const y = 261 + i * 16.5; gcGem(ctx, t, 487, y, 1.4); text(GC_TY[t].sh, 504, y + 6, '#f4e6c8', 8, 'left'); text(g.sh[t].toLocaleString('en-US'), 626, y + 6, '#ffffff', 8.5, 'right'); });
+  gcBtn(GC_B.auto, 'AUTO LIGHT', true); gcBtn(GC_B.back, 'Take back'); gcBtn(GC_B.how, 'How to get shards'); gcBtn(GC_B.minus, '−'); gcBtn(GC_B.plus, '+');
+  gcFit(TOUCH.on ? 'Tap any star · drag to move · pinch to zoom' : 'Click any star, near or far · drag to move · wheel to zoom', 413, 349.5, 318, '#f4e6c8', 8, 'center');
+  if (m.how) drawGCHow(game, m);
+  ctx.restore();
+}
+// the right side: the chosen circle, star or road
+function gcPanel(game, m, st, g) {
+  const X = 480, Y = 34, W = 152, S = m.sel || { c: 0 }, L = m.plan, P = S.auto ? null : S.t != null ? GC_TIP[S.t] : GC_C[S.c], ty = S.t != null || S.auto ? 's' : P.ty, T = GC_TY[ty], top = S.t != null ? GC_T0 + S.t : S.auto ? -1 : S.c * 7 + (S.i != null ? S.i : 6), shut = !S.auto && gcNeedStage(top) > st, lit = !S.auto && gcLit(g, top);
+  zWindow(X, Y, W, 214, { fill: '#12143a' }); ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#05061a'; ctx.fillRect(X + 12, Y + 13, 26, 26); if (S.auto || S.i != null) gcGem(ctx, ty, X + 17, Y + 18, 2); else gcIcon(ctx, P.ic, X + 25, Y + 26, 2);
+  const head = S.auto ? ['AUTO LIGHT', `${L.length} stars`] : S.i != null ? [L.length > 1 ? 'THE ROAD' : 'STAR', L.length > 1 ? `${L.length} stars` : `+1% ${T.n}`] : [S.t != null ? 'FAR STAR' : 'CIRCLE', P.name];
+  text(head[0], X + 44, Y + 19, T.hi, 8, 'left'); gcFit(head[1], X + 44, Y + 32, 96, '#ffffff', 10);
+  let y = Y + 51; const para = (s, col, gap = 3) => { for (const q of wrap(s, W - 26, 8)) { text(q, X + 13, y, col, 8, 'left'); y += 10.5; } y += gap; };
+  const n3 = { a: 0, g: 0, l: 0 }; L.forEach(n => { if (n < GC_T0 && n % 7 !== 6) n3[GC_C[Math.floor(n / 7)].ty]++; }); const sum = ['a', 'g', 'l'].filter(k => n3[k]).map(k => `+${n3[k]}% ${GC_TY[k].n}`).join(', ');
+  if (S.auto) { para('The best stars you can pay for now, the inner circles first.', '#f4e6c8'); if (sum) para(sum, '#8df09a'); }
+  else if (S.i != null) { if (L.length > 1) para('Every star on the way is lit with it.', '#f4e6c8'); if (sum) para(sum, '#8df09a'); para(`Its circle's middle star: ${P.name}`, '#ffe08a'); }
+  else { if (S.c != null) { para(`Each star: +1% ${T.n}`, T.hi); para(lit ? 'The middle star is lit:' : 'The middle, when all six are lit:', '#f4e6c8', 1); } para(P.d, '#ffe08a'); }
+  const B = GC_B.go, cy = Y + 128;
+  if (shut) { ctx.fillStyle = hexA(GC_FR, 0.5); ctx.fillRect(X + 12, cy - 6, W - 24, 1); y = cy + 6; para(`Opens at: ${GC_WHEN[gcNeedStage(top)]}`, '#8ad8ff'); gcBtn(B, 'NOT OPEN YET', true, true); return; }
+  if (lit) { gcBtn(B, '✦ LIT ✦', true, true); return; }
+  ctx.fillStyle = hexA(GC_FR, 0.5); ctx.fillRect(X + 12, cy - 6, W - 24, 1);
+  const rows = ['a', 'g', 'l', 's'].filter(k => m.cost[k]), rh = rows.length > 3 ? 11 : 13; let ry = cy;
+  const have = (v, need, yy) => text(`${gcN(v)} / ${gcN(need)}`, X + W - 13, yy, v >= need ? '#8df09a' : '#ff9a8a', 8, 'right');
+  for (const k of rows) { gcGem(ctx, k, X + 13, ry, 1.1); text(GC_TY[k].sh.replace(' shards', ''), X + 26, ry + 4.6, '#f4e6c8', 8, 'left'); have(g.sh[k], m.cost[k], ry + 4.6); ry += rh; }
+  { const gold = game.profile.gold || 0; text('Gold', X + 13, ry + 4.6, '#ffe08a', 8, 'left'); text(m.cost.gold.toLocaleString('en-US'), X + W - 13, ry + 4.6, gold >= m.cost.gold ? '#8df09a' : '#ff9a8a', 8, 'right'); }
+  const c = m.can.length, all = c === L.length; if (!c && gcShort(game, m)) { gcBtn(B, 'HOW TO GET MORE', true); return; } gcBtn(B, !c ? 'NOT ENOUGH YET' : all ? (c === 1 ? 'LIGHT IT' : `LIGHT ${c} STARS`) : `LIGHT ${c} OF ${L.length}`, true, !c);
+}
+MAIN_MENU_UPDATE.gc = (g, m, d) => updateGC(g, m, d);
+MAIN_MENU_DRAW.gc = (g, m, t) => drawGC(g, m, t);
+// ---- where it is: the bag's STARS tab, in the place of TITLES, which is a row of the pause menu now, under JOURNAL (2026-12-25, the user:
+// "Add titles from the bag to the setting tabs and place constellation there"). It waits for level 101 like ASCENSION, and stays
+// after a Regression. Closing it goes back to the bag; Tab and [ ] turn to the bag's next or last tab.
+{
+  INV_TABS.splice(INV_TABS.findIndex(t => t.id === 'titles'), 1, { id: 'gc', label: '✦ STARS', col: GC.col }); INV_TABS.forEach((t, i) => { t.x = INV_TAB.x0 + i * (INV_TAB.w + INV_TAB.gap); });
+  INV_TAB_LOCK.gc = 'ascension';
+  // (endgaterows.js keeps the whole list and trims it)
+  const L = ROW_FULL.pause; L.splice(L.findIndex(o => o.id === 'journal') + 1 || L.length - 1, 0, { id: 'titles', title: 'TITLES', sub: 'Every title you can earn. Wear one for its passives', col: '#e8be64' }); ROW_GATE.pause.titles = 'log';
+  const up = updatePause;
+  updatePause = (game, m, dt) => {
+    if (!m.view) { const i = pauseRowIdx('titles'); if (i >= 0) { const B = PAUSE_BTN(i), k = navInput(); if ((m.cur === i && k.ok) || clicked(B.x, B.y, B.w, B.h)) { game.closeMenu(); game.openMenu(titlesMenu()); return; } } }
+    return up(game, m, dt);
+  };
+}
+function gcFromBag(game, bag, tab0) { bag.tab = tab0 === 'gc' ? 'deck' : tab0; const m = gcMenu(); m.bag = bag; mouse.click = false; game.closeMenu(); game.openMenu(m); }
+// d: 0 back to the tab you came from, 1 / -1 the bag's tab after or before STARS
+function gcClose(game, m, d = 0) {
+  const b = m.bag; game.closeMenu(); if (!b) return;
+  if (d) { const T = INV_TABS.filter(t => invTabOpen(game.profile, t.id)).map(t => t.id); Object.assign(b, { tab: T[(T.indexOf('gc') + d + T.length) % T.length], cur: 0, scroll: 0 }); }
+  mouse.click = false; game.openMenu(b);
+}
+
+;
+// ==== js/raidlevel.js ====
+'use strict';
+// RAID LEVELS (2026-12-25, the user: "add level to the raid, add a goddess in the raid room, she changes the level of the raid, base
+// level is the level it's at, goes up to level 10, each level getting harder"). Shiren, Goddess of Trials, stands before the stained
+// glass in every raid room. Level 1 is the raid as it was; each level gives the Behemoth more health and stronger, quicker attacks
+// (OR_LV and orLvX in onlineraid.js, used in orStartFight). The room's host chooses, friends can look. A change clears everybody's
+// READY, so nobody goes in at a level they did not see. A new room starts at level 1; the level stays from fight to fight, and goes
+// with the room when another hunter takes it over. pr.oraid.top: the highest level this hunter has beaten.
+const RLV = { at: { x: 272, y: 206 }, near: 30, col: '#ffb0a8', win: { x: 96, y: 44, w: 448, h: 262 },
+  says: ['How brave are you today, hunter?', 'The Behemoth listens to me. A little.', 'Rest first, if you need to. I will wait.', 'Every trial ends. So will this one.'] };
+GODDESSES.raid = ['Shiren', 'Goddess of Trials', '']; GODDESS_HUE.raid = 0.0;
+const rlvLevel = game => { const V = orView(game); return (V && V.rl) || 1; };
+const rlvWait = game => { const V = orView(game); return !!V && V.ph === 'wait' && !V.resume && !orArena(game); };
+const rlvCol = l => (l <= 1 ? OR_BOSS.col : mixCol(l <= 5 ? '#8fffb0' : '#ffd23f', l <= 5 ? '#ffd23f' : '#ff5a4a', l <= 5 ? (l - 2) / 3 : (l - 5) / 5));
+
+// (her red, softened once: the recolouring makes it a pure, glaring red)
+let rlvSoftBank = null;
+function rlvSprite(x, y, k, now) {
+  const B = goddessBank('raid'); if (!B) return;
+  if (rlvSoftBank !== B.canvas) { rlvSoftBank = B.canvas; const g = B.canvas.getContext('2d'), I = g.getImageData(0, 0, B.canvas.width, B.canvas.height), d = I.data;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] && d[i] > 120 && d[i] - Math.max(d[i + 1], d[i + 2]) > 90) { d[i] = Math.round(d[i] * 0.8); d[i + 1] = Math.min(255, d[i + 1] + 34); d[i + 2] = Math.min(255, d[i + 2] + 44); }
+    g.putImageData(I, 0, 0); }
+  drawGoddessSprite('raid', x, y, k, now);
+}
+// ---- her in the room, on every screen (like the Raid Trader)
+function rlvObject() {
+  return { x: RLV.at.x, y: RLV.at.y, bottom: RLV.at.y, rlv: true, rtr: true, draw: (o, now) => {   // (rtr: put away in the arena with the trader)
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(o.x - 8, o.y - 1, 16, 3); ctx.fillRect(o.x - 6, o.y - 2, 12, 5);
+    rlvSprite(o.x, o.y + Math.sin(now / 800) * 1.2 - 1, 1, now);
+  } };
+}
+{ const base = orRoomWorld; orRoomWorld = () => { const w = base(); w.objects.push(rlvObject()); return w; }; }
+{ const base = netGuestWorld; netGuestWorld = (game, T2) => { const w = base(game, T2); if (w && T2 && T2.or && !T2.ora) w.objects.push(rlvObject()); return w; }; }
+const rlvNear = w => { const p = w && w.player; return !!p && !w.oraArena && !p.dead && Math.hypot(p.x - RLV.at.x, p.y - RLV.at.y) < RLV.near; };
+{
+  const base = drawNetRevive;
+  drawNetRevive = (game, w, now) => {
+    base(game, w, now);
+    if (!orIn(game) || game.world.oraArena) return;
+    const s = `${GODDESSES.raid[0]} · Raid level ${rlvLevel(game)}`, y = RLV.at.y - 44, wv = textW(s, 7) + 12;
+    ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, RLV.at.x - wv / 2, y - 6, wv, 12, 4); ctx.fill(); text(s, RLV.at.x, y + 0.2, RLV.col, 7);
+    if (rlvNear(w)) { const t = 'Enter: raid level', tw = textW(t, 7) + 10; ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, RLV.at.x - tw / 2, y - 20, tw, 12, 4); ctx.fill(); text(t, RLV.at.x, y - 13.8, '#ffffff', 7); }
+  };
+}
+{
+  const base = orKeys;
+  orKeys = game => {
+    if (!game.menu && rlvNear(game.world) && rlvWait(game) && hit('Enter', 'NumpadEnter')) { consume('Enter'); consume('NumpadEnter'); game.openMenu(rlvMenu(game)); return; }
+    return base(game);
+  };
+}
+
+// ---- her window: ten levels, what the chosen one does, one button
+function rlvMenu(game) { return { type: 'orlevel', tab: 0, cur: rlvLevel(game) - 1, t: 0 }; }
+const rlvTab = i => ({ x: RLV.win.x + 150 + i * 93, y: RLV.win.y + 14, w: 90, h: 20 });
+const rlvCell = i => ({ x: RLV.win.x + 150 + (i % 5) * 56, y: RLV.win.y + 42 + Math.floor(i / 5) * 42, w: 50, h: 36 });
+const rlvGo = () => ({ x: RLV.win.x + 150, y: RLV.win.y + RLV.win.h - 40, w: 188, h: 22 });
+const rlvShut = () => ({ x: RLV.win.x + 346, y: RLV.win.y + RLV.win.h - 40, w: 80, h: 22 });
+function rlvSet(game, l) {
+  const R = game.world && game.world.oraid; if (!orHost(game) || !R || R.ph !== 'wait' || R.goAt || R.resume) return false;
+  l = Math.max(1, Math.min(OR_LV.max, l)); if (l === (R.rl || 1)) return true;
+  const any = Object.keys(R.ready).length; R.rl = l; R.ready = {}; R.cd = 0; R.go = false;
+  orSay(game, `RAID LEVEL ${l}${any ? ' · press READY again' : ''}`); return true;
+}
+function updateRlv(game, m, dt) {
+  m.t += dt || 0; const k = navInput(), host = orHost(game);
+  if (!orIn(game) || !rlvWait(game)) { game.closeMenu(); return; }   // (the gate opened)
+  const S = rlvShut(), B = rlvGo();
+  if (k.back || clicked(S.x, S.y, S.w, S.h)) { mouse.click = false; game.closeMenu(); return; }
+  for (let i = 0; i < 3; i++) { const Q = rlvTab(i); if (clicked(Q.x, Q.y, Q.w, Q.h)) { m.tab = i; mouse.click = false; } }
+  if (hit('KeyQ')) m.tab = (m.tab + 2) % 3; else if (hit('Tab', 'KeyE')) m.tab = (m.tab + 1) % 3;
+  if (m.tab) { if (k.ok || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; (m.tab === 2 ? zcBuyOrUse : xcBuyOrUse)(game); } return; }
+  if (k.l) m.cur = (m.cur + 9) % 10; if (k.r) m.cur = (m.cur + 1) % 10; if (k.u || k.d) m.cur = (m.cur + 5) % 10;
+  for (let i = 0; i < OR_LV.max; i++) { const C = rlvCell(i); if (clicked(C.x, C.y, C.w, C.h)) { m.cur = i; mouse.click = false; } }
+  if (host && (k.ok || clicked(B.x, B.y, B.w, B.h))) { mouse.click = false; if (rlvSet(game, m.cur + 1)) { if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.closeMenu(); } }
+}
+function drawRlv(game, m, now) {
+  const W = RLV.win, G = GODDESSES.raid, V = orView(game), at = rlvLevel(game), l = m.cur + 1, col = rlvCol(l), top = orState(game.profile).top || 0, host = orHost(game), ax = W.x + 76;
+  ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
+  zWindow(W.x, W.y, W.w, W.h);
+  // her, large
+  const gl = ctx.createRadialGradient(ax, W.y + 88, 6, ax, W.y + 88, 62); gl.addColorStop(0, 'rgba(255,150,140,0.26)'); gl.addColorStop(1, 'rgba(255,150,140,0)'); ctx.fillStyle = gl; ctx.fillRect(W.x + 12, W.y + 24, 128, 128);
+  ctx.save(); ctx.imageSmoothingEnabled = false; rlvSprite(ax, W.y + 138 + Math.sin(now / 900) * 1.5, 3, now); ctx.restore();
+  goldText(G[0].toUpperCase(), ax, W.y + 164, 11, { spacing: 1 }); text(G[1], ax, W.y + 178, RLV.col, 7);
+  wrap(`"${RLV.says[Math.floor(now / 9000) % RLV.says.length]}"`, 116, 7).slice(0, 4).forEach((s, i) => text(s, ax, W.y + 196 + i * 11, '#e8e2cf', 7));
+  ['RAID LEVEL', 'EXP CARD', 'Z COIN CARD'].forEach((s, i) => popupButton({ ...rlvTab(i), label: s, primary: m.tab === i, col: i ? '#ffd23f' : RLV.col }, now));
+  if (m.tab) { drawXcShop(game, m, now); return; }
+  for (let i = 0; i < OR_LV.max; i++) {
+    const C = rlvCell(i), n = i + 1, on = i === m.cur, cc = rlvCol(n), hov = hovered(C.x, C.y, C.w, C.h);
+    ctx.fillStyle = on ? mixCol(cc, '#1a100a', 0.66) : hov ? 'rgba(74,52,32,0.95)' : 'rgba(30,20,13,0.92)'; rrect(ctx, C.x, C.y, C.w, C.h, 4); ctx.fill();
+    ctx.strokeStyle = on ? cc : hexA(cc, 0.45); ctx.lineWidth = on ? 1.6 : 0.9; rrect(ctx, C.x + 0.5, C.y + 0.5, C.w - 1, C.h - 1, 4); ctx.stroke();
+    text(String(n), C.x + C.w / 2, C.y + (n === at || n <= top ? 13 : 18), on ? '#ffffff' : cc, 14);
+    if (n === at) text('NOW', C.x + C.w / 2, C.y + 28, '#ffe9a8', 7); else if (n <= top) text('✓', C.x + C.w / 2, C.y + 28, '#8fffb0', 8);
+  }
+  // what it does
+  const y0 = W.y + 134, x0 = W.x + 150, pc = q => `+${Math.round((orLvX(q, l) - 1) * 100)}%`;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, x0, y0, 276, 80, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.5); ctx.lineWidth = 0.9; rrect(ctx, x0 + 0.5, y0 + 0.5, 275, 79, 5); ctx.stroke();
+  text(`LEVEL ${l}`, x0 + 10, y0 + 12, col, 8, 'left'); text(top ? `Highest win: level ${top}` : 'No raid win yet', x0 + 266, y0 + 12, '#c9c1a8', 7, 'right');
+  [['Behemoth health', 'hp'], ['Behemoth attack', 'atk'], ['Attack speed', 'haste']].forEach(([s, q], i) => {
+    const y = y0 + 28 + i * 14; text(s, x0 + 10, y, '#f0e8d8', 7.5, 'left'); text(l === 1 ? 'normal' : pc(q), x0 + 266, y, l === 1 ? '#c9c1a8' : col, 7.5, 'right');
+  });
+  text('Coins for each win', x0 + 10, y0 + 70, '#ffe9a8', 7.5, 'left'); { const s = `${orPay(l)} R`; text(s, x0 + 266, y0 + 70, '#ffd23f', 8, 'right'); drawRTok(x0 + 258 - textW(s, 8), y0 + 69.5, 11); }
+  if (host) popupButton({ ...rlvGo(), label: l === at ? `STAY ON LEVEL ${l}` : `SET LEVEL ${l}  [Enter]`, primary: true, col }, now);
+  else text('The room\'s host chooses the level', x0 + 94, rlvGo().y + 11, '#ffe9a8', 7.5);
+  popupButton({ ...rlvShut(), label: 'CLOSE' }, now);
+}
+MAIN_MENU_UPDATE.orlevel = (g, m, d) => updateRlv(g, m, d);
+MAIN_MENU_DRAW.orlevel = (g, m, n) => drawRlv(g, m, n);
+
+// ---- THE GOLDEN EXP CARD (the same day, the user: "the goddess sells a key item, it's a golden card that passively gains exp, clicking
+// on it in inventory gives you the option to absorb the exp or do it later", "the card has an R coin, only obtainable from that goddess,
+// cost 150 coin"). A KEY item (the bag's KEY page). It fills by the real clock, also while the game is closed: one whole bar of the
+// hero's own level in XC.fill ms, and holds no more than that. At level 101 the EXP goes to Ascension, as any EXP does.
+const XC = { price: 150, fill: 8 * 3600000, col: '#ffd23f', art: 'assets/chance_float.png' };
+const xcOf = pr => (pr && pr.keyItems && pr.keyItems.xpcard) || null;
+const xcMax = pr => expNeed(Math.min(pr.lv || 1, MAX_LV));
+function xcTick(pr) {   // what it holds now
+  const S = xcOf(pr); if (!S) return 0; const now = Date.now(), cap = xcMax(pr), gone = Math.max(0, now - (S.at || now));
+  S.xp = Math.min(cap, (+S.xp || 0) + gone / XC.fill * cap); S.at = now; return Math.floor(S.xp);
+}
+const xcFull = pr => xcTick(pr) >= xcMax(pr) - 1;
+const xcLeft = pr => { const ms = (1 - Math.min(1, xcTick(pr) / xcMax(pr))) * XC.fill, M = Math.ceil(ms / 60000), h = Math.floor(M / 60), q = M % 60; return h ? `${h} h ${q} min` : `${q} min`; };
+function drawXpCard(cx, cy, h, now, zc) {   // (zc: the Golden Z Coin Card's face, a Z coin and COIN)
+  const im = img(XC.art), w = h * 214 / 289; if (!im || !im.complete || !im.naturalWidth) return;
+  const k = 0.5 + 0.5 * Math.sin(now / 800);
+  ctx.save(); ctx.shadowColor = '#ffd25a'; ctx.shadowBlur = (h > 40 ? 6 + 4 * k : 2 + 2 * k) * RES; ctx.drawImage(im, cx - w / 2, cy - h / 2, w, h); ctx.restore();
+  // (measured in the 214 x 289 art: the picture window's middle, and the name plate's)
+  // (small, in the bag: a bigger coin over the card, so the R and the Z can be told apart)
+  if (h > 40) (zc ? drawZTok : drawRTok)(cx, cy - h / 2 + h * 107 / 289, h * 0.4); else (zc ? drawZTok : drawRTok)(cx, cy, 16); if (h > 40) text(zc ? 'COIN' : 'EXP', cx, cy - h / 2 + h * 203 / 289, '#fff4c8', 7);
+}
+function xcAsk(game) {
+  const pr = game.profile, n = xcTick(pr);
+  if (n < 1) { rlvTell(game, 'The Golden EXP Card is empty · it fills by itself', '#c9c1a8'); return; }
+  zAsk({ title: 'ABSORB THE EXP?', name: `${n.toLocaleString('en-US')} EXP`, nameCol: '#ffe27a', lines: [xcFull(pr) ? 'The card is full' : `It keeps filling: full in ${xcLeft(pr)}`], yes: 'ABSORB', no: 'LATER', col: XC.col, onYes: () => {
+    const got = xcTick(pr), S = xcOf(pr); if (!S || got < 1) return; S.xp = 0; S.at = Date.now();
+    game.gainExp(got); rlvTell(game, `Absorbed ${got.toLocaleString('en-US')} EXP from the Golden EXP Card`, '#ffe27a'); if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.save();
+  } });
+}
+function rlvTell(game, s, col) { const m = game.menu; if (m && m.type === 'orlevel') m.say = { s, col, at: performance.now() }; else game.toast(s, col); }
+function xcBuyOrUse(game) {
+  const pr = game.profile; if (xcOf(pr)) { xcAsk(game); return; }
+  if (rTok(pr) < XC.price) { rlvTell(game, `You have ${rTok(pr)} of ${XC.price} R · a raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} R`, '#ff9a8a'); return; }
+  zAsk({ title: `BUY · ${XC.price} R`, name: 'Golden EXP Card', nameCol: '#ffe27a', lines: ['It gathers EXP for you, day and night', `You have ${rTok(pr)} R`], yes: 'BUY', no: 'NOT NOW', col: XC.col, onYes: () => {
+    if (xcOf(pr) || rTok(pr) < XC.price) return; pr.rtok = rTok(pr) - XC.price; keyItems(pr).xpcard = { xp: 0, at: Date.now() };
+    rlvTell(game, 'The Golden EXP Card is yours: bag, KEY page', '#ffe27a'); if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.save();
+  } });
+}
+// THE GOLDEN Z COIN CARD (2026-12-25, the user: "the raid boss room goddess also sells a Z coin card, same as the R, but it passively
+// gains coins up to 100 when full"; asked which coin, the user chose Z coins). The same price, clock and KEY page as the EXP card:
+// ZC.max summon coins in ZC.fill ms, and no more until they are collected. pr.keyItems.zcoincard = { n, at }, n with its fraction.
+const ZC = { price: 150, max: 100, fill: 8 * 3600000 };
+const zcOf = pr => (pr && pr.keyItems && pr.keyItems.zcoincard) || null;
+function zcTick(pr) {   // whole coins it holds now
+  const S = zcOf(pr); if (!S) return 0; const now = Date.now();
+  S.n = Math.min(ZC.max, (+S.n || 0) + Math.max(0, now - (S.at || now)) / ZC.fill * ZC.max); S.at = now; return Math.floor(S.n + 1e-6);
+}
+const zcFull = pr => zcTick(pr) >= ZC.max;
+const zcLeft = pr => { zcTick(pr); const M = Math.ceil((1 - zcOf(pr).n / ZC.max) * ZC.fill / 60000), h = Math.floor(M / 60), q = M % 60; return h ? `${h} h ${q} min` : `${q} min`; };
+const zcWord = n => `${n} Z coin${n === 1 ? '' : 's'}`;
+function drawZTok(cx, cy, s) {   // the Z summon coin, face on (assets/coins.png, the first frame)
+  const im = img('assets/coins.png'); if (!im || im.complete === false || !im.naturalWidth) return;
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, 0, 0, 32, 32, Math.round(cx - s / 2), Math.round(cy - s / 2), s, s); ctx.restore();
+}
+function zcAsk(game) {
+  const pr = game.profile, n = zcTick(pr);
+  if (n < 1) { rlvTell(game, 'The Golden Z Coin Card is empty · it fills by itself', '#c9c1a8'); return; }
+  zAsk({ title: 'COLLECT THE COINS?', name: zcWord(n), nameCol: '#ffe27a', lines: [zcFull(pr) ? 'The card is full' : `It keeps filling: full in ${zcLeft(pr)}`], yes: 'COLLECT', no: 'LATER', col: XC.col, onYes: () => {
+    const got = zcTick(pr), S = zcOf(pr); if (!S || got < 1) return; S.n = Math.max(0, S.n - got); S.at = Date.now();
+    pr.coins = (pr.coins || 0) + got; rlvTell(game, `+${zcWord(got)} from the Golden Z Coin Card`, '#ffe27a'); if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.save();
+  } });
+}
+function zcBuyOrUse(game) {
+  const pr = game.profile; if (zcOf(pr)) { zcAsk(game); return; }
+  if (rTok(pr) < ZC.price) { rlvTell(game, `You have ${rTok(pr)} of ${ZC.price} R · a raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} R`, '#ff9a8a'); return; }
+  zAsk({ title: `BUY · ${ZC.price} R`, name: 'Golden Z Coin Card', nameCol: '#ffe27a', lines: ['It gathers Z coins for you, day and night', `You have ${rTok(pr)} R`], yes: 'BUY', no: 'NOT NOW', col: XC.col, onYes: () => {
+    if (zcOf(pr) || rTok(pr) < ZC.price) return; pr.rtok = rTok(pr) - ZC.price; keyItems(pr).zcoincard = { n: 0, at: Date.now() };
+    rlvTell(game, 'The Golden Z Coin Card is yours: bag, KEY page', '#ffe27a'); if (typeof SFX !== 'undefined' && SFX.unlock) SFX.unlock(); game.save();
+  } });
+}
+function drawXcShop(game, m, now) {
+  const zc = m.tab === 2, W = RLV.win, pr = game.profile, own = zc ? zcOf(pr) : xcOf(pr), price = zc ? ZC.price : XC.price, x0 = W.x + 150, y0 = W.y + 44, w0 = 276, h0 = 170;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, x0, y0, w0, h0, 5); ctx.fill(); ctx.strokeStyle = hexA(XC.col, 0.45); ctx.lineWidth = 0.9; rrect(ctx, x0 + 0.5, y0 + 0.5, w0 - 1, h0 - 1, 5); ctx.stroke();
+  drawXpCard(x0 + 52, y0 + 70, 100, now, zc);
+  const tx = x0 + 106; text(zc ? 'Golden Z Coin Card' : 'Golden EXP Card', tx, y0 + 18, '#ffe27a', 9, 'left'); text('KEY ITEM', tx, y0 + 31, '#8fffb0', 7, 'left');
+  wrap(zc ? `Gathers Z coins for summons by itself, even while the game is closed. It holds ${ZC.max}. Open it in your bag to collect them.` : 'Gathers EXP by itself, even while the game is closed. Open it in your bag to absorb the EXP, or leave it for later.', w0 - 116, 7.5).slice(0, 6).forEach((s, i) => text(s, tx, y0 + 46 + i * 12, '#f0e8d8', 7.5, 'left'));
+  if (own) {
+    const n = zc ? zcTick(pr) : xcTick(pr), k = clamp(n / (zc ? ZC.max : xcMax(pr)), 0, 1), full = zc ? zcFull(pr) : xcFull(pr);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x0 + 12, y0 + 136, w0 - 24, 7); ctx.fillStyle = XC.col; ctx.fillRect(x0 + 12, y0 + 136, Math.round((w0 - 24) * k), 7);
+    text(zc ? `${n} / ${ZC.max} Z coins inside` : `${n.toLocaleString('en-US')} EXP inside`, x0 + 12, y0 + 155, '#ffffff', 7.5, 'left'); text(full ? 'FULL' : `full in ${zc ? zcLeft(pr) : xcLeft(pr)}`, x0 + w0 - 12, y0 + 155, '#ffe9a8', 7.5, 'right');
+  } else {
+    text(zc ? `Full in 8 hours: ${ZC.max} Z coins` : 'Full in 8 hours: one whole level bar', x0 + w0 / 2, y0 + 137, '#c9c1a8', 7);
+    const s = `${price} R`, b = `you have ${rTok(pr)}`; drawRTok(x0 + 22, y0 + 154, 13); text(s, x0 + 32, y0 + 154.5, rTok(pr) >= price ? '#ffd23f' : '#ff9a8a', 9, 'left'); text(b, x0 + w0 - 12, y0 + 154.5, '#e8e2cf', 7.5, 'right');
+  }
+  popupButton({ ...rlvGo(), label: own ? (zc ? 'COLLECT THE COINS  [Enter]' : 'ABSORB THE EXP  [Enter]') : `BUY · ${price} R  [Enter]`, primary: !!own || rTok(pr) >= price, col: XC.col }, now);
+  popupButton({ ...rlvShut(), label: 'CLOSE' }, now);
+  const S = m.say; if (S && performance.now() - S.at < 4000) { const wv = Math.min(W.w - 20, textW(S.s, 7.5) + 20), y = W.y + W.h + 14; ctx.fillStyle = 'rgba(12,8,5,0.94)'; rrect(ctx, VW / 2 - wv / 2, y - 8, wv, 16, 4); ctx.fill(); ctx.strokeStyle = hexA(S.col, 0.7); ctx.lineWidth = 1; rrect(ctx, VW / 2 - wv / 2 + 0.5, y - 7.5, wv - 1, 15, 4); ctx.stroke(); text(S.s, VW / 2, y + 0.3, S.col, 7.5); }
+}
+// (messages wait until her window closes, like the Raid Trader's)
+{ const base = drawToasts; drawToasts = (...a) => { const g = window.GAME, m = g && g.menu; if (!m || m.type !== 'orlevel') return base(...a); const T = g.toasts; g.toasts = []; try { return base(...a); } finally { g.toasts = T; } }; }
+// its row on the bag's KEY page (raidtrader.js: e.use is what Enter or a second tap does; e.art draws its picture)
+{ const base = rtrKeyList; rtrKeyList = pr => {
+  const L = base(pr);
+  if (zcOf(pr)) { const n = zcTick(pr); L.unshift({ id: 'zcoincard', name: 'Golden Z Coin Card', col: '#ffe27a', art: (x, y) => drawXpCard(x, y, 23, performance.now(), true), line: `${n} / ${ZC.max} Z coins${zcFull(pr) ? ' · FULL' : ''} · Enter: collect`,
+    desc: zcFull(pr) ? 'Full. Collect the coins so it can fill again.' : `Fills by itself. Full in ${zcLeft(pr)}.`, use: g => zcAsk(g) }); }
+  if (!xcOf(pr)) return L; const n = xcTick(pr);
+  L.unshift({ id: 'xpcard', name: 'Golden EXP Card', col: '#ffe27a', art: (x, y) => drawXpCard(x, y, 23, performance.now()), line: `${n.toLocaleString('en-US')} EXP${xcFull(pr) ? ' · FULL' : ''} · Enter: absorb`,
+    desc: xcFull(pr) ? 'Full. Absorb it now, or keep it for later: it holds one whole level bar.' : `Fills by itself. Full in ${xcLeft(pr)}.`, use: g => xcAsk(g) });
+  return L;
+}; }
+
+;
+// ==== js/guardsign.js ====
+'use strict';
+// THE GUARDIANS EXPLAIN THEMSELVES (2026-12-25, the user: "when new players play the game they are confused why they can't kill the
+// boss"; "just the guardians"; BUILD IT). A zone's Guardian takes no damage until the hero has its level AND its Seal Key
+// (journey.js updateJourney), and the line that said so was hidden behind its own name. Now, while it is warded:
+//   a sign over it lists both needs with a tick or a cross, its bars are grey with a lock, a hit says NO DAMAGE (combat.js),
+//   it stands still and attacks nobody, partners leave it alone (combat.js nearestEnemy), and the first hit on each one opens a
+//   short talk box that says what to do next (pr.gwTold). a.wardNeed = [zone, the hero's level, has the key] is set here each
+//   frame and sent to co-op friends (net.js gw): the host's own level and key count there.
+const GWS = { near: 380, col: '#d8b8ff', ok: '#8fffb0', no: '#ff9a8a', w: 74, wait: 500 };
+const gwLocked = a => !!(a && a.guardian != null && a.ward);
+const gwName = a => (KITS[a.kit] || {}).name || a.label || 'The Guardian';
+const gwChapter = zi => CHAPTERS.findIndex(C => C.zone === zi);
+// where to go for its key: the Keeper only comes out once the chapter has reached that step
+function gwKeyHow(pr, zi) {
+  const ci = gwChapter(zi), C = CHAPTERS[ci]; if (!C) return '';
+  const S = storyState(pr), A = keeperArea(zi), deep = A ? areaName(A.R) : 'the road', keeper = `The Key Keeper holds it, in the Depths below ${deep}.`;
+  if (S.ch < ci) return `${keeper} First finish ${CHAPTERS[S.ch].title}.`;
+  if (S.step < 0) return `${keeper} To begin, talk to the ${C.giver.name}${C.giver.town == null ? ' in Hearthvale' : ''}.`;
+  const st = C.steps[S.step];
+  if (st && st.id !== 'key' && C.steps.findIndex(q => q.id === 'key') > S.step) return `${keeper} Your next step on the way: ${stepText(st, C)}.`;
+  return `${keeper} Go down there and beat it.`;
+}
+function gwExplain(game, zi, m) {
+  const pr = game.profile, need = GUARDIAN_LV[zi], C = CHAPTERS[gwChapter(zi)], lvOk = (pr.lv || 1) >= need, keyOk = storyKeyOk(pr, zi), L = [];
+  if (!lvOk) L.push(`Reach level ${need}. You are level ${pr.lv || 1}: defeat monsters and finish quests to grow.`);
+  if (!keyOk && C) L.push(`Find the ${C.key}. ${gwKeyHow(pr, zi)}`);
+  if (!L.length) return;
+  const all = [`A seal protects ${gwName(m)}, so nothing can hurt it yet. You need ${L.length > 1 ? 'two things' : 'one more thing'} first.`, ...L];
+  const D = dialogMenu(`${gwName(m)} · Guardian`, all[0], null); D.pages = all.slice(1); game.openMenu(D);
+}
+// a hit on a warded Guardian (combat.js): the word over it, and the talk box the first time
+function gwHit(world, att, def) {
+  floatText(world, def.x + 30, def.y - 2, 'NO DAMAGE', '#e8d8ff', 9);
+  const G = window.GAME, pr = G && G.profile; if (!pr || G.world !== world || att !== world.player || (pr.gwTold && pr.gwTold[def.guardian])) return;
+  (pr.gwTold = pr.gwTold || {})[def.guardian] = 1; G.gwAsk = { m: def, t: GWS.wait };
+}
+{
+  const base = updateJourney;
+  updateJourney = (game, w, dt) => {
+    const r = base(game, w, dt), pr = game.profile;
+    for (const G of w.guardians || []) { const m = G.m; if (m) m.wardNeed = gwLocked(m) && !m.dead ? [G.zi, pr.lv || 1, storyKeyOk(pr, G.zi) ? 1 : 0] : null; }
+    const Q = game.gwAsk;
+    if (Q && (Q.t -= dt) <= 0) { game.gwAsk = null; if (gwLocked(Q.m) && !Q.m.dead) {
+      // (a menu would stop the game for a friend too: in co-op the same words come as messages)
+      if (netGuestList(game).length) { const C = CHAPTERS[gwChapter(Q.m.guardian)]; game.toast(`${gwName(Q.m)} can't be hurt yet: reach level ${GUARDIAN_LV[Q.m.guardian]}${C ? ` and find the ${C.key}` : ''}`, GWS.col); }
+      else if (!game.menu) gwExplain(game, Q.m.guardian, Q.m); else game.gwAsk = { m: Q.m, t: GWS.wait };
+    } }
+    return r;
+  };
+}
+// calm until it can be fought
+{
+  const ai = monsterAI;
+  monsterAI = (world, m, dt) => { if (!gwLocked(m)) return ai(world, m, dt); m.windup = null; m.chasing = false; m.vx = m.vy = 0; if (m.state === 'free') setAnim(m, 'idle', true); };
+  // (the GUARD CRUSHER runs on its own clock in updateActor, guard.js: it must not wind up either)
+  const gc = guardCrushTick;
+  guardCrushTick = (world, a, dt) => { if (!gwLocked(a)) return gc(world, a, dt); a.crushWind = 0; a.crushT = null; };
+  const kt = bossKitTick;
+  bossKitTick = (world, a, dt) => { if (!gwLocked(a)) return kt(world, a, dt); a.hazards = []; if (a.fadeT > 0 || a.alpha < 1) { a.fadeT = 0; a.alpha = 1; } };
+}
+// ---- the sign (over the night's tint and every name near it)
+function gwMark(x, y, ok) {   // a small pixel tick or cross
+  ctx.fillStyle = ok ? GWS.ok : GWS.no;
+  for (const [dx, dy] of ok ? [[0, 2], [1, 3], [2, 4], [3, 3], [4, 2], [5, 1], [6, 0]] : [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [4, 0], [3, 1], [1, 3], [0, 4]]) ctx.fillRect(x + dx, y + dy, 1.4, 1.4);
+}
+function gwLock(x, y) {   // a grey padlock, 7 x 8
+  ctx.fillStyle = '#e8e4f0'; ctx.fillRect(x + 1, y, 5, 1); ctx.fillRect(x + 1, y, 1, 4); ctx.fillRect(x + 5, y, 1, 4); ctx.fillRect(x, y + 3, 7, 5);
+  ctx.fillStyle = '#4a4656'; ctx.fillRect(x + 3, y + 5, 1, 2);
+}
+function gwSign(a) {
+  const G = window.GAME, w = G && G.world, p = w && w.player; if (!p || Math.hypot(p.x - a.x, p.y - a.y) > GWS.near) return;
+  const [zi, lv, key] = a.wardNeed, need = GUARDIAN_LV[zi], C = CHAPTERS[gwChapter(zi)], who = G.net && G.net.role === 'guest' ? 'the host is' : 'you are';
+  const rows = [[lv >= need, lv >= need ? `Level ${need}` : `Level ${need} · ${who} ${lv}`]]; if (C) rows.push([!!key, `${C.key}${key ? '' : ' · not found'}`]);
+  const title = `GUARDIAN · ${gwName(a)}`, W = Math.ceil(Math.max(textW(title, 7.5), ...rows.map(r => textW(r[1], 7) + 12)) + 16), H = 30 + rows.length * 11;
+  let y = Math.round(a.y - (a.h || 26) * (a.scale || 1) + 4 - H); if (w.cam) y = Math.max(y, Math.round(w.cam.y + 83 / (w.zoom || ZOOM)));
+  const x = Math.round(a.x - W / 2);
+  ctx.save(); ctx.globalAlpha = 1;
+  ctx.fillStyle = 'rgba(18,12,30,0.92)'; rrect(ctx, x, y, W, H, 4); ctx.fill(); ctx.strokeStyle = 'rgba(200,160,255,0.85)'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 4); ctx.stroke();
+  text(title, a.x, y + 8.5, '#ffd24a', 7.5);
+  // its health, grey and locked
+  const bw = GWS.w, bx = Math.round(a.x - bw / 2 + 5), by = y + 16; ctx.fillStyle = PIXBAR.line; pxRound(bx, by, bw - 10, 8, 2); ctx.fillStyle = '#8c8a98'; pxRound(bx + 2, by + 2, bw - 14, 4, 1); ctx.fillStyle = '#b4b2c0'; ctx.fillRect(bx + 4, by + 2, bw - 18, 1);
+  gwLock(bx - 10, by);
+  rows.forEach(([ok, s], i) => { const ry = y + 31.5 + i * 11; gwMark(x + 8, ry - 3, ok); text(s, x + 19, ry, ok ? GWS.ok : '#ffffff', 7, 'left'); });
+  ctx.restore();
+}
+{
+  const base = drawNameplate;
+  drawNameplate = function (a, y, now) {
+    if (!gwLocked(a) || !a.wardNeed) return base.apply(this, arguments);
+    a.plateBox = null; const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => gwSign(a));
   };
 }
 

@@ -138,7 +138,7 @@ function nhHero(w, h, E, up) {
       m.x = q.x; m.y = q.y; if (b.d != null) m.dir = b.d; m.hp = Math.max(1, Math.round(m.maxHp * clamp(b.hp, 0, 1)));
       m.orOwe = b.owe; m.orScr = b.scr; m.scrWait = Math.max(3000, b.wait || 0); m.status = Object.assign(m.status || {}, b.st);
       if (b.sh) { if (m.passives) delete m.passives.barrier; const max = Math.max(1, Math.round(m.maxHp * ORSH.size)); m.orSh = { max, grow: b.sh[1], up: !!b.sh[2] }; m.shield = Math.round(max * clamp(b.sh[0], 0, 1)); }
-      if (F.rage) { R.rage = true; m.atk *= 2; m.kitHaste = RAID.haste * 1.5; }
+      if (F.rage) { R.rage = true; m.atk *= 2; m.kitHaste *= 1.5; }
       R.addT = Math.max(5000, F.addT || ORAID.adds);
       for (const [x, y, hp] of F.a || []) { const n = w.actors.length; const o = ORAID.nAdds; ORAID.nAdds = 1; try { orAdds(game, w, m, 0); } finally { ORAID.nAdds = o; } const a = w.actors[n]; if (a) { const s = findOpen(w, x, y); a.x = s.x; a.y = s.y; a.hp = Math.max(1, Math.round(a.maxHp * hp)); } }
       // (with nobody left standing, as the one who was has gone: everyone gets up again)

@@ -2,6 +2,100 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225080019",
+   "items": [
+    {
+     "kind": "new",
+     "text": "Fights use the original Zenonia sounds: swings, hits, critical hits, magic and gunshots"
+    },
+    {
+     "kind": "new",
+     "text": "Guardians now show why they can't be hurt yet: the level and the Seal Key you need, and where to find the key"
+    },
+    {
+     "kind": "new",
+     "text": "Raid levels 1 to 10: talk to Shiren, the new goddess in the raid room. Each level is harder and pays 1 more R, up to 11 R"
+    },
+    {
+     "kind": "new",
+     "text": "Golden EXP Card: Shiren sells it for 150 R. It gathers EXP by itself, and you absorb it from your bag when you like"
+    },
+    {
+     "kind": "new",
+     "text": "Golden Z Coin Card: also from Shiren for 150 R. It gathers up to 100 Z coins by itself in 8 hours, and you collect them from your bag"
+    },
+    {
+     "kind": "changed",
+     "text": "The harvest basket now gathers the ripe crops of every field you own, the Dimensional Farm included"
+    },
+    {
+     "kind": "changed",
+     "text": "The MERGE CARDS button has a soft gold glow"
+    },
+    {
+     "kind": "new",
+     "text": "The Great Constellation: a star tree with 139 stars for every level 101 hero. Find it in your bag, on the STARS tab"
+    },
+    {
+     "kind": "new",
+     "text": "Each small star adds 1% attack, guard or life, and 25 big stars give new powers"
+    },
+    {
+     "kind": "new",
+     "text": "Light stars with shards from caves, raids, the tower, the farm and fishing, and Dream stars from OmegaKingX and the weekly raid"
+    },
+    {
+     "kind": "new",
+     "text": "Not sure where shards come from? Press How to get shards on the Constellation page"
+    },
+    {
+     "kind": "changed",
+     "text": "Titles moved out of the bag: find them in the pause menu, under Journal"
+    },
+    {
+     "kind": "changed",
+     "text": "Half as many wild animals wander the Wilds"
+    },
+    {
+     "kind": "fixed",
+     "text": "Spell deck: the magnifying glass no longer covers the lightning pair and triple bonus"
+    },
+    {
+     "kind": "new",
+     "text": "Ranking: a new Combo board for the most damage in one combo, before a 3 second rest"
+    },
+    {
+     "kind": "new",
+     "text": "New card: I JUST NEED 1 CHANCE! Three winged gold cards with your hero's face circle you and stop the next 5 hits of any kind"
+    },
+    {
+     "kind": "new",
+     "text": "It also halves other damage until the 5 hits are used, and for 10 seconds after the last one"
+    },
+    {
+     "kind": "new",
+     "text": "A free SSS+ copy is waiting in every hero's mailbox, once each. You can also find it in Summons"
+    },
+    {
+     "kind": "changed",
+     "text": "OmegaKingX now uses I JUST NEED 1 CHANCE! as his third skill"
+    },
+    {
+     "kind": "changed",
+     "text": "Phones: the TALK button is back beside ATTACK, and the buttons are in their earlier places"
+    },
+    {
+     "kind": "changed",
+     "text": "Twilight Grove and the Frozen Abyss should run smoother on phones: the dark curse over them is now one light layer"
+    },
+    {
+     "kind": "changed",
+     "text": "AUTO EFFECTS goes one step lower on phones that are still very slow, and comes back up when the game runs well"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225035744",
    "items": [
     {

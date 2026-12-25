@@ -99,7 +99,7 @@ function rtrSayDraw(m) {
 }
 function rtrPay(game, id) {
   const pr = game.profile, cost = RTR.price[id];
-  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). Each raid boss felled gives ${ORAID.pay} R.`, '#ff9a8a'); return false; }
+  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). A raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} R, by its level.`, '#ff9a8a'); return false; }
   pr.rtok = rTok(pr) - cost; return true;
 }
 function updateRtrader(game, m) {
@@ -120,7 +120,7 @@ function updateRtrader(game, m) {
 }
 function drawRtrader(game, m, now) {
   const pr = game.profile;
-  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid boss you help to fell gives ${ORAID.pay} Raid tokens (R). Everything here costs tokens.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
+  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} Raid tokens (R), more at higher levels.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
   const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
   rtrSayDraw(m);
 }
@@ -382,7 +382,7 @@ function rtrKeyList(pr) {
       ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x, y, w, 50, 4); ctx.fill();
       if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, 49, 4); ctx.stroke(); }
       const ix = x + 14, iy = y + 14;
-      if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
+      if (e.art) e.art(ix, iy); else if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
       text(e.name, x + 30, y + 9, e.col, 8, 'left'); text(e.line, x + 30, y + 20, '#ffffff', 7, 'left');
       wrap(e.desc, w - 14, 7).slice(0, 2).forEach((ln, j) => text(ln, x + 8, y + 32 + j * 9, '#e8e2cf', 7, 'left'));
     });

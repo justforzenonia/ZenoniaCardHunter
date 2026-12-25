@@ -121,7 +121,8 @@ function cardNameText(str, cx, cy, maxW, size, t, now) {
   let fs = size;
   const set = () => { ctx.font = `700 ${fs * 1.1}px ${CARD_TITLE}`; };
   // (2026-11-27, improvement list E4) the name stops shrinking at 7 px (or its asked size, if smaller); a longer name ends in '…'
-  const floor = Math.min(fs, CARD_MIN_PX);
+  // (I JUST NEED 1 CHANCE!: its whole name or nothing, closer set and a little smaller; the line under the picture has it at full size: onechance.js)
+  const long = typeof oneWorn !== 'undefined' && oneWorn > 0, floor = long ? Math.min(fs * 0.7, 5.4) : Math.min(fs, CARD_MIN_PX); if (long && 'letterSpacing' in ctx) ctx.letterSpacing = '0px';
   set(); while (fs > floor && ctx.measureText(str).width > maxW) { fs -= 0.2; set(); }
   str = cardEllip(str, maxW, q => ctx.measureText(q).width);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
@@ -225,14 +226,14 @@ function drawCardFrameArt(c, x0, y0, w0, h0, now, opt) {
   // the effect box: the spell, then each passive, wrapped to fit (only on the larger cards)
   if (detail && !opt.bare) {
     // a card with many passives shows them short (the effect alone, in the bright ink) in bigger type; Details has the rest
-    const pvs = cardPassives(c), many = pvs.length >= 3, short = sp && (sp.sup ? `${sp.name}: ${sp.desc}.` : SPECIES[c.sp].spell.short);
+    const pvs = cardPassives(c), many = pvs.length >= 3, short = sp && (sp.sup ? (sp.sup.flat ? `${sp.desc}.` : `${sp.name}: ${sp.desc}.`) : SPECIES[c.sp].spell.short);
     const [fx, fy, fw] = B(CF.fx), [, , f2w] = B(CF.fx2), sz = cardLift(Math.max(many ? 5.6 : 4, 9 * k)), lh = sz * 1.25, tan = F.ink === '#2a2014'; let ly = fy + 4 * k + sz / 2;
     const bottom = y + CF.fx2[3] * k - sz / 2, put = (str, colr, indent = 0) => {
       for (const L of wrapLines(str, (ly > y + CF.fx[3] * k ? f2w : fw) - 10 * k - indent, sz, tan)) { if (ly > bottom) return; if (tan) cardInk(L, fx + 4 * k + indent, ly, colr, sz); else ct(L, fx + 4 * k + indent, ly, colr, sz, 'left', false); ly += lh; }   // (the tan box's ink is bold: measured bold, or lines ran off the box)
     };
     if (sp) { put(short || `${sp.name}: ${sp.formText || `${cap(ARCH[sp.arch].desc)}.`}${sp.desc ? ' ' + sp.desc + '.' : ''}`, F.ink); ly += lh * 0.25; }
     ctx.fillStyle = F.line; ctx.fillRect(fx + 4 * k, ly - lh * 0.6, fw - 8 * k, Math.max(0.6, k * 0.8));
-    for (const pv of pvs) { const fxt = PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1)); put(many ? `◆ ${fxt}` : `◆ ${passiveName(pv)} — ${fxt}`, many ? F.ink : F.soft, 0); }
+    for (const pv of pvs) { const fxt = PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1)); put(many ? `◆ ${fxt}` : `◆ ${passiveName(pv)} — ${fxt}${pv.note || ''}`, many ? F.ink : F.soft, 0); }
   }
   // the stat plate: power, MP, and the cooldown
   // (2026-11-27, improvement list E4) the stats reach 7 px on a popup-size card, fitted to their boxes

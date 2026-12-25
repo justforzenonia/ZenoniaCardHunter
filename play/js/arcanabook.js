@@ -56,8 +56,8 @@ const abookList = (pr, m) => { const f = m.af || 0; return ARCANA_CARDS.filter(i
     ctx.fillStyle = '#281a11'; rrect(ctx, P.px, P.py, P.pw, P.ph, 6); ctx.fill();
     ctx.save(); if (!best) { ctx.filter = 'brightness(0) invert(0.3)'; ctx.globalAlpha = 0.7; } arcanaArt(id, P.px + 40, P.py + 6, P.pw - 80, 82); ctx.restore();
     text(S.name, P.px + P.pw / 2, P.py + 98, best ? '#ffe8b0' : '#b8ae96', 9);
-    text(`${ELEMENTS[S.spell.el].name} · ${ARCH[S.spell.a].name}${id.startsWith('wv') ? ' · a new move' : ''}`, P.px + P.pw / 2, P.py + 110, ELEMENTS[S.spell.el].col, 7);
-    const lines = wrapLines(sp.formText || cap(ARCH[S.spell.a].desc) + '.', P.pw - 30, 7).slice(0, typeof arcanaPairsOf === 'function' && arcanaPairsOf(id).length > 1 ? 4 : 5);
+    text(`${ELEMENTS[S.spell.el].name} · ${sp.sup ? sp.sup.label : ARCH[S.spell.a].name}${id.startsWith('wv') ? ' · a new move' : ''}`, P.px + P.pw / 2, P.py + 110, ELEMENTS[S.spell.el].col, 7);
+    const lines = wrapLines(sp.formText || (sp.sup ? `${sp.desc}${S.note || ''}.` : cap(ARCH[S.spell.a].desc) + '.'), P.pw - 30, 7).slice(0, typeof arcanaPairsOf === 'function' && arcanaPairsOf(id).length > 1 ? 4 : 5);
     lines.forEach((L, i) => text(L, P.px + 10, P.py + 126 + i * 11, '#e8e2cf', 7, 'left'));
     if (typeof arcanaPairsOf === 'function') arcanaPairsOf(id).slice(0, 2).forEach((Q, qi) => {   // its pairs (up to two): the partner by name, the pair's own name once found
       const other = Q[0] === id ? Q[1] : Q[0], found = (pr.pairsFound || {})[Q[2]], first = Q[0] === id;
@@ -66,7 +66,7 @@ const abookList = (pr, m) => { const f = m.af || 0; return ARCANA_CARDS.filter(i
     const yb = P.py + 196;
     text('Held', P.px + 10, yb, '#b8ae96', 7, 'left'); text(cnt ? `${cnt}` : 'not yet', P.px + P.pw - 10, yb, cnt ? '#e8e2cf' : '#a89cb8', 7, 'right');
     text('Best rank', P.px + 10, yb + 12, '#b8ae96', 7, 'left'); text(best ? RANKS[best.tier || 0] : '—', P.px + P.pw - 10, yb + 12, best ? '#ffd860' : '#a89cb8', 7, 'right');
-    { const used = ((pr.arcUse || {})[id]) || 0, st = typeof arcStars === 'function' ? arcStars(pr, id) : 0, nx = typeof ARC_MASTERY !== 'undefined' && ARC_MASTERY[st];
+    if (!sp.sup) { const used = ((pr.arcUse || {})[id]) || 0, st = typeof arcStars === 'function' ? arcStars(pr, id) : 0, nx = typeof ARC_MASTERY !== 'undefined' && ARC_MASTERY[st];
       text('Mastery', P.px + 10, yb + 24, '#b8ae96', 7, 'left'); text(st ? '★'.repeat(st) : '—', P.px + P.pw - 10, yb + 24, st ? '#ffd860' : '#a89cb8', 7, 'right');
       text(`cast ${used} time${used === 1 ? '' : 's'}${nx ? ` · next star at ${nx.n}` : ' · mastered'}`, P.px + P.pw / 2, yb + 36, '#c8bcd8', 7, 'center'); }
     text(best ? 'Enter or C: see your best copy' : 'Summons · hoards · chests · bosses', P.px + P.pw / 2, yb + 49, '#c8bcd8', 7, 'center');

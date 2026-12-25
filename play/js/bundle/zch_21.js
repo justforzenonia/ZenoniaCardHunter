@@ -2881,7 +2881,8 @@ function farmSkillTick(game) {
       if (!part.length) continue; const got = {};
       // (2026-12-20, farm idea 23) crops picked while you are away from that field (the morning gathering, or from home) go into
       // the basket by the Farm Board, not your bag: Enter at the basket takes them. Walking past still picks into the bag.
-      const away = !sky2 && (!onMap || part.some(i => far(plotCentre(i)) > 260));
+      // (2026-12-25, the user: "harvest basket is connected to all crops": the sky farm's too, while you are not in it)
+      const away = sky2 ? !w || !w.dimFarm : !onMap || part.some(i => far(plotCentre(i)) > 260);
       for (const i of part) { const crop = pr.farm[i].crop, n = harvestPlot(game, i, true); got[crop] = (got[crop] || 0) + n; if (away) { addItem(pr, crop, -n); const B = pr.basket = pr.basket || {}; B[crop] = (B[crop] || 0) + n; } }
       game.toast(`Auto Harvest${sky2 && !w.dimFarm ? ' (sky farm)' : ''}: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')} ${away ? 'into the basket by the Farm Board' : 'into your bag'}`, '#8fffb0');
       saved = true;
@@ -3064,16 +3065,24 @@ const basketSpot = () => spotAt(BASKET_AT);
 const nearBasket = w => { if (!w.overworld || w.interior) return false; const b = basketSpot(); return Math.hypot(w.player.x - b.x, w.player.y - b.y) < 16; };
 const BASKET_CARDS = 30, basketC = pr => (pr.basketCards || []).length;
 const basketN = pr => Object.values(pr.basket || {}).reduce((s, n) => s + n, 0);
+// (2026-12-25, the user: "harvest basket is connected to all crops") Enter at the basket also gathers every ripe crop of every field you
+// own: Hearthvale, the outposts and the Dimensional Farm. Looked at again once a second for its prompt.
+const basketRipeAll = pr => { const L = farmPlots(), out = []; if (pr.farm) L.forEach((c, i) => { const P = pr.farm[i]; if (P && P.crop && CROPS[P.crop] && !plotLocked(pr, i) && plotOpen(pr, i) && plotProgress(P, pr) >= 1) out.push(i); }); return out; };
+const BASKET_RIPE = { at: 0, n: 0, pr: null };
+const basketRipeN = pr => { const B = BASKET_RIPE, now = performance.now(); if (B.pr !== pr || now - B.at > 1000) { B.at = now; B.pr = pr; B.n = basketRipeAll(pr).length; } return B.n; };
 function drawBasket(b, pr, w) {
   const x = Math.round(b.x), y = Math.round(b.y), n = basketN(pr), nc = basketC(pr), inside = [n ? `${n} crops` : '', nc ? `${nc} card${nc > 1 ? 's' : ''}` : ''].filter(Boolean).join(', ');
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 7, y + 1, 14, 2);
   ctx.fillStyle = '#7a4a22'; ctx.fillRect(x - 7, y - 7, 14, 8); ctx.fillStyle = '#a8703a'; for (let r = 0; r < 4; r++) ctx.fillRect(x - 7 + (r % 2), y - 7 + r * 2, 13, 1);
   ctx.fillStyle = '#5a3418'; ctx.fillRect(x - 7, y - 8, 14, 1); ctx.fillRect(x - 5, y - 13, 1, 5); ctx.fillRect(x + 4, y - 13, 1, 5); ctx.fillRect(x - 4, y - 14, 8, 1);
   if (n) { const ks = Object.keys(pr.basket).filter(k => pr.basket[k] > 0).slice(0, 3); ctx.save(); ctx.imageSmoothingEnabled = false; ks.forEach((k, j) => iconCentered('items', itemIcon(k), x - 4 + j * 4, y - 9, 9)); ctx.restore(); }
-  if (nearBasket(w)) text(inside ? `Enter: take the basket (${inside})` : 'The harvest basket: empty', x, farmPromptY(w, x, y - 24), '#ffe9a8', 7);
+  if (nearBasket(w)) { const r = basketRipeN(pr), s = [inside, r ? `${r} ripe plot${r > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + '); const t = s ? `Enter: gather everything (${s})` : 'The harvest basket: nothing ripe in any field', ty = farmPromptY(w, x, y - 24); if (!s) { const wv = textW(t, 7) + 10; ctx.fillStyle = 'rgba(16,10,6,0.8)'; rrect(ctx, x - wv / 2, ty - 6, wv, 12, 4); ctx.fill(); } text(t, x, ty, '#ffe9a8', 7); }
 }
 function basketTake(game) {
-  const pr = game.profile, B = pr.basket || {}, n = basketN(pr), Q = pr.basketCards || []; if (!n && !Q.length) { game.toast('The basket is empty · Auto Harvest fills it while you are away', '#c9c1a8'); return; }
+  const pr = game.profile, ripe = basketRipeAll(pr), got = {};
+  for (const i of ripe) { const crop = pr.farm[i].crop; got[crop] = (got[crop] || 0) + harvestPlot(game, i, true); }
+  if (ripe.length) { BASKET_RIPE.at = 0; farmNoteFlush(game); game.toast(`Gathered ${ripe.length} plot${ripe.length > 1 ? 's' : ''} from all your fields: ${Object.entries(got).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); game.save(); }
+  const B = pr.basket || {}, n = basketN(pr), Q = pr.basketCards || []; if (!n && !Q.length) { if (!ripe.length) game.toast('Nothing in the basket, and nothing is ripe in any field yet', '#c9c1a8'); return; }
   for (const [k, v] of Object.entries(B)) if (v > 0 && ITEMS[k]) addItem(pr, k, v);
   if (Q.length) { pr.basketCards = []; for (const c of Q) { game.pickup({ kind: 'card', item: c }); } game.reveals.length = 0; game.toast(`Took ${Q.length} card${Q.length > 1 ? 's' : ''} from the basket: ${Q.slice(0, 3).map(cardName).join(', ')}${Q.length > 3 ? '…' : ''}`, '#ffd23f'); }
   if (n) game.toast(`Took the basket: ${Object.entries(B).filter(([, v]) => v > 0).map(([k, v]) => `${v} × ${ITEMS[k].name}`).join(', ')}`, '#8fffb0'); pr.basket = {}; game.save();
@@ -5073,7 +5082,8 @@ const ANIMALS = {
   kinds: { chicken: { cell: 32, foot: [27, 29, 28, 29], spd: 26, scale: 0.5, space: 11 }, cow: { cell: 128, foot: [112, 89, 104, 89], spd: 16, scale: 0.7, space: 27 }, llama: { cell: 128, foot: [94, 92, 93, 92], spd: 22, scale: 0.55, space: 19 }, pig: { cell: 128, foot: [91, 84, 92, 84], spd: 20, scale: 0.6, space: 19 }, sheep: { cell: 128, foot: [89, 82, 89, 82], spd: 20, scale: 0.6, space: 19 } },
   zones: [['cow', 'sheep', 'pig', 'chicken'], ['sheep', 'pig', 'chicken'], ['llama'], ['sheep', 'llama']],
   farm: [['cow', 1], ['sheep', 2], ['pig', 1], ['chicken', 4]],
-  herds: [2, 3], size: [3, 5], leash: 90, flee: 46, span: 1, drop: 3, every: 1000, walkMs: 170, eatMs: 260, row: [0, 3, 2, 1], lead: { max: 3, reach: 44, gap: 26, snap: 340, speed: 1.35, start: 10, stride: 3, turn: 1.4, aggro: 420, life: { cow: 0.8, pig: 0.5, sheep: 0.5, llama: 0.5, chicken: 0.25 } }, meat: { cow: 6, pig: 4, sheep: 3, llama: 3, chicken: 1 }, butcher: { src: 'assets/butcher.png', w: 46, h: 50, foot: 47, reach: 56, dx: 56, shakeMs: 500 }, part: 34, farmGap: 62, farmUp: 62, farmLeash: 34, plot: [30, 26],
+  // (herds and size: half as many wild animals since 2026-12-25, the user: too many in the Wilds; about 10 an area before, 5 now)
+  herds: [1, 2], size: [3, 4], leash: 90, flee: 46, span: 1, drop: 3, every: 1000, walkMs: 170, eatMs: 260, row: [0, 3, 2, 1], lead: { max: 3, reach: 44, gap: 26, snap: 340, speed: 1.35, start: 10, stride: 3, turn: 1.4, aggro: 420, life: { cow: 0.8, pig: 0.5, sheep: 0.5, llama: 0.5, chicken: 0.25 } }, meat: { cow: 6, pig: 4, sheep: 3, llama: 3, chicken: 1 }, butcher: { src: 'assets/butcher.png', w: 46, h: 50, foot: 47, reach: 56, dx: 56, shakeMs: 500 }, part: 34, farmGap: 62, farmUp: 62, farmLeash: 34, plot: [30, 26],
 };
 const animalSrc = (k, a) => `assets/animals/${k}_${a}.png`;
 function addAnimal(w, k, x, y, home, leash) { w.animals.push({ k, x, y, dir: randi(0, 3), act: 'eat', t: rand(0, 3000), left: rand(800, 3000), home: home || { x, y }, leash: leash || ANIMALS.leash }); }

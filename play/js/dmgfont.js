@@ -124,7 +124,7 @@ const DMG_OWNER = new WeakMap();   // (a burn or poison -> the hero who left it;
 const dmgOwn = (st, att) => { const h = st && critHero(att); if (h) DMG_OWNER.set(st, h); return st; };
 function dmgTally(att, def, n) {
   const h = critHero(att); if (!h || h === def || !(n > 0)) return;
-  if (!(h.tallyT > 0)) { h.tally = 0; h.tallyN = 0; } h.tally += Math.round(n); h.tallyN++; h.tallyT = DMGF.tally;
+  if (!(h.tallyT > 0)) { h.tally = 0; h.tallyN = 0; h.tallyDummy = false; } if (def.dummy) h.tallyDummy = true; h.tally += Math.round(n); h.tallyN++; h.tallyT = DMGF.tally;
 }
 function dmgTallyTick(st, n) { let h = DMG_OWNER.get(st); const p = window.GAME && GAME.world && GAME.world.player; if (h && !h.netGid && p && h !== p && h.team === p.team && !h.coop2) h = p; if (h && h.tallyT > 0) h.tally += n; }
 // (the same pixel lettering in its own gold, not the fire: the user picked it from six colours, 2026-12-25)
@@ -151,3 +151,14 @@ function drawDmgTally(a, now) {
   ctx.fillStyle = 'rgba(40,20,30,0.6)'; ctx.fillRect(x - L, S.y + 9, L, 1.5); ctx.fillStyle = '#ffd83f'; ctx.fillRect(x - L * k, S.y + 9, L * k, 1.5);
   ctx.restore();
 }
+
+// BEST COMBO (2026-12-25, the user: "add highest damage in 1 combo before rest in rankings"): the highest TOTAL DAMAGE this hero
+// reached before 3 seconds without a hit, kept as pr.comboBest for the ranking's Power group (rank.js 'combo', tools/serve.py). Looked at
+// twice a second, which can't miss it: the total stays for 3 s after the last hit, and a friend's own total comes from the host.
+// A run that touched the training dummy doesn't count (it can't fall, so it would never end).
+function comboBestTick() {
+  const g = window.GAME, w = g && g.world, a = w && w.player, pr = g && g.profile; if (!a || !pr || !(a.tallyN >= 2)) return;
+  if (a.tallyT > 0) { if (!a.tallyDummy && a.tally > (pr.comboBest || 0)) { pr.comboBest = Math.round(a.tally); g.comboNew = pr; } }
+  else if (g.comboNew === pr) { g.comboNew = null; if (g.save) g.save(); }
+}
+setInterval(() => { try { comboBestTick(); } catch (e) {} }, 500);

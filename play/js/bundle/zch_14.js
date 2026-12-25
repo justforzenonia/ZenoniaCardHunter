@@ -448,7 +448,7 @@ const BAG_GRID = { x: PAGE_L.x + 14, y: 92, cs: 40, cols: 6, rows: 4 };
 function updateInventory(game, m) {
   const pr = game.profile;
   const tabs = INV_TABS.filter(t => invTabOpen(pr, t.id)).map(t => t.id);   // (a tab whose system is still locked is skipped: unlocks.js)
-  const switchTab = d => { m.tab = tabs[(tabs.indexOf(m.tab) + d + tabs.length) % tabs.length]; m.cur = 0; m.scroll = 0; m.confirm = null; m.open = null; m.touched = false; m.fillSlot = null; m.placeCard = null; };
+  const tab0 = m.tab, switchTab = d => { m.tab = tabs[(tabs.indexOf(m.tab) + d + tabs.length) % tabs.length]; m.cur = 0; m.scroll = 0; m.confirm = null; m.open = null; m.touched = false; m.fillSlot = null; m.placeCard = null; };
   if (m.open != null) return updateCardPopup(game, m);
   if (m.circuit && (hit('Tab', 'BracketRight', 'PageDown', 'BracketLeft', 'PageUp') || clicked(HOME_BTN.x, HOME_BTN.y, HOME_BTN.w, HOME_BTN.h) || INV_TABS.some(t => clicked(t.x, BOOK.y - 16, INV_TAB.w, 20)))) m.circuit = null;   // the tabs above the book still work
   if (m.circuit) return updateCircuit(game, m);   // the DECK screen (deckcircuit.js)
@@ -458,6 +458,7 @@ function updateInventory(game, m) {
   if (hit('Tab', 'BracketRight', 'PageDown')) switchTab(1);
   if (hit('BracketLeft', 'PageUp')) switchTab(-1);
   INV_TABS.forEach(t => { if (invTabOpen(pr, t.id) && clicked(t.x, BOOK.y - 16, INV_TAB.w, 20)) { m.tab = t.id; m.cur = 0; m.scroll = 0; m.touched = false; m.fillSlot = null; m.placeCard = null; } });   // a tab switch ends 'pick a card for this slot'
+  if (m.tab === 'gc') { gcFromBag(game, m, tab0); return; }   // (STARS opens the Great Constellation, a page of its own: constellation.js)
   if (hit('Escape', 'KeyI')) { game.closeMenu(); return; }
   if (clicked(HOME_BTN.x, HOME_BTN.y, HOME_BTN.w, HOME_BTN.h) || hit('KeyT')) { if (typeof homeMenu === 'function') { game.closeMenu(); game.openMenu(homeMenu()); } else teleportHome(game); return; }   // (the HOME menu: teleport, or pick the home point)
   // equipment slots are clickable from every tab but LAYER (its right page is the mastery): open the bag filtered to that slot
@@ -749,7 +750,10 @@ function drawDeckPage(game, m, now) {
   ctx.restore();
   const set = sps.length === 3 ? spellSet(sps.map(cardElement)) : null, pct = k => `+${Math.round(SPELL_SET[k] * 100)}%`;   // the spell set: triple, pair or mixed
   const setTxt = !set ? `SPELLS ${sps.length}/3` : set.kind === 'triple' ? `${ELEMENTS[set.lead].name.toUpperCase()} TRIPLE ${pct('triple')}` : set.kind === 'pair' ? `${ELEMENTS[set.lead].name.toUpperCase()} PAIR ${pct('pair')}` : `MIXED ${pct('mixed')} EACH`;
-  text(setTxt, E.x + 20, E.y, set ? (set.lead ? TF_RING[set.lead] : '#e8d8ff') : '#9aa4b8', 6.4, 'left');
+  // (on two lines, broken after its first word: on one, "LIGHTNING PAIR +10%" ran under the magnifier; 2026-12-25, the user)
+  { const col = set ? (set.lead ? TF_RING[set.lead] : '#e8d8ff') : '#9aa4b8', i = set ? setTxt.indexOf(' ') : -1;
+    if (i < 0) text(setTxt, E.x + 20, E.y, col, 6.4, 'left');
+    else { text(setTxt.slice(0, i), E.x + 20, E.y - 5, col, 6.4, 'left'); text(setTxt.slice(i + 1), E.x + 20, E.y + 5, col, 6.4, 'left'); } }
   // the fusion socket and the magnifier
   const F = TF.fusion, fz = byId(pr.fusion);
   if (fz) drawTFCard(fz, F.x, F.y, F.w, F.h, now); else drawTFSlot(F.x, F.y, F.w, F.h, 'G', false, now);
@@ -773,7 +777,8 @@ function drawDeckPage(game, m, now) {
     ctx.strokeStyle = on ? '#ffd860' : '#6a5440'; ctx.lineWidth = 0.9; rrect(ctx, t.x + 0.4, by - 4.6, t.w - 0.8, 10.2, 3); ctx.stroke();
     text(t.label, t.x + t.w / 2, by + 0.6, on || t.id === 'deck' ? '#ffe9a8' : '#9aa4b8', 6);
   }
-  text(`SPELLS ${pr.spells.filter(Boolean).length}/3`, PAGE_L.x + 86, by + 0.6, '#c8d0de', 6, 'left');
+  // (just the count when the element chips leave no room for the word)
+  { const n = `${pr.spells.filter(Boolean).length}/3`, x = PAGE_L.x + 86; text(x + textW(`SPELLS ${n}`, 6) + 4 <= tfChips(pr)[0].x ? `SPELLS ${n}` : n, x, by + 0.6, '#c8d0de', 6, 'left'); }
   for (const ch of tfChips(pr)) {
     const on = (m.elFilter || null) === ch.id; ctx.fillStyle = on ? (ch.col ? hexA(ch.col, 0.35) : '#5a3e26') : '#2c1d12'; rrect(ctx, ch.x, by - 5, ch.w, 11, 3); ctx.fill();
     ctx.strokeStyle = on ? (ch.col || '#ffd860') : '#5a4636'; ctx.lineWidth = 0.9; rrect(ctx, ch.x + 0.4, by - 4.6, ch.w - 0.8, 10.2, 3); ctx.stroke();
@@ -952,6 +957,10 @@ function drawPicker(game, m, now) {
   for (const b of pickerBtns(p, pr, st)) {
     const main = b.act !== 'close' && b.act !== 'merge';
     popupButton({ label: b.label, act: b.act === 'remove' ? 'undeck' : b.act === 'close' || b.act === 'merge' ? b.act : p.slot === 3 ? 'fusion' : 'deck', col: main ? '#ffd860' : '#c8d0de', x: b.x, y: P.btn.y, w: b.w, h: P.btn.h, primary: b.act === 'select', danger: b.act === 'remove' }, now);
+    if (b.act === 'merge') {   // (a slight glow round MERGE CARDS, breathing slowly: 2026-12-25, the user)
+      const k = 0.5 + 0.5 * Math.sin(now / 700); ctx.save(); ctx.shadowColor = '#ffc860'; ctx.shadowBlur = (4 + 4 * k) * RES;
+      ctx.strokeStyle = `rgba(255,216,120,${(0.8 + 0.2 * k).toFixed(2)})`; ctx.lineWidth = 1.2; rrect(ctx, b.x + 0.5, P.btn.y + 0.5, b.w - 1, P.btn.h - 1, 4); ctx.stroke(); ctx.restore();
+    }
   }
   text('←/→ or wheel: scroll · Enter / tap the middle card: choose · Q/E/R: set on a key · G: fusion · O: sort · F: element · Esc: close', VW / 2, 350, '#c9c1a8', 7);   // (O / F: deckplus.js, 2026-12-01)
 }
@@ -1668,7 +1677,7 @@ function cardDetailLines(c) {
     P(c.hl && typeof hsoulInfo === 'function' ? hsoulInfo(c) : SPECIES[c.sp].ki ? `A KI card — a technique of pure spirit. It cannot be fused: at the Fusion Altar, feed it other cards to raise its Ki (${rankLabel(c)}, Ki ${Math.floor(c.kiXp || 0)}/${KI.need(c.tier)}).` : SPECIES[c.sp].arcana ? `An Arcana spell card — pure ${ELEMENTS[sp.el].name.toLowerCase()} magic, no monster bound to it.` : SPECIES[c.sp].chef ? `One of Chef Daddy's exclusive kitchen skills${SPECIES[c.sp].gourmet ? ': his signature card — every meal is five stars' : ''}.` : SPECIES[c.sp].npc ? `${cardName(c)}, a familiar face from Hearthvale, lends you a hand in battle.` : `${/^[aeiou]/i.test(title) ? 'An' : 'A'} ${title.toLowerCase()} ${cardName(c)} that ${EL_FLAVOR[sp.el] || 'roams the wilds'}.`, '#e8d2a0');
     H(`SPELL — ${sp.name}`);
     if (sp.formText) P(sp.formText); if (sp.desc || !sp.formText) P(sp.desc ? `${sp.desc}.` : `${ar.name}: ${ar.desc}.`);
-    if (sp.sup) P(`${sp.sup.label} card  ·  ${sp.mp} MP  ·  cooldown ${(sp.cd / 1000).toFixed(1)}s  ·  10% stronger each rank`, '#ffd27a');
+    if (sp.sup) P(`${sp.sup.label} card  ·  ${sp.mp} MP  ·  cooldown ${(sp.cd / 1000).toFixed(1)}s${sp.sup.flat ? '  ·  the same at every rank' : '  ·  10% stronger each rank'}`, '#ffd27a');
     else if (sp.tw && TWISTS[sp.tw]) P(`Twist — ${TWISTS[sp.tw].name}: ${TWISTS[sp.tw].d}.`, '#ffd27a');
     if (sp.sx === 'meal') P('Well Fed: +20% damage dealt, -20% damage taken and steady healing for everyone who eats.', '#ffe08a');
     if (!sp.sup) P(`Element: ${el.name}${sp.status ? ` — ${el.desc}` : typeof STATUS_CHANCE !== 'undefined' && STATUS_CHANCE.els.includes(sp.el) ? ` — ${Math.round((STATUS_CHANCE.base + STATUS_CHANCE.per * (sp.tier || 0)) * 100)}% chance each cast: ${el.desc}; always at rank S` : ` (its ${el.status} effect unlocks at rank S)`}.`, EL_INK_LIGHT[sp.el] || '#e8e2d0');
@@ -1676,7 +1685,7 @@ function cardDetailLines(c) {
     if (!sp.sup) P('Cast it right after a hit lands for a COMBO LINK (+20% per combo hit).', '#b8b0a0');
   }
   H(`PASSIVE${cardPassives(c).length > 1 ? 'S' : ''} (active while the card is in your deck)`);
-  for (const p of cardPassives(c)) P(`◆ ${passiveName(p)}${p.trait ? ` (${PASSIVES[p.id].name})` : ''}: ${PASSIVES[p.id].fmt(passiveValue(p.id, p.tier) * (p.mul || 1))}`, '#9fd8ff');
+  for (const p of cardPassives(c)) P(`◆ ${passiveName(p)}${p.trait ? ` (${PASSIVES[p.id].name})` : ''}: ${PASSIVES[p.id].fmt(passiveValue(p.id, p.tier) * (p.mul || 1))}${p.note ? `${p.note}.` : ''}`, '#9fd8ff');
   H('RANK');
   P(`${rankStr(c)} · ${title} — higher ranks raise spell power, passive strength and lower cooldowns.`);
   return L;

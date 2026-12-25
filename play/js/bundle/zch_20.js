@@ -2577,8 +2577,8 @@ function drawBossBar(game, w, now) {
   for (const a of w.actors) if ((a.kit || a.dojoMaster) && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < (a.wildKit ? Math.min(bd, WILD_NEAR + 20) : bd)) { bd = d; b = a; } }
   if (!b) return;
   // built from the hero's own HUD art so it stays pixel: the navy panel with its gold scrollwork, the HP bar and its frame, and the boss's face in a HUD slot
-  const K = KITS[b.kit] || { col: '#ffd27a', phases: [], name: b.label }, W = 300, H = 36, x = VW / 2 - W / 2, y = VH - 94, f = hpFrac(b), col = b.ward ? '#c8a8ff' : K.col, low = f < 0.25, rage = b.kitPhase > 0;
-  const name = (b.trial ? `Trial ${b.trial} · ` : '') + (b.wildKit || b.dojoMaster || b.sqBoss || b.raid ? b.label || SPECIES[b.sp].name : K.name), tag = b.ward && b.wardWhy ? `WARDED: ${b.wardWhy}` : rage ? 'ENRAGED' : b.wildKit ? K.name : '';
+  const K = KITS[b.kit] || { col: '#ffd27a', phases: [], name: b.label }, W = 300, H = 36, x = VW / 2 - W / 2, y = VH - 94, f = hpFrac(b), lock = b.ward && b.guardian != null, col = lock ? '#9a98a6' : b.ward ? '#c8a8ff' : K.col, low = f < 0.25, rage = b.kitPhase > 0;
+  const name = (b.trial ? `Trial ${b.trial} · ` : '') + (b.wildKit || b.dojoMaster || b.sqBoss || b.raid ? b.label || SPECIES[b.sp].name : K.name), tag = lock ? 'No damage yet' : b.ward && b.wardWhy ? `WARDED: ${b.wardWhy}` : rage ? 'ENRAGED' : b.wildKit ? K.name : '';
   ctx.save(); hudNine('assets/hud_panel_warm.png', x, y, W, H, 0.5);
   if (low) { ctx.fillStyle = `rgba(220,30,30,${0.14 + 0.1 * Math.sin(now / 160)})`; ctx.fillRect(x + 6, y + 5, W - 12, H - 10); }
   // the face
@@ -2587,13 +2587,13 @@ function drawBossBar(game, w, now) {
   if (b.charId) partnerPortrait({ id: b.charId }, fx + S / 2, fy + S + 1, S, S, false, 0); else if (b.sp && D.monsters[b.sp]) monsterPreview(b.sp, fx, fy, S, S, b.tier || 0, 0); else text('☠', fx + S / 2, fy + S / 2, col, 14);
   ctx.restore(); if (b.tier != null) text(RANKS[b.tier], fx + S - 1, fy + S - 3, rankColor(b.tier, now), 6.5, 'right');
   // the name, what kind of fight it is, and the bar under them
-  const tx = fx + S + 7, bw = x + W - 9 - tx; text(name.toUpperCase(), tx + 2, y + 10, '#fff4e0', 7.5, 'left'); if (tag) text(tag.toUpperCase(), tx + bw - 2, y + 10.2, rage && !b.ward ? '#ff8a6a' : col, 5.5, 'right');
+  const tx = fx + S + 7, bw = x + W - 9 - tx; text(name.toUpperCase(), tx + 2, y + 10, '#fff4e0', 7.5, 'left'); if (tag) text(tag.toUpperCase(), tx + bw - 2, y + 10.2, rage && !b.ward ? '#ff8a6a' : lock ? '#f0e8ff' : col, lock ? 7 : 5.5, 'right');
   b.barG = b.barG == null ? f : Math.max(f, b.barG - 0.0045);
   capsuleBar(tx + 3, y + 18, bw - 6, 9, f, hpGhost(b, 'ghBoss', f, now), [mixCol(col, '#ffffff', 0.45), col, mixCol(col, '#000000', 0.6)], now, false);
   if (b.iceShield > 0) { ctx.fillStyle = 'rgba(190,235,255,0.95)'; ctx.fillRect(tx + 3, y + 18, (bw - 6) * f * (b.iceShield / b.iceShieldMax), 1.6); }
   hudBar('assets/hud_bar_a_warm.png', tx, y + 16, bw);
   ctx.fillStyle = '#fff4c0'; for (const ph of K.phases) ctx.fillRect(Math.round(tx + 3 + (bw - 6) * ph), y + 17, 1, 11);   // the phase marks
-  text(`${Math.ceil(f * 100)}%`, tx + bw - 8, y + 22.6, low ? '#ffb0a0' : '#ffffff', 6.5, 'right');
+  if (lock) gwLock(tx + bw / 2 - 3.5, y + 18.5); else text(`${Math.ceil(f * 100)}%`, tx + bw - 8, y + 22.6, low ? '#ffb0a0' : '#ffffff', 6.5, 'right');
   ctx.restore();
 }
 

@@ -16,6 +16,25 @@ const SFX = (() => {
     master = ac.createGain(); master.gain.value = typeof SET !== 'undefined' && SET.fxVol != null ? SET.fxVol : 1; master.connect(main);
     noiseBuf = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
     const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    loadWavs();
+  }
+  // THE ORIGINAL GAMES' FIGHT SOUNDS (2026-12-25, the user: "the games original attack and hit" sounds, "because the game currently
+  // sounds hollow"). assets/sfx, made by tools/build_sfx.py: swings, hits, the critical and the blow a monster lands are Zenonia 1's,
+  // the gun, magic and heavy finishing blow Zenonia 2's, each used where the original program uses it. Until they have loaded
+  // (or if one can't), the made-up sounds below play as before, so a fight is never silent. Old file: _scrapped/2026-12-25_original_sfx.
+  const WAVS = ['swing1', 'swing2', 'swing3', 'hit1', 'hit2', 'hit3', 'crit', 'hurt', 'heavy', 'gun', 'gunbig', 'cast', 'castbig', 'magic'], wav = {}, live = [];
+  let heavyAt = 0;
+  function loadWavs() {
+    for (const n of WAVS) fetch('assets/sfx/' + n + '.wav').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => ac.decodeAudioData(b)).then(b => { wav[n] = b; }).catch(() => {});
+  }
+  // plays one, softer the more are still ringing; at most 7 ring at once (the oldest fades out), so hitting a crowd stays clear. false = not loaded: use the old sound
+  function play(n, vol, vary = 0.03) {
+    if (!wav[n]) return false;
+    const t = ac.currentTime, s = ac.createBufferSource(), g = ac.createGain();
+    s.buffer = wav[n]; s.playbackRate.value = rand(1 - vary, 1 + vary); g.gain.value = vol / (1 + 0.16 * live.length); s.connect(g); g.connect(master); s.start(t);
+    const v = { s, g }; live.push(v); s.onended = () => { const i = live.indexOf(v); if (i >= 0) live.splice(i, 1); };
+    if (live.length > 7) { const o = live.shift(); o.g.gain.setTargetAtTime(0, t, 0.015); o.s.stop(t + 0.08); }
+    return true;
   }
   addEventListener('keydown', e => { init(); if (e.code === 'Digit0' && !e.repeat && !(window.GAME && GAME.menu && GAME.menu.type === 'custom')) toggle(); });
   addEventListener('pointerdown', init);
@@ -117,6 +136,7 @@ const SFX = (() => {
     // bright edge on top, each swing a little different in pitch (one noise sweep before, the same every time)
     swing(heavy) {
       if (!ok('swing', 60)) return;
+      if (play(heavy ? 'swing2' : pick(['swing1', 'swing3']), heavy ? 0.4 : 0.34)) return;
       const v = rand(0.9, 1.1);
       noise(heavy ? 0.22 : 0.14, 'bandpass', (heavy ? 2200 : 2900) * v, (heavy ? 420 : 700) * v, heavy ? 0.46 : 0.32, 0.9);
       noise(heavy ? 0.09 : 0.06, 'highpass', 6500 * v, 3200 * v, heavy ? 0.16 : 0.12, 0.7, 0.012);
@@ -129,7 +149,8 @@ const SFX = (() => {
       // (2026-11-30, the user: "the hit effect doesnt sound impactful", then BUILD IT: more punch. A sharp crack on contact, a deep
       // body thump that falls a long way and rings longer, a wooden knock and a crunchy mid burst; big blows and criticals add a low
       // kick that you feel. Pitch still varies per hit; the Effects volume in Settings sets it all)
-      if (!ok('hit', 30)) return;
+      if (!ok('hit', wav.hit1 ? 45 : 30)) return;
+      if (o.hurtPlayer ? play('hurt', 0.75) : o.crit ? play('crit', 0.95) : o.magic ? play('magic', 0.7) : o.big ? play('heavy', 0.85) : play(pick(['hit1', 'hit2', 'hit3']), 0.8)) { if (o.big && !o.crit) heavyAt = performance.now(); return; }
       const p = o.hurtPlayer ? 0.7 : 1, v = rand(0.92, 1.08);
       noise(0.022, 'highpass', 4200, 2200, 0.55 * p, 0.8);
       tone('sine', (o.big ? 130 : 165) * v, (o.big ? 34 : 44) * v, o.big ? 0.28 : 0.17, 1.0 * p);
@@ -159,10 +180,13 @@ const SFX = (() => {
     horn() { if (ok('horn', 450)) box([659, 659], 0.13, 0.04, 0.45); },   // the car horn: a soft toot-toot, two short E5s (vehsound.js)
     // (2026-12-20, farm idea 2) a whole row of crops is ripe: a soft three-note music-box rise (home.js ripeTick)
     ripeRow() { if (ok('ripeRow', 1500)) box([587, 740, 880], 0.15, 0.04, 0.9); },
-    kill() { if (!ok('kill', 60)) return; tone('sine', 120, 35, 0.35, 0.9); noise(0.3, 'lowpass', 1800, 120, 0.6, 0.7); tone('triangle', 880, 1760, 0.12, 0.15, 0.08); },
+    // (the killing blow: the original's heavy finishing blow under the hit, unless that is what just landed)
+    kill() { if (!ok('kill', 60)) return; if (wav.heavy) { if (performance.now() - heavyAt > 60) play('heavy', 0.55); return; } tone('sine', 120, 35, 0.35, 0.9); noise(0.3, 'lowpass', 1800, 120, 0.6, 0.7); tone('triangle', 880, 1760, 0.12, 0.15, 0.08); },
     dash() { if (!ok('dash', 80)) return; noise(0.18, 'bandpass', 900, 3200, 0.4, 0.9); },
     bow(big) { if (!ok('bow', 60)) return; tone('triangle', big ? 260 : 320, big ? 120 : 150, 0.12, 0.3); noise(0.07, 'highpass', 5000, 2500, 0.3, 1.2); },
-    shot(big) { if (!ok('shot', 60)) return; noise(big ? 0.2 : 0.07, 'lowpass', big ? 1500 : 2600, 180, big ? 0.32 : 0.22, 0.8); tone('sine', big ? 170 : 240, 70, big ? 0.18 : 0.07, big ? 0.26 : 0.16); },   // Ecne's gun: a soft pop, a deeper one for her rocket (ecnegun.js)
+    shot(big) { if (!ok('shot', 60)) return; if (play(big ? 'gunbig' : 'gun', big ? 0.6 : 0.5)) return; noise(big ? 0.2 : 0.07, 'lowpass', big ? 1500 : 2600, 180, big ? 0.32 : 0.22, 0.8); tone('sine', big ? 170 : 240, 70, big ? 0.18 : 0.07, big ? 0.26 : 0.16); },   // Ecne's gun: a soft pop, a deeper one for her rocket (ecnegun.js)
+    // a magician's own attack (combat.js): the original's cast, its bigger one on the last step of the combo
+    mage(big) { if (!ok('cast', 70)) return; if (!play(big ? 'castbig' : 'cast', big ? 0.55 : 0.6)) { last.cast = 0; this.cast(big); } },
     cast(big) { if (!ok('cast', 70)) return; tone('triangle', 330, big ? 990 : 660, 0.22, 0.25); noise(0.2, 'bandpass', 1200, 5000, 0.2, 2); },
     // the pachinko summon (pachinko.js)
     // (2026-12-05, option A "Music box cabinet", see the helpers above)
@@ -204,7 +228,7 @@ const SFX = (() => {
       noise(0.07, 'highpass', 8000, 3000, 0.55);
       tone('triangle', 1320, 1980, 0.22, 0.14, 0.02); tone('sine', 2640, 2640, 0.3, 0.08, 0.05);
     },
-    hurt() { if (!ok('hurt', 120)) return; tone('sawtooth', 220, 90, 0.16, 0.2); },
+    hurt() { if (wav.hurt || !ok('hurt', 120)) return; tone('sawtooth', 220, 90, 0.16, 0.2); },
     // a failed fusion: broken = a glassy crack, tinkling shards and a sad falling "wah-wah"; protected = a shield's
     // chime and a gentle two-note fall
     fusionFail(prot) {

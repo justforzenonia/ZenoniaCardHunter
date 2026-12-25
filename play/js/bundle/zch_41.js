@@ -1220,7 +1220,7 @@ function omgClock(game, dt) {
 function omgProfile(pr) {
   const deck = new Set(pr.deck || []), T0 = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0), tier = clamp(T0.length ? Math.max(...T0) : 0, 0, 9);
   const P = randomProfile(OMG.cls, tier); P.lv = pr.lv || 1; P.look = Object.assign({}, P.look, { name: OMG.short });
-  const cs = ['kibomb', 'spiritcannon', pick(SPECIES_IDS.filter(id => { const s = SPECIES[id]; return s.spell && !s.arcana && !s.npc && s.spell.sx !== 'legion' && id !== 'merc'; }))].map(sp => makeCard(sp, tier));
+  const cs = ['kibomb', 'spiritcannon', 'onechance'].map(sp => makeCard(sp, tier));
   P.cards.push(...cs); P.deck = cs.map(c => c.uid); P.spells = cs.map(c => c.uid);
   return P;
 }
@@ -1554,6 +1554,7 @@ function omkCard(a, p, B, d, busy) {
     let v = 0;
     if (sp.sx === 'cannon') v = lane && hit && d > 58 && d < 190 ? (busy ? 5 : d > 90 ? 3 : 0) : 0;
     else if (sp.sx === 'kibomb') v = hit && d < 220 ? (busy && d > 50 ? 6 : d > 125 ? 4 : 0) : 0;
+    else if (sp.sx === 'onechance') v = a.chance && a.chance.left > 0 ? 0 : d > 54 || busy ? 5 : 0;   // (his gold cards, whenever none are up)
     else if (sp.sup) v = sp.sup.now === 'hp' ? (a.hp < a.maxHp * 0.55 && d > 70 ? 4 : 0) : d > 80 ? 2 : 0;
     else if (hit) switch (sp.arch) {
       case 'nova': v = d < 44 ? 4 : 0; break;

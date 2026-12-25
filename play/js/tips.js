@@ -30,7 +30,7 @@ const TIPS = {
   chain: ['CARD CHAIN', 'Two cards cast close together chain: the first card always leaves its element on what it hit, so the second can react with it, and it hits harder. A third card in time finishes the chain for a big hit and some MP back. Melee hits keep the chain going.'],
   rally: ['RALLY', 'That hit dropped you low, so your hero steadied: a moment where nothing can hurt you and a little HP back. It rests for a minute and a half before it can happen again, so step back and catch your breath.'],
   map:      ['JOURNEY MAP', 'Press M for the journey map: every area and Guardian on the road west.'],
-  guardian: ['GUARDIAN', 'Each zone ends with a Guardian. Defeat it to break the seal and open the road onward.'],
+  guardian: ['GUARDIAN', 'A Guardian blocks the road at the end of each land. You can only hurt it with the right level AND its Seal Key: the sign over it shows what is missing.'],
   rift:     ['SURVIVAL RIFT', 'Monsters pour in — survive for 30 seconds to be sent back with a rich reward.'],
   cave:     ['BLACK HOLE', 'The black hole eats monsters to rank up. Step into its core: one boss of that rank guards a huge hoard.'],
   hole:     ['A BLACK HOLE OPENED', 'It drags nearby monsters in and ranks up with every one it swallows — the higher its rank, the stronger its boss and the bigger its hoard. It closes after 3 minutes.'],

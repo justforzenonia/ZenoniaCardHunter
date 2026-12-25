@@ -106,7 +106,7 @@ function omgClock(game, dt) {
 function omgProfile(pr) {
   const deck = new Set(pr.deck || []), T0 = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0), tier = clamp(T0.length ? Math.max(...T0) : 0, 0, 9);
   const P = randomProfile(OMG.cls, tier); P.lv = pr.lv || 1; P.look = Object.assign({}, P.look, { name: OMG.short });
-  const cs = ['kibomb', 'spiritcannon', pick(SPECIES_IDS.filter(id => { const s = SPECIES[id]; return s.spell && !s.arcana && !s.npc && s.spell.sx !== 'legion' && id !== 'merc'; }))].map(sp => makeCard(sp, tier));
+  const cs = ['kibomb', 'spiritcannon', 'onechance'].map(sp => makeCard(sp, tier));
   P.cards.push(...cs); P.deck = cs.map(c => c.uid); P.spells = cs.map(c => c.uid);
   return P;
 }

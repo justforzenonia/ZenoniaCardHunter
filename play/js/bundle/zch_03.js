@@ -497,10 +497,10 @@ function cardName(c) {
 function cardPassives(c) {
   if (c.fusion) return c.fusion.flatMap(cardPassives);   // a fused card carries every passive of the cards merged into it, at full strength
   if (SPECIES[c.sp].sigs) return SPECIES[c.sp].sigs.map(([id, trait]) => ({ id, tier: c.tier, mul: c.sun ? 1.25 : 1, trait }));   // (the Ki Bomb carries five)
-  return [{ id: SPECIES[c.sp].sig, tier: c.tier, mul: c.sun ? 1.25 : 1, trait: SPECIES[c.sp].trait }];   // (c.sun: a Sunforged card, trials.js)
+  return [{ id: SPECIES[c.sp].sig, tier: c.tier, mul: c.sun ? 1.25 : 1, trait: SPECIES[c.sp].trait, note: SPECIES[c.sp].note }];   // (c.sun: a Sunforged card, trials.js)
 }
 // a support card at its rank: the amount, how it reads in full, and the short form that takes the place of power on the card
-const supportAt = (S, t) => { const r = S.v * (1 + t * 0.1), v = r < 10 ? Math.round(r * 10) / 10 : Math.round(r); return { v, text: `${S.fmt(v, S.secs)}${SUPPORT_ALSO(S.also)}`, stat: `${S.sign}${v}${S.unit}` }; };
+const supportAt = (S, t) => { const r = S.v * (S.flat ? 1 : 1 + t * 0.1), v = r < 10 ? Math.round(r * 10) / 10 : Math.round(r); return { v, text: `${S.fmt(v, S.secs)}${SUPPORT_ALSO(S.also)}`, stat: `${S.sign}${v}${S.unit}` }; };
 const spellPow = sp => sp.stat || sp.power;   // what a card shows as its strength
 function cardSpell(c) {
   if (c.fusion) return null;
@@ -1610,7 +1610,7 @@ const duelFoes = (a, o) => !!(a && o && a !== o && a.duelLive && o.duelLive && a
 function enemiesOf(world, a) { return world.actors.filter(o => (o.team !== a.team || duelFoes(a, o)) && !o.dead && (o.kind === 'player' || o.kind === 'monster')); }
 function nearestEnemy(world, a, maxD = 999) {
   let best = null, bd = maxD;
-  for (const o of enemiesOf(world, a)) { const d = dist(a, o); if (d < bd) { bd = d; best = o; } }
+  for (const o of enemiesOf(world, a)) { if (a.ally && o.ward && o.guardian != null) continue; const d = dist(a, o); if (d < bd) { bd = d; best = o; } }   // (a partner leaves a warded Guardian alone: guardsign.js)
   return best;
 }
 
@@ -1663,7 +1663,7 @@ const critRoll = pct => pct > 0 && Math.random() * 100 < pct;
 function dealDamage(world, att, def, opts) {
   if (def.heroPartner) def.dojoGuard = !!world.dojoRoom;   // (sparring never costs you your partner)
   if (def.state === 'dashing' && !def.dodged) { def.dodged = true; floatText(world, def.x, def.y - 40, 'DODGE', '#9fe8ff', 9); }
-  if (def.ward && att && att.kind === 'player' && !(def.wardT > 0)) { def.wardT = 900; floatText(world, def.x, def.y - 60, def.wardWhy ? `WARDED — ${def.wardWhy}` : 'WARDED', '#d8b8ff', 9); }
+  if (def.ward && att && att.kind === 'player' && !(def.wardT > 0)) { def.wardT = 900; if (def.guardian != null) gwHit(world, att, def); else floatText(world, def.x, def.y - 60, def.wardWhy ? `WARDED — ${def.wardWhy}` : 'WARDED', '#d8b8ff', 9); }
   if (def.dead || def.invuln > 0 || def.devGod || def.ward || def.state === 'down' || (def.state === 'air' && def.hp <= 0)) return false;   // (devGod: OmegaKingX's god mode)
   if (world.animals && !def.animalBody) (world.fray = world.fray || []).push({ x: def.x, y: def.y, t: performance.now() });   // a fight here: the herds nearby bolt (animals.js)
   if (def.ghalo && typeof guardianBlock === 'function' && guardianBlock(world, att, def, opts)) return false;   // the Guardian Halo takes the hit and answers it (layerswords.js)
@@ -1708,7 +1708,7 @@ function dealDamage(world, att, def, opts) {
         return true;
       }
       let dmg = opts.base * (opts.spell ? GUARD.spell : opts.crush ? GCRUSH.soak : GUARD.melee) * 100 / (100 + (def.def || 0) * totemDef(def) * 4);
-      dmg = Math.max(1, Math.round(dmg * (rankedOn(world) ? RANKED_RULES.dmg : 1)));
+      dmg = Math.max(1, Math.round(dmg * (rankedOn(world) ? RANKED_RULES.dmg : 1))); if (def.chance || def.sup) dmg = oneSoft(def, dmg);
       def.hp = Math.max(def.dojoGuard || def.duelLive ? 1 : 0, def.hp - dmg); if (def.dummy) dummyHit(world, def, dmg);   // (a guard can't save you from a blow you can't afford; only Dojo sparring stops at 1 HP)
       floatText(world, def.x, def.y - 34, opts.crush ? `${dmg} CRUSHED` : `${dmg} BLOCK`, opts.crush ? '#ff8a6a' : '#9fd8ff', 9);
       impactBurst(world, hx, hy, '#9fd8ff', 6, tx || 1, ty);
@@ -1721,6 +1721,7 @@ function dealDamage(world, att, def, opts) {
   }
   const P = def.passives || {}, AP = att.passives || {};
   if ((P.evade && Math.random() * 100 < P.evade) || (def.smokeT > 0 && Math.random() < 0.5)) { floatText(world, def.x, def.y - 34 - def.z, 'MISS', '#9fd3ff'); return true; }
+  if (def.chance && def.chance.left > 0 && !def.driving) { oneStop(world, def, att); return false; }   // I JUST NEED 1 CHANCE!: one of its five hits takes this one (onechance.js)
   let dmg = opts.base;
   dmg *= 1 + (AP.brutal || 0) / 100;
   if (att.buffAtk > 0) dmg *= 1.25;
@@ -1772,8 +1773,10 @@ function dealDamage(world, att, def, opts) {
   if (rankedOn(world)) dmg = Math.max(1, Math.round(dmg * RANKED_RULES.dmg));   // (ranked rules: after every cap, so a blow lands for 5% of what it would)
   if (typeof netPartyScale === 'function') dmg = netPartyScale(att, def, dmg);   // online co-op: a bigger party, tougher monsters (netparty.js)
   if (def.driving && typeof vehShieldHit === 'function') { vehShieldHit(world, def, dmg); impactBurst(world, def.x, def.y - 14, '#8fd8ff', 6, 1, 0); return true; }   // at the wheel: the car's shield takes the whole blow, the hero doesn't even flinch (vehicles.js)
+  if (def.chance || def.sup) dmg = oneSoft(def, dmg);   // (half for a while after its five hits are used: onechance.js)
   if (def.chiOn && dmg > 0) kiAdd(def, CHI.hurt, true);   // (a hit your shield soaks up feeds the Ki too)
   if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; if (ab) floatText(world, def.x, def.y - 44 - def.z, '-' + ab + ' shield', '#9fd3ff', 8); }
+  if (def.gc) dmg = gcLast(world, def, dmg);   // (the Great Constellation's Moon Veil and Iron Will: constellation.js)
   def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg);
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
   if (def.pet && !def.heroPartner && !def.netOf && typeof petBowlGuard === 'function') petBowlGuard(world, def);
@@ -1844,7 +1847,7 @@ function dealDamage(world, att, def, opts) {
   def.vibUntil = performance.now() + stop * HIT_STOP + 90;
   if (att.kind === 'player' || def.kind === 'player') world.shake = Math.max(world.shake, crit ? 3.5 : big ? 2.6 : def.kind === 'player' ? 2.2 : 1.4);
   if (typeof SFX !== 'undefined') {
-    SFX.hit({ big, crit, magic: !!opts.spell, hurtPlayer: def.kind === 'player' });
+    SFX.hit({ big, crit, magic: !!opts.spell || att.style === 'mage', hurtPlayer: def.kind === 'player' });
     if (def.kind === 'player') SFX.hurt();
   }
   if (typeof gearWear === 'function') gearWear(world, att, def, dmg);   // gear wears down in fights (durability.js)
@@ -2000,7 +2003,7 @@ function updateActor(world, a, dt, input) {
     s[k].t -= dt; s[k].acc = (s[k].acc || 0) + s[k].dps * dt / 1000;
     // (2026-12-02: a duellist, invasions too, is held at 1 HP by poison and burn as by blows, and that ends the duel; before,
     // a poison tick could take them to 0 and kill them)
-    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d = cr ? d0 * 2 : d0; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); if (typeof dmgTallyTick === 'function') dmgTallyTick(s[k], d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
+    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d1 = cr ? d0 * 2 : d0, d = a.chance || a.sup ? oneSoft(a, d1) : d1; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); if (typeof dmgTallyTick === 'function') dmgTallyTick(s[k], d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
     if (s[k] && s[k].t <= 0) delete s[k];
   }
   // anything left at 0 HP (burn/poison ticks, regen rounding) falls over and dies instead of standing around
@@ -2698,7 +2701,7 @@ function newWorld(bounds) {
 function mageShot(world, a, M) {
   if (a.hitIds.has('shot')) return;
   a.hitIds.add('shot');
-  if (typeof SFX !== 'undefined') SFX.cast(a.anim === 'atk3');
+  if (typeof SFX !== 'undefined') SFX.mage(a.anim === 'atk3');
   const base = a.atk * M.mul * 1.05;
   const tgt = nearestEnemy(world, a, 170);
   if (a.anim === 'atk3') {

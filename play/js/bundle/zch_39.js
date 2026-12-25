@@ -862,6 +862,10 @@ const ORAID = { pay: 2, resumeWait: 12000, take: 6000, takeBrb: 25000, turn: 250
 // turn: each hunter's turn to take it after the one before; quiet: silence shown on screen; line: no answer from the server for this
 // long is this hunter's own signal, and then nobody 'left')
 const OR_BOSS = { id: 'ash', sp: '001', name: 'The Ashen Behemoth', el: 'ice', col: '#5ae8d8', h: 67, scale: 1.9, hp: 60, atk: 0.1 };   // (2026-12-22: 2.4 -> 1.9, the user: "to much on screen")
+// (2026-12-25, raid levels 1 to 10, raidlevel.js: what each level past the first adds to the boss's health, attack and pace)
+const OR_LV = { max: 10, hp: 0.25, atk: 0.15, haste: 0.04 }, orLvX = (k, l) => 1 + OR_LV[k] * (Math.max(1, Math.min(OR_LV.max, l || 1)) - 1);
+// (the same day, the user: "amount of coin gained from level raid increases, base 2 and so on": 2 R at level 1, one more each level, 11 R at level 10)
+const orPay = l => ORAID.pay + Math.max(1, Math.min(OR_LV.max, Math.floor(l) || 1)) - 1;
 const OR_PADS = [[12, 17], [15, 17], [18, 17], [21, 17]];   // (tiles: under ARENA2's two start marks and between them)
 const orPadXY = i => ({ x: OR_PADS[i][0] * T + 8, y: OR_PADS[i][1] * T + 8 });
 // (the arena's start marks: under the pads, two rows further down the pit, the boss five rows above the pads)
@@ -972,7 +976,7 @@ function orEnterRoom(game, rs) {
   w.player = p; w.from = from;
   w.onKill = q => { if (q.oraidBoss) return; onMonsterKill(game, w, q); };
   w.onPlayerDown = () => {};   // (the host falls like anyone: a friend's hand, a Revive Card, or the whole party down)
-  w.oraid = { ph: 'wait', since: performance.now(), ready: {}, pads: { h: 0 }, held: {}, dmg: {}, t0: 0, cd: 0, msgT: 0, rec: null, recT: 0, mergeT: ORAID.mergeEvery };
+  w.oraid = { ph: 'wait', since: performance.now(), ready: {}, pads: { h: 0 }, held: {}, dmg: {}, t0: 0, cd: 0, msgT: 0, rec: null, recT: 0, mergeT: ORAID.mergeEvery, rl: (rs && rs.rl) || 1 };
   // (taken over from a host who left mid-fight: the fight carries on once the party is back, orTakeBoot)
   if (rs && rs.ph === 'fight') { w.oraid.resume = Object.assign({}, rs, { at: performance.now() }); w.oraid.mergeT = 1e9; }
   else if (rs) w.oraid.mergeT = 30000;
@@ -1032,8 +1036,8 @@ function orTick(game, w, dt) {
   }
   if (R.ph === 'wait') {
     // (a lone host looks for a room with more hunters every few seconds and moves into it, so two never wait apart)
-    // (not once a lone hunter's own start is counting down)
-    if (n === 1 && !(R.cd > 0) && !R.go && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
+    // (not once a lone hunter's own start is counting down, nor once they chose a level: others still find their room)
+    if (n === 1 && !(R.cd > 0) && !R.go && !(R.rl > 1) && (R.mergeT -= dt) <= 0) { R.mergeT = ORAID.mergeEvery; orMerge(game, w); }
     const all = n > 0 && heroes.every(h => R.ready[h.pid]);
     if (R.cd > 0) {
       if (!all || n < ORAID.min) { R.cd = 0; orSay(game, 'Someone is not ready · the countdown stops'); }
@@ -1047,7 +1051,7 @@ function orTick(game, w, dt) {
     const p = w.player; if (p && p.dead) { p.label = netName(game.profile); netReviveTick(game, w, p, dt); }
     if (m && (m.dead || m.hp <= 0)) { orWon(game, w, heroes); return; }
     if (heroes.length && heroes.every(h => h.a.dead || h.a.hp <= 0)) { orLost(game, w); return; }
-    if (!R.rage && now - R.t0 > ORAID.enrage && m) { R.rage = true; m.atk *= 2; m.kitHaste = RAID.haste * 1.5; w.flash = { t: 0, dur: 600, col: '#ff5a5a' }; orSay(game, `${OR_BOSS.name} ENRAGES · double damage`); }
+    if (!R.rage && now - R.t0 > ORAID.enrage * orLvX('hp', R.rl) && m) { R.rage = true; m.atk *= 2; m.kitHaste *= 1.5; w.flash = { t: 0, dur: 600, col: '#ff5a5a' }; orSay(game, `${OR_BOSS.name} ENRAGES · double damage`); }
     if ((R.addT -= dt) <= 0 && m) { R.addT = ORAID.adds; orAdds(game, w, m, n); }
   } else if (R.ph === 'won' || R.ph === 'lost') {
     if ((R.backT -= dt) <= 0) orBackToRoom(game, w);
@@ -1102,11 +1106,11 @@ function orStartFight(game, w, heroes, Z) {
   const R = w.oraid, P = orPadXY(0), Q = orPadXY(3), x = (P.x + Q.x) / 2, y = (ARENA2.p1[1] - 4) * T + 8;   // (one row lower than before the arena: clear of the raid's bar)
   orToArena(game, w, heroes);   // (another place: the waiting room stays as it was for after)
   const avgHp = heroes.reduce((s, h) => s + (h.a.maxHp || 100), 0) / Math.max(1, heroes.length);
-  let hp = 0; for (const h of heroes) hp += raidBossHp(h.a, OR_BOSS) * ORAID.hpX;
+  let hp = 0; for (const h of heroes) hp += raidBossHp(h.a, OR_BOSS) * ORAID.hpX * orLvX('hp', R.rl);
   const m = makeMonster(OR_BOSS.sp, 9, x, y);
   Object.assign(m, { boss: true, oraidBoss: true, heavy: true, aggro: true, label: OR_BOSS.name, h: OR_BOSS.h, scale: OR_BOSS.scale, home: { x, y },
-    maxHp: Math.round(hp), atk: avgHp * OR_BOSS.atk * RAID.hit, def: RAID.def, spd: 46, spell: cardSpell({ sp: OR_BOSS.sp, tier: 9 }) });
-  m.hp = m.maxHp; m.ai.cast = 6000; giveKit(m, 'sovereign'); m.label = OR_BOSS.name; m.kitHaste = RAID.haste;
+    maxHp: Math.round(hp), atk: avgHp * OR_BOSS.atk * RAID.hit * orLvX('atk', R.rl), def: RAID.def, spd: 46, spell: cardSpell({ sp: OR_BOSS.sp, tier: 9 }) });
+  m.hp = m.maxHp; m.ai.cast = 6000; giveKit(m, 'sovereign'); m.label = OR_BOSS.name; m.kitHaste = RAID.haste * orLvX('haste', R.rl);
   if (m.passives) delete m.passives.evade;   // (it never dodges: see THE STEADY BOSS below)
   // (2026-12-23, the user: "when boss explodeds it insta kills me": 6 in 10 bosses rolled the Death Burst passive, combat.js kill,
   // which hits for a share of the BOSS's own health. It never has it)
@@ -1120,7 +1124,7 @@ function orStartFight(game, w, heroes, Z) {
     orSay(game, `The fight carries on · ${OR_BOSS.name} at ${Math.round(Z.frac * 100)}%`); orListing(game); return;
   }
   w.flash = { t: 0, dur: 700, col: OR_BOSS.col }; w.shake = 6;
-  orSay(game, `THE GATE OPENS · ${OR_BOSS.name} · ${heroes.length} hunters`);
+  orSay(game, `THE GATE OPENS · ${OR_BOSS.name}${R.rl > 1 ? ` · level ${R.rl}` : ''} · ${heroes.length} hunter${heroes.length > 1 ? 's' : ''}`);
   orListing(game);
 }
 function orAdds(game, w, m, n) {
@@ -1140,14 +1144,14 @@ function orWon(game, w, heroes) {
   // every hunter there: +2 R (ORAID.pay) and the clear time (the friends' in their own save: net.js rewards)
   for (const h of heroes) {
     const dmg = Math.round((R.dmg && R.dmg[h.pid]) || 0);
-    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid });
-    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid } }); }
+    if (h.pid === 'h') orPaid(game, { ms, n: heroes.length, dmg, x: ORAID.hpX, rl: R.rl || 1, fid: R.fid });
+    else { const G = h.G; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, rl: R.rl || 1, fid: R.fid } }); }
   }
   // (2026-12-23, online stability item 7: a hunter whose signal dropped just before the end fought too: their +2 R waits for them)
-  { const M = game.net.mem || {}, now = performance.now(); for (const gid in M) { const Q = M[gid], dmg = Math.round((R.dmg && R.dmg[gid]) || 0); if (!dmg || !Q.rw || now - Q.at > ORAID.padHold) continue; Q.rwSeq = (Q.rwSeq || 0) + 1; Q.rw.push({ n: Q.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, fid: R.fid } }); } }
+  { const M = game.net.mem || {}, now = performance.now(); for (const gid in M) { const Q = M[gid], dmg = Math.round((R.dmg && R.dmg[gid]) || 0); if (!dmg || !Q.rw || now - Q.at > ORAID.padHold) continue; Q.rwSeq = (Q.rwSeq || 0) + 1; Q.rw.push({ n: Q.rwSeq, k: 'orwin', v: { ms, n: heroes.length, dmg, x: ORAID.hpX, rl: R.rl || 1, fid: R.fid } }); } }
   netApi('raidrec', { ms, names, x: ORAID.hpX }).then(r => { R.rec = r; }).catch(() => {});
   w.flash = { t: 0, dur: 900, col: '#ffffff' };
-  orSay(game, `${OR_BOSS.name} FALLS in ${orFmt(ms)} · +${ORAID.pay} R for every hunter`);
+  orSay(game, `${OR_BOSS.name} FALLS in ${orFmt(ms)} · +${orPay(R.rl)} R for every hunter`);
 }
 function orLost(game, w) {
   const R = w.oraid; R.ph = 'lost'; R.backT = ORAID.back; R.solo = orSoloEnd(game);
@@ -1182,11 +1186,12 @@ function orBackToRoom(game, w) {
 // a clear in this player's own save
 function orPaid(game, v) {
   const pr = game.profile, S = orState(pr);
-  pr.rtok = (pr.rtok || 0) + ORAID.pay; S.clears = (S.clears || 0) + 1; const own = v.x === ORAID.hpX, first = !S.best; if (own && (!S.best || v.ms < S.best)) S.best = v.ms;   // (a clear in the room of a host still on the older game, with the small boss, is no record)
+  pr.rtok = (pr.rtok || 0) + orPay(v.rl); S.clears = (S.clears || 0) + 1; const own = v.x === ORAID.hpX, first = !S.best; if (own && (!S.best || v.ms < S.best)) S.best = v.ms;   // (a clear in the room of a host still on the older game, with the small boss, is no record)
  
   orDmgRec(game, v.dmg);
+  const rl = Math.max(1, Math.min(OR_LV.max, v.rl || 1)); S.top = Math.max(S.top || 0, rl);   // (the highest level beaten: raidlevel.js)
   if (typeof bumpStat === 'function') bumpStat('oraids');
-  game.toast(`RAID CLEAR · ${orFmt(v.ms)}${own && !first && v.ms <= S.best ? ' · a new personal best!' : ''} · +${ORAID.pay} R (you have ${pr.rtok})`, '#ffd23f');
+  game.toast(`RAID CLEAR${rl > 1 ? ` · LEVEL ${rl}` : ''} · ${orFmt(v.ms)}${own && !first && v.ms <= S.best ? ' · a new personal best!' : ''} · +${orPay(rl)} R (you have ${pr.rtok})`, '#ffd23f');
   if (game.net && game.net.role === 'guest') saveGame(netMine(game)); else game.save();
 }
 
@@ -1263,7 +1268,7 @@ function orView(game) {
   if (!game) return null; const w = game.world, N = game.net;
   if (N && N.role === 'host' && w && w.oraid) {
     const R = w.oraid, hs = orHeroes(game, w), now = performance.now(), m = w.orBoss;
-    return { ph: R.ph, n: hs.length, pg: Object.fromEntries(hs.map(h => [h.pid, h.G ? (now - (h.G.lastIn || now) > ORAID.quiet ? -1 : (h.G.inp && h.G.inp.pg) || 0) : orLineOk() ? Math.round(N.rtt || 0) : -1])), ready: R.ready, pads: R.pads, names: Object.fromEntries(hs.map(h => [h.pid, h.name])), lv: Object.fromEntries(hs.map(h => [h.pid, h.a.lv || 1])),
+    return { ph: R.ph, rl: R.rl || 1, n: hs.length, pg: Object.fromEntries(hs.map(h => [h.pid, h.G ? (now - (h.G.lastIn || now) > ORAID.quiet ? -1 : (h.G.inp && h.G.inp.pg) || 0) : orLineOk() ? Math.round(N.rtt || 0) : -1])), ready: R.ready, pads: R.pads, names: Object.fromEntries(hs.map(h => [h.pid, h.name])), lv: Object.fromEntries(hs.map(h => [h.pid, h.a.lv || 1])),
       hp: Object.fromEntries(hs.map(h => [h.pid, [Math.max(0, Math.round(h.a.hp)), h.a.maxHp, h.a.dead ? 1 : 0]])), dmg: R.dmg,
       rg: Object.fromEntries(hs.map(h => [h.pid, typeof pearlRg === 'function' ? pearlRg(h.pid === 'h' ? game.profile : h.G && h.G.prof) : 0]).filter(q => q[1])),
       t: R.ph === 'fight' ? now - R.t0 : R.ph === 'won' ? R.won : now - R.since, bh: m ? [Math.max(0, Math.round(m.hp)), m.maxHp] : null, sh: typeof orshView === 'function' ? orshView(m) : null, cd: R.cd, rec: R.rec, won: R.won, me: 'h',
@@ -1306,7 +1311,7 @@ const orHeirOrder = game => netGuestList(game).slice().sort((a, b) => (a.inp && 
     const used = new Set(Object.values(R.pads)); if (pad == null || used.has(pad)) pad = [1, 2, 3, 0].find(i => !used.has(i));
     R.pads[gid] = pad == null ? 1 : pad; R.solo = false;
     const toast = game.toast; game.toast = () => {}; try { base(game, gid, prof); } finally { game.toast = toast; }
-    orSay(game, `${name} dropped in · ${1 + Object.keys(game.net.guests).length} of 4 hunters`);
+    orSay(game, `${name} dropped in · ${1 + Object.keys(game.net.guests).length} of 4 hunters${R.rl > 1 ? ` · raid level ${R.rl}` : ''}`);
     orListing(game); orWarm(game);
   };
 }
@@ -1530,7 +1535,7 @@ function orHud(game, w, now) {
   if (V.ph === 'wait') {
     // the room panel, top centre
     orPanel(VW / 2 - 130, 8, 260, 50);
-    goldText('RAID ROOM', VW / 2, 19, 10, { spacing: 1 });
+    goldText(`RAID ROOM · LEVEL ${V.rl || 1}`, VW / 2, 19, 10, { spacing: 1 });
     const allR = V.n > 0 && pids.every(k => V.ready[k]);
     const line = V.resume ? `The fight carries on when the party is back · ${Math.ceil(V.resume / 1000)} s` : V.cd > 0 ? `The gate opens in ${Math.ceil(V.cd / 1000)}` : V.n >= ORAID.max ? (allR ? 'Everyone is ready' : 'Four hunters · press READY') :
       V.may ? (V.n === 1 ? (allR ? 'You may start alone' : 'Alone · ready up to start') : allR ? `The host may start with ${V.n}` : `${V.n} hunters · ready up to start`) :
@@ -1557,8 +1562,8 @@ function orHud(game, w, now) {
     const clock = V.ph === 'won' ? `CLEAR ${orFmt(V.won)}` : V.ph === 'lost' ? 'LOST' : orFmt(V.t);
     text(clock, bx + BW - 7, 12.5, V.ph === 'won' ? '#ffd23f' : '#ffffff', 8, 'right');
     // (the name, below half the DEBUFFS tag, and the clock share one line; a phone draws small text larger, so the longest pair that fits)
-    const cw = textW(clock, 8), nm = OR_BOSS.name.toUpperCase(), short = nm.replace('THE ', ''), tag = sh && sh[3] && V.ph === 'fight';
-    const fit = (tag ? [[nm, 'DEBUFFS ×2'], [short, 'DEBUFFS ×2'], [short, 'DEBUFF ×2'], ['BEHEMOTH', 'DEBUFFS ×2']] : [[nm, ''], [short, '']]).find(q => textW(q[0], 7) + (q[1] ? textW(q[1], 7) + 6 : 0) + cw + 6 <= bi) || ['BEHEMOTH', tag ? '×2' : ''];
+    const cw = textW(clock, 8), LV = V.rl > 1 ? ` LV ${V.rl}` : '', nm = OR_BOSS.name.toUpperCase() + LV, short = nm.replace('THE ', ''), tag = sh && sh[3] && V.ph === 'fight';
+    const fit = (tag ? [[nm, 'DEBUFFS ×2'], [short, 'DEBUFFS ×2'], [short, 'DEBUFF ×2'], ['BEHEMOTH' + LV, 'DEBUFFS ×2'], ['BEHEMOTH' + LV, '×2']] : [[nm, ''], [short, '']]).find(q => textW(q[0], 7) + (q[1] ? textW(q[1], 7) + 6 : 0) + cw + 6 <= bi) || ['BEHEMOTH' + LV, tag ? '×2' : ''];
     text(fit[0], bx + 7, 12.5, OR_BOSS.col, 7, 'left');
     if (fit[1]) text(fit[1], bx + BW - 13 - cw, 12.5, '#ff9a8a', 7, 'right');
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(bx + 7, 18, bi, 8);
@@ -1760,7 +1765,7 @@ function orTake(game, N, H) {
     if (game.net !== N) return;
     netNote('taking the room over');
     // (what the new host's game carries on from: the boss's health and the clock as this screen last saw them)
-    const V = N.or || {}, rs = { ph: V.ph, frac: V.bh ? V.bh[0] / Math.max(1, V.bh[1]) : 1, t: V.t || 0, names: Object.entries(V.names || {}).filter(e => e[0] !== 'h').map(e => e[1]), dmg: {}, hk: r.hk };
+    const V = N.or || {}, rs = { ph: V.ph, rl: V.rl || 1, frac: V.bh ? V.bh[0] / Math.max(1, V.bh[1]) : 1, t: V.t || 0, names: Object.entries(V.names || {}).filter(e => e[0] !== 'h').map(e => e[1]), dmg: {}, hk: r.hk };
     for (const [k, nm] of Object.entries(V.names || {})) rs.dmg[nm] = (V.dmg && V.dmg[k]) || 0;
     if (typeof nhBeforeTake === 'function') nhBeforeTake(game, N, rs);   // (the whole fight, and this hunter's own rewards: nethand.js)
     try { sessionStorage.setItem('zch_oraid_resume', JSON.stringify(rs)); } catch (e) {}
@@ -1998,7 +2003,7 @@ function rtrSayDraw(m) {
 }
 function rtrPay(game, id) {
   const pr = game.profile, cost = RTR.price[id];
-  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). Each raid boss felled gives ${ORAID.pay} R.`, '#ff9a8a'); return false; }
+  if (rTok(pr) < cost) { rtrSay(game, `Not enough Raid tokens: ${cost} R (you have ${rTok(pr)}). A raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} R, by its level.`, '#ff9a8a'); return false; }
   pr.rtok = rTok(pr) - cost; return true;
 }
 function updateRtrader(game, m) {
@@ -2019,7 +2024,7 @@ function updateRtrader(game, m) {
 }
 function drawRtrader(game, m, now) {
   const pr = game.profile;
-  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid boss you help to fell gives ${ORAID.pay} Raid tokens (R). Everything here costs tokens.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
+  panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} Raid tokens (R), more at higher levels.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
   const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
   rtrSayDraw(m);
 }
@@ -2281,7 +2286,7 @@ function rtrKeyList(pr) {
       ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.22)'; rrect(ctx, x, y, w, 50, 4); ctx.fill();
       if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, w - 1, 49, 4); ctx.stroke(); }
       const ix = x + 14, iy = y + 14;
-      if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
+      if (e.art) e.art(ix, iy); else if (e.icon != null) iconCentered('items', e.icon, ix, iy, 17); else if (e.card) { try { drawCardBack(ix - 7, iy - 10, 14, 20, now, { glow: 'rgba(140,255,180,0.8)', blur: 4 * RES }); } catch (er) {} } else rtrGem(ix, iy, e.col, e.gem);
       text(e.name, x + 30, y + 9, e.col, 8, 'left'); text(e.line, x + 30, y + 20, '#ffffff', 7, 'left');
       wrap(e.desc, w - 14, 7).slice(0, 2).forEach((ln, j) => text(ln, x + 8, y + 32 + j * 9, '#e8e2cf', 7, 'left'));
     });

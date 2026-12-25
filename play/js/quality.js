@@ -8,8 +8,11 @@
 //   1  at most 160 sparks and 40 floating numbers at once, no butterflies, no drifting motes over towns
 //   2  at most 80 sparks and 24 numbers, no cloud shadows, no rings on the water, no dust at the feet
 //   3  at most 40 sparks, no falling snow, leaves or sand, and no colour layers over the lands (zonemood.js, world.js drawGloom)
+// (2026-12-25, lag report QHQ732: AUTO stopped at step 2, and a phone at 9 frames a second was left there. Now a phone still under about
+// 22 frames a second at step 2 goes on to step 3, and stays at least a minute. A look every 90 frames took 10 s at that speed: now every
+// 4 s at most. Frames of 0.4 to 1.5 s count as late too; they were left out)
 // A hot phone (the app tells: MainActivity.java, zchHeat) holds at least step 1, a very hot one step 2.
-const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, lateShare: 0.16, last: 0,
+const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, winMs: 4000, few: 12, slow: 45, t0: 0, lateShare: 0.16, last: 0,
   sparks: [1e9, 160, 80, 40], floats: [1e9, 40, 24, 24], max: 3 };
 if (SET.fx == null) SET.fx = 'full';
 if (SET.autoFx == null) SET.autoFx = true;
@@ -18,16 +21,17 @@ function qlSet() { QL.lv = Math.min(QL.max, Math.max(qlBase(), SET.autoFx ? QL.a
 // one played frame: how long since the one before (menus, loading and a hidden page do not count)
 function qlFrame(now) {
   const G = window.GAME, gap = now - QL.last; QL.last = now;
-  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 400)) return;
+  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; return; }
   const want = SET.fps === 30 ? 33.4 : 16.7;
+  if (!QL.n) QL.t0 = now - gap;
   QL.n++; if (gap > want * 1.55) QL.late++;
-  if (QL.n < QL.win) return;
-  const share = QL.late / QL.n; QL.n = QL.late = 0;
+  if (QL.n < QL.win && (now - QL.t0 < QL.winMs || QL.n < QL.few)) return;
+  const share = QL.late / QL.n, slow = (now - QL.t0) / QL.n > QL.slow; QL.n = QL.late = 0;
   if (share > QL.lateShare) {
     // (down a step; if this comes soon after a step up, the next try up waits twice as long, two minutes at most)
-    if (now - QL.cool > 2500 && QL.auto < 2) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
+    if (now - QL.cool > 2500 && (QL.auto < 2 || (QL.auto === 2 && slow))) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
     QL.calm = 0;
-  } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > QL.hold) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
+  } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > (QL.auto === 3 ? Math.max(60000, QL.hold) : QL.hold)) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
   qlSet();
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { qlFrame(performance.now()); return ef(...a); }; }

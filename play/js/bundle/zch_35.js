@@ -1348,7 +1348,8 @@ function zmoodDraw(key, k, w, cam, now, fast, Z) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   // the colour grade and its edge or shade: one multiply (lighter at night: the night's own veil does the rest)
   ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = k * C.a * (1 - 0.45 * nk);
-  if (B.flat) { ctx.fillStyle = B.flat; ctx.fillRect(0, 0, B.mul.width, B.mul.height); } else ctx.drawImage(B.mul, 0, 0);
+  // (graded: the curse's one layer has it already, curselight.js)
+  if (ZMOOD.graded) {} else if (B.flat) { ctx.fillStyle = B.flat; ctx.fillRect(0, 0, B.mul.width, B.mul.height); } else ctx.drawImage(B.mul, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   // the sun's glow (it fades out through dusk)
   // (1:1 copies of parts of the bakes: no smoothing, so a band's edge takes nothing from its neighbour)
@@ -2341,7 +2342,7 @@ const TIPHOLD = { after: 1500 };
 // TOUCH WORDS (LIST2 items 13 and 12, 2026-11-28, the user: "build it"). On a phone the tips, the UNLOCKED card, the title's
 // rotating tips and the TRY AGAIN / welcome-back cards said "Hold L", "Press V", "Press Z (or the pill on the left)", "X opens
 // the log", "Shift dashes", "Press 5-8": keys a phone does not have. While touch is on (touch.js TOUCH.on) those phrases are
-// said with the phone's own buttons (touch.js: ATTACK (it talks too), DASH, BLOCK, LAYER, POTION, BAG, MAP, MEALS, MORE and its
+// said with the phone's own buttons (touch.js: ATTACK, DASH, BLOCK, LAYER, TALK, POTION, BAG, MAP, MEALS, MORE and its
 // PARTNER, PETS, LOG, TITLES, WORKSHOP, SETS, TOWER, SEASON, BOOK and HUB, and ☰ for the pause menu). Keys named inside a menu
 // ("Tab ▸ STATS ▸ Auto spend (V)") stay: those menus' hint lines are tappable keys on a phone.
 // Item 12: Large text on a phone is about 1.3x (settings.js), so the busiest boxes are kept inside: a line too wide for its card
@@ -2371,9 +2372,9 @@ const TWORDS = { memo: new Map(), minK: 0.86, unlockW: 284, goalW: 304, titleW: 
     [/\bhold V\b/g, 'hold LAYER'],
     [/\bHold V\b/g, 'Hold LAYER'],
     [/\bQ ?\/ ?E ?\/ ?R\b/g, 'the spell buttons'],
-    [/\bPress Enter\b/g, 'Tap ATTACK'],
-    [/\bpress Enter\b/g, 'tap ATTACK'],
-    [/\bEnter beside\b/g, 'ATTACK beside'],
+    [/\bPress Enter\b/g, 'Tap TALK'],
+    [/\bpress Enter\b/g, 'tap TALK'],
+    [/\bEnter beside\b/g, 'TALK beside'],
     [/\bPress M\b/g, 'Tap MAP'],
     [/\(press B\)/g, '(MEALS)'],
     [/\bPress B\b/g, 'Tap MEALS'],

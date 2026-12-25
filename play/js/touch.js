@@ -1,8 +1,8 @@
 'use strict';
 // TOUCH: the game on a phone or tablet. It wakes the first time the screen is touched (or with ?touch=1 in the address) and lays
 // controls over the game, which press the very keys a keyboard would (core.js keys/pressed), so every system just works:
-//   in the world    a joystick on the left to move; on the right ATTACK (it talks, opens and gathers too: tAct), DASH, BLOCK
-//                   (held), LAYER and the three spells. Block and Layer hide until they are unlocked (unlocks.js). The buttons follow rebound keys (settings.js).
+//   in the world    a joystick on the left to move; on the right ATTACK, DASH, BLOCK (held), LAYER, the three spells and TALK
+//                   (Enter). Block and Layer hide until they are unlocked (unlocks.js). The buttons follow rebound keys (settings.js).
 //   on the left     BAG (Tab), MAP (M), MEALS (B) and MORE: partner, pets, log, titles, workshop, sets, tower, season, the hub
 //   top right       MENU (Esc) and full screen
 //   in menus        the joystick moves the choice, OK (Enter) and BACK (Esc); a tap on the screen clicks, as the mouse does
@@ -21,32 +21,9 @@ const tKey = {
   atk: () => tMap().atk[0], dash: () => tMap().dash[0], block: () => (tMap().block || [])[0], layer: () => tMap().layer[0],
   s0: () => tMap().spell[0][0], s1: () => tMap().spell[1][0], s2: () => tMap().spell[2][0],
   chat: () => 'Comma', emote: () => 'Period',
-  ok: () => 'Enter', back: () => 'Escape', menu: () => 'Escape', bag: () => 'Tab', map: () => 'KeyM', meal: () => 'KeyB',
+  talk: () => 'Enter', ok: () => 'Enter', back: () => 'Escape', menu: () => 'Escape', bag: () => 'Tab', map: () => 'KeyM', meal: () => 'KeyB',
   partner: () => 'KeyG', pets: () => 'KeyN', log: () => null, titles: () => 'KeyY', workshop: () => 'KeyZ', sets: () => 'KeyO', tower: () => 'KeyU', season: () => 'KeyP', book: () => 'Minus', hub: () => 'KeyH',
 };
-// ONE BUTTON FOR ATTACK AND TALK (2026-12-24, the user: "talk and attack is the same button action remove talk from phone button
-// layout"): ATTACK presses the attack key, Enter (talk, open, gather, cook, get in), or both:
-//   in town and indoors          Enter alone, as TALK did (in a duel: the attack)
-//   beside a fallen friend       both, held: you fight on while you lift them
-//   out in the world             both while it is quiet; the attack alone in a fight, so no swing ever opens a campfire's menu
-// A fight: a blow given or taken in the last TACT.ms, a monster after you within TACT.chase px, or any within TACT.near.
-const TACT = { ms: 2000, chase: 150, near: 56 };
-function tCalm(G) {
-  const w = G && G.world, p = w && w.player;
-  return !!p && G.scene === 'world' && (w.interior ? !w.dojoRoom && !w.rockCave && !w.rcRuins && !w.rcFight : !w.cave && !w.rift && typeof inTown === 'function' && inTown(p.x));
-}
-function tFighting(w, p) {
-  if (p.duelLive || (p.fightLast && performance.now() - p.fightLast < TACT.ms)) return true;
-  return w.actors.some(a => a.kind === 'monster' && !a.dead && !a.remove && !a.ally && !a.pet && Math.hypot(a.x - p.x, a.y - p.y) < (a.chasing || a.boss ? TACT.chase : TACT.near));
-}
-function tAct() {
-  const G = window.GAME, atk = tKey.atk(), w = G && G.world, p = w && w.player;
-  if (!p || G.scene !== 'world' || G.menu) return [atk];
-  if (tCalm(G) && !p.duelLive) return ['Enter'];
-  if (w.dojoRoom && !w.dojo) return [atk, 'Enter'];
-  if (G.net && typeof netNearDowned === 'function' && netNearDowned(G, w)) return [atk, 'Enter'];
-  return tFighting(w, p) ? [atk] : [atk, 'Enter'];
-}
 // taps on the game itself click, as the mouse does (core.js listens for mouse events only)
 // ONE TAP, ONE CLICK (2026-11-08): after a touch a phone also sends a pretend mouse click (~300 ms later), which core.js counted as a
 // second click, so toggles on the phone flipped open and straight shut (the user saw ALL STATS / passives "go in and out").
@@ -393,12 +370,12 @@ function touchOn() {
   // a button: held keys stay down while the finger is on it
   const btn = (id, label, css, opts = {}) => {
     const b = document.createElement('div'); b.className = 'b' + (opts.sq ? ' sq' : ''); b.innerHTML = label; b.dataset.id = id; Object.assign(b.style, css); tc.appendChild(b);
-    let codes = [];
+    let code = null;
     // (opts.pass, 2026-11-27, improvement list E6: OK and BACK in a menu hand a tap that lands on the menu's own button, or on a key
     // named in a hint, through to the game, so they never cover what is under them)
     if (opts.pass) b.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && opts.pass(P)) { e.preventDefault(); e.stopImmediatePropagation(); tCanvasTap(P.x, P.y); } });
-    b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} end(); codes = opts.keys ? opts.keys() : [(tKey[id] || (() => null))()].filter(Boolean); const mine = codes; mine.forEach(tDown); b.classList.add('on'); if (opts.tap) { setTimeout(() => mine.forEach(tUp), 60); } });
-    const end = () => { codes.forEach(tUp); codes = []; b.classList.remove('on'); };
+    b.addEventListener('pointerdown', e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (_) {} code = (tKey[id] || (() => null))(); tDown(code); b.classList.add('on'); if (opts.tap) { setTimeout(() => tUp(code), 60); } });
+    const end = () => { if (code) tUp(code); code = null; b.classList.remove('on'); };
     b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end); b.addEventListener('lostpointercapture', end);
     TOUCH.ends.push(end);   // (E15: let go when the game goes to the background)
     return b;
@@ -415,22 +392,21 @@ function touchOn() {
   // phone with a camera cut-out on the right every button nearer the edge than the cut-out was pushed to the same line and they
   // stacked. Now each keeps its own distance from the safe edge: v + the inset.)
   const R = (v, b, w) => ({ right: `calc(${v}px + env(safe-area-inset-right, 0px))`, bottom: `calc(${b}px + var(--sb, 0px))`, width: w + 'px', height: w + 'px' });
-  // a button d px wide, r px out from the middle of ATTACK, deg up from its left
-  const ARC = (r, deg, d) => { const t = deg * Math.PI / 180; return R(Math.round(64 + r * Math.cos(t) - d / 2), Math.round(66 + r * Math.sin(t) - d / 2), d); };
   // (2026-12-24, the user: the bag picture and the three dots "look ugly, revert it back to original": BAG and MORE are words again, as
   // they were; MAP and MEALS keep their pictures. Later that day the user made a backpack of their own with Gemini: BAG shows it. TX: a word button's place, L: a picture's)
   const TX = (top, w = 62) => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: w + 'px', height: '30px' });
   const L = top => ({ left: 'max(8px, env(safe-area-inset-left))', top: `calc(var(--ct, 0px) + ${top}px)`, width: '65px', height: '33px', boxSizing: 'border-box', background: '' });   // (a column down the left edge, clear of the HUD panels)
   const ui = {
-    // (2026-12-24, the user: "tiddy up the lay out now that its less amount of buttons": two even arcs round ATTACK, whose middle
-    // stands 64 px from the right and 66 from the bottom: DASH, LAYER, BLOCK 84 px out, then the spells and POTION 143 px out)
-    atk: btn('atk', 'ATTACK', R(22, 24, 84), { keys: tAct }),
-    dash: btn('dash', 'DASH', ARC(84, 0, 56)), layer: btn('layer', 'LAYER', ARC(84, 45, 56)), block: btn('block', 'BLOCK', ARC(84, 90, 56)),
-    s0: btn('s0', '', ARC(143, 0, 46)), s1: btn('s1', '', ARC(143, 30, 46)), s2: btn('s2', '', ARC(143, 60, 46)),   // (LIST2 item 14: the card's own picture, below)
+    atk: btn('atk', 'ATTACK', R(22, 24, 84)),
+    dash: btn('dash', 'DASH', R(118, 22, 58)),
+    block: btn('block', 'BLOCK', R(22, 120, 58)),
+    layer: btn('layer', 'LAYER', R(118, 92, 54)),
+    s0: btn('s0', '', R(186, 22, 46)), s1: btn('s1', '', R(184, 76, 46)), s2: btn('s2', '', R(176, 130, 46)),   // (LIST2 item 14: the card's own picture, below)
+    talk: btn('talk', 'TALK', R(90, 158, 50), { tap: true }),
     ok: btn('ok', 'OK', R(22, 40, 70), { tap: true, pass: tPassOK }), back: btn('back', 'BACK', R(108, 24, 58), { tap: true, pass: tPassOK }),
     // POTION (2026-11-27, improvement list E7): the P key's quick potion; shows in a fight while a potion is in the bag
     // (2026-12-24, the user: "have the option to move the potion button around or get rid of it with a small x": below, tPotion)
-    potion: btn('potion', '', ARC(143, 90, 42)),
+    potion: btn('potion', '', R(240, 158, 42)),
     menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }, { sq: true, tap: true }),
     bag: btn('bag', '', L(94), { sq: true, tap: true }), map: btn('map', '', L(129), { sq: true, tap: true }),
     meal: btn('meal', '', L(164), { sq: true, tap: true }), more: null,
@@ -457,7 +433,7 @@ function touchOn() {
   // (SET.potAt: the button's middle as a share of the screen); the small x takes it away (SET.potHide), MORE > POTION brings it back
   const tPotion = TOUCH.potion = { id: null, moved: false, hold: 380, slop: 12 };
   tPotion.place = () => {
-    const A = SET.potAt, s = ui.potion.style, z = parseFloat(tc.style.zoom) || 1; if (!A) { Object.assign(s, { left: '', top: '' }, ARC(143, 90, 42)); return; }
+    const A = SET.potAt, s = ui.potion.style, z = parseFloat(tc.style.zoom) || 1; if (!A) { Object.assign(s, { left: '', top: '' }, R(240, 158, 42)); return; }
     const w = innerWidth / z, h = innerHeight / z, x = Math.max(4, Math.min(w - 46, A.x * w - 21)), y = Math.max(10, Math.min(h - 50, A.y * h - 21));
     Object.assign(s, { right: 'auto', bottom: 'auto', left: x + 'px', top: y + 'px', width: '42px', height: '42px' });
   };
@@ -557,11 +533,13 @@ function touchOn() {
   const tick = () => {
     const G = window.GAME, play = G && !G.menu && (G.scene === 'world' || G.scene === 'arena'), pr = G && G.profile;
     const open = id => (typeof unlocked === 'function' && pr ? unlocked(pr, id) : true);
-    // a peaceful place (town, a house; not the dojo or a rock cave): ATTACK talks there (tAct), and the spells, block and Layer,
-    // which do nothing there, are away. 2026-11-08
-    const calm = play && tCalm(G) && !G.world.player.duelLive;
-    show(ui.atk, play); for (const id of ['s0', 's1', 's2']) show(ui[id], play && !calm); show(ui.dash, play);
+    // a peaceful place (town, a house; not the dojo or a rock cave): the attack keys only talk there, so the phone shows TALK
+    // alone instead of an ATTACK that does the same thing (and spells, block and Layer, which do nothing there). 2026-11-08
+    const w = G && G.world, hp = w && w.player, calm = play && G.scene === 'world' && !!hp && (w.interior ? !w.dojoRoom && !w.rockCave && !w.rcRuins && !w.rcFight : !w.cave && !w.rift && typeof inTown === 'function' && inTown(hp.x));
+    for (const id of ['atk', 's0', 's1', 's2']) show(ui[id], play && !calm); show(ui.dash, play);
     show(ui.block, play && !calm && open('block')); show(ui.layer, play && !calm && open('layer'));
+    show(ui.talk, play && G.scene === 'world');
+    if (ui.talk._calm !== calm) { ui.talk._calm = calm; Object.assign(ui.talk.style, calm ? R(22, 24, 84) : R(90, 158, 50)); ui.talk.style.fontSize = calm ? '15px' : ''; }   // (in town TALK sits where ATTACK is, big, under the thumb)
     for (const id of ['bag', 'map', 'meal', 'more']) show(ui[id], play && G.scene === 'world');
     // (2026-12-01, the user picked "fade in fights" for the buttons down the left: in a fight or on the move they fade to about a
     // third, still tappable, and come back after a moment standing still: hud.js sideFadeAlpha)

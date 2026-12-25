@@ -41,7 +41,7 @@ function drawLog(game, m, now) { panelMenu(m, { title: 'LOG', tabs: GLOG.tabs, r
 const BUFF_CHIP = { x: 6, y: 78, w: 104, h: 11, gap: 2, warn: 3000 };
 function drawBuffChips(game) {
   const w = game.world, p = w && w.player; if (!p || !p.sup || !p.sup.length || game.menu) return;
-  const B = BUFF_CHIP, L = p.sup.slice().sort((a, b) => a.t - b.t), P = partnerOf(game.profile), top = game.profile.rested ? 112 : P && !P.dead ? 98 : B.y;   // (below the partner card and Well Rested)
+  const B = typeof TOUCH !== 'undefined' && TOUCH.on ? Object.assign({}, BUFF_CHIP, { x: 62 }) : BUFF_CHIP, L = p.sup.slice().sort((a, b) => a.t - b.t), P = partnerOf(game.profile), top = game.profile.rested ? 112 : P && !P.dead ? 98 : B.y;   // (below the partner card and Well Rested)
   L.forEach((b, i) => {
     const y = top + i * (B.h + B.gap), k = Math.max(0, b.t / b.max), low = b.t < B.warn, a = low ? 0.6 + 0.4 * Math.sin(performance.now() / 90) : 1;
     ctx.save(); ctx.globalAlpha = a;

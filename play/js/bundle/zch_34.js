@@ -32,7 +32,7 @@ const SHORE = {
     // (2026-11-30, the user: "can we add layer and fusion on that list": Layer here on the beach, Fusion at the fountain in town)
     { id: 'layer', t: 'Transcend (V), pick two spells (Q, E), then V again', tt: 'LAYER, tap two spell cards, then LAYER again' },
     { id: 'big', t: 'Defeat the Giant Puddle Slime (block with L)', tt: 'Defeat the Giant Puddle Slime (BLOCK)' },
-    { id: 'shrine', t: 'Pray at the goddess statue (Enter)', tt: 'Pray at the goddess statue (ATTACK)' },
+    { id: 'shrine', t: 'Pray at the goddess statue (Enter)', tt: 'Pray at the goddess statue (TALK)' },
   ],
   calm: [['006', 28, 25], ['006', 33, 21], ['li_010', 45, 28], ['li_010', 50, 22], ['006', 30, 32]],   // (on the open sand, beachmap.js)
 };
@@ -247,7 +247,7 @@ function bsPray(game) {
   const r = base(w, now, items), p = w && w.player, P = bsShrinePos();
   if (p && P && w.overworld && !w.interior && Math.hypot(P.x - p.x, P.y - p.y) < 110) items.push({ y: P.y + 40, draw: () => {
     worldTag([['Goddess Statue', '#ffe08a', 7.5]], P.x, P.y - 112);
-    if (bsNearShrine(w) && !(window.GAME && GAME.menu)) text(bsTouch() ? 'ATTACK: pray' : 'Enter: pray', P.x, P.y + 10, '#ffe9a8', 7.5);
+    if (bsNearShrine(w) && !(window.GAME && GAME.menu)) text(bsTouch() ? 'TALK: pray' : 'Enter: pray', P.x, P.y + 10, '#ffe9a8', 7.5);
   } });
   return r;
 }; }

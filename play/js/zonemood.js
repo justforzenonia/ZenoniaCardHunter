@@ -137,7 +137,8 @@ function zmoodDraw(key, k, w, cam, now, fast, Z) {
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
   // the colour grade and its edge or shade: one multiply (lighter at night: the night's own veil does the rest)
   ctx.globalCompositeOperation = 'multiply'; ctx.globalAlpha = k * C.a * (1 - 0.45 * nk);
-  if (B.flat) { ctx.fillStyle = B.flat; ctx.fillRect(0, 0, B.mul.width, B.mul.height); } else ctx.drawImage(B.mul, 0, 0);
+  // (graded: the curse's one layer has it already, curselight.js)
+  if (ZMOOD.graded) {} else if (B.flat) { ctx.fillStyle = B.flat; ctx.fillRect(0, 0, B.mul.width, B.mul.height); } else ctx.drawImage(B.mul, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   // the sun's glow (it fades out through dusk)
   // (1:1 copies of parts of the bakes: no smoothing, so a band's edge takes nothing from its neighbour)

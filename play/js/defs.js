@@ -494,10 +494,10 @@ function cardName(c) {
 function cardPassives(c) {
   if (c.fusion) return c.fusion.flatMap(cardPassives);   // a fused card carries every passive of the cards merged into it, at full strength
   if (SPECIES[c.sp].sigs) return SPECIES[c.sp].sigs.map(([id, trait]) => ({ id, tier: c.tier, mul: c.sun ? 1.25 : 1, trait }));   // (the Ki Bomb carries five)
-  return [{ id: SPECIES[c.sp].sig, tier: c.tier, mul: c.sun ? 1.25 : 1, trait: SPECIES[c.sp].trait }];   // (c.sun: a Sunforged card, trials.js)
+  return [{ id: SPECIES[c.sp].sig, tier: c.tier, mul: c.sun ? 1.25 : 1, trait: SPECIES[c.sp].trait, note: SPECIES[c.sp].note }];   // (c.sun: a Sunforged card, trials.js)
 }
 // a support card at its rank: the amount, how it reads in full, and the short form that takes the place of power on the card
-const supportAt = (S, t) => { const r = S.v * (1 + t * 0.1), v = r < 10 ? Math.round(r * 10) / 10 : Math.round(r); return { v, text: `${S.fmt(v, S.secs)}${SUPPORT_ALSO(S.also)}`, stat: `${S.sign}${v}${S.unit}` }; };
+const supportAt = (S, t) => { const r = S.v * (S.flat ? 1 : 1 + t * 0.1), v = r < 10 ? Math.round(r * 10) / 10 : Math.round(r); return { v, text: `${S.fmt(v, S.secs)}${SUPPORT_ALSO(S.also)}`, stat: `${S.sign}${v}${S.unit}` }; };
 const spellPow = sp => sp.stat || sp.power;   // what a card shows as its strength
 function cardSpell(c) {
   if (c.fusion) return null;

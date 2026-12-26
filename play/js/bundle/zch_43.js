@@ -764,7 +764,7 @@ window.zchHeat = n => { QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
 // ---- what each step leaves out
 {
   const skip = (at, fn) => function (...a) { return QL.lv >= at ? undefined : fn.apply(this, a); };
-  drawButterflies = skip(1, drawButterflies);
+  // (the towns' butterflies ask QL.lv themselves, world.js: skipping all of it hid the golden butterfly)
   if (typeof drawTownAir === 'function') drawTownAir = skip(1, drawTownAir);
   drawCloudShadows = skip(2, drawCloudShadows); drawRipples = skip(2, drawRipples);
   // (2026-12-25, the user: caves showed as a plain wall you could walk through: skipping all of drawDust took the cave mouths, spikes and

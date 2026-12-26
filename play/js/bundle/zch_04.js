@@ -3598,7 +3598,9 @@ function drawDust(world, now) {
 // faint shadow under them; they fade at dusk. Each lives in a 150 px cell of the map that has one (a quarter of them), so they
 // stay put as the camera moves. Just for the calm: they never touch anything.
 const BFLY = { cell: 150, cols: ['#fff6e0', '#ffe27a', '#ffc0dc', '#b8e4ff', '#d8c0ff'] };
+// (quality.js step 1 leaves these out. Asked here: the golden butterfly you can catch, wildfinds.js, is drawn through it too)
 function drawButterflies(world, cam, now) {
+  if (typeof QL !== 'undefined' && QL.lv >= 1) return;
   const pr = window.GAME && GAME.profile, day = 1 - (typeof nightK === 'function' ? nightK(pr) : 0); if (day <= 0.05 || !cam) return;
   const C = BFLY.cell, x0 = Math.floor((cam.x - 20) / C), x1 = Math.floor((cam.x + WVW + 20) / C), y0 = Math.floor((cam.y - 20) / C), y1 = Math.floor((cam.y + WVH + 20) / C);
   for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {

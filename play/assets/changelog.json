@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225194640",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "The golden butterfly in the Wilds can be seen again on Medium and Low effects."
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225193732",
    "items": [
     {

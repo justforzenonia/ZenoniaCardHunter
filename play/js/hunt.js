@@ -9,8 +9,11 @@
 const huntPause = (id, title, sub, col, after, open) => { pauseRowAdd({ id, title, sub, col }, [{ after }, { after: 'journal' }]); const up = updatePause; updatePause = (game, m, dt) => { if (!m.view) { const i = pauseRowIdx(id); if (i >= 0) { const B = PAUSE_BTN(i), k = navInput(); if ((m.cur === i && k.ok) || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; game.closeMenu(); open(game); return; } } } return up(game, m, dt); }; };
 
 // ==== R35: AUTO
-const AUTO = { on: false, box: { x: 83, y: VH - 42, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0 };
-const autoOk = g => tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
+// (2026-12-26, the user: "auto overlaps pet icon": it sat on the pet's button and on the phone's stick. Now above the pet and the level slot, clear of both)
+const AUTO = { on: false, box: { get x() { return TOUCH.on ? 150 : 102; }, y: VH - 82, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0 };
+// (2026-12-26, the user: "auto is unlocked after 1 regression i want people to play normal first play through")
+const autoOpen = g => !!(g && rgOn(g.profile));
+const autoOk = g => autoOpen(g) && tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
 const autoFoe = (w, p) => { let b = null, bd = AUTO.see; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || (a.guardian && !a.chasing)) continue; const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.chasing ? 0.7 : 1); if (d < bd) { bd = d; b = a; } } return b; };
 const autoLoot = (w, p) => { let b = null, bd = 130; for (const d of w.drops || []) { if (d.taken || !['card', 'gear', 'coin', 'item'].includes(d.kind)) continue; const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < bd) { bd = k; b = d; } } return b; };
 function autoSet(g, on, why) { AUTO.on = on; AUTO.D = {}; AUTO.lost = 0; if (why) g.toast(why, on ? '#a8f0b0' : '#c9c1a8'); }
@@ -29,7 +32,7 @@ function autoInput(g, w, p, inp, dt) {
 }
 { const base = stepWorld; stepWorld = (w, dt, inputFor) => { const g = window.GAME; if (!AUTO.on || !g || w !== g.world || !autoOk(g)) return base(w, dt, inputFor); return base(w, dt, a => (a === w.player && a.duelLive !== true ? autoInput(g, w, a, inputFor(a) || NO_INPUT, dt) : inputFor(a))); }; }
 function autoDraw(g, now) { const B = AUTO.box, on = AUTO.on; rgPlate(B.x, B.y, B.w, B.h, on ? '#8fffb0' : 'rgba(232,190,100,0.75)', on ? '#1c6a3a' : '#3a2a1c', on ? '#0e3a20' : '#1a120a'); text('⚔ AUTO', B.x + B.w / 2, B.y + 9, '#ffffff', 8); text(on ? 'ON' : TOUCH.on ? 'OFF' : 'OFF [;]', B.x + B.w / 2, B.y + 18, on ? '#b8ffd0' : '#e8d8b8', 7); }
-const autoShown = g => !!(g && g.profile && g.scene === 'world' && !g.menu && g.world && tripOut(g) && !eveBare(g) && !(g.net && g.net.role === 'guest'));
+const autoShown = g => !!(g && autoOpen(g) && g.scene === 'world' && !g.menu && g.world && tripOut(g) && !eveBare(g) && !(g.net && g.net.role === 'guest'));
 
 // ==== R34: TRICKS. One in five common monsters of an area plays the area's trick of the day (none in some areas)
 const TRICK = { chance: 0.2, minLv: 4, kinds: { hopper: ['Hopping', 'Hoppers leap at you. Step aside, then strike'], splitter: ['Splitting', 'Splitters break into two small ones when they fall'], popper: ['Popping', 'Poppers go off a moment after they fall. Step back!'], blinker: ['Blinking', 'Blinkers vanish when hurt and turn up behind you'] }, order: ['hopper', null, 'splitter', 'popper', null, 'blinker'] };
@@ -79,7 +82,7 @@ function pktSpawn(w, boss) {
 }
 function pktTick(g, w, dt) {
   const Rf = w.rift; if (Rf.failed || Rf.done) return; const alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length; Rf.t -= dt; if (Rf.t <= 0) { Rf.failed = true; w.leaveT = 1200; g.toast('Time is up. The pocket dungeon closes', '#ff8a8a'); return; }
-  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; const R = tripOf(g); g.openMenu(pick3Menu('pocket', shuffled3(TRIP_POWERS.filter(q => !R.L.some(z => z.id === q.id))))); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
+  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; const R = tripOf(g); g.openMenu(pick3Menu('pocket', shuffled3(tripLeft(R)))); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
   if (Rf.left > 0) { if ((Rf.spawnT -= dt) <= 0) { Rf.spawnT = 220; if (pktSpawn(w, Rf.room > PKT.rooms)) Rf.left--; } return; } if (alive) return;
   if (Rf.room > PKT.rooms) { Rf.done = true; pktPrize(g, w); w.leaveT = 3200; return; } const p = w.player; p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.25); p.mp = Math.min(p.maxMp, p.mp + p.maxMp * 0.4); Rf.gap = 900; Rf.power = tripOf(g).L.length <= TRIP_POWERS.length - 3;
 }
@@ -135,6 +138,7 @@ function huntPill(g) { const pr = g.profile, Q = loanOf(pr); if (Q) return [`On 
 { const base = GAME.pickup; GAME.pickup = function (d, ...r) { const out = base.call(this, d, ...r); try { if (d && d.kind === 'card' && this.profile) albScan(this); } catch (e) {} return out; }; }
 { const uw = updateWorldScene; updateWorldScene = dt => { const g = window.GAME;
   try { if (g && g.profile && g.scene === 'world' && g.world && g.world.player) {
+    if (AUTO.on && !autoOpen(g)) autoSet(g, false); if (autoShown(g) && !g.profile.autoSaid) { g.profile.autoSaid = 1; g.toast('AUTO is open: your hero can hunt by itself now', '#a8f0b0'); g.save(); }
     if (autoShown(g)) { const B = AUTO.box; if (clicked(B.x, B.y, B.w, B.h) || hit('Semicolon')) { mouse.click = false; autoSet(g, !AUTO.on, AUTO.on ? 'AUTO off' : 'AUTO on: your hero hunts. Move to take over'); } } else if (AUTO.on && !g.menu && !tripOut(g)) autoSet(g, false, 'AUTO off: you are home');
     if (!stayGuest(g)) loanTick(g, dt); const R = TRIP.loan; if (R && !g.menu && performance.now() - TRIP.at < 250 && clicked(R.x, R.y, R.w, R.h) && loanDue(g.profile)) { mouse.click = false; loanAsk(g); }
   } } catch (e) { if (!huntPill.warned) { huntPill.warned = true; console.warn('hunt', e); } }

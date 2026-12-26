@@ -93,6 +93,8 @@ function animSeq(a, name) {
   let n = name;
   if (!A[n]) n = MON_MAP[n] || 'idle';
   if (!A[n]) n = 'idle';
+  // (a hero whose sheet draws his fighting moves from the side only, Aven: facing up or down he keeps the side he last faced)
+  if (a.kind === 'player' && !a.bank && CLASSES[a.cls].sideMoves) { if (a.dir % 2) a.side = a.dir; if (n !== 'idle' && n !== 'walk') return A[n][a.side || 1]; }
   const dir = a.bank && a.bank.side ? (a.side = a.dir % 2 ? a.dir : a.side || 1) : a.dir;   // (art that only faces sideways keeps its last side)
   return A[n][dir] && A[n][dir].length ? A[n][dir] : A[n].find(s => s.length);
 }

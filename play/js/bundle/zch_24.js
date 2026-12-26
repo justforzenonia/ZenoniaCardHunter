@@ -2542,7 +2542,7 @@ function drawToasts(dt) {
     const news = game.scene === 'hub' && game.menu && game.menu.type === 'hub' && typeof HUB_L !== 'undefined', j = i - Math.max(0, game.toasts.length - 2);   // on the hub: the newest two, in the news strip along the foot (pvp.js HUB_L)
     if (news && j < 0) return;
     // (2026-12-03: out in the world the pills start under the clock's banner and its rows, daynight.js HUD_TOP)
-    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? Math.max(HUD_TOP.y + 5, typeof buffPillY === 'function' ? buffPillY() : 0) : 70;
+    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? HUD_TOP.y + 5 : 70;
     // (2026-12-20: over the quest board and the story journal the pills sat on their headings: there they gather at the
     // window's foot (the board's: over its key hint, under the frame), the newest lowest, clear of its title and rows)
     // (2026-12-20, farm bug check) the farm's windows too: the seed list, My Chest, the campfire, the kitchen and the Farm Board
@@ -2915,7 +2915,7 @@ function lvCast(game, w, a) {
 const LV_POSE = { max: 1100 };
 function lvSkillPose(a) {
   const C = a && CLASSES[a.cls];
-  if (!C || a.cannonCharge || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || C.bodySheet || C.mon) return;
+  if (!C || a.cannonCharge || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || (C.bodySheet && !C.ownSkill) || C.mon) return;
   const A = actorAnims(a); if (!A.skill || !A.skill.some(s => s && s.length)) return;
   setAnim(a, 'skill'); const ms = castFit(a, 'skill', 0, LV_POSE.max);
   a.castLen = Math.max(a.castLen || 0, ms); fitAnim(a, 'skill', ms); a.invuln = Math.max(a.invuln || 0, a.castLen);

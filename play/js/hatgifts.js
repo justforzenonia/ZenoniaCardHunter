@@ -138,8 +138,8 @@ function hatgHead(bank, fi) {
   if (M.has(fi)) return M.get(fi);
   let out = { top: 0, cx: r[2] / 2 };
   try {
-    const w = Math.max(1, r[2]), h = Math.max(1, r[3]), c = document.createElement('canvas'); c.width = w; c.height = h;
-    const g = c.getContext('2d'); g.drawImage(image, r[0], r[1], w, h, 0, 0, w, h);
+    const D = bank.den || 1, w = Math.max(1, Math.round(r[2])), h = Math.max(1, Math.round(r[3])), c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); if (r[6]) { g.translate(w, 0); g.scale(-1, 1); } g.drawImage(image, r[0], r[1], Math.round(r[2] * D), Math.round(r[3] * D), 0, 0, w, h);
     const px = g.getImageData(0, 0, w, h).data, on = (x, y) => px[(y * w + x) * 4 + 3] > 80;
     let top = -1; for (let y = 0; y < h && top < 0; y++) for (let x = 0; x < w; x++) if (on(x, y)) { top = y; break; }
     if (top >= 0) {

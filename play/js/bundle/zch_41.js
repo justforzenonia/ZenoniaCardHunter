@@ -1114,8 +1114,8 @@ if (typeof TOUCH !== 'undefined') {
 // ==== js/martialgod.js ====
 'use strict';
 // THE MARTIAL GOD: OMEGAKINGX (2026-12-24, the user: "add a random event happens every day, player gets invaded by an invader called
-// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: at every nightfall
-// of the game (omgClock; a game day is 12 minutes) he comes for a hero of any level (his numbers are theirs), wherever they are: the wilds, a town, at home, a
+// Martial God: OmegaKingX ... hes ment to make people want to get stronger"). Built into the game, nothing online: about 2 minutes into
+// every day of the game (omgClock; a game day is 12 minutes) he comes for a hero of any level (his numbers are theirs), wherever they are: the wilds, a town, at home, a
 // cave, a raid. (FIX_LIST_2026-12-24.md item 17)
 //   ARRIVAL   a short warning, then he falls out of the sky, and nothing can hurt him until he is done gathering:
 //   PRESSURE  three waves of SPIRITUAL PRESSURE: silenced for 30 s (no spells, level card, fusion or Layer), five zones wide.
@@ -1132,12 +1132,18 @@ if (typeof TOUCH !== 'undefined') {
 // him, and has their own rewards and seal. Whoever's seal is on is left alone, unless they strike him.
 // Rival invasions stay as they were: they only wait while he is here.
 const OMG = { sp: 'omgk', cls: 2, name: 'Martial God: OmegaKingX', short: 'OmegaKingX', col: '#ffd23f', dark: '#b8862a',
-  again: 3 * 60000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
+  dayAt: 0.25, again: 3 * 60000, omen: 4000, fall: 2600, fallZ: 100, time: 300000, end: 7500, follow: 900,
   waves: [600, 2300, 4000], silence: 30000, zones: 5, waveSpd: 330, layerAt: 6000, bombAt: 9200, bombMs: 2600, absorb: 1200, again2: 500,
   coins: 100, rtok: 10, keyWins: 10, cardAgain: 0.25, blow: 0.24, kiPower: -0.2 };
 const omgOf = pr => { const O = pr.omg = pr.omg || {}; O.wins = O.wins || 0; return O; };
 const omgLive = game => (game && game.omg) || null;
-const omgSealed = pr => { const O = pr && pr.omg; return !!(O && O.key && O.on); };
+// (2026-12-26, the user: "omegakingx did not spwan at all in the day i played": the 10th win used to switch the seal ON by itself, and he
+// never came again. It starts OFF now, and every seal that was on is switched off once: O.own marks that the switch is the player's)
+const omgSealed = pr => {
+  const O = pr && pr.omg; if (!O || !O.key) return false;
+  if (!O.own) { O.own = 1; if (O.on) { O.on = false; const G = window.GAME; if (G && G.profile === pr && G.toast) G.toast('Crown Seal OFF: OmegaKingX visits again', OMG.col); } }
+  return !!O.on;
+};
 
 // ---- his card: the Assassin's art, his Spiritual Pressure
 SPECIES[OMG.sp] = { name: OMG.short, hero: OMG.cls, raid: true, hp: 400, dmg: 30, spd: 30, sig: 'brutal', trait: 'Countless Lives',
@@ -1179,7 +1185,7 @@ function omgPress(w, h) {
   };
 }
 
-// ---- when he comes: at every nightfall
+// ---- when he comes: every day, OMG.dayAt into it (2 minutes after morning)
 // who he comes for: 'h' (the host, or you alone), else the highest friend whose seal is not on; null: nobody here wants him
 const omgRaidOk = w => w.oraid.ph === 'fight' || w.oraid.ph === 'wait';   // (not in the moments after a raid is won or lost)
 function omgWho(game) {
@@ -1204,7 +1210,8 @@ function omgCan(game) {
 // (2026-12-24, the user: he never showed up, "suppose to show up at the end of the day every day", then "every night". It was once a
 // real day, after 6 to 40 minutes of play that a menu, standing still and midnight all held back.) Which night of the game it is: one
 // more at every nightfall, also one slept through
-const omgNight = pr => Math.floor((pr.day || 0) + (pr.clock != null ? pr.clock / DAY.len : DAY.start) - DAY.night);
+// (2026-12-26: by day now, not at nightfall, so a short evening of play meets him too. A new hero's very first day keeps nightfall)
+const omgNight = pr => Math.floor((pr.day || 0) + (pr.clock != null ? pr.clock / DAY.len : DAY.start) - (pr.day ? OMG.dayAt : DAY.night));
 function omgClock(game, dt) {
   const pr = game.profile, w = game.world, p = w && w.player; if (!pr || !p || game.scene !== 'world') return;
   const O = omgOf(pr), n = omgNight(pr);
@@ -1213,7 +1220,7 @@ function omgClock(game, dt) {
   if (O.night == null || n < O.night) O.night = n;
   if (n > O.night) { O.night = n; O.wait = true; O.hold = 0; }
   const who = omgWho(game), h = who && omgActor(game, w, who); if (!who) O.wait = false;
-  // (held back at nightfall: he keeps waiting, and comes as soon as he can)
+  // (held back when his hour comes: he keeps waiting, and comes as soon as he can)
   if (!O.wait || !h || game.menu) return;
   if (O.hold > 0) { O.hold -= dt; return; }
   if (omgCan(game)) omgStart(game);
@@ -1347,7 +1354,7 @@ function omgPaid(game) {
   const pr = game.profile, S = omgOf(pr), got = [`+${OMG.coins} summon coins`, `+${OMG.rtok} R coins`];
   S.wins++; pr.coins = (pr.coins || 0) + OMG.coins; pr.rtok = (pr.rtok || 0) + OMG.rtok;
   if (S.wins === 1 || Math.random() < OMG.cardAgain) { const own = S.wins === 1, c = own ? makeCard(OMG.sp, 9) : rwCard(null, 9); game.pickup({ kind: 'card', item: c, force: true }); got.push(own ? 'his card' : `${cardName(c)} (${RANKS[9]})`); }
-  if (S.wins >= OMG.keyWins && !S.key) { S.key = true; S.on = true; got.push('the Crown Seal'); game.toast('Key item: the CROWN SEAL. While it is ON he stays away (bag, KEY page)', OMG.col); }
+  if (S.wins >= OMG.keyWins && !S.key) { S.key = true; S.on = false; S.own = 1; got.push('the Crown Seal'); game.toast('New key item: the Crown Seal (bag, KEY page)', OMG.col); }
   if (typeof logAdd === 'function') logAdd(game, `${OMG.name} defeated (${S.wins})`, OMG.col);
   if (game.net && game.net.role === 'guest') { game.net.omgGot = got; game.net.profDirty = true; }
   return got;
@@ -1365,7 +1372,7 @@ function omgOver(game, how) {
     const mine = O.who === 'h' || O.hit.h, first = O.who === 'h' ? pr : omgProfOf(game, O.who) || pr, wins = omgWinsOf(first) + 1;
     if (mine) O.got = omgPaid(game);
     for (const G of netGuestList(game)) if (G.gid === O.who || O.hit[G.gid]) netShare(game, 'omg', 1, G.gid);
-    omgSay(O, wins >= OMG.keyWins ? 'Ten times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
+    omgSay(O, wins >= OMG.keyWins ? 'Ten times. Keep my seal. Use it if you ever want peace.' : 'So this is how it feels. Until next time.');
     omgNews(game, `${OMG.short} has fallen!`);
   } else omgSay(O, how === 'time' ? 'Enough for tonight. You last longer than most.' : 'Not yet. Get stronger. I will be back.');
   game.save();
@@ -1410,9 +1417,9 @@ for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base 
 
 // ---- the key item (raidtrader.js KEY page)
 { const base = rtrKeyList; rtrKeyList = pr => {
-  const L = base(pr), O = pr.omg; if (!O || !O.key) return L;
+  const L = base(pr), O = pr.omg; if (!O || !O.key) return L; omgSealed(pr);
   L.push({ id: 'crownseal', name: 'Crown Seal', col: OMG.col, gem: '♛', line: `${O.on ? 'ON · he stays away' : 'OFF · he may come'} · Enter: switch`, desc: `${OMG.short}'s own seal. ON keeps him from your world. Rival invaders can still come.`,
-    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he comes at nightfall', OMG.col); game.save(); } });
+    use: game => { O.on = !O.on; game.toast(O.on ? 'Crown Seal ON: he stays away' : 'Crown Seal OFF: he comes once a day', OMG.col); game.save(); } });
   return L;
 }; }
 

@@ -107,7 +107,7 @@ function first10Tick(g) {
 
 // ---- R21: TONIGHT'S JOURNEY. Gifts for 5, 10, 15, 20 and 30 minutes of play today, the best one last. Nothing is lost by stopping: tomorrow
 // is a new journey. Afterwards it says good night, it never asks for more. Saved: pr.tonight = { day, ms, got }.
-const JRN = { rect: null, at: 0, open: false, notes: [523, 659, 784], w: 152, steps: [
+const JRN = { notes: [523, 659, 784], steps: [
   { m: 5, name: 'gold', give: (g, pr) => { const n = 200 + 40 * Math.min(100, pr.lv || 1); pr.gold = (pr.gold || 0) + n; return `+${n.toLocaleString()} G`; } },
   { m: 10, name: '3 summon coins', give: (g, pr) => { pr.coins = (pr.coins || 0) + 3; return '+3 summon coins'; } },
   { m: 15, name: 'Souls', give: (g, pr) => { pr.souls = (pr.souls || 0) + 60; return '+60 Souls'; } },
@@ -120,13 +120,11 @@ const jrnReady = pr => !(pr.firstDay && pr.firstDay.shore && !['done', 'home', '
 function jrnTick(g, dt) {
   const pr = g.profile; if (stayGuest(g) && !(g.saved && g.saved === pr)) return; const J = jrnRec(pr); J.ms += dt;
   const S = JRN.steps[J.got]; if (!S || J.ms < S.m * 60000 || !jrnReady(pr) || g.menu || g.scene !== 'world' || g.levelFx || g.goalCard) return;
-  J.got++; const got = S.give(g, pr), last = J.got >= JRN.steps.length, N = JRN.steps[J.got];
+  J.got++; const got = S.give(g, pr);
   try { fgoalChime(JRN.notes); } catch (e) {}
-  if (last) g.goalCard = { at: performance.now(), head: 'TONIGHT’S JOURNEY', title: 'All five gifts are yours', show: 6500, calmExempt: true, lines: [got, 'Stay as long as you like. A new journey starts tomorrow.'] };
-  else g.toast(`☾ ${S.m} minutes: ${got} · next at ${N.m}: ${N.name}`, '#ffe08a');
+  g.toast(`☾ A gift for ${S.m} minutes of play: ${got}`, '#ffe08a');
   g.save();
 }
-const jrnShown = g => !!(g && g.profile && g.scene === 'world' && !g.menu && !netShared(g) && jrnReady(g.profile) && jrnRec(g.profile).got < JRN.steps.length && !(g.world && g.world.arena));
 // the first free line under everything the right-hand trackers show (the same sums as retention.js wk1Draw)
 function stayTop(g) {
   let y = typeof storyTrackerH === 'function' && storyTrackerH(g) ? 24 + storyTrackerH(g) : 24; const now = performance.now();
@@ -137,20 +135,16 @@ function stayTop(g) {
 }
 // (TOTAL DAMAGE, dmgfont.js, stands at the right from y 107 while a run of hits counts: these lines step aside for it)
 const tallyUp = g => { const p = g.world && g.world.player; return !!(p && p.tallyT > 0 && p.tallyN >= 2 && SET.nums); };
-function jrnDraw(g) {
-  const J = jrnRec(g.profile), S = JRN.steps[J.got], a = J.got ? JRN.steps[J.got - 1].m : 0, k = clamp((J.ms / 60000 - a) / (S.m - a), 0, 1), left = Math.max(0, S.m * 60000 - J.ms), W = JRN.w, open = JRN.open, H = open ? 22 + JRN.steps.length * 11 : 20, x = VW - W - 6;
-  const y = stayTop(g); if (tallyUp(g) && y + H > 105) return null;
-  ctx.save(); ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, x, y, W, H, 5); ctx.fill(); ctx.strokeStyle = 'rgba(255,214,122,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 5); ctx.stroke();
-  const mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60; text('☾ Next gift', x + 7, y + 8, '#ffe9a8', 7.5, 'left'); text(`${mm}:${String(ss).padStart(2, '0')}`, x + W - 7, y + 8, '#ffffff', 7.5, 'right');
-  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x + 7, y + 14, W - 14, 3); ctx.fillStyle = '#ffd27a'; ctx.fillRect(x + 7, y + 14, Math.round((W - 14) * k), 3);
-  if (open) JRN.steps.forEach((s, i) => text(`${i < J.got ? '✔' : '·'} ${s.m} min: ${s.name}`, x + 8, y + 25 + i * 11, i < J.got ? '#b8e8c4' : i === J.got ? '#ffffff' : '#d8ceb8', fitSize(`· ${s.m} min: ${s.name}`, W - 16, 7.5, 7), 'left'));
-  ctx.restore(); return { x, y, w: W, h: H };
-}
-{ const base = drawQuestTracker; drawQuestTracker = (game, now) => { const r = base(game, now); try { if (jrnShown(game)) { JRN.rect = jrnDraw(game); JRN.at = performance.now(); } else JRN.rect = null; } catch (e) { JRN.rect = null; if (!jrnDraw.warned) { jrnDraw.warned = true; console.warn('journey line', e); } } return r; }; }
+// (2026-12-26, the user: "next gift got kinda anoying": the box with its countdown is gone from the screen. A gift says one small line when
+// it comes, and the list waits in Esc, JOURNAL, TODAY'S GIFTS)
+const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const jrnRows = g => { const J = jrnRec(g.profile); return JRN.steps.map((s, i) => ({ id: s.m, name: `${s.m} minutes`, sub: s.name[0].toUpperCase() + s.name.slice(1), right: i < J.got ? 'YOURS' : i === J.got ? 'NEXT' : '', rightCol: i < J.got ? '#8fffb0' : '#ffe08a' })); };
+MAIN_MENU_UPDATE.jrngifts = (g, m, dt) => { m.t += dt; const N = panelNav(m, JRN.steps.length, 5); if (m.t > 120 && (N.back || btnHit(JRN_CLOSE))) g.closeMenu(); };
+MAIN_MENU_DRAW.jrngifts = (g, m, now) => panelMenu(m, { title: 'TODAY’S GIFTS', rows: jrnRows(g), buttons: [JRN_CLOSE], info: `${Math.floor(jrnRec(g.profile).ms / 60000)} minutes played today · they come by themselves` }, now);
+jnlAddRow({ id: 'gifts', title: 'TODAY’S GIFTS', sub: 'Five gifts for the time you play each day', col: '#ffe9a8', open: g => g.openMenu(jrnMenu()) });
 { const uw = updateWorldScene; updateWorldScene = dt => {
   const g = window.GAME;
   try { if (g && g.profile && g.scene === 'world') {
-    const R = JRN.rect; if (R && performance.now() - JRN.at < 250 && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; JRN.open = !JRN.open; }
     if (!stayGuest(g)) { stormTick(g, dt); if (!nameTick(g)) first10Tick(g); }
   } } catch (e) { if (!stormTick.warned) { stormTick.warned = true; console.warn('stay world', e); } }
   return uw(dt);

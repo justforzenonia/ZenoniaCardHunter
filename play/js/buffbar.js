@@ -29,7 +29,7 @@ const BUFFS = [
   { key: 'mcurse', name: "Mimic's Curse",  mark: '☾', col: '#c04aff', bad: true, get: (a, pr) => pr && pr.mimicCurse && window.GAME && GAME.world && a === GAME.world.player ? Infinity : 0 },
   { key: 'taunt',  name: 'Taunted',        mark: '✶', col: '#ff9a5a', bad: true, get: a => a.tauntT > 0 ? a.tauntT : 0 },
 ];
-const BUFF_LIST = { x: 6, row: 13, w: 116, gap: 2, maxRows: 7, top: 76, foot: 115 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer; 122 2026-12-24: "Spiritual Pressure")
+const BUFF_LIST = { x: 6, row: 13, w: 116, maxRows: 7, foot: 275 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer; 122 2026-12-24: "Spiritual Pressure")
 // (2026-12-26, the user: "the icons overlap debuff and stats", "i just need 1 chance card half damage buff overlapping"): support and bond
 // cards' boosts (a.sup, Half damage among them: gamelog.js drew them over this list) and Well Rested (homelife.js) are rows of this one
 // list now. Order: debuffs, boosts, other buffs, Well Rested, so "+N more" hides a debuff last.
@@ -39,8 +39,17 @@ function buffExtraRows(a, pr) {
   const rest = R && R.ms > 0 ? [{ ms: R.ms, B: { key: 'rested', name: `Well Rested +${Math.round(R.pow * 100)}%`, mark: '☾', col: '#c8d8ff', max: () => HL.restMs, val: () => `${Math.ceil(R.ms / 60000)} min` } }] : [];
   return { boost, rest };
 }
-// the row where message pills go while the list has a second column (which reaches the middle of the screen): just under it; else 0
-const buffPillY = () => (BUFF_LIST.colsT && performance.now() - BUFF_LIST.colsT < 250 ? BUFF_LIST.foot + 7 : 0);
+// (2026-12-26, the user: "all buff and debuff should be on the side but going down not sideways") ONE COLUMN, straight down: out in the world it
+// stands just right of the radar and its label (radar.js RADAR.lab), from under your health frame to above AUTO. It never goes on in a second
+// column; it only steps past a tip's window (tips.js) and the phone's item slot (beltmove.js) while they are there.
+function buffColumn(y0) {
+  const L = BUFF_LIST, R = typeof RADAR !== 'undefined' ? RADAR : null, lab = R && R.lab && performance.now() - R.lab.t < 400 ? R.lab.r : 0;
+  const x = Math.round(Math.max(L.x, R ? R.at().x + R.r + 8 : 86, lab + 4)), stop = [], g = window.GAME;
+  if (g && g.tip && x < 188) stop.push([76, 198]);
+  if (typeof TOUCH !== 'undefined' && TOUCH.on && !SET.beltHide && BELT.x < x + L.w && BELT.x + 4 * BELT.s + 3 * BELT.gap + 10 > x) stop.push([BELT.y - 8, BELT.y + BELT.s + 24]);
+  const ys = []; for (let y = y0; y + L.row - 2 <= L.foot;) { const S = stop.find(q => y < q[1] && y + L.row > q[0]); if (S) { y = S[1]; continue; } ys.push(y); y += L.row; }
+  return { x, ys: ys.length ? ys : [y0] };
+}
 function drawBuffList(a, pr, y0, now) {
   if (!a) return;
   const seen = a._buffMax || (a._buffMax = {}), good = [], bad = [];
@@ -54,15 +63,9 @@ function drawBuffList(a, pr, y0, now) {
   const X = buffExtraRows(a, pr), on = bad.concat(X.boost, good, X.rest);
   for (const k in seen) if (k.startsWith('sup:') && !X.boost.some(q => q.B.key === k)) delete seen[k];
   for (const { B, ms } of X.boost.concat(X.rest)) seen[B.key] = Math.max(B.max(), ms);
-  BUFF_LIST.wide = false; if (!on.length) return;
-  // in the world the rows stop above the radar and the phone's item belt (y 116 on, L.foot) and go on in a column to the right
-  const L = BUFF_LIST, cols = window.GAME && GAME.scene === 'world', first = cols ? Math.max(1, Math.floor((L.foot - y0 + 2) / L.row)) : L.maxRows;
-  // (the third column holds two, under the labels below the clock: night, rent, events; with too many of those it is left out)
-  const HT = typeof HUD_TOP !== 'undefined' ? HUD_TOP : { low: 0, lowL: 999 }, mid = Math.max(89, HT.low + 2), top2 = HT.lowL < L.x + 2 * L.w + L.gap + 2 ? Math.min(mid, L.foot - L.row) : L.top;   // (a very wide label: the second column goes under it too)
-  const more = Math.max(1, Math.floor((L.foot - top2 + 2) / L.row)), slots = cols ? first + more + (mid <= 104 ? 2 : 0) : L.maxRows + 1, show = on.length <= (cols ? slots : L.maxRows) ? on.length : Math.min(L.maxRows, slots - 1);
-  if (cols && on.length > first) L.colsT = performance.now();
-  L.wide = cols && on.length > first + more && mid <= 104;   // (dmgfont.js keeps DAMAGE under the third column)
-  const place = i => { if (i < first) return [L.x, y0 + i * L.row]; const j = i - first; return j < more ? [L.x + L.w + L.gap, top2 + j * L.row] : [L.x + 2 * (L.w + L.gap), mid + (j - more) * L.row]; };
+  if (!on.length) return;
+  const L = BUFF_LIST, C = window.GAME && GAME.scene === 'world' ? buffColumn(y0) : { x: L.x, ys: Array.from({ length: L.maxRows + 1 }, (_, i) => y0 + i * L.row) };
+  const show = on.length <= C.ys.length ? on.length : C.ys.length - 1, place = i => [C.x, C.ys[i]];
   on.slice(0, show).forEach(({ B, ms }, i) => {
     const [x, y] = place(i), bad = !!B.bad;
     ctx.fillStyle = bad ? 'rgba(40,6,10,0.78)' : 'rgba(10,18,14,0.74)'; rrect(ctx, x, y, L.w, L.row - 2, 3); ctx.fill();

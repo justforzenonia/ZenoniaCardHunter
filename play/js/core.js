@@ -205,12 +205,24 @@ function drawRec(image, rec, x, y, flipX = false, scale = 1) {
     ctx.drawImage(image, rec[0], rec[1], rec[2], rec[3], Math.round(dx), Math.round(dy), rec[2] * scale, rec[3] * scale);
   }
 }
+// A FINER SHEET (2026-12-26, Aven): bank.den sheet pixels make one game pixel, so his pictures keep every pixel of the user's art.
+// rec: [sheet x, sheet y, w, h, ox, oy, mirrored], w to oy in game pixels. Not rounded to whole game pixels (that would shake him), and
+// smoothed only while the sheet is finer than the screen. draw(sx, sy, sw, sh, dx, dy, dw, dh) does the drawing (world.js: through a filter)
+function denDraw(bank, rec, x, y, s, draw) {
+  const D = bank.den, t = ctx.getTransform(), sm = ctx.imageSmoothingEnabled, q = ctx.imageSmoothingQuality, fine = Math.hypot(t.a, t.b) * s < D;
+  const w = rec[2] * s, h = rec[3] * s, X = Math.round(x) + rec[4] * s, Y = Math.round(y) + rec[5] * s;
+  ctx.imageSmoothingEnabled = fine; if (fine) ctx.imageSmoothingQuality = 'medium';
+  if (rec[6]) { ctx.save(); ctx.translate(X + w, Y); ctx.scale(-1, 1); draw(rec[0], rec[1], Math.round(rec[2] * D), Math.round(rec[3] * D), 0, 0, w, h); ctx.restore(); }
+  else draw(rec[0], rec[1], Math.round(rec[2] * D), Math.round(rec[3] * D), X, Y, w, h);
+  ctx.imageSmoothingEnabled = sm; ctx.imageSmoothingQuality = q;
+}
 // bank: {img|imgs, frames}; entry: seq frame [fi, ms, dx, dy]
 function drawBankFrame(bank, entry, x, y, opt = {}) {
   if (!entry) return;
   const image = bank.canvas || img(bank.imgs ? bank.imgs[Math.min(opt.pal || 0, bank.imgs.length - 1)] : bank.img);
   const rec = bank.frames[entry[0]];
   const s = opt.scale || 1;
+  if (bank.den) { if (rec && image && image.complete !== false) denDraw(bank, rec, x + entry[2] * s, y + entry[3] * s, s, (...r) => ctx.drawImage(image, ...r)); return; }
   drawRec(image, rec, x + entry[2] * s, y + entry[3] * s, false, s);
 }
 

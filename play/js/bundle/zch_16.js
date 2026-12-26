@@ -110,7 +110,7 @@ function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js
     if (DMG_ART.word) {
       const S = dmgSlam(f, u, still), n = u + S.add, al = ctx.globalAlpha;
       // (a tall foe near the top of the screen: the pair comes down together, clear of the clock and of a buff list that reaches the middle)
-      const top = t.d * (y - 25 - f.up - S.up) + t.f - DMG_ART.word.height * u / 2, roof = (typeof BUFF_LIST !== 'undefined' && BUFF_LIST.wide ? 130 : 66) * cv.height / VH, low = Math.max(0, roof - top) / t.d; if (f.pair) f.pair.low = low;
+      const top = t.d * (y - 25 - f.up - S.up) + t.f - DMG_ART.word.height * u / 2, roof = 66 * cv.height / VH, low = Math.max(0, roof - top) / t.d; if (f.pair) f.pair.low = low;
       ctx.globalAlpha = al * S.in; dmgPut(t, DMG_ART.word, x, y - 25 - f.up - S.up + low, n);
       if (S.white > 0) { ctx.globalAlpha = al * S.white; dmgPut(t, dmgWordWhite(), x, y - 25 - f.up - S.up + low, n); }
     }

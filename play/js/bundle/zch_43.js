@@ -653,7 +653,7 @@ function omrFell(game, w, O, a) {
   Object.assign(a, { chiT: 0, kiSurge: false, cannonCharge: null });
   for (const h of [w.player, w.p2]) if (h.status) { if (h.status.pressure > 0) h.hushT = 0; for (const k of ['pressure', 'silence']) delete h.status[k]; }
   if (O.hit.h) O.got = omgPaid(game);
-  omgSay(O, omgWinsOf(game.profile) >= OMG.keyWins ? 'Ten times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
+  omgSay(O, omgWinsOf(game.profile) >= OMG.keyWins ? 'Ten times. Keep my seal. Use it if you ever want peace.' : 'So this is how it feels. Until next time.');
   if (!w.p2.dead) game.arena.banner = { str: 'HE HAS FALLEN', sub: `Now beat ${arenaName(1)}`, t: 1800, t0: 1800 };
   game.save();
 }
@@ -3322,7 +3322,7 @@ function first10Tick(g) {
 
 // ---- R21: TONIGHT'S JOURNEY. Gifts for 5, 10, 15, 20 and 30 minutes of play today, the best one last. Nothing is lost by stopping: tomorrow
 // is a new journey. Afterwards it says good night, it never asks for more. Saved: pr.tonight = { day, ms, got }.
-const JRN = { rect: null, at: 0, open: false, notes: [523, 659, 784], w: 152, steps: [
+const JRN = { notes: [523, 659, 784], steps: [
   { m: 5, name: 'gold', give: (g, pr) => { const n = 200 + 40 * Math.min(100, pr.lv || 1); pr.gold = (pr.gold || 0) + n; return `+${n.toLocaleString()} G`; } },
   { m: 10, name: '3 summon coins', give: (g, pr) => { pr.coins = (pr.coins || 0) + 3; return '+3 summon coins'; } },
   { m: 15, name: 'Souls', give: (g, pr) => { pr.souls = (pr.souls || 0) + 60; return '+60 Souls'; } },
@@ -3335,13 +3335,11 @@ const jrnReady = pr => !(pr.firstDay && pr.firstDay.shore && !['done', 'home', '
 function jrnTick(g, dt) {
   const pr = g.profile; if (stayGuest(g) && !(g.saved && g.saved === pr)) return; const J = jrnRec(pr); J.ms += dt;
   const S = JRN.steps[J.got]; if (!S || J.ms < S.m * 60000 || !jrnReady(pr) || g.menu || g.scene !== 'world' || g.levelFx || g.goalCard) return;
-  J.got++; const got = S.give(g, pr), last = J.got >= JRN.steps.length, N = JRN.steps[J.got];
+  J.got++; const got = S.give(g, pr);
   try { fgoalChime(JRN.notes); } catch (e) {}
-  if (last) g.goalCard = { at: performance.now(), head: 'TONIGHT’S JOURNEY', title: 'All five gifts are yours', show: 6500, calmExempt: true, lines: [got, 'Stay as long as you like. A new journey starts tomorrow.'] };
-  else g.toast(`☾ ${S.m} minutes: ${got} · next at ${N.m}: ${N.name}`, '#ffe08a');
+  g.toast(`☾ A gift for ${S.m} minutes of play: ${got}`, '#ffe08a');
   g.save();
 }
-const jrnShown = g => !!(g && g.profile && g.scene === 'world' && !g.menu && !netShared(g) && jrnReady(g.profile) && jrnRec(g.profile).got < JRN.steps.length && !(g.world && g.world.arena));
 // the first free line under everything the right-hand trackers show (the same sums as retention.js wk1Draw)
 function stayTop(g) {
   let y = typeof storyTrackerH === 'function' && storyTrackerH(g) ? 24 + storyTrackerH(g) : 24; const now = performance.now();
@@ -3352,20 +3350,16 @@ function stayTop(g) {
 }
 // (TOTAL DAMAGE, dmgfont.js, stands at the right from y 107 while a run of hits counts: these lines step aside for it)
 const tallyUp = g => { const p = g.world && g.world.player; return !!(p && p.tallyT > 0 && p.tallyN >= 2 && SET.nums); };
-function jrnDraw(g) {
-  const J = jrnRec(g.profile), S = JRN.steps[J.got], a = J.got ? JRN.steps[J.got - 1].m : 0, k = clamp((J.ms / 60000 - a) / (S.m - a), 0, 1), left = Math.max(0, S.m * 60000 - J.ms), W = JRN.w, open = JRN.open, H = open ? 22 + JRN.steps.length * 11 : 20, x = VW - W - 6;
-  const y = stayTop(g); if (tallyUp(g) && y + H > 105) return null;
-  ctx.save(); ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, x, y, W, H, 5); ctx.fill(); ctx.strokeStyle = 'rgba(255,214,122,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 5); ctx.stroke();
-  const mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60; text('☾ Next gift', x + 7, y + 8, '#ffe9a8', 7.5, 'left'); text(`${mm}:${String(ss).padStart(2, '0')}`, x + W - 7, y + 8, '#ffffff', 7.5, 'right');
-  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x + 7, y + 14, W - 14, 3); ctx.fillStyle = '#ffd27a'; ctx.fillRect(x + 7, y + 14, Math.round((W - 14) * k), 3);
-  if (open) JRN.steps.forEach((s, i) => text(`${i < J.got ? '✔' : '·'} ${s.m} min: ${s.name}`, x + 8, y + 25 + i * 11, i < J.got ? '#b8e8c4' : i === J.got ? '#ffffff' : '#d8ceb8', fitSize(`· ${s.m} min: ${s.name}`, W - 16, 7.5, 7), 'left'));
-  ctx.restore(); return { x, y, w: W, h: H };
-}
-{ const base = drawQuestTracker; drawQuestTracker = (game, now) => { const r = base(game, now); try { if (jrnShown(game)) { JRN.rect = jrnDraw(game); JRN.at = performance.now(); } else JRN.rect = null; } catch (e) { JRN.rect = null; if (!jrnDraw.warned) { jrnDraw.warned = true; console.warn('journey line', e); } } return r; }; }
+// (2026-12-26, the user: "next gift got kinda anoying": the box with its countdown is gone from the screen. A gift says one small line when
+// it comes, and the list waits in Esc, JOURNAL, TODAY'S GIFTS)
+const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const jrnRows = g => { const J = jrnRec(g.profile); return JRN.steps.map((s, i) => ({ id: s.m, name: `${s.m} minutes`, sub: s.name[0].toUpperCase() + s.name.slice(1), right: i < J.got ? 'YOURS' : i === J.got ? 'NEXT' : '', rightCol: i < J.got ? '#8fffb0' : '#ffe08a' })); };
+MAIN_MENU_UPDATE.jrngifts = (g, m, dt) => { m.t += dt; const N = panelNav(m, JRN.steps.length, 5); if (m.t > 120 && (N.back || btnHit(JRN_CLOSE))) g.closeMenu(); };
+MAIN_MENU_DRAW.jrngifts = (g, m, now) => panelMenu(m, { title: 'TODAY’S GIFTS', rows: jrnRows(g), buttons: [JRN_CLOSE], info: `${Math.floor(jrnRec(g.profile).ms / 60000)} minutes played today · they come by themselves` }, now);
+jnlAddRow({ id: 'gifts', title: 'TODAY’S GIFTS', sub: 'Five gifts for the time you play each day', col: '#ffe9a8', open: g => g.openMenu(jrnMenu()) });
 { const uw = updateWorldScene; updateWorldScene = dt => {
   const g = window.GAME;
   try { if (g && g.profile && g.scene === 'world') {
-    const R = JRN.rect; if (R && performance.now() - JRN.at < 250 && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; JRN.open = !JRN.open; }
     if (!stayGuest(g)) { stormTick(g, dt); if (!nameTick(g)) first10Tick(g); }
   } } catch (e) { if (!stormTick.warned) { stormTick.warned = true; console.warn('stay world', e); } }
   return uw(dt);
@@ -3434,13 +3428,22 @@ function nameTick(g) {
 // A trip lives on the game, not the save: closing the page ends it. In a friend's game none of this runs for the guest.
 // (more: other files' lines under the goal: g => null or { s, col, tap, p }: the highest p comes first, a phone has room for two or three)
 const TRIP = { more: [], taps: [], every: 25, max: 6, streak: 5, cap: 20, col: '#c8a8ff', guard: 500 };
+// (2026-12-26, the user: "for gift dont make it damage buff make it gold, exp, seed drop etc": the fighting powers are gone, these bring things
+// home instead. gold and exp: tripMul; the others: tripLoot, a chance per kill)
 const TRIP_POWERS = [
-  { id: 'might', name: 'Giant’s Arm', d: '+15% damage', p: { brutal: 15 } }, { id: 'keen', name: 'Hawk Eye', d: '+10% chance for a double hit', p: { crit: 10 } },
-  { id: 'wind', name: 'Wind Walker', d: '+15% move speed', p: { swift: 15 } }, { id: 'fury', name: 'Quick Hands', d: '+15% attack speed', p: { frenzy: 15 } },
-  { id: 'leech', name: 'Red Thirst', d: 'Heal 5% of the damage you deal', p: { vamp: 5 } }, { id: 'bark', name: 'Iron Bark', d: 'Take 12% less damage', p: { hide: 12 } },
-  { id: 'spark', name: 'Last Light', d: 'A kill heals you a little', p: { burst: 15 } }, { id: 'thorn', name: 'Briar Coat', d: 'Throw back 20% of close hits', p: { thorns: 20 } },
-  { id: 'step', name: 'Mist Step', d: '10% chance to dodge', p: { evade: 10 } }, { id: 'shell', name: 'Moon Shell', d: 'A small shield every 8 seconds', p: { barrier: 8 } },
-  { id: 'gold', name: 'Golden Touch', d: '+30% gold from monsters', gold: 0.3 }, { id: 'mind', name: 'Old Wisdom', d: '+20% EXP from monsters', exp: 0.2 }];
+  { id: 'gold', name: 'Golden Touch', d: '+30% gold from monsters', gold: 0.3 }, { id: 'mind', name: 'Old Wisdom', d: '+20% EXP from monsters', exp: 0.2 },
+  { id: 'seed', name: 'Green Thumb', d: 'Monsters drop seeds far more often', seed: 0.15 }, { id: 'food', name: 'Full Basket', d: 'Monsters drop food more often', food: 0.12 },
+  { id: 'coin', name: 'Lucky Coin', d: 'Twice the chance of a summon coin', coin: COIN_DROP }, { id: 'soul', name: 'Soul Lantern', d: '+2 Souls from every monster', soul: 2 },
+  { id: 'card', name: 'Card Finder', d: 'Monsters drop their card a third more often', card: 0.35 }, { id: 'wind', name: 'Wind Walker', d: '+15% move speed', p: { swift: 15 } }];
+const TRIP_FOOD = ['meat', 'bread', 'berry', 'carrot'];
+const tripLeft = R => TRIP_POWERS.filter(q => !R.L.some(z => z.id === q.id));
+function tripLoot(g, w, m) {
+  const pr = g.profile, S = {}; for (const P of tripOf(g).L) for (const k of ['seed', 'food', 'coin', 'soul', 'card']) if (P[k]) S[k] = P[k];
+  const at = () => ({ x: m.x + rand(-10, 10), y: m.y + rand(-5, 5) }), item = id => w.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, ...at() });
+  if (S.seed && Math.random() < S.seed) item(dropSeed(m.tier)); if (S.food && Math.random() < S.food) item(pick(TRIP_FOOD));
+  if (S.coin && Math.random() < S.coin) w.drops.push({ kind: 'coin', item: { tier: 9 }, ...at() }); if (S.soul) pr.souls = (pr.souls || 0) + S.soul;
+  if (S.card && !m.mimic && Math.random() < CARD_DROP(m.tier || 0) * (isBossKill(m) ? 1 : DROP_MUL) * S.card) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), ...at() });
+}
 const tripOn = g => !!(g && g.profile && g.scene === 'world' && g.world && g.world.player && !stayGuest(g) && !(g.profile.firstDay && g.profile.firstDay.step === 'shore'));
 const tripOut = g => { const w = g.world; return tripOn(g) && !w.home && !w.arena && !(w.overworld && !w.interior && inTown(w.player.x)) && !(w.interior && !w.rockCave && !w.cave); };
 function tripOf(g) { if (!g.trip || g.trip.pr !== g.profile) g.trip = { pr: g.profile, kills: 0, picks: 0, L: [], due: 0 }; return g.trip; }
@@ -3454,11 +3457,11 @@ function tripWear(p, R) {
   R.obj = p.passives; R.worn = R.L.length;
 }
 function tripEnd(g) {
-  const R = tripOf(g), p = g.world.player; if (R.kills >= 10) g.toast(`Back home · ${R.kills} kills on this trip${R.L.length ? ` · ${R.L.length} power${R.L.length > 1 ? 's' : ''} rest` : ''}`, '#ffe9a8');
+  const R = tripOf(g), p = g.world.player; if (R.kills >= 10) g.toast(`Back home · ${R.kills} kills on this trip${R.L.length ? ` · ${R.L.length} bonus${R.L.length > 1 ? 'es' : ''} used` : ''}`, '#ffe9a8');
   g.trip = null; if (R.L.length && g.refreshPlayer) g.refreshPlayer();
 }
 function tripKill(g, m) {
-  if (!tripOut(g) || !m || m.ally || m.pet || m.dummy) return; const R = tripOf(g); R.kills++;
+  if (!tripOut(g) || !m || m.ally || m.pet || m.dummy) return; const R = tripOf(g); R.kills++; tripLoot(g, g.world, m);
   if (R.picks < TRIP.max && R.kills >= (R.picks + R.due + 1) * TRIP.every) R.due++;
   const pr = g.profile, G3 = pr.goal3; if (G3 && G3.id === 'fight') goal3Add(g, 1);
   // R28: a sure upgrade
@@ -3516,7 +3519,7 @@ MAIN_MENU_UPDATE.pick3 = (g, m, dt) => {
   for (let i = 0; i < 3; i++) { const B = pick3(i); if (clicked(B.x, B.y, B.w, B.h)) return go(i); } if (k.ok) go(m.cur);
 };
 MAIN_MENU_DRAW.pick3 = (g, m, now) => {
-  const goal = m.kind === 'goal'; ctx.fillStyle = 'rgba(6,4,14,0.66)'; ctx.fillRect(0, 0, VW, VH); goldTitle(goal ? 'PICK A GOAL' : m.kind === 'loan' ? 'BORROW ONE CARD' : m.kind === 'tint' ? 'COLOUR YOUR HOME' : 'PICK A POWER', VW / 2, 66, 15, now);
+  const goal = m.kind === 'goal'; ctx.fillStyle = 'rgba(6,4,14,0.66)'; ctx.fillRect(0, 0, VW, VH); goldTitle(goal ? 'PICK A GOAL' : m.kind === 'loan' ? 'BORROW ONE CARD' : m.kind === 'tint' ? 'COLOUR YOUR HOME' : 'PICK A BONUS', VW / 2, 66, 15, now);
   text(goal ? 'Any one you like. When it is done, pick again.' : m.kind === 'tint' ? 'Your first night here. Which one feels like you?' : m.kind === 'loan' ? 'A goddess lends it to you, once a day. It takes the place of your Q card.' : `${tripOf(g).kills} kills on this trip. It stays with you until you go home.`, VW / 2, 86, '#ffffff', 8.5);
   m.L.forEach((Q, i) => { const B = pick3(i), on = i === m.cur, col = Q.col || TRIP.col, cx = B.x + B.w / 2; rgPlate(B.x, B.y, B.w, B.h, on ? '#ffd23f' : 'rgba(170,150,255,0.7)', on ? '#4a3a78' : '#2e2648', '#15112a');
     text(Q.name, cx, B.y + 24, col, fitSize(Q.name, B.w - 16, 12, 9)); ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(B.x + 18, B.y + 38, B.w - 36, 1);
@@ -3530,21 +3533,21 @@ function tripTick(g, dt) {
   if (g.trip && !out && !p.dead && (w.home || (w.overworld && !w.interior))) tripEnd(g);
   if (out && R) { tripWear(p, R);
     // (a pick waits for a calm moment: nobody near, no other screen, not in a duel)
-    if (R.due > 0 && !g.menu && !p.dead && !p.driving && !p.duelLive && !g.levelFx && !g.goalCard && !w.rift && !(p.transcend > 0) && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && (a.chasing || Math.hypot(a.x - p.x, a.y - p.y) < 90))) g.openMenu(pick3Menu('power', shuffled3(TRIP_POWERS.filter(q => !R.L.some(z => z.id === q.id))))); }
+    if (R.due > 0 && !g.menu && !p.dead && !p.driving && !p.duelLive && !g.levelFx && !g.goalCard && !w.rift && !(p.transcend > 0) && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && (a.chasing || Math.hypot(a.x - p.x, a.y - p.y) < 90))) { const L = tripLeft(R); if (L.length < 3) R.due = 0; else g.openMenu(pick3Menu('power', shuffled3(L))); } }
   goal3Tick(g); if (performance.now() - STAY.at < STAY.idle && out) { const S = g.profile.sureUp = g.profile.sureUp || { ms: 0 }; S.ms += dt; }
   const gold = tripGolden(g.profile); if (gold && !g.goldSaid) { g.goldSaid = true; g.toast('✦ The golden five minutes: +50% EXP and gold!', '#ffd23f'); } if (!gold) g.goldSaid = false;
 }
-// ---- the lines on screen: the goal pill under Next gift, and the trip's own small line under it
+// ---- the lines on screen: the goal pill, and the trip's own small line under it
 const nextOpen = pr => { if ((pr.lv || 1) >= 15) return null; const L = UNLOCKS.filter(u => isFinite(u.lv) && u.lv > (pr.lv || 1) && !unlocked(pr, u.id)).sort((a, b) => a.lv - b.lv)[0]; return L ? `Next: ${L.name} at Lv ${L.lv}` : null; };
 function tripDraw(g, now) {
-  const pr = g.profile, S = pr.goal3, Q = S && goal3Of(S.id), R = g.trip, x1 = VW - 6; let y = JRN.rect ? JRN.rect.y + JRN.rect.h + 4 : stayTop(g) + 5;
+  const pr = g.profile, S = pr.goal3, Q = S && goal3Of(S.id), R = g.trip, x1 = VW - 6; let y = stayTop(g) + 5;
   const pill = (s, col) => { if (y > (TOUCH.on ? 150 : 190)) return null; const w = Math.ceil(textW(s, 7.5)) + 16, P = { x: x1 - w, y, w, h: 15 }; ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, P.x, P.y, w, 15, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, P.x + 0.5, P.y + 0.5, w - 1, 14, 5); ctx.stroke(); text(s, P.x + w / 2, P.y + 8, '#ffffff', 7.5); y += 18; return P; };
   TRIP.rect = pill(Q ? `${Q.t} ${S.have}/${S.need}` : '＋ GOAL: pick one', Q ? Q.col : '#ffe08a'); TRIP.at = now;
   TRIP.taps = []; for (const M of TRIP.more.map(f => f(g)).filter(Boolean).sort((a, b) => (b.p || 0) - (a.p || 0))) { const P = pill(M.s, M.col); if (P && M.tap) TRIP.taps.push({ P, tap: M.tap }); }
   { const H = huntPill(g); TRIP.loan = H ? pill(H[0], H[1]) : null; }   // (hunt.js)
   const nx = nextOpen(pr); if (nx) pill(nx, '#8fd0ff');
   { const C = pr.tonight && pr.tonight.day === jrnDay() && pr.tonight.chest; if (C && C.n > 0 && C.got < EVE.chestMax) pill(`Hunt chest ${C.n}/${EVE.chest}`, EVE.col); }   // (evening.js)
-  if (R && R.kills >= TRIP.streak && tripOut(g)) pill(`Streak ${R.kills} · +${Math.round((tripMul(g, 'exp') - 1) * 100)}% EXP${R.L.length ? ` · ${R.L.length} power${R.L.length > 1 ? 's' : ''}` : ''}`, TRIP.col);
+  if (R && R.kills >= TRIP.streak && tripOut(g)) pill(`Streak ${R.kills} · +${Math.round((tripMul(g, 'exp') - 1) * 100)}% EXP${R.L.length ? ` · ${R.L.length} bonus${R.L.length > 1 ? 'es' : ''}` : ''}`, TRIP.col);
 }
 const tripShown = g => !!(g && tripOn(g) && !tallyUp(g) && !g.menu && !netShared(g) && jrnReady(g.profile) && !(g.profile.firstDay && g.profile.firstDay.step !== 'done') && !g.world.arena && !(typeof tfoldOn === 'function' && tfoldOn()) && !orIn(g));
 { const base = drawQuestTracker; drawQuestTracker = (game, now) => { const r = base(game, now); try { if (tripShown(game)) tripDraw(game, performance.now()); else TRIP.rect = null; } catch (e) { TRIP.rect = null; if (!tripDraw.warned) { tripDraw.warned = true; console.warn('trip lines', e); } } return r; }; }
@@ -3823,8 +3826,11 @@ setInterval(() => { try { const g = window.GAME; if (g && g.profile && g.scene =
 const huntPause = (id, title, sub, col, after, open) => { pauseRowAdd({ id, title, sub, col }, [{ after }, { after: 'journal' }]); const up = updatePause; updatePause = (game, m, dt) => { if (!m.view) { const i = pauseRowIdx(id); if (i >= 0) { const B = PAUSE_BTN(i), k = navInput(); if ((m.cur === i && k.ok) || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; game.closeMenu(); open(game); return; } } } return up(game, m, dt); }; };
 
 // ==== R35: AUTO
-const AUTO = { on: false, box: { x: 83, y: VH - 42, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0 };
-const autoOk = g => tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
+// (2026-12-26, the user: "auto overlaps pet icon": it sat on the pet's button and on the phone's stick. Now above the pet and the level slot, clear of both)
+const AUTO = { on: false, box: { get x() { return TOUCH.on ? 150 : 102; }, y: VH - 82, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0 };
+// (2026-12-26, the user: "auto is unlocked after 1 regression i want people to play normal first play through")
+const autoOpen = g => !!(g && rgOn(g.profile));
+const autoOk = g => autoOpen(g) && tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
 const autoFoe = (w, p) => { let b = null, bd = AUTO.see; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || (a.guardian && !a.chasing)) continue; const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.chasing ? 0.7 : 1); if (d < bd) { bd = d; b = a; } } return b; };
 const autoLoot = (w, p) => { let b = null, bd = 130; for (const d of w.drops || []) { if (d.taken || !['card', 'gear', 'coin', 'item'].includes(d.kind)) continue; const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < bd) { bd = k; b = d; } } return b; };
 function autoSet(g, on, why) { AUTO.on = on; AUTO.D = {}; AUTO.lost = 0; if (why) g.toast(why, on ? '#a8f0b0' : '#c9c1a8'); }
@@ -3843,7 +3849,7 @@ function autoInput(g, w, p, inp, dt) {
 }
 { const base = stepWorld; stepWorld = (w, dt, inputFor) => { const g = window.GAME; if (!AUTO.on || !g || w !== g.world || !autoOk(g)) return base(w, dt, inputFor); return base(w, dt, a => (a === w.player && a.duelLive !== true ? autoInput(g, w, a, inputFor(a) || NO_INPUT, dt) : inputFor(a))); }; }
 function autoDraw(g, now) { const B = AUTO.box, on = AUTO.on; rgPlate(B.x, B.y, B.w, B.h, on ? '#8fffb0' : 'rgba(232,190,100,0.75)', on ? '#1c6a3a' : '#3a2a1c', on ? '#0e3a20' : '#1a120a'); text('⚔ AUTO', B.x + B.w / 2, B.y + 9, '#ffffff', 8); text(on ? 'ON' : TOUCH.on ? 'OFF' : 'OFF [;]', B.x + B.w / 2, B.y + 18, on ? '#b8ffd0' : '#e8d8b8', 7); }
-const autoShown = g => !!(g && g.profile && g.scene === 'world' && !g.menu && g.world && tripOut(g) && !eveBare(g) && !(g.net && g.net.role === 'guest'));
+const autoShown = g => !!(g && autoOpen(g) && g.scene === 'world' && !g.menu && g.world && tripOut(g) && !eveBare(g) && !(g.net && g.net.role === 'guest'));
 
 // ==== R34: TRICKS. One in five common monsters of an area plays the area's trick of the day (none in some areas)
 const TRICK = { chance: 0.2, minLv: 4, kinds: { hopper: ['Hopping', 'Hoppers leap at you. Step aside, then strike'], splitter: ['Splitting', 'Splitters break into two small ones when they fall'], popper: ['Popping', 'Poppers go off a moment after they fall. Step back!'], blinker: ['Blinking', 'Blinkers vanish when hurt and turn up behind you'] }, order: ['hopper', null, 'splitter', 'popper', null, 'blinker'] };
@@ -3893,7 +3899,7 @@ function pktSpawn(w, boss) {
 }
 function pktTick(g, w, dt) {
   const Rf = w.rift; if (Rf.failed || Rf.done) return; const alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length; Rf.t -= dt; if (Rf.t <= 0) { Rf.failed = true; w.leaveT = 1200; g.toast('Time is up. The pocket dungeon closes', '#ff8a8a'); return; }
-  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; const R = tripOf(g); g.openMenu(pick3Menu('pocket', shuffled3(TRIP_POWERS.filter(q => !R.L.some(z => z.id === q.id))))); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
+  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; const R = tripOf(g); g.openMenu(pick3Menu('pocket', shuffled3(tripLeft(R)))); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
   if (Rf.left > 0) { if ((Rf.spawnT -= dt) <= 0) { Rf.spawnT = 220; if (pktSpawn(w, Rf.room > PKT.rooms)) Rf.left--; } return; } if (alive) return;
   if (Rf.room > PKT.rooms) { Rf.done = true; pktPrize(g, w); w.leaveT = 3200; return; } const p = w.player; p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.25); p.mp = Math.min(p.maxMp, p.mp + p.maxMp * 0.4); Rf.gap = 900; Rf.power = tripOf(g).L.length <= TRIP_POWERS.length - 3;
 }
@@ -3949,6 +3955,7 @@ function huntPill(g) { const pr = g.profile, Q = loanOf(pr); if (Q) return [`On 
 { const base = GAME.pickup; GAME.pickup = function (d, ...r) { const out = base.call(this, d, ...r); try { if (d && d.kind === 'card' && this.profile) albScan(this); } catch (e) {} return out; }; }
 { const uw = updateWorldScene; updateWorldScene = dt => { const g = window.GAME;
   try { if (g && g.profile && g.scene === 'world' && g.world && g.world.player) {
+    if (AUTO.on && !autoOpen(g)) autoSet(g, false); if (autoShown(g) && !g.profile.autoSaid) { g.profile.autoSaid = 1; g.toast('AUTO is open: your hero can hunt by itself now', '#a8f0b0'); g.save(); }
     if (autoShown(g)) { const B = AUTO.box; if (clicked(B.x, B.y, B.w, B.h) || hit('Semicolon')) { mouse.click = false; autoSet(g, !AUTO.on, AUTO.on ? 'AUTO off' : 'AUTO on: your hero hunts. Move to take over'); } } else if (AUTO.on && !g.menu && !tripOut(g)) autoSet(g, false, 'AUTO off: you are home');
     if (!stayGuest(g)) loanTick(g, dt); const R = TRIP.loan; if (R && !g.menu && performance.now() - TRIP.at < 250 && clicked(R.x, R.y, R.w, R.h) && loanDue(g.profile)) { mouse.click = false; loanAsk(g); }
   } } catch (e) { if (!huntPill.warned) { huntPill.warned = true; console.warn('hunt', e); } }

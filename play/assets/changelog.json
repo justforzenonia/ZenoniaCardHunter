@@ -2,6 +2,40 @@
  "released": [
   {
    "date": "2026-12-26",
+   "build": "1.0.0-20261226161313",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "The AUTO button has its own place now, so it no longer covers your pet or the phone joystick"
+    },
+    {
+     "kind": "changed",
+     "text": "The gift countdown is gone from the screen. Gifts still come, with one small line, and the list is in JOURNAL"
+    },
+    {
+     "kind": "changed",
+     "text": "OmegaKingX comes in the daytime, about 2 minutes into every game day"
+    },
+    {
+     "kind": "fixed",
+     "text": "The Crown Seal no longer turns itself on and keeps OmegaKingX away. Seals that were on are switched off once"
+    },
+    {
+     "kind": "changed",
+     "text": "Every 25 kills you now pick a bonus that brings things home: gold, EXP, seeds, food, coins, Souls or cards"
+    },
+    {
+     "kind": "changed",
+     "text": "Buffs and debuffs run straight down the left side, beside the map, and no longer spread across the screen"
+    },
+    {
+     "kind": "changed",
+     "text": "AUTO now opens after your first Regression, so your first journey is played by hand"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-26",
    "build": "1.0.0-20261226074013",
    "items": [
     {

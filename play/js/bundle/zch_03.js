@@ -1216,7 +1216,7 @@ function classBanks(cls, look, wlook) {
     // (a hero with a bank of their own — the Archer — has their own frames, both hands and the bow painted in)
     const own = C.bank && window[C.bank];
     // (Regret keeps the Berserker's slash effects: his frames follow the Berserker's, so pc000_fx lines up — keepFx)
-    if (own) return { body: { img: own.img, frames: own.frames }, weapon: null, fx: C.keepFx ? S.fx : null, anims: own.anims, fist: false,
+    if (own) return { body: { img: own.img, frames: own.frames, den: own.den }, weapon: null, fx: C.keepFx ? S.fx : null, anims: own.anims, fist: false,
       glow: null, focus: null, aura: lk.aura && AURAS[lk.aura] && AURAS[lk.aura].swatch || null };
     const hand = C.sprite === 0 ? { img: 'assets/hero_hand.png', frames: S.weapons[0].frames } : null;
     return { body: { img: C.bodySheet, frames: S.body.frames }, weapon: hand, fx: null, anims: { ...S.anims, charge: S.anims.charge || S.anims.cast }, fist: !!C.fist,
@@ -1568,6 +1568,8 @@ function animSeq(a, name) {
   let n = name;
   if (!A[n]) n = MON_MAP[n] || 'idle';
   if (!A[n]) n = 'idle';
+  // (a hero whose sheet draws his fighting moves from the side only, Aven: facing up or down he keeps the side he last faced)
+  if (a.kind === 'player' && !a.bank && CLASSES[a.cls].sideMoves) { if (a.dir % 2) a.side = a.dir; if (n !== 'idle' && n !== 'walk') return A[n][a.side || 1]; }
   const dir = a.bank && a.bank.side ? (a.side = a.dir % 2 ? a.dir : a.side || 1) : a.dir;   // (art that only faces sideways keeps its last side)
   return A[n][dir] && A[n][dir].length ? A[n][dir] : A[n].find(s => s.length);
 }

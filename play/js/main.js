@@ -862,7 +862,7 @@ function drawToasts(dt) {
     const news = game.scene === 'hub' && game.menu && game.menu.type === 'hub' && typeof HUB_L !== 'undefined', j = i - Math.max(0, game.toasts.length - 2);   // on the hub: the newest two, in the news strip along the foot (pvp.js HUB_L)
     if (news && j < 0) return;
     // (2026-12-03: out in the world the pills start under the clock's banner and its rows, daynight.js HUD_TOP)
-    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? Math.max(HUD_TOP.y + 5, typeof buffPillY === 'function' ? buffPillY() : 0) : 70;
+    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? HUD_TOP.y + 5 : 70;
     // (2026-12-20: over the quest board and the story journal the pills sat on their headings: there they gather at the
     // window's foot (the board's: over its key hint, under the frame), the newest lowest, clear of its title and rows)
     // (2026-12-20, farm bug check) the farm's windows too: the seed list, My Chest, the campfire, the kitchen and the Farm Board

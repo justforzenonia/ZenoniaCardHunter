@@ -69,6 +69,7 @@ function drawRadar(world, now) {
   const an = [-Math.PI / 2, 0, Math.PI / 2, Math.PI][p.dir] ?? -Math.PI / 2;   // (combat.js dirTo: 0 up, 1 right, 2 down, 3 left)
   // under the radar: two short lines on a dark backing, so they read over grass, sand or snow (the user found them hard to see)
   const under = (l1, c1, l2) => { ctx.font = `700 ${fontPx(7)}px ${FONT}`; const w2 = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) / 1.1 + 10;
+    RADAR.lab = { r: cx + w2 / 2, t: performance.now() };   // (buffbar.js keeps its column clear of it)
     ctx.fillStyle = 'rgba(14,9,20,0.82)'; rrect(ctx, cx - w2 / 2, cy + R + 1.5, w2, 19, 4); ctx.fill();
     text(l1, cx, cy + R + 7, c1, 7); text(l2, cx, cy + R + 15.5, '#f0e8d8', 7); };
   if (pr.hunt && SPECIES[pr.hunt]) {   // what you hunt, and where it lives (book.js)

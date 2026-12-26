@@ -6,7 +6,7 @@ THE PUBLIC GAME SERVER (2026-11-19, the user's website): python tools/serve.py 8
   adds https. Co-op rooms, the market board and hero codes answer any site and the phone app. Anything that belongs to one PC
   only is switched off: the disk copy of saves (/save, /save/list, /save/archive), photos and folder listings. Requests are
   size-capped, and rooms and hero codes are limited in number, so strangers can't fill the server's memory."""
-import functools, http.server, os, sys
+import functools, http.server, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PUBLIC = '--public' in sys.argv
@@ -711,7 +711,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if method == 'GET':
                 rows = sorted(L.values(), key=order)[:50]
                 me = L.get(rid) if ok_rid else None
-                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg') if e.get(k) is not None } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
+                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg', 'cards') if e.get(k) is not None } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
             E = score_entry(board, req)
             if isinstance(E, str): return out({ 'err': E }, 400)
             if not ok_rid: return out({ 'err': 'bad entry' }, 400)
@@ -720,7 +720,10 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             # (a score only goes up (a time only down); the time is when this number was first reached, for the tie)
             better = (lambda a, b: a < b) if low else (lambda a, b: a > b)
             at = int(now) if not old or better(E['n'], old.get('n', 0)) else old.get('at') or int(now)
-            if old and better(old.get('n', 0), E['n']): E['n'] = old['n']
+            # (the cards belong to the number: an older, better score keeps its own; the same score shared again without any keeps them)
+            if old and better(old.get('n', 0), E['n']):
+                E['n'] = old['n']; E.pop('cards', None)
+            if old and E['n'] == old.get('n') and 'cards' not in E and old.get('cards'): E['cards'] = old['cards']
             E['at'] = at; L[rid] = E
             if len(L) > SCORE_KEEP:
                 for k, _ in sorted(L.items(), key=lambda kv2: order(kv2[1]))[SCORE_KEEP:]: L.pop(k, None)
@@ -1247,6 +1250,22 @@ SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'farm': 
 # (2026-12-23: rtime4 is the same board for the boss with four times the health; rtime is kept for games not updated yet)
 SCORE_LOW = { 'rtime', 'rtime4' }
 RTIME_MIN = 20000
+# (2026-12-25, the user: "for any damage in ranking can see the 3 cards they used to do that damage": js/rank.js rkCardsNow)
+SCORE_CARDS = { 'combo', 'rdmg' }
+def score_cards(L):   # the cards sent with a damage score: at most three, each a species id, a rank 0-9, Sunforged or not, and a merged card's parts
+    def one(q):
+        if not isinstance(q, dict) or not isinstance(q.get('s'), str) or not re.fullmatch(r'[A-Za-z0-9_]{1,24}', q['s']): return None
+        t = q.get('t'); c = { 's': q['s'], 't': t if isinstance(t, int) and not isinstance(t, bool) and 0 <= t <= 9 else 0 }
+        if q.get('u'): c['u'] = 1
+        return c
+    out = []
+    for q in L[:3] if isinstance(L, list) else []:
+        c = one(q)
+        if not c: continue
+        P = [p for p in map(one, q['f'][:6]) if p] if isinstance(q.get('f'), list) else []
+        if len(P) > 1: c['f'] = P
+        out.append(c)
+    return out
 SCORE_KEEP = 300
 
 
@@ -1266,6 +1285,9 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
     rg = rank_rg(req)
     if rg: E['rg'] = rg
+    if board in SCORE_CARDS:
+        cs = score_cards(req.get('cards'))
+        if cs: E['cards'] = cs
     if board == 'book':
         tot = req.get('tot')
         if not isint(tot) or not (1 <= tot <= SCORE_MAX['book']) or nv > tot: return 'bad entry'

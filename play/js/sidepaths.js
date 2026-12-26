@@ -3,7 +3,8 @@
 // The way to the Heights or the Depths was a short strip of sand by its bridge, joined to nothing (none at all in the snow and the desert).
 //   ROAD   it now branches off the area's own road, winds round the trees to the bridge and runs on a little way inside. Laid in each land's
 //          own road tiles: map 088's sandy road in the green lands (the rules of hearth088.js), the frost cobbles in the snow (frostroad.js),
-//          the brick road (tiles 4-6, 14-16, 24-26) in the desert, the pale blue paving (26-29, 36-39, 56-59) on the cloud islands.
+//          the brick road (tiles 4-6, 14-16, 24-26) in the desert, and on the cloud islands loose stepping stones cut from their own art (tiles
+//          34 and 83), the user's pick C of 2026-12-25 ("path in the sky area is ugly it doesnt blend well with the cloud").
 //   SIGN   a small signpost with a lantern where it leaves the road: an arrow up or down, and beside it what waits there.
 // Only the picture changes: nothing here is solid and no ground opens or closes. Painted with the maps (world.js, paintOverworldSteps s2).
 const SPATH = { on: true, inside: 9, near: 96, bend: 2.4 };
@@ -48,26 +49,31 @@ function spWalk(R, G) {
   const a = end(WILDS.bridges[i - 1], 1, 1), b = end(WILDS.bridges[i], G.W - 3, -1), L = a && b ? spRoute(G, a[0], a[1], (x, y) => Math.abs(x - b[0]) <= 1 && Math.abs(y - b[1]) <= 1) : null;
   for (const [x, y] of L || []) set[y * G.W + x] = 1; return (R.spW = { set, any: !!L });
 }
+// the cells in a column from a map's edge up to (not with) row `to`
+const spLead = (x, from, to) => { const L = []; for (let y = from; y !== to; y += Math.sign(to - from)) L.push([x, y]); return L; };
 // every way out of an area: { P: road cells by map, sign } worked out once
 function spPlan(R) { if (R.spP) return R.spP; const it = R.spJ || spPlanSteps(R); while (!it.next().done); R.spJ = null; return R.spP; }
 function* spPlanSteps(R) {
-  const out = new Map(), signs = [], put = (q, x, y) => { let S = out.get(q); if (!S) out.set(q, S = new Set()); const G = spGrid(q); if (x >= 0 && y >= 0 && x < G.W && y < G.H) S.add(y * G.W + x); };
+  const out = new Map(), signs = [], lines = [], cloud = R.tileset === ISLES.ts, put = (q, x, y) => { let S = out.get(q); if (!S) out.set(q, S = new Set()); const G = spGrid(q); if (x >= 0 && y >= 0 && x < G.W && y < G.H) S.add(y * G.W + x); };
   const wide = (q, L) => { for (const [x, y] of L) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) if (spGrid(q).open(x + dx, y + dy)) put(q, x + dx, y + dy); };
-  spGrid(R); yield; if (spKind(R.tileset) !== 'sand') { spWalk(R, spGrid(R)); yield; }
+  const T1 = R.spT && R.spT.length ? R.spT : null;   // (a goddess town: its ways are part of its own road)
+  spGrid(R); yield; if (!T1 && spKind(R.tileset) !== 'sand') { spWalk(R, spGrid(R)); yield; }
   for (const u of R.subs || []) {
     if (!u.path || !u.path.length) continue; const xs = u.path.map(p => p[0]), ys = u.path.map(p => p[1]), gx = Math.min(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), G = spGrid(R), g2 = spGrid(u);
-    for (const [x, y] of u.path) for (const q of [R, u]) if (y >= q.oy && y < q.oy + q.h && x >= q.ox && x < q.ox + q.w) for (const dx of x === gx ? [0, 1] : [0]) put(q, x + dx - q.ox, y - q.oy);
+    for (const [x, y] of u.path) for (const q of T1 ? (T1.some(w => w.u === u && w.inside) ? [] : [u]) : [R, u]) if (y >= q.oy && y < q.oy + q.h && x >= q.ox && x < q.ox + q.w) for (const dx of x === gx ? [0, 1] : [0]) put(q, x + dx - q.ox, y - q.oy);
     yield;
     // to the road
-    const sx = gx - R.ox, sy = (u.below ? y0 - 2 : y1 + 1) - R.oy, isRoad = (x, y) => G.road[y * G.W + x] && G.open(x, y);
-    const anyRoad = G.road.includes(1), toRoad = (x, y) => isRoad(x, y) || isRoad(x + 1, y) || isRoad(x, y + 1) || isRoad(x + 1, y + 1); let L = null;
+    const tw = T1 && T1.find(w => w.u === u); const sx = gx - R.ox, sy = (u.below ? y0 - 2 : y1 + 1) - R.oy, isRoad = (x, y) => G.road[y * G.W + x] && G.open(x, y);
+    const anyRoad = G.road.includes(1), toRoad = (x, y) => isRoad(x, y) || isRoad(x + 1, y) || isRoad(x, y + 1) || isRoad(x + 1, y + 1); let L = tw ? [[tw.x, tw.y]] : null;
     for (const nar of [false, true]) if (!L) L = anyRoad ? spRoute(G, sx, sy, toRoad, nar) : null;
     if (!L) { const K = spWalk(R, G); const near = (x, y) => K.set[y * G.W + x] === 1; L = K.any && (spRoute(G, sx, sy, near) || spRoute(G, sx, sy, near, true)) || null; }
-    if (L) wide(R, L);
+    if (L && !tw) wide(R, L);
+    if (cloud && L) lines.push([R, tw ? tw.line : [...spLead(gx - R.ox, u.below ? R.h - 1 : 0, sy), ...L]]);   // (the way as a line, for the stones)
     // a little way inside, towards the middle
     const ix = gx - u.ox, iy = (u.below ? y1 + 1 : y0 - 2) - u.oy, cx = u.w / 2, cy = u.h / 2, mid = (x, y) => Math.hypot(x - cx, y - cy) < 5, I = spRoute(g2, ix, iy, mid) || spRoute(g2, ix, iy, mid, true);
-    if (I) wide(u, I.slice(0, SPATH.inside)); u.spIn = I ? Math.min(I.length, SPATH.inside) : 0; u.spLen = L ? L.length : 0;
-    signs.push({ R, u, L: L || [[sx, sy]] });
+    if (I && !(tw && tw.inside)) wide(u, I.slice(0, SPATH.inside)); u.spIn = tw && tw.inside ? tw.inside.n : I ? Math.min(I.length, SPATH.inside) : 0; u.spLen = tw && tw.line ? tw.line.length : L ? L.length : 0;
+    if (cloud && I) lines.push([u, [...spLead(ix, u.below ? 0 : u.h - 1, iy), ...I.slice(0, SPATH.inside)]]);
+    if (!tw) signs.push({ R, u, L: L || [[sx, sy]] });   // (no signpost in a goddess town: its side grounds are part of her sanctuary)
   }
   yield;
   // (no piece is road on two opposite sides: such a one-cell gap is road)
@@ -80,8 +86,44 @@ function* spPlanSteps(R) {
     for (loose of [false, true]) for (let k = Math.max(0, L.length - 3); k >= 0 && !at; k--) for (const [dx, dy] of [[2, 0], [-1, 0], [2, 1], [-1, 1], [3, 0], [-2, 0], [0, -1], [0, 2], [3, 1], [-2, 1], [4, 0], [-3, 0], [0, -2], [1, 3]]) { const x = L[k][0] + dx, y = L[k][1] + dy; if (free(x, y) && !crate(x, y) && !spots.some(p => Math.abs(p.x - x) < 3 && Math.abs(p.y - y) < 3)) { at = { x, y }; break; } }
     if (at) spots.push({ ...at, u, wx: (R.ox + at.x) * T + 8, wy: (R.oy + at.y) * T + 14 });
   }
-  R.spP = { cells: out, signs: spots };
+  R.spP = { cells: out, signs: spots, lines };
 }
+// THE GODDESS TOWNS (2026-12-25, the user: "the zones that lead a path at the goddess haru's haven 5/20 looks bad"): they have a road of their
+// own, painted as soft shapes (M.sandShapes, worldgen.js), and a tiled way cut across it. Their ways are shapes of that same road instead:
+// from the bridge straight to it, with at most one step aside round what stands in between. Added once, before the town is painted
+const spTowns = () => REGIONS.filter(R => typeof isGoddessTown === 'function' && isGoddessTown(R) && (R.subs || []).length && (MAPS[R.map].sandShapes || []).length);
+function spTownRoad(R) {
+  if (R.spT) return R.spT; const M = MAPS[R.map], sky = R.tileset === ISLES.ts;
+  // (the sky town's street was the ash lands' tile 29, pink with a brown rim up here: the clouds' carved stone, as the sky outpost has, worldgen.js skyify)
+  if (sky) { M.sandTile = 97; M.sandRim = ['rgba(120,150,210,0.3)', '#ffffff']; M.pathTint = null; }
+  const G = spGrid(R), SH = M.sandShapes, own = SH.slice(), ways = [];
+  const on = (x, y) => own.some(s => s[0] === 'rect' ? x > s[1] && x < s[3] && y > s[2] && y < s[4] : ((x - s[1]) / s[3]) ** 2 + ((y - s[2]) / s[4]) ** 2 < 1), full = (x, y) => on(x + 0.5, y + 0.5) && on(x + 1.5, y + 0.5);
+  const cost = (x, y) => { let c = 1; for (const X of [x, x + 1]) { if (!G.open(X, y)) return 1e9; const i = y * G.W + X; c += G.stand[i] * 30 + G.under[i] * 1.5; } return c; };
+  for (const u of R.subs) {
+    if (!u.path || !u.path.length) continue; const xs = u.path.map(p => p[0]), ys = u.path.map(p => p[1]), gx = Math.min(...xs) - R.ox, d = u.below ? -1 : 1, edge = u.below ? R.h - 1 : 0, lead = R.tileset === ISLES.ts ? 7 : 5; let best = null;
+    const down = (x, y) => { let c = 0; const y0 = y; for (; y >= 0 && y < R.h; y += d) { if (full(x, y)) return { c, y }; c += cost(x, y); if (c > 1e8) return null; } return null; };
+    // (straight, or aside at row t to column x: the aside is two tiles high as well)
+    for (let x = 1; x < R.w - 2; x++) for (let t = edge + d; t > 0 && t < R.h - 1; t += d) {
+      if (x === gx && t !== edge + d) break; let c = x === gx ? 0 : 6 + Math.abs(x - gx) * 0.5, ok = true; if (x !== gx && Math.abs(t - edge) < lead) c += 40;   // (no step aside right at the bridge)
+      for (let y = edge; y !== t && ok; y += d) { if (full(gx, y)) ok = false; c += cost(gx, y); }
+      if (x !== gx) for (let X = Math.min(x, gx); X <= Math.max(x, gx); X++) { c += (cost(X, t) + cost(X, t + d)) / 2; if (full(X, t) || full(X, t + d)) ok = false; }
+      if (!ok || c > 1e8) continue; const e = down(x, t); if (e && (!best || c + e.c < best.c)) best = { c: c + e.c, x, t, y: e.y };
+    }
+    if (!best) continue; const r = 0.9, box = (x0, y0, x1, y1) => SH.push(['rect', Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1), r]), out = u.below ? R.h + 1 : -1, foot = v => v + (d > 0 ? 1.4 : -0.4);
+    if (sky) ;   // (stepping stones: w.line)
+    else if (best.x === gx) box(gx, out, gx + 2, foot(best.y));
+    else { const a = best.t + (d > 0 ? 0 : 1), b = a + 2 * d; box(gx, out, gx + 2, b); box(Math.min(gx, best.x), a, Math.max(gx, best.x) + 2, b); box(best.x, a, best.x + 2, foot(best.y)); }
+    // (over the bridge it goes on a little way in the town's own road, ending round: not in the wilds' cobbles or bricks. The green lands' sandy road is the same sand)
+    const w = { u, gx, ...best }; if (sky) { w.line = []; for (let y = edge; y !== best.t; y += d) w.line.push([gx, y]); for (let x = gx; x !== best.x; x += Math.sign(best.x - gx)) w.line.push([x, best.t]); for (let y = best.t; y !== best.y + d; y += d) w.line.push([best.x, y]); }
+    else if (spKind(u.tileset) !== 'sand' && u.tileset === R.tileset) {
+      const g2 = spGrid(u), ux = gx + R.ox - u.ox, e2 = u.below ? 0 : u.h - 1, d2 = -d; let n = 0; for (let y = e2; n < 8; y += d2, n++) if (y < 0 || y >= u.h || !g2.open(ux, y) || !g2.open(ux + 1, y) || (n > 3 && (g2.stand[y * g2.W + ux] || g2.stand[y * g2.W + ux + 1]))) break;
+      const a = u.below ? -1 : u.h + 1, b = u.below ? n : u.h - n; if (n > 3) w.inside = { n, shape: ['rect', ux + u.ox, Math.min(a, b) + u.oy, ux + u.ox + 2, Math.max(a, b) + u.oy, r] };
+    }
+    ways.push(w);
+  }
+  return (R.spT = ways);
+}
+for (const R of spTowns()) try { spTownRoad(R); } catch (e) { console.warn('sidepaths', e); }
 // the desert's bricks without the pale sand they are drawn on, so they lie on any of its sands
 let SP_BRICK = null;
 function spBrick(ts) {
@@ -89,18 +131,44 @@ function spBrick(ts) {
   const px = t => g.getImageData((t % 16) * T, Math.floor(t / 16) * T, T, T), key = (d, k) => (d[k] << 16) | (d[k + 1] << 8) | d[k + 2], sand = new Set(), cut = {}; { const d = px(11).data; for (let k = 0; k < d.length; k += 4) sand.add(key(d, k)); }
   return (SP_BRICK = t => { if (cut[t]) return cut[t]; const id = px(t), D0 = id.data; if (t !== 15) for (let k = 0; k < D0.length; k += 4) if (sand.has(key(D0, k))) D0[k + 3] = 0; const o = document.createElement('canvas'); o.width = o.height = T; o.getContext('2d').putImageData(id, 0, 0); SOFT_ART.add(o); return (cut[t] = o); });
 }
+// THE STEPPING STONES of the cloud islands: three flat stones (tile 34) and three pebbles (tile 83), cut out of their white. They lie along the
+// middle of the way, big ones left and right in turn as feet would fall, a small one or a pebble across from each
+const SP_STONE = { step: 11, off: 6, cut: null, at: [[34, 0, 0, 14, 8], [34, 6, 8, 10, 8], [34, 0, 10, 6, 6], [83, 2, 2, 6, 4], [83, 1, 8, 5, 4], [83, 10, 10, 6, 4]] };
+function spStones(ts) {
+  if (SP_STONE.cut) return SP_STONE.cut; return (SP_STONE.cut = SP_STONE.at.map(([t, x, y, w, h]) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(ts, (t % 16) * T + x, Math.floor(t / 16) * T + y, w, h, 0, 0, w, h);
+    if (t === 34) { const id = g.getImageData(0, 0, w, h), d = id.data; for (let k = 0; k < d.length; k += 4) if (d[k] > 250 && d[k + 1] > 250) d[k + 3] = 0; g.putImageData(id, 0, 0); } SOFT_ART.add(c); return c; }));
+}
+function spLayStones(g, R, plan, X0, X1) {
+  const ts = tilesetImg(ISLES.ts); if (!ts || !TILESET_FIX[ISLES.ts]) return false; const st = spStones(ts), road = isGoddessTown(R) ? MAPS[R.map].sandShapes || [] : [], tile = (t, x, y) => g.drawImage(ts, (t % 16) * T, Math.floor(t / 16) * T, T, T, x, y, T, T);
+  const paved = (x, y, m) => road.some(s => s[0] === 'rect' ? x > s[1] - m && x < s[3] + m && y > s[2] - m && y < s[4] + m : ((x - s[1]) / (s[3] + m)) ** 2 + ((y - s[2]) / (s[4] + m)) ** 2 < 1);
+  for (const [q, L] of plan.lines || []) {
+    const M = MAPS[q.map], W = M.w, H = M.h, flat = (x, y) => { x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= H) return false; const t = (M.ground[y * W + x] & 0xff) - 1; return t === 41 || t === 17 || t === 19; };
+    if (!L || !L.length || !L.some(([x]) => (q.ox + x + 3) * T > X0 && (q.ox + x - 2) * T < X1)) continue;
+    // no flowers or wisps under it (the big bush is two tiles, 124 125: both go)
+    const clear = new Set(); for (const [x, y] of L) for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const a = x + dx, b = y + dy, i = b * W + a; if (!flat(a, b) || (q === R && paved(a + 0.5, b + 0.5, 0.6))) continue; const o = (M.overlay[i] & 0xff) - 1; if (o >= 119 && o <= 125 || (M.ground[i] & 0xff) - 1 !== 41) clear.add(i); if (o === 124 && flat(a + 1, b)) clear.add(i + 1); if (o === 125 && flat(a - 1, b)) clear.add(i - 1); }
+    for (const i of clear) tile(41, (q.ox + i % W) * T, (q.oy + Math.floor(i / W)) * T);
+    // the line in pixels, its corners rounded off
+    let P = L.map(([x, y]) => [(x + 1) * T, (y + 1) * T]); for (let n = 0; n < 2; n++) P = P.map((p, i) => i && i < P.length - 1 ? [(P[i - 1][0] + 2 * p[0] + P[i + 1][0]) / 4, (P[i - 1][1] + 2 * p[1] + P[i + 1][1]) / 4] : p);
+    let left = 4, k = 0; for (let i = 1; i < P.length; i++) {
+      const [ax, ay] = P[i - 1], dx = P[i][0] - ax, dy = P[i][1] - ay, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      for (; left < len; left += SP_STONE.step, k++) {
+        const h = spHash(L[i][0] * 7 + k, L[i][1] * 5 + 3), side = k & 1 ? 1 : -1, put = (c, o, a) => { const X = ax + ux * (left + a) - uy * o, Y = ay + uy * (left + a) + ux * o; if (!flat((X - 5) / T, Y / T) || !flat((X + 5) / T, Y / T) || (q === R && paved(X / T, Y / T, 0.45))) return; const x = Math.round(q.ox * T + X - c.width / 2), y = Math.round(q.oy * T + Y - c.height / 2); if (h < 0.5) { g.save(); g.translate(x + c.width, y); g.scale(-1, 1); g.drawImage(c, 0, 0); g.restore(); } else g.drawImage(c, x, y); };
+        put(st[h < 0.62 ? 0 : 1], side * SP_STONE.off, (h - 0.5) * 2); if (h > 0.2) put(st[2 + Math.floor(h * 97) % 4], -side * (SP_STONE.off + 2), 1);
+      }
+      left -= len;
+    }
+  }
+  return true;
+}
 // painted with the area; true when it has laid the ways (world.js then leaves its short strips out)
 function sidePathPaint(g, R, X0 = -1e9, X1 = 1e9) {
   if (!SPATH.on || !(R.subs || []).length) return false; const kind = spKind(R.tileset); if (!kind) return false;
   const plan = spPlan(R);
+  for (const w of R.spT || []) if (w.inside && w.inside.shape) { const M = MAPS[R.map], ts = tilesetImg(R.tileset), s = w.inside.shape; if (ts && s[3] * T > X0 && s[1] * T < X1) paintSand(g, [s], ts, M.sandTile, M.sandRim, M.pathTint); }
+  if (kind === 'cloud') return spLayStones(g, R, plan, X0, X1);
   for (const [q, S] of plan.cells) {
     if (spKind(q.tileset) !== kind) continue; const seen = x => (q.ox + x + 1) * T > X0 && (q.ox + x) * T < X1, G = spGrid(q), M = G.M, W = G.W, H = G.H, X = x => (q.ox + x) * T, Y = y => (q.oy + y) * T, p = (x, y) => x >= 0 && y >= 0 && x < W && y < H && S.has(y * W + x), on = (x, y) => p(x, y) || (x >= 0 && y >= 0 && x < W && y < H && G.road[y * W + x] === 1);
     const ends = y => (y < 0 && q.oy > R.oy) || (y >= H && q.oy < R.oy) || (q === R && (y < 0 || y >= H));   // (off the map's edge the bridge goes on: no brick or cobble rim there)
-    if (kind === 'cloud') {   // (only on the cloud's flat top: its rounded rim and the bridge stay as they are)
-      const ts = tilesetImg(q.tileset); if (!ts) return false; const flat = i => { const t = (M.ground[i] & 0xff) - 1; return t === 41 || t === 17 || t === 19; }, c = (x, y) => p(x, y) && flat(y * W + x);
-      for (const i of S) { const x = i % W, y = (i - x) / W; if (!seen(x) || !flat(i)) continue; const n = c(x, y - 1), s = c(x, y + 1), w = c(x - 1, y), e = c(x + 1, y), k = !w ? 0 : !e ? 3 : 1 + (x & 1), t = !n ? 26 + k : !s ? 56 + k : k === 0 || k === 3 ? 36 + k : (y & 1 ? 37 : 47) + (x & 1); g.drawImage(ts, (t % 16) * T, Math.floor(t / 16) * T, T, T, X(x), Y(y), T, T); }
-      continue;
-    }
     if (kind === 'brick') {
       const ts = tilesetImg(q.tileset); if (!ts) return false; const cut = spBrick(ts);
       for (const i of S) { const x = i % W; if (!seen(x)) continue; const y = (i - x) / W, n = p(x, y - 1) || ends(y - 1), s = p(x, y + 1) || ends(y + 1), w = p(x - 1, y), e = p(x + 1, y), t = (!n ? 4 : !s ? 24 : 14) + (!w ? 0 : !e ? 2 : 1); g.drawImage(cut(t), X(x), Y(y)); }

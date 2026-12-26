@@ -797,15 +797,29 @@ async function rankCall(path, body) {
 const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'combo', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book', 'farm'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
 const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
 const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
+// THE THREE CARDS OF A DAMAGE RECORD (2026-12-25, the user: "for any damage in ranking can see the 3 cards they used to do that damage"):
+// the cards in Q, E and R, written down when a Combo or Raid Damage record is set (pr.comboCards, pr.oraid.dmgCards), shared with the number
+// and shown small on its row; a tap on the row (or C) shows them big. As { s: species, t: rank, u: 1 if Sunforged, f: a merged card's parts }.
+// A record from before this has none: it is not guessed.
+function rkCardsNow(pr) {
+  const by = new Map((pr.cards || []).map(c => [c.uid, c])), one = c => ({ s: c.sp, t: c.tier || 0, ...(c.sun ? { u: 1 } : {}) }), flat = c => c.fusion ? c.fusion.flatMap(flat) : [c];
+  return (pr.spells || []).slice(0, 3).map(u => by.get(u)).filter(Boolean).map(c => c.fusion ? { s: cardIconSpecies(c), t: c.tier || 0, f: flat(c).slice(0, 6).map(one) } : one(c));
+}
+// back into cards to draw (one this game does not know, from a newer game, is left out); kept on the row
+function rkCardsOf(e) {
+  if (!e) return []; if (e._cards) return e._cards; const ok = q => q && typeof q.s === 'string' && Object.prototype.hasOwnProperty.call(SPECIES, q.s) && !!(SPECIES[q.s].spell && ARCH[SPECIES[q.s].spell.a] && (SPECIES[q.s].sig || SPECIES[q.s].sigs)), tier = q => clamp(Math.round(+q.t || 0), 0, 9), one = (q, i) => ({ uid: 'rk' + i + q.s, sp: q.s, tier: tier(q), ...(q.u ? { sun: true } : {}) });
+  const L = (Array.isArray(e.cards) ? e.cards : []).slice(0, 3).map((q, i) => { if (!ok(q)) return null; if (!Array.isArray(q.f)) return one(q, i); const P = q.f.filter(ok).map(one); return P.length > 1 ? { ...fuseCards(P), uid: 'rkf' + i, tier: tier(q) } : one(q, i); }).filter(Boolean);
+  Object.defineProperty(e, '_cards', { value: L, enumerable: false }); return L;
+}
 const RK_BOARDS = {
   journey: { chip: 'Journey', sub: 'Days to the story’s end, level 100 and Chapter VII' },
   asc: { chip: 'Ascension', sub: `Ascension levels earned past level ${MAX_LV}`, mine: pr => (pr.asc && pr.asc.lv) || 0, fmt: n => `Ascension ${n}`, need: `Earn an Ascension level past level ${MAX_LV} to join` },
   tower: { chip: 'Tower', sub: 'The highest Abyss Tower floor cleared', mine: pr => (pr.tower && pr.tower.best) || 0, fmt: n => `Floor ${n}`, need: 'Clear a floor of the Abyss Tower to join' },
   arena: { chip: 'Arena', sub: 'The best Ranked Arena points, against CPU rivals', mine: pr => pr.pvp ? Math.max(pr.pvp.best || 0, pr.pvp.rp || 0) : 0, fmt: n => `${n} RP`, need: 'Win a Ranked Arena match to join' },
   // (2026-12-25: the TOTAL DAMAGE counter's best, dmgfont.js comboBestTick)
-  combo: { chip: 'Combo', sub: 'The most damage in one combo, before a 3 second rest', mine: pr => pr.comboBest || 0, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Land a few hits in a row to join' },
+  combo: { chip: 'Combo', sub: 'The most damage in one combo, before a 3 second rest', mine: pr => pr.comboBest || 0, cards: pr => pr.comboCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Land a few hits in a row to join' },
   // (2026-12-22, raid update item 9: the online raid's two boards; rtime ranks the lowest time first, tools/serve.py SCORE_LOW)
-  rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
+  rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, cards: pr => pr.oraid && pr.oraid.dmgCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
   // (rtime4, 2026-12-23: the boss has four times the health, so its clear times are a board of their own; the old one is kept, unshown)
   rtime4: { chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && typeof orState === 'function' && orState(pr).best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
   book: { chip: 'Monster Book', sub: 'Monster Book pages: every species defeated', mine: pr => rkBookPages(pr), tot: rkBookTot, fmt: (n, t) => t ? `${n} / ${t}` : `${n} pages`, need: 'Defeat a monster to fill your first page' },
@@ -838,8 +852,10 @@ const rkCls = pr => (CLASSES[pr.cls] || {}).name || '';
 const rkRg = pr => (pr.regress && pr.regress.n) || undefined;   // (raid update item 10: a regressed hero's name shows in pearl on the boards)
 // a row's name: plain white, or in pearl for a hero who has regressed (pearl.js), then (you); shrunk to fit its room
 function rkNameDraw(e, me, x, y, room, big) {
-  const nm = e.name || 'Hero', you = me ? '  (you)' : '';
-  if (!e.rg || typeof pearlName !== 'function') { const s = nm + you; text(s, x, y, '#ffffff', fitSize(s, room, big, 7.5), 'left'); return; }
+  let nm = e.name || 'Hero'; const you = me ? '  (you)' : '', pearl = e.rg && typeof pearlName === 'function';
+  // (a name too long for its room even at the smallest size ends in …)
+  { const wide = s => (pearl ? pearlW(s, 7.5, e.rg) : textW(s, 7.5)) + (you ? textW(you, 7.5) : 0) > room; if (wide(nm)) { while (nm.length > 3 && wide(nm + '…')) nm = nm.slice(0, -1); nm = nm.trimEnd() + '…'; } }
+  if (!pearl) { const s = nm + you; text(s, x, y, '#ffffff', fitSize(s, room, big, 7.5), 'left'); return; }
   let z = big; while (z > 7.5 && pearlW(nm, z, e.rg) + (you ? textW(you, z) : 0) > room) z -= 0.25;
   const w = pearlName(nm, x, y, z, e.rg, 'left'); if (you) text(you, x + w, y, '#ffffff', z, 'left');
 }
@@ -859,7 +875,7 @@ function rankData(game, m) {
     return { rows: B.top || [], n: B.n || 0, online: true, inv: b, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' }; }
   const B = b === 'journey' ? m.J : m.S[b]; if (!B || B.state === 'load') return null;
   if (b === 'journey' && B.state !== 'ok') { const rows = rankLocalJourneys(); return { rows, n: rows.length, online: false, place: 0, err: '' }; }
-  return { rows: B.top || [], n: B.n || 0, online: true, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' };
+  return { rows: B.top || [], n: B.n || 0, online: true, tall: !!RK_BOARDS[b].cards, place: B.place || 0, err: B.state === 'ok' ? '' : B.msg || 'The board could not be reached' };
 }
 function rankIsMe(game, m, e, D, i) {
   const pr = game.profile;
@@ -882,7 +898,7 @@ function rankShare(game, m) {
     body = ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines, rg: rkRg(pr) }];
   } else {
     const K = RK_BOARDS[b], n = K.mine(pr); if (!n) { m.msg = K.need; return; }
-    body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr) }];
+    body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr), cards: K.cards ? K.cards(pr) || undefined : undefined }];
   }
   m.busy = true; m.msg = 'Sharing…';
   rankCall(...body).then(r => {
@@ -937,15 +953,35 @@ function rgFitText(s, room) {
   return s + '…';
 }
 function rgLine(s, x, y, room) { const t = rgFitText(s, room); text(t, x, y, '#ffffff', fitSize(t, room, 8, 7), 'left'); }
-// the rows' places on screen: the top three taller, then as many as fit, from the scroll
+// the rows' places on screen: the top three taller (every row on a damage board, for its cards), then as many as fit, from the scroll
 function rankLayout(D, scroll, ly = RG.ly, lb = RG.lb) {
   const out = []; let y = ly;
-  for (let i = scroll; D && i < D.rows.length; i++) { const h = i < 3 ? 30 : 23; if (y + h > lb) break; out.push({ i, y, h }); y += h + 5; }
+  for (let i = scroll; D && i < D.rows.length; i++) { const h = i < 3 || D.tall ? 30 : 23; if (y + h > lb) break; out.push({ i, y, h }); y += h + 5; }
   return out;
 }
+// the window with a row's three cards: a tap on the row or C opens it; ←→ go to the next hunter who has some; anything else closes it
+const RKC = { x: VW / 2 - 232, y: 46, w: 464, h: 262, cw: 112, ch: 168, cy: 88 };
+const rkcArrow = d => ({ x: d < 0 ? RKC.x + 8 : RKC.x + RKC.w - 32, y: RKC.y + 112, w: 24, h: 34 });
+const rkcClose = () => ({ x: RKC.x + RKC.w - 30, y: RKC.y + 7, w: 22, h: 20 });
+function rkcStep(D, i, d) { for (let k = i + d; k >= 0 && k < D.rows.length; k += d) if (rkCardsOf(D.rows[k]).length) return k; return -1; }
+// the row it shows: a place on the board, or 'me' for this hero's own record (the YOUR HERO panel), shared or not
+function rkcRow(game, m, D) { if (m.show !== 'me') return D && D.rows[m.show]; const pr = game.profile, K = RK_BOARDS[rankBoard(m)]; return K.cards ? { name: rkName(pr), rg: rkRg(pr), n: K.mine(pr), cards: K.cards(pr) } : null; }
+function updateRankCards(game, m, D, k) {
+  const e = rkcRow(game, m, D); if (!e) { m.show = null; return; }
+  if (m.show !== 'me') for (const d of [-1, 1]) { const A = rkcArrow(d); if ((d < 0 ? k.l || k.u : k.r || k.d) || clicked(A.x, A.y, A.w, A.h)) { const n = rkcStep(D, m.show, d); if (n >= 0) m.show = n; return; } }
+  const X = rkcClose(); if (k.back || k.ok || hit('KeyC') || clicked(X.x, X.y, X.w, X.h) || (clicked(0, 0, VW, VH) && !clicked(RKC.x, RKC.y, RKC.w, RKC.h))) m.show = null;
+}
+function drawRankCards(game, m, D, now) {
+  const e = rkcRow(game, m, D), own = m.show === 'me'; if (!e) return; const K = RK_BOARDS[rankBoard(m)], L = rkCardsOf(e), { x, y, w, h, cw, ch, cy } = RKC, cx = x + w / 2, gap = 14, x0 = cx - (L.length * cw + (L.length - 1) * gap) / 2;
+  ctx.fillStyle = 'rgba(4,3,10,0.78)'; ctx.fillRect(0, 0, VW, VH); rgPlate(x, y, w, h, '#ffd27a', '#2e2648', '#120f22');
+  const s = `${own ? 'Your record' : rankOrd(m.show + 1)} · ${K.fmt(e.n || 0)}`; rkNameDraw(e, own || rankIsMe(game, m, e, D, m.show), x + 16, y + 15, w - 60, 11); text(s, x + 16, y + 30, '#ffd27a', fitSize(s, w - 60, 9.5, 7.5), 'left');
+  L.forEach((c, i) => { const X = x0 + i * (cw + gap); drawCardFront(c, X, cy, cw, ch, now, { detail: true }); const N = cardName(c); text(N, X + cw / 2, cy + ch + 11, '#ffffff', fitSize(N, cw + gap - 4, 9, 7)); text(`Rank ${RANKS[c.tier]}`, X + cw / 2, cy + ch + 23, '#ffe8a0', 8); });
+  if (!own) for (const d of [-1, 1]) if (rkcStep(D, m.show, d) >= 0) { const A = rkcArrow(d); rgPlate(A.x, A.y, A.w, A.h, 'rgba(170,150,255,0.8)', '#3a3258', '#1a1530'); text(d < 0 ? '◀' : '▶', A.x + A.w / 2, A.y + A.h / 2 + 0.5, '#ffffff', 10); }
+  const X = rkcClose(); rgPlate(X.x, X.y, X.w, X.h, 'rgba(170,150,255,0.8)', '#3a3258', '#1a1530'); text('✕', X.x + X.w / 2, X.y + X.h / 2 + 0.5, '#ffffff', 9);
+}
 function updateRank(game, m) {
-  const k = navInput(); if (k.back) { game.closeMenu(); return; }
-  const to = (g, s) => { s = s || 0; if (g !== m.g || s !== (m.sub[g] || 0)) { m.g = g; m.sub[g] = s; m.scroll = 0; m.msg = ''; } };
+  const k = navInput(); if (m.show != null) { updateRankCards(game, m, rankData(game, m), k); return; } if (k.back) { game.closeMenu(); return; }
+  const to = (g, s) => { s = s || 0; if (g !== m.g || s !== (m.sub[g] || 0)) { m.g = g; m.sub[g] = s; m.scroll = 0; m.msg = ''; m.show = null; } };
   const NG = RK_GROUPS.length, cur = m.sub[m.g] || 0;
   if (k.l || hit('KeyQ')) to((m.g + NG - 1) % NG, m.sub[(m.g + NG - 1) % NG]);
   if (k.r || hit('KeyE')) to((m.g + 1) % NG, m.sub[(m.g + 1) % NG]);
@@ -958,7 +994,10 @@ function updateRank(game, m) {
   else if (!(b === 'journey' ? m.J : m.S[b])) rankLoad(m, b);
   const D = rankData(game, m), n = D ? D.rows.length : 0, fit = rankLayout(D, m.scroll, rankListTop(m), rankListBot(m)).length;
   if (k.u) m.scroll = Math.max(0, m.scroll - 1); if (k.d && m.scroll + fit < n) m.scroll++;
-  const B = rgShareRect(); if (clicked(B.x, B.y, B.w, B.h) || k.ok) { if (RK_BOARDS[b].inv) rankInvShare(game, m); else rankShare(game, m); }
+  if (RK_BOARDS[b].cards && D) {
+    const L = rankLayout(D, m.scroll, rankListTop(m), rankListBot(m)), q = L.find(({ i, y, h }) => rkCardsOf(D.rows[i]).length && (clicked(RG.lx, y, RG.lw, h) || hit('KeyC'))); if (q) { m.show = q.i; return; }
+  }
+  const B = rgShareRect(); if (RK_BOARDS[b].cards && clicked(RG.lx, 296, B.x - 6 - RG.lx, 40) && rkCardsOf({ cards: RK_BOARDS[b].cards(game.profile) }).length) { m.show = 'me'; return; } if (clicked(B.x, B.y, B.w, B.h) || k.ok) { if (RK_BOARDS[b].inv) rankInvShare(game, m); else rankShare(game, m); }
 }
 // ---- drawing
 function rgBack(now) {
@@ -1210,6 +1249,8 @@ function drawRank(game, m, now) {
     const s = !D ? 'Asking the game server…' : D.err ? D.err : D.online ? 'No one has shared yet: be the first' : 'No hero here has reached a finish line yet';
     rgBacking(lx + lw / 2, ly + 100, textW(s, 8) + 24, 18); text(s, lx + lw / 2, ly + 109, '#ffffff', 8);
   }
+  // (a damage board: room for three small cards, in one column left of the numbers)
+  const cb = K.cards && D ? { v: Math.max(0, ...L.map(({ i }) => textW(K.fmt(D.rows[i].n || 0), i < 3 ? 11 : 9))) } : null; if (cb) { cb.v = Math.min(cb.v, 112); cb.r = lx + lw - 12 - cb.v - 7; }
   for (const { i, y, h } of L) {
     const e = D.rows[i], top = i < 3, me = rankIsMe(game, m, e, D, i), M = RG.med[i];
     if (top) { const sy = gy - 22 + i * 22, sx = gx + Math.sqrt(Math.max(0, R * R - (sy - gy) ** 2)) + 2;
@@ -1226,11 +1267,13 @@ function drawRank(game, m, now) {
       continue;
     }
     const val = by ? `${e.n || 0} ${IB ? IB.unit : ''}` : K.fmt(e.n || 0, e.tot);
-    rkNameDraw(e, me, lx + 34, y + (top ? 10.5 : h / 2 + 0.5), top ? 200 : 76, top ? 9 : 8.5);
+    const cs = cb ? rkCardsOf(e) : [], two = top || !!cb, cw = 19, ch = 27, cl = cb ? cb.r - 3 * 21 : 0;
+    cs.forEach((c, j) => drawCardFront(c, cl + j * 21 + (21 - cw) / 2, y + (h - ch) / 2, cw, ch, now, { small: true, label: false }));
+    rkNameDraw(e, me, lx + 34, y + (two ? 10.5 : h / 2 + 0.5), cs.length ? Math.min(200, cl - lx - 38) : cb ? cb.r - lx - 38 : top ? 200 : 76, top ? 9 : 8.5);
     const lvs = by || !e.cls ? '' : ` · ${e.cls}`;
-    if (top) text(`Level ${e.lv || 1}${lvs}`, lx + 34, y + 22, '#e8e4f8', 7.5, 'left');
+    if (two) { const s3 = `Level ${e.lv || 1}${lvs}`, r3 = cs.length ? cl - lx - 38 : cb ? cb.r - lx - 38 : 200, s4 = textW(s3, 7) > r3 ? `Level ${e.lv || 1}` : s3; text(s4, lx + 34, y + 22, '#e8e4f8', fitSize(s4, r3, 7.5, 7), 'left'); }
     else text(`Lv ${e.lv || 1}`, lx + 116, y + h / 2 + 0.5, '#e8e4f8', 7.5, 'left');
-    text(val, lx + lw - 12, y + h / 2 + 0.5, top ? M[2] : '#ffd27a', top ? 11 : 9, 'right');
+    text(val, lx + lw - 12, y + h / 2 + 0.5, top ? M[2] : '#ffd27a', cb ? fitSize(val, cb.v + 1, top ? 11 : 9, 7) : top ? 11 : 9, 'right');
   }
   if (b === 'journey' && D && D.rows.length) { const s = `${RK_STAMP.story} = the Sun Sovereign · ${RK_STAMP.ch6} = Chapter VII`; rgBacking(lx + textW(s, 7.5) / 2 + 4, RG.lb - 2, textW(s, 7.5) + 12, 10); text(s, lx + 4 + textW(s, 7.5) / 2, RG.lb + 3, '#f0ecff', 7.5); }
   if (D && (m.scroll > 0 || (L.length && L[L.length - 1].i < D.rows.length - 1))) text(`${m.scroll > 0 ? '▲ ' : ''}${L.length ? L[0].i + 1 : 0}–${L.length ? L[L.length - 1].i + 1 : 0} of ${D.rows.length}${L.length && L[L.length - 1].i < D.rows.length - 1 ? ' ▼' : ''}`, lx + lw, RG.lb + 3, '#f0ecff', 7.5, 'right');
@@ -1238,6 +1281,8 @@ function drawRank(game, m, now) {
   const py = 296; lvcInset(lx, py, lw, 40, 6);
   ctx.strokeStyle = 'rgba(232,190,100,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, lx + 0.5, py + 0.5, lw - 1, 39, 6); ctx.stroke();
   text('YOUR HERO', lx + 12, py + 11, '#f0ecff', 7.5, 'left');
+  // (a tap here shows your own record's cards, shared or not)
+  if (K.cards && K.mine(pr)) { const n = rkCardsOf({ cards: K.cards(pr) }).length, x = lx + 18 + textW('YOUR HERO', 7.5); rgLine(n ? (typeof TOUCH !== 'undefined' && TOUCH.on ? 'tap to see the cards' : 'click to see the cards') : 'beat this to save its cards', x, py + 11, SB.x - 8 - x); }
   const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : 'Shared';
   let big = '', s2 = '', can = false;
   if (by) {
@@ -1268,8 +1313,9 @@ function drawRank(game, m, now) {
   rgPlate(SB.x, SB.y, SB.w, SB.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
   const shl = by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : rankShared(pr, b) ? 'SHARE AGAIN' : 'SHARE MY RESULT';
   text(shl, SB.x + SB.w / 2, SB.y + SB.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', fitSize(shl, SB.w - 8, 8, 7));
-  const keys = '←→ group · Tab: board · ↑↓ scroll · Enter: share · Esc: close';
+  const seen = K.cards && D && D.rows.some(e => rkCardsOf(e).length), keys = typeof TOUCH !== 'undefined' && TOUCH.on && seen ? 'Tap a hunter to see the 3 cards' : `←→ group · Tab: board · ↑↓ scroll${seen ? ' · C or click: their 3 cards' : ''} · Enter: share · Esc: close`;
   rgBacking(VW / 2, VH - 14, textW(keys, 7.5) + 20, 13); text(keys, VW / 2, VH - 7.5, '#ffffff', 7.5);
+  if (m.show != null) drawRankCards(game, m, D, now);
 }
 // the pause menu: RANKING, under JOURNAL
 // (A9, 2026-11-27: placed and found by id through journal.js pauseRowAdd / pauseRowIdx; a hidden row is never pressed)

@@ -76,7 +76,7 @@ function omrFell(game, w, O, a) {
   Object.assign(a, { chiT: 0, kiSurge: false, cannonCharge: null });
   for (const h of [w.player, w.p2]) if (h.status) { if (h.status.pressure > 0) h.hushT = 0; for (const k of ['pressure', 'silence']) delete h.status[k]; }
   if (O.hit.h) O.got = omgPaid(game);
-  omgSay(O, omgWinsOf(game.profile) >= OMG.keyWins ? 'Four times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
+  omgSay(O, omgWinsOf(game.profile) >= OMG.keyWins ? 'Ten times. Keep my seal. Call me when you want me.' : 'So this is how it feels. Until next time.');
   if (!w.p2.dead) game.arena.banner = { str: 'HE HAS FALLEN', sub: `Now beat ${arenaName(1)}`, t: 1800, t0: 1800 };
   game.save();
 }

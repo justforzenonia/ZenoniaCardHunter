@@ -485,7 +485,7 @@ function vehGround(w, x) {
   const dd = drawDust;
   drawDust = (world, now) => {
     const T = world && world.vTracks;
-    if (T && T.length) {
+    if (T && T.length && !(typeof QL !== 'undefined' && QL.lv >= 2)) {
       const t = performance.now(); let drop = 0;
       for (const m of T) {
         const g = m.g || VEH_GROUND.base, k = 1 - (t - m.t) / g.life; if (k <= 0) { if (t - m.t > VEH_GROUND[3].life) drop++; continue; }

@@ -3572,7 +3572,9 @@ function drawRipples(world, cam, now) {
 }
 // FOOTSTEP DUST: every 12 px the hero walks, a tiny soft puff rises at the feet and fades (0.38 s), drifting back the way
 // they came; none in the air, at the wheel, or riding along. Drawn on the ground, under everyone.
+// (quality.js step 2 leaves the puffs out. Asked here, not round drawDust: the cave mouths, spikes and traps are drawn through it too)
 function drawDust(world, now) {
+  if (typeof QL !== 'undefined' && QL.lv >= 2) return;
   const p = world.player, D = world.dust = world.dust || [];
   if (p && !p.dead && !p.driving && !p.riding && !(p.z > 0.5)) {
     if (p.dustX == null || Math.hypot(p.x - p.dustX, p.y - p.dustY) > 40) { p.dustX = p.x; p.dustY = p.y; }   // (a teleport or a new map: start fresh)

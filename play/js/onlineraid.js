@@ -56,7 +56,7 @@ function orDress(w, which) {
   orLookBg(w, which);
 }
 // (2026-12-22, raid update item 9: the RAID DAMAGE board) the most damage this hero dealt in one raid fight, won or lost: S.dmg
-function orDmgRec(game, d) { const S = orState(game.profile), v = Math.round(+d || 0); if (v > (S.dmg || 0)) { S.dmg = v; return true; } return false; }
+function orDmgRec(game, d) { const S = orState(game.profile), v = Math.round(+d || 0); if (v > (S.dmg || 0)) { S.dmg = v; S.dmgCards = rkCardsNow(game.profile); return true; } return false; }
 const orIn = game => { const w = game && game.world; return !!(w && w.rift && w.rift.oraid); };
 const orHost = game => !!(game.net && game.net.role === 'host' && game.net.oraid);
 // the rooms this game has hosted or left in the last moments: never matched into again (orFindMenu)

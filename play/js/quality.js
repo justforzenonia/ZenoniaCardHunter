@@ -42,7 +42,9 @@ window.zchHeat = n => { QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
   const skip = (at, fn) => function (...a) { return QL.lv >= at ? undefined : fn.apply(this, a); };
   drawButterflies = skip(1, drawButterflies);
   if (typeof drawTownAir === 'function') drawTownAir = skip(1, drawTownAir);
-  drawCloudShadows = skip(2, drawCloudShadows); drawRipples = skip(2, drawRipples); drawDust = skip(2, drawDust);
+  drawCloudShadows = skip(2, drawCloudShadows); drawRipples = skip(2, drawRipples);
+  // (2026-12-25, the user: caves showed as a plain wall you could walk through: skipping all of drawDust took the cave mouths, spikes and
+  // traps with it. Now only the puffs, world.js drawDust, and the tyre tracks, vehicles.js, ask QL.lv themselves)
   drawWeather = skip(3, drawWeather); drawGloom = skip(3, drawGloom);
   if (typeof drawZoneMood === 'function') drawZoneMood = skip(3, drawZoneMood);
   const dw = drawWorld;

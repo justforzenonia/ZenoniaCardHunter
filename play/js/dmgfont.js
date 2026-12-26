@@ -158,7 +158,7 @@ function drawDmgTally(a, now) {
 // A run that touched the training dummy doesn't count (it can't fall, so it would never end).
 function comboBestTick() {
   const g = window.GAME, w = g && g.world, a = w && w.player, pr = g && g.profile; if (!a || !pr || !(a.tallyN >= 2)) return;
-  if (a.tallyT > 0) { if (!a.tallyDummy && a.tally > (pr.comboBest || 0)) { pr.comboBest = Math.round(a.tally); g.comboNew = pr; } }
+  if (a.tallyT > 0) { if (!a.tallyDummy && a.tally > (pr.comboBest || 0)) { pr.comboBest = Math.round(a.tally); pr.comboCards = rkCardsNow(pr); g.comboNew = pr; } }
   else if (g.comboNew === pr) { g.comboNew = null; if (g.save) g.save(); }
 }
 setInterval(() => { try { comboBestTick(); } catch (e) {} }, 500);

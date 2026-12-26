@@ -2,6 +2,36 @@
  "released": [
   {
    "date": "2026-12-25",
+   "build": "1.0.0-20261225193732",
+   "items": [
+    {
+     "kind": "new",
+     "text": "The Combo and Raid Damage rankings show the 3 cards each hunter used. Tap a row to see them big. Older records show cards once they're beaten and shared again."
+    },
+    {
+     "kind": "changed",
+     "text": "OmegaKingX comes once every game day, whatever you are doing."
+    },
+    {
+     "kind": "changed",
+     "text": "The Crown Seal now takes 10 wins against OmegaKingX. If you already have it, you keep it."
+    },
+    {
+     "kind": "changed",
+     "text": "Sky paths are now stepping stones that blend with the clouds."
+    },
+    {
+     "kind": "fixed",
+     "text": "Caves and their wall-breaking effect show again on phones with lowered effects."
+    },
+    {
+     "kind": "fixed",
+     "text": "Paths in Haru's Haven and the other goddess towns blend into the town roads."
+    }
+   ]
+  },
+  {
+   "date": "2026-12-25",
    "build": "1.0.0-20261225183524",
    "items": [
     {

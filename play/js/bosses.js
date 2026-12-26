@@ -253,11 +253,11 @@ function drawBossFx(w, now) {
 function drawBossBar(game, w, now) {
   const p = w && w.player; if (!p || (w.overworld && inTown(p.x))) return;
   let b = null, bd = 420;
-  for (const a of w.actors) if ((a.kit || a.dojoMaster) && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < (a.wildKit ? Math.min(bd, WILD_NEAR + 20) : bd)) { bd = d; b = a; } }
+  for (const a of w.actors) if ((a.kit || a.dojoMaster || a.wboss) && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.wboss ? 0.1 : 1); if (d < (a.wildKit ? Math.min(bd, WILD_NEAR + 20) : bd)) { bd = d; b = a; } }
   if (!b) return;
   // built from the hero's own HUD art so it stays pixel: the navy panel with its gold scrollwork, the HP bar and its frame, and the boss's face in a HUD slot
   const K = KITS[b.kit] || { col: '#ffd27a', phases: [], name: b.label }, W = 300, H = 36, x = VW / 2 - W / 2, y = VH - 94, f = hpFrac(b), lock = b.ward && b.guardian != null, col = lock ? '#9a98a6' : b.ward ? '#c8a8ff' : K.col, low = f < 0.25, rage = b.kitPhase > 0;
-  const name = (b.trial ? `Trial ${b.trial} · ` : '') + (b.wildKit || b.dojoMaster || b.sqBoss || b.raid ? b.label || SPECIES[b.sp].name : K.name), tag = lock ? 'No damage yet' : b.ward && b.wardWhy ? `WARDED: ${b.wardWhy}` : rage ? 'ENRAGED' : b.wildKit ? K.name : '';
+  const name = (b.trial ? `Trial ${b.trial} · ` : '') + (b.wildKit || b.dojoMaster || b.sqBoss || b.raid || b.wboss ? b.label || SPECIES[b.sp].name : K.name), tag = b.wboss ? b.wboss.tag || 'World boss' : lock ? 'No damage yet' : b.ward && b.wardWhy ? `WARDED: ${b.wardWhy}` : rage ? 'ENRAGED' : b.wildKit ? K.name : '';
   ctx.save(); hudNine('assets/hud_panel_warm.png', x, y, W, H, 0.5);
   if (low) { ctx.fillStyle = `rgba(220,30,30,${0.14 + 0.1 * Math.sin(now / 160)})`; ctx.fillRect(x + 6, y + 5, W - 12, H - 10); }
   // the face

@@ -389,7 +389,7 @@ function orToRoom(game, w) {
 // THE CALM FIGHT SCREEN: what the field's HUD shows that a boss fight doesn't need is put away in the arena (wrapped once, the
 // first time a party goes in, on every screen: host and friends). Kept: the hero's plate, the raid's bar and clock, the party
 // panel, the skill bar, the items, the buffs and the hound's button.
-const OR_CALM = ['drawQuestTracker', 'drawStoryTracker', 'drawLogFeed', 'drawLogPill', 'drawRestChip', 'drawSeasonPill', 'drawTowerPill', 'drawSetsPill', 'drawCraftPill',
+const OR_CALM = ['drawQuestTracker', 'drawStoryTracker', 'drawLogFeed', 'drawLogPill', 'drawSeasonPill', 'drawTowerPill', 'drawSetsPill', 'drawCraftPill',
   'drawPartnerPill', 'drawVehicleChip', 'drawReturnPointer', 'drawZoneEventHud', 'drawComboCounter', 'drawDmgTally', 'drawHeroTitle', 'pearlOverHead'];
 function orCalmHud(game) {
   if (OR_ARENA.calm) return; OR_ARENA.calm = true; orFadeHook();

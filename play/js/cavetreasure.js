@@ -13,7 +13,7 @@ const ctreasZone = w => { const C = ctreasCave(w), c = C && (C.cave || C); retur
 // a crate or cache's loot, from the cave's land (props.js propDrop, with the cave's zone instead of the region under x)
 function caveDrop(world, x, y, rich) {
   const Z = ZONES[ctreasZone(world)], game = window.GAME, mobs = Z.mobs.filter(id => D.monsters[id]);
-  const card = () => makeCard(pick(mobs), rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))));
+  const card = () => rwCard(mobs, rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))));
   if (rich) {
     world.drops.push({ kind: 'card', item: card(), x: x - 8, y });
     world.drops.push({ kind: 'goods', item: makeGoods(Math.min(9, Z.ranks[1])), x: x + 8, y });
@@ -80,7 +80,7 @@ function ctreasLay(game, w, door) {
     o.opened = true; o.openT = 0; world.rings.push({ x, y: o.bottom - 6, r: 18, t: 0, col: '#ffd23f' });
     const g = CTREAS.cacheGold[0] + z * CTREAS.cacheGold[1]; pr.gold = (pr.gold || 0) + g; floatText(world, x, o.bottom - 36, `+${g} G`, '#ffd23f', 10);
     world.drops.push({ kind: 'goods', item: makeGoods(rollRank(Z)), x: x - 10, y }, { kind: 'goods', item: makeGoods(rollRank(Z)), x: x + 10, y });
-    if (Math.random() < 0.6) world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(rollRank(Z))), x, y: y + 8 });
+    if (Math.random() < 0.6) world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(rollRank(Z))), x, y: y + 8 });
     rcMark(pr, o.ctreas); if (typeof questEvent === 'function') questEvent(game, 'chest'); game.save();
     game.toast('A miner\'s cache: gold and a few finds (it fills again tomorrow)', '#ffd27a');
   };

@@ -732,7 +732,7 @@ function rcTick(game, w, dt = 16) {
     }
     const game = window.GAME, pr = game.profile, Z = ZONES[o.rcZone], rank = Math.min(9, Z.ranks[1] + (o.rcRich ? 1 : 0)), x = o.x, y = o.bottom + 6, mobs = Z.mobs.filter(id => D.monsters[id]);
     o.opened = true; o.openT = 0; world.rings.push({ x, y: o.bottom - 6, r: 22, t: 0, col: '#ffd23f' });
-    world.drops.push({ kind: 'card', item: makeCard(pick(mobs), rareGate(rank)), x: x - 12, y });
+    world.drops.push({ kind: 'card', item: rwCard(mobs, rareGate(rank)), x: x - 12, y });
     world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(rank), pr.cls), x: x + 12, y });
     const g = (o.rcRich ? 600 : 400) + o.rcZone * 300; pr.gold = (pr.gold || 0) + g; floatText(world, x, o.bottom - 40, `+${g} G`, '#ffd23f', 10);
     if (!world.rcRuins || !world.objects.some(q => q.rcChest === o.rcChest && !q.opened)) rcMark(pr, o.rcChest);
@@ -2735,21 +2735,20 @@ function drawSoulPlate(pr, m, now) {
 
 // ---- MILEAGE: the plate on the right of the console, and the page to pick a card
 const SOUL_AUTO = { x: 86, y: 294, w: 28, h: 20 };   // (U, or a click: auto-melt on / off)
-const MILE_BTN = { x: 528, y: 330, w: 96, h: 24, cx: 606, cy: 338 };   // (the dome and its label: either clicks)
+const MILE_BTN = { x: 528, y: 333, w: 96, h: 23, cx: 606, cy: 342 };   // (the dome and its label: either clicks)
 function drawMilePlate(pr, now) {
   const fx = 514, fy = 282, fw = 116, fh = 74, miles = pr.miles || 0, ready = miles >= MILE.s;
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 5 * RES; ctx.fillStyle = '#12061c'; rrect(ctx, fx, fy, fw, fh, 7); ctx.fill(); ctx.restore();
   const gg = ctx.createLinearGradient(fx, fy, fx + fw, fy + fh); gg.addColorStop(0, '#fff0b8'); gg.addColorStop(0.5, '#c8861a'); gg.addColorStop(1, '#fff0b8'); ctx.strokeStyle = gg; ctx.lineWidth = 1.8; rrect(ctx, fx, fy, fw, fh, 7); ctx.stroke();
   text('MILEAGE', fx + fw / 2, fy + 7.5, '#ffe08a', 7);
-  const x = fx + 8, y = fy + 13, w = fw - 16, h = 18;   // miles on a violet LED, a bar filling toward the next trade
+  const x = fx + 8, y = fy + 12.5, w = fw - 16, h = 15.5;   // miles on a violet LED, a bar filling toward the next trade
   ctx.fillStyle = '#0e0418'; rrect(ctx, x, y, w, h, 4); ctx.fill();
   const goal = miles >= MILE.s ? MILE.ss : MILE.s, k = Math.min(1, miles / goal); ctx.fillStyle = 'rgba(200,106,255,0.25)'; rrect(ctx, x + 1, y + 1, Math.max(0, (w - 2) * k), h - 2, 3); ctx.fill();
   ctx.strokeStyle = 'rgba(200,106,255,0.6)'; ctx.lineWidth = 1; rrect(ctx, x, y, w, h, 4); ctx.stroke();
   // (past the top goal: just the miles)
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `12px ${FEVER.font}`; ctx.shadowColor = '#c86aff'; ctx.shadowBlur = 4 * RES; ctx.fillStyle = '#e6c8ff'; ctx.fillText(miles >= MILE.ss ? `${miles}` : `${miles}/${goal}`, x + w / 2, y + h / 2 + 0.5); ctx.restore();
-  text(`S in at most ${Math.max(1, PITY.n - (pr.pity || 0))}`, fx + fw / 2, fy + 36.5, '#ffd860', 7);
-  // G9: the SS ceiling's count, under the S one
-  text(`SS in at most ${Math.max(1, PITY_SS.n - (pr.pitySS || 0))}`, fx + fw / 2, fy + 44.5, '#ffe9a8', 7);
+  // the S and SS ceilings as two bars that fill after every summon (S13: slotplus.js, 2026-12-26)
+  spBars(pr, x, fy + 29.6, w, now);
   cabDome(MILE_BTN.cx, MILE_BTN.cy, 12, 8, '#c86aff', ready, ready && overBox(MILE_BTN), now);
   text('TRADE (T)', MILE_BTN.cx - 42, MILE_BTN.cy + 3, ready ? '#ffffff' : '#9a8aa8', 7);
 }
@@ -5809,7 +5808,7 @@ const ctreasZone = w => { const C = ctreasCave(w), c = C && (C.cave || C); retur
 // a crate or cache's loot, from the cave's land (props.js propDrop, with the cave's zone instead of the region under x)
 function caveDrop(world, x, y, rich) {
   const Z = ZONES[ctreasZone(world)], game = window.GAME, mobs = Z.mobs.filter(id => D.monsters[id]);
-  const card = () => makeCard(pick(mobs), rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))));
+  const card = () => rwCard(mobs, rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))));
   if (rich) {
     world.drops.push({ kind: 'card', item: card(), x: x - 8, y });
     world.drops.push({ kind: 'goods', item: makeGoods(Math.min(9, Z.ranks[1])), x: x + 8, y });
@@ -5876,7 +5875,7 @@ function ctreasLay(game, w, door) {
     o.opened = true; o.openT = 0; world.rings.push({ x, y: o.bottom - 6, r: 18, t: 0, col: '#ffd23f' });
     const g = CTREAS.cacheGold[0] + z * CTREAS.cacheGold[1]; pr.gold = (pr.gold || 0) + g; floatText(world, x, o.bottom - 36, `+${g} G`, '#ffd23f', 10);
     world.drops.push({ kind: 'goods', item: makeGoods(rollRank(Z)), x: x - 10, y }, { kind: 'goods', item: makeGoods(rollRank(Z)), x: x + 10, y });
-    if (Math.random() < 0.6) world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(rollRank(Z))), x, y: y + 8 });
+    if (Math.random() < 0.6) world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(rollRank(Z))), x, y: y + 8 });
     rcMark(pr, o.ctreas); if (typeof questEvent === 'function') questEvent(game, 'chest'); game.save();
     game.toast('A miner\'s cache: gold and a few finds (it fills again tomorrow)', '#ffd27a');
   };
@@ -6122,7 +6121,7 @@ const dconVaultChestNear = w => { const p = w.player; return p && w.objects.find
     }
     const was = o.opened, r = oc(world, o);
     if (o.rcChest && !was && o.opened) dconRelics(world, o.x, o.bottom + 14, dconRoll(o.rcRich ? DCON.relic.ruins : DCON.relic.keeper));
-    if (o.pocket && !was && o.opened) { const Z = ZONES[o.rcZone != null ? o.rcZone : ctreasZone(world)]; world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(rollRank(Z))), x: o.x, y: o.bottom + 16 }); }
+    if (o.pocket && !was && o.opened) { const Z = ZONES[o.rcZone != null ? o.rcZone : ctreasZone(world)]; world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(rollRank(Z))), x: o.x, y: o.bottom + 16 }); }
     return r;
   };
   // the vault: its finds fly to you as in the caves
@@ -6622,7 +6621,7 @@ function mailClaim(game, M, quiet) {
   for (const [id, n] of Object.entries(g.items || {})) if (ITEMS[id]) addItem(pr, id, n);
   for (const c of g.cards || []) {
     if (c.hl) { if (typeof makeHollowCard === 'function' && !hsOwned(pr, c.hl)) game.pickup({ kind: 'card', item: makeHollowCard(c.hl), force: true }); continue; }   // (a level card, hollowsoul.js: one per player)
-    const sp = c.sp || pick(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id])); if (sp) game.pickup({ kind: 'card', item: makeCard(sp, c.tier || 0) });
+    game.pickup({ kind: 'card', item: c.sp ? makeCard(c.sp, c.tier || 0) : rwCard(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id]), c.tier || 0) });
   }
   for (const G of g.gear || []) game.pickup({ kind: 'gear', item: G });
   M.claimed = M.read = true;

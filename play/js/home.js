@@ -612,7 +612,7 @@ function harvestPlot(game, i, auto = false) {
     const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
     // (2026-12-24, the user: "everytime I get back on im rewarded with 3 random cards": Auto Harvest gathers while you are away, and each
     // card it dug up flipped open on your screen. Its cards now wait quietly in the harvest basket by the Farm Board, BASKET_CARDS at most)
-    const found = makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3)));
+    const found = rwCard(pool, Math.min(9, 1 + Math.floor(F.lv / 3)));
     if (auto) { const Q = pr.basketCards = pr.basketCards || []; if (Q.length < BASKET_CARDS) Q.push(found); }
     else game.pickup({ kind: 'card', item: found });
     // (2026-12-20, farm bug check) Auto Harvest's cards are counted and told once (farmNoteFlush), not one message a card
@@ -815,14 +815,27 @@ function ripeTick(game, dt) {
   farmSkillTick(game);
   if (!pr.farm) return;
   millTick(pr);
-  const ripe = [], fresh = [];
-  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; if (plotCentre(i).town === DIM && farmer(pr).sk.reap && !(game.world && game.world.dimFarm)) return; fresh.push(i); ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
-  if (!ripe.length) return;
-  ripeRowFx(game, fresh);
-  const names = [...new Set(ripe)].join(', ');
+  const fresh = [];
+  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; if (plotCentre(i).town === DIM && farmer(pr).sk.reap && !(game.world && game.world.dimFarm)) return; fresh.push(i); } });
+  if (fresh.length) { ripeRowFx(game, fresh); game.save(); }
+  ripeNews(game, fresh);
+}
+// (2026-12-26, the user: "crop ready shows up way to mich", BUILD IT) every plot told of itself as it ripened, and the big tip came back
+// each time. Now plots are gathered for RIPE_NEWS.wait and told in one line, at most once in RIPE_NEWS.every; nothing while you are at
+// your field, nor when Auto Harvest gathers it all each morning (level 3); the tip shows once ever.
+const RIPE_NEWS = { wait: 20000, every: 600000, near: 320 };
+function ripeNews(game, fresh) {
+  const pr = game.profile, now = performance.now(); let Q = game.ripeQ; if (!Q || Q.pr !== pr) Q = game.ripeQ = { pr, L: new Set(), t: 0, at: -1e9 };
+  if (farmer(pr).sk.reap >= 3) { Q.L.clear(); return; }
+  for (const i of fresh) { if (!Q.L.size) Q.t = now; Q.L.add(i); }
+  if (!Q.L.size) return;
+  const w = game.world, p = w && w.player;
+  if (w && p && (w.home || w.dimFarm || (plotLand(w) && farmPlots().some((c, i) => pr.farm[i] && pr.farm[i].crop && plotHere(w, c) && Math.hypot(p.x - c.x, p.y - c.y) < RIPE_NEWS.near)))) { Q.L.clear(); return; }
+  if (now - Q.t < RIPE_NEWS.wait || now - Q.at < RIPE_NEWS.every) return;
+  const names = [...new Set([...Q.L].map(i => pr.farm[i]).filter(P => P && P.crop && plotProgress(P, pr) >= 1).map(P => ITEMS[P.crop].name.toLowerCase()))].join(', '); Q.L.clear(); if (!names) return;
+  Q.at = now;
   game.toast(`Ripe at the farm: ${names} — harvest with Enter on a plot`, '#8fffb0');   // (no 'is / are' to get wrong: 'your wheat are ripe')
-  if (pr.tips) delete pr.tips.ripe;   // this tip comes back every harvest
-  tipEvent(game, 'ripe'); game.save();
+  tipEvent(game, 'ripe');
 }
 // (2026-12-20, farm idea 2) A WHOLE ROW RIPE: when the last growing plot of a row ripens (every open plot of that row of that
 // field is planted and ripe, at least 3 of them), a soft music-box chime (sfx.js ripeRow) and a gentle gold sparkle along the row

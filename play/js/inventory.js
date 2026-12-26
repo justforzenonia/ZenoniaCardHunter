@@ -1669,6 +1669,7 @@ function cardDetailLines(c) {
     H('FUSION ATTACK');
     P(`Power ${fusionPower(c)} — every fused monster attacks the target in turn, then a finishing blast launches everything near it.`);
     P('Monsters: ' + c.fusion.map(x => `${cardName(x)} (${RANKS[x.tier]})`).join(', '));
+    if (fuseAscended(c)) P('Ascended: every monster in it counts as SSS+.', '#ffc8f6');
   } else {
     const sp = cardSpell(c), el = ELEMENTS[sp.el], ar = ARCH[sp.arch];
     P(c.hl && typeof hsoulInfo === 'function' ? hsoulInfo(c) : SPECIES[c.sp].ki ? `A KI card — a technique of pure spirit. It cannot be fused: at the Fusion Altar, feed it other cards to raise its Ki (${rankLabel(c)}, Ki ${Math.floor(c.kiXp || 0)}/${KI.need(c.tier)}).` : SPECIES[c.sp].arcana ? `An Arcana spell card — pure ${ELEMENTS[sp.el].name.toLowerCase()} magic, no monster bound to it.` : SPECIES[c.sp].chef ? `One of Chef Daddy's exclusive kitchen skills${SPECIES[c.sp].gourmet ? ': his signature card — every meal is five stars' : ''}.` : SPECIES[c.sp].npc ? `${cardName(c)}, a familiar face from Hearthvale, lends you a hand in battle.` : `${/^[aeiou]/i.test(title) ? 'An' : 'A'} ${title.toLowerCase()} ${cardName(c)} that ${EL_FLAVOR[sp.el] || 'roams the wilds'}.`, '#e8d2a0');

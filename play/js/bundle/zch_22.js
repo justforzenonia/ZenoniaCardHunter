@@ -589,7 +589,7 @@ function updateCurio(game, m) {
   matGive(pr, id, -1); (pr.curios = pr.curios || {})[C.name] = 1; const gold = curioPay(C); pr.gold = (pr.gold || 0) + gold; game.toast(`Collected ${C.name}: +${gold} G`, '#ffd27a');
   const n = curioCount(pr), step = CURIO.steps.find(s => s[0] === n);
   if (step) { pr.coins = (pr.coins || 0) + step[1]; game.toast(`${n} curios! +${step[1]} coins`, '#ffd27a'); }
-  if (n === curioList().length) { pr.coins = (pr.coins || 0) + CURIO.last; game.pickup({ kind: 'card', item: makeCard(pick(ZONES[3].mobs.filter(s => D.monsters[s])), CURIO.cardRank) }); game.toast(`The book is full! +${CURIO.last} coins and a rare card`, '#ffd23f'); }
+  if (n === curioList().length) { pr.coins = (pr.coins || 0) + CURIO.last; game.pickup({ kind: 'card', item: rwCard(ZONES[3].mobs.filter(s => D.monsters[s]), CURIO.cardRank) }); game.toast(`The book is full! +${CURIO.last} coins and a rare card`, '#ffd23f'); }
   game.save();
 }
 function drawCurio(game, m, now) {

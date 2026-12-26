@@ -102,7 +102,7 @@ function drawNetPartyArrows(game, w, now, cam) {
 }
 
 // ---- PARTY SIZE: tougher monsters and more loot with friends in the room (host only: combat.js and world.js ask)
-const netPartyGuests = () => { const g = window.GAME; return g && g.net && g.net.role === 'host' ? Object.keys(g.net.guests).length : 0; };
+const netPartyGuests = () => { const g = window.GAME; return g && g.net && g.net.role === 'host' ? Object.values(g.net.guests).filter(G => !G.vis).length : 0; };
 function netPartyScale(att, def, dmg) {
   const n = netPartyGuests(); if (!n) return dmg;
   if (def.kind === 'monster' && !def.ally && att && att.kind !== 'monster') return Math.max(1, Math.round(dmg / (1 + NPARTY.hpPer * n)));   // (as if it had more health)

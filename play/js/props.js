@@ -233,7 +233,7 @@ function propDrop(world, x, y, rich) {
   const ri = regionIndexAt(x), R = REGIONS[ri], game = window.GAME;
   if (R.zone < 0) { world.drops.push({ kind: 'potion', item: { tier: 0 }, x, y }); return; }
   const Z = ZONES[R.zone], roll = Math.random();
-  const card = () => { const r = Math.random(); return makeCard(rich && r < 0.35 ? pick(ARCANA_CARDS) : r > 0.9 ? pick(NPC_CARD_IDS) : r > 0.78 ? pick(SUPPORT_CARDS) : pick(Z.mobs.filter(id => D.monsters[id])), rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0)))); };   // chests: often an Arcana card, now and then a villager
+  const card = () => { const r = Math.random(), tier = rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))), own = rich && r < 0.35 ? ARCANA_CARDS : r > 0.9 ? NPC_CARD_IDS : r > 0.78 ? SUPPORT_CARDS : null; return own ? makeCard(pick(own), tier) : rwCard(Z.mobs.filter(id => D.monsters[id]), tier); };   // chests: often an Arcana card, now and then a villager
   if (rich) {
     world.drops.push({ kind: 'card', item: card(), x: x - 8, y });
     world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, Z.ranks[1])), game.profile.cls), x: x + 8, y });

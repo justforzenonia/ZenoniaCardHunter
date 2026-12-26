@@ -72,7 +72,7 @@ function drawRadar(world, now) {
     const z = typeof MBOOK_ZONE !== 'undefined' ? MBOOK_ZONE[pr.hunt] : null;
     under(`★ ${SPECIES[pr.hunt].name}`, '#ffe070', z != null ? ZONES[z].name : 'off the road');
   } else if (wkNext) {   // no hunt target: the next monster on this week's list, and how far along
-    under(`Weekly: ${SPECIES[wkNext.sp].name}`, '#a8ffb4', `${wkNext.have} / ${MBOOK_WEEK.need}`);
+    if (!(typeof eveBare === 'function' && eveBare(G))) under(`Weekly: ${SPECIES[wkNext.sp].name}`, '#a8ffb4', `${wkNext.have} / ${MBOOK_WEEK.need}`);
   }
   if (pr.wishUntil > Date.now()) {   // a wish on a shooting star is running (pats.js): a little ☆ and the minutes left, on the rim
     const left = Math.ceil((pr.wishUntil - Date.now()) / 60000), wx = cx + R * 0.72, wy = cy - R * 0.72;

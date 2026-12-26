@@ -19,7 +19,7 @@ function netDungeonPaid(game, v) {
   const pr = game.profile, Z = ZONES[v.zone] || ZONES[0], pool = Z.mobs.filter(id => D.monsters[id]);
   if (v.kind === 'rift') {
     const rank = Math.min(9, Z.ranks[1] + 1);
-    game.pickup({ kind: 'card', item: makeCard(pick(pool), rank) }); game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rank, pr.cls) });
+    game.pickup({ kind: 'card', item: rwCard(pool, rank) }); game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rank, pr.cls) });
     if (Math.random() < 0.3) { pr.coins = (pr.coins || 0) + 1; }
     netGainExp(game, killExp(Z.ranks[1]) * (10 + v.kills)); questEvent(game, 'rift');
     game.toast(`RIFT SURVIVED TOGETHER! ${v.kills} kills: a rare card and gear are yours`, '#ffd23f'); logAdd(game, 'Survival Rift cleared with friends', '#ffd23f');
@@ -27,7 +27,7 @@ function netDungeonPaid(game, v) {
     const T2 = towerOf(pr), f = v.floor;
     if (f <= T2.best) { game.toast(`Floor ${f} cleared together (your best is ${T2.best})`, TOWER.col); return; }
     T2.best = f; const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
-    if (towerBoss(f)) { game.pickup({ kind: 'card', item: makeCard(pick(pool), Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · your new best · +${coins} coins and a card`, '#ffd23f'); }
+    if (towerBoss(f)) { game.pickup({ kind: 'card', item: rwCard(pool, Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · your new best · +${coins} coins and a card`, '#ffd23f'); }
     else game.toast(`Floor ${f} cleared · your new best · +${coins} coin${coins > 1 ? 's' : ''}`, TOWER.col);
     logAdd(game, `Abyss Tower: Floor ${f} with friends`, TOWER.col);
   } else if (v.kind === 'raid') {
@@ -37,10 +37,10 @@ function netDungeonPaid(game, v) {
     const k = full ? 1 : RAID.again, i = RAIDS.indexOf(R), gold = Math.round(RAID.gold * (1 + i * 0.5) * k);
     pr.gold = (pr.gold || 0) + gold; pr.coins = (pr.coins || 0) + Math.round(RAID.coins * k);
     if (full) {
-      const tier = first || Math.random() < RAID.sssPlus ? 9 : 8;
-      game.pickup({ kind: 'card', item: makeCard(R.sp, tier), force: true });
+      const tier = first || Math.random() < RAID.sssPlus ? 9 : 8, got = first ? makeCard(R.sp, tier) : rwCard(null, tier);
+      game.pickup({ kind: 'card', item: got, force: true });
       for (let n = 0; n < 2; n++) game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), 8, pr.cls) });
-      game.toast(`${R.name} FALLS! Your share: its card (${RANKS[tier]}), two SSS pieces and ${gold.toLocaleString('en-US')} G`, '#ffd23f');
+      game.toast(`${R.name} FALLS! Your share: ${first ? 'its card' : cardName(got)} (${RANKS[tier]}), two SSS pieces and ${gold.toLocaleString('en-US')} G`, '#ffd23f');
     } else game.toast(`${R.name} falls again: ${gold.toLocaleString('en-US')} G (your full haul returns tomorrow)`, '#ffd23f');
     netGainExp(game, killExp(9) * 40); logAdd(game, `Raid: ${R.name} beaten with friends`, '#ffd23f');
   }

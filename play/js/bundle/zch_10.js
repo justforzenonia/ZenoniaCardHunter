@@ -236,7 +236,7 @@ function propDrop(world, x, y, rich) {
   const ri = regionIndexAt(x), R = REGIONS[ri], game = window.GAME;
   if (R.zone < 0) { world.drops.push({ kind: 'potion', item: { tier: 0 }, x, y }); return; }
   const Z = ZONES[R.zone], roll = Math.random();
-  const card = () => { const r = Math.random(); return makeCard(rich && r < 0.35 ? pick(ARCANA_CARDS) : r > 0.9 ? pick(NPC_CARD_IDS) : r > 0.78 ? pick(SUPPORT_CARDS) : pick(Z.mobs.filter(id => D.monsters[id])), rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0)))); };   // chests: often an Arcana card, now and then a villager
+  const card = () => { const r = Math.random(), tier = rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))), own = rich && r < 0.35 ? ARCANA_CARDS : r > 0.9 ? NPC_CARD_IDS : r > 0.78 ? SUPPORT_CARDS : null; return own ? makeCard(pick(own), tier) : rwCard(Z.mobs.filter(id => D.monsters[id]), tier); };   // chests: often an Arcana card, now and then a villager
   if (rich) {
     world.drops.push({ kind: 'card', item: card(), x: x - 8, y });
     world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, Z.ranks[1])), game.profile.cls), x: x + 8, y });
@@ -1153,7 +1153,7 @@ function tintCanvas(src, col) {
 function blackHoleLoot(game, w, m, rank) {
   const pr = game.profile, mobs = ZONES[w.zone].mobs.filter(id => D.monsters[id]), up = () => Math.min(9, rank + 1);
   const loot = [];
-  for (let i = 0; i < 2 + Math.floor(rank / 3); i++) loot.push({ kind: 'card', item: makeCard(i === 0 ? m.sp : pick(mobs), i === 0 || Math.random() < 0.25 ? up() : rank) });
+  for (let i = 0; i < 2 + Math.floor(rank / 3); i++) loot.push({ kind: 'card', item: i === 0 ? makeCard(m.sp, up()) : rwCard(mobs, Math.random() < 0.25 ? up() : rank) });
   loot.push({ kind: 'card', item: makeCard(pick(ARCANA_CARDS), rank) });   // every hoard holds an Arcana spell card
   for (let i = 0; i < 1 + Math.floor(rank / 4); i++) loot.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.random() < 0.3 ? up() : rank, pr.cls) });
   for (let i = 0; i < 3; i++) loot.push({ kind: 'goods', item: makeGoods(up()) });
@@ -1541,12 +1541,12 @@ function riftReward(game, w) {
   const Z = ZONES[w.rift.zone], pr = game.profile;
   for (const d of w.drops) if (d.kind === 'card' || d.kind === 'gear' || d.kind === 'goods') game.pickup(d);   // nothing left behind
   w.drops = [];
-  const card = makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, Z.ranks[1] + 1));
+  const card = rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1] + 1));
   game.pickup({ kind: 'card', item: card });
   game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.min(9, Z.ranks[1] + 1), pr.cls) });
   if (Math.random() < 0.3) pickCoin(game);
   // (2026-12-24: fighting back pays: a second card past RIFT.more kills, two summon coins past RIFT.most)
-  const nk = w.rift.kills; if (nk >= RIFT.more) game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, Z.ranks[1])) });
+  const nk = w.rift.kills; if (nk >= RIFT.more) game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1])) });
   if (nk >= RIFT.most) { pickCoin(game); pickCoin(game); }
   game.gainExp(killExp(Z.ranks[1]) * (10 + w.rift.kills));
   questEvent(game, 'rift');
@@ -1699,7 +1699,7 @@ function journeyKill(game, w, m) {
   if (m.guardian == null) return;
   const pr = game.profile, zi = m.guardian, Z = ZONES[zi], first = !pr.cleared[zi];
   const mobs = Z.mobs.filter(id => D.monsters[id]), tier = Math.min(9, Z.ranks[1] + 1);
-  game.pickup({ kind: 'card', item: makeCard(pick(mobs), tier) });
+  game.pickup({ kind: 'card', item: rwCard(mobs, tier) });
   game.pickup({ kind: 'relic', item: makeRelic(m.sp, tier, 'guardian') });
   if (first) {
     pr.cleared[zi] = true;
@@ -2357,7 +2357,7 @@ function drawBanner(game, now, dt) {
     ctx.save(); ctx.globalAlpha = k;
     // (below the clock and the message pills, so nothing overlaps; 2026-12-03: lower still when the rows under the clock's
     // banner, daynight.js HUD_TOP, reach down this far, leaving room for one message pill)
-    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 27 : 0), w = Math.max(160, textW(B.sub, 7) + 40);
+    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.max(Math.round(HUD_TOP.y) + 27, typeof buffPillY === 'function' && buffPillY() ? buffPillY() + 22 : 0) : 0), w = Math.max(160, textW(B.sub, 7) + 40);
     const g = ctx.createLinearGradient(VW / 2 - w / 2, 0, VW / 2 + w / 2, 0);
     g.addColorStop(0, 'rgba(46,28,18,0)'); g.addColorStop(0.2, 'rgba(46,28,18,0.7)'); g.addColorStop(0.8, 'rgba(46,28,18,0.7)'); g.addColorStop(1, 'rgba(46,28,18,0)');   // (warm cocoa, like the message pills)
     ctx.fillStyle = g; ctx.fillRect(VW / 2 - w / 2, y - 14, w, B.discovered ? 41 : 32);

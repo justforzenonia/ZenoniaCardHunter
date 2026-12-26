@@ -53,7 +53,7 @@ function trialKill(game, w, m) {
   game.save();
 }
 // ---------------------------------------------------------------- the Sigil Exchange
-const sunCard = () => Object.assign(makeCard(pick(ZONES[3].mobs.filter(id => D.monsters[id])), 9), { sun: true });
+const sunCard = () => Object.assign(rwCard(ZONES[3].mobs.filter(id => D.monsters[id]), 9), { sun: true });
 const TRIAL_SHOP = [
   { id: 'cache', name: 'Sun Cache', how: '5,000 G and 10 coins', cost: 10, buy(game, pr) { pr.gold = (pr.gold || 0) + 5000; pr.coins = (pr.coins || 0) + 10; } },
   { id: 'gear', name: 'Sunforged Gear', how: 'A random SSS+ piece for your class', cost: 30, buy(game, pr) { game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), 9, pr.cls) }); } },

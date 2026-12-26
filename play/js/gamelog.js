@@ -37,18 +37,3 @@ function logRows(game, m) {
 }
 function updateLog(game, m) { const nav = panelNav(m, logRows(game, m).length, GLOG.tabs.length); if (nav.back || hit('KeyX')) game.closeMenu(); }
 function drawLog(game, m, now) { panelMenu(m, { title: 'LOG', tabs: GLOG.tabs, rows: logRows(game, m), empty: 'Nothing here yet.', keys: '←→ tab · ↑↓ scroll · X or Esc close' }, now); }
-// the buffs on you right now: what, how strong, seconds left, and a bar running down, under the status panel
-const BUFF_CHIP = { x: 6, y: 78, w: 104, h: 11, gap: 2, warn: 3000 };
-function drawBuffChips(game) {
-  const w = game.world, p = w && w.player; if (!p || !p.sup || !p.sup.length || game.menu) return;
-  const B = typeof TOUCH !== 'undefined' && TOUCH.on ? Object.assign({}, BUFF_CHIP, { x: 62 }) : BUFF_CHIP, L = p.sup.slice().sort((a, b) => a.t - b.t), P = partnerOf(game.profile), top = game.profile.rested ? 112 : P && !P.dead ? 98 : B.y;   // (below the partner card and Well Rested)
-  L.forEach((b, i) => {
-    const y = top + i * (B.h + B.gap), k = Math.max(0, b.t / b.max), low = b.t < B.warn, a = low ? 0.6 + 0.4 * Math.sin(performance.now() / 90) : 1;
-    ctx.save(); ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(20,13,8,0.8)'; rrect(ctx, B.x, y, B.w, B.h, 3); ctx.fill();
-    ctx.fillStyle = hexA(b.col, 0.5); rrect(ctx, B.x, y, Math.max(3, B.w * k), B.h, 3); ctx.fill();
-    ctx.strokeStyle = b.col; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, y + 0.4, B.w - 0.8, B.h - 0.8, 3); ctx.stroke();
-    text(`${b.label} ${b.stat}`, B.x + 4, y + B.h / 2 + 0.3, '#ffffff', 6.5, 'left'); text(`${Math.ceil(b.t / 1000)}s`, B.x + B.w - 4, y + B.h / 2 + 0.3, low ? '#ffd27a' : '#ffffff', 6.5, 'right');
-    ctx.restore();
-  });
-}

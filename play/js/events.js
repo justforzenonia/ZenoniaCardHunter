@@ -90,7 +90,7 @@ function tickEvent(game, w, E, dt) {
   if (E.kind === 'horde') {
     if (E.left <= 0) {   // cleared: a reward pile where the last one fell
       const at = E.lastAt || p, { rank } = zoneMobs(w);
-      w.drops.push({ kind: 'card', item: makeCard(pick(zoneMobs(w).pool), rareGate(Math.min(9, rank + 1))), x: at.x - 10, y: at.y });
+      w.drops.push({ kind: 'card', item: rwCard(zoneMobs(w).pool, rareGate(Math.min(9, rank + 1))), x: at.x - 10, y: at.y });
       w.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, rank + 1)), game.profile.cls), x: at.x + 10, y: at.y });
       w.drops.push({ kind: 'goods', item: makeGoods(rank), x: at.x, y: at.y + 8 });
       game.gainExp(killExp(rank) * 8);

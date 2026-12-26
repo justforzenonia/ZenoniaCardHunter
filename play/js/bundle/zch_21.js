@@ -56,7 +56,7 @@ function trialKill(game, w, m) {
   game.save();
 }
 // ---------------------------------------------------------------- the Sigil Exchange
-const sunCard = () => Object.assign(makeCard(pick(ZONES[3].mobs.filter(id => D.monsters[id])), 9), { sun: true });
+const sunCard = () => Object.assign(rwCard(ZONES[3].mobs.filter(id => D.monsters[id]), 9), { sun: true });
 const TRIAL_SHOP = [
   { id: 'cache', name: 'Sun Cache', how: '5,000 G and 10 coins', cost: 10, buy(game, pr) { pr.gold = (pr.gold || 0) + 5000; pr.coins = (pr.coins || 0) + 10; } },
   { id: 'gear', name: 'Sunforged Gear', how: 'A random SSS+ piece for your class', cost: 30, buy(game, pr) { game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), 9, pr.cls) }); } },
@@ -319,7 +319,7 @@ function tlGain(game, i, n) {
   S.renown[i] = (S.renown[i] || 0) + n;
   for (let L = before + 1; L <= tlLevel(pr, i); L++) {
     const gold = 500 * (i + 1) * L, coins = 3 * L; pr.gold = (pr.gold || 0) + gold; pr.coins = (pr.coins || 0) + coins;
-    if (L === TL_RENOWN.length) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[i].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[i].ranks[1] + 1)) });
+    if (L === TL_RENOWN.length) game.pickup({ kind: 'card', item: rwCard(ZONES[i].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[i].ranks[1] + 1)) });
     game.toast(`⌂ ${OUTPOST_TOWNS[i].name} Renown ${L}! +${gold} G · +${coins} coins${L === TL_RENOWN.length ? ' · and a rare card' : ''}`, '#ffd27a');
   }
 }
@@ -681,7 +681,7 @@ function endDuel(game, m) {
   const pr = game.profile, S = tlState(pr), id = m.who.id, won = m.you > m.them; m.over = true; m.won = won; m.t = 0;
   if (!won) { m.prize = 'Sit down again when you are ready.'; tlGain(game, 1, 8); return; }
   const first = !S.duels[id]; S.duels[id] = (S.duels[id] || 0) + 1; const gold = first ? m.who.gold : Math.round(m.who.gold * 0.2); pr.gold = (pr.gold || 0) + gold; tlGain(game, 1, first ? 60 : 25);
-  if (first) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[1].mobs.filter(s => D.monsters[s])), m.who.rank) });
+  if (first) game.pickup({ kind: 'card', item: rwCard(ZONES[1].mobs.filter(s => D.monsters[s]), m.who.rank) });
   m.prize = `+${gold} G${first ? ' and a rank ' + RANKS[m.who.rank] + ' card' : ''}`; game.save();
 }
 const duelX = (i, n) => VW / 2 - n * 32 + i * 64 + 3;
@@ -1204,7 +1204,7 @@ function wellLuck(game, w) {
     else giveDrakeEgg(game);
     return true;
   }
-  if (r < Z.pet + Z.card) { used(); const c = makeCard(pick(ZONES[zone].mobs.filter(id => D.monsters[id])), rareGate(randi(0, 5))); game.pickup({ kind: 'card', item: c }); game.toast(`The bucket comes up with a card: ${cardName(c)} (${rankStr(c)})`, '#ffd27a'); return true; }
+  if (r < Z.pet + Z.card) { used(); const c = rwCard(ZONES[zone].mobs.filter(id => D.monsters[id]), rareGate(randi(0, 5))); game.pickup({ kind: 'card', item: c }); game.toast(`The bucket comes up with a card: ${cardName(c)} (${rankStr(c)})`, '#ffd27a'); return true; }
   if (r < Z.pet + Z.card + Z.boss) {
     used(); const g = Z.gold[0] + Z.gold[1] * zone * 3 + randi(0, Z.gold[1]), food = pick(Z.food); pr.gold = (pr.gold || 0) + g; addItem(pr, food, 2); floatText(w, o.x, o.bottom - 44, `+${g} G`, '#ffd23f', 10);
     const R = regionAt(o.x), at = findOpen(w, o.x + 44, o.bottom + 8), m = makeMonster(pick(ZONES[zone].mobs.filter(id => D.monsters[id])), Math.min(9, areaRank(R) + 1), at.x, at.y);
@@ -1480,7 +1480,7 @@ const PACHI = {
   screen: { x: 74, y: 32, w: 492, h: 240, r: 14 }, field: { x: 74, y: 32, w: 492, h: 240 },
   pinDX: 30, pinDY: 24, pinTop: 44, pinR: 2, ball: 3.5, gravity: 640, bounce: 0.55, maxBalls: 150, spawn: 90,
   start: 1100, stops: [1900, 2900, 2400], reachStop: 4300, reachFrom: 5, spin: 0.018, ease: 260, reachEase: 1500, blank: 420, kanjiIn: 180,
-  hold: 3000, holdBig: 3800, bigFrom: 6, floodFor: 900, reelW: 136, reelH: 196, reelGap: 14, shards: 70,
+  hold: 3000, holdBig: 3800, bigFrom: 6, floodFor: 900, reelW: 136, reelH: 166, reelGap: 14, reelDY: 22, shards: 70,
 };
 // what the machine calls your pull: [kanji, the word before FEVER]
 const pachiTitle = best => best >= 9 ? ['神当たり', 'GOD'] : best >= 8 ? ['超大当たり', 'MEGA'] : best >= PACHI.bigFrom ? ['大当たり', 'SUPER'] : best >= PACHI.reachFrom ? ['大当たり', 'BIG'] : ['当たり', 'LUCKY'];
@@ -1562,13 +1562,16 @@ function drawPachinko(game, m, now) {
   else if (burst < 0) drawBlankBoard(m, now);
   else if (age < FEVER.in) drawBurst(m, now, burst);
   else drawFeverScreen(m, now, age);
+  // (the strip under the Z and the best win: slotstrip.js, 2026-12-26)
+  if (!hit && slotShown(m)) drawSlotBest(m, now);
   ctx.restore();
   drawCabinetFrame(L, now);
+  if (!hit) drawSlotStrip(m, now);
   drawCabinetTray(L, now);
   if (!(hit && age >= P.blank)) drawLogoPlate('SUMMONING SHRINE', now);
   summonTokens(pr.coins || 0, now, true);
   ledPlate(420, 312, 86, 24, pr.coins || 0, now);
-  if (m.reach && !hit && m.t > P.stops[2]) { const s = 1 + 0.07 * Math.sin(now / 60); ctx.save(); ctx.translate(VW / 2, 56); ctx.scale(s, s); feverWord('リーチ!', 0, 0, 34, 9999, 0, true, now); ctx.restore(); }
+  if (m.reach && !hit && m.t > P.stops[2] && !slotShown(m)) { const s = 1 + 0.07 * Math.sin(now / 60); ctx.save(); ctx.translate(VW / 2, 106); ctx.scale(s, s); feverWord('リーチ!', 0, 0, 34, 9999, 0, true, now); ctx.restore(); }
   if (hit && burst >= 0) drawJackpotWords(m, now, age, burst);
   if (hit && burst >= 0 && burst < 240) { ctx.fillStyle = `rgba(255,255,255,${1 - burst / 240})`; ctx.fillRect(-20, -20, VW + 40, VH + 40); }
   if (m.t < m.intro) text('Click to skip', 92, VH - 16, `rgba(255,255,255,${0.6 + 0.3 * Math.sin(now / 250)})`, 8);
@@ -1583,7 +1586,7 @@ function drawSilhouette(m, now, q, a) {
 }
 // REELS: three huge drums filling the screen, with speed behind them
 function drawBigReels(m, now) {
-  const P = PACHI, S = P.screen, cy = S.y + S.h / 2 + 8, x0 = VW / 2 - (P.reelW * 3 + P.reelGap * 2) / 2, reaching = m.reach && m.t > P.stops[2], red = reaching && Math.floor(now / 110) % 2;
+  const P = PACHI, S = P.screen, cy = S.y + S.h / 2 + P.reelDY, x0 = VW / 2 - (P.reelW * 3 + P.reelGap * 2) / 2, reaching = m.reach && m.t > P.stops[2] && !(m.stopAt && m.t >= m.stopAt), red = reaching && Math.floor(now / 110) % 2;
   const bg = ctx.createRadialGradient(VW / 2, cy, 40, VW / 2, cy, 320); bg.addColorStop(0, reaching ? (red ? '#c01830' : '#0ca078') : '#2a2a90'); bg.addColorStop(1, '#040410'); ctx.fillStyle = bg; ctx.fillRect(S.x, S.y, S.w, S.h);
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = reaching ? (red ? 'rgba(255,90,110,0.16)' : 'rgba(90,255,200,0.16)') : 'rgba(120,150,255,0.13)'; for (let i = 0, n = 20, sp = now / (reaching ? 240 : 800); i < n; i++) { const a0 = sp + i / n * Math.PI * 2, w = 0.1; ctx.beginPath(); ctx.moveTo(VW / 2, cy); ctx.lineTo(VW / 2 + Math.cos(a0 - w) * 460, cy + Math.sin(a0 - w) * 460); ctx.lineTo(VW / 2 + Math.cos(a0 + w) * 460, cy + Math.sin(a0 + w) * 460); ctx.fill(); } ctx.restore();
   for (let i = 0; i < 3; i++) {
@@ -2743,7 +2746,7 @@ function harvestPlot(game, i, auto = false) {
     const zi = Math.min(ZONES.length - 1, Math.floor(F.lv / 5)), pool = ZONES[zi].mobs.filter(id => D.monsters[id]);
     // (2026-12-24, the user: "everytime I get back on im rewarded with 3 random cards": Auto Harvest gathers while you are away, and each
     // card it dug up flipped open on your screen. Its cards now wait quietly in the harvest basket by the Farm Board, BASKET_CARDS at most)
-    const found = makeCard(pick(pool), Math.min(9, 1 + Math.floor(F.lv / 3)));
+    const found = rwCard(pool, Math.min(9, 1 + Math.floor(F.lv / 3)));
     if (auto) { const Q = pr.basketCards = pr.basketCards || []; if (Q.length < BASKET_CARDS) Q.push(found); }
     else game.pickup({ kind: 'card', item: found });
     // (2026-12-20, farm bug check) Auto Harvest's cards are counted and told once (farmNoteFlush), not one message a card
@@ -2946,14 +2949,27 @@ function ripeTick(game, dt) {
   farmSkillTick(game);
   if (!pr.farm) return;
   millTick(pr);
-  const ripe = [], fresh = [];
-  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; if (plotCentre(i).town === DIM && farmer(pr).sk.reap && !(game.world && game.world.dimFarm)) return; fresh.push(i); ripe.push(ITEMS[P.crop].name.toLowerCase()); } });
-  if (!ripe.length) return;
-  ripeRowFx(game, fresh);
-  const names = [...new Set(ripe)].join(', ');
+  const fresh = [];
+  pr.farm.forEach((P, i) => { if (P && P.crop && !P.told && plotProgress(P, pr) >= 1) { P.told = true; if (plotCentre(i).town === DIM && farmer(pr).sk.reap && !(game.world && game.world.dimFarm)) return; fresh.push(i); } });
+  if (fresh.length) { ripeRowFx(game, fresh); game.save(); }
+  ripeNews(game, fresh);
+}
+// (2026-12-26, the user: "crop ready shows up way to mich", BUILD IT) every plot told of itself as it ripened, and the big tip came back
+// each time. Now plots are gathered for RIPE_NEWS.wait and told in one line, at most once in RIPE_NEWS.every; nothing while you are at
+// your field, nor when Auto Harvest gathers it all each morning (level 3); the tip shows once ever.
+const RIPE_NEWS = { wait: 20000, every: 600000, near: 320 };
+function ripeNews(game, fresh) {
+  const pr = game.profile, now = performance.now(); let Q = game.ripeQ; if (!Q || Q.pr !== pr) Q = game.ripeQ = { pr, L: new Set(), t: 0, at: -1e9 };
+  if (farmer(pr).sk.reap >= 3) { Q.L.clear(); return; }
+  for (const i of fresh) { if (!Q.L.size) Q.t = now; Q.L.add(i); }
+  if (!Q.L.size) return;
+  const w = game.world, p = w && w.player;
+  if (w && p && (w.home || w.dimFarm || (plotLand(w) && farmPlots().some((c, i) => pr.farm[i] && pr.farm[i].crop && plotHere(w, c) && Math.hypot(p.x - c.x, p.y - c.y) < RIPE_NEWS.near)))) { Q.L.clear(); return; }
+  if (now - Q.t < RIPE_NEWS.wait || now - Q.at < RIPE_NEWS.every) return;
+  const names = [...new Set([...Q.L].map(i => pr.farm[i]).filter(P => P && P.crop && plotProgress(P, pr) >= 1).map(P => ITEMS[P.crop].name.toLowerCase()))].join(', '); Q.L.clear(); if (!names) return;
+  Q.at = now;
   game.toast(`Ripe at the farm: ${names} — harvest with Enter on a plot`, '#8fffb0');   // (no 'is / are' to get wrong: 'your wheat are ripe')
-  if (pr.tips) delete pr.tips.ripe;   // this tip comes back every harvest
-  tipEvent(game, 'ripe'); game.save();
+  tipEvent(game, 'ripe');
 }
 // (2026-12-20, farm idea 2) A WHOLE ROW RIPE: when the last growing plot of a row ripens (every open plot of that row of that
 // field is planted and ripe, at least 3 of them), a soft music-box chime (sfx.js ripeRow) and a gentle gold sparkle along the row
@@ -4685,7 +4701,7 @@ function seasonPay(game, t) {
   if (R.gold) pr.gold = (pr.gold || 0) + R.gold;
   if (R.item) addItem(pr, R.item, 1);
   if (R.egg) giveDrakeEgg(game);
-  if (R.card != null) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id])), R.card) });
+  if (R.card != null) game.pickup({ kind: 'card', item: rwCard(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id]), R.card) });
 }
 function seasonClaim(game) {
   const pr = game.profile, S = seasonState(pr), top = seasonTier(S), from = S.got; if (top <= from) return 0;
@@ -4726,7 +4742,7 @@ function seasonHarvest(game, crop) {
 function seasonFestival(game, S) {
   if (!S.prize) return ''; const pr = game.profile, [, name, coins] = prizeGrade(S.prize.score), top = name === 'Golden';
   pr.coins = (pr.coins || 0) + coins;
-  if (top) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[storyZone(pr)].ranks[1] + 1)) });
+  if (top) game.pickup({ kind: 'card', item: rwCard(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[storyZone(pr)].ranks[1] + 1)) });
   return ` · Harvest Festival: ${prizeName(S.prize)} wins ${coins} coins${top ? ' and a card' : ''}`;
 }
 function seasonMenu() { return { type: 'season', t: 0 }; }
@@ -4884,7 +4900,7 @@ function towerCleared(game, w) {
   { const gg = Math.round(TOWER.clearG * (1 + f * 0.25) * (towerBoss(f) ? 3 : towerKind(f).gold || 1)); pr.gold = (pr.gold || 0) + gg; floatText(w, p.x, p.y - 46, `+${gg} G`, '#ffd23f', 9); }   // (gold for every floor cleared, five times as much on a treasure floor)
   if (f > T2.best) {
     T2.best = f; const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
-    if (towerBoss(f)) { game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · new best · +${coins} coins and a card`, '#ffd23f'); }
+    if (towerBoss(f)) { game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · new best · +${coins} coins and a card`, '#ffd23f'); }
     else game.toast(`Floor ${f} cleared · new best · +${coins} coin${coins > 1 ? 's' : ''}`, TOWER.col);
     game.save();
   }

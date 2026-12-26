@@ -550,6 +550,8 @@ function touchOn() {
     if (play && G.scene === 'world' && tc._n % 20 === 1) {
       const cr = cv.getBoundingClientRect(), br = ui.bag.getBoundingClientRect();
       TOUCH.colR = br.width && cr.width ? Math.max(0, (br.right - cr.left) * VW / cr.width) : 0;
+      // (2026-12-26: on a squarer screen the column lies over the game: the partner's panel and the buff list start right of it)
+      { const lx = TOUCH.colR > 0 ? Math.round(TOUCH.colR) + 4 : 6; if (typeof BUFF_LIST !== 'undefined') BUFF_LIST.x = lx; if (typeof HERO_P !== 'undefined') HERO_P.hud.x = lx; }
       if (typeof RADAR !== 'undefined' && !RADAR._touch) { RADAR._touch = true; RADAR.at = () => ({ x: radarX(), y: 148 }); }
       if (typeof BELT !== 'undefined') BELT.x = radarX() + 32 + 6;
     }

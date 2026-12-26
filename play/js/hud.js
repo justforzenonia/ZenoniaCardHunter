@@ -75,11 +75,26 @@ function heroBuffIcons(a) {
 // one tile at a time: it cycles to the next buff / debuff every HEAD_CYCLE ms (with a quick fade between), and
 // small dots under it show how many there are and which one is up
 const HEAD_CYCLE = 1500;
+// (2026-12-26) where the tile goes: over the head as always, but where a monster's name, bar or status chips are right there, above your title,
+// else beside you. It holds a place for `hold` ms at least, so it doesn't flicker between them.
+const HEAD_ICON = { hold: 700, reach: 110 };
+function headIconSpot(a, w, base, now) {
+  const W = window.GAME && GAME.world, boxes = []; if (!W || !W.actors || W.player !== a) return { x: 0, y: 0 };
+  for (const m of W.actors) {
+    const B = m.plateBox; if (!B || m === a || m.dead || m.kind !== 'monster' || Math.abs(m.x - a.x) > HEAD_ICON.reach || Math.abs(m.y - a.y) > HEAD_ICON.reach) continue;
+    const N = m.plateName, chips = m.status ? STATUS_CHIPS.filter(c => m.status[c[0]]).length * 8 : 0;
+    boxes.push([B.x - chips - 2, B.top - 1, B.x + B.w + 2, B.top + B.h + 1]); if (N) boxes.push([N.x - 2, N.y - 4, N.x + N.w + 2, N.y + 4]);
+  }
+  const tall = a.chance && a.chance.left > 0 ? 24 : 0, spots = [[0, 0], [0, -26 - tall], [-w / 2 - 14, 22], [w / 2 + 14, 22]];
+  const free = s => { const x0 = a.x - 8 + s[0], y0 = base - 3 + s[1], x1 = a.x - 8 + w + s[0], y1 = y0 + 14; return !boxes.some(b => x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]); };
+  if (a._hiSpot == null || !(now - a._hiAt < HEAD_ICON.hold)) { const i = Math.max(0, spots.findIndex(free)); if (i !== a._hiSpot) { a._hiSpot = i; a._hiAt = now; } }
+  return { x: spots[a._hiSpot][0], y: spots[a._hiSpot][1] };
+}
 function drawHeadIcons(a, y, now) {
   const icons = heroBuffIcons(a); if (!icons.length) return;
   const n = icons.length, k = Math.floor(now / HEAD_CYCLE) % n, ph = (now % HEAD_CYCLE) / HEAD_CYCLE;
   const doom = icons[0] && icons[0][4] === 'doom';   // (Doom's countdown stays up, it doesn't take turns)
-  const [g, col, secs, debuff, key] = icons[doom ? 0 : k], S = 9, x = Math.round(a.x - S / 2), y0 = Math.round(y - (a.h || 28) * (a.scale || 1) - 13);
+  const [g, col, secs, debuff, key] = icons[doom ? 0 : k], S = 9, base = y - (a.h || 28) * (a.scale || 1) - 13, at = headIconSpot(a, secs != null ? 26 : 16, base, now), x = Math.round(a.x - S / 2 + at.x), y0 = Math.round(base + at.y);
   const fade = n > 1 ? Math.min(1, ph / 0.12, (1 - ph) / 0.12) : 1, low = secs != null && secs < 3, blink = low && Math.sin(now / 90) < 0;
   // a debuff: its icon tile (debuffs.js dbIcon, the GlitchedSpirit set, 2026-12-22); anything else: the glowing square and mark
   if (debuff && key && typeof dbIcon === 'function' && typeof DBX !== 'undefined' && img(DBX.sheet).naturalWidth) {
@@ -99,7 +114,7 @@ function drawHeadIcons(a, y, now) {
   }
   if (n > 1) for (let i = 0; i < n; i++) {   // which one of how many
     ctx.fillStyle = i === k ? '#ffffff' : 'rgba(255,255,255,0.35)';
-    ctx.fillRect(Math.round(a.x - (n * 3 - 1) / 2 + i * 3), y0 + S + 1.5, 2, 1);
+    ctx.fillRect(Math.round(x + S / 2 - (n * 3 - 1) / 2 + i * 3), y0 + S + 1.5, 2, 1);
   }
 }
 // C9 (2026-11-27): statusIcon() removed here, it was never called.

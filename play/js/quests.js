@@ -74,7 +74,7 @@ function claimQuest(game, q) {
   const pr = game.profile, Q = questState(pr), Z = ZONES[q.zone];
   Q.active = Q.active.filter(x => x !== q); Q.done++;
   pr.coins = (pr.coins || 0) + q.reward.coins;
-  if (q.reward.item === 'card') game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), q.reward.tier) });
+  if (q.reward.item === 'card') game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), q.reward.tier) });
   else game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), q.reward.tier, pr.cls) });
   game.gainExp(q.reward.exp);
   game.toast(`Reward: ${rewardText(q.reward)}`, '#ffd23f');

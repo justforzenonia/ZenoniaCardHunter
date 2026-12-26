@@ -492,7 +492,7 @@ function cardName(c) {
   return SPECIES[c.sp].name;
 }
 function cardPassives(c) {
-  if (c.fusion) return c.fusion.flatMap(cardPassives);   // a fused card carries every passive of the cards merged into it, at full strength
+  if (c.fusion) return fuseInside(c).flatMap(x => cardPassives(x));   // a fused card carries every passive of the cards merged into it, at full strength
   if (SPECIES[c.sp].sigs) return SPECIES[c.sp].sigs.map(([id, trait]) => ({ id, tier: c.tier, mul: c.sun ? 1.25 : 1, trait }));   // (the Ki Bomb carries five)
   return [{ id: SPECIES[c.sp].sig, tier: c.tier, mul: c.sun ? 1.25 : 1, trait: SPECIES[c.sp].trait, note: SPECIES[c.sp].note }];   // (c.sun: a Sunforged card, trials.js)
 }
@@ -533,7 +533,18 @@ function fuseCards(cards) {
   const name = `${prefixes[(cards.length - 2) * 2 + (tier >= 6 ? 1 : 0)] || 'Chimera'} ${parts.join('-')}`;
   return { uid: uid(), fusion: cards.map(c => JSON.parse(JSON.stringify(c))), tier, name };
 }
-function fusionSpells(c) { return c.fusion.flatMap(x => x.fusion ? fusionSpells(x) : [cardSpell(x)]); }
+// (2026-12-26, the user: SSS+ "makes them stronger") A fusion ascended at the Raid Trader (raidtrader.js) counts every card inside it as SSS+:
+// power, spell effects and passives. It is known by its rank: SSS+ although its cards alone would not have made it so (fuseCards). The
+// cards kept inside don't change, level cards follow their own level, and cards ascended before this day gain it too.
+const fuseAscended = c => !!(c && c.fusion && c.tier === 9 && Math.max(...c.fusion.map(x => x.tier || 0)) + (c.fusion.length >= 3 ? 1 : 0) < 9);
+const FUSE_UP = new WeakMap();   // (each inner card's SSS+ copy, made once: fusionPower runs every frame)
+function fuseLift(x) {
+  if (x.fusion) { let u = FUSE_UP.get(x); if (!u) FUSE_UP.set(x, u = { ...x, tier: 9, fusion: x.fusion.map(fuseLift) }); return u; }
+  if (x.hl || (x.tier || 0) >= 9) return x;
+  let u = FUSE_UP.get(x); if (!u) FUSE_UP.set(x, u = { ...x, tier: 9 }); return u;
+}
+const fuseInside = c => (fuseAscended(c) ? c.fusion.map(fuseLift) : c.fusion);
+function fusionSpells(c) { return fuseInside(c).flatMap(x => x.fusion ? fusionSpells(x) : [cardSpell(x)]); }
 function fusionPower(c) {
   const sum = fusionSpells(c).reduce((s, sp) => s + sp.power, 0);
   return Math.round(sum * (c.fusion.length >= 3 ? 2.2 : 1.5));
@@ -720,7 +731,8 @@ function gearLines(g) {
 // ---------- levels ----------
 const MAX_LV = 101;   // (2026-11-26: was 99; the user: "make the level limit 100"; 2026-12-13: 101, REGRESSION, regression.js)
 // (REGRESSION: a hero who went back to level 1 needs twice the EXP for every level: regExpMul, regression.js)
-const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5) * (typeof regExpMul === 'function' ? regExpMul() : 1));
+// (2026-12-26, the 30 minute list R14: levels 1 to 9 need less, so the first ten minutes bring several)
+const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5) * (lv < 6 ? 0.6 : lv < 10 ? 0.8 : 1) * (typeof regExpMul === 'function' ? regExpMul() : 1));
 // REGRESSION (regression.js): a hero who walked through the gate at level 101 keeps the stats of those levels: pr.regress.keep
 // levels count for HP / MP / ATK growth and stat points on top of the level they are now. lvPeak: the highest level they have
 // stood at (for the things that ask whether you ever reached the top: the rank line, the Star card's path).

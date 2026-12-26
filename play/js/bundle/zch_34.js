@@ -34,8 +34,21 @@ const SHORE = {
     { id: 'big', t: 'Defeat the Giant Puddle Slime (block with L)', tt: 'Defeat the Giant Puddle Slime (BLOCK)' },
     { id: 'shrine', t: 'Pray at the goddess statue (Enter)', tt: 'Pray at the goddess statue (TALK)' },
   ],
+  // THE SHORT SHORE (2026-12-26, the 30 minute list R1, R9: a third of new heroes left before their first fight). The slimes are the first
+  // thing on the sand, and four lessons are left; block, dash and Layer come later, when each opens. A hero who began on the old
+  // shore (no F.v) finishes the old one.
+  quick: [
+    { id: 'slimes', t: 'The storm is in your blade: strike the slimes! (J or Space)', tt: 'The storm is in your blade: tap ATTACK!', t2: 'Pick up the card they dropped' },
+    { id: 'crabs', t: 'Now use a card on the crabs (Q / E / R)', tt: 'Now tap a card button near the crabs' },
+    { id: 'big', t: 'Defeat the Giant Puddle Slime', tt: 'Defeat the Giant Puddle Slime' },
+    { id: 'shrine', t: 'Pray at the goddess statue (Enter)', tt: 'Pray at the goddess statue (TALK)' },
+  ],
+  swarm: [[21, 32], [22, 34], [23, 31], [24, 33.6], [22.6, 32.8], [25, 32], [21.4, 30.4], [24.2, 30.6]], skip: { x: VW - 104, y: 0, w: 96, h: 17 },
   calm: [['006', 28, 25], ['006', 33, 21], ['li_010', 45, 28], ['li_010', 50, 22], ['006', 30, 32]],   // (on the open sand, beachmap.js)
 };
+const bsSteps = F => (F && F.v === 2 ? SHORE.quick : SHORE.steps);
+// how far along, in the old shore's numbers (what stands on the sand and where a hero comes back)
+const bsPhase = F => { if (!F || F.v !== 2) return (F && F.s) || 0; const st = SHORE.quick[F.s || 0]; return st ? SHORE.steps.findIndex(q => q.id === st.id) : 9; };
 const bsReg = () => (typeof REGIONS !== 'undefined' && REGIONS.find(r => r.key === 'beach')) || null;
 // a beach tile (x, y) in world pixels (the middle of the tile)
 const bsAt = (tx, ty) => { const R = bsReg(); return R ? { x: (R.ox + tx) * T + 8, y: (R.oy + ty) * T + 8 } : null; };
@@ -70,16 +83,18 @@ function bsPlace(game, w) {
   if (!w || !w.overworld || !bsReg() || (game.net && game.net.role === 'guest')) return;
   if (w.actors.some(a => a.bsTag && !a.dead) || w.objects.some(o => o.bsCrate)) return;
   // (a hero still at 'start' is about to wake here: the world is built just before bsWake sets the step, so it counts as step 1)
-  const F = bsF(game.profile), s = bsOn(game.profile) || (F && F.step === 'start') ? (F.s || 0) : 99;
-  if (s <= 1) for (const [tx, ty] of BEACH.crates) {
+  if (bsF(game.profile) && bsF(game.profile).step === 'start') bsF(game.profile).v = 2;
+  const F = bsF(game.profile), s = bsOn(game.profile) || (F && F.step === 'start') ? bsPhase(F) : 99, quick = !!F && F.v === 2;
+  if (s <= (quick ? 4 : 1)) for (const [tx, ty] of BEACH.crates) {
     const P = bsAt(tx, ty), o = makeMapObject([17, 0, Math.round(P.x), Math.round(P.y)]);
     if (o) { o.bsCrate = true; o.region = bsReg(); w.objects.push(o); }
   }
-  if (s <= 2) for (let k = 0; k < 3; k++) bsMonster(w, '006', BEACH.slimes[0], BEACH.slimes[1], 'slime', k);
+  if (s <= 2 && quick) SHORE.swarm.forEach(([tx, ty], k) => { const m = bsMonster(w, '006', tx, ty, 'slime', 0); if (m) m.ai.aggroT = 0; });
+  else if (s <= 2) for (let k = 0; k < 3; k++) bsMonster(w, '006', BEACH.slimes[0], BEACH.slimes[1], 'slime', k);
   if (s <= 4) for (let k = 0; k < 3; k++) bsMonster(w, 'li_010', BEACH.crabs[0], BEACH.crabs[1], 'crab', k);
   // (a few slimes to try the layered skill on)
-  if (s <= 6) for (let k = 0; k < 3; k++) bsMonster(w, '006', BEACH.dash[0] + 3, BEACH.dash[1], 'prac', k);
-  if (s <= 7) { const m = bsMonster(w, 'gi_006', BEACH.big[0], BEACH.big[1], 'big'); if (m) { m.maxHp = m.hp = Math.round(m.maxHp * 2.5); } }
+  if (s <= 6 && !quick) for (let k = 0; k < 3; k++) bsMonster(w, '006', BEACH.dash[0] + 3, BEACH.dash[1], 'prac', k);
+  if (s <= 7) { const m = bsMonster(w, 'gi_006', BEACH.big[0], BEACH.big[1], 'big'); if (m) { m.maxHp = m.hp = Math.round(m.maxHp * (quick ? 1.2 : 2.5)); } }
   if (s > 7) SHORE.calm.forEach(([sp, tx, ty], k) => bsMonster(w, sp, tx, ty, 'calm', k));
 }
 { const base = makeOverworld; makeOverworld = (game, spawn, ...r) => {
@@ -109,23 +124,21 @@ function bsMoveParty(w, P) {
 }
 function bsWake(game) {
   const pr = game.profile, F = bsF(pr), w = game.world; if (!w || !w.player) return;
-  F.step = 'shore'; F.s = 0; F.shore = true; F.at = Date.now();
+  F.step = 'shore'; F.s = 0; F.v = 2; F.shore = true; F.at = Date.now();
   if (pr.fgoals && pr.fgoals.on && !pr.fgoals.fin) pr.fgoals = { on: false, shore: true };   // (a hero made just before the beach: no second list)
   bsMoveParty(w, bsAt(BEACH.wake[0], BEACH.wake[1]));
   bsPlace(game, w);
   F.x0 = w.player.x;
   const name = (pr.look && pr.look.name) || 'Hero', P = typeof partnerOf === 'function' && partnerOf(pr), pn = (P && P.name) || 'Your partner';
-  const m = dialogMenu('Driftwood Shore', 'Salt on your lips. Waves on the sand. The squall came out of nowhere and Grandpa’s little boat is in pieces beside you.', null);
-  m.pages = [`${pn}: ${name}! You’re awake! We washed up on Driftwood Shore. Hearthvale is just along the beach to the east.`,
-    `${pn}: Grandpa will be worried sick. Let’s get home. Follow the green arrow, and take it one step at a time.`];
-  m.onDone = () => fdToast(game, '★ Washed Ashore: walk east along the shore toward Hearthvale', SHORE.col);
+  const m = dialogMenu('Driftwood Shore', `${pn}: ${name}, wake up! The storm threw us on the beach, and slimes are coming. Your blade is still glowing. Use it!`, null);
+  m.onDone = () => fdToast(game, `★ ${bsStepText(F, SHORE.quick[0])}`, SHORE.col);
   game.openMenu(m);
   game.save();
 }
 // a hero on the shore who comes back (CONTINUE, then the hub's ADVENTURE) is put back on the sand, at the step they reached
 function bsResume(game) {
   game.goTown('home');
-  const F = bsF(game.profile), s = F.s || 0, spot = s <= 1 ? BEACH.wake : s <= 2 ? [BEACH.slimes[0] - 5, BEACH.slimes[1]] : s <= 4 ? [BEACH.crabs[0] - 6, BEACH.crabs[1]] : s <= 7 ? [BEACH.big[0] - 7, BEACH.big[1]] : [BEACH.shrine[0] - 3, BEACH.shrine[1] + 3];
+  const F = bsF(game.profile), s = bsPhase(F), spot = s <= 1 || (F.v === 2 && s <= 2) ? BEACH.wake : s <= 2 ? [BEACH.slimes[0] - 5, BEACH.slimes[1]] : s <= 4 ? [BEACH.crabs[0] - 6, BEACH.crabs[1]] : s <= 7 ? [BEACH.big[0] - 7, BEACH.big[1]] : [BEACH.shrine[0] - 3, BEACH.shrine[1] + 3];
   bsMoveParty(game.world, bsAt(spot[0], spot[1]));
   game.toast('Back on Driftwood Shore', '#ffe9a8');
 }
@@ -134,7 +147,7 @@ function bsResume(game) {
 function bsGoal(game, w) {
   const F = bsF(game.profile), s = F.s || 0, p = w.player, near = L => { let b = null, bd = Infinity; for (const a of L) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; b = a; } } return b; };
   if (Array.isArray(w.drops) && !F.kill) { const c = near(w.drops.filter(d => d.kind === 'card' && !d.taken)); if (c) return { x: c.x, y: c.y }; }
-  const id = SHORE.steps[s] && SHORE.steps[s].id;
+  const id = bsSteps(F)[s] && bsSteps(F)[s].id;
   if (id === 'walk' || id === 'crates') { const c = near(bsCratesLeft(w)); if (c) return { x: c.x, y: c.bottom - 6 }; }
   if (id === 'slimes') { const m = near(bsLive(w, 'slime')); if (m) return m; }
   if (id === 'crabs') { const m = near(bsLive(w, 'crab')); if (m) return m; return bsAt(BEACH.crabs[0], BEACH.crabs[1]); }
@@ -145,7 +158,7 @@ function bsGoal(game, w) {
   return null;
 }
 function bsDone(game, w, F) {
-  const id = SHORE.steps[F.s] && SHORE.steps[F.s].id, p = w.player;
+  const id = bsSteps(F)[F.s] && bsSteps(F)[F.s].id, p = w.player;
   if (id === 'walk') return p.x > F.x0 + 4 * T || bsCratesLeft(w).some(o => Math.hypot(o.x - p.x, o.bottom - p.y) < 70);
   if (id === 'crates') return !bsCratesLeft(w).length;
   // (the card Grandpa will name: the newest one in the bag once the first card is picked up)
@@ -160,12 +173,12 @@ function bsDone(game, w, F) {
 }
 function bsChime(notes) { try { if (typeof fgoalChime === 'function') fgoalChime(notes); } catch (e) {} }
 function bsAdvance(game, w) {
-  const pr = game.profile, F = bsF(pr), st = SHORE.steps[F.s];
+  const pr = game.profile, F = bsF(pr), st = bsSteps(F)[F.s];
   pr.gold = (pr.gold || 0) + SHORE.gold; bsChime(SHORE.notes);
   F.s++; F.stepAt = Date.now();
-  const next = SHORE.steps[F.s];
+  const next = bsSteps(F)[F.s];
   if (next && next.id === 'layer' && typeof unlock === 'function' && typeof unlocked === 'function' && !unlocked(pr, 'layer')) unlock(game, 'layer');
-  if (next && next.id === 'big' && typeof unlock === 'function' && typeof unlocked === 'function' && !unlocked(pr, 'block')) unlock(game, 'block');
+  if (next && next.id === 'big' && F.v !== 2 && typeof unlock === 'function' && typeof unlocked === 'function' && !unlocked(pr, 'block')) unlock(game, 'block');
   if (!next) {
     // the shore is done: the road home
     F.step = 'home';
@@ -204,7 +217,7 @@ function bsTick(game, dt) {
     }
   }
   // (while the Layer step runs, its cooldown never stands in the way of another try)
-  if (SHORE.steps[F.s] && SHORE.steps[F.s].id === 'layer' && p.transcend <= 0) p.layerCd = 0;
+  if (bsSteps(F)[F.s] && bsSteps(F)[F.s].id === 'layer' && p.transcend <= 0) p.layerCd = 0;
   if (bsDone(game, w, F)) bsAdvance(game, w);
 }
 { const uw = updateWorldScene; updateWorldScene = dt => { const G = window.GAME; try { if (G && G.profile && G.scene === 'world') bsTick(G, dt); } catch (e) { console.warn('beachstart', e); } return uw(dt); }; }
@@ -214,7 +227,7 @@ function bsTick(game, dt) {
   try { if (G && G.world === world && a === world.player && bsOn(G.profile)) G.profile.firstDay.spell = true; } catch (e) {}
   return r;
 }; }
-{ const base = updateInventory; updateInventory = (game, m, ...a) => { try { const F = bsF(game && game.profile); if (F && F.step === 'shore' && SHORE.steps[F.s] && SHORE.steps[F.s].id === 'bag') F.bag = true; } catch (e) {} return base(game, m, ...a); }; }
+{ const base = updateInventory; updateInventory = (game, m, ...a) => { try { const F = bsF(game && game.profile); if (F && F.step === 'shore' && bsSteps(F)[F.s] && bsSteps(F)[F.s].id === 'bag') F.bag = true; } catch (e) {} return base(game, m, ...a); }; }
 
 // ---------------------------------------------------------------- the goddess statue
 const bsShrinePos = () => bsAt(BEACH.shrine[0], BEACH.shrine[1] + 1);
@@ -226,7 +239,7 @@ function bsPray(game) {
   const pr = game.profile, F = bsF(pr), w = game.world, p = w.player;
   p.hp = p.maxHp; p.mp = p.maxMp;
   w.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#ffe08a' }, { x: p.x, y: p.y, r: 18, t: -140, col: '#ffffff' });
-  if (F && F.step === 'shore' && SHORE.steps[F.s] && SHORE.steps[F.s].id === 'shrine') {
+  if (F && F.step === 'shore' && bsSteps(F)[F.s] && bsSteps(F)[F.s].id === 'shrine') {
     const m = dialogMenu('The Goddess', 'A warm light settles over you, and every scrape from the shore is gone.', null);
     m.pages = ['Statues like this one stand at the travel points out in the Wilds, and a goddess waits beside each one.',
       'Visit us often: we heal you, keep a free blessing for you every day, sell a weapon of our own, and our cards are yours to find.',
@@ -273,7 +286,7 @@ function beachColour(c, map) {
 // other files wrap it too, so the step watches its result rather than its quest event)
 { const base = castLayered; castLayered = (world, a, ...r) => {
   const out = base(world, a, ...r), G = window.GAME;
-  try { const F = bsF(G && G.profile); if (out && G && G.world === world && a === world.player && F && F.step === 'shore' && SHORE.steps[F.s] && SHORE.steps[F.s].id === 'layer') F.layered = true; } catch (e) {}
+  try { const F = bsF(G && G.profile); if (out && G && G.world === world && a === world.player && F && F.step === 'shore' && bsSteps(F)[F.s] && bsSteps(F)[F.s].id === 'layer') F.layered = true; } catch (e) {}
   return out;
 }; }
 // ---------------------------------------------------------------- the Fusion step: at the fountain the merge is protected, and free
@@ -366,7 +379,7 @@ function fwowDraw(t, D, head, sub, by, stay) {
   drawGacha = (game, m, now) => {
     const r = dg(game, m, now);
     if (!m || !m.fwFirst || !m.results || m.allView || m.mileView) return r;
-    const rt = m.t - (m.intro || 0); if (rt < 0) return r;
+    const rt = m.flips && m.t >= m.intro ? m.rt : m.t - (m.intro || 0); if (rt < 0) return r;
     if (!m.fwRang) { m.fwRang = true; fwowChime(); }
     // (the banner stays up while the cards are shown; the light and sparkles fade after a while. A skip jumps m.t far ahead,
     // so they are simply over then. Over a big summon's rank count, the banner sits just below it.)

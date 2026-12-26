@@ -63,7 +63,7 @@ function payContract(game, c, D2) {
   game.toast(`☀ Daily contract done: ${c.text} — ${R.exp} EXP · ${R.gold} G · ${R.coins} coins`, '#ffe08a');
   if (!D2.bonus && D2.list.every(x => x.done)) {   // all three: a card of the zone's top rank
     D2.bonus = true; pr.coins += 5;
-    game.pickup({ kind: 'card', item: makeCard(pick(ZONES[D2.zone].mobs.filter(id => D.monsters[id])), ZONES[D2.zone].ranks[1]) });
+    game.pickup({ kind: 'card', item: rwCard(ZONES[D2.zone].mobs.filter(id => D.monsters[id]), ZONES[D2.zone].ranks[1]) });
     game.toast('☀ ALL DAILY CONTRACTS DONE — +5 coins and a card! New contracts tomorrow.', '#ffd23f');
   }
   game.save();
@@ -118,7 +118,7 @@ function lordKill(game, w, m) {
   const pr = game.profile, W = weeklyState(pr), z = m.lordZone || 0, Z = ZONES[z];
   W.done = true; seasonGain(game, SEASON.pts.lord);
   const tier = Math.min(9, Z.ranks[1] + 1), gold = Math.round(3000 * Math.pow(z + 1, 1.4));
-  game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), tier) });
+  game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), tier) });
   game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), tier, pr.cls) });
   pr.gold = (pr.gold || 0) + gold; pr.coins = (pr.coins || 0) + 15; game.gainExp(Math.round(expNeed(pr.lv || 1) * 1.5));
   w.flash = { t: 0, dur: 900, col: '#ffe9a8' };
@@ -144,7 +144,7 @@ function loginClaim(game, m) {
   const pr = game.profile, G = loginGift(pr, m.day), z = storyZone(pr), T = lbTile(m.day);
   pr.login = { last: dayNo(), streak: m.day }; seasonGain(game, SEASON.pts.login);
   pr.coins = (pr.coins || 0) + G.coins; pr.gold = (pr.gold || 0) + G.gold;
-  const c = G.card ? makeCard(pick(ZONES[z].mobs.filter(id => D.monsters[id])), G.tier) : null;
+  const c = G.card ? rwCard(ZONES[z].mobs.filter(id => D.monsters[id]), G.tier) : null;
   if (c) game.pickup({ kind: 'card', item: c });
   m.got = `+${G.coins} coins · +${G.gold} G${c ? ` · ${rankStr(c)} ${cardName(c)}` : ''}`; m.stamp = 0;
   for (let i = 0; i < 26; i++) { const an = Math.random() * Math.PI * 2, sp = rand(30, 130); m.sparks.push({ x: T.x + T.w / 2, y: T.y + T.h / 2, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, t: 0, life: rand(300, 650), col: i % 3 ? '#ffd25a' : '#ffffff' }); }

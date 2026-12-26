@@ -88,7 +88,7 @@ function lvSkillPose(a) {
   const C = a && CLASSES[a.cls];
   if (!C || a.cannonCharge || a.kind !== 'player' || a.state !== 'cast' || a.dash || C.sheet || C.bodySheet || C.mon) return;
   const A = actorAnims(a); if (!A.skill || !A.skill.some(s => s && s.length)) return;
-  setAnim(a, 'skill'); const ms = Math.min(LV_POSE.max, animLen(a, 'skill'));
+  setAnim(a, 'skill'); const ms = castFit(a, 'skill', 0, LV_POSE.max);
   a.castLen = Math.max(a.castLen || 0, ms); fitAnim(a, 'skill', ms); a.invuln = Math.max(a.invuln || 0, a.castLen);
 }
 // where the level slot works: out in the world, and in the Training Hall's PRACTICE (2026-12-05, the user: "make sure level

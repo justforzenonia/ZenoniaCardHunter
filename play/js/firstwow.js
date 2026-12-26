@@ -67,7 +67,7 @@ function fwowDraw(t, D, head, sub, by, stay) {
   drawGacha = (game, m, now) => {
     const r = dg(game, m, now);
     if (!m || !m.fwFirst || !m.results || m.allView || m.mileView) return r;
-    const rt = m.t - (m.intro || 0); if (rt < 0) return r;
+    const rt = m.flips && m.t >= m.intro ? m.rt : m.t - (m.intro || 0); if (rt < 0) return r;
     if (!m.fwRang) { m.fwRang = true; fwowChime(); }
     // (the banner stays up while the cards are shown; the light and sparkles fade after a while. A skip jumps m.t far ahead,
     // so they are simply over then. Over a big summon's rank count, the banner sits just below it.)

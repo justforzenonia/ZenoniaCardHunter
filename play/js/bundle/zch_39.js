@@ -1233,7 +1233,7 @@ function orToRoom(game, w) {
 // THE CALM FIGHT SCREEN: what the field's HUD shows that a boss fight doesn't need is put away in the arena (wrapped once, the
 // first time a party goes in, on every screen: host and friends). Kept: the hero's plate, the raid's bar and clock, the party
 // panel, the skill bar, the items, the buffs and the hound's button.
-const OR_CALM = ['drawQuestTracker', 'drawStoryTracker', 'drawLogFeed', 'drawLogPill', 'drawRestChip', 'drawSeasonPill', 'drawTowerPill', 'drawSetsPill', 'drawCraftPill',
+const OR_CALM = ['drawQuestTracker', 'drawStoryTracker', 'drawLogFeed', 'drawLogPill', 'drawSeasonPill', 'drawTowerPill', 'drawSetsPill', 'drawCraftPill',
   'drawPartnerPill', 'drawVehicleChip', 'drawReturnPointer', 'drawZoneEventHud', 'drawComboCounter', 'drawDmgTally', 'drawHeroTitle', 'pearlOverHead'];
 function orCalmHud(game) {
   if (OR_ARENA.calm) return; OR_ARENA.calm = true; orFadeHook();
@@ -2033,32 +2033,125 @@ MAIN_MENU_DRAW.rtrader = (g, m, n) => drawRtrader(g, m, n);
 BG_MENU_FULL.add('rtrader');
 
 // ---- THE SSS+ ASCENSION CARD: pick the card that becomes SSS+ (level cards show a level, not a rank: never; SSS+ already: no)
+// (2026-12-26, the user: "has to be a better menu ... i have to scroll for my card": a grid of 24 cards, those you use first, chips to
+// show only some, a sort, FIND by name (cardsearch.js), the card now and at SSS+ side by side with its numbers, one ASCEND button.
+// It stays open afterwards, the new SSS+ card glowing. A fusion ascends with every card inside it: defs.js fuseInside.)
 const rtrAscable = c => c && !c.hl && (c.tier || 0) < 9;
-function rtrAscMenu(back) { return { type: 'rtrasc', cur: 0, scroll: 0, back }; }
-function rtrAscList(pr) { return pr.cards.filter(rtrAscable).sort((a, b) => (b.tier || 0) - (a.tier || 0) || (inUse(pr, b) - inUse(pr, a))); }
-function rtrAscRows(game) {
-  const pr = game.profile, now = performance.now();
-  return rtrAscList(pr).map(c => ({ c, draw: (x, y) => drawCardArt(c, x - 7, y - 10, 14, 20, now, { small: true, label: false }),
-    name: cardName(c), sub: `${c.fusion ? 'Fusion card · ' : c.ki ? 'Ki card · ' : ''}rank ${RANKS[c.tier || 0]} → SSS+${inUse(pr, c) ? ' · in your deck' : ''}`, right: `${RANKS[c.tier || 0]} → SSS+`, rightCol: '#ff9af0', col: rankColor(c.tier || 0, now) }));
+const RAS = {
+  B: { x: 14, y: 22, w: 612, h: 312 }, col: '#ff9af0',
+  now: { x: 32, y: 60, w: 72, h: 100 }, then: { x: 124, y: 60, w: 72, h: 100 }, mid: 114, lines: 196,
+  chips: [['all', 'ALL', 34], ['deck', 'MY DECK', 56], ['fusion', 'FUSION', 50], ['ki', 'KI', 28]], chipX: 212, chipY: 52, chipH: 17,
+  sort: { x: 392, w: 98 }, find: { x: 494, w: 116 }, sorts: ['rank', 'newest', 'element'],
+  grid: { x: 212, y: 75, cw: 49.5, ch: 74, cols: 8, rows: 3 }, btn: { x: 34, y: 300, w: 160, h: 22 }, foot: 306,
+};
+const RAS_HAS = { all: () => true, deck: (c, pr) => inUse(pr, c) > 0, fusion: c => !!c.fusion, ki: c => isKi(c) };
+function rtrAscMenu(back) { return { type: 'rtrasc', cur: 0, scroll: 0, only: 'all', sort: 0, back }; }
+// one list per frame's worth of the same choices: the cards you use first, then the sort
+function rtrAscList(pr, m = {}) {
+  const at = new Map(pr.cards.map((c, i) => [c, i])), k = m.sort || 0, rank = (a, b) => (b.tier || 0) - (a.tier || 0);
+  const by = k === 1 ? () => 0 : k === 2 ? (a, b) => String(cardElement(a)).localeCompare(String(cardElement(b))) || rank(a, b) : rank;
+  return pr.cards.filter(c => rtrAscable(c) && RAS_HAS[m.only || 'all'](c, pr) && findMatch(cardName(c), m.findQ)).sort((a, b) => inUse(pr, b) - inUse(pr, a) || by(a, b) || at.get(b) - at.get(a));
 }
-function updateRtrAsc(game, m) {
-  const pr = game.profile, rows = rtrAscRows(game), nav = panelNav(m, rows.length), r = rows[m.cur];
-  if (nav.back) { game.openMenu(m.back || rtrMenu()); return; }
-  if (!nav.ok || !r) return;
-  const c = r.c;
-  zAsk({ title: `ASCEND TO SSS+ · ${RTR.price.asc} R`, name: cardName(c), nameCol: rankColor(9, performance.now()), lines: [`Rank ${RANKS[c.tier || 0]} becomes SSS+`, `You have ${rTok(pr)} R`], yes: 'ASCEND', no: 'NOT NOW', col: '#ff9af0', onYes: () => {
+function rtrAscSay(m, s, col) { m.say = { s, col, at: performance.now() }; }
+const rtrAscPick = (pr, m, list) => (m.done && pr.cards.includes(m.done.c) ? m.done.c : list[m.cur]);
+function rtrAscend(game, m, c) {
+  const pr = game.profile;
+  if (rTok(pr) < RTR.price.asc) { rtrAscSay(m, `You need ${RTR.price.asc} R (you have ${rTok(pr)}). Win raids for more.`, '#ff9a8a'); return; }
+  zAsk({ title: `ASCEND TO SSS+ · ${RTR.price.asc} R`, name: cardName(c), nameCol: '#ffc8f6', lines: [`Rank ${RANKS[c.tier || 0]} becomes SSS+. This can't be undone.`, ...(c.fusion ? ['Every card inside it counts as SSS+ too.'] : []), `You have ${rTok(pr)} R`], yes: 'ASCEND', no: 'NOT NOW', col: RAS.col, onYes: () => {
     if (!pr.cards.includes(c) || !rtrAscable(c) || !rtrPay(game, 'asc')) return;
-    c.tier = 9; bumpStat('ascended');
-    game.world && game.world.player && game.world.rings.push({ x: game.world.player.x, y: game.world.player.y, r: 24, t: 0, col: '#ff9af0' });
+    const was = JSON.parse(JSON.stringify(c)); c.tier = 9; bumpStat('ascended');
+    if (game.world && game.world.player) game.world.rings.push({ x: game.world.player.x, y: game.world.player.y, r: 24, t: 0, col: RAS.col });
+    m.done = { c, was, at: performance.now() }; m.say = null; if (typeof cuePlay === 'function') cuePlay([523, 659, 784]);
     game.refreshPlayer(); game.save();
-    game.openMenu(m.back || rtrMenu()); rtrSay(game, `${cardName(c)} is rank SSS+ now`, '#ff9af0');
   } });
 }
+function updateRtrAsc(game, m) {
+  if (zAskUpdate(game)) return;   // (the ASCEND? panel is open)
+  const pr = game.profile, G = RAS.grid, back = () => game.openMenu(m.back || rtrMenu());
+  if (findBarClick(m, m.findRect)) { m.done = null; return; }
+  if (!m.findOn && (hit('Slash', 'NumpadDivide') || typed.includes('/'))) { m.done = null; findStart(m); return; }
+  if (!m.findOn && m.findQ && hit('Escape')) { findClear(m); pressed.clear(); return; }   // (Esc clears a search before it goes back)
+  findTyping(m);
+  if (hit(...KEYS_BACK)) { back(); return; }
+  const only = id => { m.only = id; m.cur = 0; m.scroll = 0; m.done = null; }, order = () => { m.sort = ((m.sort || 0) + 1) % RAS.sorts.length; m.cur = 0; m.scroll = 0; m.done = null; };
+  let cx = RAS.chipX; for (const [id, , w] of RAS.chips) { if (clicked(cx, RAS.chipY, w, RAS.chipH)) { only(id); return; } cx += w + 3; }
+  if (hit('KeyF')) { const i = RAS.chips.findIndex(q => q[0] === m.only); only(RAS.chips[(i + 1) % RAS.chips.length][0]); return; }
+  if (hit('KeyO') || clicked(RAS.sort.x, RAS.chipY, RAS.sort.w, RAS.chipH)) { order(); return; }
+  const list = rtrAscList(pr, m), n = list.length;
+  if (mouse.wheel) { const top = Math.max(0, Math.ceil(n / G.cols) - G.rows); m.scroll = clamp(m.scroll + Math.sign(mouse.wheel), 0, top); mouse.wheel = 0; m.cur = clamp(m.cur, m.scroll * G.cols, Math.max(0, Math.min(n - 1, (m.scroll + G.rows) * G.cols - 1))); }
+  for (let i = 0; i < G.cols * G.rows; i++) {
+    const at = m.scroll * G.cols + i; if (at >= n) break;
+    if (clicked(G.x + (i % G.cols) * G.cw, G.y + Math.floor(i / G.cols) * G.ch, G.cw - 3, G.ch - 3)) { m.cur = at; m.done = null; return; }
+  }
+  const was = m.cur, k = gridNav(m, n, G.cols); keepVisible(m, G.cols, G.rows); if (m.cur !== was || (m.done && (k.l || k.r || k.u || k.d))) m.done = null;
+  const c = rtrAscPick(pr, m, list), B = RAS.btn, press = clicked(B.x, B.y, B.w, B.h);
+  if (m.done) { if (press || k.ok) m.done = null; return; }
+  if (c && (press || k.ok)) rtrAscend(game, m, c);
+}
+// what SSS+ gives this card, as short lines: [label, now, at SSS+]
+function rtrAscGains(was) {
+  const up = Object.assign({}, was, { tier: 9 }), L = [];
+  if (was.fusion) L.push(['Power', fusionPower(was), fusionPower(up)]);
+  const a = cardSpell(was), b = cardSpell(up);
+  if (a && a.stat) L.push([a.sup.label, a.stat, b.stat]); else if (a) L.push(['Power', a.power, b.power]);
+  if (a && !(a.sup && a.sup.flat)) L.push(['Cooldown', `${(a.cd / 1000).toFixed(1)}s`, `${(b.cd / 1000).toFixed(1)}s`]);
+  const P = cardPassives(was), Q = cardPassives(up); P.slice(0, 2).forEach((p, i) => { const q = Q[i]; if (!q || !PASSIVES[p.id]) return; const f = z => (z.id === 'regen' || z.id === 'mana') && (z.tier || 0) < REGEN_TIER ? 'No regeneration before SSS+' : PASSIVES[z.id].fmt(passiveValue(z.id, z.tier) * (z.mul || 1)); L.push([null, f(p), f(q).replace(/ \(SSS\+.*\)$/, '')]); });
+  return L;
+}
+function rtrAscChip(x, y, w, h, s, on, col) {
+  const hov = hovered(x, y, w, h);
+  ctx.fillStyle = on ? 'rgba(255,154,240,0.26)' : hov ? 'rgba(90,60,30,0.9)' : 'rgba(40,26,14,0.85)'; rrect(ctx, x, y, w, h, 4); ctx.fill();
+  ctx.strokeStyle = on ? RAS.col : hov ? '#e8c878' : 'rgba(201,168,90,0.75)'; ctx.lineWidth = on ? 1.1 : 0.8; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 4); ctx.stroke();
+  text(s, x + w / 2, y + h / 2 + 0.5, on ? '#ffffff' : col || '#ffe9a8', 7);
+}
 function drawRtrAsc(game, m, now) {
-  const pr = game.profile;
-  panelMenu(m, { title: 'SSS+ ASCENSION', rows: rtrAscRows(game), empty: 'Every card you hold is SSS+ already, or a level card', info: 'Choose the card to become rank SSS+. Level cards have no rank, so they are not shown.', keys: '↑↓ choose · Enter pick · Esc back' }, now);
-  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
-  rtrSayDraw(m);
+  const pr = game.profile, B = RAS.B, G = RAS.grid, list = rtrAscList(pr, m), n = list.length, touch = findTouch();
+  for (let y = 0; y < VH; y += 16) for (let x = 0; x < VW; x += 16) { ctx.fillStyle = ((x + y) / 16) % 2 ? '#332215' : '#3d281a'; ctx.fillRect(x, y, 16, 16); }   // (the altar's checker floor)
+  drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle('SSS+ ASCENSION', VW / 2, B.y + 18, 13, now);
+  const rs = `× ${rTok(pr)}`; text(rs, B.x + B.w - 18, B.y + 18, '#ffe9a8', 8.5, 'right'); drawRTok(B.x + B.w - 28 - textW(rs, 8.5), B.y + 18, 14);
+  // left: the card now, and at SSS+
+  const c = rtrAscPick(pr, m, list), D = m.done && c === m.done.c ? m.done : null, was = D ? D.was : c, N = RAS.now, T = RAS.then, mid = RAS.mid;
+  if (c) {
+    const up = Object.assign({}, was, { tier: 9 }), glow = D ? Math.max(0, 1 - (now - D.at) / 1600) : 0;
+    text('NOW', N.x + N.w / 2, N.y - 6, '#c9c1a8', 7); text('SSS+', T.x + T.w / 2, T.y - 6, '#ffc8f6', 7);
+    ctx.save(); if (D) ctx.globalAlpha = 0.45; drawCardArt(was, N.x, N.y, N.w, N.h, now, { small: true }); ctx.restore();
+    ctx.save(); ctx.shadowColor = hexA(RAS.col, 0.55 + 0.45 * glow); ctx.shadowBlur = (6 + 12 * glow) * RES; drawCardArt(up, T.x, T.y, T.w, T.h, now, { small: true }); ctx.restore();
+    text('→', mid, N.y + N.h / 2, '#ffe9a8', 12);
+    const fit = (s, w, z) => { let L = String(s); while (L.length > 4 && textW(L, z) > w) L = L.slice(0, -2) + '…'; return L; };
+    text(fit(cardName(c), 172, 8.5), mid, N.y + N.h + 13, '#fff4e0', 8.5);
+    text(D ? 'is rank SSS+ now!' : `Rank ${RANKS[was.tier || 0]} → SSS+${inUse(pr, c) ? ' · in your deck' : ''}`, mid, N.y + N.h + 25, D ? '#ffc8f6' : '#e8d2a0', 7);
+    let y = RAS.lines + 4;
+    for (const [lab, a, b] of rtrAscGains(was)) {
+      ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, 30, y - 7, 168, lab ? 14 : 24, 3); ctx.fill();
+      if (lab) { text(fit(lab, 70, 7), 36, y + 0.3, '#c9c1a8', 7, 'left'); text(`${a} → ${b}`, 192, y + 0.3, a === b ? '#c9c1a8' : '#b8ffb0', 7.5, 'right'); y += 17; }
+      else { text(fit(a, 158, 7), 36, y + 0.3, '#c9c1a8', 7, 'left'); text(fit(`→ ${b}`, 158, 7), 36, y + 10, a === b ? '#c9c1a8' : '#b8ffb0', 7, 'left'); y += 27; }
+    }
+    if (was.fusion) wrapLines('Cards inside count as SSS+ too', 160, 7).slice(0, 2).forEach((s, i) => text(s, mid, y + 4 + i * 10, '#ffd27a', 7));
+    const can = rTok(pr) >= RTR.price.asc;
+    popupButton({ ...RAS.btn, label: D ? 'CHOOSE ANOTHER' : `ASCEND · ${RTR.price.asc} R${touch ? '' : '  [Enter]'}`, primary: !D && can, col: RAS.col }, now);
+  } else text('No card chosen', mid, 160, '#c9c1a8', 8);
+  // right: the chips, the sort, FIND
+  let cx = RAS.chipX; for (const [id, lab, w] of RAS.chips) { rtrAscChip(cx, RAS.chipY, w, RAS.chipH, lab, m.only === id); cx += w + 3; }
+  rtrAscChip(RAS.sort.x, RAS.chipY, RAS.sort.w, RAS.chipH, `SORT${touch ? '' : ' (O)'}: ${RAS.sorts[m.sort || 0].toUpperCase()}`, false);
+  m.findRect = findBar(m, RAS.find.x, RAS.chipY, RAS.find.w, RAS.chipH, now, { count: m.findQ ? n : null, chipW: 44 });
+  // the cards
+  if (!n) text(m.findQ ? `No card here has "${m.findQ}" in its name` : m.only !== 'all' ? 'No card here can ascend' : 'Every card you hold is SSS+ already, or a level card', G.x + G.cols * G.cw / 2, G.y + 90, '#e8dcc0', 8);
+  for (let i = 0; i < G.cols * G.rows; i++) {
+    const at = m.scroll * G.cols + i, x = G.x + (i % G.cols) * G.cw, y = G.y + Math.floor(i / G.cols) * G.ch, w = G.cw - 4.5, h = G.ch - 9; if (at >= n) break;
+    const q = list[at]; drawCardArt(q, x, y, w, h, now, { small: true });
+    if (inUse(pr, q) > 0) { ctx.fillStyle = 'rgba(12,8,5,0.9)'; rrect(ctx, x + 2, y + h - 5, w - 4, 10, 3); ctx.fill(); ctx.strokeStyle = 'rgba(255,210,122,0.8)'; ctx.lineWidth = 0.7; rrect(ctx, x + 2.4, y + h - 4.6, w - 4.8, 9.2, 3); ctx.stroke(); text('IN DECK', x + w / 2, y + h + 0.4, '#ffd27a', 7); }
+    if (at === m.cur && !D) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; rrect(ctx, x - 1.5, y - 1.5, w + 3, h + (inUse(pr, q) > 0 ? 8 : 3), 4); ctx.stroke(); }
+  }
+  const rowsAll = Math.ceil(n / G.cols);
+  if (rowsAll > G.rows) {
+    const sx = G.x + G.cols * G.cw, sh = G.rows * G.ch - 8, kh = Math.max(12, sh * G.rows / rowsAll), ky = G.y + (sh - kh) * (m.scroll / (rowsAll - G.rows));
+    ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(ctx, sx, G.y, 3, sh, 1.5); ctx.fill(); ctx.fillStyle = 'rgba(255,233,168,0.7)'; rrect(ctx, sx, ky, 3, kh, 1.5); ctx.fill();
+  }
+  const say = m.say && performance.now() - m.say.at < 3500 ? m.say : null, gx = G.x + G.cols * G.cw / 2;
+  if (say) text(say.s, gx, RAS.foot, say.col, 7.5);
+  else if (n) text(`${n} card${n === 1 ? '' : 's'}${rowsAll > G.rows ? touch ? ' · swipe for more' : ' · scroll for more' : ''} · level cards have no rank`, gx, RAS.foot, '#c9c1a8', 7);
+  if (!touch) text('arrows / click: choose · F: show · O: sort · /: find · Enter: ascend · Esc: back', VW / 2, B.y + B.h + 10, '#c9c1a8', 7);
 }
 MAIN_MENU_UPDATE.rtrasc = (g, m, d) => updateRtrAsc(g, m, d);
 MAIN_MENU_DRAW.rtrasc = (g, m, n) => drawRtrAsc(g, m, n);

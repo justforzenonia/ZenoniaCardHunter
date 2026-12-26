@@ -279,7 +279,7 @@ function storyTick(game, w) {
   if (R.exp) game.gainExp(R.exp);
   if (R.gold) pr.gold = (pr.gold || 0) + R.gold;
   if (R.coins) pr.coins = (pr.coins || 0) + R.coins;
-  if (R.card != null) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[C.zone != null ? C.zone : 3].mobs.filter(id => D.monsters[id])), R.card) });   // (the chapters after the end draw from the Abyss)
+  if (R.card != null) game.pickup({ kind: 'card', item: rwCard(ZONES[C.zone != null ? C.zone : 3].mobs.filter(id => D.monsters[id]), R.card) });   // (the chapters after the end draw from the Abyss)
   if (R.gear != null) game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), R.gear, pr.cls) });
   const bits = [R.exp && `${R.exp} EXP`, R.gold && `${R.gold} G`, R.coins && `${R.coins} coins`].filter(Boolean).join(' · ');
   S.step++; S.n = 0; S.sid = C.steps[S.step] && C.steps[S.step].id;

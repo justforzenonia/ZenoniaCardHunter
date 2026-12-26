@@ -745,7 +745,7 @@ function endDojoFight(game, w, won) {
   if (I > 0) {
     const first = !dojoBeaten(pr, I), gold = first ? Dj.gold : Math.round(Dj.gold * 0.15); (pr.dojos = pr.dojos || {})[I] = true;
     pr.gold = (pr.gold || 0) + gold;
-    if (first) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[I - 1].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[I - 1].ranks[1] + 1)) });
+    if (first) game.pickup({ kind: 'card', item: rwCard(ZONES[I - 1].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[I - 1].ranks[1] + 1)) });
     if (first && I === DOJO_KI) {
       chiUnlock(game);
       const dm = dialogMenu(Dj.label, 'Every master before me taught your hands. I will teach what moves them.', null);
@@ -1240,7 +1240,7 @@ function sideCacheLoot(world, o) {
   const game = window.GAME, pr = game.profile, C = o.sideCache, x = o.x, y = o.bottom + 6, Z = ZONES[C.zone];
   pr.sideCache = pr.sideCache || {}; pr.sideCache[C.key] = sideToday(pr);
   if (C.below) {
-    world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(Math.min(9, C.rank + 1))), x: x - 14, y });
+    world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(Math.min(9, C.rank + 1))), x: x - 14, y });
     world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), pr.cls), x: x + 14, y });
     if (Math.random() < SIDE_LOOT.relic) world.drops.push({ kind: 'relic', item: makeRelic(pick(Z.mobs.filter(id => D.monsters[id])), C.rank, 'mini'), x, y: y + 10 });
   } else {
@@ -1847,7 +1847,8 @@ function updateClass(game, m) {
   if (k.ok) {
     if (game.saved && !m.sure) { m.sure = true; return; }   // (the warning box in drawClass asks first)
     // ONBOARDING 5: a short name-and-START step first (firstday.js); "Customize look" there opens this full editor
-    game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
+    // (2026-12-26, the 30 minute list R3: play before naming. The partners come at once; NAME & LOOK there opens that step)
+    if (typeof fdQuickMenu === 'function' && typeof nameTick === 'function') { const q = fdQuickMenu(game, m.cur); q.random = true; q.fdCur = 1; game.menu = fdStarterMenu(q); } else game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
   }
 }
 function drawClass(game, m, now) {
@@ -2075,7 +2076,7 @@ function customDone(game, m) {
   const sec = typeof secretHero === 'function' ? secretHero(m.cls, look.name) : -1;
   if (sec >= 0) { m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
   game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner);
-  if (typeof fdNewHero === 'function') fdNewHero(game.profile);   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
+  if (typeof fdNewHero === 'function') { fdNewHero(game.profile); if (m.random && game.profile.firstDay) game.profile.firstDay.random = true; }   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
   // ONBOARDING 1: in a slot with no hero yet the title's world was built from a spare seed nobody owns: the new hero takes that
   // seed, so the next load builds this very world, and starts here with no reload. They go through the same save-and-load a
   // reload gave them (a copy, migrateProfile), so they are exactly the hero the next load will read.

@@ -1,6 +1,196 @@
 {
  "released": [
   {
+   "date": "2026-12-26",
+   "build": "1.0.0-20261226074013",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Slow phones: the game remembers how many effects your phone can handle, so it no longer starts slow every time"
+    },
+    {
+     "kind": "fixed",
+     "text": "Save & Exit no longer freezes for a moment on the way to the title screen"
+    },
+    {
+     "kind": "changed",
+     "text": "Smoother walking on slow phones while new ground is prepared"
+    },
+    {
+     "kind": "fixed",
+     "text": "Fastest Raid: clears between 5 and 20 seconds can now be shared"
+    },
+    {
+     "kind": "fixed",
+     "text": "Sharing an old Combo or Raid Damage record now shows the 3 cards you hold, marked \"cards now\""
+    },
+    {
+     "kind": "new",
+     "text": "Summons: turn your cards over yourself, one by one or all at once. NEW marks a card you never had"
+    },
+    {
+     "kind": "new",
+     "text": "Summons: fifteen little scenes starring the card you won, and a sky that hints at its rank"
+    },
+    {
+     "kind": "changed",
+     "text": "Summons: two bars show how close your guaranteed S and SS cards are"
+    },
+    {
+     "kind": "new",
+     "text": "WANDER: visit another hunter's world as a friendly guest, or meet an echo of one when nobody is open"
+    },
+    {
+     "kind": "new",
+     "text": "Open my world: let one visitor at a time drop in. Off at first, and you can send a visitor home or block them"
+    },
+    {
+     "kind": "new",
+     "text": "On a visit: one goal together, gifts and notes, a visitor book at home, world stamps with three titles, and raiding together"
+    },
+    {
+     "kind": "fixed",
+     "text": "Online Raid: joining now waits on a calm screen until the raid room is ready, instead of dropping you into the host's world"
+    },
+    {
+     "kind": "changed",
+     "text": "Critical hits are yellow, do double damage as before, and now say DAMAGE"
+    },
+    {
+     "kind": "new",
+     "text": "Hits feel stronger: monsters jolt back, a white cut flashes, lost health breaks off the bar, and the last blow sends small monsters flying"
+    },
+    {
+     "kind": "fixed",
+     "text": "Debuffs, buffs, Half damage and Well Rested share one tidy list, so they no longer cover each other"
+    },
+    {
+     "kind": "changed",
+     "text": "SSS+ Ascension: see 24 cards at once, your deck first, with filters, a search and a before and after view"
+    },
+    {
+     "kind": "changed",
+     "text": "SSS+ Ascension makes fusion cards stronger: every card inside counts as SSS+, also for fusions you raised before"
+    },
+    {
+     "kind": "fixed",
+     "text": "Icons over your head no longer cover monster names, and BAG no longer covers your partner's panel on small phones"
+    },
+    {
+     "kind": "changed",
+     "text": "Travel no longer freezes the game: a short fade with the place's name, then you are there"
+    },
+    {
+     "kind": "changed",
+     "text": "Co-op: when the host travels, friends get the same smooth fade, and the area name follows them"
+    },
+    {
+     "kind": "changed",
+     "text": "Your pet's CARD tab scrolls smoothly, and the first look at your deck opens faster"
+    },
+    {
+     "kind": "fixed",
+     "text": "A counter no longer makes the screen skip a frame"
+    },
+    {
+     "kind": "changed",
+     "text": "Reward cards of rank S and up can be any card now, and ones you don't own come first"
+    },
+    {
+     "kind": "changed",
+     "text": "Raid bosses and OmegaKingX give their own card on the first win, then a random one"
+    },
+    {
+     "kind": "changed",
+     "text": "Lu, Morpice and Daza no longer rush their card move at double speed"
+    },
+    {
+     "kind": "changed",
+     "text": "Far fewer \"crops are ripe\" messages: one small line, at most every 10 minutes"
+    },
+    {
+     "kind": "new",
+     "text": "Pets: Wild Strike, a chance to hit for double damage, takes the place of Long Form"
+    },
+    {
+     "kind": "fixed",
+     "text": "Driving: turning the car no longer feels like double speed"
+    },
+    {
+     "kind": "new",
+     "text": "World boss: for the first 15 minutes of every hour, all hunters fight one boss together. Your first win each day gives a card of rank S or better"
+    },
+    {
+     "kind": "new",
+     "text": "TOGETHER (in WANDER): everyone's weekly goal with four gifts, and a weekly league of up to 20 hunters"
+    },
+    {
+     "kind": "new",
+     "text": "Other hunters' ghosts walk by and wave, and you can leave ready-made notes on the ground. The game asks before it shows you to others"
+    },
+    {
+     "kind": "new",
+     "text": "Send friends a summon coin each day, join an open world with one tap, and hunt beside a guide when you are new"
+    },
+    {
+     "kind": "new",
+     "text": "Tonight's Journey: gifts after 5, 10, 15, 20 and 30 minutes of play each day"
+    },
+    {
+     "kind": "new",
+     "text": "While hunting: pick 1 of 3 powers every 25 kills, small goals, and a hunt chest"
+    },
+    {
+     "kind": "new",
+     "text": "AUTO button: your hero hunts by itself"
+    },
+    {
+     "kind": "new",
+     "text": "Pocket dungeon: a short dungeon for a quick hunt"
+    },
+    {
+     "kind": "new",
+     "text": "A wish card, cards that grow with use, a sticker album, and an SSS+ card to borrow each day"
+    },
+    {
+     "kind": "new",
+     "text": "Slime rain, roaming bosses, and new monster tricks"
+    },
+    {
+     "kind": "new",
+     "text": "Kael the rival, short quests, old stones to find, and little films between chapters"
+    },
+    {
+     "kind": "new",
+     "text": "Friendship hearts with the townsfolk, and a Night Market"
+    },
+    {
+     "kind": "new",
+     "text": "The summon machine shows the best card you won, with a small film for its rank"
+    },
+    {
+     "kind": "new",
+     "text": "Android app: a quiet reminder once a day at most. It is off until you turn it on in SETTINGS"
+    },
+    {
+     "kind": "changed",
+     "text": "New heroes start faster: less to download first, fights sooner, a free 10-card summon, and small finds in the first minutes"
+    },
+    {
+     "kind": "changed",
+     "text": "Levels 1 to 9 go faster, and meals last 30 minutes"
+    },
+    {
+     "kind": "changed",
+     "text": "New players who get lost are shown the way by small lights, and tips are shorter (in English for now)"
+    },
+    {
+     "kind": "changed",
+     "text": "After losing a raid, a tower floor or a black hole you can try again at once"
+    }
+   ]
+  },
+  {
    "date": "2026-12-25",
    "build": "1.0.0-20261225194640",
    "items": [

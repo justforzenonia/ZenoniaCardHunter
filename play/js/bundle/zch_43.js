@@ -738,6 +738,12 @@ function omrDraw(game, w, now) {
 // A hot phone (the app tells: MainActivity.java, zchHeat) holds at least step 1, a very hot one step 2.
 const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, winMs: 4000, few: 12, slow: 45, t0: 0, lateShare: 0.16, last: 0,
   sparks: [1e9, 160, 80, 40], floats: [1e9, 40, 24, 24], max: 3 };
+// (2026-12-26, lag report 4UX4EW: every start began at the full look, so a slow phone played its first 40 s at 3 to 5 frames a second.
+// The furthest step AUTO reached is kept (zch_ql) and the next start begins there; five played minutes without needing it lower it
+// again. A phone under 10 frames a second goes to step 3 at once)
+const QLK = { key: 'zch_ql', from: 0, worst: 0, ms: 0, keep: 300000, bad: 100 };
+try { QL.auto = QLK.from = Math.max(0, Math.min(3, Math.floor(+localStorage.getItem(QLK.key)) || 0)); } catch (e) {}
+function qlKeep() { try { localStorage.setItem(QLK.key, String(QLK.ms < QLK.keep ? Math.max(QLK.from, QLK.worst) : QLK.worst)); } catch (e) {} }
 if (SET.fx == null) SET.fx = 'full';
 if (SET.autoFx == null) SET.autoFx = true;
 const qlBase = () => (SET.fx === 'low' ? 3 : SET.fx === 'medium' ? 1 : 0);
@@ -747,13 +753,17 @@ function qlFrame(now) {
   const G = window.GAME, gap = now - QL.last; QL.last = now;
   if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; return; }
   const want = SET.fps === 30 ? 33.4 : 16.7;
+  { const b = QLK.ms; QLK.ms += gap; if (b < QLK.keep && QLK.ms >= QLK.keep && QLK.worst < QLK.from) qlKeep(); }
   if (!QL.n) QL.t0 = now - gap;
   QL.n++; if (gap > want * 1.55) QL.late++;
-  if (QL.n < QL.win && (now - QL.t0 < QL.winMs || QL.n < QL.few)) return;
+  const awful = QL.n >= QL.few && (now - QL.t0) / QL.n > QLK.bad && QL.late > QL.n * 0.7;
+  if (!awful && QL.n < QL.win && (now - QL.t0 < QL.winMs || QL.n < QL.few)) return;
   const share = QL.late / QL.n, slow = (now - QL.t0) / QL.n > QL.slow; QL.n = QL.late = 0;
   if (share > QL.lateShare) {
+    // (still late at this step: it is needed)
+    if (QL.auto > QLK.worst) { QLK.worst = QL.auto; qlKeep(); }
     // (down a step; if this comes soon after a step up, the next try up waits twice as long, two minutes at most)
-    if (now - QL.cool > 2500 && (QL.auto < 2 || (QL.auto === 2 && slow))) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
+    if (now - QL.cool > 2500 && (QL.auto < 2 || (QL.auto === 2 && slow))) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto = awful ? 3 : QL.auto + 1; QL.cool = now; if (QL.auto > QLK.worst) { QLK.worst = QL.auto; qlKeep(); } }
     QL.calm = 0;
   } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > (QL.auto === 3 ? Math.max(60000, QL.hold) : QL.hold)) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
   qlSet();
@@ -1211,6 +1221,44 @@ function oneMailTick(game) {
   sendMail(game, { ...ONE_MAIL, gifts: { cards: [{ sp: ONE.sp, tier: ONE.tier }] } });
 }
 { const ok = collectionTick; collectionTick = game => { const r = ok(game); oneMailTick(game); return r; }; }
+
+;
+// ==== js/rewardcards.js ====
+'use strict';
+// REWARD CARDS THAT ARE NOT ALWAYS THE SAME (2026-12-26, the user: "im getting alot of the same cards ass Sss+ etc needs to be random",
+// "reward wise", BUILD IT). Quests, rifts, the Tower, chapters, daily gifts and the rest picked from the 6 to 8 monsters of one land, so
+// the high ranks kept handing out the same few cards.
+//   rank S and up   any normal card in the game: every monster and its variants, the Arcana, the support cards and the villagers
+//   below S         the land's own monsters, as before
+//   both            cards you don't own at that rank yet come first, and the last RWC.last reward cards don't come again
+// What a killed monster drops is still its own card, and no rank or chance changed. Raid bosses and OmegaKingX pay their own card on
+// the first win and one of these after that (raids.js, netdungeon.js, martialgod.js).
+const RWC = { from: 6, last: 20, all: null,
+  // the kinds and how often each comes: monsters half the time (one of the 70, then its plain or one of its variant forms), so the
+  // twelve colours of every monster don't crowd out the rest
+  mix: { mon: 0.5, arcana: 0.22, npc: 0.18, support: 0.1 } };
+// the normal cards: nothing that is one of a kind (raid, level, food and chef cards, the ones only a letter or a well gives)
+function rwPool() {
+  if (RWC.all) return RWC.all;
+  const ok = id => { const S = SPECIES[id]; return !!(S && S.spell && !S.raid && !S.food && !S.chef && !S.own && id !== 'omega'); };
+  const forms = {}; for (const id of Object.keys(SPECIES)) if (D.monsters[id] && ok(id)) { const b = SPECIES[id].base || id; (forms[b] = forms[b] || []).push(id); }
+  return (RWC.all = { forms, mon: Object.keys(forms), arcana: ARCANA_CARDS.filter(ok), npc: NPC_CARD_IDS.filter(ok), support: SUPPORT_CARDS.filter(ok) });
+}
+// a reward card of this rank; pool: the land's cards, used below rank S
+function rwCard(pool, tier) {
+  const pr = window.GAME && GAME.profile, wide = tier >= RWC.from || !pool || !pool.length, W = rwPool();
+  let L = pool, mon = false;
+  if (wide) { let r = Math.random(), k = 'mon'; for (const q in RWC.mix) { if (r < RWC.mix[q]) { k = q; break; } r -= RWC.mix[q]; } mon = k === 'mon'; L = W[k]; }
+  const forms = id => (mon && W.forms[id]) || [id];
+  if (!pr) return makeCard(pick(forms(pick(L))), tier);
+  const seen = pr.rwSeen = Array.isArray(pr.rwSeen) ? pr.rwSeen : [], own = new Set();   // (seen: the last reward cards, a monster's forms count as one)
+  for (const c of [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])]) if (c && !c.fusion && c.tier >= tier) own.add(c.sp);
+  // (a land has fewer cards than RWC.last: there only the latest half of it is held back)
+  const late = new Set(seen.slice(-Math.min(RWC.last, Math.floor(L.length / 2)))), fresh = L.filter(id => !late.has(id)), base = fresh.length ? fresh : L;
+  const neu = base.filter(id => forms(id).some(f => !own.has(f))), fam = pick(neu.length ? neu : base), F = forms(fam), Fn = F.filter(f => !own.has(f));
+  seen.push(fam); if (seen.length > RWC.last) seen.splice(0, seen.length - RWC.last);
+  return makeCard(pick(Fn.length ? Fn : F), tier);
+}
 
 ;
 // ==== js/constellation.js ====
@@ -2697,7 +2745,7 @@ function swFace(w, n) { const p = w.player; setAnim(n, 'idle', true); if (Math.h
         const seed = (id, dx) => world.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, x: x + dx, y, keep: true });
         if (C.kind === 'rainbow') { for (let i = 0; i < 3; i++) seed(dropSeed(C.rank), i * 14 - 14); world.drops.push({ kind: 'coin', item: { tier: 9 }, x: x + 24, y }); }
         if (C.kind === 'spirit' && Math.random() < 0.25) swMapGive(game, world, regionAt(o.x));
-        if (dig) { const Z = ZONES[z]; world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(Math.min(9, C.rank + 1))), x: x - 22, y }, { kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), game.profile.cls), x: x + 22, y }); for (let i = 0; i < 3; i++) world.drops.push({ kind: 'coin', item: { tier: 9 }, x: x + i * 12 - 12, y: y + 8 }); if (Math.random() < 0.2) seed('seed_moonflower', 0); }
+        if (dig) { const Z = ZONES[z]; world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(Math.min(9, C.rank + 1))), x: x - 22, y }, { kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), game.profile.cls), x: x + 22, y }); for (let i = 0; i < 3; i++) world.drops.push({ kind: 'coin', item: { tier: 9 }, x: x + i * 12 - 12, y: y + 8 }); if (Math.random() < 0.2) seed('seed_moonflower', 0); }
         game.save();
       } else if (swOn(game, world) && !o.sideCache && Math.random() < SW.map.chest) swMapGive(game, world, regionAt(o.x));
     } catch (e) { console.warn('sidewild', e); }
@@ -2832,7 +2880,7 @@ function swInteract(game, w) {
 // ---- the merchants' shop: five things, one of each
 function swStock(game, S) {
   if (S.shop.L) return; const z = S.R.zone, Z = ZONES[z], pr = game.profile, rank = Math.min(9, Z.ranks[1]), cut = 1 - S.shop.off, P = n => Math.max(10, Math.round(n * cut / 10) * 10);
-  const card = makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rank), arc = makeCard(pick(ARCANA_CARDS), Math.max(1, rank - 1)), gear = makeGear(pick(GEAR_SLOTS), rank, pr.cls);
+  const card = rwCard(Z.mobs.filter(id => D.monsters[id]), rank), arc = makeCard(pick(ARCANA_CARDS), Math.max(1, rank - 1)), gear = makeGear(pick(GEAR_SLOTS), rank, pr.cls);
   S.shop.L = [{ kind: 'card', it: card, price: P(cardWorth(card) * 3) }, { kind: 'card', it: arc, price: P(cardWorth(arc) * 3) }, { kind: 'gear', it: gear, price: P(gearPrice(gear) * 1.5) },
     { kind: 'map', name: 'Treasure Map', sub: 'A buried chest, somewhere near', price: P(1200 + z * 900) }, { kind: 'item', id: 'seed_moonflower', name: ITEMS.seed_moonflower.name, sub: 'Three real days to bloom, very rare', price: P(1500) }];
 }
@@ -2852,10 +2900,10 @@ MAIN_MENU_UPDATE.swshop = (game, m) => {
 };
 MAIN_MENU_DRAW.swshop = (game, m, now) => {
   const W = SW_SHOP, S = m.S, L = S.shop.L || [], pr = game.profile; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); zWindow(W.x, W.y, W.w, W.h);
-  goldText(S.kind === 'cart' ? 'GRATEFUL MERCHANT' : 'SECRET MERCHANT', W.x + W.w / 2, W.y + 20, 11, { spacing: 1 }); text(S.kind === 'cart' ? 'Everything 30% off, for saving the cart' : 'One of each, and only today', W.x + 20, W.y + 38, '#e8e2cf', 7.5, 'left'); text(`You have ${fmtG(pr.gold || 0)}`, W.x + W.w - 20, W.y + 38, '#ffd23f', 8, 'right');
+  goldText(S.title || (S.kind === 'cart') ? S.title || 'GRATEFUL MERCHANT' : 'SECRET MERCHANT', W.x + W.w / 2, W.y + 20, 11, { spacing: 1 }); text(S.sub ? S.sub : S.kind === 'cart' ? 'Everything 30% off, for saving the cart' : 'One of each, and only today', W.x + 20, W.y + 38, '#e8e2cf', 7.5, 'left'); text(`You have ${fmtG(pr.gold || 0)}`, W.x + W.w - 20, W.y + 38, '#ffd23f', 8, 'right');
   L.forEach((r, i) => { const B = swRow(i), on = m.cur === i, can = (pr.gold || 0) >= r.price; ctx.fillStyle = on ? 'rgba(255,216,96,0.16)' : 'rgba(0,0,0,0.3)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.strokeStyle = on ? '#ffd860' : 'rgba(201,168,90,0.35)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
     ctx.save(); if (r.sold) ctx.globalAlpha = 0.4;
-    if (r.it) mktThumb(r.kind, r.it, B.x, B.y, now); else if (r.kind === 'map') swScroll(B.x + 20, B.y + B.h / 2); else iconCentered('items', itemIcon(r.id), B.x + 20, B.y + B.h / 2, 20);
+    if (r.it) mktThumb(r.kind, r.it, B.x, B.y, now); else if (r.kind === 'map') swScroll(B.x + 20, B.y + B.h / 2); else if (r.id === 'coins') casinoCoin(B.x + 20, B.y + B.h / 2, 20, now); else iconCentered('items', itemIcon(r.id), B.x + 20, B.y + B.h / 2, 20);
     const nm = r.it ? mktItemName(r.kind, r.it) : r.name, sub = r.it ? `Rank ${RANKS[r.it.tier || 0]} ${r.kind === 'gear' ? 'gear' : 'card'}` : r.sub; text(nm, B.x + 42, B.y + 11, r.it ? rankColor(r.it.tier || 0, now) : '#ffe9a8', fitSize(nm, B.w - 130, 9, 7), 'left'); text(sub, B.x + 42, B.y + 23.5, '#e0d2b8', 7.5, 'left');
     ctx.restore(); text(r.sold ? 'SOLD' : fmtG(r.price), B.x + B.w - 10, B.y + B.h / 2 + 0.5, r.sold ? '#ff9a8a' : can ? '#ffd23f' : '#d8a088', 9, 'right'); });
   const r = L[m.cur]; popupButton({ ...swBuyBtn(), label: !r || r.sold ? 'SOLD' : `BUY · ${fmtG(r.price)}  [Enter]`, primary: !!r && !r.sold && (pr.gold || 0) >= r.price }, now); popupButton({ ...swShutBtn(), label: 'CLOSE' }, now);
@@ -3162,6 +3210,2313 @@ function drawSideSigns(w, now, items) {
 }
 const worldTagLate = (w, L, x, y) => (w.nightDraw = w.nightDraw || []).push(() => worldTag(L, x, y));
 { const ds = drawSideShrines; drawSideShrines = (w, now, items) => { const r = ds(w, now, items); try { if (w.overworld && !w.interior) drawSideSigns(w, now, items); } catch (e) { if (!drawSideSigns.warned) { drawSideSigns.warned = true; console.warn('sidepaths', e); } } return r; }; }
+
+;
+// ==== js/stay.js ====
+'use strict';
+// THE FIRST HALF HOUR (2026-12-26, the user: "massive list to improve the game to retain people for minimum 30 min", then "build all").
+// Measured that day over 30 days: of 107 new heroes 64% won a first fight and 17% played 10 minutes. The list's numbers are R1-R85
+// (DESIGN.md "The 30 minute list"). This file: the played-time clock, the counts, the storm's power, the first summon, Tonight's Journey.
+
+// ---- THE CLOCK: time really played. A minute with no key, tap or stick is a pause; menus count, the title and a hidden page do not.
+// STAY.ms is since the page opened; pr.tonight.ms is today's (the day turns at midnight).
+const STAY = { ms: 0, last: 0, at: performance.now(), idle: 60000 };
+for (const ev of ['keydown', 'pointerdown', 'pointermove', 'touchmove']) addEventListener(ev, () => { STAY.at = performance.now(); }, { passive: true, capture: true });
+const stayGuest = g => !!(g && g.net && g.net.role === 'guest');
+const stayNew = pr => !!(pr && pr.firstDay && (pr.playMs || 0) < 3600000);
+function stayPad() { try { for (const P of navigator.getGamepads ? navigator.getGamepads() : []) if (P && (P.buttons.some(b => b.pressed) || P.axes.some(a => Math.abs(a) > 0.4))) return true; } catch (e) {} return false; }
+function stayTick() {
+  const g = window.GAME, now = performance.now(), dt = Math.min(1500, now - (STAY.last || now)); STAY.last = now;
+  if (!g || !g.profile || g.scene === 'title' || document.hidden) return;
+  if (stayPad()) STAY.at = now;
+  if (now - STAY.at > STAY.idle) return;
+  STAY.ms += dt; jrnTick(g, dt);
+}
+setInterval(() => { try { stayTick(); } catch (e) { if (!stayTick.warned) { stayTick.warned = true; console.warn('stay', e); } } }, 500);
+
+// ---- R83, R84: MORE COUNTS of how far new heroes get (funnel.js sends them: anonymous, and not when SHARE PLAY STATS is off)
+{
+  const min = n => (g, pr) => (pr.playMs || 0) >= n * 60000, at = ZFUN_STEPS.findIndex(s => s.k === 'min10');
+  const past = i => (g, pr) => { const F = pr.firstDay; return !!F && F.v === 2 && (F.step === 'shore' ? (F.s || 0) > i : F.step !== 'start'); };
+  ZFUN_STEPS.splice(at, 1, { k: 'min1', ok: min(1) }, { k: 'b_spell', ok: past(1) }, { k: 'b_big', ok: past(2) }, { k: 'b_town', ok: past(3) }, { k: 'min3', ok: min(3) },
+    { k: 'homein', ok: (g, pr) => !!pr.firstDay && pr.firstDay.step === 'done' }, { k: 'sum1', ok: (g, pr) => (pr.pulls || 0) > 0 }, { k: 'min5', ok: min(5) }, { k: 'min10', ok: min(10) }, { k: 'min20', ok: min(20) }, { k: 'min30', ok: min(30) });
+}
+// one word to the counter, once per hero and word (the reason for stopping, and where a first visit ended)
+function staySay(g, k, beacon) {
+  const pr = g && g.profile, F = pr && pr.funnel; if (!F || !zfunOn() || !ZFUN.idRe.test(F.id || '') || (F.sent && F.sent[k])) return;
+  const S = g.saved && g.saved.funnel; if (!S || S.id !== F.id) return;
+  const b = String(window.ZCH_BUILD || 'dev').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'dev', u = srvUrl(`stats/step?s=${k}&b=${encodeURIComponent(b)}&h=${F.id}`);
+  (F.sent = F.sent || {})[k] = 1;
+  try { if (beacon && navigator.sendBeacon) navigator.sendBeacon(u); else fetch(u, { method: 'POST', keepalive: true }).catch(() => {}); } catch (e) {}
+}
+// where the hero was when the page closed, in their first half hour (one of these seven words, nothing else)
+function stayWhere(g) {
+  const w = g.world, p = w && w.player, F = g.profile.firstDay;
+  if (p && p.dead) return 'q_down'; if (F && F.step === 'shore') return 'q_beach'; if (g.menu) return 'q_menu';
+  if (g.scene !== 'world' || !p) return 'q_hub'; if (w.home || w.interior) return 'q_house'; return inTown(p.x) ? 'q_town' : 'q_wild';
+}
+addEventListener('pagehide', () => { try { const g = window.GAME; if (g && g.profile && g.scene !== 'title' && stayNew(g.profile) && (g.profile.playMs || 0) < 1800000) staySay(g, stayWhere(g), true); } catch (e) {} });
+
+// ---- R85: ONE QUESTION when a new hero saves and exits before half an hour, once ever, with SKIP first in line for the back key
+const WHY = { box: { x: 150, y: 78, w: 340, h: 204 }, list: [['why_bed', 'Bedtime, I will be back'], ['why_busy', 'Something came up'], ['why_lost', 'I got lost or confused'], ['why_hard', 'It was too hard'], ['why_slow', 'It ran slowly'], ['why_bore', 'It got boring']] };
+const whyBtn = i => ({ x: WHY.box.x + 16 + (i % 2) * 158, y: WHY.box.y + 58 + Math.floor(i / 2) * 32, w: 150, h: 25 }), WHY_SKIP = { x: 260, y: WHY.box.y + 162, w: 120, h: 22 };
+{
+  const bt = GAME.backToTitle;
+  GAME.backToTitle = function (...a) {
+    const pr = this.profile, ask = !!pr && this.scene !== 'title' && stayNew(pr) && !pr.whyAsked && !this.net && (pr.playMs || 0) > 30000 && (pr.playMs || 0) < 1800000 && (zfunOn() || STAY.test);
+    if (ask) { pr.whyAsked = true; this.save(); }
+    const out = bt.apply(this, a);
+    if (ask && this.scene === 'title') this.menu = { type: 'whystop', t: 0, cur: 0, back: this.menu };
+    return out;
+  };
+}
+MAIN_MENU_UPDATE.whystop = (g, m, dt) => {
+  m.t += dt; if (m.t < 350) return; const k = navInput(), n = WHY.list.length, done = i => { if (i != null) staySay(g, WHY.list[i][0]); mouse.click = false; g.menu = m.back; };
+  if (k.back) return done(null); if (k.l || k.r) m.cur ^= 1; if (k.u) m.cur = (m.cur + n - 2) % n; if (k.d) m.cur = (m.cur + 2) % n;
+  for (let i = 0; i < n; i++) { const B = whyBtn(i); if (clicked(B.x, B.y, B.w, B.h)) return done(i); }
+  if (clicked(WHY_SKIP.x, WHY_SKIP.y, WHY_SKIP.w, WHY_SKIP.h)) return done(null); if (k.ok) done(m.cur);
+};
+MAIN_MENU_DRAW.whystop = (g, m, now) => {
+  try { if (m.back && MAIN_MENU_DRAW[m.back.type]) MAIN_MENU_DRAW[m.back.type](g, m.back, now); } catch (e) {}
+  const B = WHY.box; ctx.fillStyle = 'rgba(6,4,14,0.7)'; ctx.fillRect(0, 0, VW, VH); drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 });
+  goldTitle('WHAT MADE YOU STOP?', VW / 2, B.y + 25, 13, now); text('One tap helps make the game better. No name is sent.', VW / 2, B.y + 44, '#ffffff', 8);
+  WHY.list.forEach(([, s], i) => popupButton({ ...whyBtn(i), label: s, on: i === m.cur, col: '#ffd27a' }, now)); popupButton({ ...WHY_SKIP, label: 'SKIP', col: '#c9c1a8' }, now);
+};
+
+// ---- R2: THE STORM'S POWER. A new hero wakes with the storm still in them: for the first fight (45 s at most) every blow lands like a
+// legend's. It fades when the slimes are down; what is left is the hero's own strength, and a taste of what it can become.
+const STORM = { ms: 45000, k: 14, col: '#9fe8ff' };
+const stormOn = p => !!(p && p.stormT > 0);
+{ const base = dealDamage; dealDamage = (world, att, def, opts, ...r) => {
+  if (stormOn(att) && def && def.bsTag && opts && opts.base) { opts = { ...opts, base: opts.base * STORM.k }; att.tallyDummy = true; const out = base(world, att, def, opts, ...r); att.tallyDummy = true; return out; }   // (never a Combo record)
+  return base(world, att, def, opts, ...r);
+}; }
+function stormTick(g, dt) {
+  const w = g.world, p = w && w.player; if (!p) return; const F = g.profile.firstDay;
+  if (F && F.v === 2 && F.step === 'shore' && !F.s && !F.stormed) { F.stormed = true; p.stormT = STORM.ms; }
+  if (!stormOn(p)) return; p.stormT -= dt; p.stormFx = (p.stormFx || 0) - dt;
+  if (p.stormFx <= 0) { p.stormFx = 620; w.rings.push({ x: p.x, y: p.y, r: 20, t: 0, col: STORM.col }); }
+  if (F && (F.step !== 'shore' || F.s > 0)) p.stormT = 0;
+  if (p.stormT <= 0) { p.stormT = 0; g.toast('The storm’s power fades. One day it will be your own.', STORM.col); }
+}
+
+// ---- R13: THE FREE x10 SUMMON OPENS BY ITSELF the moment the beach quest ends at home, and one of its cards is SS or better
+const FIRST10 = { tier: 7, at: 6 };
+{ const base = bsFinish; bsFinish = game => {
+  const F = game.profile.firstDay, was = F && F.step === 'house', r = base(game);
+  if (was && F.step === 'done' && F.v === 2 && F.random) F.askName = true;
+  if (was && F.step === 'done' && F.v === 2 && !(game.profile.pulls > 0)) { if (game.profile.fgoals) game.profile.fgoals.welcome = false; F.gift10 = true; game.save(); }
+  return r;
+}; }
+{ const base = summon; summon = function (game, m, n, ...a) {
+  const F = game.profile && game.profile.firstDay, first = F && F.gift10 && n === 10 && (game.profile.coins || 0) >= n; if (!first) return base.call(this, game, m, n, ...a);
+  const roll = gachaRoll; let k = 0; gachaRoll = () => { const c = roll(); if (++k === FIRST10.at && c.tier < FIRST10.tier) c.tier = FIRST10.tier; return c; };
+  try { F.gift10 = false; return base.call(this, game, m, n, ...a); } finally { gachaRoll = roll; }
+}; }
+function first10Tick(g) {
+  const F = g.profile.firstDay; if (!F || !F.gift10 || F.gift10Asked || g.menu || g.levelFx || g.goalCard || g.scene !== 'world') return;
+  if ((g.profile.coins || 0) < 10) { F.gift10 = false; return; }
+  F.gift10Asked = true; const m = dialogMenu('Grandpa', 'One more thing! Ten cards, for a hunter’s first night home. There is a very good one in there, I am sure of it.', null);
+  m.onDone = () => { g.openMenu(gachaMenu()); }; g.openMenu(m);
+}
+
+// ---- R21: TONIGHT'S JOURNEY. Gifts for 5, 10, 15, 20 and 30 minutes of play today, the best one last. Nothing is lost by stopping: tomorrow
+// is a new journey. Afterwards it says good night, it never asks for more. Saved: pr.tonight = { day, ms, got }.
+const JRN = { rect: null, at: 0, open: false, notes: [523, 659, 784], w: 152, steps: [
+  { m: 5, name: 'gold', give: (g, pr) => { const n = 200 + 40 * Math.min(100, pr.lv || 1); pr.gold = (pr.gold || 0) + n; return `+${n.toLocaleString()} G`; } },
+  { m: 10, name: '3 summon coins', give: (g, pr) => { pr.coins = (pr.coins || 0) + 3; return '+3 summon coins'; } },
+  { m: 15, name: 'Souls', give: (g, pr) => { pr.souls = (pr.souls || 0) + 60; return '+60 Souls'; } },
+  { m: 20, name: '5 summon coins', give: (g, pr) => { pr.coins = (pr.coins || 0) + 5; return '+5 summon coins'; } },
+  { m: 30, name: 'an S card or better', give: (g, pr) => { let c = gachaRoll(); const t = Math.random() < 0.15 ? 7 : 6; if (c.tier < t) c.tier = t; g.pickup({ kind: 'card', item: c, force: true }); return `${cardName(c)}, rank ${RANKS[c.tier]}`; } }] };
+const jrnDay = () => { const d = new Date(); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+function jrnRec(pr) { const d = jrnDay(); if (!pr.tonight || pr.tonight.day !== d) pr.tonight = { day: d, ms: 0, got: 0 }; return pr.tonight; }
+// (a brand-new hero's journey starts counting at once, but its line waits until the beach is behind them: R69)
+const jrnReady = pr => !(pr.firstDay && pr.firstDay.shore && !['done', 'home', 'fuse', 'house'].includes(pr.firstDay.step));
+function jrnTick(g, dt) {
+  const pr = g.profile; if (stayGuest(g) && !(g.saved && g.saved === pr)) return; const J = jrnRec(pr); J.ms += dt;
+  const S = JRN.steps[J.got]; if (!S || J.ms < S.m * 60000 || !jrnReady(pr) || g.menu || g.scene !== 'world' || g.levelFx || g.goalCard) return;
+  J.got++; const got = S.give(g, pr), last = J.got >= JRN.steps.length, N = JRN.steps[J.got];
+  try { fgoalChime(JRN.notes); } catch (e) {}
+  if (last) g.goalCard = { at: performance.now(), head: 'TONIGHT’S JOURNEY', title: 'All five gifts are yours', show: 6500, calmExempt: true, lines: [got, 'Stay as long as you like. A new journey starts tomorrow.'] };
+  else g.toast(`☾ ${S.m} minutes: ${got} · next at ${N.m}: ${N.name}`, '#ffe08a');
+  g.save();
+}
+const jrnShown = g => !!(g && g.profile && g.scene === 'world' && !g.menu && !netShared(g) && jrnReady(g.profile) && jrnRec(g.profile).got < JRN.steps.length && !(g.world && g.world.arena));
+// the first free line under everything the right-hand trackers show (the same sums as retention.js wk1Draw)
+function stayTop(g) {
+  let y = typeof storyTrackerH === 'function' && storyTrackerH(g) ? 24 + storyTrackerH(g) : 24; const now = performance.now();
+  if (typeof WCHIP === 'object') { if (isFinite(WCHIP.low)) y = Math.max(y, WCHIP.low + 9); if (WCHIP.rect && now - WCHIP.at < 60) y = Math.max(y, WCHIP.rect.y + WCHIP.rect.h + 4); }
+  if (typeof hmailPillShown === 'function' && typeof HMAIL === 'object' && hmailPillShown(g)) y = Math.max(y, HMAIL.pill.y + HMAIL.pill.h + 4);
+  for (const R of [FGOAL, WK1]) if (R.rect && now - R.at < 250) y = Math.max(y, R.rect.y + R.rect.h + 4);
+  return y;
+}
+// (TOTAL DAMAGE, dmgfont.js, stands at the right from y 107 while a run of hits counts: these lines step aside for it)
+const tallyUp = g => { const p = g.world && g.world.player; return !!(p && p.tallyT > 0 && p.tallyN >= 2 && SET.nums); };
+function jrnDraw(g) {
+  const J = jrnRec(g.profile), S = JRN.steps[J.got], a = J.got ? JRN.steps[J.got - 1].m : 0, k = clamp((J.ms / 60000 - a) / (S.m - a), 0, 1), left = Math.max(0, S.m * 60000 - J.ms), W = JRN.w, open = JRN.open, H = open ? 22 + JRN.steps.length * 11 : 20, x = VW - W - 6;
+  const y = stayTop(g); if (tallyUp(g) && y + H > 105) return null;
+  ctx.save(); ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, x, y, W, H, 5); ctx.fill(); ctx.strokeStyle = 'rgba(255,214,122,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 5); ctx.stroke();
+  const mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60; text('☾ Next gift', x + 7, y + 8, '#ffe9a8', 7.5, 'left'); text(`${mm}:${String(ss).padStart(2, '0')}`, x + W - 7, y + 8, '#ffffff', 7.5, 'right');
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x + 7, y + 14, W - 14, 3); ctx.fillStyle = '#ffd27a'; ctx.fillRect(x + 7, y + 14, Math.round((W - 14) * k), 3);
+  if (open) JRN.steps.forEach((s, i) => text(`${i < J.got ? '✔' : '·'} ${s.m} min: ${s.name}`, x + 8, y + 25 + i * 11, i < J.got ? '#b8e8c4' : i === J.got ? '#ffffff' : '#d8ceb8', fitSize(`· ${s.m} min: ${s.name}`, W - 16, 7.5, 7), 'left'));
+  ctx.restore(); return { x, y, w: W, h: H };
+}
+{ const base = drawQuestTracker; drawQuestTracker = (game, now) => { const r = base(game, now); try { if (jrnShown(game)) { JRN.rect = jrnDraw(game); JRN.at = performance.now(); } else JRN.rect = null; } catch (e) { JRN.rect = null; if (!jrnDraw.warned) { jrnDraw.warned = true; console.warn('journey line', e); } } return r; }; }
+{ const uw = updateWorldScene; updateWorldScene = dt => {
+  const g = window.GAME;
+  try { if (g && g.profile && g.scene === 'world') {
+    const R = JRN.rect; if (R && performance.now() - JRN.at < 250 && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; JRN.open = !JRN.open; }
+    if (!stayGuest(g)) { stormTick(g, dt); if (!nameTick(g)) first10Tick(g); }
+  } } catch (e) { if (!stormTick.warned) { stormTick.warned = true; console.warn('stay world', e); } }
+  return uw(dt);
+}; }
+
+// ---- R10: SKIP THE SHORE, for a player who knows how. A small button under the trackers, asked once; the shore's gold is paid in full
+const skipBtn = () => ({ x: VW - 116, y: stayTop(window.GAME) + 2, w: 108, h: 20 });
+const skipShown = g => { const F = g && g.profile && g.profile.firstDay; return !!(F && F.v === 2 && F.step === 'shore' && g.scene === 'world' && !g.menu && g.world.overworld && !g.world.interior); };
+function skipShore(g) {
+  const pr = g.profile, F = pr.firstDay, w = g.world, left = SHORE.quick.length - (F.s || 0); if (F.step !== 'shore') return;
+  if (!F.kill) { const c = makeCard('006', FIRSTDAY.cardTier); g.pickup({ kind: 'card', item: c, force: true }); F.kill = 1; F.card = c.sp; }
+  if (!F.card) { const L = pr.cards || []; F.card = L.length ? L[L.length - 1].sp : '006'; }
+  pr.gold = (pr.gold || 0) + left * SHORE.gold; F.step = 'home'; F.skipped = true; w.player.stormT = 0;
+  bsMoveParty(w, { x: HOME_DOOR.x + TOWN_OX + 30, y: HOME_DOOR.y + TOWN_OY + 40 }); fdToast(g, '★ Grandpa is waiting by your front door', SHORE.col); g.save();
+}
+// ---- R6: THE ATTACK BUTTON GLOWS until the first blow lands (a phone's button breathes gold; on a keyboard the key stands by the hero)
+{ const st = document.createElement('style'); st.textContent = '@keyframes stayGlow{0%,100%{box-shadow:0 0 0 2px rgba(255,210,90,.35)}50%{box-shadow:0 0 0 7px rgba(255,210,90,.75),0 0 26px rgba(255,210,90,.8)}}#tc .b.stayglow{animation:stayGlow 1.1s ease-in-out infinite}'; document.head.appendChild(st); }
+const glowWant = g => { const F = g && g.profile && g.profile.firstDay; if (!F || F.v !== 2 || F.step !== 'shore' || g.menu || g.scene !== 'world') return null; return !F.s && !F.kill && !F.slimesDown ? 'atk' : F.s === 1 && !F.spell ? 's0' : null; };
+function glowTick(g) { const id = glowWant(g); if (glowTick.id === id) return; glowTick.id = id; for (const b of document.querySelectorAll('#tc .b')) b.classList.toggle('stayglow', b.dataset.id === id); }
+setInterval(() => { try { glowTick(window.GAME); } catch (e) {} }, 300);
+// ---- R7: THE PARTNER LEADS A PLAYER WHO STANDS STILL: after 7 s without a step they walk on ahead toward the green arrow and say so
+const LEAD = { ms: 7000, ahead: 58, say: ['This way!', 'Come on, over here!', 'I’ll show you!'] };
+function leadGoal(g) {
+  const w = g.world, p = w && w.player, F = g.profile.firstDay; if (!p || !F || !fdActive(g.profile) || netShared(g) || g.menu || !w.overworld || w.interior) return null;
+  if (LEAD.x == null || Math.hypot(p.x - LEAD.x, p.y - LEAD.y) > 5) { LEAD.x = p.x; LEAD.y = p.y; LEAD.at = performance.now(); LEAD.said = false; return null; }
+  if (performance.now() - LEAD.at < LEAD.ms) return null; const t = fdGoal(g, w); if (!t) return null; const d = Math.hypot(t.x - p.x, t.y - p.y); if (d < 40) return null;
+  const k = Math.min(LEAD.ahead, d - 20) / d; return { x: p.x + (t.x - p.x) * k, y: p.y + (t.y - p.y) * k };
+}
+{ const base = followSpot; followSpot = (o, m) => {
+  const r = base(o, m), g = window.GAME;
+  try { if (m && m.heroPartner && g && g.world && o === g.world.player) { const t = leadGoal(g); if (t) { if (!LEAD.said) { LEAD.said = true; floatText(g.world, m.x, m.y - 44, LEAD.say[Math.floor(Math.random() * 3)], '#ffe9a8', 9); } return t; } } } catch (e) {}
+  return r;
+}; }
+{ const uw = updateWorldScene; updateWorldScene = dt => {
+  const g = window.GAME;
+  if (skipShown(g)) { const B = skipBtn(); if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; zAsk({ stay: true, title: 'SKIP THE BEACH?', name: 'Go straight to Hearthvale', lines: ['You keep the first card and all the gold.'], yes: 'SKIP', no: 'STAY', onYes: () => skipShore(g) }); return; } }
+  return uw(dt);
+}; }
+{ const base = drawQuestTracker; drawQuestTracker = (game, now) => {
+  const r = base(game, now);
+  try {
+    if (skipShown(game)) popupButton({ ...skipBtn(), label: 'SKIP THE BEACH', col: '#c9c1a8' }, now);
+    const id = glowWant(game), w = game.world, p = w && w.player;
+    if (id && p && w.cam && !TOUCH.on) { const Z = w.zoom || ZOOM, x = (p.x - w.cam.x) * Z, y = (p.y - w.cam.y) * Z - 74 - 3 * Math.abs(Math.sin(now / 260)), s = id === 'atk' ? 'J  or  SPACE' : 'Q', W = textW(s, 11) + 16; ctx.fillStyle = 'rgba(12,9,20,0.88)'; rrect(ctx, x - W / 2, y - 10, W, 20, 5); ctx.fill(); ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 1.2; rrect(ctx, x - W / 2, y - 10, W, 20, 5); ctx.stroke(); text(s, x, y + 0.5, '#ffffff', 11); }
+  } catch (e) {}
+  return r;
+}; }
+// ---- R3: PLAY BEFORE NAMING. Class, partner, and the game begins (NAME & LOOK is a button beside the partners). Grandpa asks the name
+// once the hero is home, unless it was chosen already
+function nameLater(g) { const pr = g.profile, m = customMenu(pr.cls, pr); return Object.assign(m, { fdQuick: true, fdCur: TOUCH.on ? 1 : 0, t: 0, later: true, edit: false }); }
+function nameTick(g) {
+  const F = g.profile.firstDay; if (!F || !F.askName || F.step !== 'done' || g.menu || g.levelFx || g.goalCard || g.scene !== 'world' || netShared(g)) return false;
+  F.askName = false; const m = dialogMenu('Grandpa', 'The postman was here. He wants to know what name to paint on your mailbox.', null); m.onDone = () => { g.openMenu(nameLater(g)); }; g.openMenu(m); return true;
+}
+
+;
+// ==== js/trip.js ====
+'use strict';
+// THE TRIP (2026-12-26, the 30 minute list, "build all"): why the next ten minutes out in the Wilds are worth it. After js/stay.js.
+//   R31 POWERS    every TRIP.every kills out there you pick 1 of 3 powers. They last until you go home, so every trip is another one
+//   R26, R32      a hunting streak: +1% EXP and gold for every 5 kills of the trip, 20% at most; it ends at home, never by standing still
+//   R22 GOALS     pick 1 of 3 small goals (fight, explore, cozy); finish it, get paid, pick again. Asked for with a tap, never pushed
+//   R28           every 10 minutes of play without a better piece of gear, the next kill drops one for your weakest slot
+//   R30           minutes 25 to 30 of Tonight's Journey are golden: +50% EXP and gold
+//   R14, R20      quicker early levels (defs.js expNeed), and the next thing that opens is always named
+// A trip lives on the game, not the save: closing the page ends it. In a friend's game none of this runs for the guest.
+// (more: other files' lines under the goal: g => null or { s, col, tap, p }: the highest p comes first, a phone has room for two or three)
+const TRIP = { more: [], taps: [], every: 25, max: 6, streak: 5, cap: 20, col: '#c8a8ff', guard: 500 };
+const TRIP_POWERS = [
+  { id: 'might', name: 'Giant’s Arm', d: '+15% damage', p: { brutal: 15 } }, { id: 'keen', name: 'Hawk Eye', d: '+10% chance for a double hit', p: { crit: 10 } },
+  { id: 'wind', name: 'Wind Walker', d: '+15% move speed', p: { swift: 15 } }, { id: 'fury', name: 'Quick Hands', d: '+15% attack speed', p: { frenzy: 15 } },
+  { id: 'leech', name: 'Red Thirst', d: 'Heal 5% of the damage you deal', p: { vamp: 5 } }, { id: 'bark', name: 'Iron Bark', d: 'Take 12% less damage', p: { hide: 12 } },
+  { id: 'spark', name: 'Last Light', d: 'A kill heals you a little', p: { burst: 15 } }, { id: 'thorn', name: 'Briar Coat', d: 'Throw back 20% of close hits', p: { thorns: 20 } },
+  { id: 'step', name: 'Mist Step', d: '10% chance to dodge', p: { evade: 10 } }, { id: 'shell', name: 'Moon Shell', d: 'A small shield every 8 seconds', p: { barrier: 8 } },
+  { id: 'gold', name: 'Golden Touch', d: '+30% gold from monsters', gold: 0.3 }, { id: 'mind', name: 'Old Wisdom', d: '+20% EXP from monsters', exp: 0.2 }];
+const tripOn = g => !!(g && g.profile && g.scene === 'world' && g.world && g.world.player && !stayGuest(g) && !(g.profile.firstDay && g.profile.firstDay.step === 'shore'));
+const tripOut = g => { const w = g.world; return tripOn(g) && !w.home && !w.arena && !(w.overworld && !w.interior && inTown(w.player.x)) && !(w.interior && !w.rockCave && !w.cave); };
+function tripOf(g) { if (!g.trip || g.trip.pr !== g.profile) g.trip = { pr: g.profile, kills: 0, picks: 0, L: [], due: 0 }; return g.trip; }
+const tripStreak = R => Math.min(TRIP.cap, Math.floor(R.kills / TRIP.streak));
+const tripGolden = pr => { const J = pr.tonight; return !!(J && J.day === jrnDay() && J.ms >= 1500000 && J.ms < 1800000); };
+function tripMul(g, what) { const R = tripOf(g); return 1 + tripStreak(R) / 100 + R.L.reduce((s, P) => s + (P[what] || 0), 0) + (tripGolden(g.profile) ? 0.5 : 0); }
+// the powers sit on the hero's own passives; a hero rebuilt by a level or new gear (a new passives object) gets them again
+function tripWear(p, R) {
+  if (!p.passives || (p.passives === R.obj && R.worn === R.L.length)) return;
+  const from = p.passives === R.obj ? R.worn : 0; for (const P of R.L.slice(from)) for (const k in P.p || {}) p.passives[k] = Math.min(Math.max(PASSIVES[k].cap, p.passives[k] || 0), (p.passives[k] || 0) + P.p[k]);
+  R.obj = p.passives; R.worn = R.L.length;
+}
+function tripEnd(g) {
+  const R = tripOf(g), p = g.world.player; if (R.kills >= 10) g.toast(`Back home · ${R.kills} kills on this trip${R.L.length ? ` · ${R.L.length} power${R.L.length > 1 ? 's' : ''} rest` : ''}`, '#ffe9a8');
+  g.trip = null; if (R.L.length && g.refreshPlayer) g.refreshPlayer();
+}
+function tripKill(g, m) {
+  if (!tripOut(g) || !m || m.ally || m.pet || m.dummy) return; const R = tripOf(g); R.kills++;
+  if (R.picks < TRIP.max && R.kills >= (R.picks + R.due + 1) * TRIP.every) R.due++;
+  const pr = g.profile, G3 = pr.goal3; if (G3 && G3.id === 'fight') goal3Add(g, 1);
+  // R28: a sure upgrade
+  const S = pr.sureUp = pr.sureUp || { ms: 0 };
+  if (S.ms >= 600000 && !m.boss) { const q = tripBetter(pr, m); S.ms = 0; if (q) { g.world.drops.push({ kind: 'gear', item: q, x: m.x, y: m.y, keep: true }); g.toast('Something good fell to the ground', '#ffe08a'); } }
+}
+// a piece for the weakest slot that beats what is worn, no higher than two ranks over this monster's own drops
+function tripBetter(pr, m) {
+  const worn = GEAR_SLOTS.map(s => ({ s, v: gearScore((pr.gear || []).find(x => x.uid === pr.eq[s])) || 0 })).sort((a, b) => a.v - b.v)[0], top = Math.min(9, (m.tier || 0) + 2);
+  for (let t = Math.min(m.tier || 0, top); t <= top; t++) for (let k = 0; k < 6; k++) { const q = makeGear(worn.s, t, pr.cls); if (isUpgrade(pr, q)) return q; }
+  return null;
+}
+{ const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) {
+  const on = tripOut(game) && m && !m.ally, g0 = on ? game.profile.gold || 0 : 0; if (on) game.tripExp = tripMul(game, 'exp'); let out;
+  try { out = base.call(this, game, w, m, ...r); } finally { game.tripExp = 0; }
+  try { if (on) { const n = Math.round(Math.max(0, (game.profile.gold || 0) - g0) * (tripMul(game, 'gold') - 1)); if (n > 0) game.profile.gold += n; tripKill(game, m); } } catch (e) { console.warn('trip', e); }
+  return out;
+}; }
+{ const base = GAME.gainExp; GAME.gainExp = function (n, ...a) { return base.call(this, this.tripExp > 1 ? Math.round(n * this.tripExp) : n, ...a); }; }
+// new gear or not: ten minutes of play since the last better piece was worn or picked up
+{ const base = GAME.pickup; GAME.pickup = function (d, ...r) { let up = false; try { up = d && d.kind === 'gear' && d.item && isUpgrade(this.profile, d.item); } catch (e) {} const out = base.call(this, d, ...r); if (up && this.profile.sureUp) this.profile.sureUp.ms = 0; return out; }; }
+
+// ---- R22: PICK 1 OF 3 GOALS. pr.goal3 = { id, have, need } while one runs; pr.goals3 counts the finished ones
+const GOAL3 = [
+  { id: 'fight', name: 'FIGHT', t: 'Defeat 20 monsters', need: 20, col: '#ff9a7a', pay: '3 summon coins' },
+  { id: 'explore', name: 'EXPLORE', t: 'Walk through 3 new areas', need: 3, col: '#9fd8ff', pay: 'a treasure card' },
+  { id: 'cozy', name: 'COZY', t: 'Farm, fish or gather 5 times', need: 5, col: '#a8f0b0', pay: '400 G and 2 coins' }];
+const goal3Of = id => GOAL3.find(q => q.id === id);
+function goal3Add(g, n) {
+  const pr = g.profile, S = pr.goal3, Q = S && goal3Of(S.id); if (!Q) return; S.have = Math.min(Q.need, S.have + n); if (S.have < Q.need) return;
+  pr.goal3 = null; pr.goals3 = (pr.goals3 || 0) + 1; let got = Q.pay;
+  if (S.id === 'fight') pr.coins = (pr.coins || 0) + 3; else if (S.id === 'cozy') { pr.gold = (pr.gold || 0) + 400; pr.coins = (pr.coins || 0) + 2; }
+  else { const c = gachaRoll(); c.tier = Math.max(c.tier, 3); g.pickup({ kind: 'card', item: c, force: true }); got = `${cardName(c)}, rank ${RANKS[c.tier]}`; }
+  try { fgoalChime(JRN.notes); } catch (e) {} g.toast(`✔ ${Q.t} · ${got} · tap GOAL for the next one`, Q.col); g.save();
+}
+const farmMark = pr => { const F = pr.farmer || {}; return (F.lv || 1) * 1e6 + (F.xp || 0); };
+function goal3Tick(g) {
+  const pr = g.profile, S = pr.goal3, w = g.world; if (!S) return;
+  if (S.id === 'explore' && w.overworld && !w.interior && w.region != null && !inTown(w.player.x)) { S.seen = S.seen || []; if (!S.seen.length && S.at == null) { S.at = w.region; S.seen.push(w.region); } else if (!S.seen.includes(w.region)) { S.seen.push(w.region); goal3Add(g, 1); } }
+  if (S.id === 'cozy') { const k = farmMark(pr); if (S.f == null) S.f = k; if (k > S.f) { S.f = k; goal3Add(g, 1); } }
+}
+// ---- the two choosing screens: three plates, one tap
+const pick3 = i => ({ x: VW / 2 - 246 + i * 168, y: 108, w: 156, h: 128 });
+const pick3Menu = (kind, L) => ({ type: 'pick3', kind, L, cur: 0, t: 0 });
+MAIN_MENU_UPDATE.pick3 = (g, m, dt) => {
+  m.t += dt; const k = navInput(); if (m.t < TRIP.guard) return; const go = i => {
+    mouse.click = false; const Q = m.L[i]; g.closeMenu();
+    if (m.kind === 'tint') { tintSet(g, Q); return; }   // (cozy.js)
+    if (m.kind === 'loan') { jrnRec(g.profile).loan = { sp: Q.sp, ms: LOAN.ms }; g.toast(`${Q.name} is yours for ten minutes, on Q`, LOAN.col); g.save(); return; }   // (hunt.js)
+    if (m.kind === 'goal') { g.profile.goal3 = { id: Q.id, have: 0, need: Q.need }; g.toast(`GOAL: ${Q.t}`, Q.col); g.save(); }
+    else { const R = tripOf(g); R.L.push(Q); if (m.kind !== 'pocket') { R.picks++; R.due = Math.max(0, R.due - 1); } tripWear(g.world.player, R); g.world.rings.push({ x: g.world.player.x, y: g.world.player.y, r: 26, t: 0, col: TRIP.col }); g.toast(`${Q.name}: ${Q.d}, until you go home`, TRIP.col); try { fgoalChime([659, 880]); } catch (e) {} }
+  };
+  if (k.back) { if (m.kind === 'power') { const R = tripOf(g); R.due = Math.max(0, R.due - 1); R.picks++; } g.closeMenu(); return; }
+  if (k.l) m.cur = (m.cur + 2) % 3; if (k.r) m.cur = (m.cur + 1) % 3;
+  for (let i = 0; i < 3; i++) { const B = pick3(i); if (clicked(B.x, B.y, B.w, B.h)) return go(i); } if (k.ok) go(m.cur);
+};
+MAIN_MENU_DRAW.pick3 = (g, m, now) => {
+  const goal = m.kind === 'goal'; ctx.fillStyle = 'rgba(6,4,14,0.66)'; ctx.fillRect(0, 0, VW, VH); goldTitle(goal ? 'PICK A GOAL' : m.kind === 'loan' ? 'BORROW ONE CARD' : m.kind === 'tint' ? 'COLOUR YOUR HOME' : 'PICK A POWER', VW / 2, 66, 15, now);
+  text(goal ? 'Any one you like. When it is done, pick again.' : m.kind === 'tint' ? 'Your first night here. Which one feels like you?' : m.kind === 'loan' ? 'A goddess lends it to you, once a day. It takes the place of your Q card.' : `${tripOf(g).kills} kills on this trip. It stays with you until you go home.`, VW / 2, 86, '#ffffff', 8.5);
+  m.L.forEach((Q, i) => { const B = pick3(i), on = i === m.cur, col = Q.col || TRIP.col, cx = B.x + B.w / 2; rgPlate(B.x, B.y, B.w, B.h, on ? '#ffd23f' : 'rgba(170,150,255,0.7)', on ? '#4a3a78' : '#2e2648', '#15112a');
+    text(Q.name, cx, B.y + 24, col, fitSize(Q.name, B.w - 16, 12, 9)); ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(B.x + 18, B.y + 38, B.w - 36, 1);
+    const pic = m.kind === 'loan'; wrap(Q.t || Q.d, B.w - 20, pic ? 8 : 9).slice(0, pic ? 2 : 3).forEach((s, j) => text(s, cx, B.y + (pic ? 88 : 56) + j * (pic ? 10 : 13), '#ffffff', pic ? 8 : 9)); if (pic) monsterPreview(Q.sp, cx - 30, B.y + 41, 60, 40, 9, now, 'idle', 1.5); if (Q.pay) text(Q.pay, cx, B.y + B.h - 16, '#ffe08a', 8); });
+  const s = TOUCH.on ? 'Tap one' : '←→ choose · Enter: take it · Esc: none'; rgBacking(VW / 2, 252, textW(s, 8) + 20); text(s, VW / 2, 260, '#ffffff', 8);
+};
+const shuffled3 = L => { const A = L.slice(), out = []; while (out.length < 3 && A.length) out.push(A.splice(Math.floor(Math.random() * A.length), 1)[0]); return out; };
+// ---- once a frame in the world
+function tripTick(g, dt) {
+  if (!tripOn(g)) return; const w = g.world, p = w.player, out = tripOut(g), R = g.trip;
+  if (g.trip && !out && !p.dead && (w.home || (w.overworld && !w.interior))) tripEnd(g);
+  if (out && R) { tripWear(p, R);
+    // (a pick waits for a calm moment: nobody near, no other screen, not in a duel)
+    if (R.due > 0 && !g.menu && !p.dead && !p.driving && !p.duelLive && !g.levelFx && !g.goalCard && !w.rift && !(p.transcend > 0) && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && (a.chasing || Math.hypot(a.x - p.x, a.y - p.y) < 90))) g.openMenu(pick3Menu('power', shuffled3(TRIP_POWERS.filter(q => !R.L.some(z => z.id === q.id))))); }
+  goal3Tick(g); if (performance.now() - STAY.at < STAY.idle && out) { const S = g.profile.sureUp = g.profile.sureUp || { ms: 0 }; S.ms += dt; }
+  const gold = tripGolden(g.profile); if (gold && !g.goldSaid) { g.goldSaid = true; g.toast('✦ The golden five minutes: +50% EXP and gold!', '#ffd23f'); } if (!gold) g.goldSaid = false;
+}
+// ---- the lines on screen: the goal pill under Next gift, and the trip's own small line under it
+const nextOpen = pr => { if ((pr.lv || 1) >= 15) return null; const L = UNLOCKS.filter(u => isFinite(u.lv) && u.lv > (pr.lv || 1) && !unlocked(pr, u.id)).sort((a, b) => a.lv - b.lv)[0]; return L ? `Next: ${L.name} at Lv ${L.lv}` : null; };
+function tripDraw(g, now) {
+  const pr = g.profile, S = pr.goal3, Q = S && goal3Of(S.id), R = g.trip, x1 = VW - 6; let y = JRN.rect ? JRN.rect.y + JRN.rect.h + 4 : stayTop(g) + 5;
+  const pill = (s, col) => { if (y > (TOUCH.on ? 150 : 190)) return null; const w = Math.ceil(textW(s, 7.5)) + 16, P = { x: x1 - w, y, w, h: 15 }; ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, P.x, P.y, w, 15, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, P.x + 0.5, P.y + 0.5, w - 1, 14, 5); ctx.stroke(); text(s, P.x + w / 2, P.y + 8, '#ffffff', 7.5); y += 18; return P; };
+  TRIP.rect = pill(Q ? `${Q.t} ${S.have}/${S.need}` : '＋ GOAL: pick one', Q ? Q.col : '#ffe08a'); TRIP.at = now;
+  TRIP.taps = []; for (const M of TRIP.more.map(f => f(g)).filter(Boolean).sort((a, b) => (b.p || 0) - (a.p || 0))) { const P = pill(M.s, M.col); if (P && M.tap) TRIP.taps.push({ P, tap: M.tap }); }
+  { const H = huntPill(g); TRIP.loan = H ? pill(H[0], H[1]) : null; }   // (hunt.js)
+  const nx = nextOpen(pr); if (nx) pill(nx, '#8fd0ff');
+  { const C = pr.tonight && pr.tonight.day === jrnDay() && pr.tonight.chest; if (C && C.n > 0 && C.got < EVE.chestMax) pill(`Hunt chest ${C.n}/${EVE.chest}`, EVE.col); }   // (evening.js)
+  if (R && R.kills >= TRIP.streak && tripOut(g)) pill(`Streak ${R.kills} · +${Math.round((tripMul(g, 'exp') - 1) * 100)}% EXP${R.L.length ? ` · ${R.L.length} power${R.L.length > 1 ? 's' : ''}` : ''}`, TRIP.col);
+}
+const tripShown = g => !!(g && tripOn(g) && !tallyUp(g) && !g.menu && !netShared(g) && jrnReady(g.profile) && !(g.profile.firstDay && g.profile.firstDay.step !== 'done') && !g.world.arena && !(typeof tfoldOn === 'function' && tfoldOn()) && !orIn(g));
+{ const base = drawQuestTracker; drawQuestTracker = (game, now) => { const r = base(game, now); try { if (tripShown(game)) tripDraw(game, performance.now()); else TRIP.rect = null; } catch (e) { TRIP.rect = null; if (!tripDraw.warned) { tripDraw.warned = true; console.warn('trip lines', e); } } return r; }; }
+{ const uw = updateWorldScene; updateWorldScene = dt => {
+  const g = window.GAME;
+  try { if (g && g.profile && g.scene === 'world') { const R = TRIP.rect; if (R && !g.menu && performance.now() - TRIP.at < 250) for (const { P, tap } of TRIP.taps) if (clicked(P.x, P.y, P.w, P.h)) { mouse.click = false; tap(); break; }
+    if (R && !g.menu && performance.now() - TRIP.at < 250 && clicked(R.x, R.y, R.w, R.h)) { mouse.click = false; if (!g.profile.goal3) g.openMenu(pick3Menu('goal', GOAL3)); } if (!stayGuest(g)) tripTick(g, dt); } } catch (e) { if (!tripTick.warned) { tripTick.warned = true; console.warn('trip tick', e); } }
+  return uw(dt);
+}; }
+
+;
+// ==== js/slotstrip.js ====
+'use strict';
+// THE SLOTV MACHINE'S STRIP AND ITS BEST WIN (2026-12-26, the user: "slot machine should show the best thing you won after the 3 slots stop,
+// add a small little video strip above slot and below the z symbol that plays a little scene each for the grade card you got").
+//   THE STRIP     a small screen under the Z emblem, over the reels. While they spin the hero walks along it and gives nothing away
+//   BEST WIN      once the last reel stands, the reels dim and the best card you pulled rises out of the middle one, with its name and
+//                 rank, for SLOTV.show ms; then the machine goes on as before (blank, burst, fever: pachinko.js)
+//   THE SCENES    A and below: a card found on the road · S: the hero cuts through a pack of slimes · SS: a wyvern brought down with a Ki
+//                 ball · SSS: the behemoth in a thunderstorm · SSS+: the goddess comes down with the card, and OmegaKingX kneels
+// All of it is the game's own art: the clock's pixel sky (daynight.js paintSky), your own hero and the real monsters; effects are square pixels.
+const SLOTV = { x: 202, y: 43, w: 236, h: 38, fps: 80, show: b => (b >= 9 ? 5000 : b >= 8 ? 4200 : b >= 7 ? 3800 : b >= 6 ? 3400 : 2200), card: { w: 100, h: 150, cy: 176 }, sky: null };
+const slotShown = m => !!(m && m.stopAt && m.t >= m.stopAt && !(m.pk && m.pk.jacked));
+const slotBest = m => m.results.find(c => c.tier === m.best) || m.results[0];
+{ const base = pachinkoStart; pachinkoStart = m => { base(m); m.stopAt = m.jack; const ms = SLOTV.show(m.best); m.jack += ms; m.intro += ms; }; }
+{ const base = pachinkoTick; pachinkoTick = (m, dt) => {
+  const r = base(m, dt), at = m.stopAt + 160; if (m.stopAt && m.t - dt < at && m.t >= at) try { fgoalChime(m.best >= 8 ? [523, 659, 784, 1047] : m.best >= 6 ? [523, 659, 784] : [523, 659]); } catch (e) {}
+  return r;
+}; }
+// the cabinet's light while the best win stands: gold, and rainbow for SSS and over; the camera rests
+{ const base = cabLight; cabLight = (m, now) => (m && m.results && slotShown(m) ? { a: 'gold', b: m.best >= 8 ? 'rainbow' : 'violet', mix: 0.35 + 0.35 * Math.sin(now / 260), col: '#ffd23f' } : base(m, now)); }
+{ const base = pachinkoCamera; pachinkoCamera = (m, now) => { if (!slotShown(m)) base(m, now); }; }
+
+// ---- small tools for the scenes, all in the strip's own pixels (0,0 is its top left; the ground is at y 33)
+const slotSky = (ff, night, name, now) => {
+  const c = SLOTV.sky || (SLOTV.sky = document.createElement('canvas')), W = SLOTV.w, H = SLOTV.h, key = `${ff}|${Math.floor(now / 100)}`;
+  if (c.key !== key) { c.key = key; if (c.width !== W) { c.width = W; c.height = H; } const w0 = SKY.W, h0 = SKY.H, z0 = SKY.hz; SKY.W = W; SKY.H = H; SKY.hz = 24; try { paintSky(c.getContext('2d'), ff, night, { name }, now); } finally { SKY.W = w0; SKY.H = h0; SKY.hz = z0; } }
+  ctx.drawImage(c, 0, 0);
+};
+const slotPx = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
+const slotHero = (anim, dir, x, y, now, s = 1) => { const pr = GAME.profile; drawPlayerPreview(pr.cls, pr.look, customWlook(GAME, { cls: pr.cls, edit: true }), anim, dir, Math.round(x), Math.round(y), s, now, true); };
+function slotMon(sp, anim, dir, x, y, h, now, tier = 0) {
+  const B = charBank(sp); if (!B) return; const A = B.anims[anim] || B.anims.walk || B.anims.idle, e = seqFrame(A[dir] || A[2], now, true), r = e && B.frames[e[0]]; if (!r) return;
+  const i0 = B.frames[(seqFrame((B.anims.idle[dir] || B.anims.idle[2]), 0, true) || e)[0]] || r, s = h / i0[3], im = img(B.imgs[Math.min(B.imgs.length - 1, tier >= 8 ? 3 : tier >= 6 ? 2 : 0)]);
+  drawRec(im, r, Math.round(x - (r[4] + r[2] / 2) * s), Math.round(y - (r[5] + r[3]) * s), false, s);
+}
+const slotEase = (t, a, b) => { const k = Math.max(0, Math.min(1, (t - a) / (b - a))); return k * k * (3 - 2 * k); };
+const slotLerp = (a, b, k) => a + (b - a) * k;
+// square sparks flying out of a point, k 0..1
+function slotBurst(x, y, k, n, R, cols) { if (k <= 0 || k >= 1) return; for (let i = 0; i < n; i++) { const a = i * 2.39996, d = R * (0.35 + ((i * 37) % 10) / 15) * Math.sqrt(k), s = k < 0.5 ? 2 : 1; slotPx(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.7 + k * k * 6, s, s, cols[i % cols.length]); } }
+// a pixel ball of light, radius r
+function slotBall(x, y, r, a, b) { for (let j = -r; j <= r; j++) { const w = Math.floor(Math.sqrt(r * r - j * j)); slotPx(x - w, y + j, w * 2 + 1, 1, a); if (Math.abs(j) < r - 1) { const v = Math.max(0, w - 2); slotPx(x - v, y + j, v * 2 + 1, 1, b); } } }
+function slotSlash(x, y, k, col) { if (k <= 0 || k >= 1) return; for (let i = 0; i < 12; i++) { const a = -1.3 + i * 0.22 + k * 0.5, r = 13; slotPx(x + Math.cos(a) * r, y + Math.sin(a) * r, i > 2 && i < 10 ? 2 : 1, 2, i % 3 ? col : '#ffffff'); } }
+function slotBolt(x, seed, y1) { let q = x; for (let y = 0; y < y1; y += 3) { const n = q + (((seed * 31 + y * 17) % 7) - 3); slotPx(Math.min(q, n), y, Math.abs(n - q) + 2, 3, '#ffffff'); slotPx(q + 2, y, 1, 3, '#9fd8ff'); q = n; } }
+const slotCard = (m, x, y, h, now) => drawCardFront(slotBest(m), x - h / 3, y - h / 2, h * 2 / 3, h, now, { small: true, label: false });
+
+// ---- while the reels spin: the hero walks along the road; faster in a REACH, with question marks drifting by
+function slotWait(m, now) {
+  const reach = m.reach && m.t > PACHI.stops[2]; slotSky(reach ? 0.6 : 0.3, reach ? 0.6 : 0, reach ? 'DUSK' : 'DAY', now); slotHero('walk', 1, SLOTV.w / 2 - 20 + Math.sin(now / 900) * 8, 34, now * (reach ? 1.8 : 1));
+  for (let i = 0; i < 3; i++) { const x = SLOTV.w - ((now / (reach ? 14 : 26) + i * 84) % (SLOTV.w + 20)); ctx.save(); ctx.globalAlpha = 0.9; text('?', x, 14 + (i % 2) * 6 + Math.sin(now / 300 + i) * 2, reach ? '#ff9aa8' : '#ffe9a8', 11); ctx.restore(); }
+}
+// ---- the scenes: t runs 0 to 1 over the time the best win stands
+const SLOT_SCENES = {
+  low(m, t, now) {   // a card found on the road
+    slotSky(0.3, 0, 'DAY', now); const k = slotEase(t, 0, 0.45), up = slotEase(t, 0.45, 0.65), hx = slotLerp(20, 104, k);
+    slotHero(k < 1 ? 'walk' : 'win', k < 1 ? 1 : 2, hx, 34, now); slotCard(m, 128, slotLerp(29, 16, up), slotLerp(12, 26, up), now); slotBurst(128, 16, (t - 0.55) / 0.45, 14, 22, ['#ffe08a', '#ffffff', '#ffb84a']);
+  },
+  s(m, t, now) {   // three slimes, one dash, a rain of coins
+    slotSky(0.58, 0.25, 'DUSK', now); const k = slotEase(t, 0.3, 0.52), hx = slotLerp(34, 184, k), dash = k > 0 && k < 1;
+    [96, 126, 156].forEach((x, i) => { const hitAt = 0.36 + i * 0.05, d = (t - hitAt) / 0.4, hop = Math.abs(Math.sin(now / 170 + i)) * 5; if (t < hitAt) slotMon('006', 'walk', 3, x + (1 - slotEase(t, 0, 0.26)) * 90, 34 - hop, 13, now); else { slotSlash(x, 26, d * 2.4, '#fff2b0'); slotBurst(x, 27, d, 10, 20, ['#8ad0ff', '#ffffff', '#ffd23f']); for (let j = 0; j < 3; j++) { const q = Math.min(1, Math.max(0, d)); slotPx(x - 7 + j * 6, 30 - Math.sin(q * Math.PI) * (12 + j * 4), 3, 3, '#ffd23f'); slotPx(x - 7 + j * 6, 30 - Math.sin(q * Math.PI) * (12 + j * 4), 1, 1, '#fff6c8'); } } });
+    if (dash) for (let i = 1; i < 5; i++) slotPx(hx - 8 - i * 7, 22 + (i % 3) * 3, 8, 1, i % 2 ? '#ffffff' : '#ffe08a');
+    slotHero(dash ? 'atk1' : t < 0.3 ? 'idle' : 'win', t > 0.56 ? 2 : 1, hx, 34, now); if (t > 0.6) slotCard(m, 216, 18, slotLerp(8, 28, slotEase(t, 0.6, 0.75)), now);
+  },
+  ss(m, t, now) {   // a wyvern in the night, and a ball of Ki
+    slotSky(0.78, 1, 'NIGHT', now); const come = slotEase(t, 0, 0.25), fly = slotEase(t, 0.46, 0.58), boom = (t - 0.58) / 0.34, wx = slotLerp(270, 176, come), wy = 30 + Math.sin(now / 240) * 2 + (boom > 0 ? Math.min(6, boom * 14) : 0);
+    if (boom < 0.55) { ctx.save(); if (boom > 0) ctx.globalAlpha = Math.max(0, 1 - boom * 1.8); slotMon('024', boom > 0 ? 'hurt' : t > 0.25 ? 'attack' : 'walk', 3, wx, wy, 30, now, 6); ctx.restore(); }
+    if (t > 0.2 && t < 0.46) { const r = Math.round(1 + slotEase(t, 0.2, 0.44) * 6); slotBall(50, 9, r, '#7ac8ff', '#ffffff'); for (let i = 0; i < 8; i++) { const q = (now / 500 + i / 8) % 1, a = i * 0.8; slotPx(50 + Math.cos(a) * 22 * (1 - q), 10 + Math.sin(a) * 14 * (1 - q), 1, 1, '#bfe8ff'); } }
+    if (t >= 0.46 && t < 0.58) { const x = slotLerp(58, 168, fly), y = slotLerp(12, 20, fly); for (let i = 1; i < 6; i++) slotPx(x - i * 7, y - 2 + (i % 2) * 3, 6, 2, i < 3 ? '#bfe8ff' : '#5aa0e8'); slotBall(x, y, 7, '#7ac8ff', '#ffffff'); }
+    if (boom > 0 && boom < 0.12) slotPx(0, 0, SLOTV.w, SLOTV.h, 'rgba(255,255,255,0.75)'); slotBurst(174, 20, boom, 34, 46, ['#ffffff', '#7ac8ff', '#ffd23f', '#ff8a4a']);
+    slotHero(t < 0.46 ? 'cast' : t < 0.62 ? 'atk2' : 'win', t > 0.66 ? 2 : 1, 50, 34, now); if (t > 0.7) slotCard(m, 176, 18, slotLerp(8, 28, slotEase(t, 0.7, 0.82)), now);
+  },
+  sss(m, t, now) {   // the behemoth in the storm: three leaps, three blades of light
+    slotSky(0.8, 1, 'NIGHT', now); slotPx(0, 0, SLOTV.w, SLOTV.h, 'rgba(40,10,60,0.35)'); const rise = slotEase(t, 0.02, 0.24), end = (t - 0.66) / 0.3, shake = t < 0.24 || (t > 0.4 && t < 0.72) ? Math.round(Math.sin(now / 18)) : 0;
+    ctx.save(); ctx.translate(shake, 0); if (end < 0.7) { ctx.save(); if (end > 0) ctx.globalAlpha = Math.max(0, 1 - end * 1.5); slotMon('001', end > 0 ? 'hurt' : t > 0.24 ? 'attack' : 'walk', 3, 182, slotLerp(74, 36, rise) + (end > 0 ? end * 12 : 0), 36, now, 8); ctx.restore(); }
+    for (let i = 0; i < 4; i++) { const at = 0.14 + i * 0.17; if (t > at && t < at + 0.035) { slotPx(0, 0, SLOTV.w, SLOTV.h, 'rgba(200,220,255,0.35)'); slotBolt(60 + i * 44, i + 3, 30); } }
+    let hx = 44, hy = 34, an = 'idle'; for (let i = 0; i < 3; i++) { const a = 0.32 + i * 0.12, q = (t - a) / 0.12; if (q > 0 && q < 1) { hx = i % 2 ? slotLerp(206, 146, q) : slotLerp(i ? 146 : 44, i ? 206 : 206, q); hy = 34 - Math.sin(q * Math.PI) * 18; an = 'atk3'; slotSlash(178, 18, q, ['#ffd23f', '#ff9ae0', '#9fe8ff'][i]); } else if (q >= 1) hx = i % 2 ? 146 : 206; }
+    if (t > 0.7) an = 'win'; for (let i = 0; i < 3; i++) { const a = now / 260 + i * 2.1, s = ['#ffd23f', '#ff9ae0', '#9fe8ff'][i]; slotPx(hx + Math.cos(a) * 13, hy - 16 + Math.sin(a) * 6, 2, 7, s); slotPx(hx + Math.cos(a) * 13, hy - 18 + Math.sin(a) * 6, 1, 2, '#ffffff'); }
+    slotHero(an, t > 0.7 ? 2 : t > 0.44 && t < 0.56 ? 3 : 1, hx, hy, now); slotBurst(182, 18, end, 44, 60, ['#ffffff', '#ffd23f', '#ff6a4a', '#c08aff']); ctx.restore(); if (t > 0.76) slotCard(m, 120, 18, slotLerp(8, 30, slotEase(t, 0.76, 0.88)), now);
+  },
+  god(m, t, now) {   // the sky opens
+    const k = slotEase(t, 0.02, 0.3); slotSky(0.72, 1, 'NIGHT', now); ctx.save(); ctx.globalAlpha = 0.34 * k; slotPx(0, 0, SLOTV.w, SLOTV.h, '#ffcf6a'); for (let i = 0; i < 24; i++) slotPx(i * 10, 0, 10, SLOTV.h, `hsl(${(i * 15 + Math.floor(now / 90) * 6) % 360},85%,66%)`); ctx.restore();
+    const cx = 118, w = Math.round(6 + 34 * k); for (let y = 0; y < 34; y += 2) slotPx(cx - w / 2 - y * 0.35, y, w + y * 0.7, 2, `rgba(255,246,200,${0.6 * k})`); for (let i = 0; i < 22; i++) { const q = (now / 1300 + i * 0.137) % 1; slotPx(cx - 60 + ((i * 53) % 120), 34 - q * 34, i % 3 ? 1 : 2, i % 3 ? 1 : 2, i % 2 ? '#ffe08a' : '#ffffff'); }
+    const down = slotEase(t, 0.14, 0.42), B = typeof goddessBank === 'function' && goddessBank(8); if (B && B.anims.idle) { const e = seqFrame(B.anims.idle[2] || B.anims.idle.find(q => q && q.length), now, true), r = e && B.frames[e[0]]; if (r) { const s = 30 / r[3], y = slotLerp(-34, 0, down) + Math.sin(now / 420); ctx.drawImage(B.canvas, r[0], r[1], r[2], r[3], Math.round(cx - r[2] * s / 2), Math.round(y), r[2] * s, r[3] * s); } }
+    const ox = slotLerp(262, 190, slotEase(t, 0.24, 0.48)); slotMon('omega', t < 0.48 ? 'walk' : t < 0.56 ? 'idle' : 'down', 3, ox, 35, 27, now, 9);
+    const give = slotEase(t, 0.56, 0.76), hx = 52; slotHero(t < 0.56 ? 'idle' : 'win', t < 0.56 ? 1 : 2, hx, 34 - Math.round(give * 3), now); if (t > 0.5) { const x = slotLerp(cx, hx + 26, give), y = slotLerp(20, 17, give) - Math.sin(give * Math.PI) * 6; slotCard(m, x, y, slotLerp(12, 32, give), now); slotBurst(x, y, ((t - 0.74) / 0.26), 40, 54, ['#ffffff', '#ffd23f', '#ff9ae0', '#9fe8ff', '#a8f0b0']); }
+  },
+};
+const slotScene = b => (b >= 9 ? 'god' : b >= 8 ? 'sss' : b >= 7 ? 'ss' : b >= 6 ? 's' : 'low');
+// ---- the strip itself: a dark glass in a chrome and gold rim like the machine's own, film holes along both ends
+function drawSlotStrip(m, now) {
+  const { x, y, w, h } = SLOTV, col = slotShown(m) ? rankSolid(m.best) : '#8ad0ff'; ctx.save();
+  ctx.fillStyle = 'rgba(0,0,0,0.75)'; rrect(ctx, x - 15, y - 5, w + 30, h + 11, 7); ctx.fill(); ctx.fillStyle = cabChrome(ctx, x - 13, y - 4, x + w + 13, y + h + 4); rrect(ctx, x - 13, y - 4, w + 26, h + 8, 6); ctx.fill();
+  ctx.fillStyle = '#0a0614'; rrect(ctx, x - 11, y - 2, w + 22, h + 4, 4); ctx.fill(); ctx.strokeStyle = cabGold(ctx, x, y, x + w, y); ctx.lineWidth = 1; rrect(ctx, x - 13, y - 4, w + 26, h + 8, 6); ctx.stroke();
+  const roll = Math.floor(now / SLOTV.fps) % 7; for (const hx of [x - 8, x + w + 3]) { ctx.save(); ctx.beginPath(); ctx.rect(hx, y - 1, 5, h + 2); ctx.clip(); for (let i = -1; i < 7; i++) { ctx.fillStyle = hexA(col.startsWith('#') ? col : '#ffffff', 0.85); ctx.fillRect(hx, y + i * 7 + roll, 5, 4); } ctx.restore(); }
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); ctx.translate(x, y); ctx.imageSmoothingEnabled = false;
+  try { if (slotShown(m)) SLOT_SCENES[slotScene(m.best)](m, Math.min(1, (m.t - m.stopAt) / SLOTV.show(m.best)), now); else slotWait(m, now); } catch (e) { if (!drawSlotStrip.warned) { drawSlotStrip.warned = true; console.warn('slot strip', e); } }
+  ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fillRect(0, 0, w, 5); ctx.restore();
+}
+// ---- the best win: the card out of the middle reel, its rank and name on plates to both sides
+function drawSlotBest(m, now) {
+  const S = PACHI.screen, C = SLOTV.card, c = slotBest(m), t = m.t - m.stopAt, k = Math.min(1, t / 420), e = 1 - Math.pow(1 - k, 3), cx = VW / 2, s = 0.45 + 0.55 * e + 0.05 * Math.sin(k * Math.PI);
+  ctx.fillStyle = `rgba(6,3,16,${0.68 * k})`; ctx.fillRect(S.x, SLOTV.y + SLOTV.h + 5, S.w, S.y + S.h - SLOTV.y - SLOTV.h - 5);
+  ctx.save(); ctx.beginPath(); ctx.rect(S.x, SLOTV.y + SLOTV.h + 5, S.w, S.h); ctx.clip(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(cx, C.cy, 20, cx, C.cy, 150); g.addColorStop(0, hexA(rankSolid(c.tier), 0.55 * k)); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(cx - 160, C.cy - 110, 320, 220); ctx.restore();
+  ctx.save(); ctx.translate(cx, C.cy + (1 - e) * 20); ctx.scale(s * C.h / 186, s * C.h / 186); drawCardFront(c, -62, -93, 124, 186, now, { sel: true, detail: true }); ctx.restore();   // (drawn at the size its text is laid out for)
+  if (t < 260) return; const a = Math.min(1, (t - 260) / 220), nm = cardName(c), L = wrap(nm, 132, 12).slice(0, 2); ctx.save(); ctx.globalAlpha *= a;
+  // (2026-12-26, the user: "fix sss letter spilling past the reel") both sides stand in the middle of their reel, sx away, and fit its width with their outline
+  const sx = PACHI.reelW + PACHI.reelGap, sw = PACHI.reelW - 14;
+  text('BEST WIN', cx - sx, C.cy - 34, '#ffe9a8', 13); ctx.font = `44px ${FEVER.font}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; const str = RANKS[c.tier], z = Math.min(1, sw / (ctx.measureText(str).width + 8)); ctx.translate(cx - sx, C.cy + 6); ctx.scale(z, z); ctx.strokeStyle = '#10040c'; ctx.lineWidth = 8; ctx.strokeText(str, 0, 0); ctx.fillStyle = rankColor(c.tier, now); ctx.fillText(str, 0, 0); ctx.restore();
+  ctx.save(); ctx.globalAlpha *= a; L.forEach((q, i) => text(q, cx + sx, C.cy - (L.length - 1) * 8 + i * 16 - 6, '#ffffff', fitSize(q, sw, 12, 8))); const n = m.results.length; if (n > 1) text(`best of ${m.all ? m.all.length : n}`, cx + sx, C.cy + L.length * 8 + 10, '#ffe9a8', 8.5); ctx.restore();
+}
+
+;
+// ==== js/evening.js ====
+'use strict';
+// THE NEXT HALF HOUR (2026-12-26, the 30 minute list, part 2: "Keep building first"). After js/trip.js. Numbers are the list's:
+//   R12 a first real boss a few minutes in · R29 a roaming boss at minute 20 · R39 a slime rain at minute 12 (once a day each)
+//   R15 the dog comes home at minute 8 · R19 OmegaKingX walks past · R24 the hunt chest · R25 "so close" before leaving · R41 the wish card
+//   R36 gentler foes after two falls · R37 try a lost fight again at once · R46 one card short · R52 the dog digs · R69 less on a new screen
+//   R76 falling costs nothing in the first hour
+// The day's things sit on pr.tonight (stay.js): boss, rain, dig, chest, close. In a friend's game only the host gets them.
+const EVE = { quiet: 0, chest: 60, chestMax: 3, col: '#ffd27a' };
+// (a world open to visitors with nobody in it is still your own: 2026-12-26)
+const eveShared = g => !!(g.net && (g.net.role === 'guest' || g.net.oraid || Object.keys(g.net.guests || {}).length));
+const eveCalm = g => { const w = g.world, p = w.player; return tripOut(g) && w.overworld && !w.interior && !g.menu && !p.dead && !p.driving && !p.duelLive && !g.omg && !g.invChamp && !g.levelFx && !g.goalCard && !g.banner && !eveShared(g); };
+const eveMark = m => { m.eve = true; return m; };
+
+// ---- R12, R29: the bosses that find you. A big one of the area's own kind, with a name; it drops a sure card and gear
+const EVE_NAMES = ['Old Mossback', 'Grumbling Tor', 'Lady Bramble', 'Big Hush', 'The Lost King', 'Sleepless Ode', 'Copper Maw'];
+function eveBoss(g, big) {
+  const w = g.world, s = eventSpot(w, 120, 190); if (!s) return null; const { R, pool, rank } = zoneMobs(w, regionAt(w.player.x)); if (!pool.length) return null;
+  const sp = pool.slice().sort((a, b) => SPECIES[b].hp - SPECIES[a].hp)[Math.floor(Math.random() * Math.min(3, pool.length))], m = eveMark(makeMonster(sp, rank, s.x, s.y));
+  Object.assign(m, { region: R.zone, area: R.key, home: { x: s.x, y: s.y }, heavy: true, aggro: true, scale: (m.scale || 1) * (big ? 1.9 : 1.6), label: EVE_NAMES[(jrnDay() + (big ? 3 : 0)) % EVE_NAMES.length], eveBoss: big ? 2 : 1 });
+  m.maxHp = m.hp = Math.round(m.maxHp * (big ? 9 : 4)); m.atk *= big ? 1.25 : 0.9; w.actors.push(m); w.rings.push({ x: m.x, y: m.y, r: 40, t: 0, col: EVE.col }, { x: m.x, y: m.y, r: 24, t: -140, col: '#ffffff' }); w.shake = Math.max(w.shake || 0, 2);
+  g.banner = { kind: 'event', title: `✦ ${m.label} ✦`, sub: big ? 'It has been looking for you. A sure A card or better' : 'Your first real boss. Dodge, then strike!', t: 0, dur: 3600 }; try { fgoalChime([392, 330, 262]); } catch (e) {} return m;
+}
+function eveBossLoot(g, m) {
+  const big = m.eveBoss === 2, pr = g.profile, w = g.world, c = makeCard(m.sp, Math.max(big ? 5 : 4, m.tier || 0)), q = makeGear(pick(GEAR_SLOTS), Math.min(9, (m.tier || 0) + (big ? 2 : 1)), pr.cls);
+  w.drops.push({ kind: 'card', item: c, x: m.x - 8, y: m.y, keep: true }, { kind: 'gear', item: q, x: m.x + 8, y: m.y, keep: true }); pr.coins = (pr.coins || 0) + (big ? 5 : 3); pr.gold = (pr.gold || 0) + (big ? 1500 : 500);
+  g.toast(`${m.label} falls! +${big ? 5 : 3} summon coins · +${big ? '1,500' : 500} G`, EVE.col);
+}
+// ---- R39: slimes fall out of a clear sky, each with a little gold and now and then a coin
+function eveRain(g) {
+  const w = g.world, { R, rank } = zoneMobs(w, regionAt(w.player.x)); let n = 0;
+  for (let i = 0; i < 16; i++) { const s = eventSpot(w, 40, 170); if (!s) continue; const m = eveMark(makeMonster('006', Math.max(0, rank - 1), s.x, s.y)); Object.assign(m, { region: R.zone, area: R.key, home: { ...s }, z: 130 + i * 22, vz: 0, state: 'air', juggled: 99, eveSlime: true, atk: m.atk * 0.2, spell: null }); w.actors.push(m); n++; }
+  if (n) { g.banner = { kind: 'event', title: '✦ SLIME RAIN ✦', sub: 'They are full of gold. Catch them all!', t: 0, dur: 3000 }; try { fgoalChime([784, 659, 784, 880]); } catch (e) {} } return n;
+}
+// ---- R19: OmegaKingX walks past a new hero, once. Only a figure, never a fight
+function eveCameoDraw(w, now) {
+  const g = window.GAME, C = g && g.eveCam; if (!C || C.w !== w) return; const t = now - C.t0, p = w.player, walk = Math.min(1, t / 4200), x = C.x0 + (1 - walk) * 130, y = C.y0, up = t > 8200 ? (t - 8200) / 900 : 0;
+  if (t > 9200) { g.eveCam = null; return; } ctx.save(); ctx.fillStyle = 'rgba(0,0,0,0.25)'; if (!up) { ctx.beginPath(); ctx.ellipse(x, y, 9, 3, 0, 0, 7); ctx.fill(); } slotMon('omega', walk < 1 ? 'walk' : 'idle', walk < 1 ? 3 : 2, x, y - up * up * 260, 34, now, 9); ctx.restore();
+  if (t > 4300 && t < 8200) worldTag([['OmegaKingX', '#ffd23f', 8], ['You are still small. Come find me when you are strong.', '#ffffff', 8]], x, y - 48);
+}
+{ const base = drawSideShrines; drawSideShrines = (w, now, items) => { const r = base(w, now, items), g = window.GAME; if (g && g.eveCam && g.eveCam.w === w) items.push({ y: g.eveCam.y0 + 1, draw: () => eveCameoDraw(w, performance.now()) }); return r; }; }
+// ---- R52: the dog noses about and digs something up, every 7 minutes of walking outdoors
+function eveDig(g) {
+  const w = g.world, d = w.actors.find(a => a.ally && a.owner === w.player && a.pet && !a.heroPartner && !a.dead); if (!d) return false;
+  const r = Math.random(), z = Math.max(0, w.region != null && REGIONS[w.region] ? REGIONS[w.region].zone : 0), at = { x: d.x + 6, y: d.y + 2, keep: true };
+  if (r < 0.4) { const id = dropSeed(z); w.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, ...at }); } else if (r < 0.75) w.drops.push({ kind: 'goods', item: makeGoods(z + 1), ...at }); else if (r < 0.93) w.drops.push({ kind: 'coin', item: { tier: 9 }, ...at }); else w.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.min(9, z + 2), g.profile.cls), ...at });
+  for (let i = 0; i < 8; i++) w.particles.push({ x: d.x + rand(-5, 9), y: d.y, vx: rand(-30, 30), vy: -rand(20, 60), t: 0, life: 450, col: '#8a5a30' }); floatText(w, d.x, d.y - 26, 'Dug something up!', '#ffe9a8', 8); return true;
+}
+// ---- R24: THE HUNT CHEST fills with every kill, sixty to a chest, three chests a day
+const eveChest = pr => { const J = jrnRec(pr); J.chest = J.chest || { n: 0, got: 0 }; return J.chest; };
+function eveKill(g, m) {
+  if (!m || m.ally || m.pet || m.dummy) return; const pr = g.profile, w = g.world;
+  if (m.eveBoss) eveBossLoot(g, m); if (m.eveSlime) { pr.gold = (pr.gold || 0) + 40 + 10 * (m.tier || 0); if (Math.random() < 0.12) w.drops.push({ kind: 'coin', item: { tier: 9 }, x: m.x, y: m.y }); }
+  if (!tripOut(g)) return; const C = eveChest(pr); if (C.got >= EVE.chestMax) return; C.n++; if (C.n < EVE.chest) return; C.n = 0; C.got++;
+  const t = Math.min(9, 3 + C.got + Math.floor((pr.lv || 1) / 40)), c = gachaRoll(); c.tier = Math.max(c.tier, t); w.drops.push({ kind: 'card', item: c, x: m.x, y: m.y, keep: true }); pr.coins = (pr.coins || 0) + 2; pr.souls = (pr.souls || 0) + 25;
+  w.rings.push({ x: m.x, y: m.y, r: 30, t: 0, col: EVE.col }); try { fgoalChime(JRN.notes); } catch (e) {} g.toast(`Hunt chest open! A rank ${RANKS[c.tier]} card, +2 coins, +25 Souls${C.got < EVE.chestMax ? '' : ' · that was the last one today'}`, EVE.col);
+}
+{ const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) { const out = base.call(this, game, w, m, ...r); try { if (!stayGuest(game)) { eveKill(game, m); wishKill(game, w, m); } } catch (e) { console.warn('evening kill', e); } return out; }; }
+
+// ---- R41: THE WISH CARD. Choose one monster card; it turns up in summons (about 1 card in 40, a little more with every ten without it) and
+// its monster drops it four times as often. When it comes, wish again. pr.wish = { sp, n }
+const WISH = { base: 0.025, step: 0.01, max: 0.2, drop: 4 };
+const wishHas = (pr, sp) => setOwned(pr).has(sp);
+{ const base = summon; summon = function (game, m, n, ...a) {
+  const W = game.profile && game.profile.wish; if (!W || !SPECIES[W.sp]) return base.call(this, game, m, n, ...a); const roll = gachaRoll, p = Math.min(WISH.max, WISH.base + WISH.step * (W.n || 0)); let hitIt = false, k = 0;
+  gachaRoll = () => { const c = roll(); if (k++ < n && !hitIt && Math.random() < p) { c.sp = W.sp; hitIt = true; } return c; };
+  let r; try { r = base.call(this, game, m, n, ...a); } finally { gachaRoll = roll; }
+  if (m && m.results) { const got = (m.all || m.results).some(c => c.sp === W.sp); if (got) { game.profile.wish = null; game.profile.wishGot = (game.profile.wishGot || 0) + 1; game.toast(`Your wish came true: ${SPECIES[W.sp].name}!`, '#ff9ae0'); } else W.n = (W.n || 0) + Math.max(1, Math.floor(n / 10)); game.save(); }
+  return r;
+}; }
+function wishKill(g, w, m) { const W = g.profile.wish; if (W && m && m.sp === W.sp && !m.ally && Math.random() < CARD_DROP(m.tier) * (WISH.drop - 1)) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier)), x: m.x, y: m.y, keep: true }); }
+{ const base = GAME.pickup; GAME.pickup = function (d, ...r) { const out = base.call(this, d, ...r), W = this.profile && this.profile.wish; if (W && d && d.kind === 'card' && d.item && d.item.sp === W.sp) { this.profile.wish = null; this.toast(`Your wish came true: ${SPECIES[W.sp].name}!`, '#ff9ae0'); this.save(); } return out; }; }
+const wishPool = pr => { const own = setOwned(pr), L = []; for (let z = 0; z < ZONES.length; z++) for (const sp of setMobs(z)) if (SPECIES[sp].spell && !L.some(q => q.sp === sp)) L.push({ sp, z, own: own.has(sp) }); return L.sort((a, b) => a.own - b.own || a.z - b.z); };
+const wishMenu = back => ({ type: 'wish', L: wishPool(GAME.profile), cur: 0, page: 0, t: 0, back });
+const wishCell = i => ({ x: 44 + (i % 6) * 93, y: 74 + Math.floor(i / 6) * 118, w: 87, h: 112 }), WISH_PG = d => ({ x: VW / 2 + (d < 0 ? -92 : 52), y: 316, w: 40, h: 20 });
+MAIN_MENU_UPDATE.wish = (g, m, dt) => {
+  m.t += dt; const k = navInput(), n = m.L.length, pages = Math.ceil(n / 12); if (m.t < 250) return; if (k.back) { g.closeMenu(); return; }
+  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n; if (k.u) m.cur = Math.max(0, m.cur - 6); if (k.d) m.cur = Math.min(n - 1, m.cur + 6); if (k.l || k.r || k.u || k.d) m.page = Math.floor(m.cur / 12);
+  for (const d of [-1, 1]) { const B = WISH_PG(d); if (clicked(B.x, B.y, B.w, B.h)) { m.page = (m.page + pages + d) % pages; m.cur = m.page * 12; mouse.click = false; return; } }
+  const take = i => { const Q = m.L[i]; if (!Q) return; mouse.click = false; g.profile.wish = { sp: Q.sp, n: 0 }; g.save(); g.closeMenu(); g.toast(`You wished for ${SPECIES[Q.sp].name}. Summons and ${ZONES[Q.z].name} may answer`, '#ff9ae0'); try { fgoalChime([659, 784, 1047]); } catch (e) {} };
+  for (let i = 0; i < 12; i++) { const B = wishCell(i); if (clicked(B.x, B.y, B.w, B.h)) return take(m.page * 12 + i); } if (k.ok) take(m.cur);
+};
+MAIN_MENU_DRAW.wish = (g, m, now) => {
+  const pr = g.profile, W = pr.wish, pages = Math.ceil(m.L.length / 12); ctx.fillStyle = 'rgba(8,5,18,0.93)'; ctx.fillRect(0, 0, VW, VH); goldTitle('MAKE A WISH', VW / 2, 24, 15, now); const s = W ? `Now wishing for ${SPECIES[W.sp].name}. Pick another to change it.` : 'Pick one card. It comes up more in summons, and its monster drops it 4 times as often.'; text(s, VW / 2, 46, '#ffffff', fitSize(s, VW - 60, 8.5, 7.5));
+  m.L.slice(m.page * 12, m.page * 12 + 12).forEach((Q, i) => { const B = wishCell(i), on = m.page * 12 + i === m.cur, mine = W && W.sp === Q.sp; rgPlate(B.x, B.y, B.w, B.h, mine ? '#ff9ae0' : on ? '#ffd23f' : 'rgba(150,130,230,0.5)', on ? '#4a3a78' : '#2a2244', '#120f22'); monsterPreview(Q.sp, B.x + 12, B.y + 10, B.w - 24, 62, 0, now, 'idle', 2); const nm = SPECIES[Q.sp].name; text(nm, B.x + B.w / 2, B.y + 84, '#ffffff', fitSize(nm, B.w - 8, 8, 7)); text(Q.own ? 'owned' : ZONES[Q.z].name, B.x + B.w / 2, B.y + 99, Q.own ? '#c9c1a8' : '#9fd8ff', fitSize(ZONES[Q.z].name, B.w - 8, 7.5, 7)); });
+  for (const d of [-1, 1]) { const B = WISH_PG(d); rgPlate(B.x, B.y, B.w, B.h, 'rgba(170,150,255,0.8)', '#3a3258', '#1a1530'); text(d < 0 ? '◀' : '▶', B.x + B.w / 2, B.y + 10.5, '#ffffff', 9); } text(`${m.page + 1} / ${pages}`, VW / 2, 326, '#ffffff', 8.5);
+};
+pauseRowAdd({ id: 'wish', title: 'WISH CARD', sub: 'Pick a card you want: it comes to you more often', col: '#ff9ae0' }, [{ after: 'rank' }, { after: 'journal' }]);
+{ const up = updatePause; updatePause = (game, m, dt) => { if (!m.view) { const i = pauseRowIdx('wish'); if (i >= 0) { const B = PAUSE_BTN(i), k = navInput(); if ((m.cur === i && k.ok) || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; game.closeMenu(); game.openMenu(wishMenu()); return; } } } return up(game, m, dt); }; }
+
+// ---- R36, R76: falls. Two within ten minutes and foes hit 30% softer for the next eight; in a hero's first hour a fall wears no gear
+const SOFT = { ms: 480000, k: 0.7, span: 600000 };
+function eveFall(g) { const L = g.eveFalls = (g.eveFalls || []).filter(t => performance.now() - t < SOFT.span); L.push(performance.now()); if (L.length >= 2) { g.eveSoft = performance.now() + SOFT.ms; L.length = 0; g.toast('Take a breath. Foes hit softer for a while', '#a8f0b0'); } }
+{ const base = dealDamage; dealDamage = (world, att, def, opts, ...r) => { const g = window.GAME; if (def && g && g.eveSoft > performance.now() && g.world === world && def === world.player && att && att.kind === 'monster' && !att.ally && opts && opts.base) opts = { ...opts, base: opts.base * SOFT.k }; return base(world, att, def, opts, ...r); }; }
+{ const base = gearLossOnDeath; gearLossOnDeath = (game, ...a) => (stayNew(game.profile) ? game.toast('A fall costs you nothing in your first hour', '#a8f0b0') : base(game, ...a)); }
+
+// ---- R37: LOST A FIGHT? AGAIN, AT ONCE. A raid, a tower floor or a black hole that threw you out can be tried again from where you stand
+{ const watch = (g, w0, name, again) => { const w = g.world; if (!w || !w.onPlayerDown || w === w0) return; const od = w.onPlayerDown; w.onPlayerDown = (...a) => { const r = od(...a); if (!netShared(g)) g.eveRetry = { name, again, at: performance.now() }; return r; }; };
+  const er = enterRaid; enterRaid = (g, R, ...a) => { const w0 = g.world, r = er(g, R, ...a); if (R && !(g.world.rift && g.world.rift.echo)) watch(g, w0, R.name, () => enterRaid(g, R)); return r; };
+  const et = enterTower; enterTower = (g, f, ...a) => { const w0 = g.world, r = et(g, f, ...a); watch(g, w0, `the Abyss Tower, floor ${(g.world.rift && g.world.rift.floor) || f}`, () => enterTower(g, f)); return r; };
+  const ec = enterCave; enterCave = (g, c, ...a) => { const w0 = g.world, r = ec(g, c, ...a); watch(g, w0, 'the black hole', () => { const L = g.world.caves || []; if (L.includes(c)) enterCave(g, c); else g.toast('That black hole has closed', '#c9c1a8'); }); return r; }; }
+function eveRetryTick(g) {
+  const Q = g.eveRetry, w = g.world, p = w.player; if (!Q) return; if (performance.now() - Q.at > 30000) { g.eveRetry = null; return; }
+  if (!w.overworld || w.interior || g.menu || !p || p.dead || p.hp <= 0 || w.reviveT > 0 || g.levelFx || ZASK.cur || performance.now() - Q.at < 1200) return;
+  g.eveRetry = null; zAsk({ title: 'TRY AGAIN?', name: Q.name, lines: ['You start with full health.'], yes: 'AGAIN', no: 'NOT NOW', onYes: () => { p.hp = p.maxHp; p.mp = p.maxMp; Q.again(); } });
+}
+
+// ---- R46: one card short of a zone's set: said once a day
+const eveShort = pr => { const own = setOwned(pr); let best = null; SETS.bonus.forEach((B, z) => { if (pr.sets && pr.sets[z]) return; const miss = setMobs(z).filter(id => !own.has(id)); if (miss.length && miss.length <= 2 && (!best || miss.length < best.miss.length)) best = { B, z, miss }; }); return best; };
+// ---- R25: SO CLOSE. Leaving with something nearly done names it, once a day: up to three lines, and SAVE & EXIT is as easy as STAY
+function eveClose(g) {
+  const pr = g.profile, L = [], J = jrnRec(pr), S = JRN.steps[J.got], C = J.chest, need = expNeed(pr.lv || 1);
+  if (S && S.m * 60000 - J.ms < 150000 && S.m * 60000 > J.ms) { const s = Math.ceil((S.m * 60000 - J.ms) / 1000); L.push([`Next gift in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}: ${S.name}`, '#ffe08a']); }
+  if ((pr.lv || 1) < MAX_LV && pr.exp / need >= 0.85) L.push([`Level ${pr.lv + 1} is ${Math.max(1, Math.round((1 - pr.exp / need) * 100))}% away`, '#a8f0b0']);
+  if (pr.goal3) { const Q = goal3Of(pr.goal3.id); if (Q && pr.goal3.have / Q.need >= 0.6) L.push([`${Q.t}: ${pr.goal3.have} of ${Q.need} done`, Q.col]); } if (C && C.n >= EVE.chest * 0.8) L.push([`The hunt chest needs ${EVE.chest - C.n} more kills`, EVE.col]);
+  const Z = eveShort(pr); if (Z && Z.miss.length === 1) L.push([`One card short of the ${Z.B.name}: ${SPECIES[Z.miss[0]].name}`, '#9fd8ff']); return L.slice(0, 3);
+}
+const CLOSE_BOX = { x: 150, y: 96, w: 340, h: 164 }, closeBtn = i => ({ x: VW / 2 - 124 + i * 130, y: CLOSE_BOX.y + 124, w: 118, h: 24 });
+{ const bt = GAME.backToTitle; GAME.backToTitle = function (...a) {
+  const pr = this.profile, w = this.world; if (!pr || this.scene === 'title' || this.net || this.eveLeave || !w || jrnRec(pr).close || pr.tuckedIn > Date.now() - 5000) return bt.apply(this, a); let L = []; try { L = eveClose(this); } catch (e) {} if (!L.length) return bt.apply(this, a);
+  jrnRec(pr).close = 1; this.menu = { type: 'soclose', L, cur: 0, t: 0, back: this.menu, go: () => { this.eveLeave = true; try { this.save(); this.saved = pr; bt.apply(this, a); } finally { this.eveLeave = false; } } };
+}; }
+MAIN_MENU_UPDATE.soclose = (g, m, dt) => { m.t += dt; if (m.t < 350) return; const k = navInput(), stay = () => { mouse.click = false; if (g.scene === 'hub') { g.closeMenu(); g.goAdventure(); } else g.closeMenu(); }; if (k.l || k.r) m.cur ^= 1; if (k.back) return stay(); for (let i = 0; i < 2; i++) { const B = closeBtn(i); if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; return i ? m.go() : stay(); } } if (k.ok) (m.cur ? m.go() : stay()); };
+MAIN_MENU_DRAW.soclose = (g, m, now) => { const B = CLOSE_BOX; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); drawIronFrame(B); drawSlatePage({ x: B.x + 8, y: B.y + 8, w: B.w - 16, h: B.h - 16 }); goldTitle('SO CLOSE', VW / 2, B.y + 26, 14, now); text('It all waits for you, tonight or tomorrow.', VW / 2, B.y + 46, '#ffffff', 8); m.L.forEach(([s, c], i) => text(s, VW / 2, B.y + 66 + i * 17, c, fitSize(s, B.w - 40, 9, 7.5))); ['STAY A LITTLE', 'SAVE & EXIT'].forEach((s, i) => popupButton({ ...closeBtn(i), label: s, primary: m.cur === i, on: m.cur === i, col: '#ffd27a' }, now)); };
+
+// ---- R69: a new hero's first ten minutes: no event ticker and no item belt with one kind of potion in it
+const eveBare = g => !!(g && g.profile && g.profile.firstDay && (g.profile.playMs || 0) < 600000 && g.scene === 'world');
+{ const base = gevHud; gevHud = (game, now, ...a) => (eveBare(game) ? undefined : base(game, now, ...a)); }
+{ const base = drawItemBelt; drawItemBelt = (game, now, ...a) => (eveBare(game) ? undefined : base(game, now, ...a)); }
+
+// ---- the evening's clock, once a second in the world
+function eveTick(g) {
+  const pr = g.profile, w = g.world; if (!w || !w.player || stayGuest(g)) return; eveRetryTick(g); if (w.overworld && w.reviveT > 0 && !g.eveDown) { g.eveDown = true; eveFall(g); } else if (!(w.reviveT > 0)) g.eveDown = false;
+  if (!eveCalm(g) || w.event || w.actors.some(a => a.eve && !a.dead)) return; const J = jrnRec(pr), fresh = stayNew(pr), ready = !pr.firstDay || pr.firstDay.step === 'done', ms = pr.playMs || 0; if (!ready) return;
+  if (EVE.quiet > performance.now()) return; const did = () => { EVE.quiet = performance.now() + 60000; g.save(); };
+  if (fresh && ms > 240000 && !pr.firstDay.boss) { if (eveBoss(g, false)) { pr.firstDay.boss = 1; did(); } return; }
+  if (fresh && ms > 360000 && !pr.firstDay.cameo) { pr.firstDay.cameo = 1; const s = findOpen(w, w.player.x + 46, w.player.y - 26); g.eveCam = { w, t0: performance.now(), x0: s.x, y0: s.y }; did(); return; }
+  if (fresh && ms > 480000 && !pr.pet && !pr.firstDay.dog && petsOf(pr).length < PET_MAX) { pr.firstDay.dog = 1; const F = farmer(pr); F.sk = F.sk || {}; F.sk.hound = Math.max(1, F.sk.hound || 0); adoptPet(g); did(); return; }
+  if (J.ms > 720000 && !J.rain) { if (eveRain(g)) { J.rain = 1; did(); } return; } if (J.ms > 1200000 && !J.boss) { if (eveBoss(g, true)) { J.boss = 1; did(); } return; }
+  if (pr.pet && (J.dig || 0) + 420000 < J.ms) { if (eveDig(g)) { J.dig = J.ms; did(); } return; } if (!J.short && J.ms > 120000) { J.short = 1; const Z = eveShort(pr); if (Z) g.toast(`${Z.miss.length === 1 ? 'One card' : 'Two cards'} short of the ${Z.B.name}: ${Z.miss.map(id => SPECIES[id].name).join(', ')}`, '#9fd8ff'); }
+}
+setInterval(() => { try { const g = window.GAME; if (g && g.profile && g.scene === 'world') eveTick(g); } catch (e) { if (!eveTick.warned) { eveTick.warned = true; console.warn('evening', e); } } }, 1000);
+
+;
+// ==== js/hunt.js ====
+'use strict';
+// FIGHTS AND CARDS (2026-12-26, the 30 minute list, part 3: "Fights and cards"). After js/evening.js.
+//   R35 AUTO        the hero hunts by itself: the ⚔ AUTO button (or ;). Any step of your own takes over; it rests after 5 minutes untouched
+//   R34 TRICKS      each area has one trick of its own today: hoppers leap, splitters split, poppers go off after they fall, blinkers vanish
+//   R40 POCKET      a five-minute dungeon: three rooms, a power after each, a boss. Pause menu, three full prizes a day
+//   R43 MASTERY     a card grows the more you cast it: ten levels, +2% power each, for every card of that kind (pr.cardUse)
+//   R45 ALBUM       a sticker for every card you ever owned, prizes for every ten (pr.album). Pause menu
+//   R42 ON LOAN     after ten minutes of play, once a day: borrow one of three SSS+ cards for ten minutes (it sits on Q)
+const huntPause = (id, title, sub, col, after, open) => { pauseRowAdd({ id, title, sub, col }, [{ after }, { after: 'journal' }]); const up = updatePause; updatePause = (game, m, dt) => { if (!m.view) { const i = pauseRowIdx(id); if (i >= 0) { const B = PAUSE_BTN(i), k = navInput(); if ((m.cur === i && k.ok) || clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; game.closeMenu(); open(game); return; } } } return up(game, m, dt); }; };
+
+// ==== R35: AUTO
+const AUTO = { on: false, box: { x: 83, y: VH - 42, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0 };
+const autoOk = g => tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
+const autoFoe = (w, p) => { let b = null, bd = AUTO.see; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || (a.guardian && !a.chasing)) continue; const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.chasing ? 0.7 : 1); if (d < bd) { bd = d; b = a; } } return b; };
+const autoLoot = (w, p) => { let b = null, bd = 130; for (const d of w.drops || []) { if (d.taken || !['card', 'gear', 'coin', 'item'].includes(d.kind)) continue; const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < bd) { bd = k; b = d; } } return b; };
+function autoSet(g, on, why) { AUTO.on = on; AUTO.D = {}; AUTO.lost = 0; if (why) g.toast(why, on ? '#a8f0b0' : '#c9c1a8'); }
+function autoInput(g, w, p, inp, dt) {
+  // (your own hands first: any step, blow or card of yours plays as it is)
+  if (inp.mx || inp.my || inp.atk || inp.fusion || inp.block || (inp.spell && inp.spell.some(Boolean))) return inp;
+  if (performance.now() - STAY.at > AUTO.idle) { autoSet(g, false, 'AUTO is resting: five minutes with nobody at the keys'); return inp; }
+  AUTO.pot -= dt; AUTO.cast -= dt; if (p.hp < p.maxHp * AUTO.low && AUTO.pot <= 0) { AUTO.pot = 4000; const q = quickPotion(g.profile); if (q) useBeltEntry(g, q); else if (p.hp < p.maxHp * 0.2) { autoSet(g, false, 'AUTO stopped: you are hurt and out of potions'); return inp; } }
+  const C = CLASSES[g.profile.cls] || {}, far = C.style === 'mage' || C.style === 'bow' ? 95 : 26, foe = autoFoe(w, p), loot = autoLoot(w, p), fd = foe ? Math.hypot(foe.x - p.x, foe.y - p.y) : 1e9, out = { ...inp, spell: [false, false, false] };
+  const T0 = loot && fd > 70 ? loot : foe; if (!T0) { AUTO.lost += dt; if (AUTO.lost > 6000) { AUTO.lost = 0; g.toast('AUTO sees no monsters: walk on a little', '#c9c1a8'); } return inp; } AUTO.lost = 0;
+  const dx = T0.x - p.x, dy = T0.y - p.y, d = Math.hypot(dx, dy);
+  if (T0 !== foe || d > far || Math.abs(dy) > (far > 50 ? 40 : 16)) { const q = d > 40 ? invPathDir(w, p, T0, AUTO.D) : { x: Math.abs(dx) > 5 ? Math.sign(dx) : 0, y: Math.abs(dy) > 5 ? Math.sign(dy) : 0 }; out.mx = q.x; out.my = q.y; }
+  if (T0 === foe && d < far + 8) { p.dir = dirTo(dx, dy); out.atk = Math.floor(performance.now() / 90) % 2 === 0; }
+  if (foe && fd < 130 && AUTO.cast <= 0) for (let i = 0; i < 3; i++) { const s = p.spells[i]; if (s && !(p.cds[i] > 0) && p.mp >= s.mp + p.maxMp * 0.1) { out.spell = [i === 0, i === 1, i === 2]; p.dir = dirTo(foe.x - p.x, foe.y - p.y); AUTO.cast = 900; break; } }
+  return out;
+}
+{ const base = stepWorld; stepWorld = (w, dt, inputFor) => { const g = window.GAME; if (!AUTO.on || !g || w !== g.world || !autoOk(g)) return base(w, dt, inputFor); return base(w, dt, a => (a === w.player && a.duelLive !== true ? autoInput(g, w, a, inputFor(a) || NO_INPUT, dt) : inputFor(a))); }; }
+function autoDraw(g, now) { const B = AUTO.box, on = AUTO.on; rgPlate(B.x, B.y, B.w, B.h, on ? '#8fffb0' : 'rgba(232,190,100,0.75)', on ? '#1c6a3a' : '#3a2a1c', on ? '#0e3a20' : '#1a120a'); text('⚔ AUTO', B.x + B.w / 2, B.y + 9, '#ffffff', 8); text(on ? 'ON' : TOUCH.on ? 'OFF' : 'OFF [;]', B.x + B.w / 2, B.y + 18, on ? '#b8ffd0' : '#e8d8b8', 7); }
+const autoShown = g => !!(g && g.profile && g.scene === 'world' && !g.menu && g.world && tripOut(g) && !eveBare(g) && !(g.net && g.net.role === 'guest'));
+
+// ==== R34: TRICKS. One in five common monsters of an area plays the area's trick of the day (none in some areas)
+const TRICK = { chance: 0.2, minLv: 4, kinds: { hopper: ['Hopping', 'Hoppers leap at you. Step aside, then strike'], splitter: ['Splitting', 'Splitters break into two small ones when they fall'], popper: ['Popping', 'Poppers go off a moment after they fall. Step back!'], blinker: ['Blinking', 'Blinkers vanish when hurt and turn up behind you'] }, order: ['hopper', null, 'splitter', 'popper', null, 'blinker'] };
+const trickOf = i => TRICK.order[(((i * 7 + jrnDay()) % TRICK.order.length) + TRICK.order.length) % TRICK.order.length];
+function trickRoll(g, w, m) {
+  if (m.trick !== undefined) return m.trick; m.trick = null; const i = regionIndexAt(m.x);
+  if ((g.profile.lv || 1) < TRICK.minLv || m.boss || m.ally || m.pet || m.miniBoss || m.guardian || m.eve || m.shiny || m.giant || m.elite || m.horde || m.hunter || m.animalBody || m.dummy || m.netOf || m.foeRole || m.fcRoll || m.bsTag || inTown(m.x) || i < 0) return null;
+  const k = trickOf(i); if (k && Math.random() < TRICK.chance) { m.trick = k; m.label = `${TRICK.kinds[k][0]} ${(SPECIES[m.sp] || {}).name || 'Monster'}`; } return m.trick;
+}
+{ const base = monsterAI; monsterAI = (world, m, dt) => {
+  const g = window.GAME; if (g && g.world === world && world.overworld && !world.interior && !stayGuest(g)) {
+    const k = trickRoll(g, world, m), p = world.player;
+    if (k && p && !p.dead) { const d = Math.hypot(p.x - m.x, p.y - m.y);
+      if (d < 150 && !(g.profile.trickSeen || {})[k] && !p.duelLive) { (g.profile.trickSeen = g.profile.trickSeen || {})[k] = 1; g.toast(TRICK.kinds[k][1], '#ffd0a0'); }
+      if (k === 'hopper') {
+        if (m.hop) { m.hop.t += dt; const H = m.hop, q = Math.min(1, (H.t - 420) / 480); if (H.t < 420) { m.vx = m.vy = 0; return; } const x = H.x0 + (H.x1 - H.x0) * q, y = H.y0 + (H.y1 - H.y0) * q; if (!world.blocked(x, y, m)) { m.x = x; m.y = y; } m.z = Math.sin(q * Math.PI) * 34; if (q >= 1) { m.z = 0; m.hop = null; m.hopT = rand(3200, 5200); world.rings.push({ x: m.x, y: m.y, r: 24, t: 0, col: '#ffb070' }); if (Math.hypot(p.x - m.x, (p.y - m.y) * 1.3) < 24 && !(p.z > 6)) dealDamage(world, m, p, { base: m.atk * 1.2, push: 60 }); } return; }
+        m.hopT = (m.hopT == null ? rand(800, 2600) : m.hopT) - dt; if (m.hopT <= 0 && d > 34 && d < 120 && m.state === 'free' && !(m.stun > 0)) { m.hop = { t: 0, x0: m.x, y0: m.y, x1: p.x, y1: p.y }; world.rings.push({ x: p.x, y: p.y, r: 24, t: -200, col: '#ff7050' }); return; }
+      }
+      if (k === 'blinker') { m.blT = (m.blT || 0) - dt; if (m.blHp == null) m.blHp = m.hp; if (m.hp < m.blHp - m.maxHp * 0.2 && m.blT <= 0 && m.state !== 'air' && m.hp > 0) { const v = DV[p.dir] || [0, 1], q = findOpen(world, p.x - v[0] * 34, p.y - v[1] * 30); world.rings.push({ x: m.x, y: m.y, r: 16, t: 0, col: '#c8a0ff' }, { x: q.x, y: q.y, r: 16, t: 0, col: '#c8a0ff' }); m.x = q.x; m.y = q.y; m.blT = 3500; m.stun = Math.max(m.stun || 0, 350); } m.blHp = Math.min(m.blHp, m.hp); }
+    } }
+  return base(world, m, dt);
+}; }
+function trickKill(g, w, m) {
+  if (m.trick === 'splitter') for (const s of [-1, 1]) { const q = findOpen(w, m.x + s * 14, m.y + 2), c = makeMonster(m.sp, m.tier || 0, q.x, q.y); Object.assign(c, { region: m.region, area: m.area, home: { x: q.x, y: q.y }, trick: null, foeRole: null, fcRoll: false, scale: (m.scale || 1) * 0.65, label: `Small ${(SPECIES[m.sp] || {}).name || ''}`, invuln: 350, noDrop: true }); c.maxHp = c.hp = Math.max(1, Math.round(c.maxHp * 0.3)); c.atk *= 0.5; w.actors.push(c); w.rings.push({ x: q.x, y: q.y, r: 12, t: 0, col: '#a8f0b0' }); }
+  if (m.trick === 'popper') { const x = m.x, y = m.y, atk = m.atk, R = 42; for (let i = 0; i < 3; i++) w.rings.push({ x, y, r: R, t: -i * 280, col: i === 2 ? '#ff4030' : '#ffb040' }); w.timers.push({ t: 900, fn: () => { const p = w.player; for (let i = 0; i < 18; i++) { const a = i / 18 * 6.283; w.particles.push({ x, y: y - 6, vx: Math.cos(a) * 90, vy: Math.sin(a) * 60 - 30, t: 0, life: 420, col: i % 2 ? '#ffb040' : '#ff5030' }); } w.shake = Math.max(w.shake || 0, 2); if (p && !p.dead && Math.hypot(p.x - x, (p.y - y) * 1.3) < R) dealDamage(w, m, p, { base: atk * 1.5, push: 90 }); } }); }
+}
+
+// ==== R40: THE POCKET DUNGEON, on the Survival Rift's world (rifts.js) like the Tower, with w.rift.pocket set
+const PKT = { ms: 300000, rooms: 3, each: 7, prizes: 3, col: '#9fe8ff', tint: '#2a5a7a' };
+const pktDay = pr => { const J = jrnRec(pr); J.pkt = J.pkt || 0; return J; };
+function enterPocket(g) {
+  const pr = g.profile, outside = g.world; if (!outside || g.scene !== 'world' || !outside.overworld || netShared(g) || !outside.player || outside.player.dead || outside.player.duelLive) { g.toast(g.net ? 'The pocket dungeon is for one hunter alone' : 'Step outside first', '#ffb0a0'); return false; }
+  if (outside.interior) { g.toast('Step outside first', '#ffb0a0'); return false; }
+  const p = outside.player, z = clamp((pr.daily && pr.daily.zone) || 0, 0, ZONES.length - 1), L = REGIONS.filter(r => r.zone === z && r.map !== 'z3m' && regMap(r) && regMap(r).spawn), R = L[Math.floor(Math.random() * L.length)] || REGIONS.find(r => r.zone === 0), M = regMap(R), w = mapWorld(R.map), from = { x: p.x, y: p.y }, [sx, sy] = M.spawn;
+  if (p.driving) { p.driving = g.vehOn = null; } w.rift = { pocket: true, zone: z, t: PKT.ms, room: 0, left: 0, spawnT: 0, gap: 900, kills: 0 }; w.name = 'Pocket Dungeon'; w.bg = tintCanvas(w.bg, PKT.tint);
+  const party = outside.actors.filter(a => a === p || (a.ally && a.owner === p)); outside.actors = outside.actors.filter(a => !party.includes(a));
+  for (const a of party) { a.x = sx + (a === p ? 0 : rand(-14, 14)); a.y = sy + (a === p ? 0 : 10); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); w.actors.push(a); }
+  w.player = p; w.portals = []; w.from = from; w.onKill = m => { onMonsterKill(g, w, m); w.rift.kills++; }; w.onPlayerDown = () => { g.toast('The pocket dungeon folds up and drops you outside', '#ff8a8a'); w.leaveT = 1600; w.rift.failed = true; if (!netShared(g)) g.eveRetry = { name: 'the pocket dungeon', again: () => enterPocket(g), at: performance.now() }; };
+  g.outside = outside; g.world = w; w.flash = { t: 0, dur: 700, col: PKT.col }; g.toast('POCKET DUNGEON: three rooms and a boss, five minutes', PKT.col); return true;
+}
+function pktSpawn(w, boss) {
+  const p = w.player, Rf = w.rift, Z = ZONES[Rf.zone], M = w.map, slot = (Rf.slot = (Rf.slot || 0) + 1), pool = Z.mobs.filter(id => D.monsters[id]);
+  for (let k = 0; k < 60; k++) { const a = k < 6 ? slot * 2.4 + k * 0.3 : Math.random() * 6.283, d = rand(90, 165), x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7; if (x < T || y < T * 2 || x > (M.w - 1) * T || y > (M.h - 1) * T || !mapReach(M, x, y) || w.blocked(x, y)) continue;
+    const m = makeMonster(boss ? pool.slice().sort((q, r) => SPECIES[r].hp - SPECIES[q].hp)[0] : pick(pool), Math.min(9, Z.ranks[0] + (boss ? 2 : Rf.room > 1 ? 1 : 0)), x, y); Object.assign(m, { home: { x, y }, aggro: true, trick: null, dir: dirTo(p.x - x, p.y - y) });
+    if (boss) { Object.assign(m, { boss: true, heavy: true, scale: 1.8, label: 'Keeper of the Pocket' }); m.maxHp = m.hp = Math.round(m.maxHp * 7); giveWildKit(m); } w.actors.push(m); w.rings.push({ x, y, r: boss ? 40 : 14, t: 0, col: PKT.col }); return m; }
+  return null;
+}
+function pktTick(g, w, dt) {
+  const Rf = w.rift; if (Rf.failed || Rf.done) return; const alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length; Rf.t -= dt; if (Rf.t <= 0) { Rf.failed = true; w.leaveT = 1200; g.toast('Time is up. The pocket dungeon closes', '#ff8a8a'); return; }
+  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; const R = tripOf(g); g.openMenu(pick3Menu('pocket', shuffled3(TRIP_POWERS.filter(q => !R.L.some(z => z.id === q.id))))); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
+  if (Rf.left > 0) { if ((Rf.spawnT -= dt) <= 0) { Rf.spawnT = 220; if (pktSpawn(w, Rf.room > PKT.rooms)) Rf.left--; } return; } if (alive) return;
+  if (Rf.room > PKT.rooms) { Rf.done = true; pktPrize(g, w); w.leaveT = 3200; return; } const p = w.player; p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.25); p.mp = Math.min(p.maxMp, p.mp + p.maxMp * 0.4); Rf.gap = 900; Rf.power = tripOf(g).L.length <= TRIP_POWERS.length - 3;
+}
+function pktPrize(g, w) {
+  const pr = g.profile, Rf = w.rift, Z = ZONES[Rf.zone], J = pktDay(pr), full = J.pkt < PKT.prizes, quick = Rf.t > PKT.ms - 180000, used = PKT.ms - Rf.t; J.pkt++; for (const d of w.drops) if (['card', 'gear', 'goods', 'item'].includes(d.kind)) g.pickup(d); w.drops = [];
+  const gold = 400 * (Rf.zone + 1) + (pr.lv || 1) * 10; pr.gold = (pr.gold || 0) + gold; g.gainExp(killExp(Z.ranks[1]) * 8); const got = [`+${gold} G`];
+  if (full) { const c = rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1] + (quick ? 2 : 1))); g.pickup({ kind: 'card', item: c, force: true }); pr.coins = (pr.coins || 0) + 3; got.push('+3 coins', `${cardName(c)} (${RANKS[c.tier]})`); }
+  const best = !pr.pktBest || used < pr.pktBest; if (best) pr.pktBest = Math.round(used); const mm = Math.floor(used / 60000), ss = Math.floor(used / 1000) % 60;
+  g.goalCard = { at: performance.now(), head: 'POCKET DUNGEON CLEARED', title: `${mm}:${String(ss).padStart(2, '0')}${best ? ' · your best time' : ''}`, show: 5200, calmExempt: true, lines: [got.join(' · '), full ? (quick ? 'Under three minutes: the card is a rank better' : `${Math.max(0, PKT.prizes - J.pkt)} more full prizes today`) : 'Full prizes are back tomorrow'] }; try { fgoalChime(JRN.notes); } catch (e) {} g.save();
+}
+{ const base = updateRift; updateRift = (game, w, dt) => { if (!w.rift || !w.rift.pocket) return base(game, w, dt); w.actors = w.actors.filter(a => !a.remove); pktTick(game, w, dt); collectDrops(game, w, dt); updateProps(w, dt); if (w.leaveT != null) { w.leaveT -= dt; if (w.leaveT <= 0) exitRift(game); } }; }
+{ const base = drawRiftOverlay; drawRiftOverlay = (w, now) => { if (!w.rift || !w.rift.pocket) return base(w, now); const Rf = w.rift, t = Math.max(0, Rf.t), x = VW / 2, n = Rf.left + w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length; rgPlate(x - 76, 7, 152, 36, PKT.col, '#1c3a4c', '#0c1a24'); text(Rf.done ? 'CLEARED!' : Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Math.max(1, Rf.room)} OF ${PKT.rooms}`, x, 16, '#d8f4ff', 8); text(`${Math.floor(t / 60000)}:${String(Math.floor(t / 1000) % 60).padStart(2, '0')}`, x, 31, t < 30000 ? '#ff9a8a' : '#ffffff', 13); text(`${n} left`, x + 68, 33, '#d8f4ff', 7.5, 'right'); }; }
+// (its own clock stands where the day's clock and the event line are)
+const inPocket = () => { const g = window.GAME; return !!(g && g.world && g.world.rift && g.world.rift.pocket); };
+{ const base = drawClock; drawClock = (...a) => (inPocket() ? undefined : base(...a)); }
+{ const base = gevHud; gevHud = (...a) => (inPocket() ? undefined : base(...a)); }
+huntPause('pocket', 'POCKET DUNGEON', 'Five minutes: three rooms, a boss, a sure card', PKT.col, 'wish', g => { const n = pktDay(g.profile).pkt, b = g.profile.pktBest; zAsk({ title: 'POCKET DUNGEON', name: 'Three rooms and a boss in five minutes', lines: [n < PKT.prizes ? `Full prizes left today: ${PKT.prizes - n}` : 'Full prizes are back tomorrow. Gold and EXP still pay', b ? `Your best time: ${Math.floor(b / 60000)}:${String(Math.floor(b / 1000) % 60).padStart(2, '0')}` : 'Under three minutes makes the card a rank better'], yes: 'ENTER', no: 'LATER', col: PKT.col, onYes: () => enterPocket(g) }); });
+
+// ==== R43: MASTERY. Casts are counted by the card's kind, so fusing, ranking up or selling one never loses it
+const MAST = { at: [15, 40, 90, 170, 300, 480, 720, 1050, 1500, 2100], k: 0.02, col: '#ffb8e8' };
+const mastLv = n => { let l = 0; while (l < MAST.at.length && n >= MAST.at[l]) l++; return l; };
+const mastOf = (pr, sp) => mastLv(((pr && pr.cardUse) || {})[sp] || 0);
+{ const base = castSpell; castSpell = (world, a, sp, ...r) => { const g = window.GAME, pr = g && g.profile, mine = pr && g.world === world && a === world.player && a.castSlot != null && sp && sp.sp && !sp.loan && !world.train; const out = base(world, a, sp, ...r);
+  if (mine) { const U = pr.cardUse = pr.cardUse || {}, l0 = mastLv(U[sp.sp] || 0); U[sp.sp] = (U[sp.sp] || 0) + 1; const l1 = mastLv(U[sp.sp]); if (l1 > l0) { g.toast(`${(SPECIES[sp.sp] || {}).name || 'Your card'}: mastery ${l1} · +${Math.round(l1 * MAST.k * 100)}% power`, MAST.col); try { fgoalChime([784, 988]); } catch (e) {} } } return out; }; }
+{ const base = spellMult; spellMult = (a, sp, ...r) => { const m = base(a, sp, ...r), g = window.GAME; return g && g.world && a === g.world.player && sp && sp.sp ? m * (1 + mastOf(g.profile, sp.sp) * MAST.k) : m; }; }
+{ const base = drawCardPopup; drawCardPopup = (game, m, c, now) => { const r = base(game, m, c, now); try { if (c && !c.fusion && !c.hl && SPECIES[c.sp] && SPECIES[c.sp].spell) { const n = (game.profile.cardUse || {})[c.sp] || 0, l = mastLv(n), nx = MAST.at[l], s = `Mastery ${l}${l ? ` · +${Math.round(l * MAST.k * 100)}% power` : ''}${nx ? ` · ${n}/${nx} casts` : ' · the most there is'}`, W = textW(s, 8) + 18, x = POP.x + POP.W / 2, y = POP.y + POP.H + 10; ctx.fillStyle = 'rgba(12,8,20,0.9)'; rrect(ctx, x - W / 2, y - 8, W, 16, 5); ctx.fill(); ctx.strokeStyle = MAST.col; ctx.lineWidth = 0.8; ctx.stroke(); text(s, x, y + 0.5, '#ffffff', 8); } } catch (e) {} return r; }; }
+
+// ==== R45: THE STICKER ALBUM. Every kind of card you have ever held; a page for each land, then the Arcana. Ten stickers, one prize
+const ALB = { per: 12, col: '#ffe08a' };
+const albPages = () => { if (ALB.P) return ALB.P; const P = [], used = new Set(); for (let z = 0; z < ZONES.length; z++) { const L = setMobs(z).filter(s => !used.has(s) && SPECIES[s]); L.forEach(s => used.add(s)); for (let i = 0; i < L.length; i += ALB.per) P.push({ name: ZONES[z].name, L: L.slice(i, i + ALB.per) }); } for (let i = 0, n = 1; i < ARCANA_CARDS.length; i += ALB.per, n++) P.push({ name: `Arcana ${n}`, L: ARCANA_CARDS.slice(i, i + ALB.per) }); return (ALB.P = P); };
+const albAll = () => albPages().reduce((s, P) => s + P.L.length, 0), albHave = pr => { const A = pr.album || {}; let n = 0; for (const P of albPages()) for (const s of P.L) if (A[s]) n++; return n; };
+function albScan(g, quiet) { const pr = g.profile, A = pr.album = pr.album || {}, all = new Set(albPages().flatMap(P => P.L)), fresh = []; for (const s of setOwned(pr)) if (all.has(s) && !A[s]) { A[s] = 1; fresh.push(s); } if (!fresh.length) return; pr.albNew = [...(pr.albNew || []), ...fresh].slice(-24); const n = albHave(pr); if (pr.albPaid == null) { pr.albPaid = 0; } const due = Math.floor(n / 10) - pr.albPaid; if (due > 0 && !quiet) g.toast(`Sticker album: ${n} stickers · a prize waits (pause menu)`, ALB.col); }
+const albumMenu = () => ({ type: 'album', page: 0, t: 0 }), ALB_PRIZE = { x: VW / 2 - 90, y: 300, w: 180, h: 22 }, ALB_PG = d => ({ x: d < 0 ? 44 : VW - 88, y: 300, w: 44, h: 22 });
+MAIN_MENU_UPDATE.album = (g, m, dt) => { m.t += dt; if (m.t < 200) return; const k = navInput(), n = albPages().length, pr = g.profile, due = Math.floor(albHave(pr) / 10) - (pr.albPaid || 0); if (k.back) { pr.albNew = []; g.closeMenu(); return; }
+  if (k.l) m.page = (m.page + n - 1) % n; if (k.r) m.page = (m.page + 1) % n; for (const d of [-1, 1]) { const B = ALB_PG(d); if (clicked(B.x, B.y, B.w, B.h)) { mouse.click = false; m.page = (m.page + n + d) % n; } }
+  if (due > 0 && (k.ok || clicked(ALB_PRIZE.x, ALB_PRIZE.y, ALB_PRIZE.w, ALB_PRIZE.h))) { mouse.click = false; pr.albPaid = (pr.albPaid || 0) + 1; const lv = pr.albPaid; pr.coins = (pr.coins || 0) + 5; pr.gold = (pr.gold || 0) + 500 * lv; g.toast(`Prize ${lv}: +5 summon coins · +${(500 * lv).toLocaleString()} G`, ALB.col); try { fgoalChime(JRN.notes); } catch (e) {} g.save(); } };
+MAIN_MENU_DRAW.album = (g, m, now) => { const pr = g.profile, A = pr.album || {}, P = albPages()[m.page], have = albHave(pr), due = Math.floor(have / 10) - (pr.albPaid || 0), got = P.L.filter(s => A[s]).length; ctx.fillStyle = 'rgba(16,10,6,0.95)'; ctx.fillRect(0, 0, VW, VH); goldTitle('STICKER ALBUM', VW / 2, 22, 15, now); text(`${P.name} · ${got} of ${P.L.length}`, VW / 2, 42, '#ffffff', 9); text(`${have} of ${albAll()} stickers`, VW - 44, 22, '#ffe9a8', 8, 'right'); text(`Page ${m.page + 1} of ${albPages().length}`, 44, 22, '#ffe9a8', 8, 'left');
+  P.L.forEach((s, i) => { const B = { x: 44 + (i % 6) * 93, y: 56 + Math.floor(i / 6) * 118, w: 87, h: 112 }, on = !!A[s], nu = on && (pr.albNew || []).includes(s); ctx.fillStyle = on ? '#7a5230' : 'rgba(255,240,210,0.07)'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill(); ctx.strokeStyle = on ? '#ffe0a0' : 'rgba(255,240,210,0.35)'; ctx.lineWidth = 1; if (!on) ctx.setLineDash([4, 3]); rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 6); ctx.stroke(); ctx.setLineDash([]); if (on) { ctx.fillStyle = '#f4ead0'; rrect(ctx, B.x + 6, B.y + 6, B.w - 12, 74, 4); ctx.fill(); }
+    ctx.save(); if (!on) { ctx.filter = 'brightness(0)'; ctx.globalAlpha = 0.45; } monsterPreview(s, B.x + 12, B.y + 10, B.w - 24, 66, 0, now, 'idle', 2); ctx.restore(); const nm = on ? SPECIES[s].name : '?'; text(nm, B.x + B.w / 2, B.y + 96, '#ffffff', fitSize(nm, B.w - 8, 8.5, 7)); if (nu) text('NEW', B.x + B.w - 8, B.y + 13, '#ffd23f', 8, 'right'); });
+  for (const d of [-1, 1]) popupButton({ ...ALB_PG(d), label: d < 0 ? '◀' : '▶', col: '#ffd27a' }, now); popupButton({ ...ALB_PRIZE, label: due > 0 ? `TAKE PRIZE  (${due})` : `Next prize at ${((pr.albPaid || 0) + 1) * 10} stickers`, primary: due > 0, col: due > 0 ? '#ffd27a' : '#c9c1a8' }, now); };
+huntPause('album', 'STICKER ALBUM', 'Every card you ever held, and prizes', ALB.col, 'pocket', g => { albScan(g, true); g.openMenu(albumMenu()); });
+
+// ==== R42: ON LOAN. pr.tonight.loan = { sp, ms }: it takes Q's place for ten minutes in the world; your own card comes back by itself
+const LOAN = { from: 600000, ms: 600000, col: '#c8f0ff' };
+const loanOf = pr => { const J = jrnRec(pr); return J.loan && J.loan.ms > 0 ? J.loan : null; }, loanDue = pr => { const J = jrnRec(pr); return J.ms >= LOAN.from && !J.loan; };
+function loanAsk(g) { const own = setOwned(g.profile), L = shuffled3(ARCANA_CARDS.filter(s => SPECIES[s] && SPECIES[s].spell && !SPECIES[s].spell.sup && !own.has(s))).map(sp => { const s = cardSpell(makeCard(sp, 9)); return { sp, name: SPECIES[sp].name, d: SPECIES[sp].spell.short || `${ELEMENTS[s.el].name} · ${ARCH[s.arch] ? ARCH[s.arch].name : 'Arcana'}`, col: LOAN.col, pay: 'SSS+ for 10 minutes' }; }); if (L.length === 3) g.openMenu(pick3Menu('loan', L)); else { jrnRec(g.profile).loan = { sp: ARCANA_CARDS[0], ms: 0 }; g.toast('You own every card she could lend you', LOAN.col); } }
+function loanTick(g, dt) { const pr = g.profile, Q = loanOf(pr), p = g.world.player; if (!Q) { if (p.spells && p.spells[0] && p.spells[0].loan) g.refreshPlayer(); return; } if (!p.spells || g.world.train) return; if (!p.spells[0] || p.spells[0].loan !== Q.sp) { const s = cardSpell(makeCard(Q.sp, 9)); s.loan = Q.sp; p.spells = [s, p.spells[1], p.spells[2]]; } if (tripOut(g)) { Q.ms -= dt; if (Q.ms <= 0) { Q.ms = 0; g.refreshPlayer(); g.toast(`${SPECIES[Q.sp].name} goes back to the goddess. Wish for it, and it may come to stay`, LOAN.col); g.save(); } } }
+
+// ==== the lines, taps and ticks
+function huntPill(g) { const pr = g.profile, Q = loanOf(pr); if (Q) return [`On loan: ${SPECIES[Q.sp].name} ${Math.floor(Q.ms / 60000)}:${String(Math.floor(Q.ms / 1000) % 60).padStart(2, '0')}`, LOAN.col]; return loanDue(pr) ? ['✦ Borrow an SSS+ card', LOAN.col] : null; }
+{ const base = drawQuestTracker; drawQuestTracker = (game, now) => { const r = base(game, now); try { if (autoShown(game)) autoDraw(game, now); } catch (e) {} return r; }; }
+{ const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) { const out = base.call(this, game, w, m, ...r); try { if (m && m.trick && !m.ally && !stayGuest(game)) trickKill(game, w, m); } catch (e) { console.warn('trick', e); } return out; }; }
+{ const base = GAME.pickup; GAME.pickup = function (d, ...r) { const out = base.call(this, d, ...r); try { if (d && d.kind === 'card' && this.profile) albScan(this); } catch (e) {} return out; }; }
+{ const uw = updateWorldScene; updateWorldScene = dt => { const g = window.GAME;
+  try { if (g && g.profile && g.scene === 'world' && g.world && g.world.player) {
+    if (autoShown(g)) { const B = AUTO.box; if (clicked(B.x, B.y, B.w, B.h) || hit('Semicolon')) { mouse.click = false; autoSet(g, !AUTO.on, AUTO.on ? 'AUTO off' : 'AUTO on: your hero hunts. Move to take over'); } } else if (AUTO.on && !g.menu && !tripOut(g)) autoSet(g, false, 'AUTO off: you are home');
+    if (!stayGuest(g)) loanTick(g, dt); const R = TRIP.loan; if (R && !g.menu && performance.now() - TRIP.at < 250 && clicked(R.x, R.y, R.w, R.h) && loanDue(g.profile)) { mouse.click = false; loanAsk(g); }
+  } } catch (e) { if (!huntPill.warned) { huntPill.warned = true; console.warn('hunt', e); } }
+  return uw(dt); }; }
+
+;
+// ==== js/cozy.js ====
+'use strict';
+// COZY (2026-12-26, the 30 minute list, part 4: "Cozy and story"). After js/hunt.js.
+//   R51 HEARTS        townsfolk warm to you: a chat a day, a favour done. Five hearts each, a small gift at every one (pr.hearts)
+//   R54 NIGHT MARKET  a lantern stall in Hearthvale after dark, five rare things, new ones every night (pr.nmkt)
+//   R49 MEALS         a cooked meal lasts half an hour   ·  R18 a new hero's first crop is ripe in three minutes
+//   R80 TOMORROW      the goodnight card says what will be ripe   ·  R17 pick your walls' colour on the first night home
+//   R16 A SPIN        two minutes at the wheel of the pickup, once, before you own it
+for (const k in MEAL_FX) if (MEAL_FX[k].slot === 'meal' && MEAL_FX[k].dur < 1800000) MEAL_FX[k].dur = 1800000;
+
+// ==== R51: hearts. pr.hearts = { label: { n, day } }; n counts days talked (1) and favours done (3)
+const HRT = { at: [2, 5, 10, 18, 30], col: '#ff8fb0', pix: ['.##.##.', '#######', '#######', '.#####.', '..###..', '...#...'],
+  lines: [['You came by again. I was hoping you would.', 'There you are. The day is better already.', 'Sit a while, if the road can wait.'],
+    ['I kept the good chair free for you.', 'I told my sister about you. Only the nice parts.', 'You always listen. Not many do.'],
+    ['When I was small I wanted to see the snow in Frostmere. I still do.', 'I leave a candle in the window when you are out late. Do not laugh.', 'My mother had a card like yours. She never told me where it came from.'],
+    ['If you ever need a place to rest that is not yours, mine is open.', 'I used to count the days till the harvest. Now I count the days till you walk by.', 'You make this town feel bigger, and closer. I cannot explain it.'],
+    ['Whatever is out there in the dark, come home from it. Please.', 'You are family now. That is all there is to it.', 'I do not worry about the seals any more. You have them.']] };
+const hrtLv = n => { let l = 0; while (l < 5 && n >= HRT.at[l]) l++; return l; }, hrtOf = (pr, who) => ((pr.hearts || {})[who] || {}).n || 0;
+const hrtFolk = a => !!(a && a.label && a.kind === 'npc' && (a.role === 'folk' || a.favour || ['gate', 'butcher', 'smith', 'food', 'general', 'gacha', 'cards', 'stylist', 'elder', 'folk'].includes(a.role)));
+function hrtAdd(g, who, k) {
+  const pr = g.profile, H = pr.hearts = pr.hearts || {}, E = H[who] = H[who] || { n: 0, day: 0 }, l0 = hrtLv(E.n); E.n += k; const l = hrtLv(E.n); if (l === l0) return false;
+  const gold = 150 * l, coins = l >= 3 ? l - 1 : 0; pr.gold = (pr.gold || 0) + gold; pr.coins = (pr.coins || 0) + coins; let got = `+${gold} G${coins ? ` · +${coins} coins` : ''}`; if (l === 5) { const c = gachaRoll(); c.tier = Math.max(5, c.tier); g.pickup({ kind: 'card', item: c, force: true }); got += ` · ${cardName(c)} (${RANKS[c.tier]})`; }
+  g.toast(`♥ ${who}: ${l} of 5 hearts · ${got}`, HRT.col); try { fgoalChime(l === 5 ? [523, 659, 784, 1047] : [659, 784]); } catch (e) {} g.save(); return true;
+}
+{ const base = townInteract; townInteract = (g, w) => {
+  const pr = g.profile, st = () => { const S = pr.favours && pr.favours.day === dayNo() ? pr.favours.who : {}; return Object.keys(S).filter(k => S[k] === 2); }, d0 = st(), p = w.player; let a = null, bd = 30; for (const q of w.actors) if (q.role && !q.away) { const d = dist(q, p); if (d < bd) { bd = d; a = q; } }
+  if (a && a.role === 'nightmkt') { nmktOpen(g); return true; }
+  const r = base(g, w); if (!r || !a || !hrtFolk(a) || stayGuest(g)) return r; const H = pr.hearts = pr.hearts || {}, E = H[a.label] = H[a.label] || { n: 0, day: 0 }, fav = st().some(k => !d0.includes(k)), l = hrtLv(E.n), m = g.menu;
+  if (m && m.type === 'dialog') { m.hearts = a.label; if (l && !fav && a.role === 'folk' && m.line === a.line && !String(a.line || '').includes('(') && Math.random() < 0.75) m.line = HRT.lines[l - 1][Math.abs(hashStr(`${a.label}${jrnDay()}`)) % 3]; }
+  if (fav) hrtAdd(g, a.label, 3); else if (E.day !== jrnDay()) { E.day = jrnDay(); hrtAdd(g, a.label, 1); } return r;
+}; }
+function hrtDraw(x, y, on, s = 1.5) { HRT.pix.forEach((row, j) => { for (let i = 0; i < 7; i++) if (row[i] === '#') { ctx.fillStyle = on ? (j < 2 && (i === 1 || i === 2) ? '#ffd8e4' : '#ff5a86') : 'rgba(20,10,20,0.75)'; ctx.fillRect(x + i * s, y + j * s, s, s); } }); }
+{ const base = drawDialog; drawDialog = (g, m, now, ...r) => { const out = base(g, m, now, ...r); if (m.hearts) { const n = hrtOf(g.profile, m.hearts), l = hrtLv(n), W = 5 * 14 + 12, x = VW - 46 - W, y = 224; ctx.fillStyle = 'rgba(12,8,20,0.88)'; rrect(ctx, x, y, W, 17, 5); ctx.fill(); ctx.strokeStyle = HRT.col; ctx.lineWidth = 0.8; ctx.stroke(); for (let i = 0; i < 5; i++) hrtDraw(x + 8 + i * 14, y + 4, i < l); } return out; }; }
+
+// ==== R54: the night market
+const NMK = { col: '#ffb870', at: [-120, 20], npc: '118' };
+const nmkNight = pr => (pr.day || 0);
+function nmktStock(pr) {
+  const n = nmkNight(pr); if (pr.nmkt && pr.nmkt.n === n) return pr.nmkt; const lv = pr.lv || 1, up = Math.min(2, Math.floor(lv / 35)), own = setOwned(pr), P = v => Math.max(500, Math.round(v / 100) * 100), pool = SPECIES_IDS.filter(s => SPECIES[s] && !own.has(s)), c = makeCard(pick(pool.length ? pool : SPECIES_IDS), 4 + up), a = makeCard(pick(ARCANA_CARDS), 4 + up), q = makeGear(pick(GEAR_SLOTS), Math.min(9, 3 + up + Math.floor(lv / 25)), pr.cls);
+  return (pr.nmkt = { n, L: [{ kind: 'card', it: c, price: P(cardWorth(c) * 2.5) }, { kind: 'card', it: a, price: P(cardWorth(a) * 2.5) }, { kind: 'gear', it: q, price: P(gearPrice(q) * 1.3) }, { kind: 'item', id: 'seed_moonflower', name: ITEMS.seed_moonflower.name, sub: 'Blooms in three real days, very rare', price: 1500 }, { kind: 'coins', name: '5 Summon Coins', sub: 'Still warm from the lantern', price: P(2500 + lv * 60), id: 'coins' }] });
+}
+function nmktOpen(g) { const S = nmktStock(g.profile); g.openMenu({ type: 'swshop', S: { kind: 'night', title: 'THE NIGHT MARKET', sub: 'Five rare things, gone at dawn', shop: { L: S.L } }, cur: 0 }); }
+{ const base = swBuy; swBuy = (g, m) => { const r = m.S.shop.L[m.cur]; if (!r || r.kind !== 'coins') return base(g, m); const pr = g.profile; if (r.sold) return; if ((pr.gold || 0) < r.price) { m.say = { s: `You need ${fmtG(r.price)}`, col: '#ff9a8a', at: performance.now() }; return; } pr.gold -= r.price; pr.coins = (pr.coins || 0) + 5; r.sold = true; swChime(); m.say = { s: 'A pleasure doing business', col: '#9fffd0', at: performance.now() }; g.save(); }; }
+function nmktTick(g) {
+  const w = g.world, night = nightK(g.profile) > 0.5, a = w.actors.find(q => q.nmkt); if (!w.overworld || w.interior) return; if (!night) { if (a) w.actors = w.actors.filter(q => q !== a); return; } if (a || !inTown(w.player.x) || w.player.x < TOWN_OX - 40) return;
+  const s = findOpen(w, ALTAR_W.x + NMK.at[0], ALTAR_W.y + NMK.at[1]), n = baseActor('npc', 2, s.x, s.y); Object.assign(n, { npc: D.npcs[NMK.npc] ? NMK.npc : GRANDPA.npc, label: 'Night Market', role: 'nightmkt', nmkt: true, h: 26, dir: 2, home: { ...s }, ai: { t: 0, still: true } }); w.actors.push(n); if (g.nmkSaid !== nmkNight(g.profile)) { g.nmkSaid = nmkNight(g.profile); g.toast('Lanterns by the fountain: the Night Market is open', NMK.col); }
+}
+// its rug and two lanterns, in square pixels, with their light on the night
+{ const base = drawSideShrines; drawSideShrines = (w, now, items) => { const r = base(w, now, items), a = w.overworld && w.actors.find(q => q.nmkt); if (a) { items.push({ y: a.y - 12, draw: () => { const x = Math.round(a.x), y = Math.round(a.y); for (const [i, c] of [[0, '#7a2a3a'], [1, '#a83a4a'], [2, '#7a2a3a']]) { ctx.fillStyle = c; ctx.fillRect(x - 24, y - 6 + i * 4, 48, 4); } ctx.fillStyle = '#e8be64'; for (let i = -24; i < 24; i += 4) { ctx.fillRect(x + i, y - 7, 2, 1); ctx.fillRect(x + i, y + 6, 2, 1); } } });
+  for (const s of [-1, 1]) items.push({ y: a.y + 1, draw: () => { const x = Math.round(a.x + s * 21), y = Math.round(a.y), k = Math.floor(now / 160 + s) % 3; ctx.fillStyle = '#4a3020'; ctx.fillRect(x - 1, y - 26, 2, 28); ctx.fillStyle = '#2a1a10'; ctx.fillRect(x - 4, y - 28, 8, 2); ctx.fillRect(x - 4, y - 18, 8, 2); ctx.fillStyle = '#ffcf6a'; ctx.fillRect(x - 3, y - 26, 6, 8); ctx.fillStyle = '#fff6c8'; ctx.fillRect(x - 1, y - 24 + (k > 1 ? 1 : 0), 2, 4); swGlow(w, x, y - 22, 46, NMK.col, 0.4); } }); } return r; }; }
+
+// ==== R18: the first crop
+function firstCrop(g) { const F = g.profile.firstDay; if (!F || F.crop) return; const L = farmOf(g.profile); for (const P of L || []) if (P && P.crop && CROPS[P.crop] && !CROPS[P.crop].long) { F.crop = 1; P.grown = Math.max(P.grown || 0, CROPS[P.crop].grow - 180000); g.toast('Your very first crop. Water it, and it is ripe in about three minutes', '#c8e8a0'); g.save(); return; } }
+// ==== R80: what the farm will have ready
+{ const base = cbkLines; cbkLines = (pr, g) => { const out = base(pr, g); try { const n = {}; for (const P of farmOf(pr) || []) if (P && P.crop && ITEMS[P.crop]) n[P.crop] = (n[P.crop] || 0) + 1; const k = Object.keys(n).sort((a, b) => n[b] - n[a])[0]; if (k) out.splice(1, 0, [`❀ ${n[k] > 1 ? `${n[k]} plots of ${ITEMS[k].name.toLowerCase()}` : ITEMS[k].name} ripening on your farm`, '#c8e8a0']); } catch (e) {} return out; }; }
+// ==== R17: the first night's colours: three plates, painted at once, changed any time in the house
+function tintAsk(g) { const F = g.profile.firstDay; if (!F || F.v !== 2 || F.tint || F.step !== 'done' || F.gift10 || F.askName || !g.world.home || g.menu || g.levelFx || g.goalCard || !(g.profile.pulls > 0)) return; F.tint = 1; g.openMenu(pick3Menu('tint', [3, 1, 2].map(i => ({ i, name: HOME_TINTS[i].name, d: 'A soft tint for walls and floor. Change it any time', col: HOME_TINTS[i].col })))); }
+function tintSet(g, Q) { homeOf(g.profile).tint = Q.i; const w = g.world; if (w && w.home) { const out = g.outside, p = w.player; g.world = out; g.outside = null; out.player = p; out.actors.push(...w.actors.filter(a => a === p || (a.ally && a.owner === p))); enterHome(g, null); } g.toast(`${Q.name} walls. It feels like yours now`, Q.col); g.save(); }
+// ==== R16: a spin in the pickup
+const SPIN = { ms: 120000, col: '#8fd8ff' };
+const spinDue = g => { const pr = g.profile, F = pr.firstDay; return !!(F && F.step === 'done' && !F.spin && (pr.playMs || 0) > 540000 && !Object.values(garageOf(pr).owned).some(Boolean) && tripOut(g) && g.world.overworld && canDrive(g.world, g.world.player) && !g.world.player.driving && !g.net); };
+function spinGo(g) { const p = g.world.player, G = garageOf(g.profile), id = VEHICLE_MODELS[0].id; g.profile.firstDay.spin = 1; G.owned[id] = true; G.cur = id; g.spin = { ms: SPIN.ms, id }; vehGetIn(g, g.world, p, { x: p.x, y: p.y, dir: 1 }); g.toast('Two minutes at the wheel. Off you go!', SPIN.col); }
+function spinTick(g, dt) { const S = g.spin, p = g.world.player; if (!S) return; if (p.driving) S.ms -= dt; if (S.ms > 0 && p.driving) return; if (S.ms > 0 && !S.out) { S.out = 1; } p.driving = g.vehOn = null; g.vehPark = null; const G = garageOf(g.profile); delete G.owned[S.id]; if (G.cur === S.id) G.cur = null; g.spin = null; g.toast('The pickup rolls home. Yours at the Farm Board, VEHICLES tab', SPIN.col); g.save(); }
+// (never saved as owned while it is only lent)
+{ const base = GAME.save; GAME.save = function (...a) { const S = this.spin, G = S && this.profile && garageOf(this.profile); if (!S) return base.apply(this, a); const c = G.cur; delete G.owned[S.id]; G.cur = null; try { return base.apply(this, a); } finally { G.owned[S.id] = true; G.cur = c; } }; }
+TRIP.more.push(g => (spinDue(g) ? { s: 'Try the pickup: 2 minutes', col: SPIN.col, tap: () => spinGo(g) } : g.spin ? { s: `Your spin: ${Math.floor(g.spin.ms / 60000)}:${String(Math.floor(g.spin.ms / 1000) % 60).padStart(2, '0')}`, col: SPIN.col } : null));
+setInterval(() => { try { const g = window.GAME; if (g && g.profile && g.scene === 'world' && g.world && g.world.player && !stayGuest(g)) { nmktTick(g); firstCrop(g); tintAsk(g); } } catch (e) { if (!nmktTick.warned) { nmktTick.warned = true; console.warn('cozy', e); } } }, 900);
+{ const uw = updateWorldScene; updateWorldScene = dt => { const g = window.GAME; try { if (g && g.spin && g.world && g.world.player && !g.menu) spinTick(g, dt); } catch (e) {} return uw(dt); }; }
+
+;
+// ==== js/tales.js ====
+'use strict';
+// STORY (2026-12-26, the 30 minute list, part 4: "Cozy and story"). After js/cozy.js.
+//   R56 the partner talks as you walk · R57 and R23 TALES: short quests in three parts (the partner's own wish, the Lantern Thief)
+//   R58 KAEL, the rival hunter, who turns up at eight levels of yours for a duel nobody dies of
+//   R55, R59 a small film when a chapter ends, with a last line that looks ahead · R60 an old stone hunt in each land: three carvings, one cache
+const partnerLive = g => { const P = partnerOf(g.profile), a = P && !P.dead && g.world.actors.find(q => q.heroPartner && !q.dead); return a ? { P, a } : null; };
+
+// ==== R56: what the partner says, a line every minute and a half of walking, never twice the same in a row
+const PTALK = { every: 95000, t: 40000, last: '', any: ['Do you ever wonder who built these roads?', 'My boots are full of sand again.', 'If we find a cat, we are keeping it.', 'I counted the clouds. Eleven. One looked like you.', 'You hum when you walk. Did you know?', 'I like it out here. Do not tell anyone.', 'One day we should walk this road with no reason at all.', 'I packed bread. I ate the bread. Sorry.', 'Left foot, right foot. We are very good at this.', 'What will you do when all the seals are open?'],
+  night: ['The stars look close tonight. Like you could pull one down.', 'Stay near me. The dark is honest, but it is still dark.', 'It is late. We could just sit a while, you know.', 'Listen. Even the monsters are quiet.'], hurt: ['You are bleeding. Slow down, please.', 'Drink something before the next one. For me.'], streak: ['Look at you. They are running away!', 'I have stopped counting. Have you?'],
+  zone: [['The Fields smell of rain. I missed that.', 'My aunt says the slimes used to be bigger. She is a liar.'], ['These woods watch you back. Be polite.', 'Did that tree just move? No. No, it did not.'], ['Do not look down. I looked down.', 'If I fall, tell them I was flying.'], ['My breath is freezing into little words.', 'Nothing should live here. And yet, here we are.'], ['Even the shade is hot.', 'The sand sings at noon. Can you hear it?']] };
+function ptalkTick(g, dt) {
+  const L = partnerLive(g), w = g.world, p = w.player; if (!L) return; if (L.a.say && (L.a.say.t -= dt) <= 0) L.a.say = null; if (!tripOut(g) || !w.overworld || g.menu || p.dead || p.driving || p.duelLive) return; PTALK.t -= dt; if (PTALK.t > 0 || w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && Math.hypot(a.x - p.x, a.y - p.y) < 110)) return;
+  PTALK.t = PTALK.every + Math.random() * 40000; const z = REGIONS[w.region] ? REGIONS[w.region].zone : -1, S = p.hp < p.maxHp * 0.4 ? PTALK.hurt : g.trip && g.trip.kills > 30 && Math.random() < 0.3 ? PTALK.streak : nightK(g.profile) > 0.6 && Math.random() < 0.5 ? PTALK.night : PTALK.zone[z] && Math.random() < 0.4 ? PTALK.zone[z] : PTALK.any; let s = pick(S); if (s === PTALK.last) s = pick(PTALK.any); PTALK.last = s; L.a.say = { s, t: 5200 };
+}
+// ==== R57, R23: TALES. pr.tale = { id, s, have }, pr.tales = { id: 1 } once told. One at a time; each part starts with a few words
+const TALES = {
+  lantern: { name: 'The Lantern Thief', col: '#ffcf6a', who: () => 'Grandpa', due: (g, pr) => (pr.playMs || 0) > 720000 && (pr.lv || 1) >= 4, steps: [
+    { k: 'areas', need: 2, t: 'Follow the small footprints: walk through 2 areas', say: ['Every lantern on our road went out last night, one by one. Somebody small did it. There are footprints, going west.', 'Would you have a look? I do not like the dark as much as I used to.'] },
+    { k: 'kills', need: 15, t: 'His pack bars the way: defeat 15 monsters', say: ['The footprints stop here, and a pack begins. Whoever took the lanterns has friends with teeth.'] },
+    { k: 'boss', need: 1, t: 'Catch the Lantern Thief', boss: 'The Lantern Thief', say: ['There! A big one, with eleven lanterns round its neck, and it looks... happy?'] }], end: ['It was cold, that is all. It wanted the light.', 'I let it keep one. The rest hang on our road again. Go to bed, hunter. You did a kind thing.'], pay: { coins: 8, gold: 1200, tier: 5 } },
+  partner: { name: 'A Small Wish', col: '#a8e0ff', who: g => (partnerOf(g.profile) || {}).name || 'Your partner', due: (g, pr) => (pr.playMs || 0) > 1800000 && (pr.lv || 1) >= 8 && !!partnerLive(g), steps: [
+    { k: 'farm', need: 6, t: 'Gather for the picnic: farm, fish or gather 6 times', say: ['Can I ask you for something? Not a fight. A picnic.', 'I never had one. We would need something fresh. Farm, fish, anything that grows.'] },
+    { k: 'areas', need: 3, t: 'Find a good spot: walk through 3 areas', say: ['Now a place with a view. We will know it when we see it.'] },
+    { k: 'boss', need: 1, t: 'Something is sitting on the good spot', boss: 'The Uninvited Guest', say: ['That is the one. That is the spot. And that is a very large somebody sitting on it.'] }], end: ['We ate everything. We talked about nothing. It was perfect.', 'Whatever happens on this road, I had this. Thank you.'], pay: { coins: 10, gold: 2000, tier: 6, bond: 2 } } };
+const taleNow = pr => (pr.tale && TALES[pr.tale.id] ? { T: TALES[pr.tale.id], S: TALES[pr.tale.id].steps[pr.tale.s], Q: pr.tale } : null);
+function taleSay(g, T, L, then) { const m = dialogMenu(T.who(g), L[0], null); m.pages = L.slice(1); m.onDone = then; g.openMenu(m); }
+function taleStart(g, id) { const T = TALES[id]; g.profile.tale = { id, s: 0, have: 0 }; taleSay(g, T, T.steps[0].say, () => g.toast(`★ ${T.name}: ${T.steps[0].t}`, T.col)); g.save(); }
+function taleAdd(g, k, n = 1) { const X = taleNow(g.profile); if (!X || !X.S || X.S.k !== k || X.Q.ready) return; X.Q.have = Math.min(X.S.need, (X.Q.have || 0) + n); if (X.Q.have >= X.S.need) { X.Q.ready = 1; g.save(); } }
+function taleNext(g) {
+  const pr = g.profile, X = taleNow(pr); if (!X || !X.Q.ready) return; X.Q.ready = 0; X.Q.s++; X.Q.have = 0; X.Q.seen = null; X.Q.f = null; const N = X.T.steps[X.Q.s]; try { fgoalChime([659, 784]); } catch (e) {}
+  if (N) { taleSay(g, X.T, N.say, () => g.toast(`★ ${X.T.name}: ${N.t}`, X.T.col)); g.save(); return; }
+  const P = X.T.pay, c = gachaRoll(); c.tier = Math.max(c.tier, P.tier); pr.tale = null; (pr.tales = pr.tales || {})[X.Q.id] = 1; pr.coins = (pr.coins || 0) + P.coins; pr.gold = (pr.gold || 0) + P.gold; if (P.bond) { const Q = partnerOf(pr); if (Q && !Q.dead) for (let i = 0; i < P.bond; i++) partnerExp(g, Math.max(0, expNeed(Q.lv) - Q.xp)); }
+  taleSay(g, X.T, X.T.end, () => { g.pickup({ kind: 'card', item: c, force: true }); g.goalCard = { at: performance.now(), head: 'THE END', title: X.T.name, show: 5200, calmExempt: true, lines: [`+${P.coins} coins · +${P.gold} G · ${cardName(c)} (${RANKS[c.tier]})${P.bond ? ` · your partner gains ${P.bond} levels` : ''}`] }; }); g.save();
+}
+function taleTick(g) {
+  const pr = g.profile, w = g.world, calm = eveCalm(g) && !w.actors.some(a => a.eve && !a.dead); if (!pr.tale) { if (calm && EVE.quiet < performance.now()) for (const id in TALES) if (!(pr.tales || {})[id] && (!pr.firstDay || pr.firstDay.step === 'done') && TALES[id].due(g, pr)) { EVE.quiet = performance.now() + 60000; taleStart(g, id); return; } return; }
+  const X = taleNow(pr); if (!X || !X.S) { pr.tale = null; return; } if (X.Q.ready) { if (calm) taleNext(g); return; }
+  if (X.S.k === 'areas' && w.overworld && !w.interior && w.region != null && !inTown(w.player.x)) { const V = X.Q.seen = X.Q.seen || [w.region]; if (!V.includes(w.region)) { V.push(w.region); taleAdd(g, 'areas'); } }
+  if (X.S.k === 'farm') { const k = farmMark(pr); if (X.Q.f == null) X.Q.f = k; if (k > X.Q.f) { X.Q.f = k; taleAdd(g, 'farm'); } }
+  if (X.S.k === 'boss' && calm && !(X.Q.next > performance.now())) { const b = eveBoss(g, false); if (b) { b.label = X.S.boss; b.taleBoss = true; g.banner = { kind: 'event', title: `✦ ${b.label} ✦`, sub: X.T.name, t: 0, dur: 3400 }; } X.Q.next = performance.now() + 45000; }
+}
+TRIP.more.push(g => { const X = taleNow(g.profile); return X && X.S ? { s: `★ ${X.S.t}${X.S.need > 1 ? ` ${X.Q.have || 0}/${X.S.need}` : ''}`, col: X.T.col } : null; });
+
+// ==== R58: KAEL. pr.rival = { n: met, w: won, l: lost }. He has your numbers, a little less at first and a little more later
+const RIV = { at: [6, 14, 22, 32, 44, 58, 72, 88], name: 'Kael', col: '#9ad0ff', cls: 2, time: 100000, hi: ['So you are the one everybody talks about. You are shorter than the stories.', 'Still alive? Good. I hate winning by default.', 'I opened the grove before you. By an hour. Ask anyone.', 'I dreamt about this. In the dream I won.', 'I had a partner once. You are lucky, you know that?', 'I do not hate you. I needed you to know that before I beat you.', 'We are the last two on this road. Funny, is it not?', 'One more. For all the ones before.'],
+  won: ['Again. Next time bring something new.', 'That was close. Do not tell anyone it was close.'], lost: ['...Fine. You were better. Today.', 'Ha. All right. All right! Take this, before I change my mind.'] };
+function rivalAsk(g) { const R = g.profile.rival = g.profile.rival || { n: 0, w: 0, l: 0 }, i = R.n; R.n++; const m = dialogMenu(`${RIV.name}, rival hunter`, RIV.hi[Math.min(i, RIV.hi.length - 1)], null); m.pages = [`You against me, down to the last breath but one. Nobody dies. ${R.w || R.l ? `You have ${R.w}, I have ${R.l}.` : 'What do you say?'}`]; m.onDone = () => zAsk({ title: 'A DUEL WITH KAEL?', name: `${RIV.name}, rival hunter`, lines: ['Nobody dies, and losing costs nothing.'], yes: 'DUEL', no: 'NOT TODAY', col: RIV.col, onYes: () => rivalStart(g, i), onNo: () => g.toast('Kael shrugs. "I will be around."', RIV.col) }); g.openMenu(m); g.save(); }
+function rivalStart(g, i) {
+  const w = g.world, p = w.player, pr = g.profile, s = findOpen(w, p.x + 80, p.y - 8), P = randomProfile(RIV.cls, clamp(Math.floor((pr.lv || 1) / 12), 0, 8)); P.lv = pr.lv || 1; P.look = { ...(P.look || {}), name: RIV.name, hair: 'white', outfit: 'violet' };
+  const a = makePlayerActor(P, 1, s.x, s.y), id = 'riv' + Date.now(), k = 0.8 + i * 0.04; Object.assign(a, { rival: id, coop2: true, pvp: 1, marker: RIV.col, label: RIV.name, dir: 3, maxHp: Math.round(p.maxHp * k * 2.6), atk: p.atk * k * 0.42, spellAmp: -45, def: p.def, spd: p.spd, invuln: 1200, driving: null, layerCd: 1e9 }); a.hp = a.maxHp; w.actors = w.actors.filter(q => q.kind !== 'monster' || q.ally || Math.hypot(q.x - p.x, q.y - p.y) > 260 || q.boss || q.guardian != null); w.actors.push(a);
+  p.hp = p.maxHp; p.mp = p.maxMp; g.riv = { id, a, w, t: 0, i }; for (const q of [p, a]) { q.duelId = id; q.duelLive = true; } w.rings.push({ x: a.x, y: a.y, r: 30, t: 0, col: RIV.col }); g.banner = { kind: 'event', title: '✦ KAEL ✦', sub: 'Your rival. Down to the last breath but one', t: 0, dur: 2600 }; try { fgoalChime([523, 392, 523]); } catch (e) {}
+}
+function rivalEnd(g, win) {
+  const R = g.riv, pr = g.profile, S = pr.rival, p = g.world.player; if (!R) return; g.riv = null; for (const W of [R.w, g.world]) W.actors = W.actors.filter(q => q !== R.a); for (const q of R.w.actors.concat(g.world.actors)) if (q.duelId === R.id) { q.duelLive = false; q.duelId = null; } Object.assign(p, { duelLive: false, duelId: null, hp: p.maxHp, mp: p.maxMp, invuln: 2500, dead: false, dying: false, state: 'free' }); w0ring(g, p);
+  if (win == null) { g.toast('Kael is gone. "Another time."', RIV.col); return; } if (win) S.w++; else S.l++; const L = win ? RIV.lost : RIV.won, m = dialogMenu(`${RIV.name}, rival hunter`, L[R.i % L.length], null);
+  m.onDone = () => { if (win) { const c = gachaRoll(); c.tier = Math.max(c.tier, Math.min(8, 3 + Math.floor(R.i / 2) + 1)); pr.coins = (pr.coins || 0) + 5; g.pickup({ kind: 'card', item: c, force: true }); g.toast(`You beat Kael! +5 coins · ${cardName(c)} (${RANKS[c.tier]}) · ${S.w} to ${S.l}`, RIV.col); } else { pr.coins = (pr.coins || 0) + 1; g.toast(`Kael wins this one. +1 coin for the lesson · ${S.w} to ${S.l}`, RIV.col); } g.save(); }; g.openMenu(m);
+}
+const w0ring = (g, p) => g.world.rings.push({ x: p.x, y: p.y, r: 26, t: 0, col: RIV.col });
+{ const base = stepWorld; stepWorld = (w, dt, inputFor) => { const g = window.GAME, R = g && g.riv; if (!R || R.w !== w) return base(w, dt, inputFor); return base(w, dt, a => (a === R.a ? (w.hitStop > 0 || R.t < 1000 ? NO_INPUT : cpuInput(w, a, w.player, dt)) : inputFor(a))); }; }
+{ const base = netDuelDown; netDuelDown = def => { if (def && String(def.duelId || '').startsWith('riv')) return; return base(def); }; }
+function rivalTick(g, dt) { const R = g.riv, p = g.world.player; if (!R) return; if (g.world !== R.w || g.omg || g.invChamp || (g.net && g.net.duel)) { rivalEnd(g, null); return; } R.t += dt; for (const q of [p, R.a]) { q.duelId = R.id; q.duelLive = true; } if (R.a.hp <= 1) rivalEnd(g, true); else if (p.hp <= 1 || p.dead) rivalEnd(g, false); else if (R.t > RIV.time) rivalEnd(g, R.a.hp / R.a.maxHp < p.hp / p.maxHp); else if (Math.hypot(R.a.x - p.x, R.a.y - p.y) > 420) { const s = findOpen(g.world, p.x + 60, p.y); R.a.x = s.x; R.a.y = s.y; } }
+const rivalDue = pr => { const n = (pr.rival || {}).n || 0; return n < RIV.at.length && (pr.lv || 1) >= RIV.at[n] && (pr.lv || 1) >= RIV.at[0]; };
+{ const base = drawQuestTracker; drawQuestTracker = (g, now) => { const r = base(g, now), R = g.riv; if (R && !g.menu) { const W = 190, x = VW / 2 - W / 2, y = 62; rgPlate(x, y, W, 24, RIV.col, '#1c2a4c', '#0c1224'); text('KAEL', x + 8, y + 8, '#d8ecff', 8, 'left'); text(`${Math.ceil(Math.max(0, RIV.time - R.t) / 1000)} s`, x + W - 8, y + 8, '#ffffff', 8, 'right'); ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(x + 8, y + 15, W - 16, 4); ctx.fillStyle = '#5ab0ff'; ctx.fillRect(x + 8, y + 15, Math.round((W - 16) * clamp(R.a.hp / R.a.maxHp, 0, 1)), 4); } return r; }; }
+
+// ==== R55, R59: THE FILMS. When a chapter ends (pr.story.ch moves on) a wide strip plays: the land behind, your hero, one line that looks ahead
+const FILM = { w: 236, h: 62, k: 2.4, ms: 9500, col: '#ffe0a0', L: [
+  { ff: 0.58, n: 0.3, day: 'DUSK', sp: '002', a: 'The first seal is open. The road does not end at the bridge any more.', b: 'Far off in the grove, a lantern goes out by itself.' }, { ff: 0.75, n: 1, day: 'NIGHT', sp: '014', a: 'The woods are quiet. Somebody is sleeping there for the first time in years.', b: 'High above, an island turns slowly, as if it were looking for you.' },
+  { ff: 0.3, n: 0, day: 'DAY', sp: '024', a: 'You walked a road made of clouds, and it held.', b: 'From its last stone you can see snow. Something under it is breathing.' }, { ff: 0.9, n: 0.6, day: 'DAWN', sp: '001', a: 'The ice lets go of the world with a sound like a held breath.', b: 'And the Sun, which should be glad, turns its face away.' },
+  { ff: 0.6, n: 0.4, day: 'DUSK', sp: '222', a: 'The ashes are still warm. You carry some of them with you now.', b: 'Three doors are left. The last one already knows your name.' }, { ff: 0.12, n: 0, day: 'DAWN', sp: null, a: 'The last light is yours. You could put it down now, and rest.', b: 'But look at your shadow. It is facing the other way.' }] };
+function filmShow(g, i) { const F = FILM.L[i]; if (!F) return; g.openMenu({ type: 'film', F, i, t: 0 }); try { fgoalChime([392, 523, 659, 784]); } catch (e) {} }
+function filmTick(g) { const pr = g.profile, S = pr.story; if (!S) return; const ch = S.step === -2 ? FILM.L.length : S.ch || 0; if (pr.filmCh == null) { pr.filmCh = ch; return; } if (ch < pr.filmCh) { pr.filmCh = ch; return; } if (ch > pr.filmCh && !g.menu && !g.levelFx && !g.goalCard && !g.banner && g.scene === 'world' && !g.world.player.dead && !netShared(g)) { const i = pr.filmCh; pr.filmCh = ch; filmShow(g, i); g.save(); } }
+MAIN_MENU_UPDATE.film = (g, m, dt) => { m.t += dt; const k = navInput(); if (m.t > 900 && (k.ok || k.back || mouse.click)) { mouse.click = false; if (m.t < FILM.ms) m.t = FILM.ms; else g.closeMenu(); } };
+let filmSky = null;
+MAIN_MENU_DRAW.film = (g, m, now) => {
+  const { F } = m, W = FILM.w, H = FILM.h, K = FILM.k, x = (VW - W * K) / 2, y = 66, t = m.t, q = Math.min(1, t / 700); ctx.fillStyle = `rgba(4,3,10,${0.94 * q})`; ctx.fillRect(0, 0, VW, VH); if (t < 200) return; const C = CHAPTERS[m.i]; if (C) goldTitle(C.title.toUpperCase(), VW / 2, 36, 13, now);
+  filmSky = filmSky || document.createElement('canvas'); if (filmSky.width !== W) { filmSky.width = W; filmSky.height = H; } const at = Math.floor(now / 100); if (filmSky.at !== at || filmSky.f !== F) { filmSky.at = at; filmSky.f = F; const w0 = SKY.W, h0 = SKY.H, z0 = SKY.hz; SKY.W = W; SKY.H = H; SKY.hz = 42; try { paintSky(filmSky.getContext('2d'), F.ff, F.n, { name: F.day }, now); } finally { SKY.W = w0; SKY.H = h0; SKY.hz = z0; } }
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, W * K, H * K); ctx.clip(); ctx.translate(x, y); ctx.scale(K, K); ctx.imageSmoothingEnabled = false; ctx.drawImage(filmSky, 0, 0);
+  const s = Math.min(1, t / 5200), hx = 24 + s * 128; if (F.sp) { ctx.save(); ctx.globalAlpha = Math.max(0, 1 - Math.max(0, (t - 600) / 2600)); slotMon(F.sp, t < 1500 ? 'hurt' : 'die', 3, 176, 55, 34, now, 6); ctx.restore(); if (t > 600) for (let i = 0; i < 16; i++) { const e = ((t - 600) / 2600 + i / 16) % 1; if (t < 4200) slotPx(160 + ((i * 29) % 34), 56 - e * 44, 1, 1, i % 2 ? '#ffe08a' : '#ffffff'); } }
+  else { ctx.save(); ctx.globalAlpha = 0.55; ctx.filter = 'brightness(0)'; slotHero(s < 1 ? 'walk' : 'idle', s < 1 ? 3 : 0, hx + 12, 55, now); ctx.restore(); }
+  slotHero(s < 1 ? 'walk' : 'idle', s < 1 ? 1 : 0, hx, 54, now); const P = partnerOf(g.profile), B = P && !P.dead && partnerBank(P.id, P.paint); if (B) try { const A = B.anims[s < 1 ? 'walk' : 'idle'] || B.anims.idle, e = seqFrame(A[s < 1 ? 1 : 0] || A[2], now, true), r = e && B.frames[e[0]]; if (r) { const z = Math.min(1, 28 / r[3]); drawBankFrame(B, e, Math.round(hx - 24 - (r[4] + r[2] / 2) * z), Math.round(54 - (r[5] + r[3]) * z), { scale: z }); } } catch (e) {} ctx.restore();
+  ctx.strokeStyle = cabGold(ctx, x, y, x + W * K, y); ctx.lineWidth = 2; ctx.strokeRect(x - 1, y - 1, W * K + 2, H * K + 2); const type = (s, a) => s.slice(0, Math.max(0, Math.floor((t - a) / 34))); text(type(F.a, 900), VW / 2, 240, '#ffffff', fitSize(F.a, VW - 50, 10, 8)); if (t > 4600) text(type(F.b, 4600), VW / 2, 262, FILM.col, fitSize(F.b, VW - 50, 10, 8)); if (t > 1500) { const e = t < FILM.ms ? (TOUCH.on ? 'Tap to skip' : 'Enter: skip') : (TOUCH.on ? 'Tap to go on' : 'Enter: go on'); text(e, VW / 2, 306, '#d8ceb8', 8); }
+};
+
+// ==== R60: THE OLD STONES. Three carvings lie in each land; read all three and the third gives up a cache. pr.stones = { z: [ids] }
+const STN = { near: 20, f: [0.2, 0.5, 0.85], col: '#b8f0e0', T: [['The first hunters slept here. They left the fire burning for us.', 'Seven went west. They laughed the whole way to the bridge.', 'If you can read this, sit down. You have walked enough today.'], ['We hung a lantern on every tree so nobody would be alone.', 'The dark did not take the lanterns. It borrowed them.', 'I buried my best card here. I hope you are kind to it.'], ['The islands were one field once. You can still see where they fit.', 'A child let go of a kite here. The kite is still flying.', 'We could not take the gold up the last stair. Help yourself.'], ['It was not always winter. Ask the oldest tree.', 'She waited for him at the gate. The ice waited with her.', 'What sleeps below dreams of the sea. Do not wake it for nothing.'], ['The Sun had a friend. We do not say the name at noon.', 'Water, forty steps down. We dug it for whoever comes next.', 'This is the last stone. Turn round. Look how far you came.']] };
+function stoneAt(w, z, i) { return storySpot(w, z, STN.f[i], `oldstone${z}_${i}`); }
+const stoneGot = (pr, z) => ((pr.stones || {})[z] || []);
+function stoneTick(g) { const w = g.world, p = w.player, pr = g.profile; if (!w.overworld || w.interior || p.dead || g.menu || p.driving) return; const z = REGIONS[w.region] ? REGIONS[w.region].zone : -1; if (z < 0 || !STN.T[z]) return; const L = stoneGot(pr, z); for (let i = 0; i < 3; i++) { if (L.includes(i)) continue; const s = stoneAt(w, z, i); if (!s || Math.hypot(s.x - p.x, s.y - p.y) > STN.near) continue; const A = pr.stones = pr.stones || {}; (A[z] = A[z] || []).push(i); const n = A[z].length; w.rings.push({ x: s.x, y: s.y, r: 22, t: 0, col: STN.col }); try { fgoalChime([440, 659, 880]); } catch (e) {}
+  const m = dialogMenu('An old stone', `"${STN.T[z][n - 1]}"`, null); m.onDone = () => { if (n < 3) g.toast(`Old stones of the ${ZONES[z].name}: ${n} of 3`, STN.col); else { const c = rwCard(setMobs(z), Math.min(9, ZONES[z].ranks[1] + 2)), q = makeGear(pick(GEAR_SLOTS), Math.min(9, ZONES[z].ranks[1] + 2), pr.cls); w.drops.push({ kind: 'card', item: c, x: s.x - 10, y: s.y + 6, keep: true }, { kind: 'gear', item: q, x: s.x + 10, y: s.y + 6, keep: true }); pr.gold = (pr.gold || 0) + 1000 * (z + 1); g.toast(`All three stones! The last one opens: a cache and +${(1000 * (z + 1)).toLocaleString()} G`, STN.col); } g.save(); }; g.openMenu(m); return; } }
+function stoneDraw(x, y, now, read) { x = Math.round(x); y = Math.round(y); ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 8, y - 1, 17, 3); const R = [[-4, 9, 9], [-6, 13, 7], [-7, 15, 9]]; let yy = y - 24; for (const [dx, w, h] of R) { ctx.fillStyle = '#5a6470'; ctx.fillRect(x + dx, yy, w, h); ctx.fillStyle = '#8a96a4'; ctx.fillRect(x + dx, yy, 2, h); ctx.fillRect(x + dx, yy, w, 1); ctx.fillStyle = '#3c444e'; ctx.fillRect(x + dx + w - 2, yy + 1, 2, h - 1); yy += h; } ctx.fillStyle = '#6a9a5a'; ctx.fillRect(x - 7, y - 3, 4, 2); ctx.fillRect(x + 4, y - 2, 4, 2); const k = read ? 0.35 : 0.65 + 0.35 * Math.sin(now / 500); ctx.save(); ctx.globalAlpha = k; ctx.fillStyle = STN.col; for (const [a, b, c, d] of [[-1, -20, 3, 1], [0, -19, 1, 5], [-3, -13, 2, 1], [2, -13, 2, 1], [-2, -11, 5, 1], [-1, -8, 1, 3], [1, -8, 1, 3]]) ctx.fillRect(x + a, y + b, c, d); ctx.restore(); }
+{ const base = drawSideShrines; drawSideShrines = (w, now, items) => { const r = base(w, now, items), g = window.GAME, p = w && w.player; if (g && g.profile && p && w.overworld && !w.interior) { const z = REGIONS[w.region] ? REGIONS[w.region].zone : -1; if (z >= 0 && STN.T[z]) for (let i = 0; i < 3; i++) { const s = stoneAt(w, z, i); if (s && Math.abs(s.x - p.x) < 420 && Math.abs(s.y - p.y) < 300) items.push({ y: s.y, draw: () => stoneDraw(s.x, s.y, now, stoneGot(g.profile, z).includes(i)) }); } } return r; }; }
+
+// ==== hooks and ticks
+{ const base = onMonsterKill; onMonsterKill = function (g, w, m, ...r) { const out = base.call(this, g, w, m, ...r); try { if (m && !m.ally && !stayGuest(g)) { if (tripOut(g)) taleAdd(g, 'kills'); if (m.taleBoss) taleAdd(g, 'boss'); } } catch (e) {} return out; }; }
+{ const uw = updateWorldScene; updateWorldScene = dt => { const g = window.GAME; try { if (g && g.profile && g.scene === 'world' && g.world && g.world.player && !stayGuest(g)) { if (!g.menu) { rivalTick(g, dt); ptalkTick(g, dt); } stoneTick(g); } } catch (e) { if (!ptalkTick.warned) { ptalkTick.warned = true; console.warn('tales', e); } } return uw(dt); }; }
+setInterval(() => { try { const g = window.GAME; if (!g || !g.profile || g.scene !== 'world' || !g.world || !g.world.player || stayGuest(g)) return; filmTick(g); taleTick(g); const pr = g.profile; if (rivalDue(pr) && !g.riv && (!pr.firstDay || pr.firstDay.step === 'done') && eveCalm(g) && EVE.quiet < performance.now() && !g.world.actors.some(a => a.eve && !a.dead)) { if (!pr.rival && (pr.lv || 1) > 14) pr.rival = { n: Math.max(0, RIV.at.filter(l => l <= pr.lv).length - 1), w: 0, l: 0 }; EVE.quiet = performance.now() + 60000; rivalAsk(g); } } catch (e) { if (!taleTick.warned) { taleTick.warned = true; console.warn('tales tick', e); } } }, 1000);
+
+;
+// ==== js/slotplus.js ====
+'use strict';
+// THE SLOT MACHINE, SIX IDEAS (2026-12-26, the user: "BUILD IT" to S1, S2, S4, S8, S10 and S13 of SLOT_IDEAS.md). Loaded last, over gacha.js,
+// bigsummon.js, pachinko.js and slotstrip.js. No odds, coins or guarantees are changed here: only what you see and press.
+//   S1  FIFTEEN SMALL SCENES for a best card of rank A or below (4 summons in 5), never the same one twice in SLOTP.rest summons
+//   S2  THE SKY HINT  once the first reel stands, the strip's sky takes a colour, and it always tells the truth:
+//                     blue = B or below · gold = A · red = S or SS · rainbow = SSS or SSS+. The first times, words say so
+//   S4  THE STAR      the creature on the card you won plays in the scene (a spell or support card floats in as its picture)
+//   S8  TURN THE CARDS YOURSELF   the cards land face down; tap one to turn it, Space turns the next, FLIP ALL or Enter the rest. The best lies last
+//   S10 NEW           a NEW plate under a card you did not hold before, with how far its card set or the sticker album is now
+//   S13 THE BARS      the two ceilings (S and SS) are bars on the mileage plate, which fill after every summon
+// Saved: pr.slotSeen (the last scenes), pr.skySeen (how often each sky was explained).
+const SLOTP = { rest: 8, low: 2600, hintIn: 500, say: 3, all: { x: 26, y: 296, w: 112, h: 32 }, best: 650, gap: 90, after: 350, bar: null,
+  sky: { gold: { say: 'Golden sky: a rank A!', cols: ['#ffb020', '#ffd860'], mote: '#fff2b0' }, red: { say: 'Red sky: an S or SS!', cols: ['#c81838', '#ff7a5a'], mote: '#ffc0a0' }, rainbow: { say: 'Rainbow sky: SSS or better!', cols: null, mote: '#ffffff' } } };
+const spSky = b => (b >= 8 ? 'rainbow' : b >= 6 ? 'red' : b >= 5 ? 'gold' : null);
+
+// ---------------------------------------------------------------- S4: the star of the scene
+function spStar(m, anim, dir, x, y, h, now) {
+  const c = slotBest(m);
+  if (charBank(c.sp)) { slotMon(c.sp, anim, dir, x, y, h, now, c.tier); return; }
+  const by = y - h - 2 + Math.round(Math.sin(now / 260) * 1.5); monsterPreview(c.sp, Math.round(x - h / 2), by, h, h, c.tier, now, 'idle', 1);
+  for (let i = 0; i < 4; i++) { const a = now / 420 + i * 1.57; slotPx(x + Math.cos(a) * h * 0.6, by + h / 2 + Math.sin(a) * h * 0.4, 1, 1, i % 2 ? '#ffe9a8' : '#ffffff'); }
+}
+// the card comes out at x from time a
+function spGive(m, t, x, now, a = 0.62) {
+  const k = slotEase(t, a, a + 0.14); if (k <= 0) return;
+  slotCard(m, x, 18, slotLerp(6, 28, k), now); slotBurst(x, 18, (t - a) / (1 - a), 14, 24, ['#ffe08a', '#ffffff', '#ffb84a']);
+}
+const spItem = (id, x, y, s) => iconCentered('items', itemIcon(id), Math.round(x), Math.round(y), s);
+const spHop = (now, k = 0, h = 4, ms = 170) => Math.round(Math.abs(Math.sin(now / ms + k)) * h);
+const spHeart = (x, y, c) => { slotPx(x - 3, y, 2, 2, c); slotPx(x + 1, y, 2, 2, c); slotPx(x - 3, y + 1, 6, 2, c); slotPx(x - 2, y + 3, 4, 1, c); slotPx(x - 1, y + 4, 2, 1, c); };
+
+// ---------------------------------------------------------------- S1: the small scenes (0,0 is the strip's top left, feet stand at y 34)
+const SP_LOW = {
+  // a card lies on the road, and its owner comes after it
+  road(m, t, now) {
+    slotSky(0.3, 0, 'DAY', now); const k = slotEase(t, 0, 0.42), up = slotEase(t, 0.42, 0.58), hx = slotLerp(20, 104, k);
+    slotHero(k < 1 ? 'walk' : 'win', k < 1 ? 1 : 2, hx, 34, now); slotCard(m, 132, slotLerp(29, 17, up), slotLerp(12, 28, up), now); slotBurst(132, 17, (t - 0.5) / 0.5, 14, 22, ['#ffe08a', '#ffffff', '#ffb84a']);
+    const c = slotEase(t, 0.5, 0.78); spStar(m, c < 1 ? 'walk' : 'idle', 3, slotLerp(256, 172, c), 34 - (c < 1 ? spHop(now, 0, 3) : 0), 21, now);
+  },
+  // a bite, a pull, and it is no fish
+  fish(m, t, now) {
+    slotSky(0.34, 0, 'DAY', now); slotPx(124, 30, 112, 8, '#2f7cc4'); slotPx(124, 30, 112, 1, '#a8e6ff'); for (let i = 0; i < 9; i++) slotPx(128 + ((i * 29 + now / 60) % 104), 32 + (i % 3) * 2, 5, 1, '#62b4ec'); slotPx(122, 30, 3, 8, '#7a5a38');
+    const pull = slotEase(t, 0.4, 0.62), dip = t > 0.24 && t < 0.4 ? spHop(now, 0, 3, 60) : 0, sx = slotLerp(150, 56, pull), sy = slotLerp(46, 34, pull) - Math.sin(pull * Math.PI) * 24;
+    const tip = pull > 0 && pull < 1 ? [100, 4] : [120, 9]; if (t < 0.64) for (let i = 0; i <= 8; i++) slotPx(slotLerp(103, tip[0], i / 8), slotLerp(24, tip[1], i / 8), 2, 1, '#8a5a2a');
+    if (pull < 1) { const bx = pull > 0 ? sx : 150, by = pull > 0 ? sy - 12 : 30 + dip; for (let i = 0; i < 12; i++) slotPx(slotLerp(tip[0], bx, i / 12), slotLerp(tip[1], by, i / 12) + (pull > 0 ? 0 : Math.sin(i / 12 * Math.PI) * 4), 1, 1, '#f4f8ff'); if (!pull) { slotPx(148, 28 + dip, 4, 2, '#ff4a4a'); slotPx(148, 30 + dip, 4, 1, '#ffffff'); } }
+    if (pull > 0) spStar(m, pull < 1 ? 'hurt' : 'idle', pull < 1 ? 2 : 1, sx, sy, 20, now); slotBurst(150, 29, (t - 0.4) / 0.3, 18, 26, ['#ffffff', '#a8e6ff', '#62b4ec']);
+    slotHero(pull > 0 && pull < 1 ? 'cast' : t > 0.64 ? 'win' : 'idle', t > 0.64 ? 2 : 1, 96, 34, now); spGive(m, t, 190, now, 0.64);
+  },
+  // the hound smells something
+  dig(m, t, now) {
+    slotSky(0.26, 0, 'DAY', now); const on = t < 0.44, up = slotEase(t, 0.44, 0.6); slotHero(t > 0.6 ? 'win' : 'idle', t > 0.6 ? 2 : 1, 46, 34, now);
+    slotMon('n100', on ? 'walk' : 'idle', 1, 104 + (on ? Math.round(Math.sin(now / 40)) : 0), 34, 17, now * (on ? 2.4 : 1));
+    if (up > 0) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, SLOTV.w, 33); ctx.clip(); spStar(m, up < 1 ? 'hurt' : 'idle', 2, 136, slotLerp(56, 33, up), 20, now); ctx.restore(); }
+    const h = Math.round(slotEase(t, 0, 0.4) * 5); for (let j = 0; j < h; j++) slotPx(136 - 12 + j * 2, 34 - j, 24 - j * 4, 1, j % 2 ? '#8a5c34' : '#6e4626');
+    if (on) for (let i = 0; i < 9; i++) { const q = (now / 420 + i / 9) % 1; slotPx(122 - q * 34, 31 - Math.sin(q * Math.PI) * (8 + i % 4 * 3), 2, 2, i % 2 ? '#8a5c34' : '#a87a48'); }
+    slotBurst(136, 28, (t - 0.44) / 0.3, 16, 24, ['#8a5c34', '#a87a48', '#ffe08a']); spGive(m, t, 188, now, 0.64);
+  },
+  // somebody took your bread
+  thief(m, t, now) {
+    slotSky(0.4, 0, 'DAY', now); const k = Math.min(1, t / 0.56), sx = slotLerp(-14, 156, k), hx = slotLerp(-74, 100, k), run = k < 1;
+    spStar(m, run ? 'walk' : 'idle', run ? 1 : 3, sx, 34 - (run ? spHop(now, 0, 4, 90) : 0), 21, now * (run ? 2 : 1)); if (t < 0.66) spItem('bread', sx, 8 - (run ? spHop(now, 0, 3, 90) : 0), 12); else spItem('bread', 128, 30, 11);
+    slotHero(run ? 'walk' : 'win', run ? 1 : 2, hx, 34, now * (run ? 2 : 1)); if (run) for (const x of [sx - 14, hx - 14]) for (let i = 0; i < 3; i++) { const q = (now / 260 + i / 3) % 1; slotPx(x - q * 12, 33 - q * 4, 2, 2, `rgba(255,255,255,${0.8 * (1 - q)})`); }
+    spGive(m, t, 200, now, 0.64);
+  },
+  // a guest at the picnic
+  picnic(m, t, now) {
+    slotSky(0.36, 0, 'DAY', now); for (let y = 0; y < 5; y++) for (let x = 0; x < 13; x++) slotPx(88 + x * 4 + (4 - y), 31 + y, 4, 1, (x + (y >> 1)) % 2 ? '#e85a5a' : '#fff4e4');
+    spItem('pie', 100, 27, 11); spItem('cheese', 116, 28, 10); spItem('berry', 130, 28, 10);
+    const k = slotEase(t, 0.04, 0.46), x = slotLerp(256, 158, k); spStar(m, k < 1 ? 'walk' : 'idle', 3, x, 34 - (k >= 1 ? spHop(now, 0, 3) : 0), 21, now); slotHero(t > 0.6 ? 'win' : 'idle', t > 0.6 ? 2 : 1, 70, 34, now);
+    if (t > 0.46) { const q = Math.min(1, (t - 0.46) / 0.4); if (q < 1) spHeart(114, Math.round(18 - q * 14), '#ff6a9a'); } spGive(m, t, 206, now, 0.62);
+  },
+  // one of these pumpkins is not a pumpkin
+  patch(m, t, now) {
+    slotSky(0.56, 0.2, 'DUSK', now); const k = slotEase(t, 0, 0.36), out = slotEase(t, 0.42, 0.62); [98, 118, 162, 182].forEach((x, i) => spItem('pumpkin', x, 29 + (i % 2), 13));
+    if (t < 0.42) spItem('pumpkin', 140 + (t > 0.14 ? Math.round(Math.sin(now / 34) * 2) : 0), 28, 16); else { spStar(m, out < 1 ? 'hurt' : 'idle', 3, 140, 34 - Math.sin(out * Math.PI) * 15, 21, now); if (out < 1) spItem('pumpkin', 140, slotLerp(28, -14, out), 13); }
+    slotBurst(140, 27, (t - 0.42) / 0.3, 16, 26, ['#ff9a3a', '#ffd08a', '#6ab04a']); slotHero(k < 1 ? 'walk' : t > 0.64 ? 'win' : 'idle', t > 0.64 ? 2 : 1, slotLerp(12, 66, k), 34, now); spGive(m, t, 210, now, 0.64);
+  },
+  // the rain stops, and somebody slides down the rainbow
+  rainbow(m, t, now) {
+    const wet = 1 - slotEase(t, 0.16, 0.34); slotSky(0.36, 0, 'DAY', now); slotPx(0, 0, SLOTV.w, SLOTV.h, `rgba(50,70,110,${0.45 * wet})`); if (wet > 0) for (let i = 0; i < 34; i++) { const q = (now / 260 + i * 0.137) % 1; slotPx((i * 47) % SLOTV.w - q * 5, q * 34, 1, 4, `rgba(190,220,255,${0.8 * wet})`); }
+    const grow = slotEase(t, 0.2, 0.42), cols = ['#ff5a5a', '#ffa03a', '#ffe04a', '#5ad06a', '#4aa8ff', '#a86aff']; for (let i = 0; i < 46 * grow; i++) { const a = Math.PI + i / 45 * Math.PI; cols.forEach((c, j) => slotPx(122 + Math.cos(a) * (58 - j * 2), 38 + Math.sin(a) * (34 - j * 2), 4, 2, c)); }
+    const s = slotEase(t, 0.4, 0.66); if (t > 0.38) { const a = -Math.PI / 2 + s * Math.PI / 2 * 0.96, x = 122 + Math.cos(a) * 60, y = s >= 1 ? 34 : Math.min(34, 40 + Math.sin(a) * 34); spStar(m, s < 1 ? 'hurt' : 'idle', s < 1 ? 1 : 3, x, y, 20, now); }
+    slotHero(t > 0.66 ? 'win' : 'idle', t > 0.66 ? 2 : 1, 40, 34, now); spGive(m, t, 214, now, 0.68);
+  },
+  // two eyes beyond the fire
+  camp(m, t, now) {
+    slotSky(0.78, 1, 'NIGHT', now); for (let r = 5; r > 0; r--) slotPx(96 - r * 9, 34 - r * 4, r * 18, r * 5, 'rgba(255,150,60,0.07)'); slotPx(88, 33, 17, 2, '#5a3a20'); slotPx(91, 32, 11, 1, '#7a5230');
+    for (let i = 0; i < 7; i++) { const h = 4 + ((Math.floor(now / 90) * 7 + i * 5) % 6) + (3 - Math.abs(3 - i)) * 2; slotPx(90 + i * 2, 32 - h, 2, h, i % 6 ? '#ff8a2a' : '#e0501a'); if (i > 1 && i < 5) slotPx(90 + i * 2, 32 - h + 4, 2, h - 4, '#ffe07a'); } for (let i = 0; i < 5; i++) { const q = (now / 900 + i / 5) % 1; slotPx(94 + Math.sin(i * 3 + q * 5) * 5, 24 - q * 22, 1, 1, '#ffc04a'); }
+    const k = slotEase(t, 0.34, 0.6); if (k <= 0) { if (Math.floor(now / 140) % 9) { slotPx(177, 22, 3, 3, '#ffe86a'); slotPx(184, 22, 3, 3, '#ffe86a'); slotPx(178, 23, 1, 2, '#7a1a1a'); slotPx(185, 23, 1, 2, '#7a1a1a'); } } else { ctx.save(); ctx.globalAlpha = Math.min(1, k * 2.5); spStar(m, k < 1 ? 'walk' : 'idle', 3, slotLerp(182, 138, k), 34, 21, now); ctx.restore(); }
+    slotHero(t > 0.62 ? 'win' : 'idle', t > 0.62 ? 2 : 1, 66, 34, now); spGive(m, t, 190, now, 0.64);
+  },
+  // a present for a sleeper
+  nap(m, t, now) {
+    slotSky(0.44, 0, 'DAY', now); const wake = t > 0.7, k = slotEase(t, 0.04, 0.44), away = slotEase(t, 0.58, 0.78); slotHero(wake ? 'win' : 'down', wake ? 2 : 1, 76, 34, wake ? now : 99999);
+    if (!wake) for (let i = 0; i < 3; i++) { const q = (now / 1500 + i / 3) % 1; ctx.save(); ctx.globalAlpha = 1 - q; text('z', 88 + q * 14 + Math.sin(q * 6) * 2, 22 - q * 18, '#ffffff', 7 + q * 3); ctx.restore(); }
+    const x = slotLerp(slotLerp(256, 124, k), 188, away); spStar(m, k < 1 || (away > 0 && away < 1) ? 'walk' : 'idle', away > 0 && away < 1 ? 1 : 3, x, 34 - (k < 1 ? spHop(now, 0, 2, 240) : 0), 21, now); if (wake && t < 0.86) text('!', 76, 5, '#ffe04a', 10); spGive(m, t, 124, now, 0.52);
+  },
+  // a family out for a walk
+  family(m, t, now) {
+    slotSky(0.3, 0, 'DAY', now); const k = slotEase(t, 0, 0.56), x = slotLerp(258, 104, k), go = k < 1; [24, 40, 56].forEach((d, i) => spStar(m, go ? 'walk' : 'idle', 3, x + d, 34 - spHop(now, i * 0.9, go ? 4 : 2, 120), 12, now + i * 90)); spStar(m, go ? 'walk' : 'idle', 3, x, 34, 22, now);
+    slotHero(t > 0.4 ? 'win' : 'idle', 2, 54, 34, now); if (t > 0.5 && t < 0.9) spHeart(80, Math.round(16 - (t - 0.5) * 24), '#ff6a9a'); spGive(m, t, 200, now, 0.62);
+  },
+  // first to the flag
+  race(m, t, now) {
+    slotSky(0.32, 0, 'DAY', now); for (let y = 0; y < 14; y++) for (let x = 0; x < 2; x++) slotPx(178 + x * 3, 6 + y * 2, 3, 2, (x + y) % 2 ? '#ffffff' : '#20202a');
+    const k = Math.min(1, t / 0.58), hx = slotLerp(8, 158, Math.pow(k, 1.15)), sx = slotLerp(4, 194, Math.pow(k, 1.45)), run = k < 1; spStar(m, run ? 'walk' : 'idle', run ? 1 : 3, sx, 31 - (run ? spHop(now, 0, 4, 80) : spHop(now, 0, 5)), 20, now * (run ? 2 : 1)); slotHero(run ? 'walk' : 'win', run ? 1 : 2, hx, 36, now * (run ? 2.2 : 1));
+    if (run) for (let i = 0; i < 4; i++) { const q = (now / 240 + i / 4) % 1; slotPx(hx - 12 - q * 14, 34 - q * 4, 2, 2, `rgba(255,255,255,${0.8 * (1 - q)})`); } slotBurst(180, 12, (t - 0.55) / 0.35, 20, 34, ['#ff6a6a', '#ffe04a', '#6ad0ff', '#ffffff']); spGive(m, t, 120, now, 0.64);
+  },
+  // a star falls close by
+  comet(m, t, now) {
+    slotSky(0.76, 1, 'NIGHT', now); const f = Math.min(1, t / 0.32), x = slotLerp(20, 140, f), y = slotLerp(-6, 29, f), up = slotEase(t, 0.36, 0.56);
+    if (f < 1) { for (let i = 1; i < 10; i++) slotPx(x - i * 5, y - i * 1.6, 4, 2, i < 4 ? '#ffffff' : i < 7 ? '#ffe08a' : '#ff9a4a'); slotBall(x, y, 3, '#ffe08a', '#ffffff'); } else { slotPx(124, 33, 32, 2, '#2a2038'); slotPx(130, 32, 20, 2, '#ff9a4a'); slotPx(134, 32, 12, 1, '#ffe9a8'); if (t < 0.36) slotPx(0, 0, SLOTV.w, SLOTV.h, 'rgba(255,250,220,0.5)'); }
+    if (up > 0) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, SLOTV.w, 34); ctx.clip(); spStar(m, up < 1 ? 'hurt' : 'idle', 2, 140, slotLerp(54, 34, up), 21, now); ctx.restore(); } slotBurst(140, 28, (t - 0.32) / 0.34, 26, 38, ['#ffffff', '#ffe08a', '#ff9a4a']);
+    slotHero(t > 0.62 ? 'win' : 'idle', t > 0.62 ? 2 : 1, 56, 34, now); spGive(m, t, 194, now, 0.62);
+  },
+  // the snowman was hollow
+  snowman(m, t, now) {
+    slotSky(0.42, 0, 'DAY', now); slotPx(0, 31, SLOTV.w, 7, '#eef6ff'); slotPx(0, 31, SLOTV.w, 1, '#ffffff'); const ball = Math.max(0, Math.min(1, (t - 0.24) / 0.14)), hitIt = t > 0.38;
+    if (!hitIt) { slotBall(142, 27, 7, '#dce9f8', '#ffffff'); slotBall(142, 16, 5, '#dce9f8', '#ffffff'); slotPx(139, 15, 1, 2, '#20202a'); slotPx(144, 15, 1, 2, '#20202a'); slotPx(141, 17, 3, 1, '#ff8a2a'); slotPx(137, 9, 10, 2, '#4a3a5a'); slotPx(139, 4, 6, 5, '#4a3a5a'); } else spStar(m, 'idle', 3, 142 + (t < 0.6 ? Math.round(Math.sin(now / 26)) : 0), 34, 21, now);
+    if (ball > 0 && ball < 1) slotBall(slotLerp(68, 134, ball), 18 - Math.sin(ball * Math.PI) * 8, 2, '#dce9f8', '#ffffff'); slotBurst(142, 20, (t - 0.38) / 0.34, 26, 32, ['#ffffff', '#dce9f8', '#b8d4f0']);
+    slotHero(t > 0.2 && t < 0.38 ? 'cast' : t > 0.62 ? 'win' : 'idle', t > 0.62 ? 2 : 1, 58, 34, now); for (let i = 0; i < 20; i++) { const q = (now / 3000 + i * 0.137) % 1; slotPx((i * 53 + Math.sin(q * 9 + i) * 5) % SLOTV.w, q * 34, i % 4 ? 1 : 2, i % 4 ? 1 : 2, '#ffffff'); } spGive(m, t, 196, now, 0.62);
+  },
+  // down by balloon
+  balloon(m, t, now) {
+    slotSky(0.38, 0, 'DAY', now); const k = slotEase(t, 0, 0.5), x = 142 + Math.sin(now / 420) * 5 * (1 - k), y = slotLerp(4, 34, k), off = Math.max(0, (t - 0.52) / 0.4), by = y - 34 - off * off * 60;
+    [[-7, 2, '#ff6a7a', '#ffb0b8'], [0, -2, '#ffd04a', '#fff0a8'], [7, 2, '#6ac0ff', '#c0e8ff']].forEach(([dx, dy, a, b]) => { if (by + dy < -8) return; for (let i = 0; i < 9; i++) slotPx(x + slotLerp(dx, 0, i / 9), by + dy + 5 + i, 1, 1, '#f0f4ff'); slotBall(Math.round(x + dx), Math.round(by + dy), 4, a, b); });
+    spStar(m, k < 1 ? 'hurt' : 'idle', 2, x, y, 20, now); slotHero(t > 0.58 ? 'win' : 'idle', t > 0.58 ? 2 : 1, 70, 34, now); spGive(m, t, 196, now, 0.6);
+  },
+  // three swings between friends
+  spar(m, t, now) {
+    slotSky(0.6, 0.3, 'DUSK', now); const i = Math.floor(t / 0.14), on = t < 0.56, mine = i % 2 === 0, q = (t % 0.14) / 0.14; slotHero(on ? (mine ? 'atk1' : 'hurt') : 'win', on ? 1 : 2, 98 + (on && mine ? 5 : 0), 34, now); spStar(m, on ? (mine ? 'hurt' : 'attack') : 'idle', 3, 132 - (on && !mine ? 5 : 0), 34, 21, now);
+    if (on) { slotSlash(mine ? 126 : 104, 22, q, mine ? '#ffe9a8' : '#ffb0b8'); slotBurst(116, 22, q, 8, 16, ['#ffffff', '#ffe08a']); } if (t > 0.58 && t < 0.92) spHeart(115, Math.round(14 - (t - 0.58) * 24), '#ff6a9a'); spGive(m, t, 184, now, 0.62);
+  },
+};
+SLOT_SCENES.low = (m, t, now) => {
+  (SP_LOW[m.scene] || SP_LOW.road)(m, t, now);
+  // (a rank A keeps the gold of its sky: motes of it drift through the scene)
+  if (m.best >= 5) for (let i = 0; i < 12; i++) { const q = (now / 1700 + i * 0.137) % 1; slotPx((i * 61) % SLOTV.w, 34 - q * 34, i % 3 ? 1 : 2, i % 3 ? 1 : 2, i % 2 ? '#ffd860' : '#fff6c8'); }
+};
+// in the big scenes the star drops in beside your card once the fight is won
+for (const [id, x, at] of [['s', 142, 0.72], ['ss', 116, 0.78], ['sss', 70, 0.8], ['god', 154, 0.78]]) {
+  const base = SLOT_SCENES[id];
+  SLOT_SCENES[id] = (m, t, now) => { base(m, t, now); const k = slotEase(t, at, at + 0.09); if (k <= 0) return; spStar(m, k < 1 ? 'hurt' : 'idle', 2, x, slotLerp(-2, 34, k) - (k >= 1 ? spHop(now, 0, 3) : 0), 21, now); slotBurst(x, 32, (t - at - 0.07) / 0.13, 12, 18, ['#ffffff', '#ffe08a']); };
+}
+{ const base = SLOTV.show; SLOTV.show = b => (b < 6 ? SLOTP.low : base(b)); }
+// which scene plays: one that has not been on for a while
+function spPick(pr) {
+  const seen = (pr && pr.slotSeen) || [], L = Object.keys(SP_LOW).filter(k => !seen.includes(k)), id = L[Math.floor(Math.random() * L.length)] || 'road';
+  if (pr) pr.slotSeen = [...seen, id].slice(-SLOTP.rest);
+  return id;
+}
+
+// ---------------------------------------------------------------- S2: the strip while the reels spin
+slotWait = (m, now) => {
+  const reach = m.reach && m.t > PACHI.stops[2], kind = spSky(m.best), u = kind ? Math.max(0, Math.min(1, (m.t - PACHI.stops[0]) / SLOTP.hintIn)) : 0, S = SLOTP.sky[kind], W = SLOTV.w, H = SLOTV.h;
+  slotSky(0.3, 0, 'DAY', now);
+  if (u > 0) {
+    ctx.save(); ctx.globalAlpha = 0.72 * u;
+    if (S.cols) for (let b = 0; b < 8; b++) slotPx(0, b * 3, W, 3, mixCol(S.cols[0], S.cols[1], b / 7)); else for (let i = 0; i < 30; i++) slotPx(i * 8, 0, 8, 24, `hsl(${(i * 12 + Math.floor(now / 140) * 4) % 360},90%,64%)`);
+    ctx.globalAlpha = 0.3 * u; slotPx(0, 24, W, H - 24, S.cols ? S.cols[1] : '#ffd0ff');
+    ctx.globalAlpha = u; for (let i = 0; i < 18; i++) { const q = (now / (reach ? 900 : 1500) + i * 0.137) % 1; slotPx((i * 59) % W, 34 - q * 34, i % 3 ? 1 : 2, i % 3 ? 1 : 2, i % 2 ? S.mote : '#ffffff'); } ctx.restore();
+  }
+  slotHero('walk', 1, W / 2 - 20 + Math.sin(now / 900) * 8, 34, now * (reach ? 1.8 : 1));
+  if (m.skySay && u > 0) { const s = S.say, w = textW(s, 8) + 12; ctx.save(); ctx.globalAlpha = u; slotPx(W - w - 3, 2, w, 12, 'rgba(16,6,24,0.72)'); text(s, W - w / 2 - 3, 8.5, '#ffffff', 8); ctx.restore(); return; }
+  for (let i = 0; i < 3; i++) { const x = W - ((now / (reach ? 14 : 26) + i * 84) % (W + 20)); ctx.save(); ctx.globalAlpha = 0.9; text('?', x, 14 + (i % 2) * 6 + Math.sin(now / 300 + i) * 2, u > 0.5 ? '#ffffff' : '#ffe9a8', 11); ctx.restore(); }
+};
+
+// ---------------------------------------------------------------- the summon: remember what was new, and where the bars stood
+const spSets = sp => SETS.bonus.map((_, z) => z).filter(z => setMobs(z).includes(sp));
+{
+  const base = summon;
+  summon = function (game, m, n, ...a) {
+    const pr = game.profile, c0 = pr ? pr.coins || 0 : 0, own = pr ? setOwned(pr) : null, album = pr ? { ...(pr.album || {}) } : {}, p0 = pr ? [pr.pity || 0, pr.pitySS || 0] : [0, 0];
+    if (m) m.flips = null;
+    const r = base.call(this, game, m, n, ...a);
+    if (!pr || !m || !m.results || m.results.length < 2 || (pr.coins || 0) >= c0 || !m.stopAt) return r;
+    // S8: the best card lies last (a x100 climbs toward it)
+    if (m.all) m.results = m.results.slice().reverse(); else { const b = m.results.indexOf(slotBest(m)); m.results.push(m.results.splice(b, 1)[0]); }
+    m.reelCards = null; m.flips = m.results.map(() => null); m.rt = 0;
+    // S10: the best copy of every card you did not hold before this summon
+    const all = m.all || m.results, now = setOwned(pr), top = new Map(), stick = typeof albPages === 'function' ? new Set(albPages().flatMap(P => P.L)) : new Set(); m.tags = new Map();
+    for (const c of all) if (!own.has(c.sp) && (!top.has(c.sp) || top.get(c.sp).tier < c.tier)) top.set(c.sp, c);
+    for (const [sp, c] of top) { const z = spSets(sp)[0]; m.tags.set(c, z != null ? `SET ${setMobs(z).filter(s => now.has(s)).length}/${setMobs(z).length}` : stick.has(sp) && !album[sp] ? 'ALBUM +1' : ''); }
+    // S1, S2: the scene, and whether the sky is explained
+    if (m.best < 6) m.scene = spPick(pr); const k = spSky(m.best); m.skySay = false; if (k) { const S = pr.skySeen = pr.skySeen || {}; S[k] = (S[k] || 0) + 1; m.skySay = S[k] <= SLOTP.say; }
+    // S13: the bars run from here to there once you are back at the shrine
+    SLOTP.bar = { pr, from: p0, to: [pr.pity || 0, pr.pitySS || 0], hit: [m.pityHit, m.pitySSHit], at: 0 };
+    game.save(); return r;
+  };
+}
+
+// ---------------------------------------------------------------- S8: the cards wait face down
+const spEnd = m => REVEAL.flipAt + m.results.length * REVEAL.flipEach + 500, spMs = (m, i) => (m.slow === i ? SLOTP.best : REVEAL.flipMs);
+const spFlip = (m, i) => (m.flips[i] == null ? 0 : Math.min(1, Math.max(0, (m.rt - m.flips[i]) / spMs(m, i))));
+const spTurned = m => m.flips.every((f, i) => f != null && m.rt > f + spMs(m, i) + SLOTP.after);
+const spReady = m => m.rt >= Math.max(REVEAL.flipAt, REVEAL.fly + REVEAL.stagger * m.results.length);
+function spTurn(m, i) {
+  if (m.flips[i] != null) return; const c = m.results[i], last = m.flips.filter(f => f == null).length === 1;
+  m.flips[i] = m.rt; if (last && c.tier >= 5 && !SET.motion) m.slow = i;
+  try { fgoalChime(c.tier >= 8 ? [659, 784, 1047] : c.tier >= 6 ? [659, 784] : [[392, 440, 494, 523, 587, 659][c.tier] || 659]); } catch (e) {}
+}
+function spTurnAll(m) { let k = 0; m.flips.forEach((f, i) => { if (f == null) m.flips[i] = m.rt + SLOTP.gap * k++; }); if (k) try { fgoalChime([523, 659]); } catch (e) {} }
+{
+  const base = updateGacha;
+  updateGacha = (game, m, dt, ...a) => {
+    if (!m || !m.results || !m.flips || m.allView || m.mileView) return base(game, m, dt, ...a);
+    const take = (...k) => { const h = hit(...k); if (h) k.forEach(consume); return h; };
+    if (m.t < m.intro) {   // the machine: a press goes to the cards, which land face down
+      if (m.t > 300 && (take('Enter', 'Space', 'Escape', 'KeyJ', 'KeyF') || mouse.click)) { mouse.click = false; m.t = m.intro; m.rt = 0; return; }
+      return base(game, m, dt, ...a);
+    }
+    m.rt += dt; const end = spEnd(m);
+    if (spTurned(m)) { if (m.t <= m.intro + end) m.t = m.intro + end + 1; return base(game, m, dt, ...a); }
+    if (m.peek) { base(game, m, dt, ...a); m.t = m.intro + Math.min(m.rt, end - 1); return; }
+    m.t = m.intro + Math.min(m.rt, end - 1); pachinkoTick(m, dt);
+    if (!spReady(m)) { take('Enter', 'Space', 'Escape', 'KeyJ', 'KeyF'); mouse.click = false; return; }
+    if (take('Enter', 'Escape', 'KeyF') || clicked(SLOTP.all.x, SLOTP.all.y, SLOTP.all.w, SLOTP.all.h)) { mouse.click = false; spTurnAll(m); return; }
+    if (take('Space', 'KeyJ')) { const i = m.flips.indexOf(null); if (i >= 0) spTurn(m, i); return; }
+    if (mouse.click) { const i = speekRects(m).findIndex(R => mouse.x >= R.x - 6 && mouse.x < R.x + R.w + 6 && mouse.y >= R.y - 6 && mouse.y < R.y + R.h + 6); mouse.click = false; if (i >= 0) { if (m.flips[i] == null) spTurn(m, i); else if (spFlip(m, i) >= 1) m.peek = { c: m.results[i], at: performance.now() }; } }
+  };
+}
+// a small plate with words, for the tags: NEW on orange, and what it fills on dark beside it, in one plate
+function spTag(s, x, y, size = 7.5, more = '') {
+  const w1 = textW(s, size) + 8, w2 = more ? textW(more, size) + 8 : 0, w = w1 + w2, x0 = x - w / 2;
+  ctx.fillStyle = 'rgba(20,10,30,0.94)'; rrect(ctx, x0, y - 5.5, w, 11, 3); ctx.fill(); ctx.save(); rrect(ctx, x0, y - 5.5, w, 11, 3); ctx.clip(); ctx.fillStyle = '#b8461a'; ctx.fillRect(x0, y - 5.5, w1, 11); ctx.restore();
+  ctx.strokeStyle = '#ffe0a0'; ctx.lineWidth = 0.8; rrect(ctx, x0, y - 5.5, w, 11, 3); ctx.stroke(); text(s, x0 + w1 / 2, y + 0.3, '#fff6c8', size); if (more) text(more, x0 + w1 + w2 / 2, y + 0.3, '#ffe9a8', size);
+}
+{
+  const base = drawSummonReveal;
+  drawSummonReveal = (m, now) => {
+    if (!m.flips) return base(m, now);
+    const t = m.t, end = spEnd(m), done = spTurned(m); m.t = done ? Math.max(m.rt, end + 1) : Math.min(m.rt, end - 1); try { base(m, now); } finally { m.t = t; }
+    const R = speekRects(m), wait = m.flips.some(f => f == null), touch = typeof TOUCH === 'object' && TOUCH.on, next = m.flips.indexOf(null), over = Q => mouse.x >= Q.x && mouse.x < Q.x + Q.w && mouse.y >= Q.y && mouse.y < Q.y + Q.h;
+    if (wait && spReady(m)) R.forEach((Q, i) => { if (m.flips[i] != null) return; const h = !touch && over(Q), a = h ? 0.95 : i === next ? 0.45 + 0.35 * Math.sin(now / 320) : 0; if (a <= 0) return; ctx.strokeStyle = `rgba(255,233,168,${a})`; ctx.lineWidth = 2; rrect(ctx, Q.x - 3, Q.y - 3, Q.w + 6, Q.h + 6, 5); ctx.stroke(); });
+    R.forEach((Q, i) => { const s = m.tags && m.tags.get(Q.c); if (s == null || spFlip(m, i) < 1) return; const bob = Math.sin(now / 520 + i * 1.3) * 2.2; spTag(s ? 'NEW' : 'NEW!', Q.x + Q.w / 2, Q.y + Q.h + 7 + bob, 7.5, s); });
+    if (wait && m.rt > REVEAL.flipAt) { popupButton({ ...SLOTP.all, label: touch ? 'FLIP ALL' : 'FLIP ALL (Enter)', primary: true, col: '#ffd860' }, now); text(touch ? 'Tap a card to turn it' : 'Click a card, or Space', SLOTP.all.x + SLOTP.all.w / 2, SLOTP.all.y + SLOTP.all.h + 11, '#ffffff', 8); }
+  };
+}
+// the pages with every card of a x100 wear the NEW too
+{
+  const base = drawAllCards;
+  drawAllCards = (m, now) => {
+    const r = base(m, now), V = m.allView; if (!m.tags || !V || !m.all) return r; const x0 = (VW - (ALLV.cols * (ALLV.w + ALLV.gx) - ALLV.gx)) / 2;
+    m.all.slice(V.page * ALLV.per, (V.page + 1) * ALLV.per).forEach((c, i) => { if (m.tags.has(c)) spTag('NEW', x0 + (i % ALLV.cols) * (ALLV.w + ALLV.gx) + ALLV.w / 2, ALLV.top + Math.floor(i / ALLV.cols) * (ALLV.h + ALLV.gy) + ALLV.h + 1.5, 7); });
+    return r;
+  };
+}
+
+// ---------------------------------------------------------------- S13: how full each ceiling is (bigsummon.js drawMilePlate asks)
+// after a summon the bar runs to its new place: a guaranteed card fills it to the end first, flashes, and starts again
+function spBarAt(pr, k, now) {
+  const to = k ? pr.pitySS || 0 : pr.pity || 0, B = SLOTP.bar; if (!B || B.pr !== pr) return { v: to, flash: 0 };
+  if (!B.at) B.at = now; const t = now - B.at, e = (a, b) => slotEase(t, a, b), max = (k ? PITY_SS : PITY).n; if (t > 2200) { if (k) SLOTP.bar = null; return { v: to, flash: 0 }; }
+  if (B.hit[k]) return t < 1100 ? { v: slotLerp(B.from[k], max, e(200, 900)), flash: t > 800 ? (t - 800) / 300 : 0 } : { v: to * e(1300, 1900), flash: Math.max(0, 1 - (t - 1100) / 400) };
+  return { v: slotLerp(B.from[k], to, e(200, 1300)), flash: 0 };
+}
+function spBars(pr, x, y, w, now) {
+  [['S', PITY, '#ffb020', '#fff0b0'], ['SS', PITY_SS, '#ff5a6a', '#ffd0c8']].forEach(([name, P, a, b], k) => {
+    const Q = spBarAt(pr, k, now), yy = y + k * 9.6, h = 8.6, f = Math.max(0, Math.min(1, Q.v / P.n)), left = Math.max(1, P.n - Math.round(Q.v));
+    ctx.fillStyle = '#0e0418'; rrect(ctx, x, yy, w, h, 3); ctx.fill(); ctx.save(); rrect(ctx, x, yy, w, h, 3); ctx.clip(); const g = ctx.createLinearGradient(0, yy, 0, yy + h); g.addColorStop(0, mixCol(a, '#ffffff', 0.25)); g.addColorStop(1, mixCol(a, '#000000', 0.35)); ctx.globalAlpha = 0.85; ctx.fillStyle = g; ctx.fillRect(x, yy, w * f, h); if (f > 0.02) { ctx.fillStyle = b; ctx.fillRect(x + w * f - 1, yy, 1, h); }
+    ctx.globalAlpha = 1; if (Q.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${0.8 * Q.flash})`; ctx.fillRect(x, yy, w, h); } ctx.restore(); ctx.strokeStyle = hexA(a, 0.8); ctx.lineWidth = 0.8; rrect(ctx, x, yy, w, h, 3); ctx.stroke();
+    text(`${name} in at most ${left}`, x + w / 2, yy + h / 2 + 0.3, '#ffffff', 7);
+  });
+}
+
+;
+// ==== js/visit.js ====
+'use strict';
+// VISITING WORLDS (2026-12-26, the user: "i joined the raid room and sent me into a randoms person world, i want to turn that into a
+// feature", then "build all": V1-V10 of VISIT_IDEAS.md). The server's side is in tools/serve.py (/net/vis*, /visit/*).
+//   1 WANDER       a hub tile, a stone archway by Hearthvale's bridge and (10) one that opens now and then in the Wilds. It drops you
+//                  into a random hunter's world as a friendly guest: online co-op (net.js), joined with ?visit=1.
+//   2 OPEN MY WORLD  a switch on the WANDER screen, off until you turn it on. One visitor at a time; you can send them home or block them.
+//   3 SAFETY       a visitor can't trade, duel, start runs, take drops, or farm (but may water a dry crop), and makes no monster
+//                  harder. Words are the ready-made phrases and emotes. Their EXP from one kill is capped.
+//   4 ECHOES       nobody on? Then a hunter's ECHO: a copy of their hero and home, sent while their world was open. Marked ECHO.
+//   5 TOGETHER     one goal a visit: 20 monsters or a mini boss. Both are paid.
+//   6 GIFTS        a flower, a meal or a note from a list, left for the host: it comes to them by letter.
+//   7 VISITOR BOOK who came and what they left: a tab here, and a book on a little stand at home.
+//   8 STAMPS       one for every different world; titles at 5, 20 and 50.
+//   9 RAID TOGETHER  both go from the visit straight into one new raid room.
+// WHO IS WHO: every game has a secret (localStorage zch_visit_key), sent only to the game server; others only see its hash, the id.
+// pr.visit = { open, book: [], stamps: { id: {n, lv, c, k} }, rec: [ids], gd: { id: day }, got: [gift ids], ... }. Profiles are sent to other
+// players, so the secret and the list of blocked hunters are kept outside them.
+const VIS = {
+  col: '#8fd8ff', key: 'Slash', cap: 0.05, book: 40, stamps: 400, wait: 240,
+  goal: { need: 20, text: '20 foes or a mini boss', gold: 700, coins: 2, exp: 0.1, paidDay: 5 },
+  hall: { x: -204, y: -34 },   // the archway on the sand, from Hearthvale's west gate
+  wild: { every: 60000, chance: 0.3, ms: 180000, reach: 34 },
+  btn: { x: 185, y: 42, w: 40, h: 13 },
+  echo: { near: 46, lost: 380, see: 190, up: 6000, share: 20 * 3600e3 },
+};
+const VIS_NOTES = ['What a lovely home!', 'Thank you for the hunt!', 'Your farm looks wonderful.', 'Rest well tonight.', 'Good luck out there!', 'I will come by again.', 'Your hero looks amazing.', 'Stay warm, stay brave.'];
+const VIS_MEALS = ['pumpsoup', 'fishstew', 'cheesetoast', 'carrotcake', 'bread'];
+ITEMS.visflower = { name: "Visitor's Flower", icon: 17, kind: 'rare', hunger: 0, sell: 60, desc: 'Somebody walked through your world and left this for you.' };
+const visPr = pr => { const V = pr.visit = pr.visit || {}; for (const k of ['book', 'rec', 'got']) if (!Array.isArray(V[k])) V[k] = []; for (const k of ['stamps', 'gd']) if (!V[k] || typeof V[k] !== 'object') V[k] = {}; return V; };
+const visLs = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} return null; };
+const visSs = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); if (v === null) sessionStorage.removeItem(k); else sessionStorage.setItem(k, v); } catch (e) {} return null; };
+let visKeyMem = null;
+function visKey() {
+  if (visKeyMem) return visKeyMem; let k = visLs('zch_visit_key');
+  if (!/^[a-z0-9]{32}$/.test(k || '')) { k = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => 'abcdefghijklmnopqrstuvwxyz012345'[b & 31]).join(''); visLs('zch_visit_key', k); }
+  return (visKeyMem = k);
+}
+const visBlk = () => { try { const L = JSON.parse(visLs('zch_visit_blk') || '[]'); return Array.isArray(L) ? L.filter(b => b && b.i) : []; } catch (e) { return []; } };
+const visBlkSet = L => visLs('zch_visit_blk', JSON.stringify(L.slice(-60)));
+const visBlkIds = () => visBlk().map(b => b.i);
+const visPost = (path, body) => fetch(srvUrl('visit/' + path), { method: 'POST', body: JSON.stringify(Object.assign({ k: visKey() }, body)) }).then(r => (r.ok ? r.json() : r.json().catch(() => ({})).then(j => { throw Object.assign(new Error(j.err || 'no answer'), { code: r.status }); })));
+const visName = game => netName(game.profile);
+const visClass = c => (CLASSES[c] ? className(c) : 'Hunter');
+const visClean = s => String(s || 'A hunter').slice(0, 24);
+const visHosting = game => { const N = game.net; return N && N.role === 'host' && N.visit ? N.visit : null; };
+const visMute = (game, fn) => { const t = game.toast; game.toast = () => {}; try { return fn(); } finally { game.toast = t; } };
+
+// ---------------------------------------------------------------- THE ARCHWAY: the game's own carved stone gate (evilgate.js) with a calm blue whirl
+let VIS_WHIRL = null;
+function visArch(x, y, now, k = 1) {
+  const A = evilDoorArt(); if (!A) return 0;
+  const C = VIS_WHIRL = VIS_WHIRL || Object.assign(document.createElement('canvas'), { width: A.w, height: A.h }), at = Math.floor(now / 50);
+  if (C.at !== at) {
+    C.at = at; const q = C.getContext('2d'), cx = A.w / 2, cy = A.h * 0.62;
+    q.globalCompositeOperation = 'source-over'; q.fillStyle = '#06283c'; q.fillRect(0, 0, A.w, A.h);
+    for (let n = 0; n < 90; n++) { const t = n / 90, a = t * Math.PI * 5 - now / 900 + (n % 2) * Math.PI, rr = 2 + t * 22; q.fillStyle = n % 2 ? `rgba(150,235,255,${0.85 - t * 0.55})` : `rgba(80,190,170,${0.85 - t * 0.5})`; q.fillRect(Math.round(cx + Math.cos(a) * rr), Math.round(cy + Math.sin(a) * rr * 1.25), 2, 2); }
+    q.fillStyle = '#f0ffff'; q.fillRect(Math.round(cx) - 1, Math.round(cy) - 1, 2, 2);
+    q.globalCompositeOperation = 'destination-in'; q.drawImage(A.mask, 0, 0);
+  }
+  const w = Math.round(A.w * k), h = Math.round(A.h * k), X = Math.round(x - w / 2), Y = Math.round(y + 3 * k - h);
+  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(A.frame, X, Y, w, h); ctx.drawImage(C, X, Y, w, h); ctx.restore(); return h;
+}
+function visArchWorld(w, x, y, now, near) {
+  ctx.fillStyle = 'rgba(20,40,60,0.22)'; ctx.fillRect(x - 17, y, 34, 3); ctx.fillRect(x - 13, y + 3, 26, 1);
+  const h = visArch(x, y, now);
+  for (let i = 0; i < 4; i++) { const q = (now / 2600 + i / 4) % 1; ctx.save(); ctx.globalAlpha = Math.sin(q * Math.PI) * 0.8; ctx.fillStyle = i % 2 ? '#ffffff' : VIS.col; ctx.fillRect(Math.round(x + Math.sin(i * 2.3 + now / 1500) * 10), Math.round(y - 8 - q * 38), 1, 1); ctx.restore(); }
+  (w.nightDraw = w.nightDraw || []).push(() => {
+    text('Wander', x, y - h - 4, VIS.col, 8);
+    if (near) { const s = 'Enter: visit a world', wd = textW(s, 7.5) + 12; ctx.fillStyle = 'rgba(14,9,20,0.84)'; rrect(ctx, x - wd / 2, y + 8, wd, 13, 4); ctx.fill(); text(s, x, y + 15, '#ffffff', 7.5); }
+  });
+}
+const visHallAt = () => ({ x: TOWN_OX + VILLAGE.west[0] * T + VIS.hall.x, y: TOWN_OY + VILLAGE.west[1] * T + VIS.hall.y });
+const visOut = game => { const w = game.world; return !!(w && game.scene === 'world' && w.overworld && !w.interior && !w.home && !w.cave && !w.rift && w.player && !w.player.dead); };
+// the archway the hero stands at: { x, y } or null
+function visNearArch(game) {
+  if (!visOut(game) || (game.net && game.net.role === 'guest')) return null; const w = game.world, p = w.player, L = [visHallAt()];
+  if (w.sw) for (const S of w.sw.L) if (S.kind === 'wander' && !S.gone) L.push(S);
+  return L.find(q => Math.hypot(q.x - p.x, q.y - p.y) < VIS.wild.reach) || null;
+}
+{
+  const base = drawSideShrines;
+  drawSideShrines = (w, now, items) => {
+    const r = base(w, now, items), g = window.GAME, p = w && w.player;
+    if (g && p && w.overworld && !w.interior && !w.home) {
+      const near = !g.menu && visNearArch(g), L = [visHallAt()]; if (w.sw) for (const S of w.sw.L) if (S.kind === 'wander' && !S.gone) L.push(S);
+      for (const q of L) if (Math.abs(q.x - p.x) < 440 && Math.abs(q.y - p.y) < 340) items.push({ y: q.y, draw: () => visArchWorld(w, q.x, q.y, now, !!near && near.x === q.x && near.y === q.y) });
+    }
+    return r;
+  };
+}
+// ---- 10 A SURPRISE ARCHWAY in a side zone of the Wilds: once a game day at most, three minutes, a mark on the radar and nothing more
+SW_INFO.wander = ['a gate to another world', VIS.col];
+function visWildTick(game, dt) {
+  const w = game.world, pr = game.profile; if (!visOut(game) || !swOn(game, w) || inTown(w.player.x) || (game.net && game.net.visit) || invLive(game) || game.omg) return;
+  if ((game.visWildT = (game.visWildT ?? VIS.wild.every) - dt) > 0) return; game.visWildT = VIS.wild.every;
+  const V = visPr(pr); if (V.wd === (pr.day || 0) || Math.random() > VIS.wild.chance) return;
+  const S = swRoll(game, w, 'wander'); if (S && S.kind === 'wander') { S.wait = VIS.wild.ms; V.wd = pr.day || 0; }
+}
+
+// ---------------------------------------------------------------- THE WANDER SCREEN: tabs WANDER, VISITOR BOOK, STAMPS
+function wanderMenu(tab = 0) { return { type: 'wander', tab, cur: 0, scroll: 0, t: 0 }; }
+const VIS_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const visIcon = (n, dy = 0) => (x, y) => iconCentered('items', homeIcon(n), x, y + dy, 17);
+const visAgo = at => { const m = (Date.now() - at) / 60000; return m < 60 ? 'just now' : m < 1440 ? `${Math.floor(m / 60)} h ago` : m < 2880 ? 'yesterday' : `${Math.floor(m / 1440)} days ago`; };
+const VIS_TITLES = [['vis5', 'Wanderer', 0, 5, ['swift']], ['vis20', 'World Walker', 2, 20, ['swift', 'regen']], ['vis50', 'Friend of Many Worlds', 3, 50, ['swift', 'regen', 'mana', 'evade']]];
+const visStamps = pr => Object.keys((pr.visit && pr.visit.stamps) || {}).length;
+for (const [id, name, tier, need, pas] of VIS_TITLES) { const t = { id, name, tier, how: `Visit ${need} different hunters' worlds (WANDER)`, prog: pr => [visStamps(pr), need] }; TITLE_LIST.push(t); TITLE_BY[id] = t; TITLE_PASSIVES[id] = pas; }
+const visGiftWord = b => (b.i === 'flower' ? 'left a flower' : b.i === 'meal' ? 'left a warm meal' : b.i === 'note' ? `"${VIS_NOTES[b.k] || VIS_NOTES[0]}"` : 'came by');
+function wanderRows(game, m) {
+  const pr = game.profile, V = visPr(pr);
+  if (m.tab === 1) return V.book.map(b => ({ name: `${visClean(b.n)} · Lv ${b.lv}`, sub: `${visClass(b.c || 0)} · ${visGiftWord(b)}`, right: visAgo(b.at), rightCol: '#c9c1a8', draw: visIcon(b.i === 'flower' ? 17 : b.i === 'meal' ? 12 : b.i === 'note' ? 27 : 16) }));
+  if (m.tab === 2) return Object.values(V.stamps).sort((a, b) => b.at - a.at).map(s => ({ name: `${visClean(s.n)}'s world`, sub: `Lv ${s.lv} ${visClass(s.c || 0)}${s.k > 1 ? ` · ${s.k} visits` : ''}`, right: visAgo(s.at), rightCol: '#c9c1a8', draw: visIcon(16) }));
+  const n = m.count, B = visBlk();
+  return [
+    { id: 'go', name: 'VISIT A WORLD', col: '#c8f0ff', sub: n == null ? 'A random hunter near your level' : n ? `${n} world${n === 1 ? '' : 's'} open right now` : 'Nobody is open right now: you will meet an echo, a copy of a real hunter', draw: (x, y) => visArch(x, y + 9, performance.now(), 0.36) },
+    { id: 'open', name: 'OPEN MY WORLD', sub: V.open ? 'Hunters may drop in, one at a time. Your echo greets them while you are away' : 'Off: nobody can visit you', right: V.open ? 'ON' : 'OFF', rightCol: V.open ? '#8fffb0' : '#c9c1a8', draw: visIcon(22) },
+    { id: 'crowd', name: 'TOGETHER', col: '#ffe9a8', sub: 'Everyone’s goal, the weekly league, the world boss, friends and notes', draw: visIcon(15) },   // (crowd.js)
+    ...B.map(b => ({ id: 'unblk', b, name: `Blocked: ${visClean(b.n)}`, sub: 'They cannot visit you. Enter: unblock', draw: visIcon(16), dim: true })),
+  ];
+}
+MAIN_MENU_UPDATE.wander = (game, m, dt) => {
+  m.t += dt; const rows = wanderRows(game, m), N = panelNav(m, rows.length, 3);
+  if (!m.asked && invServer()) { m.asked = true; netApi('viscount').then(r => { m.count = r.open; }).catch(() => {}); visMail(game); }
+  if (N.back || btnHit(VIS_CLOSE)) { game.closeMenu(); return; }
+  if (!N.ok || m.tab || m.t < 250) return; const r = rows[m.cur]; if (!r) return;
+  if (r.id === 'go') visFind(game);
+  else if (r.id === 'open') visSwitch(game);
+  else if (r.id === 'crowd') game.openMenu(crowdMenu());
+  else if (r.id === 'unblk') { visBlkSet(visBlk().filter(b => b.i !== r.b.i)); game.toast(`${visClean(r.b.n)} may visit again`, VIS.col); visChanged(game); }
+};
+MAIN_MENU_DRAW.wander = (game, m, now) => {
+  const s = visStamps(game.profile), next = VIS_TITLES.find(t => s < t[3]);
+  panelMenu(m, { title: 'WANDER', tabs: ['WANDER', 'VISITORS', 'STAMPS'], rows: wanderRows(game, m), buttons: [VIS_CLOSE],
+    empty: m.tab === 1 ? 'No visitors yet. Open your world and somebody may drop in.' : 'No stamps yet. Every new world you visit gives one.',
+    info: m.tab === 2 ? (next ? `${s} world${s === 1 ? '' : 's'} · ${next[1]} at ${next[3]}` : `${s} worlds · every title earned`) : '' }, now);
+};
+function visSwitch(game) {
+  const V = visPr(game.profile);
+  if (V.open) { V.open = false; game.save(); visShut(game); game.toast('Your world is closed to visitors', '#c9c1a8'); visEchoOff(game); return; }
+  if (!invServer()) { game.toast('No game server here: visits need to be online', '#ffb07a'); return; }
+  zAsk({ title: 'OPEN YOUR WORLD?', name: 'Other hunters may drop in, one at a time', nameCol: VIS.col, col: VIS.col, yes: 'OPEN', no: 'NOT NOW',
+    lines: ['They see your hero name, your hero and your home.', 'They cannot take, break or hurt anything, or type to you.', 'While you are away they meet your echo, a saved copy.', 'You can send them home, block them, or close again.'],
+    onYes: () => { V.open = true; game.save(); game.toast('Your world is open to visitors', VIS.col); visEchoShare(game, true); } });
+}
+function visChanged(game) { const N = game.net; if (N) N.visSaid = null; const V = visPr(game.profile); if (V.open) visEchoShare(game, true); }
+
+// ---------------------------------------------------------------- 1 LOOKING FOR A WORLD
+function visWhyNot(game) {
+  if (game.net && game.net.role === 'guest') return 'You are already visiting';
+  if (typeof coopOn === 'function' && coopOn(game)) return 'Not while two play on one screen';
+  if (invLive(game) || game.omg || game.riv) return 'Finish the fight first';
+  if (game.net && Object.keys(game.net.guests || {}).length) return 'You have company in your own world';
+  if (!invServer()) return 'No game server here: visits need to be online';
+  return '';
+}
+function visFind(game) {
+  const why = visWhyNot(game); if (why) { game.toast(why, '#ffb07a'); return; }
+  if (game.visEcho) visEchoEnd(game, true);
+  const m = { type: 'visfind', t: 0, msg: 'Looking for a world…' }, V = visPr(game.profile), lv = game.profile.lv || 1; game.openMenu(m);
+  const on = () => game.menu === m && !m.done;
+  netApi('visfind?pv=' + NET_PROTO.v + '&pmin=' + NET_PROTO.min, { k: visKey(), lv, blk: visBlkIds(), not: V.rec })
+    .then(r => { if (!on()) return; m.done = true; m.msg = `${visClean(r.name)}'s world is open…`; setTimeout(() => { if (game.menu === m) visGo(game, r); }, 700); })
+    .catch(e => {
+      if (!on()) return;
+      if (e !== 404) { m.msg = 'The game server did not answer. Try again in a moment'; m.done = true; return; }
+      m.msg = 'Nobody is open right now · listening for an echo…';
+      visPost('meet', { lv, not: V.rec.concat(visBlkIds()) }).catch(() => fetch(srvUrl('invboard/echo?lv=' + lv + '&rid=' + encodeURIComponent(invRid()))).then(x => (x.ok ? x.json() : null)).then(E => {
+        if (!E || !E.name || !CLASS_PICKS().includes(Number(E.cls))) throw 0;
+        return { id: '', plain: true, p: { cls: Number(E.cls), lv: clamp(E.lv | 0 || 1, 1, MAX_LV), look: Object.assign({}, E.look && typeof E.look === 'object' ? E.look : {}, { name: visClean(E.name) }) } };
+      })).then(E => { if (!on()) return; m.done = true; m.msg = `An echo answers: ${visClean(E.p.look.name)}, Lv ${E.p.lv}`; setTimeout(() => { if (game.menu === m) visEchoGo(game, E); }, 900); })
+        .catch(() => { if (on()) { m.done = true; m.msg = 'No worlds and no echoes yet. Open yours, and be the first!'; } });
+    });
+}
+MAIN_MENU_UPDATE.visfind = (game, m, dt) => { m.t += dt; if (hit('Escape', 'Backspace') || clicked(VW / 2 - 50, 222, 100, 18)) game.closeMenu(); };
+function visPanel(title, msg, sub, now, cancel, dark = 0.86) {
+  ctx.fillStyle = `rgba(6,8,14,${dark})`; ctx.fillRect(0, 0, VW, VH); const B = { x: VW / 2 - 150, y: 120, w: 300, h: 126 };
+  ctx.fillStyle = 'rgba(40,26,17,0.96)'; rrect(ctx, B.x, B.y, B.w, B.h, 8); ctx.fill(); ctx.strokeStyle = hexA(VIS.col, 0.8); ctx.lineWidth = 1.2; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 8); ctx.stroke();
+  goldText(title, VW / 2, B.y + 20, 13, { spacing: 1 }); wrap(msg, B.w - 30, 8).slice(0, 2).forEach((s, i) => text(s, VW / 2, B.y + 44 + i * 10, '#e8e2cf', 8));
+  for (let i = 0; i < 4; i++) { ctx.fillStyle = Math.floor(now / 260) % 4 === i ? VIS.col : 'rgba(200,190,170,0.3)'; ctx.fillRect(VW / 2 - 21 + i * 12, B.y + 68, 6, 6); }
+  text(sub, VW / 2, B.y + 87, '#c9c1a8', 7); if (cancel) popupButton({ x: VW / 2 - 50, y: 222, w: 100, h: 18, label: cancel }, now);
+}
+MAIN_MENU_DRAW.visfind = (game, m, now) => visPanel('WANDER', m.msg, 'You visit as a friendly guest. Leave whenever you like', now, 'CANCEL  [Esc]');
+function visRec(pr, id) { if (!id) return; const V = visPr(pr); V.rec = V.rec.filter(i => i !== id).concat(id).slice(-6); }
+function visStamp(game, s) {
+  if (!s.id) return; const V = visPr(game.profile), O = V.stamps[s.id], first = !O;
+  V.stamps[s.id] = { n: s.name, lv: s.lv, c: s.cls || 0, at: Date.now(), k: ((O && O.k) || 0) + 1 };
+  const ids = Object.keys(V.stamps); if (ids.length > VIS.stamps) delete V.stamps[ids.sort((a, b) => V.stamps[a].at - V.stamps[b].at)[0]];
+  if (first) { const n = ids.length; setTimeout(() => game.toast(`World stamp ${n}: ${s.name}'s world`, VIS.col), 2500); }
+  game.save();
+}
+function visGo(game, r) {
+  const pr = game.profile, w = game.world, from = game.scene === 'world' ? 'world' : 'hub';
+  if (from === 'world' && visOut(game)) pr.lastPos = { x: Math.round(w.player.x), y: Math.round(w.player.y), at: Date.now() };
+  visRec(pr, r.id); visShut(game); if (game.inv) invShut(game); game.save(); if (typeof saveFlush === 'function') saveFlush();
+  visSs('zch_vis_used', null); visSs('zch_visit', JSON.stringify({ name: visClean(r.name), id: r.id, lv: r.lv, from })); visSs('zch_cross', JSON.stringify({ v: 1, d: 'in', name: visClean(r.name), lv: r.lv, at: Date.now() }));
+  location.href = zchHref(`index.html?join=${r.room}&seed=${r.seed}&visit=1`);
+}
+
+// ---------------------------------------------------------------- THE VISITOR'S SIDE
+// (net.js netGuestBoot) true: go in. A crossing is used once, so a reload brings you home instead of back in
+function visBoot(game, room) {
+  let V = null; try { V = JSON.parse(visSs('zch_visit') || 'null'); } catch (e) {}
+  if (!V || visSs('zch_vis_used') === room) { location.replace(zchHref('index.html')); return false; }
+  visSs('zch_vis_used', room); game.visGuest = { name: visClean(V.name), id: String(V.id || ''), lv: V.lv || 1, at: performance.now() }; return true;
+}
+function visHome(game, why) {
+  if (game.visLeaving) return; game.visLeaving = true; const N = game.net;
+  if (N && N.gid) { if (!N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); saveGame(netMine(game)); if (typeof saveFlush === 'function') saveFlush(); N.lost = 1; }
+  visSs('zch_cross', JSON.stringify({ v: 1, d: 'home', why: why || '', at: Date.now() })); visSs('zch_vis_why', why || '');
+  location.replace(zchHref('index.html?visback=1'));
+}
+function visBackBoot(g) {
+  if (g.visBackDone || netParams().get('visback') !== '1') return false;
+  if (window.zchAllRun && !window.zchAllRunDone) { if (!window.zchAllRunHook) window.zchAllRunHook = window.zchAllRun.then(() => { window.zchAllRunDone = true; }); return true; }
+  if (!g.world || g.scene !== 'title') return true;
+  g.visBackDone = true; try { history.replaceState(null, '', zchHref('index.html')); } catch (e) {}
+  if (!g.saved) return false;
+  let V = {}; try { V = JSON.parse(visSs('zch_visit') || '{}') || {}; } catch (e) {}
+  const why = visSs('zch_vis_why'); visSs('zch_vis_why', null); visSs('zch_visit', null);
+  g.profile = g.saved; g.closeMenu(); if (V.from === 'world') g.goAdventure(); else g.goHub(); if (why) g.toast(why, VIS.col);
+  return true;
+}
+{ const ut = MAIN_MENU_UPDATE.title; MAIN_MENU_UPDATE.title = (g, m2, d) => { if (visBackBoot(g)) return; ut(g, m2, d); }; }
+{
+  const base = netGuestSnap;
+  netGuestSnap = (game, N, m) => {
+    const G = game.visGuest, r = base(game, N, m), s = N.snap; if (!G || !r || !s || game.visLeaving) return r;   // (m may be a small picture, only the changes: N.snap is the whole of it, netpack.js)
+    if (s.host && s.host.look) s.host.look.name = G.name;   // (the name as the server passed it: no rude ones)
+    if (s.host) { G.cls = s.host.cls; G.lv = s.host.lv || G.lv; }
+    const X = s.vs; if (!X || X.id !== N.gid) return r; N.visit = { ...G, done: X.done };
+    if (!G.stamped && G.cls != null) { G.stamped = true; bumpStat('visits'); visStamp(game, { id: G.id, name: G.name, lv: G.lv, cls: G.cls }); }
+    if (X.bye) { visHome(game, `${G.name} said goodnight`); return r; }
+    if (X.raid && !G.raid) {
+      G.raid = true; game.visLeaving = true; saveGame(netMine(game)); if (typeof saveFlush === 'function') saveFlush(); visSs('zch_or_try', null); N.lost = 1;
+      location.href = zchHref(`index.html?join=${X.raid.room}&seed=${X.raid.seed}&raid=1`); return r;
+    }
+    if (X.ask && X.ask !== G.asked && !game.menu) { G.asked = X.ask; zAsk({ title: 'RAID TOGETHER?', name: `${G.name} asks you along`, nameCol: VIS.col, col: VIS.col, yes: "LET'S GO", no: 'NOT NOW', lines: ['You both go to one raid room. From there, home.'], onYes: () => netPlaySend(game, { t: 'vis', k: 'raidyes' }), onNo: () => netPlaySend(game, { t: 'vis', k: 'raidno' }) }); }
+    return r;
+  };
+}
+// the raid room, or the world visited, isn't on the screen yet: a calm waiting screen instead of a stranger's town (the user, 2026-12-26)
+function visWaiting(game) {
+  const N = game.net, w = game.world, q = !N && game.netJoining && game.scene === 'title' && netParams(); if (q) return q.get('raid') === '1' ? 'raid' : q.get('visit') === '1' ? 'visit' : '';   // (still joining: the title never shows in between)
+  if (!N || N.role !== 'guest' || game.scene !== 'world' || !w) return '';
+  if (game.visLeaving) return 'visit';
+  if (game.oraidGuest) return orIn(game) && w.player ? ((N.visSeen = true), '') : N.visSeen ? '' : 'raid';
+  if (!game.visGuest) return '';
+  if (N.visSeen) return ''; if (N.applied && w.player && w.actors.includes(w.player) && !N.away) { N.visSeen = true; return ''; } return 'visit';
+}
+{
+  const base = netGuestFrame;
+  netGuestFrame = (game, dt) => {
+    const N = game.net, G = game.visGuest; if (game.visLeaving) return;
+    const W = visWaiting(game);
+    if (W) {
+      if (hit('Escape', 'Backspace') || clicked(VW / 2 - 50, 222, 100, 18)) { if (G) visHome(game, ''); else { N.lost = 1; netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.replace(zchHref('index.html')); } return; }
+      pressed.clear(); mouse.click = false; N.visWaitT = (N.visWaitT || 0) + dt;
+      // (pictures come, but of the host's own world and not a raid room: that room isn't one any more, so another is looked for)
+      N.visWrong = W === 'raid' && N.snap && !N.lost ? (N.visWrong || 0) + dt : 0;
+      if (N.visWrong > 5000) { N.visWrong = -1e9; if (orAnew(game)) return; game.toast('That raid room has closed · try ONLINE RAID again', '#ffb07a'); N.lost = 1; return; }
+      if (G && N.visWaitT > 25000) { visHome(game, `${G.name} could not be reached`); return; }
+      return base(game, dt);
+    }
+    if (G) {
+      if (N.lost > 1200) { visHome(game, `${G.name}'s world has closed for now`); return; }
+      if (!N.lost && performance.now() - N.heard > 30000) { visHome(game, `Lost touch with ${G.name}'s world`); return; }
+      const wheel = (game.netChat && game.netChat.open) || (game.netEmote && game.netEmote.open);
+      if (!wheel && (hit('Escape') || visBtnHit(game))) { pressed.clear(); mouse.click = false; N.sentAt = performance.now(); netApi(N.IN, { mx: 0, my: 0, ack: N.ack }).catch(() => {}); game.openMenu(visMenu('guest')); return; }
+    }
+    return base(game, dt);
+  };
+}
+{ const base = netGuestRoomGone; netGuestRoomGone = (game, N, code) => { if (game.visGuest && code !== 410) { visHome(game, `${game.visGuest.name}'s world has closed for now`); return; } return base(game, N, code); }; }
+{ const base = netGuestBoot; netGuestBoot = game => { const r = base(game); if (game.visGuest && !game.visBt) { game.visBt = true; game.backToTitle = () => visHome(game, ''); } return r; }; }
+// EXP from one kill is capped for a visitor, so a new hero in a strong hunter's world doesn't leap ahead (the goal's pay is not)
+let visPaying = false;
+{ const base = netGainExp; netGainExp = (game, n) => base(game, game.visGuest && !visPaying ? Math.min(n, Math.ceil(expNeed(game.profile.lv || 1) * VIS.cap)) : n); }
+
+// ---------------------------------------------------------------- 2 and 3 THE HOST'S SIDE
+function visBusy(game) {
+  const w = game.world; return game.scene !== 'world' || !w || !w.player || !!w.visHome || !!w.arena || !!w.rift || !(w.home || (w.overworld && !w.interior)) || !!invLive(game) || !!game.omg || !!game.riv || !!game.visRaiding
+    || (typeof coopOn === 'function' && coopOn(game)) || Object.keys(game.net.guests).length > 0 || (typeof fdActive === 'function' && !!game.profile.firstDay && fdActive(game.profile));
+}
+function visOpenRoom(game) {
+  game.visOpening = true; game.visTry = performance.now() + 30000; netDataPaths();
+  netApi('host', { seed: WORLD_SEED, profile: game.profile }).then(r => {
+    game.visOpening = false;
+    if (game.net || game.scene !== 'world' || !visPr(game.profile).open) { netApi('leave?room=' + r.room, {}).catch(() => {}); return; }
+    game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, visMine: true };
+    addEventListener('pagehide', () => { if (game.net && game.net.room === r.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + r.room))); });
+    if (game.inv && game.inv.offline) { game.inv.offline = false; invAnnounce(game); }   // (the pact was waiting for the server too: it shares this room)
+  }).catch(() => { game.visOpening = false; });
+}
+function visHostTick(game) {
+  const pr = game.profile; if (!pr || !pr.visit) return; const V = pr.visit, N = game.net, now = performance.now();
+  if (N && N.role === 'guest') return;
+  if (!V.open) { if (N && N.visOn) visShut(game); return; }
+  if (!invServer()) return;
+  if (!N) {
+    if (game.scene !== 'world' || !game.world || game.visOpening || now < (game.visTry || 0) || (typeof coopOn === 'function' && coopOn(game))) { if (game.scene !== 'world') game.visIn = 0; return; }
+    game.visIn = game.visIn || now;   // (the pact opens its own room first, and this one shares it)
+    if (now - game.visIn > (invPr(pr).mode === 'on' && !(game.inv && game.inv.offline) ? 9000 : 2500)) visOpenRoom(game);
+    return;
+  }
+  if (N.role !== 'host' || N.oraid || N.taken) return;
+  if (!N.visMine && !(game.inv && game.inv.mine)) { if (N.visOn) { N.visOn = false; N.visSaid = null; netApi('visclose?room=' + N.room, {}).catch(() => {}); } return; }   // (a room opened for friends: theirs alone)
+  const open = !visBusy(game), said = `${open}|${N.room}|${pr.lv}|${visBlkIds().length}`;
+  if (said === N.visSaid && now - (N.visAt || 0) < 45000) return; N.visSaid = said; N.visAt = now; N.visOn = true;
+  netApi('visopen?room=' + N.room, { k: visKey(), open, only: false, lv: pr.lv || 1, name: visName(game), seed: WORLD_SEED, blk: visBlkIds() }).catch(() => { N.visSaid = null; });
+}
+// the trip is over, or the switch went off: visitors go home and the room closes, unless the pact or friends are using it
+function visShut(game) {
+  const N = game.net; if (!N || N.role !== 'host' || !(N.visMine || N.visOn)) return;
+  if (N.visit) visKick(game, N.visit.gid);
+  if (N.visOn) { N.visOn = false; N.visSaid = null; netApi('visclose?room=' + N.room, {}).catch(() => {}); }
+  if (!N.visMine) return;
+  if (game.inv) { game.inv.mine = true; N.visMine = false; return; }   // (the pact keeps it, and closes it with itself)
+  if (Object.keys(N.guests).length) return;
+  netApi('leave?room=' + N.room, {}).catch(() => {}); game.net = null;
+}
+function visKick(game, gid) {
+  const N = game.net; if (!N || !N.guests[gid]) return;
+  netApi(`leave?who=guest&gid=${gid}&room=${N.room}`, {}).catch(() => {}); netGuestGone(game, gid);
+}
+// (told first, so their screen says goodnight and takes them home itself)
+function visSendHome(game, block) {
+  const N = game.net, X = visHosting(game); if (!X || N.visBye) return; N.visBye = true;
+  if (block) { visBlkSet(visBlk().filter(b => b.i !== X.id).concat({ i: X.id, n: X.name })); visChanged(game); }
+  game.toast(block ? `${X.name} is blocked and on the way home` : `${X.name} is on the way home`, VIS.col);
+  setTimeout(() => { if (game.net === N) visKick(game, X.gid); }, 1500);
+}
+const visIs = (game, pid) => { const N = game.net, G = N && N.guests && N.guests[pid]; return !!(G && G.vis); };
+{
+  const base = netGuestJoined;
+  netGuestJoined = (game, gid, prof) => {
+    const id = prof && prof.visitor; if (!id) return base(game, gid, prof);
+    const N = game.net, V = visPr(game.profile), old = Object.values(N.guests).find(G => G.vis === id && G.gid !== gid); if (old) visMute(game, () => netGuestGone(game, old.gid));
+    delete prof.visitor;
+    if (!V.open || visBlkIds().includes(id) || Object.keys(N.guests).some(g => g !== gid) || invLive(game)) { netApi(`leave?who=guest&gid=${gid}&room=${N.room}`, {}).catch(() => {}); return; }
+    const name = visClean(netName(prof)), g = VIS.goal, back = N.visLast && N.visLast.id === id && performance.now() - N.visLast.at < 90000 ? N.visLast : null;
+    N.visit = back ? { ...back, gid } : { gid, id, name, lv: prof.lv || 1, cls: prof.cls || 0 };   // (a dropped line that comes back is the same visit)
+    N.visBye = N.visAsk = N.visRaid = null;
+    N.pq = N.visit.done ? [] : (back && back.pq) || [{ id: (N.pqSeq = (N.pqSeq || 0) + 1), kind: 'kill', need: g.need, have: 0, text: g.text }];
+    visMute(game, () => base(game, gid, prof)); const G = N.guests[gid]; if (!G) { N.visit = null; return; } G.vis = id; visTag(game, gid);
+    if (back) return;
+    game.toast(`${name} (Lv ${prof.lv || 1}) dropped in to visit`, VIS.col); try { fgoalChime([392, 523, 659]); } catch (e) {}
+    visBook(game, { id, n: name, lv: prof.lv || 1, c: prof.cls || 0 });
+  };
+}
+function visTag(game, gid) { const w = game.world, a = w && netGuestActor(w, gid), X = visHosting(game); if (a && X) { a.label = X.name; a.marker = VIS.col; } }
+{ const base = netSpawnGuest; netSpawnGuest = (game, w, G) => { const a = base(game, w, G); if (a && G.vis) visTag(game, G.gid); return a; }; }
+{
+  const base = netGuestGone;
+  netGuestGone = (game, gid) => {
+    const N = game.net, G = N.guests[gid]; if (!G || !G.vis) return base(game, gid); const X = N.visit;
+    visMute(game, () => base(game, gid)); if (X && X.gid === gid) { N.visLast = { ...X, pq: N.pq, at: performance.now() }; N.visit = null; N.pq = []; N.visBye = N.visAsk = null; }
+    if (X && !game.visRaiding) game.toast(`${X.name} went home`, VIS.col); if (game.menu && game.menu.type === 'vismenu' && game.menu.who === 'host') game.closeMenu(); game.save();
+  };
+}
+{ const base = netRemember; netRemember = (game, prof) => { if (game.visGuest || (game.net && game.net.visit) || (prof && prof.visitor)) return; return base(game, prof); }; }
+{ const base = netSnapshot; netSnapshot = (game, w) => { const S = base(game, w), N = game.net, X = N && N.visit; if (X) S.vs = { id: X.gid, bye: N.visBye || undefined, ask: N.visAsk || undefined, raid: N.visRaid || undefined, done: X.done || undefined }; return S; }; }
+// what a visitor asks of the host's game, beyond their keys: watering, fishing, words and the visit's own messages. Nothing else
+{ const base = netTradeMsg; netTradeMsg = (game, from, m) => (visHosting(game) ? undefined : base(game, from, m)); }
+{ const base = netDuelMsg; netDuelMsg = (game, from, m) => (visHosting(game) ? undefined : base(game, from, m)); }
+{ const base = netPlayMsg; netPlayMsg = (game, from, m) => { if (m && m.t === 'vis') { if (visIs(game, from)) visMsg(game, from, m); return; } if (visHosting(game) && (!m || m.t !== 'fish')) return; return base(game, from, m); }; }
+{
+  const base = netFarmHelp;
+  netFarmHelp = (game, gid) => {
+    if (!visIs(game, gid)) return base(game, gid);
+    const w = game.world, a = netGuestActor(w, gid), me = w.player; if (!a || !w.overworld || w.interior) return; let i = -1; w.player = a; try { i = nearPlot(w); } finally { w.player = me; }
+    const pr = game.profile, P = i >= 0 && farmOf(pr)[i]; if (P && P.crop && !plotLocked(pr, i) && plotOpen(pr, i) && plotProgress(P, pr) < 1 && !plotWet(P)) base(game, gid);
+  };
+}
+{ const base = netRollScan; netRollScan = (game, w) => (game.net && game.net.visit ? undefined : base(game, w)); }
+{ const base = netTradeKey; netTradeKey = (game, w) => { if (game.visGuest || visHosting(game)) { game.toast('No trades or duels on a visit. A visitor can leave a gift', '#c9c1a8'); return true; } return base(game, w); }; }
+{ const base = netHomeInvite; netHomeInvite = (game, w) => (game.visGuest ? false : base(game, w)); }
+{ const base = netPlaySend; netPlaySend = (game, m) => { if (game.visGuest && m && m.t !== 'vis' && m.t !== 'fish') { game.toast(`Only ${game.visGuest.name} can start that here`, '#c9c1a8'); return; } return base(game, m); }; }
+// the host's menus don't stop the visitor: the world goes on (and nothing can hurt the host while they read)
+{
+  const base = netHostTick;
+  netHostTick = (game, w, dt) => {
+    const r = base(game, w, dt);
+    try { const N = game.net; if (game.menu && N && N.visit && game.scene === 'world' && w === game.world && !invLive(game)) { const I = netGuestInputs(game, w, false, dt); if (w.player) w.player.invuln = Math.max(w.player.invuln || 0, 400); stepWorld(w, dt, a => (a.netGid ? (I && I[a.netGid]) || NO_INPUT : NO_INPUT)); } } catch (e) { console.warn('visit under a menu', e); }
+    return r;
+  };
+}
+
+// ---------------------------------------------------------------- 5 TOGETHER: the visit's one goal
+function visPaid(game, S) {
+  const pr = game.profile, V = visPr(pr), d = dayNo(); if (!V.pd || V.pd.d !== d) V.pd = { d, n: 0 }; V.pd.n++;
+  const coins = V.pd.n <= VIS.goal.paidDay ? S.coins : 0, exp = Math.round(expNeed(pr.lv || 1) * S.exp); pr.gold = (pr.gold || 0) + S.gold; pr.coins = (pr.coins || 0) + coins;
+  visPaying = true; try { if (game.net && game.net.role === 'guest') netGainExp(game, exp); else game.gainExp(exp); } finally { visPaying = false; }
+  game.toast(`DONE TOGETHER! +${S.gold} G${coins ? ` · +${coins} coins` : ''} · +${exp} EXP`, '#8fffd0'); logAdd(game, 'You finished a goal together', '#8fffd0'); try { fgoalChime([523, 659, 784]); } catch (e) {} game.save();
+}
+{ const base = netPqPaid; netPqPaid = (game, S) => (S && S.vis ? visPaid(game, S) : base(game, S)); }
+{
+  const base = netPqEvent;
+  netPqEvent = (game, kind, info = {}) => {
+    const X = visHosting(game); if (!X) return base(game, kind, info); const N = game.net, q = (N.pq || [])[0]; if (kind !== 'kill' || !q || X.done || !netGuestActor(game.world, X.gid)) return;
+    q.have = info.mini ? q.need : q.have + 1; if (q.have < q.need) return;
+    X.done = true; N.pq = []; const S = { vis: 1, gold: VIS.goal.gold, coins: VIS.goal.coins, exp: VIS.goal.exp }; visPaid(game, S); const G = N.guests[X.gid]; G.rwSeq++; G.rw.push({ n: G.rwSeq, k: 'partyQuest', v: S });
+  };
+}
+
+// ---------------------------------------------------------------- 6 and 7 GIFTS AND THE BOOK
+function visBook(game, b) {   // a new line, or the gift added to today's line of the same hunter
+  const V = visPr(game.profile), O = b.id && V.book.find(q => q.id === b.id && Date.now() - q.at < 12 * 3600e3 && !q.i);
+  if (O) Object.assign(O, b, { at: O.at }); else V.book.unshift({ at: Date.now(), ...b }); V.book.length = Math.min(V.book.length, VIS.book); game.save();
+}
+function visGiftIn(game, g) {   // g: { id, name, lv, cls, i, n, at }
+  const V = visPr(game.profile), d = dayNo(), name = visClean(g.name), item = g.i === 'flower' ? 'visflower' : g.i === 'meal' ? VIS_MEALS[g.n % VIS_MEALS.length] : '';
+  for (const k in V.gd) if (V.gd[k] !== d) delete V.gd[k];
+  const twice = V.gd[g.id] === d; V.gd[g.id] = d; const gives = item && ITEMS[item] && !twice;   // (one flower or meal a day from the same hunter)
+  const note = VIS_NOTES[g.n] || VIS_NOTES[0];
+  visBook(game, { id: g.id, n: name, lv: g.lv, c: g.cls, i: g.i, k: g.n, ...(g.at ? { at: g.at } : {}) });
+  if (g.i === 'note') sendMail(game, { title: `A note from ${name}`, from: `${name}, Lv ${g.lv}`, text: `"${note}"\n\n${name} visited your world and left this in your visitor book.` });
+  else if (gives) sendMail(game, { title: g.i === 'flower' ? `A flower from ${name}` : `A meal from ${name}`, from: `${name}, Lv ${g.lv}`, text: g.i === 'flower' ? `${name} walked through your world and left a flower at your door.` : `${name} visited while the kettle was on, and left ${ITEMS[item].name} on your table.`, gifts: { items: { [item]: 1 } } });
+}
+// what waited on the server while you were away
+function visMail(game) {
+  const V = game.profile && game.profile.visit; if (!V || !(V.open || V.was) || !invServer() || (game.net && game.net.role === 'guest') || performance.now() < (game.visMailAt || 0)) return; game.visMailAt = performance.now() + 600000;
+  const pr = game.profile;
+  visPost('mail', {}).then(r => {
+    if (game.profile !== pr || !Array.isArray(r.list) || !r.list.length) return; const L = r.list.slice(0, 20);
+    for (const g of L) { if (!g || V.got.includes(g.u)) continue; V.got.push(g.u); visGiftIn(game, { id: g.by, name: g.name, lv: g.lv, cls: g.cls, i: g.i, n: g.n, at: g.at }); } V.got = V.got.slice(-60); game.save();
+    visPost('ack', { n: L.length }).catch(() => {});
+  }).catch(() => {});
+}
+function visGive(game, m, i, n) {
+  const X = game.visGuest || (game.visEcho && game.visEcho.vis); if (!X || X.gave) return; const pr = game.profile;
+  const said = () => { X.gave = true; game.toast(i === 'flower' ? `You left a flower for ${X.name}` : i === 'meal' ? `You left a warm meal for ${X.name}` : `You wrote in ${X.name}'s book`, '#ffc8e0'); try { fgoalChime([659, 784]); } catch (e) {} };
+  game.closeMenu();
+  if (game.visGuest) { netPlaySend(game, { t: 'vis', k: 'gift', i, n }); said(); return; }
+  if (!X.id) { said(); return; }
+  visPost('gift', { to: X.id, name: visName(game), lv: pr.lv || 1, cls: pr.cls || 0, i, n }).then(said).catch(e => game.toast(e.code === 429 || e.code === 404 ? (e.message === 'none' ? 'Their echo has faded: the gift could not be left' : e.message) : 'The gift could not be sent. Try again in a moment', '#ffb07a'));
+}
+function visMsg(game, from, m) {   // (host) a visitor's own messages
+  const N = game.net, X = N.visit; if (!X || X.gid !== from) return;
+  if (m.k === 'gift') {
+    if (X.gave || !['flower', 'meal', 'note'].includes(m.i)) return; X.gave = true; const n = clamp(m.n | 0, 0, 63);
+    visGiftIn(game, { id: X.id, name: X.name, lv: X.lv, cls: X.cls, i: m.i, n }); game.toast(m.i === 'note' ? `${X.name} wrote: ${VIS_NOTES[n] || VIS_NOTES[0]}` : `${X.name} left you a ${m.i === 'flower' ? 'flower' : 'warm meal'} · in your mail`, '#ffc8e0');
+  } else if (m.k === 'raid') {
+    if (N.visRaid || performance.now() < (X.askT || 0)) return; X.askT = performance.now() + 20000; X.wantRaid = true;
+  } else if (m.k === 'raidyes') { if (N.visAsk) { N.visAsk = null; visRaidGo(game); } }
+  else if (m.k === 'raidno') { if (N.visAsk) { N.visAsk = null; game.toast(`${X.name}: maybe later`, '#c9c1a8'); } }
+}
+// the book on its stand at home: the game's own nightstand with an open book on it, against the back wall where there is room
+function visBookPlace(w, pr) {
+  const M = w.map; if (!M || !w.home || w.hall) return; const V = pr.visit; if (!V || !(V.open || (V.book || []).length)) return;
+  const free = (x, y) => x > 0 && y > 0 && x < M.w - 1 && y < M.h - 1 && !!M.reach[y * M.w + x] && !w.blocked(x * T + 8, y * T + 10), away = (x, y) => (w.homeFeats || []).every(f => Math.hypot(f.x - x * T - 8, f.y - y * T - 12) > 30) && w.objects.every(o => !o.decor || !o.d || Math.hypot(o.x - x * T - 8, o.y - y * T - 14) > 16) && w.actors.every(a => Math.hypot(a.x - x * T - 8, a.y - y * T - 12) > 26) && Math.hypot(w.entry.x - x * T - 8, w.entry.y - y * T) > 44;
+  // (against a side wall on open floor, a step below the wall's own furniture: a tile higher it stood hidden behind the bookshelves)
+  let best = null; for (let y = 6; y < M.h - 3 && !best; y++) for (const [x, d] of [[M.w - 2, -1], [1, 1]]) if (free(x, y) && free(x, y - 1) && free(x, y + 1) && free(x + d, y) && free(x + d, y + 1) && away(x, y)) { best = { x, y }; break; }
+  if (!best) return; const x = best.x * T + 8, y = best.y * T + 13;
+  const o = { x, y, bottom: y, box: { x: x - 7, y: y - 7, w: 14, h: 7 }, draw: (q, now) => {
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - 8, y - 1, 16, 2); drawObjSprite('100', 50, x, y);
+    const r = objRec('100', 50), by = y - (r ? r[3] : 30) - 1; ctx.fillStyle = '#5a2c18'; ctx.fillRect(x - 6, by, 12, 6); ctx.fillStyle = '#fff6dc'; ctx.fillRect(x - 5, by, 5, 5); ctx.fillRect(x, by, 5, 5); ctx.fillStyle = '#d8c49a'; ctx.fillRect(x - 1, by, 1, 5); ctx.fillStyle = '#a08a6a'; for (const [dx, dy] of [[-4, 1], [-4, 3], [1, 1], [1, 3]]) ctx.fillRect(x + dx, by + dy, 3, 1);
+    const g = window.GAME, p = g && g.world && g.world.player; if (p && !g.menu && Math.hypot(p.x - x, p.y - y) < 26) (g.world.nightDraw = g.world.nightDraw || []).push(() => text('Enter: visitor book', x, by - 7, '#ffffff', 7.5));
+  } };
+  w.objects.push(o); w._grid = null; w.visBook = o;
+}
+{ const base = enterHome; enterHome = (game, door = null) => { const r = base(game, door); try { if (game.world && game.world.home && !game.visBuilding) visBookPlace(game.world, game.profile); } catch (e) { console.warn('visitor book', e); } return r; }; }
+
+// ---------------------------------------------------------------- 4 ECHOES
+// your own: the hero as drawn and fought with, and the home. Sent while OPEN MY WORLD is on, about once a day and when it changes
+function visTrim(pr) {
+  const keep = new Set([...Object.values(pr.eq || {}), ...(Array.isArray(pr.deck) ? pr.deck : []), ...Object.values(pr.spells || {})].filter(v => typeof v === 'string' || typeof v === 'number'));
+  const clean = (v, d = 0) => (v == null || typeof v === 'boolean' ? v : typeof v === 'number' ? (Number.isFinite(v) && Math.abs(v) < 1e12 ? Math.round(v * 1000) / 1000 : 0) : typeof v === 'string' ? (v.length <= 80 ? v : undefined) : d > 5 || typeof v !== 'object' ? undefined : Array.isArray(v) ? v.slice(0, 110).map(q => { const r = clean(q, d + 1); return r === undefined ? null : r; }) : Object.fromEntries(Object.entries(v).slice(0, 110).filter(([k]) => k.length <= 40 && !['__proto__', 'constructor', 'prototype'].includes(k)).map(([k, q]) => [k, clean(q, d + 1)]).filter(e => e[1] !== undefined)));
+  const o = {}; for (const k of ['cls', 'look', 'lv', 'eq', 'deck', 'spells', 'attr', 'layerChoice', 'home', 'pedestals', 'title']) if (pr[k] !== undefined) o[k] = pr[k];
+  o.cards = (pr.cards || []).filter(c => keep.has(c.uid)).slice(0, 40); o.gear = (pr.gear || []).filter(g => keep.has(g.uid)).slice(0, 20); o.relics = (pr.relics || []).filter(r => (pr.pedestals || []).includes(r.uid));
+  const c = clean(o); if (JSON.stringify(c).length > 26000) { c.cards = []; delete c.deck; delete c.spells; } if (JSON.stringify(c).length > 26000 && c.home) { delete c.home.decor; delete c.home.stock; } return c;
+}
+function visEchoShare(game, now) {
+  const pr = game.profile, V = visPr(pr), gone = Date.now() - (V.echoAt || 0); if (!V.open || !invServer() || (game.net && game.net.role === 'guest')) return; if (!now && (gone < VIS.echo.share || performance.now() < (game.visShareAt || 0))) return; game.visShareAt = performance.now() + 600000;
+  V.was = 1; visPost('echo', { p: visTrim(pr), blk: visBlkIds() }).then(() => { V.echoAt = Date.now(); game.save(); }).catch(() => {});
+}
+function visEchoOff(game) { visPr(game.profile).echoAt = 0; visPost('echo', { off: 1 }).catch(() => game.toast('Your echo could not be taken down yet. Turn the switch on and off again later', '#ffb07a')); }
+// another hunter's: a whole hero built from what was sent
+function visEchoHero(E) {
+  const q = E.p, cls = CLASSES[q.cls] ? q.cls : 0, lv = clamp(q.lv | 0 || 1, 1, MAX_LV);
+  const build = P => { P.lv = lv; P.look = Object.assign({}, P.look, q.look, { name: visClean(q.look && q.look.name) }); if (q.title) { P.title = q.title; P.titles = { [q.title]: 1 }; } return P; };
+  const full = () => { const P = newProfile(cls); for (const k of VIS_COPY) if (q[k] !== undefined && q[k] !== null) P[k] = JSON.parse(JSON.stringify(q[k])); P.cards = (P.cards || []).filter(c => c && SPECIES[c.sp]); P.gear = (P.gear || []).filter(g => g && g.stats); P.relics = Array.isArray(P.relics) ? P.relics.filter(Boolean) : []; build(P); if (!P.cards.length) throw 0; makePlayerActor(P, 1, 0, 0); return P; };
+  let P; try { P = full(); } catch (e) { P = build(randomProfile(cls, clamp(Math.floor(lv / 12), 0, 8))); if (q.home && typeof q.home === 'object') P.home = JSON.parse(JSON.stringify(q.home)); }
+  return P;
+}
+const VIS_COPY = ['cards', 'gear', 'eq', 'deck', 'spells', 'attr', 'layerChoice', 'home', 'relics', 'pedestals'];
+function visEchoActor(E, team, x, y) { const a = makePlayerActor(E.P, team, x, y); Object.assign(a, { coop2: true, pvp: 1, visEcho: true, marker: VIS.col, label: `ECHO · ${E.vis.name}`, driving: null, layerCd: 1e9 }); return a; }
+function visEchoGo(game, E) {
+  let P; try { P = visEchoHero(E); } catch (e) { console.warn('echo', e); game.closeMenu(); game.toast('That echo faded before you reached it', '#ffb07a'); return; }
+  const mine = game.profile, name = netName(P); game.closeMenu(); visShut(game);
+  const at = visOut(game) ? { x: game.world.player.x, y: game.world.player.y } : null; if (!at) { game.goTown('home'); if (game.world.interior && game.outside) exitHouse(game); }
+  const vis = { id: E.id || '', name, lv: P.lv, cls: P.cls, gave: false }; game.visBuilding = true;
+  visMute(game, () => { game.profile = P; try { enterHome(game, null); } catch (e) { console.warn('echo home', e); } finally { game.profile = mine; game.visBuilding = false; } });
+  const w = game.world; if (!w.home) { game.toast('That echo faded before you reached it', '#ffb07a'); return; }
+  if (at) w.door = { x: at.x, y: at.y - 16, place: '' };   // (you step back out where the archway stood)
+  w.visHome = P; w.name = `${name}'s Home`;
+  for (const o of w.objects) if (typeof o.draw === 'function') { const d = o.draw; o.draw = (...a) => { const me = game.profile; game.profile = P; try { return d(...a); } finally { game.profile = me; } }; }
+  const p = w.player, V = game.visEcho = { P, vis, w0: w, plain: !!E.plain, in: true, hunt: false, have: 0, D: {}, cast: 0 }, s = findOpen(w, w.map.w * T / 2 + 26, w.map.h * T / 2 + 18); V.a = visEchoActor(V, p.team, s.x, s.y); V.a.dir = 2; V.w = w; w.actors.push(V.a);
+  visRec(mine, vis.id); bumpStat('visits'); visStamp(game, vis);
+  game.banner = { kind: 'event', title: `${name.toUpperCase()}'S WORLD`, sub: E.plain ? 'An echo · a copy of a real hunter. The home is a guess' : 'An echo · a copy of a real hunter and their home', t: 0, dur: 3600 };
+  setTimeout(() => { if (game.visEcho === V) game.toast(`Walk up to ${name} and press Enter`, VIS.col); }, 3800);
+}
+function visEchoEnd(game, quiet) {
+  const E = game.visEcho; if (!E) return; game.visEcho = null; for (const W of [E.w, game.world, game.outside]) if (W && W.actors) { if (E.a && W.actors.includes(E.a)) W.rings.push({ x: E.a.x, y: E.a.y, r: 18, t: 0, col: VIS.col }); W.actors = W.actors.filter(a => a !== E.a); }
+  if (!quiet) game.toast(E.done ? `${E.vis.name}'s echo fades, smiling` : `You left ${E.vis.name}'s world`, VIS.col);
+}
+// (world.js drawActor) the name over an echo, a visitor, or the hunter you visit, in place of the small arrow
+function visOver(a, y) {
+  const g = window.GAME; if (!g || g.scene !== 'world' || !g.world) return false;
+  let n = ''; if (a.visEcho) n = a.label; else if (g.visGuest && a.netWho === 'h') n = g.visGuest.name; else if (a.netGid && !g.visGuest) { const V = visHosting(g); if (V && V.gid === a.netGid) n = V.name; }
+  if (!n) return false; const W = g.world, x = a.x; (W.lateDraw = W.lateDraw || []).push(() => worldTag([[n, a.visEcho ? '#bfe6ff' : '#ffe9a8', 8]], x, y - 48)); return true;
+}
+function visEchoTick(game, dt) {
+  const E = game.visEcho; if (!E) return; const w = game.world, p = w && w.player; if (game.scene !== 'world' || !p) { visEchoEnd(game, true); return; }
+  if (w === E.w0) return;
+  if (E.in) { E.in = false; if (!E.hunt) { visEchoEnd(game); return; } }
+  if (E.done && (E.done += dt) > 5000) { visEchoEnd(game); return; }
+  const ok = w.overworld && !w.interior && !w.home && !invLive(game) && !game.omg && !game.riv; let a = E.a && !E.a.remove && w.actors.includes(E.a) ? E.a : null;
+  if (!ok) { if (a) w.actors = w.actors.filter(q => q !== a); return; }
+  if (!a) {
+    if (p.dead) return; const s = findOpen(w, p.x + 24, p.y + 6); a = E.a = visEchoActor(E, p.team, s.x, s.y); E.w = w;
+    a.atk = Math.min(a.atk, p.atk * 0.6); a.spellAmp = Math.min(a.spellAmp || 0, -40); a.maxHp = clamp(a.maxHp, Math.round(p.maxHp * 0.7), Math.round(p.maxHp * 1.5)); a.hp = a.maxHp;   // (company, not a carry)
+    w.actors.push(a); w.rings.push({ x: a.x, y: a.y, r: 18, t: 0, col: VIS.col }); return;
+  }
+  if (a.dead) { if ((E.downT = (E.downT || 0) + dt) > VIS.echo.up) { E.downT = 0; w.actors = w.actors.filter(q => q !== a); } return; } E.downT = 0;
+  if (Math.hypot(a.x - p.x, a.y - p.y) > VIS.echo.lost) { const s = findOpen(w, p.x - 22, p.y + 6); a.x = s.x; a.y = s.y; a.vx = a.vy = 0; w.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: VIS.col }); }
+}
+// how an echo moves: beside you, and at the nearest monster when one is close (the hunting helper's way, hunt.js)
+function visEchoInput(w, a, E, dt) {
+  const p = w.player; if (a.dead || w.hitStop > 0 || p.dead) return NO_INPUT; E.cast -= dt;
+  let foe = E.done ? null : autoFoe(w, a); if (foe && (Math.hypot(foe.x - p.x, foe.y - p.y) > VIS.echo.see || Math.hypot(foe.x - a.x, foe.y - a.y) > VIS.echo.see)) foe = null;
+  const t = foe || p, dx = t.x - a.x, dy = t.y - a.y, d = Math.hypot(dx, dy), S = (CLASSES[E.P.cls] || {}).style, far = !foe ? VIS.echo.near : S === 'mage' || S === 'bow' ? 95 : 26, out = { ...NO_INPUT, spell: [false, false, false] };
+  if (d > far || (foe && Math.abs(dy) > (far > 50 ? 40 : 16))) { const q = d > 40 ? invPathDir(w, a, t, E.D) : { x: Math.abs(dx) > 5 ? Math.sign(dx) : 0, y: Math.abs(dy) > 5 ? Math.sign(dy) : 0 }; out.mx = q.x; out.my = q.y; }
+  if (foe && d < far + 8) { a.dir = dirTo(dx, dy); out.atk = Math.floor(performance.now() / 110) % 2 === 0; }
+  if (foe && d < 120 && E.cast <= 0) for (let i = 0; i < 3; i++) { const s = a.spells[i]; if (s && !(a.cds[i] > 0) && a.mp >= s.mp) { out.spell = [i === 0, i === 1, i === 2]; a.dir = dirTo(dx, dy); E.cast = 2600; break; } }
+  return out;
+}
+{ const base = stepWorld; stepWorld = (w, dt, inputFor) => { const g = window.GAME, E = g && g.visEcho; if (!E || !E.a || E.w !== w || w === E.w0) return base(w, dt, inputFor); return base(w, dt, a => (a === E.a ? visEchoInput(w, a, E, dt) : inputFor(a))); }; }
+{
+  const base = onMonsterKill;
+  onMonsterKill = function (g, w, m, ...r) {
+    const out = base.call(this, g, w, m, ...r), E = g && g.visEcho;
+    try { if (E && E.hunt && !E.done && m && !m.ally && !m.dummy && E.w === w) { E.have = m.miniBoss ? VIS.goal.need : E.have + 1; if (E.have >= VIS.goal.need) { E.done = 1; visPaid(g, { gold: VIS.goal.gold, coins: VIS.goal.coins, exp: VIS.goal.exp }); E.a.say = { s: 'That was a good hunt.', t: 3500 }; } } } catch (e) { console.warn('echo goal', e); }
+    return out;
+  };
+}
+{
+  const base = homeInteract;
+  homeInteract = (game, w) => {
+    if (!w.visHome) return base(game, w); const E = game.visEcho, p = w.player;
+    if (E && E.a && Math.hypot(E.a.x - p.x, E.a.y - p.y) < 34) { game.openMenu(visMenu('echo')); return true; }
+    if ((w.homeFeats || []).some(o => Math.hypot(p.x - o.x, p.y - o.y) < 24)) game.toast(`That belongs to ${netName(w.visHome)}`, '#c9c1a8');
+    return true;
+  };
+}
+
+// ---------------------------------------------------------------- 9 RAID TOGETHER
+function visRaidGo(game) {
+  const N = game.net, X = visHosting(game); if (!X || N.visRaid || game.visRaiding) return; game.visRaiding = true; game.toast('Opening a raid room for the two of you…', VIS.col);
+  netApi('host', { seed: WORLD_SEED, profile: game.profile }).then(r => {
+    if (game.net !== N || !N.visit) { netApi('leave?room=' + r.room, {}).catch(() => {}); game.visRaiding = false; return; }
+    N.visRaid = { room: r.room, seed: WORLD_SEED };   // (in every picture for a moment, so the visitor surely has it)
+    setTimeout(() => {
+      if (game.net !== N) { game.visRaiding = false; return; }
+      netApi('leave?room=' + N.room, {}).catch(() => {}); for (const W of [game.world, game.outside]) if (W && W.actors) W.actors = W.actors.filter(a => !a.netGid);
+      if (game.inv) { invKeep(game); game.inv = null; }
+      game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, oraid: true };
+      addEventListener('pagehide', () => { const M = game.net; if (M && M.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + M.room))); });
+      orState(game.profile).last = null; game.closeMenu(); game.goTown('home'); orEnterRoom(game); if (game.world.oraid) game.world.oraid.mergeT = 40000; game.visRaiding = false;   // (not merged into another room before the friend is here)
+    }, 1600);
+  }).catch(() => { game.visRaiding = false; game.toast('The raid room could not be opened. Try again in a moment', '#ffb07a'); });
+}
+function visRaidAsk(game) {
+  if (game.visGuest) { netPlaySend(game, { t: 'vis', k: 'raid' }); game.toast(`You asked ${game.visGuest.name} to raid together`, VIS.col); return; }
+  const N = game.net, X = visHosting(game); if (!X || N.visAsk) return; N.visAsk = Date.now() % 1e9; game.toast(`You asked ${X.name} to raid together`, VIS.col); setTimeout(() => { if (N.visAsk) { N.visAsk = null; if (game.net === N) game.toast('No answer about the raid', '#c9c1a8'); } }, 25000);
+}
+
+// ---------------------------------------------------------------- THE VISIT MENU (the VISIT button, / or Esc for a visitor)
+function visMenu(who, page = '') { return { type: 'vismenu', who, page, cur: 0, scroll: 0, t: 0 }; }
+const visWho = (game, m) => (m.who === 'guest' ? game.visGuest : m.who === 'host' ? visHosting(game) : game.visEcho && game.visEcho.vis);
+function visRows(game, m) {
+  const X = visWho(game, m) || {}, E = game.visEcho;
+  if (m.page === 'say') return [...NCHAT.map((s, i) => ({ id: 'chat', i, name: s, draw: visIcon(27) })), ...NEMOTE.list.map((s, i) => ({ id: 'chat', i: NEMOTE.base + i, name: s, col: '#c8f0ff', sub: 'Emote', draw: visIcon(15) }))];
+  if (m.page === 'gift') return [{ id: 'gift', i: 'flower', n: 0, name: 'A flower', sub: 'Left at their door', draw: visIcon(17) }, { id: 'gift', i: 'meal', n: Math.floor(Date.now() / 1000) % VIS_MEALS.length, name: 'A warm meal', sub: 'Left on their table', draw: visIcon(12) }, ...VIS_NOTES.map((s, n) => ({ id: 'gift', i: 'note', n, name: `"${s}"`, sub: 'A note in their visitor book', draw: visIcon(27) }))];
+  const gift = { id: 'pgift', name: 'LEAVE A GIFT', sub: X.gave ? 'You left one already' : 'A flower, a meal or a note. It costs you nothing', dim: !!X.gave, draw: visIcon(17) }, say = { id: 'psay', name: 'SAY SOMETHING', sub: 'Ready-made words and emotes', draw: visIcon(27) }, raid = { id: 'raid', name: 'RAID TOGETHER', sub: 'You both go to one raid room', draw: visIcon(15) };
+  if (m.who === 'guest') return [gift, say, raid, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: visIcon(16) }];
+  if (m.who === 'host') return [say, raid, { id: 'bye', name: 'SEND HOME', sub: `${X.name || 'Your visitor'} goes home, and may come again`, draw: visIcon(16) }, { id: 'block', name: 'BLOCK', col: '#ffb0a0', sub: 'Sent home, and never matched with you again', draw: visIcon(16) }, { id: 'close', name: 'CLOSE MY WORLD', sub: 'Your visitor goes home and nobody else drops in', draw: visIcon(22) }];
+  return [gift, { id: 'hunt', name: E && E.hunt ? 'HUNTING TOGETHER' : 'HUNT TOGETHER', dim: !!(E && E.done), sub: E && E.done ? 'You did it already' : 'They come along to your Wilds: 20 monsters or a mini boss', draw: visIcon(19) }, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: visIcon(16) }];
+}
+MAIN_MENU_UPDATE.vismenu = (game, m, dt) => {
+  m.t += dt; const X = visWho(game, m); if (!X) { game.closeMenu(); return; } const rows = visRows(game, m), N = panelNav(m, rows.length), E = game.visEcho;
+  if (N.back || btnHit(VIS_CLOSE)) { if (m.page) { m.page = ''; m.cur = m.scroll = 0; } else game.closeMenu(); return; }
+  if (!N.ok || m.t < 250) return; const r = rows[m.cur]; if (!r || r.dim) return;
+  if (r.id === 'psay' || r.id === 'pgift') { m.page = r.id.slice(1); m.cur = m.scroll = 0; m.t = 0; }
+  else if (r.id === 'chat') { game.closeMenu(); netChatSay(game, r.i); }
+  else if (r.id === 'gift') visGive(game, m, r.i, r.n);
+  else if (r.id === 'raid') { game.closeMenu(); visRaidAsk(game); }
+  else if (r.id === 'home') { game.closeMenu(); if (m.who === 'guest') visHome(game, `You visited ${X.name}`); else { const w = game.world; if (E) E.hunt = false; if (w.visHome) exitHouse(game); if (game.visEcho) visEchoEnd(game); } }
+  else if (r.id === 'bye' || r.id === 'close') { game.closeMenu(); visSendHome(game); if (r.id === 'close') { visPr(game.profile).open = false; game.save(); visEchoOff(game); } }
+  else if (r.id === 'block') zAsk({ title: 'BLOCK THIS HUNTER?', name: X.name, lines: ['They go home now and are never matched with you.', 'You can undo it on the WANDER screen.'], yes: 'BLOCK', no: 'CANCEL', col: '#ffb0a0', onYes: () => { game.closeMenu(); visSendHome(game, true); } });
+  else if (r.id === 'hunt' && E) { E.hunt = true; game.closeMenu(); if (game.world.visHome) exitHouse(game); game.toast(`${X.name} comes along · defeat ${VIS.goal.need} monsters or a mini boss`, '#8fffd0'); }
+};
+MAIN_MENU_DRAW.vismenu = (game, m, now) => { const X = visWho(game, m) || {}; panelMenu(m, { title: m.page === 'say' ? 'SAY SOMETHING' : m.page === 'gift' ? 'LEAVE A GIFT' : m.who === 'host' ? 'YOUR VISITOR' : m.who === 'echo' ? 'AN ECHO' : 'VISITING', rows: visRows(game, m), info: `${X.name || ''} · Lv ${X.lv || 1} ${visClass(X.cls || 0)}`, buttons: [VIS_CLOSE] }, now); };
+
+// ---------------------------------------------------------------- the button, the goal line, the waiting screen, and each frame
+const visBtnWho = game => (game.scene !== 'world' || !game.world || game.menu ? '' : game.visGuest && game.net ? 'guest' : visHosting(game) ? 'host' : game.visEcho && !game.visEcho.done ? 'echo' : game.net && game.net.visOn && !game.world.rift ? 'open' : '');
+function visBtnHit(game) { const B = VIS.btn; return !!visBtnWho(game) && (hit(VIS.key) || clicked(B.x, B.y, B.w, B.h)); }
+{
+  const base = updateWorldScene;
+  updateWorldScene = dt => {
+    const game = window.GAME, w = game.world, p = w && w.player;
+    if (p && !p.dead && !game.menu) {
+      if (visBtnHit(game)) { const k = visBtnWho(game); pressed.clear(); mouse.click = false; game.openMenu(k === 'open' ? wanderMenu() : visMenu(k)); return; }
+      if (hit('Enter')) {
+        if (visNearArch(game)) { pressed.delete('Enter'); game.openMenu(wanderMenu()); return; }
+        const B = w.visBook; if (B && Math.hypot(B.x - p.x, B.y - p.y) < 26) { pressed.delete('Enter'); game.openMenu(wanderMenu(1)); return; }
+      }
+      const X = visHosting(game); if (X && X.wantRaid) { X.wantRaid = false; zAsk({ title: 'RAID TOGETHER?', name: `${X.name} asks you along`, nameCol: VIS.col, col: VIS.col, yes: "LET'S GO", no: 'NOT NOW', lines: ['You both leave for one raid room.'], onYes: () => visRaidGo(game), onNo: () => netChatSay(game, 2) }); }
+    }
+    return base(dt);
+  };
+}
+{
+  const base = playTick;
+  playTick = (game, dt) => {
+    base(game, dt); if (!game.profile || game.scene === 'title') return;
+    try { visEchoTick(game, dt); visWildTick(game, dt); if ((game.visT = (game.visT || 0) - dt) <= 0) { game.visT = 1000; visHostTick(game); visEchoShare(game); visMail(game); } } catch (e) { if (!game.visErr) { game.visErr = 1; console.warn('visit', e); } }
+  };
+}
+for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base = GAME[k]; if (typeof base === 'function') GAME[k] = function (...a) { try { if (this.visEcho) visEchoEnd(this, true); if (this.net && this.net.role === 'host' && !invLive(this)) visShut(this); } catch (e) { console.warn('visit', e); } return base.apply(this, a); }; }
+{ const base = orFindMenu; orFindMenu = (...a) => { const g = window.GAME; try { if (g && g.net && g.net.role === 'host') visShut(g); } catch (e) {} return base(...a); }; }
+{
+  const base = drawToasts;
+  drawToasts = dt => {
+    const game = window.GAME, now = performance.now(), W = game && visWaiting(game), k = game && visBtnWho(game);
+    if (k) {
+      const B = VIS.btn, hot = k !== 'open'; rgPlate(B.x, B.y, B.w, B.h, hot ? VIS.col : 'rgba(143,216,255,0.5)', hot ? '#1c4a66' : '#1c2c38', hot ? '#0e2838' : '#101a22'); text(hot ? 'VISIT' : 'OPEN', B.x + B.w / 2, B.y + B.h / 2 + 0.5, hot ? '#ffffff' : '#b8e4ff', 7);
+      const E = game.visEcho; if (k === 'echo' && E.hunt) { const s = `TOGETHER · ${VIS.goal.text}  ${Math.min(E.have, VIS.goal.need)}/${VIS.goal.need}`, w = textW(s, 7.5) + 16; rgPlate(VW / 2 - w / 2, 66, w, 14, VIS.col, '#1c3a4c', '#0c1a24'); text(s, VW / 2, 73.5, '#ffffff', 7.5); }
+    }
+    if (W) visPanel(W === 'raid' ? 'ONLINE RAID' : 'WANDER', game.visLeaving ? 'Going home…' : W === 'raid' ? 'Joining the raid room…' : game.visGuest ? `Stepping into ${game.visGuest.name}'s world…` : 'Stepping into another world…', W === 'raid' ? 'The raid room opens in a moment' : 'You visit as a friendly guest. Leave whenever you like', now, game.net && !game.visLeaving ? 'CANCEL  [Esc]' : '', 1);
+    return base(dt);
+  };
+}
+
+;
+// ==== js/crowd.js ====
+'use strict';
+// OTHER HUNTERS (2026-12-26, the 30 minute list, part 5: "build the other ones"). After js/visit.js. The server's side: tools/serve.py /crowd/*.
+//   R61 GHOSTS      now and then another hunter's ghost walks by where they hunted; come close and you wave at each other
+//   R62 JOIN        somebody's world is open right now: one tap and you are there (visit.js visFind)
+//   R63 NOTES       ready-made words left on the ground for whoever comes next, with a thank-you back
+//   R64 EVERYONE    one goal a week for all hunters together, four gifts on the way
+//   R65 WORLD BOSS  the first quarter of every hour, one boss with one health bar for everybody who fights it, each in their own world
+//   R66 LEAGUE      twenty hunters, one week. Points have a daily end, so nobody has to stay up for them
+//   R67 GIFTS       a summon coin a day for a hunter you have met
+//   R68 GUIDES      an old hand walks a new hero's first hunt with them, and hears of it when they reach Lv 10
+// SHARING IS A CHOICE (pr.crowd.on: asked once, a switch on the TOGETHER screen). Off: you see the others, they never see you.
+// Everything a hunter shares: hero name, class, level, looks, and the area they hunt in. No typed words anywhere.
+// pr.crowd = { on, wk, p, day, dn, k, got, tier, last, met: {id: {n, lv, c, at}}, sent: {d, ids}, guide, guided, guideOn, bossDay, bossN }
+const CRW = { every: 60000, first: 9000, col: '#a8d8ff', dayMax: 1000, killMin: 10, boss: { ms: 900000, m: 150, burst: 0.05, rate: 0.035, minLv: 3, day: 6, say: 7000 }, ghost: { min: 45000, max: 90000, ms: 17000, near: 30, pace: 0.036 }, notes: 3,
+  tiers: ['Wood', 'Bronze', 'Silver', 'Gold', 'Moon', 'Star'], do: { hunt: 'hunted here', boss: 'met a boss here', farm: 'worked the fields here', fish: 'fished here', town: 'walked here', summon: 'summoned cards', cave: 'came out of a cave here', rest: 'rested here' } };
+// (the numbers of these words are what is stored: only ever add at the end, 64 at most)
+const CR_NOTES = ['Good hunting ahead.', 'Rest here a while.', 'What a lovely spot.', 'Watch your step here.', 'Strong foes nearby. Be ready.', 'You are doing well.', 'Eat something first.', 'Try fire here.', 'Try ice here.', 'Dodge, then strike.', 'Treasure is close, I think.', 'Do not give up!', 'I fell here once. Now I do not.', 'Look at the sky tonight.',
+  'Bring your dog.', 'Good luck with your summons.', 'My farm is better than this.', 'Turn back at night.', 'I found a good card here.', 'Hello from another world.', 'You are not alone out here.', 'The view is best at dusk.', 'Take your time.', 'One more fight, then bed.', 'Thank you for reading this.'];
+const CRX = { d: null, t: CRW.first, busy: false, off: 0, kills: 0, kb: 0, pb: 0, bt: 0, area: '', notes: [], nAt: 0, ghost: null, gT: 26000, waved: new Set(), B: null, seen: null, thanked: new Set(), test: false };
+const crPr = pr => { const C = pr.crowd = pr.crowd && typeof pr.crowd === 'object' ? pr.crowd : {}; if (!C.met || typeof C.met !== 'object') C.met = {}; return C; };
+const crShare = pr => !!(pr && pr.crowd && pr.crowd.on === true);
+const crPost = (what, body) => fetch(srvUrl('crowd/' + what), { method: 'POST', body: JSON.stringify(Object.assign({ k: visKey() }, body)) }).then(r => r.json().catch(() => ({})).then(j => { if (!r.ok) throw Object.assign(new Error(j.err || 'no answer'), { code: r.status }); return j; }));
+const crMe = pr => ({ on: crShare(pr), ...(crShare(pr) ? { name: netName(pr), cls: pr.cls || 0, lv: pr.lv || 1, look: pr.look || {} } : {}) });
+const crNow = () => Date.now() + CRX.off, crWeek = () => Math.floor((crNow() / 864e5 + 3) / 7), crNum = n => Math.round(n || 0).toLocaleString();
+const crwCan = g => !!(g && g.profile && g.scene !== 'title' && invServer() && !stayGuest(g) && !(g.net && g.net.oraid));
+// an area's name for the server: the same place in every hunter's world, whatever its seed
+const crArea = (g, R = null) => { const w = g.world; if (!w || !w.overworld || w.interior || w.home || w.cave || w.rift || !w.player) return ''; R = R || regionAt(w.player.x); return R ? `${R.town ? 't' + R.town : String(R.map || R.key).replace(/[^A-Za-z0-9_@-]/g, '-').slice(0, 20)}` : ''; };
+const crDoing = g => { const w = g.world, t = performance.now(); return g.scene !== 'world' || !w ? 'rest' : CRX.B && CRX.B.m ? 'boss' : w.cave || w.rockCave ? 'cave' : w.overworld && inTown(w.player.x) ? 'town' : t - (CRX.farmAt || -1e9) < 120000 ? 'farm' : t - (CRX.killAt || -1e9) < 90000 ? 'hunt' : 'rest'; };
+
+// ---- this week's own numbers: points for the league, kills for everyone's goal
+function crWk(g) { const C = crPr(g.profile), wk = crWeek(); if (C.wk !== wk) { if (C.wk && C.p >= 50) C.last = { wk: C.wk, p: C.p }; C.wk = wk; C.p = 0; C.k = 0; C.got = 0; } return C; }
+function crPoints(g, n) { const C = crWk(g), d = jrnDay(); if (C.day !== d) { C.day = d; C.dn = 0; } n = Math.min(n, CRW.dayMax - C.dn); if (n > 0) { C.dn += n; C.p += n; } }
+{ const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) { const out = base.call(this, game, w, m, ...r); try { if (m && !m.ally && !m.pet && !m.dummy && !stayGuest(game)) {
+  const now = performance.now(), C = crWk(game); if (now - CRX.bt > 60000) { CRX.bt = now; CRX.kb = CRX.pb = 0; } CRX.killAt = now;
+  if (CRX.kb < 60) { CRX.kb++; CRX.kills++; C.k = (C.k || 0) + 1; } if (m.wboss) crBossPaid(game, m); else if (m.boss || m.miniBoss || m.eveBoss) crPoints(game, 15); else if (CRX.pb < CRW.killMin) { CRX.pb++; crPoints(game, 1); }
+} } catch (e) { console.warn('crowd kill', e); } return out; }; }
+// (goals, the hunt chest and farm work are read off the save once a second)
+function crWatch(g) {
+  const pr = g.profile, J = pr.tonight || {}, s = { pr, g3: pr.goals3 || 0, ch: (J.chest && J.chest.got) || 0, f: farmMark(pr) }, o = CRX.seen; CRX.seen = s; if (!o || o.pr !== pr) return;
+  if (s.g3 > o.g3) crPoints(g, 20); if (s.ch > o.ch) crPoints(g, 30); if (s.f > o.f) { CRX.farmAt = performance.now(); crPoints(g, 2); }
+}
+
+// ---- the call a minute
+function crSync(g) {
+  const pr = g.profile, C = crWk(g), kills = CRX.kills; CRX.busy = true;
+  crPost('sync', { ...crMe(pr), area: crArea(g) || undefined, do: crDoing(g), kills, pts: C.p || 0, tier: C.tier || 0, blk: visBlkIds() }).then(r => {
+    CRX.busy = false; if (g.profile !== pr) return; CRX.kills = Math.max(0, CRX.kills - kills); CRX.d = r; CRX.off = Math.abs(r.t - Date.now()) > 20000 ? r.t - Date.now() : 0; CRX.fail = 0;
+    crGoalPay(g); crLove(g, r.love); crLast(g); visPr(pr).was = 1;
+  }).catch(() => { CRX.busy = false; CRX.fail = (CRX.fail || 0) + 1; CRX.t = CRW.every * Math.min(5, CRX.fail); });
+}
+// ---- R64: the four gifts, for anyone with 20 of the kills
+const CR_GIFTS = [['gold', (g, pr) => { const n = 500 + 40 * Math.min(100, pr.lv || 1); pr.gold = (pr.gold || 0) + n; return `+${crNum(n)} G`; }], ['4 summon coins', (g, pr) => { pr.coins = (pr.coins || 0) + 4; return '+4 summon coins'; }], ['80 Souls', (g, pr) => { pr.souls = (pr.souls || 0) + 80; return '+80 Souls'; }],
+  ['an S card or better', g => { const c = gachaRoll(); c.tier = Math.max(6, c.tier); g.pickup({ kind: 'card', item: c, force: true }); return `${cardName(c)}, rank ${RANKS[c.tier]}`; }]];
+function crGoalPay(g) {
+  const D = CRX.d, C = crWk(g); if (!D || D.wk !== C.wk || (C.k || 0) < 20) return; const n = Math.min(4, Math.floor(4 * D.goal / D.target)), L = [];
+  while ((C.got || 0) < n) { L.push(CR_GIFTS[C.got || 0][1](g, g.profile)); C.got = (C.got || 0) + 1; } if (!L.length) return;
+  g.toast(`Everyone’s goal is ${n * 25}% done · ${L.join(' · ')}`, '#ffe08a'); try { fgoalChime(JRN.notes); } catch (e) {} g.save();
+}
+function crLove(g, L) { if (!L || !(L.w || L.t)) return; const n = (L.w || 0) + (L.t || 0), gold = Math.min(20, n) * 50; g.profile.gold = (g.profile.gold || 0) + gold; g.toast(`♥ ${[L.t ? `${L.t} thanked your note` : '', L.w ? `${L.w} waved at your ghost` : ''].filter(Boolean).join(' · ')} · +${crNum(gold)} G`, HRT.col); g.save(); }
+// ---- R66: how last week ended comes by letter
+function crLast(g) {
+  const pr = g.profile, C = crPr(pr), L = C.last; if (!L || CRX.lastAsk === L.wk) return; if (L.wk < crWeek() - 3) { C.last = null; return; } CRX.lastAsk = L.wk;
+  crPost('last', { wk: L.wk }).then(r => {
+    if (g.profile !== pr || !C.last) return; C.last = null; const n = r.place, up = n <= 5 && r.p >= 200 && (C.tier || 0) < CRW.tiers.length - 1, was = CRW.tiers[C.tier || 0]; if (up) C.tier = (C.tier || 0) + 1;
+    sendMail(g, { key: `league${L.wk}`, title: `${was} League: place ${n} of ${r.of}`, from: 'The Guild of Hearthvale', text: `The week is over. You came in at place ${n} of ${r.of} with ${crNum(r.p)} points.${up ? ` You move up to the ${CRW.tiers[C.tier]} League.` : ''} Thank you for hunting with us.`, gifts: n === 1 ? { coins: 15, cards: [{ tier: 7 }] } : n <= 3 ? { coins: 10, cards: [{ tier: 6 }] } : n <= 10 ? { coins: 6, gold: 1500 } : { coins: 3, gold: 500 } }); g.save();
+  }).catch(e => { if (e.code === 404) C.last = null; else CRX.lastAsk = 0; });
+}
+
+// ---- R61: a ghost. A figure only: nothing can hit it, and it hits nothing
+function crHero(G) {
+  const c = CLASSES[G.c] ? G.c : 0, P = randomProfile(c, clamp(Math.floor((G.l || 1) / 12), 0, 8)); P.lv = clamp(G.l | 0 || 1, 1, MAX_LV); P.look = Object.assign({}, P.look, G.k && typeof G.k === 'object' ? G.k : {}, { name: visClean(G.n) });
+  const a = makePlayerActor(P, 0, 0, 0); a.alpha = 0; a.crGhost = true; setAnim(a, 'walk', true); return a;
+}
+const crAgo = at => { const m = (crNow() / 1000 - at) / 60; return m < 4 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+function crGhostGo(g, G) {
+  const w = g.world, p = w.player, s = Math.random() < 0.5 ? -1 : 1, y = rand(-26, 34); let a; try { a = crHero(G); } catch (e) { return null; }
+  const A = findOpen(w, p.x - s * 150, p.y + y), B = findOpen(w, p.x + s * 170, p.y + y * 0.5); if (!A || !B || Math.hypot(A.x - B.x, A.y - B.y) < 140) return null;
+  a.x = A.x; a.y = A.y; a.dir = B.x > A.x ? 1 : 3; return (CRX.ghost = { G, a, w, to: B, t: 0, stop: 0 });
+}
+function crGhostTick(g, dt) {
+  const w = g.world, p = w.player, X = CRX.ghost;
+  if (!X) {
+    if (!CRX.d || !w.overworld || w.interior || p.dead || p.driving || g.omg || g.invChamp || w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && a.chasing) || (CRX.gT -= dt) > 0) return; CRX.gT = rand(CRW.ghost.min, CRW.ghost.max);
+    const L = (CRX.d.ghosts || []).filter(q => !CRX.shown || !CRX.shown.includes(q.id)), G = L.find(q => q.here) || L[0]; if (!G) { CRX.shown = []; return; } CRX.shown = (CRX.shown || []).concat(G.id).slice(-5); crGhostGo(g, G); return;
+  }
+  if (X.w !== w || X.t > CRW.ghost.ms) { CRX.ghost = null; return; } const a = X.a, d = Math.hypot(X.to.x - a.x, X.to.y - a.y); X.t += dt; a.t += dt;
+  const near = Math.hypot(p.x - a.x, p.y - a.y) < CRW.ghost.near; if (near && !X.said) { X.said = true; X.stop = 2600; a.dir = Math.abs(p.x - a.x) > Math.abs(p.y - a.y) ? (p.x > a.x ? 1 : 3) : p.y > a.y ? 2 : 0; setAnim(a, 'idle', true); crWave(g, X.G); }
+  if (X.stop > 0) { X.stop -= dt; if (X.stop <= 0) { a.dir = X.to.x > a.x ? 1 : 3; setAnim(a, 'walk', true); } }
+  else if (d > 4) { const k = Math.min(1, CRW.ghost.pace * dt / d); a.x += (X.to.x - a.x) * k; a.y += (X.to.y - a.y) * k; } else X.t = Math.max(X.t, CRW.ghost.ms - 900);
+  const want = w.blocked(a.x, a.y) ? 0.18 : 0.6; a.alpha = Math.min(want, X.t / 1200 * want, Math.max(0, (CRW.ghost.ms - X.t) / 900) * want);
+}
+function crWave(g, G) {
+  const pr = g.profile, C = crPr(pr); floatText(g.world, g.world.player.x, g.world.player.y - 44, '♥', HRT.col, 11); g.toast(`${visClean(G.n)} waves back at you`, CRW.col); C.met[G.id] = { n: visClean(G.n), lv: G.l, c: G.c, at: Date.now() }; const k = Object.keys(C.met); if (k.length > 40) delete C.met[k.sort((a, b) => C.met[a].at - C.met[b].at)[0]];
+  if (!CRX.waved.has(G.id)) { CRX.waved.add(G.id); crPost('thank', { kind: 'ghost', id: G.id }).catch(() => {}); }
+}
+function crGhostDraw(X, now) {
+  const a = X.a; if (!(a.alpha > 0.01)) return; drawActor(a, now);
+  ctx.save(); for (let i = 0; i < 5; i++) { const q = (now / 1700 + i / 5) % 1; ctx.globalAlpha = Math.sin(q * Math.PI) * a.alpha; ctx.fillStyle = i % 2 ? '#ffffff' : CRW.col; ctx.fillRect(Math.round(a.x + Math.sin(i * 2.1 + now / 900) * 9), Math.round(a.y - 2 - q * 30), 1, 1); } ctx.restore();
+  if (a.alpha > 0.15 && X.G) { const s = X.G.here ? `${CRW.do[X.G.d] || CRW.do.rest}, ${crAgo(X.G.at)}` : `passing through, ${crAgo(X.G.at)}`, x = a.x, y = a.y - 54; (X.w.lateDraw = X.w.lateDraw || []).push(() => worldTag([[`${visClean(X.G.n)} · Lv ${X.G.l}`, '#d8f0ff', 8], [s, '#ffffff', 7.5]], x, y)); }
+}
+
+// ---- R63: notes on the ground
+function crNotesGet(g, a) {
+  const w = g.world, R = regionAt(w.player.x); CRX.area = a; CRX.nAt = performance.now(); CRX.notes = [];
+  crPost('notes', { area: a, blk: visBlkIds() }).then(r => {
+    if (CRX.area !== a || g.world !== w) return; const L = [];
+    for (const N of r.list || []) { if (L.length >= CRW.notes || !CR_NOTES[N.t]) continue; const s = findOpen(w, (R.ox + N.x * R.w) * T, (R.oy + N.y * R.h) * T); if (!s || w.blocked(s.x, s.y) || Math.hypot(s.x - w.entry?.x, s.y - w.entry?.y) < 30 || L.some(q => Math.hypot(q.x - s.x, q.y - s.y) < 40) || w.actors.some(q => q.role && Math.hypot(q.x - s.x, q.y - s.y) < 34)) continue; L.push({ ...N, n: visClean(N.n), x: s.x, y: s.y }); }
+    CRX.notes = L; CRX.nw = w;
+  }).catch(() => {});
+}
+const crNoteNear = g => { const w = g.world, p = w && w.player; return p && CRX.nw === w ? CRX.notes.find(N => Math.hypot(N.x - p.x, N.y - p.y) < 24) : null; };
+// (the letter of the mailbox at home, js/housemail.js, in cream: z is the size of its pixels)
+const crLetter = (x, y, z = 1) => { x = Math.round(x - 5 * z); y = Math.round(y - 4 * z); const R = (c, a, b, w, h) => { ctx.fillStyle = c; ctx.fillRect(x + a * z, y + b * z, w * z, h * z); }; R('#4a2e1a', 0, 0, 11, 8); R('#fff3cf', 1, 1, 9, 6); for (const [a, b] of [[1, 1], [2, 2], [3, 3], [4, 4], [5, 4], [6, 4], [7, 3], [8, 2], [9, 1]]) R('#c79a55', a, b, 1, 1); R('#d8534a', 5, 4, 1, 2); };
+function crNoteDraw(N, near, now) {
+  const x = Math.round(N.x), y = Math.round(N.y), b = Math.floor(now / 500 + x) % 2; ctx.fillStyle = 'rgba(20,14,30,0.35)'; ctx.fillRect(x - 6, y, 12, 2); swGlow(window.GAME.world, x, y - 5, 17, '#ffe9a8', 0.45 + 0.12 * Math.sin(now / 700)); crLetter(x, y - 5 - b); ctx.fillStyle = '#ffffff'; if (Math.floor(now / 300 + y) % 5 === 0) ctx.fillRect(x + 5, y - 11, 1, 1);
+  if (near) (near.lateDraw = near.lateDraw || []).push(() => worldTag([[`“${CR_NOTES[N.t]}”`, '#fff6dc', 9], [`${N.me ? 'Your own note' : N.n}${N.th ? ` · ♥ ${N.th}` : ''}`, '#ffe9a8', 7.5], ...(N.me || CRX.thanked.has(N.u) ? [] : [[TOUCH.on ? 'TALK: say thanks' : 'Enter: say thanks', '#ffffff', 7.5]])], x, y - 44));
+}
+function crThank(g, N) { if (N.me || CRX.thanked.has(N.u)) return false; CRX.thanked.add(N.u); N.th = (N.th || 0) + 1; floatText(g.world, N.x, N.y - 18, '♥', HRT.col, 11); g.toast(`${N.n} will hear of your thanks`, HRT.col); crPost('thank', { kind: 'note', id: N.u }).catch(() => {}); return true; }
+function crNoteLeave(g, t) {
+  const w = g.world, p = w && w.player, a = crArea(g); if (!crShare(g.profile)) { crAsk(g, true); return; }
+  if (!a || !p) { g.toast('A note needs open ground: a town or the Wilds', '#ffb07a'); return; } const R = regionAt(p.x); g.closeMenu();
+  crPost('note', { ...crMe(g.profile), area: a, fx: (p.x / T - R.ox) / R.w, fy: (p.y / T - R.oy) / R.h, t }).then(r => { CRX.notes = CRX.notes.filter(N => !N.me); const s = findOpen(w, p.x + 14, p.y + 4); CRX.nw = w; CRX.notes.push({ u: r.u, n: netName(g.profile), x: s.x, y: s.y, t, th: 0, me: true }); g.toast('Your note lies here for whoever comes next', CRW.col); }).catch(e => g.toast(e.code === 429 ? 'That is enough notes for now' : 'The note could not be left. Try again in a moment', '#ffb07a'));
+}
+
+// ---- R65: the hour's boss. Everyone has their own copy; what counts is the share of it each has beaten (f, 0 to 1 of one hero's boss)
+const CR_BOSS = ['Emberjaw', 'The Drowned Bell', 'Grandmother Thorn', 'Hollow Antler', 'The Quiet Giant', 'Saltwing', 'Mother of Moss', 'The Ninth Lantern'];
+const crHour = () => Math.floor(crNow() / 3600000), crBossLeft = () => CRW.boss.ms - crNow() % 3600000;
+function crBoss() { const h = crHour(); const g = window.GAME, pr = g && g.profile; if (!CRX.B || CRX.B.h !== h || CRX.B.pr !== pr) { const S = (pr && pr.crowd && pr.crowd.boss) || {}, o = S.h === h; CRX.B = { h, pr, f: o ? S.f || 0 : 0, need: 1, others: 0, n: 0, who: [], m: null, over: !!(o && S.over), pool: CRW.boss.burst, at: 0, hs: [] }; } return CRX.B; }
+// (your part of this hour's boss is kept with the save: a reload neither loses it nor pays twice)
+const crBossKeep = B => { if (B.pr) crPr(B.pr).boss = { h: B.h, f: +B.f.toFixed(4), over: B.over }; };
+const crBossOpen = g => !!CRX.d && crBossLeft() > 0 && !crBoss().over && (g.profile.lv || 1) >= CRW.boss.minLv && jrnReady(g.profile) && !(g.profile.firstDay && g.profile.firstDay.step !== 'done');
+const crBossSp = h => { const L = []; for (const Z of ZONES) for (const s of Z.mobs.concat(Z.mobs2 || [])) if (D.monsters[s] && !L.includes(s) && D.monsters[s].h > 34) L.push(s); L.sort(); return L[(h * 7) % L.length]; };
+// (it falls when everybody's blows add up to its health, or when you have beaten a whole boss's worth yourself: nobody is left waiting for hunters who went home)
+const crBossShare = B => clamp(Math.min(1 - (B.others + B.f) / B.need, 1 - B.f), 0, 1);
+function crBossGo(g) {
+  const w = g.world, p = w.player, B = crBoss(); if (B.m || !tripOut(g) || !w.overworld || w.interior || p.dead) { if (!B.m) g.toast('The world boss waits out in the Wilds', '#ffd27a'); return; }
+  const s = eventSpot(w, 90, 170) || findOpen(w, p.x + 120, p.y), { R, rank } = zoneMobs(w, regionAt(p.x)), m = makeMonster(crBossSp(B.h), rank, s.x, s.y); if (inTown(s.x)) return;
+  Object.assign(m, { region: R.zone, area: R.key, home: { ...s }, heavy: true, aggro: true, eve: true, scale: 2.1, label: CR_BOSS[B.h % CR_BOSS.length], wboss: { tag: '' }, def: 0, atk: m.atk * 0.6 });
+  m.maxHp = Math.max(200, Math.round(p.atk * CRW.boss.m)); m.hp = Math.max(1, m.maxHp * crBossShare(B)); B.m = m; B.w = w; B.at = 0; B.last = performance.now(); w.actors.push(m); w.rings.push({ x: m.x, y: m.y, r: 44, t: 0, col: '#ffd27a' }, { x: m.x, y: m.y, r: 28, t: -140, col: '#ffffff' });
+  g.banner = { kind: 'event', title: `✦ ${m.label} ✦`, sub: 'One boss for every hunter. Your blows add up', t: 0, dur: 3200 }; try { fgoalChime([392, 330, 262]); } catch (e) {}
+}
+// (a blow never fells it by itself: it takes from your share, at a pace no build can jump past, and the share is the health bar)
+{ const base = dealDamage; dealDamage = (world, att, def, opts, ...r) => {
+  const B = CRX.B; if (!def || !def.wboss || def.dead || !B || B.m !== def || B.fell) return base(world, att, def, opts, ...r);
+  const BIG = 1e14; def.hp = BIG; let out; try { out = base(world, att, def, opts, ...r); } finally { const f = Math.min((BIG - def.hp) / def.maxHp, B.pool, 0.05); if (f > 0) { B.f = Math.min(1, B.f + f); B.pool -= f; } def.hp = Math.max(1, def.maxHp * crBossShare(B)); } return out;
+}; }
+function crBossEnd(g) { const B = CRX.B, m = B.m; if (!m || m.dead) return; B.fell = true; m.hp = 0; m.invuln = 0; if (m.state === 'air') { m.state = 'free'; m.z = 0; } }   // (combat.js fells whatever stands at 0)
+function crBossPaid(g, m) {
+  const B = CRX.B, pr = g.profile, C = crPr(pr), w = g.world, d = jrnDay(); if (!B || B.over) return; B.over = true; B.m = null; B.hs = []; crBossTell(g); if (C.bossDay !== d) { C.bossDay = d; C.bossN = 0; } if (B.f < 0.05) { g.toast('The world boss has fallen', '#ffd27a'); return; } C.bossN++; if (C.bossN > CRW.boss.day) { g.toast('The world boss has fallen · today’s gifts are all yours already', '#ffd27a'); return; }
+  const c = gachaRoll(), first = C.bossN === 1; c.tier = Math.max(c.tier, first ? 6 : 4); w.drops.push({ kind: 'card', item: c, x: m.x, y: m.y, keep: true }); pr.coins = (pr.coins || 0) + 4; pr.gold = (pr.gold || 0) + 800; crPoints(g, 40);
+  g.toast(`${m.label} falls! ${B.n > 1 ? `${B.n} hunters did it together · ` : ''}+4 summon coins · +800 G · a rank ${RANKS[c.tier]} card`, '#ffd27a'); try { fgoalChime([523, 659, 784]); } catch (e) {} g.save();
+}
+function crBossTell(g) {
+  const B = CRX.B, sent = B.f; B.at = performance.now(); crBossKeep(B);
+  crPost('boss', { ...crMe(g.profile), f: sent }).then(r => {
+    if (CRX.B !== B) return; if (r.n) B.n = r.n; if (r.late) { if (r.down && B.m) { B.others = B.need; } else B.alone = true; return; } B.need = r.need; B.others = Math.max(0, (1 - r.left) * r.need - sent); B.down = r.down;
+    if (B.over || !B.m) return; const w = B.w, L = (r.who || []).slice(0, 3); while (B.hs.length > L.length) B.hs.pop();
+    L.forEach((q, i) => { if (B.hs[i] && B.hs[i].n === q.n) return; try { const a = crHero({ n: q.n, c: q.c, k: q.k, l: 30 }); a.alpha = 0.55; setAnim(a, 'attack', true); B.hs[i] = { n: q.n, a, w }; } catch (e) {} });
+  }).catch(() => {});
+}
+function crBossTick(g, dt) {
+  const B = CRX.B, w = g.world, p = w.player; if (!B || !B.m) return; const m = B.m; B.pool = Math.min(CRW.boss.burst, B.pool + CRW.boss.rate * dt / 1000);
+  if (m.dead || m.remove) { B.m = null; B.hs = []; return; }
+  if (B.fell) return;
+  if (B.w !== w || !w.actors.includes(m) || Math.hypot(m.x - p.x, m.y - p.y) > 720) { if (B.w) B.w.actors = B.w.actors.filter(q => q !== m); B.m = null; B.hs = []; return; }
+  // (poison and burning take health directly: counted the same way)
+  const want = m.maxHp * crBossShare(B); if (m.hp < want - 1) { const f = Math.min((want - m.hp) / m.maxHp, B.pool); B.f = Math.min(1, B.f + f); B.pool -= f; } m.hp = Math.max(1, m.maxHp * crBossShare(B));
+  if (crBossLeft() <= -60000) { w.actors = w.actors.filter(q => q !== m); w.rings.push({ x: m.x, y: m.y, r: 40, t: 0, col: '#ffd27a' }); B.m = null; B.hs = []; B.over = true; g.toast(`${m.label} goes back to sleep. It returns with the next hour`, '#ffd27a'); return; }
+  if (performance.now() - B.at > 8000) crBossTell(g); if (crBossShare(B) <= 0.001) { crBossEnd(g); return; }
+  m.wboss.tag = B.n > 1 ? `${B.n} hunters` : 'World boss';
+  B.hs.forEach((H, i) => { const a = H.a, s = i % 2 ? 1 : -1, x = m.x + s * (34 + i * 7), y = m.y + 8 - i * 9; a.x += (x - a.x) * Math.min(1, dt / 300); a.y += (y - a.y) * Math.min(1, dt / 300); if (!H.on) { H.on = true; a.x = x; a.y = y; } a.dir = s > 0 ? 3 : 1; a.t += dt; });
+}
+
+// ---- R67: a coin for a friend. Friends are hunters you met: worlds visited, visitors, ghosts waved at
+function crFriends(pr) {
+  const V = visPr(pr), C = crPr(pr), B = visBlkIds(), M = {}; for (const [id, s] of Object.entries(C.met)) M[id] = { id, n: s.n, lv: s.lv, c: s.c, at: s.at }; for (const b of V.book) if (b.id) M[b.id] = { id: b.id, n: b.n, lv: b.lv, c: b.c, at: b.at }; for (const [id, s] of Object.entries(V.stamps)) M[id] = { id, n: s.n, lv: s.lv, c: s.c, at: s.at };
+  return Object.values(M).filter(q => /^[0-9a-f]{16}$/.test(q.id) && !B.includes(q.id)).sort((a, b) => b.at - a.at).slice(0, 40);
+}
+const crSent = pr => { const C = crPr(pr), d = jrnDay(); if (!C.sent || C.sent.d !== d) C.sent = { d, ids: [] }; return C.sent.ids; };
+function crGift(g, F) {
+  const pr = g.profile, S = crSent(pr); if (S.includes(F.id)) return; if (S.length >= 5) { g.toast('Five gifts a day. Tomorrow again', '#c9c1a8'); return; } if (!crShare(pr)) { crAsk(g, true); return; }
+  S.push(F.id); crPost('gift', { to: F.id, name: netName(pr), lv: pr.lv || 1, cls: pr.cls || 0 }).then(() => { g.toast(`A summon coin is on its way to ${visClean(F.n)}`, HRT.col); g.save(); }).catch(e => { if (e.code !== 429) S.splice(S.indexOf(F.id), 1); g.toast(e.code === 429 ? e.message : 'The gift could not be sent. Try again in a moment', '#ffb07a'); });
+}
+{ const base = visGiftIn; visGiftIn = (game, G) => {
+  if (!G || (G.i !== 'coin' && G.i !== 'guide')) return base(game, G); if (visBlkIds().includes(G.id)) return; const n = visClean(G.name);
+  if (G.i === 'coin') { crPr(game.profile).met[G.id] = { n, lv: G.lv, c: G.cls, at: Date.now() }; sendMail(game, { title: `A coin from ${n}`, from: `${n}, Lv ${G.lv}`, text: `${n} thought of you today and sent a summon coin. You can send one back: WANDER, then TOGETHER, then FRIENDS.`, gifts: { coins: 1 } }); }
+  else { const C = crPr(game.profile); C.taught = (C.taught || 0) + 1; sendMail(game, { title: `${n} has grown up`, from: 'The Guild of Hearthvale', text: `${n} took their first steps beside your echo, and reached level ${G.lv} today. That is ${C.taught} young hunter${C.taught > 1 ? 's' : ''} you have guided. Thank you.`, gifts: { coins: 10, gold: 1000 } }); }
+}; }
+
+// ---- R68: guides
+const GDE = { lv: 30, grown: 10, col: '#ffe08a', say: ['Stay close. We do this one together.', 'Blow, blow, step back. There is no hurry.', 'Your cards are on Q, E and R. Use them often!', 'When you are tired, go home. It will all still be here.'] };
+const guideWant = g => { const pr = g.profile, C = crPr(pr); return !!(pr.firstDay && pr.firstDay.step === 'done' && !C.guide && (pr.lv || 1) < GDE.grown && (pr.playMs || 0) < 3600000 && tripOn(g) && !g.visEcho && !eveShared(g)); };
+function guideFind(g) { if (CRX.gAsk) return; CRX.gAsk = true; crPost('guide', { find: 1 }).then(E => { if (E && E.p && CLASSES[E.p.cls]) CRX.guide = E; }).catch(() => { setTimeout(() => { CRX.gAsk = false; }, 240000); }); }   // (nobody guides yet: asked again in a few minutes)
+function guideGo(g) {
+  const E = CRX.guide, pr = g.profile; let P; try { P = visEchoHero(E); } catch (e) { CRX.guide = null; return; } const vis = { id: E.id, name: netName(P), lv: P.lv, cls: P.cls, gave: false }; CRX.guide = null; crPr(pr).guide = E.id;
+  g.visEcho = { P, vis, w0: null, in: false, hunt: true, have: 0, D: {}, cast: 0, a: null, w: null, guide: true, sayT: 1800, sayI: 0 }; g.toast(`${vis.name} walks with you: ${VIS.goal.need} monsters, then they rest`, GDE.col); g.save();
+}
+{ const base = visEchoActor; visEchoActor = (E, ...r) => { const a = base(E, ...r); if (E.guide) { a.label = `GUIDE · ${E.vis.name}`; a.marker = GDE.col; } return a; }; }
+function guideTick(g, dt) {
+  const E = g.visEcho, pr = g.profile, C = crPr(pr); if (E && E.guide && E.a && !E.done && (E.sayT -= dt) <= 0 && E.sayI < GDE.say.length) { E.sayT = 22000; let s = GDE.say[E.sayI++]; if (TOUCH.on) s = s.replace('are on Q, E and R', 'are the three round buttons'); E.a.say = { s, t: 5200 }; }
+  if (C.guide && !C.guided && (pr.lv || 1) >= GDE.grown && !CRX.gDone) { CRX.gDone = true; crPost('guide', { done: C.guide, name: netName(pr), lv: pr.lv }).then(() => { C.guided = true; g.save(); }).catch(() => { CRX.gDone = false; CRX.gWait = performance.now() + 120000; }); }
+}
+function guideSwitch(g) {
+  const pr = g.profile, C = crPr(pr); if (C.guideOn) { C.guideOn = 0; g.save(); crPost('guide', { off: 1 }).catch(() => {}); g.toast('You no longer guide new hunters', '#c9c1a8'); return; }
+  if ((pr.lv || 1) < GDE.lv) { g.toast(`Guides are Lv ${GDE.lv} or more`, '#ffb07a'); return; }
+  zAsk({ title: 'BE A GUIDE?', name: 'Your echo walks with new hunters', nameCol: GDE.col, col: GDE.col, yes: 'YES', no: 'NOT NOW', lines: ['A copy of your hero helps them for one hunt.', 'They see your hero: name, class, level, look and gear.', 'You get a letter and 10 coins when one reaches Lv 10.'], onYes: () => guideSend(g, true) });
+}
+function guideSend(g, say) { const pr = g.profile, C = crPr(pr); crPost('guide', { p: visTrim(pr) }).then(() => { C.guideOn = Date.now(); g.save(); if (say) g.toast('Thank you. New hunters will meet your echo', GDE.col); }).catch(() => { if (say) g.toast('That did not work. Try again in a moment', '#ffb07a'); }); }
+
+// ---- the one question, and the switch
+function crAsk(g, again) {
+  const C = crPr(g.profile); C.asked = true;
+  zAsk({ stay: true, title: 'MEET OTHER HUNTERS?', name: again ? 'This needs SHOW ME TO OTHERS' : 'Your hero can join the others', nameCol: CRW.col, col: CRW.col, yes: 'YES', no: 'NOT NOW', lines: ['Your ghost walks in their worlds, and you join the weekly league.', 'They see your hero: name, class, level, look and which area.', 'Change it any time: WANDER, then TOGETHER.'],
+    onYes: () => { C.on = true; g.save(); CRX.t = 0; g.toast('The others can see you now', CRW.col); }, onNo: () => { C.on = C.on === true; g.save(); } });
+}
+// ---- THE TOGETHER SCREEN
+function crowdMenu(tab = 0) { return { type: 'crowd', tab, cur: 0, scroll: 0, t: 0 }; }
+const crEnds = () => { const ms = (7 - ((crNow() / 864e5 + 3) % 7)) * 864e5, h = Math.floor(ms / 3600000); return h >= 24 ? `${Math.floor(h / 24)} day${h >= 48 ? 's' : ''}` : `${Math.max(1, h)} h`; }, crClock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
+function crowdRows(g, m) {
+  const pr = g.profile, C = crWk(g), D = CRX.d;
+  if (m.tab === 1) return ((D && D.league && D.league.rows) || []).map((q, i) => ({ name: `${i + 1}. ${visClean(q.n)}`, col: q.me ? '#ffe08a' : i < 3 ? '#fff6dc' : undefined, sub: `Lv ${q.l} ${visClass(q.c)}${q.me ? ' · you' : ''}`, right: crNum(q.me ? Math.max(q.p, C.p || 0) : q.p), draw: visIcon(i < 3 ? 15 : 16) }));
+  if (m.tab === 2) { const S = crSent(pr); return crFriends(pr).map(F => ({ id: 'gift', F, name: `${visClean(F.n)} · Lv ${F.lv}`, sub: `${visClass(F.c || 0)} · ${S.includes(F.id) ? 'your coin is on its way' : 'send a summon coin, it costs you nothing'}`, right: S.includes(F.id) ? 'SENT' : 'SEND', rightCol: S.includes(F.id) ? '#8fffb0' : '#ffd23f', dim: S.includes(F.id), draw: visIcon(16) })); }
+  if (m.tab === 3) return CR_NOTES.map((s, t) => ({ id: 'note', t, name: `“${s}”`, draw: (x, y) => crLetter(x, y, 1.5) }));
+  const n = D ? D.open || 0 : 0, left = crBossLeft(), k = D ? Math.min(1, D.goal / D.target) : 0, nx = CR_GIFTS[C.got || 0], B = crBoss();
+  return [{ id: 'goal', name: 'EVERYONE’S GOAL', col: '#ffe08a', sub: D ? `${crNum(Math.min(D.goal, D.target))} of ${crNum(D.target)} monsters · yours ${crNum(C.k)}${(C.k || 0) < 20 ? ' (20 for the gifts)' : nx ? ` · next at ${((C.got || 0) + 1) * 25}%: ${nx[0]}` : ' · all gifts are yours'}` : 'Looking for the others…', right: `${Math.floor(k * 100)}%`, draw: visIcon(19) },
+    { id: 'boss', name: 'WORLD BOSS', sub: B.over ? 'You were there this hour. Rest a while' : left > 0 ? `${CR_BOSS[B.h % CR_BOSS.length]} is awake, out in the Wilds` : 'The first 15 minutes of every hour, out in the Wilds', right: left > 0 && !B.over ? crClock(left) : `in ${Math.ceil((3600000 - crNow() % 3600000) / 60000)} min`, draw: visIcon(15) },
+    { id: 'join', name: 'JOIN A HUNTER', col: '#c8f0ff', sub: n ? `${n} world${n > 1 ? 's' : ''} open right now · one tap and you are there` : 'Nobody is open right now: you will meet an echo', draw: visIcon(16) },
+    { id: 'share', name: 'SHOW ME TO OTHERS', sub: C.on ? 'They see your ghost, your notes and your place in the league' : 'Off: you see them, they never see you', right: C.on ? 'ON' : 'OFF', rightCol: C.on ? '#8fffb0' : '#c9c1a8', draw: visIcon(22) },
+    { id: 'guide', name: 'BE A GUIDE', sub: C.guideOn ? `Your echo helps new hunters${C.taught ? ` · ${C.taught} grown up` : ''}` : (pr.lv || 1) < GDE.lv ? `From Lv ${GDE.lv}: your echo helps new hunters` : 'Your echo walks a new hunter’s first hunt with them', right: C.guideOn ? 'ON' : 'OFF', rightCol: C.guideOn ? '#8fffb0' : '#c9c1a8', dim: (pr.lv || 1) < GDE.lv && !C.guideOn, draw: visIcon(16) }];
+}
+MAIN_MENU_UPDATE.crowd = (g, m, dt) => {
+  m.t += dt; if (!m.asked && crwCan(g) && !CRX.busy && CRX.t < CRW.every - 15000) { m.asked = true; CRX.t = 0; } const rows = crowdRows(g, m), N = panelNav(m, rows.length, 4), pr = g.profile, C = crPr(pr); if (N.back || btnHit(VIS_CLOSE)) { g.closeMenu(); return; }
+  if (!N.ok || m.t < 250) return; const r = rows[m.cur]; if (!r || r.dim) return;
+  if (r.id === 'boss') { if (crBossOpen(g) && g.scene === 'world') { g.closeMenu(); crBossGo(g); } } else if (r.id === 'join') visFind(g); else if (r.id === 'guide') guideSwitch(g); else if (r.id === 'gift') crGift(g, r.F); else if (r.id === 'note') crNoteLeave(g, r.t);
+  else if (r.id === 'share') { if (C.on) { C.on = false; g.save(); CRX.t = 0; g.toast('You are private again', '#c9c1a8'); } else crAsk(g); }
+};
+MAIN_MENU_DRAW.crowd = (g, m, now) => {
+  const D = CRX.d, C = crWk(g), on = crShare(g.profile), lg = D && D.league, t = CRW.tiers[lg ? lg.t : C.tier || 0];
+  panelMenu(m, { title: 'TOGETHER', tabs: ['TODAY', 'LEAGUE', 'FRIENDS', 'NOTES'], rows: crowdRows(g, m), buttons: [VIS_CLOSE], empty: !invServer() ? 'This needs the game online.' : m.tab === 2 ? 'Nobody yet. Wave at a ghost or visit a world.' : on ? 'Defeat a few monsters and your league opens in a minute.' : 'Turn on SHOW ME TO OTHERS to join the league.',
+    info: m.tab === 1 ? `${t} League · top 5 move up · ends in ${crEnds()}` : m.tab === 2 ? `${5 - crSent(g.profile).length} of 5 gifts left today` : m.tab === 3 ? 'Pick one: it is left where you stand' : '' }, now);
+};
+
+// ---- the one line in the world: whatever matters most right now
+TRIP.more.push(g => {
+  if (!crwCan(g) || !CRX.d) return null; const w = g.world, B = CRX.B; if (B && B.m) return { s: `${B.m.label} ${Math.ceil(crBossShare(B) * 100)}%${B.n > 1 ? ` · ${B.n} hunters` : ''}`, col: '#ffd27a', p: 2 };
+  if (CRX.guide && guideWant(g)) return { s: `Hunt with a guide: ${visClean(CRX.guide.p.look && CRX.guide.p.look.name)}, Lv ${CRX.guide.p.lv}`, col: GDE.col, p: 2, tap: () => guideGo(g) };
+  if (crBossOpen(g) && !eveShared(g)) return tripOut(g) && w.overworld && !w.interior ? { s: `World boss ${crClock(crBossLeft())} · tap to fight`, col: '#ffd27a', p: 1, tap: () => crBossGo(g) } : { s: `World boss in the Wilds ${crClock(crBossLeft())}`, col: '#ffd27a', tap: () => g.openMenu(crowdMenu()) };
+  if (CRX.d.open > 0 && !visWhyNot(g)) return { s: `${CRX.d.open} hunter${CRX.d.open > 1 ? 's' : ''} open · tap to join`, col: CRW.col, p: 1, tap: () => visFind(g) };
+  const L = CRX.d.league, i = L ? L.rows.findIndex(q => q.me) : -1; if (i >= 0 && L.rows.length > 1) return { s: `${CRW.tiers[L.t]} League: place ${i + 1} of ${L.rows.length}`, col: CRW.col, p: -1, tap: () => g.openMenu(crowdMenu(1)) };
+  return { s: `Everyone’s goal ${Math.min(100, Math.floor(100 * CRX.d.goal / CRX.d.target))}%`, col: '#ffe08a', p: -1, tap: () => g.openMenu(crowdMenu()) };
+});
+{ const base = drawSideShrines; drawSideShrines = (w, now, items) => {
+  const r = base(w, now, items), g = window.GAME; if (!g || g.world !== w || !w.player) return r; const X = CRX.ghost, B = CRX.B, p = w.player;
+  if (X && X.w === w) items.push({ y: X.a.y, draw: () => crGhostDraw(X, now) }); if (B && B.m && B.w === w) for (const H of B.hs) if (H.on) items.push({ y: H.a.y, draw: () => { crGhostDraw(H, now); const x = H.a.x, y = H.a.y - 46; (w.lateDraw = w.lateDraw || []).push(() => worldTag([[visClean(H.n), '#d8f0ff', 7.5]], x, y)); } });
+  if (CRX.nw === w && w.overworld && !w.interior) for (const N of CRX.notes) if (Math.abs(N.x - p.x) < 440 && Math.abs(N.y - p.y) < 340) items.push({ y: N.y + 12, draw: () => crNoteDraw(N, !g.menu && Math.hypot(N.x - p.x, N.y - p.y) < 24 ? w : null, now) }); return r;
+}; }
+{ const uw = updateWorldScene; updateWorldScene = dt => {
+  const g = window.GAME; try { const w = g && g.world; if (w && w.player && g.profile && !g.menu && !stayGuest(g) && crwCan(g)) {
+    if (hit('Enter')) { const N = crNoteNear(g); if (N && crThank(g, N)) { pressed.delete('Enter'); return; } }
+    crGhostTick(g, dt); crBossTick(g, dt); guideTick(g, dt);
+  } } catch (e) { if (!crSync.warned) { crSync.warned = true; console.warn('crowd', e); } } return uw(dt);
+}; }
+function crSecond(g) {
+  if (!crwCan(g)) return; crWatch(g); const awake = performance.now() - STAY.at < STAY.idle && !document.hidden; if (awake && (CRX.t -= 1000) <= 0 && !CRX.busy) { CRX.t = CRW.every; crSync(g); } if (g.scene !== 'world' || !g.world || !g.world.player || stayGuest(g) || !CRX.d) return;
+  const C = crPr(g.profile), a = crArea(g); if (a && !eveShared(g) && jrnReady(g.profile) && (a !== CRX.area || CRX.nw !== g.world && performance.now() - CRX.nAt > 5000 || performance.now() - CRX.nAt > 600000)) crNotesGet(g, a); if (guideWant(g)) guideFind(g); if (CRX.gWait && performance.now() > CRX.gWait) { CRX.gWait = 0; CRX.gDone = false; }
+  if (C.on === undefined && !C.asked && (g.profile.playMs || 0) > 480000 && jrnReady(g.profile) && !(g.profile.firstDay && g.profile.firstDay.step !== 'done') && eveCalm(g) && !g.world.actors.some(q => q.kind === 'monster' && !q.ally && !q.dead && q.chasing)) crAsk(g);
+  if (C.guideOn && Date.now() - C.guideOn > 7 * 864e5 && !CRX.gSent) { CRX.gSent = true; guideSend(g); }
+  if (crBossOpen(g) && CRX.told !== crHour() && tripOut(g) && !g.banner && !eveShared(g) && crBossLeft() > 60000) { CRX.told = crHour(); g.toast(`${CR_BOSS[crHour() % CR_BOSS.length]} is awake! Tap World boss at the right`, '#ffd27a'); }
+}
+setInterval(() => { try { crSecond(window.GAME); } catch (e) { if (!crSecond.warned) { crSecond.warned = true; console.warn('crowd second', e); } } }, 1000);
+
+;
+// ==== js/early.js ====
+'use strict';
+// THE SMALL ONES (2026-12-26, the 30 minute list, part 5). After js/crowd.js.
+//   R11 SOMETHING GOOD   in a new hero's first ten minutes no minute goes by empty: after 60 s without a find, one lies at their feet
+//   R75 LOST?            45 s without getting anywhere in the first hour: a trail of small lights runs to the goal, and one line says what it is
+//   R78 SHORT WORDS      the tips in one breath each (English; the other languages keep their own full lines until they are translated)
+//   R82 A REMINDER       the phone app only, off until you turn it on (SETTINGS, COMFORT): one quiet notice a day at the hour you pick,
+//                        never on a day you already played, and it stops by itself after three without an answer (ZenRemindPlugin.java)
+// R4 (the beach first) is in boot.js and core.js: ZCH_FIRST.
+
+// ---- R11
+const GLAD = { gap: 60000, end: 600000, i: 0, col: '#ffe9a8', list: [
+  ['A summon coin, half in the sand!', 'A summon coin in the grass!', () => ({ kind: 'coin', item: { tier: 9 } })],
+  ['Something shiny washed up here', 'Somebody dropped this. It fits you!', (g, z) => ({ kind: 'gear', item: tripBetter(g.profile, { tier: z }) || makeGear(pick(GEAR_SLOTS), Math.min(9, z + 1), g.profile.cls) })],
+  ['Another coin. The sea is kind today', 'Another summon coin!', () => ({ kind: 'coin', item: { tier: 9 } })],
+  ['A card between the shells!', 'A card, caught in the grass!', (g, z) => { const c = gachaRoll(); c.tier = clamp(c.tier, 2 + z, 5); return { kind: 'card', item: c }; }]] };
+const gladMark = pr => (pr.lv || 1) * 1000 + (pr.coins || 0) + (pr.cards || []).length * 10 + (pr.gear || []).length * 10 + (pr.goals3 || 0) * 100 + (pr.pulls || 0) * 5;
+function gladTick(g, dt) {
+  const pr = g.profile, w = g.world, p = w.player, F = pr.firstDay; if (!F || (pr.playMs || 0) > GLAD.end) return; const k = gladMark(pr); if (GLAD.pr !== pr || k !== GLAD.k) { GLAD.pr = pr; GLAD.k = k; GLAD.t = 0; return; }
+  if (performance.now() - STAY.at < STAY.idle) GLAD.t += dt; if (GLAD.t < GLAD.gap || g.menu || p.dead || p.driving || !w.overworld || w.interior || g.levelFx || g.goalCard || F.gift10 || F.askName) return;
+  const R = regionAt(p.x), z = Math.max(0, R && R.zone), Q = GLAD.list[GLAD.i++ % GLAD.list.length], s = findOpen(w, p.x + (p.dir === 3 ? -30 : 30), p.y + 6); GLAD.t = 0;
+  w.drops.push({ ...Q[2](g, z), x: s.x, y: s.y, keep: true }); w.rings.push({ x: s.x, y: s.y, r: 18, t: 0, col: GLAD.col }); g.toast(Q[F.step === 'shore' ? 0 : 1], GLAD.col);
+}
+
+// ---- R75
+const LOST = { after: 45000, show: 14000, until: 0, col: '#ffe9a8' };
+const lostMark = g => { const pr = g.profile, S = pr.story || {}, w = g.world; return [pr.lv, Math.floor(pr.exp || pr.xp || 0), S.ch, S.step, S.n, (pr.cards || []).length, pr.coins, pr.pulls, (pr.firstDay || {}).step, (pr.firstDay || {}).s, w.region, !!w.home, farmMark(pr)].join('|'); };
+// where to, and why: the first quest, the story's place, else the nearest monster
+function lostGoal(g) {
+  const w = g.world, p = w.player, pr = g.profile; if (!w.overworld || w.interior) return null; const f = fdGoal(g, w); if (f) return { x: f.x, y: f.y, s: 'Follow the lights to your next step' };
+  if (w.storyGoal) return { x: w.storyGoal.x, y: w.storyGoal.y, s: 'Follow the lights: your story goes on there' };
+  let b = null, bd = 900; for (const a of w.actors) if (a.kind === 'monster' && !a.ally && !a.dead && !a.dummy) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; b = a; } } if (b) return { x: b.x, y: b.y, s: 'Follow the lights: something to hunt' };
+  return inTown(p.x) ? { x: TOWN_OX - 40, y: TOWN_OY + VILLAGE.west[1] * T, s: 'Follow the lights: the road west leads to the Wilds' } : null;
+}
+function lostGo(g) { const t = lostGoal(g), w = g.world; LOST.t = 0; if (t && Math.hypot(t.x - w.player.x, t.y - w.player.y) > 60) { LOST.until = performance.now() + LOST.show; LOST.w = w; g.toast(t.s, LOST.col); return true; } if (!w.overworld || w.interior) g.toast('The door leads back outside', LOST.col); return false; }
+function lostTick(g, dt) {
+  const pr = g.profile, p = g.world.player; if (!pr.firstDay || (pr.playMs || 0) > 3600000 || g.menu || p.dead || p.driving || netShared(g)) { LOST.t = 0; return; } const k = lostMark(g); if (k !== LOST.k) { LOST.k = k; LOST.t = 0; return; }
+  if (g.world.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && a.chasing)) return; if (performance.now() - STAY.at < 15000) LOST.t = (LOST.t || 0) + dt; if (LOST.t > LOST.after) lostGo(g);
+}
+{ const base = drawSideShrines; drawSideShrines = (w, now, items) => {
+  const r = base(w, now, items), g = window.GAME; if (g && LOST.until > performance.now() && LOST.w === w && w.player) { const t = lostGoal(g), p = w.player; if (t) { const dx = t.x - p.x, dy = t.y - p.y, d = Math.hypot(dx, dy); if (d < 40) LOST.until = 0; else {
+    const L = Math.min(150, d - 16), n = 9, fade = Math.min(1, (LOST.until - performance.now()) / 1200); items.push({ y: p.y + 400, draw: () => { ctx.save(); for (let i = 0; i < n; i++) { const q = ((i / n) + now / 2600) % 1, x = Math.round(p.x + dx / d * (18 + q * L)), y = Math.round(p.y - 6 + dy / d * (18 + q * L) + Math.sin(now / 300 + i * 1.7) * 1.5); ctx.globalAlpha = Math.sin(q * Math.PI) * fade; ctx.fillStyle = 'rgba(255,214,122,0.45)'; ctx.fillRect(x - 2, y - 2, 5, 5); ctx.fillStyle = '#fff6c8'; ctx.fillRect(x - 1, y - 1, 3, 3); } ctx.restore(); } }); } } } return r;
+}; }
+{ const uw = updateWorldScene; updateWorldScene = dt => { const g = window.GAME; try { if (g && g.profile && g.world && g.world.player && !stayGuest(g)) { gladTick(g, dt); lostTick(g, dt); } } catch (e) { if (!gladTick.warned) { gladTick.warned = true; console.warn('early', e); } } return uw(dt); }; }
+
+// ---- R78: the same help, short. (The key words stay as they were, so touchwords.js still says TALK, BLOCK, MORE on a phone)
+const TIPS_SHORT = {
+  ripe: 'Your crops are ripe! Head home and press Enter on a plot to harvest.', hungry: 'You are getting hungry. Press B for MEAL TIME: a good meal also makes you stronger.', stats: 'You have stat points! Open Tab ▸ STATS and spend them. Each one makes you stronger.',
+  dog: 'Grandpa keeps your dog for now. Reach Farm Level 2, then take LOYAL HOUND at the Farm Board.', dogpartner: 'Press N to feed your hound and give it a card. Fill its FOOD BAG and it stays alive.', reset: 'Level 100! You can reset your stat points, twice in all: Tab ▸ STATS ▸ Reset (R).',
+  layer: 'Press V to transcend: +40% strength. Pick cards with Q/E/R, press V again and they become one skill.', gbreak: 'Your shield is worn out. Lower your guard for a moment and it comes back.', crusher: 'A red ring means a blow that breaks shields. Step out of the ring!', foeguard: 'That monster has a shield. Hit it from the side or behind.',
+  pdodge: 'A perfect dodge! Attack right now: your next hit lands much harder.', charger: 'A red lane means a charge is coming. Step out of the lane, then strike while it is dazed.', foeroles: 'ARCHERS shoot, SHAMANS heal, WARLEADERS make others stronger. Take those out first.', reaction: 'Elements mix! Use a different element on a burning, frozen or poisoned foe and see what happens.',
+  elemweak: 'Every monster is weak to one element: +25% damage. The little arrow shows you hit it.', newmove: 'A card with a gold dot has a move of its own. Click it in your collection to read it.', flawless: 'You won without taking a hit: extra EXP! It counts against 3 or more monsters.', breather: 'Out of a fight your HP slowly comes back, as long as you are not hungry.',
+  chain: 'Cast two cards close together and the second hits harder. A third one ends the chain with a big hit.', rally: 'That was close! Nothing can hurt you for a moment. Step back and breathe.', guardian: 'A Guardian blocks the road. The sign over it shows what you still need.', cave: 'The black hole eats monsters to rank up. Step into its core to fight its boss for a huge hoard.',
+  hole: 'It swallows monsters and grows. The bigger it gets, the better its hoard. It closes after 3 minutes.', holeguard: 'Beat its ten guards first. Then walk into the glowing core to face its boss.', dogfeed: 'Your hound is hurt! Put food in its FOOD BAG (N ▸ FOOD) and it never falls.', parry: 'Spells hurt? Hold L to deflect them. Block just as one lands and it flies back!',
+  block: 'Getting hit a lot? Hold L to block. Block just as a blow lands and you stun them.', well: 'A "!" means the well is ready: press Enter. A card, gold, or a surprise.', animal: 'Press Enter beside a wild animal to lead it. The butcher in any town turns it into meat.', leading: 'Monsters hunt an animal you lead. Walk it home safely. No teleport until then.', butcher: 'Press Enter here: the animals you lead become meat for your kitchen.',
+  alpha: 'An Alpha is tough and hits twice as hard, but always drops a card, gear, a relic and gold.', spring: 'Stand in the pond to heal and grow stronger. It fades after a short while.', node: 'Press Enter at a sparkle for herbs or ore. It grows back the next day.', sidearea: 'Up high it is gentler. Down deep it is deadlier, with richer chests.', miniboss: 'Every area has a mini boss. Tough, but its loot is far better.', lord: 'A huge boss, once a week. Eat the week\'s meal first (P shows which).',
+  night: 'From Lv 5 the night is stronger: more monsters, and 60% better loot.', farm: 'Press Enter on a plot to till it, then again to plant. Keep the soil wet.', yard: 'Press Enter to feed a farm animal. Later it gives you eggs, milk or wool.', build: 'The Farm Board sells a Coop, a Barn, a Silo and a Water Mill.', water: 'A crop dried out! Press Enter to water it. Fill your can at the lake or a well.', rent: 'Rent is due soon: 2,500 G to the Landlord at the bridge. Pay three times and the house is yours.',
+  gear: 'From rank D gear can belong to a set. Wear pieces of one set for a bonus. B equips your best.', fusion: 'Click a card and choose Fuse: cards become a stronger one.', cardsfull: 'You can hold 200 cards. Press X twice on a spare to sell it. The rest waits in Storage.', kiready: 'Your gauge is full: V releases it. You hit harder while it lasts.', kibomb: 'Hold its key to charge. In Ki form keep holding to absorb it and double every stat.', egg: 'A dog comes for the bone after 30 minutes. What it eats shapes what it becomes.',
+  season: 'Press P. Everything you do fills one bar, with a gift at every step.', contracts: 'Three small jobs every day, paid the moment they are done. See the top right.', workshop: 'Press Z to make gear, tools and potions from what you gather.', dojo: 'Each town has a Dojo. Beat all five masters to learn Ki in Frostmere.' };
+const wordsEn = () => tr('ONLINE MARKET') === 'ONLINE MARKET';
+for (const id in TIPS_SHORT) { const L = TIPS[id]; if (!L) { console.warn('no tip', id); continue; } const long = L[1], s = TIPS_SHORT[id]; Object.defineProperty(L, 1, { get: () => (wordsEn() ? s : long), configurable: true, enumerable: true }); }
+
+// ---- R82
+const REMIND = { hours: [0, 18, 19, 20, 21], say: ['The kettle is on, and your farm is waiting. No hurry.', 'Tonight’s Journey has five small gifts for you, if you feel like it.', 'The lanterns are lit in Hearthvale. Come by if you like.'], P: typeof appPlugin === 'function' ? appPlugin('ZenRemind') : null };
+function remindSet(h) {
+  if (!REMIND.P) return; const back = () => { SET.remind = 0; setSave(); };
+  REMIND.P.set({ hour: h || 0, title: 'Zenonia Card Hunters', lines: REMIND.say.map(s => tr(s)) }).then(r => { const g = window.GAME; if (h && r && r.allowed === false) { back(); if (g) g.toast('Your phone does not allow notices from this app', '#ffb07a'); } else if (g && h) g.toast(`One quiet notice at ${h}:00, only on days you have not played`, '#ffe9a8'); }).catch(back);
+}
+if (REMIND.P) {
+  SET_ROWS.push({ id: 'remind', name: 'REMINDER', steps: null, label: () => (SET.remind ? `${SET.remind}:00  (one quiet notice)` : 'Off'), act: () => { SET.remind = REMIND.hours[(REMIND.hours.indexOf(SET.remind || 0) + 1) % REMIND.hours.length]; setSave(); remindSet(SET.remind); } });
+  SET_GROUPS.find(q => q.name === 'COMFORT').ids.push('remind');
+}
+
+;
+// ==== js/travelfast.js ====
+'use strict';
+// TRAVEL WITHOUT THE FREEZE (2026-12-26, lag report AUWS5D, the user: "BUILD IT"). Every trip from a waystone built the whole world
+// anew (makeOverworld: 0.3-0.55 s on this PC) and then painted the new view in one go (0.6-0.9 s): 0.6-1.2 s of standing still on
+// the user's S22. Now the world you are in is kept, as when you walk there, and the ground is painted a slice a frame behind a
+// short dark fade with the place's name.
+//   The hero and those with you are made anew on arrival, as before: full health, abilities ready.
+//   Built anew all the same: another day has begun, a duel, invasion or OmegaKingX is on (they end when the world changes), or there is no
+//   outdoor world to go back to.
+// Loaded last (boot.js), so it wraps every other travelTo and frameBody.
+const TFAST = { on: true, inMs: 140, outMs: 260, slice: 40, most: 4000, s: null, keep: false, log: [] };
+// the outdoor world to travel in, or null: a new one is needed
+function tfWorld(game) {
+  if (!TFAST.on || game.scene !== 'world' || (game.net && game.net.role === 'guest')) return null;
+  const out = w => !!(w && w.overworld && !w.interior && !w.home && !w.cave && !w.rift && w.player && w.map && w.actors);
+  const W = out(game.world) ? game.world : out(game.outside) ? game.outside : null;
+  if (!W || W.tfDay !== wdDay() || W.tfPr !== game.profile) return null;
+  if (game.riv || game.omg || invLive(game) || (game.net && game.net.duel)) return null;
+  return W;
+}
+{
+  const base = makeOverworld;
+  makeOverworld = (game, ...a) => { const w = base(game, ...a); w.tfDay = wdDay(); w.tfPr = game.profile; return w; };
+}
+// main.js goTown('home') in the world as it is: the same hero as a new world would hold, at the front door
+function tfHome(game, W) {
+  const old = new Set([game.world && game.world.player, W.player, ...W.actors.filter(a => a.kind === 'player' && !a.netGid && !a.visEcho && !a.coop2)]);
+  grantCoins(game); game.outside = null; game.titleW = null; game.vehPark = null;
+  W.actors = W.actors.filter(a => !old.has(a) && !(a.ally && old.has(a.owner)) && !a.netGid);   // (friends online come in beside you again: net.js)
+  if (W.respawns) W.respawns = W.respawns.filter(r => !old.has(r.owner));
+  W.reviveT = null; W.hitStop = 0; W.shake = 0; W.flash = null;
+  const s = findOpen(W, HOME_DOOR.x + TOWN_OX, HOME_DOOR.y + 18 + TOWN_OY), p = makePlayerActor(game.profile, 0, s.x, s.y);
+  p.dir = 2; W.actors.push(p); W.player = p; spawnFamiliars(W, p); spawnDog(W, p);
+  W.region = regionIndexAt(p.x); W.name = regionName(W.region); W.popAt = null; W.spawnT = 0;
+  game.world = W; game.scene = 'world'; if (game.net) game.net.wid = (game.net.wid || 0) + 1;   // (a friend's screen takes it as the new place it is)
+}
+{
+  const base = GAME.goTown;
+  GAME.goTown = function (from, ...a) { const W = TFAST.keep && from === 'home' ? tfWorld(this) : null; if (W) { tfHome(this, W); return; } return base.call(this, from, ...a); };
+}
+{
+  const base = travelTo;
+  const go = (game, dest) => { TFAST.keep = true; try { base(game, dest); } finally { TFAST.keep = false; } };
+  TFAST.go = go;
+  travelTo = (game, dest) => {
+    if (TFAST.s) return;
+    if (!TFAST.on || game.scene !== 'world' || (typeof ADVCARD !== 'undefined' && ADVCARD.s)) { go(game, dest); return; }
+    TFAST.s = { phase: 'in', t: 0, dest, w: game.world };
+  };
+}
+// the ground on screen that is not painted yet, nearest the middle first
+function tfNext(w) {
+  const bg = w.bg; if (!w.overworld || !bg || !bg.lazy || !bg.chunks || !waterRef() || bank088Wait()) return null;
+  const vw = VW / (w.zoom || ZOOM), mid = clamp(w.player.x, vw / 2, WILDS.w * T - vw / 2); let best = null, bd = Infinity;
+  for (const ch of bg.chunks) if (!ch.c && ch.x < mid + vw / 2 + 24 && ch.x + ch.w > mid - vw / 2 - 24) { const d = Math.abs(ch.x + ch.w / 2 - mid); if (d < bd) { bd = d; best = ch; } }
+  return best;
+}
+function tfCover(k, S) {
+  resetView(); ctx.save(); ctx.globalAlpha = clamp(k, 0, 1); ctx.fillStyle = '#0e0906'; ctx.fillRect(0, 0, VW, VH);
+  if (S.place) {
+    let sz = 24; while (sz > 14 && textW(S.place, sz) > VW - 60) sz -= 2;
+    text(S.place, VW / 2, VH / 2 - 8, '#ffd27a', sz);
+    const on = Math.floor(performance.now() / 160) % 3; for (let i = 0; i < 3; i++) { ctx.fillStyle = i === on ? '#ffd27a' : 'rgba(255,233,168,0.35)'; ctx.fillRect(Math.round(VW / 2 - 10 + i * 8), Math.round(VH / 2 + 16), 4, 4); }
+  }
+  ctx.restore(); resetView();
+}
+{
+  const fb = frameBody;
+  const quiet = () => { pressed.clear(); typed.length = 0; mouse.click = false; };
+  frameBody = (now, dt) => {
+    const S = TFAST.s, g = GAME; if (!S) { fb(now, dt); if (TFAST.s && TFAST.s.guest) tfCover(1, TFAST.s); return; }
+    if (S.phase === 'in') {
+      quiet(); fb(now, dt); S.t += Math.min(dt, 50);
+      if (g.scene !== 'world' || g.world !== S.w) { TFAST.s = null; return; }   // (something else took you away meanwhile: no trip)
+      tfCover(S.t / TFAST.inMs, S); if (S.t >= TFAST.inMs) S.phase = 'go'; return;
+    }
+    if (S.phase === 'go') {
+      quiet(); const t = performance.now(); if (g.menu) g.closeMenu();
+      try { TFAST.go(g, S.dest); } catch (e) { TFAST.s = null; throw e; }
+      const R = REGIONS[g.world.region]; S.place = String(g.world.name || '').replace(/^.*· /, '').replace(/ \(.*$/, '').toUpperCase() || (R && R.town ? 'HEARTHVALE' : '');
+      S.kept = g.world === S.w || S.w.door != null; S.goMs = performance.now() - t; S.phase = 'paint'; S.t = 0; S.t0 = performance.now(); S.longest = 0; tfCover(1, S); return;
+    }
+    if (S.phase === 'paint') {
+      quiet(); const t = performance.now(), w = g.world;
+      if (g.scene !== 'world' || !w || !w.player) { TFAST.s = null; return fb(now, dt); }
+      if (g.net && g.net.role === 'host') netHostTick(g, w, dt); else if (g.net && g.net.role === 'guest') netGuestFrame(g, dt);   // (friends stay connected)
+      let ch; while (performance.now() - t < TFAST.slice && (ch = tfNext(w))) if (!bgJobRun(w.bg, ch, Math.max(1, TFAST.slice - (performance.now() - t)))) break;
+      S.longest = Math.max(S.longest, performance.now() - t); tfCover(1, S);
+      if (!tfNext(w) || performance.now() - S.t0 > TFAST.most) S.phase = 'show'; return;
+    }
+    if (S.phase === 'show') {   // (the first picture of the new place, still under the cover: its monsters and first drawings are made here)
+      quiet(); const t = performance.now(); fb(now, dt); tfCover(1, S); S.show = performance.now() - t; S.phase = 'out'; S.t = 0;
+      TFAST.log.push({ go: Math.round(S.goMs), paint: Math.round(t - S.t0), slice: Math.round(S.longest), show: Math.round(S.show) }); if (TFAST.log.length > 20) TFAST.log.shift(); return;
+    }
+    fb(now, dt); S.t += Math.min(dt, 50);
+    if (S.t >= TFAST.outMs || g.scene !== 'world') { TFAST.s = null; return; }
+    tfCover(1 - S.t / TFAST.outMs, S);
+  };
+}
+// A FRIEND ONLINE is carried along when the host travels, and their screen painted the new place in one go too: the same cover there. Their
+// place's name follows them as well (it kept the name of where they had come outdoors).
+const TGUEST = { x: null, w: null, far: 1500 };
+{
+  const base = netGuestFrame;
+  netGuestFrame = (game, dt, ...a) => {
+    const r = base(game, dt, ...a), w = game.world, p = w && w.player;
+    if (!w || !w.overworld || !p) { TGUEST.x = null; return r; }
+    const i = regionIndexAt(p.x); if (i !== w.region || w.tfNamed !== i) { w.region = w.tfNamed = i; w.name = regionName(i); }
+    if (TFAST.on && !TFAST.s && TGUEST.w === w && TGUEST.x != null && Math.abs(p.x - TGUEST.x) > TGUEST.far && tfNext(w))
+      TFAST.s = { phase: 'paint', guest: true, t: 0, t0: performance.now(), longest: 0, goMs: 0, w, place: String(w.name || '').replace(/^.*· /, '').replace(/ \(.*$/, '').toUpperCase() };
+    TGUEST.w = w; TGUEST.x = p.x; return r;
+  };
+  const ds = drawScene;
+  drawScene = now => { if (TFAST.s && TFAST.s.guest && TFAST.s.phase === 'paint') return; return ds(now); };
+}
+// THE FIRST LOOK AT THE DECK (AUWS5D: 90-170 ms of work in the frame that opened it, nearly all of it drawings made once and kept: the
+// book, the letters, the card frames). They are made behind the adventure's loading card instead: the page is drawn once, and the card,
+// still whole, is laid over it in the same frame, so it is never seen.
+const TWARM = { on: true, pr: null, ms: 0 };
+function tfWarmDeck(game) {
+  if (!TWARM.on || TWARM.pr === game.profile || game.menu || typeof MAIN_MENU_DRAW === 'undefined' || !MAIN_MENU_DRAW.inv) return;
+  // (the page lists what you have seen, for its NEW dots: put back as it was, invextras.js)
+  const pr = game.profile, seen = pr.invKnown && pr.invKnown.slice(), t = performance.now(); TWARM.pr = pr;
+  try { resetView(); ctx.save(); MAIN_MENU_DRAW.inv(game, inventoryMenu(), t); } catch (e) { console.warn('deck warm-up', e); } finally { ctx.restore(); frameReset(); resetView(); if (seen) pr.invKnown = seen; else delete pr.invKnown; }
+  TWARM.ms = performance.now() - t;
+}
+{
+  const fb = frameBody;
+  frameBody = (now, dt) => {
+    const S = typeof ADVCARD !== 'undefined' && ADVCARD.s, was = S && S.phase; fb(now, dt);
+    if (was === 'build' && ADVCARD.s === S && S.phase === 'out') { tfWarmDeck(GAME); advCardDraw(1, S); }
+  };
+}
 
 ;
 //# sourceMappingURL=zch_43.js.map

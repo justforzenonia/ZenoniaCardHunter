@@ -47,7 +47,7 @@ function updateRaidMenu(game, m) {
 }
 function drawRaidMenu(game, m, now) {
   const n = raidsBeaten(game.profile), all = RAIDS.filter(R => !R.secret).length;
-  panelMenu(m, { title: 'THE RAID HERALD', rows: raidRows(game), info: `Raid bosses beaten: ${n} / ${all}${n >= all ? ' · RAID MASTER' : ''} · its card, SSS gear and a fortune for the victor`, keys: '↑↓ choose · Enter: enter the raid · Esc: close' }, now);
+  panelMenu(m, { title: 'THE RAID HERALD', rows: raidRows(game), info: `Raid bosses beaten: ${n} / ${all}${n >= all ? ' · RAID MASTER' : ''} · its card on the first win, SSS gear and a fortune for the victor`, keys: '↑↓ choose · Enter: enter the raid · Esc: close' }, now);
 }
 // RAID TITLES (2026-11-26): what comes after the raids. Earned like every title (titles.js checks prog), worn for passives.
 //   Raid Hunter (EPIC) beat 3 different raid bosses · Raid Master (LEGENDARY) beat all twelve · Hollow Bane (MYTHIC) beat the secret Hollow Sage
@@ -105,10 +105,10 @@ function raidReward(game, w, R) {
   const k = full ? 1 : RAID.again, i = RAIDS.indexOf(R), gold = Math.round(RAID.gold * (1 + i * 0.5) * k);
   pr.gold = (pr.gold || 0) + gold; for (let n = 0; n < Math.round(RAID.coins * k); n++) pickCoin(game);
   if (full) {
-    const tier = first || Math.random() < RAID.sssPlus ? 9 : 8;
-    game.pickup({ kind: 'card', item: makeCard(R.sp, tier), force: true });
+    const tier = first || Math.random() < RAID.sssPlus ? 9 : 8, got = first ? makeCard(R.sp, tier) : rwCard(null, tier);   // (its own card the first time, then any card: rewardcards.js)
+    game.pickup({ kind: 'card', item: got, force: true });
     for (let n = 0; n < 2; n++) game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), 8, pr.cls) });
-    game.toast(`${R.name} FALLS! Its card (${RANKS[tier]}), two SSS pieces and ${gold.toLocaleString('en-US')} G`, '#ffd23f');
+    game.toast(`${R.name} FALLS! ${first ? 'Its card' : cardName(got)} (${RANKS[tier]}), two SSS pieces and ${gold.toLocaleString('en-US')} G`, '#ffd23f');
   } else game.toast(`${R.name} falls again: ${gold.toLocaleString('en-US')} G (the full haul returns tomorrow)`, '#ffd23f');
   game.gainExp(killExp(9) * 40); w.flash = { t: 0, dur: 1200, col: '#ffffff' }; game.save();
 }

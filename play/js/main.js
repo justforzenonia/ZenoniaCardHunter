@@ -213,7 +213,7 @@ const game = {
   },
   // The whole game world is one overworld; `from` only picks where in town you appear.
   goTown(from) {
-    this.outside = null;
+    this.outside = null; this.titleW = null;
     grantCoins(this);
     const spawn = from === 'home' ? { x: HOME_DOOR.x, y: HOME_DOOR.y + 18, dir: 2 } : { x: VILLAGE.spawn[0] * T + 8, y: VILLAGE.spawn[1] * T + 8, dir: 2 };
     this.world = makeOverworld(this, spawn); this.scene = 'world';
@@ -228,8 +228,9 @@ const game = {
       const at = ow && ow.player ? { x: ow.player.x, y: ow.player.y } : w && w.door && this.outside && this.outside.overworld ? { x: w.door.x, y: w.door.y + 16 } : null;
       // (2026-12-22: not from the title: CONTINUE comes through here, and the title's background town is no place you left off,
       // so the next ADVENTURE put you outdoors by the town square in place of at home. The saved spot stays as it was.)
-      if (pr && !this.net && this.scene !== 'title') { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
+      if (pr && !netShared(this) && this.scene !== 'title') { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
     } catch (e) {}
+    this.titleW = owForTitle(this);   // (kept for SAVE & EXIT from the hub: backToTitle)
     this.outside = null; this.arena = null; this.world = null;
     grantCoins(this);
     this.scene = 'hub'; this.menu = hubMenu();
@@ -266,7 +267,9 @@ const game = {
     // D1: leaving to the title writes the queued save now
     try { saveFlush(); } catch (e) {}
     this.profile = this.saved || newProfile(0);
-    this.world = makeOverworld(this, { x: ALTAR.x, y: ALTAR.y + 40 }); this.world.player.alpha = 0;
+    // (LAG REPORT 4UX4EW, 2026-12-26: a TECNO phone froze 3.2 s here, building a whole new world just for the title's backdrop. The
+    // overworld you were in is used again; only leaving from a place without one, such as the coliseum, still builds it)
+    this.world = owForTitle(this) || makeOverworld(this, { x: ALTAR.x, y: ALTAR.y + 40 }); this.world.player.alpha = 0; this.titleW = null; this.outside = null;
     this.scene = 'title'; this.profile = null; this.arena = null; this.menu = { type: 'title', cur: this.saved ? 1 : 0 };   // (CONTINUE picked when there is a save)
   },
   goTraining() {   // the training dummy in the coliseum (training.js)
@@ -702,11 +705,24 @@ function monOffScreen(w, a, heroes) {
 // ---------------------------------------------------------------- drawing
 // the menus that cover the whole screen with their own picture: the world is not drawn under them (drawScene)
 const SCENE_HIDDEN_BY = new Set(['inv', 'fusion']);
+const titleHides = () => game.scene === 'title' && !!game.menu && game.menu.type === 'title' && typeof tcDraw === 'function';
+// the overworld the hero is in (or stands inside a house, cave or rift of), made ready as the title's backdrop: the town with its
+// villagers, and nothing of the fight: no monsters, helpers, shots, sparks, loot or black holes. null when there is none
+function owForTitle(g) {
+  const W = [g.world, g.outside, g.titleW].find(w => w && w.overworld && !w.interior && w.map && w.objects && w.player); if (!W || g.net) return null; if (W.title) return W;
+  const w = Object.assign({}, W, newWorld(W.bounds), { blocked: W.blocked, title: true }), p = W.player;
+  w.player = Object.assign({}, p, { alpha: 0, x: ALTAR_W.x, y: ALTAR_W.y + 40, vx: 0, vy: 0 });
+  w.actors = W.actors.filter(a => a.kind === 'npc' && a !== p && !a.invader); w.actors.push(w.player);
+  w.objects = W.objects.slice(); if (W.caves) w.caves = []; delete w.dread; delete w.cam; w.region = regionIndexAt(w.player.x); w.name = regionName(w.region);
+  return w;
+}
 // the events that show the world as a picture of their own: no HUD over them (regression.js: the hand, the gate, the King)
 const HUD_HIDDEN_BY = new Set(['regress', 'rgking']);
 function drawScene(now) {
   const w = game.world;
   ctx.fillStyle = '#160f09'; ctx.fillRect(0, 0, VW, VH);
+  // (2026-12-26, lag report 4UX4EW: the title's magic circle covers the whole screen, titlecircle.js, so the town under it was never seen)
+  if (titleHides()) return;
   if (game.scene === 'hub') { arenaBackdrop(now, 0.6); return; }   // the colosseum behind every hub screen
   if (!w) return;
   // (LAG REPORT 5ZJ98E, 2026-12-04: the inventory paints its own scenery over the whole screen (drawBookChrome, invscene.js), so the
@@ -749,7 +765,7 @@ function drawScene(now) {
       drawDogButton(game, now);   // the hound's own button (N)
       if (!game.menu) drawBuffList(p, game.profile, partnerOf(game.profile) && !partnerOf(game.profile).dead ? HERO_P.hud.y + HERO_P.hud.h + 4 : 76, now);   // every buff and debuff with its time left (buffbar.js)
       drawVehicleChip(game, now);   // (vehicles.js)
-      drawSeasonPill(game, now); drawTowerPill(game, now); drawSetsPill(game, now); drawCraftPill(game, now); drawPartnerPill(game, now); drawPartnerHud(game, now); drawRelicHud(game, now); drawRestChip(game); drawLogPill(game, now); drawLogFeed(game, now); drawBuffChips(game);
+      drawSeasonPill(game, now); drawTowerPill(game, now); drawSetsPill(game, now); drawCraftPill(game, now); drawPartnerPill(game, now); drawPartnerHud(game, now); drawRelicHud(game, now); drawLogPill(game, now); drawLogFeed(game, now);   // (Well Rested and the boosts are rows of the buff list: buffbar.js)
     };
     const hudB = () => {
       if (!game.menu) { const dy = coopOn(game) || (game.net && (game.net.role === 'guest' || netGuestList(game).length)) ? 72 + Math.max(0, netGuestList(game).length - 1) * 16 + 50 : 0; ctx.save(); ctx.translate(0, dy); drawStoryTracker(game, w, now); drawQuestTracker(game, now); ctx.restore(); drawReturnPointer(game, w, now); drawBossBar(game, w, now); }   // (in co-op the trackers sit under Player 2's HUD)
@@ -765,7 +781,7 @@ function drawScene(now) {
     drawLevelUp(game, w, cam, now);
     drawTitleFx(game, now);   // a new title sweeps in
     drawHoleBanner(game, now);
-    if (game.menu && HUD_HIDDEN_BY.has(game.menu.type)) { /* (no hints) */ } else if (game.net && game.net.role === 'guest') keyHints(',: chat · Enter: talk · T: trade or duel · Tab: inventory · Esc: leave the room', VH - 11, '#cfe4ff');   // (a guest can't talk or go home from here: net.js)
+    if (game.menu && HUD_HIDDEN_BY.has(game.menu.type)) { /* (no hints) */ } else if (game.net && game.net.role === 'guest') keyHints(game.visGuest ? ',: chat · .: emote · /: visit menu · Tab: inventory · Esc: go home' : ',: chat · Enter: talk · T: trade or duel · Tab: inventory · Esc: leave the room', VH - 11, '#cfe4ff');   // (a guest can't talk or go home from here: net.js)
     else if (safe) keyHints('Tab: inventory · Enter: talk · H: back to the Hub', VH - 11);   // (keycaps on a soft pill: hud.js)
     if (!game.menu) { drawMenuCorner(now); drawDevButton(game, now); }
   }
@@ -846,7 +862,7 @@ function drawToasts(dt) {
     const news = game.scene === 'hub' && game.menu && game.menu.type === 'hub' && typeof HUB_L !== 'undefined', j = i - Math.max(0, game.toasts.length - 2);   // on the hub: the newest two, in the news strip along the foot (pvp.js HUB_L)
     if (news && j < 0) return;
     // (2026-12-03: out in the world the pills start under the clock's banner and its rows, daynight.js HUD_TOP)
-    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? HUD_TOP.y + 5 : 70;
+    const top = game.scene === 'world' && typeof hudTopOn === 'function' && hudTopOn() ? Math.max(HUD_TOP.y + 5, typeof buffPillY === 'function' ? buffPillY() : 0) : 70;
     // (2026-12-20: over the quest board and the story journal the pills sat on their headings: there they gather at the
     // window's foot (the board's: over its key hint, under the frame), the newest lowest, clear of its title and rows)
     // (2026-12-20, farm bug check) the farm's windows too: the seed list, My Chest, the campfire, the kitchen and the Farm Board
@@ -962,7 +978,7 @@ function frameBody(now, dt) {
     if (!asking) MAIN_MENU_UPDATE[m.type](game, m, dt);
     // (2026-12-23, online stability item 14: a friend's bag or map open no longer stops their connection: netfeel.js)
     if (game.scene === 'world' && game.net && game.net.role === 'guest' && typeof netGuestMenuFrame === 'function') netGuestMenuFrame(game, dt);
-    if (game.world && game.scene === 'title') { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
+    if (game.world && game.scene === 'title' && !titleHides()) { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
   } else if (game.scene === 'world') { if (game.net && game.net.role === 'guest') netGuestFrame(game, dt); else updateWorldScene(dt); }   // (an online guest only draws the host's world: net.js)
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)
   else if (game.scene === 'arena') updateArenaScene(dt);

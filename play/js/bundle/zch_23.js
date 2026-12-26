@@ -1487,7 +1487,7 @@ function updateRaidMenu(game, m) {
 }
 function drawRaidMenu(game, m, now) {
   const n = raidsBeaten(game.profile), all = RAIDS.filter(R => !R.secret).length;
-  panelMenu(m, { title: 'THE RAID HERALD', rows: raidRows(game), info: `Raid bosses beaten: ${n} / ${all}${n >= all ? ' · RAID MASTER' : ''} · its card, SSS gear and a fortune for the victor`, keys: '↑↓ choose · Enter: enter the raid · Esc: close' }, now);
+  panelMenu(m, { title: 'THE RAID HERALD', rows: raidRows(game), info: `Raid bosses beaten: ${n} / ${all}${n >= all ? ' · RAID MASTER' : ''} · its card on the first win, SSS gear and a fortune for the victor`, keys: '↑↓ choose · Enter: enter the raid · Esc: close' }, now);
 }
 // RAID TITLES (2026-11-26): what comes after the raids. Earned like every title (titles.js checks prog), worn for passives.
 //   Raid Hunter (EPIC) beat 3 different raid bosses · Raid Master (LEGENDARY) beat all twelve · Hollow Bane (MYTHIC) beat the secret Hollow Sage
@@ -1545,10 +1545,10 @@ function raidReward(game, w, R) {
   const k = full ? 1 : RAID.again, i = RAIDS.indexOf(R), gold = Math.round(RAID.gold * (1 + i * 0.5) * k);
   pr.gold = (pr.gold || 0) + gold; for (let n = 0; n < Math.round(RAID.coins * k); n++) pickCoin(game);
   if (full) {
-    const tier = first || Math.random() < RAID.sssPlus ? 9 : 8;
-    game.pickup({ kind: 'card', item: makeCard(R.sp, tier), force: true });
+    const tier = first || Math.random() < RAID.sssPlus ? 9 : 8, got = first ? makeCard(R.sp, tier) : rwCard(null, tier);   // (its own card the first time, then any card: rewardcards.js)
+    game.pickup({ kind: 'card', item: got, force: true });
     for (let n = 0; n < 2; n++) game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), 8, pr.cls) });
-    game.toast(`${R.name} FALLS! Its card (${RANKS[tier]}), two SSS pieces and ${gold.toLocaleString('en-US')} G`, '#ffd23f');
+    game.toast(`${R.name} FALLS! ${first ? 'Its card' : cardName(got)} (${RANKS[tier]}), two SSS pieces and ${gold.toLocaleString('en-US')} G`, '#ffd23f');
   } else game.toast(`${R.name} falls again: ${gold.toLocaleString('en-US')} G (the full haul returns tomorrow)`, '#ffd23f');
   game.gainExp(killExp(9) * 40); w.flash = { t: 0, dur: 1200, col: '#ffffff' }; game.save();
 }
@@ -2697,7 +2697,6 @@ const homeComfort = pr => { const H = homeBits(pr); return H.decor.reduce((n, p)
 const restPower = pr => Math.min(HL.restMax, HL.rest0 + homeComfort(pr) * HL.restPer);
 function restStats(pr, st) { const R = pr.rested; if (!R || R.ms <= 0) return; st.atk = Math.round(st.atk * (1 + R.pow) * 10) / 10; st.hp = Math.round(st.hp * (1 + R.pow)); }
 function restTick(game, dt) { const pr = game.profile, R = pr && pr.rested; if (!R) return; R.ms -= dt; if (R.ms <= 0) { pr.rested = null; game.toast('Well Rested wore off', '#c9c1a8'); game.refreshPlayer(); } }
-function drawRestChip(game) { const pr = game.profile, R = pr && pr.rested, w = game.world; if (!R || !w || game.menu) return; ctx.fillStyle = 'rgba(30,20,13,0.86)'; rrect(ctx, 6, 98, 104, 12, 3); ctx.fill(); text(`☾ Well Rested +${Math.round(R.pow * 100)}% · ${Math.ceil(R.ms / 60000)} min`, 58, 104, '#c8d8ff', 6.5); }
 // the bed: sleep until morning
 function sleepMenu() { return { type: 'sleep', t: 0 }; }
 function updateSleep(game, m, dt) {
@@ -2892,21 +2891,6 @@ function logRows(game, m) {
 }
 function updateLog(game, m) { const nav = panelNav(m, logRows(game, m).length, GLOG.tabs.length); if (nav.back || hit('KeyX')) game.closeMenu(); }
 function drawLog(game, m, now) { panelMenu(m, { title: 'LOG', tabs: GLOG.tabs, rows: logRows(game, m), empty: 'Nothing here yet.', keys: '←→ tab · ↑↓ scroll · X or Esc close' }, now); }
-// the buffs on you right now: what, how strong, seconds left, and a bar running down, under the status panel
-const BUFF_CHIP = { x: 6, y: 78, w: 104, h: 11, gap: 2, warn: 3000 };
-function drawBuffChips(game) {
-  const w = game.world, p = w && w.player; if (!p || !p.sup || !p.sup.length || game.menu) return;
-  const B = typeof TOUCH !== 'undefined' && TOUCH.on ? Object.assign({}, BUFF_CHIP, { x: 62 }) : BUFF_CHIP, L = p.sup.slice().sort((a, b) => a.t - b.t), P = partnerOf(game.profile), top = game.profile.rested ? 112 : P && !P.dead ? 98 : B.y;   // (below the partner card and Well Rested)
-  L.forEach((b, i) => {
-    const y = top + i * (B.h + B.gap), k = Math.max(0, b.t / b.max), low = b.t < B.warn, a = low ? 0.6 + 0.4 * Math.sin(performance.now() / 90) : 1;
-    ctx.save(); ctx.globalAlpha = a;
-    ctx.fillStyle = 'rgba(20,13,8,0.8)'; rrect(ctx, B.x, y, B.w, B.h, 3); ctx.fill();
-    ctx.fillStyle = hexA(b.col, 0.5); rrect(ctx, B.x, y, Math.max(3, B.w * k), B.h, 3); ctx.fill();
-    ctx.strokeStyle = b.col; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, y + 0.4, B.w - 0.8, B.h - 0.8, 3); ctx.stroke();
-    text(`${b.label} ${b.stat}`, B.x + 4, y + B.h / 2 + 0.3, '#ffffff', 6.5, 'left'); text(`${Math.ceil(b.t / 1000)}s`, B.x + B.w - 4, y + B.h / 2 + 0.3, low ? '#ffd27a' : '#ffffff', 6.5, 'right');
-    ctx.restore();
-  });
-}
 
 ;
 // ==== js/skillforms.js ====
@@ -3747,6 +3731,7 @@ function vehicleInput(game, w, inp) {
   return vehHandle(p, inp, vehStick());
 }
 // the handling itself, for any car: yours (with an analog stick, st) and, on the host, a co-op friend's (net.js netGuestCar)
+const VEH_TURN = { dip: 0.35, ms: 320 };
 function vehHandle(p, inp, st) {
   const D = VEH.drive, t = performance.now(), sec = Math.min(50, t - (p.vT || t)) / 1000; p.vT = t;
   if (p.vAng == null) { const v = VEH_DIRVEC[p.vDir ?? 2]; p.vAng = p.vVel = Math.atan2(v[1], v[0]); p.vThrottle = 0; }
@@ -3758,7 +3743,9 @@ function vehHandle(p, inp, st) {
     else {
       if (p.vThrottle <= 0.08 && Math.abs(diff) > 2.4) p.vAng = p.vVel = target;   // (from a standstill it simply turns round)
       const rate = D.turnSlow + (D.turn - D.turnSlow) * p.vThrottle; p.vAng += clamp(diff, -rate * sec, rate * sec);
-      const cap = Math.min(1, Math.hypot(mx, my));   // (a stick tilted part way drives slower: gamepad, touch; keys always give 1)
+      // a turn costs a little speed for a moment (VEH_TURN), so the car has some weight
+      if (p.vAim != null && Math.abs(vehAngDiff(target, p.vAim)) > 0.7 && p.vThrottle > 0.5) p.vTurnT = VEH_TURN.ms; p.vAim = target; p.vTurnT = Math.max(0, (p.vTurnT || 0) - sec * 1000);
+      const cap = Math.min(1 - VEH_TURN.dip * p.vTurnT / VEH_TURN.ms, Math.hypot(mx, my));   // (a stick tilted part way drives slower: gamepad, touch; keys always give 1)
       p.vThrottle = p.vThrottle > cap ? Math.max(cap, p.vThrottle - D.coast * sec) : Math.min(cap, p.vThrottle + D.accel * sec);
     }
   } else p.vThrottle = Math.max(0, p.vThrottle - D.coast * sec);
@@ -3912,15 +3899,18 @@ function drawVehicleTab(game, m, now) {
 // LOOK-AHEAD CAMERA (2026-11-06): at three times walking speed you met things before you could see them. While you drive,
 // the view eases ahead the way the car is travelling, more the faster it goes (up to VEH_LOOK.x / .y at full throttle), and
 // eases back to centre when you slow, stop or step out. Only for the camera on your own hero (co-op's shared view is untouched).
-const VEH_LOOK = { x: 60, y: 36, ease: 1.8 };   // (2026-11-07: a little less look-ahead and a slower glide, to match the calmer car)
+// (2026-12-26, the user: "when i turn using my" car "it feels like its x2 speed", BUILD IT: the car kept its speed, but the view swung to
+// its other side so fast that the ground went by at up to twice that. The view now moves at most VEH_LOOK.max of the car's speed)
+const VEH_LOOK = { x: 44, y: 28, ease: 1.8, max: 0.15 };   // (2026-11-07: a little less look-ahead and a slower glide, to match the calmer car)
 {
-  const cf = cameraFor;
+  const cf = cameraFor, a0 = p => p.spd * VEH.speed * RUN.mul;   // (the car's plain top speed)
   cameraFor = (world, target) => {
     const p = world && world.player; if (!p || target !== p) return cf(world, target);
     const t = performance.now(), sec = Math.min(0.05, (t - (p.vLookT || t)) / 1000); p.vLookT = t;
     const L = p.vLookOff || (p.vLookOff = { x: 0, y: 0 }), th = p.driving ? (p.vThrottle || 0) : 0;
     const gx = th ? Math.cos(p.vVel || 0) * VEH_LOOK.x * th : 0, gy = th ? Math.sin(p.vVel || 0) * VEH_LOOK.y * th : 0, k = 1 - Math.exp(-VEH_LOOK.ease * sec);
-    L.x += (gx - L.x) * k; L.y += (gy - L.y) * k;
+    let mx = (gx - L.x) * k, my = (gy - L.y) * k; const most = VEH_LOOK.max * a0(p) * sec, m = Math.hypot(mx, my); if (m > most) { mx *= most / m; my *= most / m; }
+    L.x += mx; L.y += my;
     if (!p.driving && Math.abs(L.x) < 0.3 && Math.abs(L.y) < 0.3) { L.x = L.y = 0; return cf(world, target); }
     return cf(world, { x: p.x + L.x, y: p.y + L.y });
   };
@@ -4176,6 +4166,8 @@ const netIdOf = a => a.netId || (a.netId = ++NET_ID);
 }
 // can friends be in this world with the host? Anywhere their game can build the same ground: out of doors, black holes, rifts,
 // towers, raids, and indoors too (houses, shops, your home and its rooms). Worlds built some other way (the training arena) are not.
+// (2026-12-26: a room with nobody else in it, the pact's or an open world's (visit.js), is no company: what waits for a hunter alone still comes)
+const netShared = g => !!(g && g.net && !(g.net.role === 'host' && !g.net.oraid && !Object.keys(g.net.guests).length));
 const netShareable = w => !!w && (w.overworld || !!w.netRecipe);
 function netWorldTag(game, w) {
   const N = game.net; if (N.wObj !== w) { N.wObj = w; N.wid = (N.wid || 0) + 1; }
@@ -4542,20 +4534,23 @@ function netGuestBoot(game) {
     try { sessionStorage.setItem('zch_inv_used', room); } catch (e) {}
     game.invGuest = true; game.profile.invasion = 1;
   }
+  // a VISITOR (visit.js, ?visit=1): a guest in a stranger's world, let in by their own secret
+  const vis = netParams().get('visit') === '1' && typeof visBoot === 'function'; if (vis && !visBoot(game, room)) return true;
   netDataPaths(); game.refreshPlayer = () => {};   // (a guest's hero on screen is the host's copy: nothing to rebuild here)
   game.save = () => { if (game.net) { saveGame(netMine(game)); game.net.profDirty = true; } };   // (only the guest's own profile, with their own clock; the host rebuilds Player 2 from it)
   { const cm = game.closeMenu.bind(game); game.closeMenu = () => { cm(); game.save(); }; }   // (gear or cards changed in a menu: saved and sent)
   for (const k of ['goTown', 'goHub', 'goAdventure', 'goTraining', 'goArena']) game[k] = () => game.toast('Only the host decides where you go · Esc leaves the room', '#ffb07a');   // (a guest stays in the host's world)
   game.backToTitle = () => { const N = game.net; if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); };   // (the main menu from the pause screen: leave the room properly)
-  netApi('join?room=' + room, { profile: game.profile }).then(r => {
-    const gid = r.gid, IN = `in?room=${room}&gid=${gid}`;
-    game.profile.coopLast = { room, at: Date.now() };   // (REJOIN in the menu; saved with the first save below)
+  game.netJoining = true;   // (visit.js visWaiting: its calm screen is up until the answer comes)
+  netApi('join?room=' + room, vis ? { profile: game.profile, vk: visKey() } : { profile: game.profile }).then(r => {
+    game.netJoining = false; const gid = r.gid, IN = `in?room=${room}&gid=${gid}`;
+    if (!vis) game.profile.coopLast = { room, at: Date.now() };   // (REJOIN in the menu; saved with the first save below)
     game.net = { role: 'guest', room, gid, IN, gen: r.gen, snap: null, acts: {}, held: {}, sendT: 0, pollT: 0, busy: false, seen: false, ack: 0, myClock: game.profile.clock, heard: performance.now() };
     game.closeMenu(); game.world = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 }); game.world.actors = []; game.scene = 'world'; game.net.wObj = game.world;   // (the one world a guest may be in: changed only by following the host)
-    game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
+    if (!vis && !game.oraidGuest) game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
     addEventListener('pagehide', () => { if (!game.net.lost) navigator.sendBeacon(srvUrl(`net/leave?who=guest&gid=${gid}&room=${room}`)); });   // (closing the tab steps out of the room at once)
     setInterval(() => { const M = game.net; if (M && !M.lost && performance.now() - (M.sentAt || 0) > 900) { M.sentAt = performance.now(); netApi(IN, { mx: 0, my: 0, ack: M.ack }).catch(() => {}); } }, 1000);   // (a heartbeat while this tab is in the background and draws no frames, so the host doesn't think you left)
-  }).catch(e => { if (typeof orJoinFailed === 'function' && orJoinFailed(game, e)) return; game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
+  }).catch(e => { game.netJoining = false; if (vis) { visHome(game, e === 426 ? 'Their game is a different version from yours' : 'That world just closed', true); return; } if (typeof orJoinFailed === 'function' && orJoinFailed(game, e)) return; game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
   delete game.profile.invasion;
   return true;
 }
@@ -4626,7 +4621,7 @@ function netGuestTalk(game, w) {
 // drawn on the guest's screen (main.js): the host's health on the right, as local co-op shows Player 2, and your own countdown when you fall
 function netGuestHud(game, w, now) {
   const h = w.actors.find(a => a.netWho === 'h'), me = w.player;
-  if (h) drawHUD(h, 1, now, `Host · ${className(h.cls)}`);
+  if (h) drawHUD(h, 1, now, `${game.visGuest ? game.visGuest.name : 'Host'} · ${className(h.cls)}`);
   netMiniBars(w.actors.filter(a => a.kind === 'player' && a !== me && a.netWho && a.netWho !== 'h').map(a => ({ a, name: a.label || netName((game.net.peers || {})[a.netWho]), col: a.marker || '#8fd8ff' })));   // the other friends, small
   if (me && (me.dead || me.hp <= 0)) text(`You are down · back in ${Math.max(0, Math.ceil((COOP.revive - (me.coopDown || 0)) / 1000))}s`, VW / 2, 120, '#ff9a8a', 9);
 }

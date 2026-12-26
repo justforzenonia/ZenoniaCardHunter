@@ -95,6 +95,7 @@ function heroPedestal(cls, look, wlook, cx, cy, scale, now, col, dir = 2, anim =
 const HUB_OPTS = [
   { id: 'ranked', title: 'RANKED ARENA', sub: 'Climb ten leagues · win coins, cards and gear', icon: '⚔', col: '#ffd23f' },
   { id: 'online', title: 'ONLINE CO-OP', sub: 'Up to four players · friends anywhere, or on your home network', icon: '⇄', col: '#8fd8ff' },
+  { id: 'wander', title: 'WANDER', sub: "Visit a random hunter's world", icon: '❀', col: '#8fd8ff' },   // (visit.js)
   { id: 'training', title: 'TRAINING', sub: 'A dummy that never falls · test your combos and damage', icon: '◎', col: '#7fc0ff' },
   { id: 'adventure', title: 'ADVENTURE', sub: 'Start at home in Hearthvale · farm, cook, then set out to hunt', icon: '✦', col: '#8fffb0' },
   { id: 'deck', title: 'DECK & GEAR', sub: 'Cards, spells, equipment, stats and Layer element', icon: '❖', col: '#e0b0ff' },
@@ -102,6 +103,7 @@ const HUB_OPTS = [
   { id: 'quit', title: 'SAVE & EXIT', sub: 'Back to the title screen', icon: '◀', col: '#c9c1a8' },
 ];
 // a hub tile title's width (gold lettering is drawn with 1 px between letters) and the largest size, down to 7, that fits avail
+const HUB_SHORT = { ranked: 'Climb ten leagues', online: '4 hunters · 1 boss', wander: 'Visit a random world', training: 'Practice · the Dojo' };
 function hubTitleW(s, size, gold) { return gold ? goldTextW(s, size) + Math.max(0, String(s).length - 1) : textW(s, size); }
 function hubTitleFit(s, size, avail, gold) { let fs = size; while (fs > 7 && hubTitleW(s, fs, gold) > avail) fs -= 0.5; return fs; }
 // a tile title from its left edge x: shrunk to fit, and if it is still too wide at 7 (Large text, a long translation) squeezed
@@ -117,6 +119,7 @@ function hubChoose(game, id) {
   const pr = game.profile;
   if (id === 'ranked') game.openMenu(vsMenu(game));
   else if (id === 'online') game.openMenu(netMenu());   // (net.js)
+  else if (id === 'wander') game.openMenu(wanderMenu());   // (visit.js)
   else if (id === 'training') { game.closeMenu(); game.goTraining(); }   // (training.js)
   else if (id === 'adventure') { game.closeMenu(); game.goAdventure(); }
   else if (id === 'deck') game.openMenu(inventoryMenu(game));
@@ -130,7 +133,7 @@ function hubChoose(game, id) {
 // (2026-12-04, the user: INVADE "take same amount of size as adventure but at the bottom": the tiers were made shorter so a
 // fourth one, INVADE, as tall as ADVENTURE, fits under the bottom row (js/invasion.js INV_TILE); the news strip stays at 340)
 const HUB_L = { card: { x: 16, y: 46, w: 172, h: 284 }, right: { x: 200, w: 424 }, prim: { y: 46, h: 74 }, sec: { y: 128, h: 74 }, util: { y: 210, h: 42 }, gap: 8, news: 342 };
-const HUB_GRID = [['adventure'], ['ranked', 'online', 'training'], ['deck', 'summon', 'quit']];
+const HUB_GRID = [['adventure'], ['ranked', 'online', 'wander', 'training'], ['deck', 'summon', 'quit']];
 const HUB_BTN = i => {
   const id = HUB_OPTS[i].id, L = HUB_L, row = HUB_GRID.findIndex(r => r.includes(id)), col = HUB_GRID[row].indexOf(id), n = HUB_GRID[row].length;
   const band = [L.prim, L.sec, L.util][row], w = (L.right.w - L.gap * (n - 1)) / n;
@@ -251,8 +254,10 @@ function hubArt(o, T, on, locked, now, pr) {
   } else if (o.id === 'online') {   // three heroes side by side
     const fr = [8, 7, 3, 4, 10].filter(c => c !== pr.cls && CLASSES[c]);   // (two friends who look nothing alike: Morpice, Ecne, the Mage…)
     [[-26, fr[0]], [0, pr.cls], [26, fr[1]]].forEach(([dx, c], i) => { try { drawPlayerPreview(c, c === pr.cls ? pr.look : null, null, 'idle', 2, x + w - 34 + dx * 0.8, y + h - 6, 1.15, now + i * 300); } catch (e) {} });
+  } else if (o.id === 'wander') {   // the stone archway to other worlds
+    if (typeof visArch === 'function') visArch(x + w - 24, y + h - 5, now, 0.72);
   } else if (o.id === 'training') {   // the straw dummy, rocking gently
-    ctx.save(); ctx.translate(x + w - 30, y + h - 8); ctx.scale(1.5, 1.5); drawTrainingDummy({ x: 0, y: 0, label: '', wob: 120 + 100 * Math.sin(now / 700) }, now); ctx.restore();
+    const dk = w < 120 ? 1 : 1.5; ctx.save(); ctx.translate(x + w - (w < 120 ? 20 : 30), y + h - 8); ctx.scale(dk, dk); drawTrainingDummy({ x: 0, y: 0, label: '', wob: 120 + 100 * Math.sin(now / 700) }, now); ctx.restore();
   } else if (o.id === 'deck') {   // a fan of your best cards
     const top = (pr.cards || []).slice().sort((p, q) => (q.tier || 0) - (p.tier || 0)).slice(0, 3);
     top.forEach((c, i) => { ctx.save(); ctx.translate(x + w - 22 + (i - 1) * 7, y + h + 6); ctx.rotate((i - 1) * 0.22); try { drawCardFront(c, -9, -30, 18, 26, now, { small: true }); } catch (e) {} ctx.restore(); });   // (smaller and further right since the MARKET tile narrowed this row, 2026-11-19)
@@ -388,7 +393,7 @@ function hubTile(o, T, on, locked, now, pr) {
     if (on && !locked) hubTitle(o.title, x + 34, y + 18, 9.5, T.w - 34 - 8, true, hexA(o.col, 0.6));
     else hubTitle(o.title, x + 34, y + 18, 9, T.w - 34 - 8, false, dim || '#e8e2cf');
     // (a locked tile keeps three lines: its level plate sits on the fourth, 2026-11-30)
-    hubWrap(sub, 6.5, T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + Math.min(38, T.h - 42) + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
+    hubWrap(T.w < 120 && HUB_SHORT[o.id] ? HUB_SHORT[o.id] : sub, 6.5, T.w < 120 ? T.w - 56 : T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + Math.min(38, T.h - 42) + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
   } else {   // a utility tile: slimmer, icon and title with the line under
     text(o.icon, x + 16, y + T.h / 2, ic, 13);
     if (on && !locked) hubTitle(o.title, x + 30, y + T.h / 2 - 8, 8.5, T.w - 30 - 7, true, hexA(o.col, 0.6));
@@ -536,7 +541,7 @@ function finishRanked(game, won) {
     pr.coins = (pr.coins || 0) + coins; rewards.push(`◆ +${coins} summon coins`);
     if (Math.random() < 0.45) {
       const mobs = SPECIES_IDS.filter(id => D.monsters[id]);
-      const c = makeCard(pick(mobs), Math.min(9, R.league + (Math.random() < 0.2 ? 1 : 0)));
+      const c = rwCard(mobs, Math.min(9, R.league + (Math.random() < 0.2 ? 1 : 0)));
       game.pickup({ kind: 'card', item: c }); rewards.push(`🂠 ${rankStr(c)} ${SPECIES[c.sp].name} card`);
     }
     if (Math.random() < 0.3) {
@@ -1050,36 +1055,58 @@ const BUFFS = [
   { key: 'mcurse', name: "Mimic's Curse",  mark: '☾', col: '#c04aff', bad: true, get: (a, pr) => pr && pr.mimicCurse && window.GAME && GAME.world && a === GAME.world.player ? Infinity : 0 },
   { key: 'taunt',  name: 'Taunted',        mark: '✶', col: '#ff9a5a', bad: true, get: a => a.tauntT > 0 ? a.tauntT : 0 },
 ];
-const BUFF_LIST = { x: 6, row: 13, w: 122, maxRows: 7 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer; 122 2026-12-24: "Spiritual Pressure")
+const BUFF_LIST = { x: 6, row: 13, w: 116, gap: 2, maxRows: 7, top: 76, foot: 115 };   // (w 104 -> 110 2026-12-22: "Armour Cracked" ran into its timer; 122 2026-12-24: "Spiritual Pressure")
+// (2026-12-26, the user: "the icons overlap debuff and stats", "i just need 1 chance card half damage buff overlapping"): support and bond
+// cards' boosts (a.sup, Half damage among them: gamelog.js drew them over this list) and Well Rested (homelife.js) are rows of this one
+// list now. Order: debuffs, boosts, other buffs, Well Rested, so "+N more" hides a debuff last.
+function buffExtraRows(a, pr) {
+  const boost = (a.sup || []).filter(b => b.t > 0).sort((x, y) => x.t - y.t).map(b => ({ ms: b.t, B: { key: 'sup:' + b.id + b.k, name: `${b.label} ${b.stat || ''}`.trim(), mark: typeof ONE !== 'undefined' && b.id === ONE.sp ? '½' : '▲', col: b.col, boost: true, max: () => b.max } }));
+  const w = window.GAME && GAME.scene === 'world' && GAME.world, R = w && a === w.player && !(typeof orArena === 'function' && orArena(GAME)) && pr && pr.rested;   // (not in the online raid's calm arena)
+  const rest = R && R.ms > 0 ? [{ ms: R.ms, B: { key: 'rested', name: `Well Rested +${Math.round(R.pow * 100)}%`, mark: '☾', col: '#c8d8ff', max: () => HL.restMs, val: () => `${Math.ceil(R.ms / 60000)} min` } }] : [];
+  return { boost, rest };
+}
+// the row where message pills go while the list has a second column (which reaches the middle of the screen): just under it; else 0
+const buffPillY = () => (BUFF_LIST.colsT && performance.now() - BUFF_LIST.colsT < 250 ? BUFF_LIST.foot + 7 : 0);
 function drawBuffList(a, pr, y0, now) {
   if (!a) return;
-  const seen = a._buffMax || (a._buffMax = {}), on = [];
+  const seen = a._buffMax || (a._buffMax = {}), good = [], bad = [];
   for (const B of BUFFS) {
     let ms = 0; try { ms = B.get(a, pr) || 0; } catch (e) { ms = 0; }
     if (!(ms > 0)) { delete seen[B.key]; continue; }
     const full = B.max ? B.max(pr) : null;
     if (ms !== Infinity) seen[B.key] = Math.max(full || 0, seen[B.key] || 0, ms);
-    on.push({ B, ms });
+    (B.bad ? bad : good).push({ B, ms });
   }
-  if (!on.length) return;
-  const L = BUFF_LIST;
-  on.slice(0, L.maxRows).forEach(({ B, ms }, i) => {
-    const y = y0 + i * L.row, x = L.x, bad = !!B.bad;
+  const X = buffExtraRows(a, pr), on = bad.concat(X.boost, good, X.rest);
+  for (const k in seen) if (k.startsWith('sup:') && !X.boost.some(q => q.B.key === k)) delete seen[k];
+  for (const { B, ms } of X.boost.concat(X.rest)) seen[B.key] = Math.max(B.max(), ms);
+  BUFF_LIST.wide = false; if (!on.length) return;
+  // in the world the rows stop above the radar and the phone's item belt (y 116 on, L.foot) and go on in a column to the right
+  const L = BUFF_LIST, cols = window.GAME && GAME.scene === 'world', first = cols ? Math.max(1, Math.floor((L.foot - y0 + 2) / L.row)) : L.maxRows;
+  // (the third column holds two, under the labels below the clock: night, rent, events; with too many of those it is left out)
+  const HT = typeof HUD_TOP !== 'undefined' ? HUD_TOP : { low: 0, lowL: 999 }, mid = Math.max(89, HT.low + 2), top2 = HT.lowL < L.x + 2 * L.w + L.gap + 2 ? Math.min(mid, L.foot - L.row) : L.top;   // (a very wide label: the second column goes under it too)
+  const more = Math.max(1, Math.floor((L.foot - top2 + 2) / L.row)), slots = cols ? first + more + (mid <= 104 ? 2 : 0) : L.maxRows + 1, show = on.length <= (cols ? slots : L.maxRows) ? on.length : Math.min(L.maxRows, slots - 1);
+  if (cols && on.length > first) L.colsT = performance.now();
+  L.wide = cols && on.length > first + more && mid <= 104;   // (dmgfont.js keeps DAMAGE under the third column)
+  const place = i => { if (i < first) return [L.x, y0 + i * L.row]; const j = i - first; return j < more ? [L.x + L.w + L.gap, top2 + j * L.row] : [L.x + 2 * (L.w + L.gap), mid + (j - more) * L.row]; };
+  on.slice(0, show).forEach(({ B, ms }, i) => {
+    const [x, y] = place(i), bad = !!B.bad;
     ctx.fillStyle = bad ? 'rgba(40,6,10,0.78)' : 'rgba(10,18,14,0.74)'; rrect(ctx, x, y, L.w, L.row - 2, 3); ctx.fill();
-    ctx.strokeStyle = bad ? 'rgba(255,90,90,0.75)' : 'rgba(200,230,140,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, L.w - 0.8, L.row - 2.8, 3); ctx.stroke();
+    ctx.strokeStyle = bad ? 'rgba(255,90,90,0.75)' : B.boost ? hexA(B.col, 0.8) : 'rgba(200,230,140,0.55)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, L.w - 0.8, L.row - 2.8, 3); ctx.stroke();
     // a debuff shows its icon tile (debuffs.js dbIcon: the GlitchedSpirit set, 2026-12-22); the rest keep their coloured chip and mark
     if (bad && typeof dbIcon === 'function' && dbIcon(B.key, x - 0.5, y - 1.5, L.row + 1, now)) {} else {
     ctx.fillStyle = 'rgba(12,7,18,0.95)'; rrect(ctx, x + 1.5, y + 1.5, L.row - 5, L.row - 5, 2); ctx.fill(); ctx.strokeStyle = B.col; ctx.lineWidth = 1; rrect(ctx, x + 2, y + 2, L.row - 6, L.row - 6, 2); ctx.stroke();   // the chip with its mark: dark, ringed in its colour, the mark bright
     text(B.mark, x + 1.5 + (L.row - 5) / 2, y + (L.row - 2) / 2 + 0.5, '#ffffff', 6.5);
     }
     const nm = typeof B.name === 'function' ? B.name(pr) : B.name;
-    text(nm, x + L.row - 1, y + (L.row - 2) / 2, bad ? '#ffc8c0' : '#f4ecd8', 6, 'left');
     const right = B.val ? B.val(a) : ms === Infinity ? '' : ms >= 60000 ? `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
+    const room = L.w - L.row - 7 - textW(right, 6.5);
+    text(nm, x + L.row - 1, y + (L.row - 2) / 2, bad ? '#ffc8c0' : B.boost ? mixCol(B.col, '#ffffff', 0.55) : '#f4ecd8', typeof fitSize === 'function' ? Math.min(6, 6 * room / Math.max(1, textW(nm, 6))) : 6, 'left');
     const blink = bad && ms < 1500 ? 0.55 + 0.45 * Math.sin(now / 60) : 1;
     ctx.save(); ctx.globalAlpha = blink; text(right, x + L.w - 4, y + (L.row - 2) / 2, bad ? '#ff9a8a' : '#ffe08a', 6.5, 'right'); ctx.restore();
     if (ms !== Infinity && seen[B.key]) { ctx.fillStyle = B.col; ctx.fillRect(x + L.row - 1, y + L.row - 4, (L.w - L.row - 3) * Math.min(1, ms / seen[B.key]), 1); }   // draining
   });
-  if (on.length > L.maxRows) text(`+${on.length - L.maxRows} more`, L.x + 4, y0 + L.maxRows * L.row + 4, '#a8a0b8', 6, 'left');
+  if (on.length > show) { const [x, y] = place(show); text(`+${on.length - show} more`, x + 4, y + 5, '#e0d8ec', 7, 'left'); }
 }
 
 ;
@@ -1873,7 +1900,7 @@ function storyTick(game, w) {
   if (R.exp) game.gainExp(R.exp);
   if (R.gold) pr.gold = (pr.gold || 0) + R.gold;
   if (R.coins) pr.coins = (pr.coins || 0) + R.coins;
-  if (R.card != null) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[C.zone != null ? C.zone : 3].mobs.filter(id => D.monsters[id])), R.card) });   // (the chapters after the end draw from the Abyss)
+  if (R.card != null) game.pickup({ kind: 'card', item: rwCard(ZONES[C.zone != null ? C.zone : 3].mobs.filter(id => D.monsters[id]), R.card) });   // (the chapters after the end draw from the Abyss)
   if (R.gear != null) game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), R.gear, pr.cls) });
   const bits = [R.exp && `${R.exp} EXP`, R.gold && `${R.gold} G`, R.coins && `${R.coins} coins`].filter(Boolean).join(' · ');
   S.step++; S.n = 0; S.sid = C.steps[S.step] && C.steps[S.step].id;
@@ -2135,7 +2162,7 @@ function payContract(game, c, D2) {
   game.toast(`☀ Daily contract done: ${c.text} — ${R.exp} EXP · ${R.gold} G · ${R.coins} coins`, '#ffe08a');
   if (!D2.bonus && D2.list.every(x => x.done)) {   // all three: a card of the zone's top rank
     D2.bonus = true; pr.coins += 5;
-    game.pickup({ kind: 'card', item: makeCard(pick(ZONES[D2.zone].mobs.filter(id => D.monsters[id])), ZONES[D2.zone].ranks[1]) });
+    game.pickup({ kind: 'card', item: rwCard(ZONES[D2.zone].mobs.filter(id => D.monsters[id]), ZONES[D2.zone].ranks[1]) });
     game.toast('☀ ALL DAILY CONTRACTS DONE — +5 coins and a card! New contracts tomorrow.', '#ffd23f');
   }
   game.save();
@@ -2190,7 +2217,7 @@ function lordKill(game, w, m) {
   const pr = game.profile, W = weeklyState(pr), z = m.lordZone || 0, Z = ZONES[z];
   W.done = true; seasonGain(game, SEASON.pts.lord);
   const tier = Math.min(9, Z.ranks[1] + 1), gold = Math.round(3000 * Math.pow(z + 1, 1.4));
-  game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), tier) });
+  game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), tier) });
   game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), tier, pr.cls) });
   pr.gold = (pr.gold || 0) + gold; pr.coins = (pr.coins || 0) + 15; game.gainExp(Math.round(expNeed(pr.lv || 1) * 1.5));
   w.flash = { t: 0, dur: 900, col: '#ffe9a8' };
@@ -2216,7 +2243,7 @@ function loginClaim(game, m) {
   const pr = game.profile, G = loginGift(pr, m.day), z = storyZone(pr), T = lbTile(m.day);
   pr.login = { last: dayNo(), streak: m.day }; seasonGain(game, SEASON.pts.login);
   pr.coins = (pr.coins || 0) + G.coins; pr.gold = (pr.gold || 0) + G.gold;
-  const c = G.card ? makeCard(pick(ZONES[z].mobs.filter(id => D.monsters[id])), G.tier) : null;
+  const c = G.card ? rwCard(ZONES[z].mobs.filter(id => D.monsters[id]), G.tier) : null;
   if (c) game.pickup({ kind: 'card', item: c });
   m.got = `+${G.coins} coins · +${G.gold} G${c ? ` · ${rankStr(c)} ${cardName(c)}` : ''}`; m.stamp = 0;
   for (let i = 0; i < 26; i++) { const an = Math.random() * Math.PI * 2, sp = rand(30, 130); m.sparks.push({ x: T.x + T.w / 2, y: T.y + T.h / 2, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, t: 0, life: rand(300, 650), col: i % 3 ? '#ffd25a' : '#ffffff' }); }
@@ -2575,11 +2602,11 @@ function drawBossFx(w, now) {
 function drawBossBar(game, w, now) {
   const p = w && w.player; if (!p || (w.overworld && inTown(p.x))) return;
   let b = null, bd = 420;
-  for (const a of w.actors) if ((a.kit || a.dojoMaster) && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < (a.wildKit ? Math.min(bd, WILD_NEAR + 20) : bd)) { bd = d; b = a; } }
+  for (const a of w.actors) if ((a.kit || a.dojoMaster || a.wboss) && !a.dead) { const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.wboss ? 0.1 : 1); if (d < (a.wildKit ? Math.min(bd, WILD_NEAR + 20) : bd)) { bd = d; b = a; } }
   if (!b) return;
   // built from the hero's own HUD art so it stays pixel: the navy panel with its gold scrollwork, the HP bar and its frame, and the boss's face in a HUD slot
   const K = KITS[b.kit] || { col: '#ffd27a', phases: [], name: b.label }, W = 300, H = 36, x = VW / 2 - W / 2, y = VH - 94, f = hpFrac(b), lock = b.ward && b.guardian != null, col = lock ? '#9a98a6' : b.ward ? '#c8a8ff' : K.col, low = f < 0.25, rage = b.kitPhase > 0;
-  const name = (b.trial ? `Trial ${b.trial} · ` : '') + (b.wildKit || b.dojoMaster || b.sqBoss || b.raid ? b.label || SPECIES[b.sp].name : K.name), tag = lock ? 'No damage yet' : b.ward && b.wardWhy ? `WARDED: ${b.wardWhy}` : rage ? 'ENRAGED' : b.wildKit ? K.name : '';
+  const name = (b.trial ? `Trial ${b.trial} · ` : '') + (b.wildKit || b.dojoMaster || b.sqBoss || b.raid || b.wboss ? b.label || SPECIES[b.sp].name : K.name), tag = b.wboss ? b.wboss.tag || 'World boss' : lock ? 'No damage yet' : b.ward && b.wardWhy ? `WARDED: ${b.wardWhy}` : rage ? 'ENRAGED' : b.wildKit ? K.name : '';
   ctx.save(); hudNine('assets/hud_panel_warm.png', x, y, W, H, 0.5);
   if (low) { ctx.fillStyle = `rgba(220,30,30,${0.14 + 0.1 * Math.sin(now / 160)})`; ctx.fillRect(x + 6, y + 5, W - 12, H - 10); }
   // the face

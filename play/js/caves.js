@@ -885,7 +885,7 @@ function tintCanvas(src, col) {
 function blackHoleLoot(game, w, m, rank) {
   const pr = game.profile, mobs = ZONES[w.zone].mobs.filter(id => D.monsters[id]), up = () => Math.min(9, rank + 1);
   const loot = [];
-  for (let i = 0; i < 2 + Math.floor(rank / 3); i++) loot.push({ kind: 'card', item: makeCard(i === 0 ? m.sp : pick(mobs), i === 0 || Math.random() < 0.25 ? up() : rank) });
+  for (let i = 0; i < 2 + Math.floor(rank / 3); i++) loot.push({ kind: 'card', item: i === 0 ? makeCard(m.sp, up()) : rwCard(mobs, Math.random() < 0.25 ? up() : rank) });
   loot.push({ kind: 'card', item: makeCard(pick(ARCANA_CARDS), rank) });   // every hoard holds an Arcana spell card
   for (let i = 0; i < 1 + Math.floor(rank / 4); i++) loot.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.random() < 0.3 ? up() : rank, pr.cls) });
   for (let i = 0; i < 3; i++) loot.push({ kind: 'goods', item: makeGoods(up()) });

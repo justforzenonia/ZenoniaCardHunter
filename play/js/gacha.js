@@ -96,7 +96,7 @@ function drawSummonReveal(m, now) {
   if (age < 240) { ctx.fillStyle = `rgba(255,255,255,${1 - age / 240})`; ctx.fillRect(0, 0, VW, VH); }
   R.forEach((c, i) => {
     const tx = gx0 + (i % cols) * (W + gapX) + W / 2, ty = gy0 + Math.floor(i / cols) * (H + gapY) + H / 2, fly = Math.min(1, Math.max(0, (age - i * V.stagger) / V.fly)), e = revealEase(fly), sc = V.from + (1 - V.from) * e;
-    const flip = Math.min(1, Math.max(0, (age - V.flipAt - i * V.flipEach) / V.flipMs)), done = flip >= 1, col = rankColor(c.tier, now), bob = fly >= 1 ? Math.sin(now / 520 + i * 1.3) * 2.2 : 0, best = c.tier === m.best && m.best >= V.glowFrom;
+    const flip = m.flips ? spFlip(m, i) : Math.min(1, Math.max(0, (age - V.flipAt - i * V.flipEach) / V.flipMs)), done = flip >= 1, col = rankColor(c.tier, now), bob = fly >= 1 ? Math.sin(now / 520 + i * 1.3) * 2.2 : 0, best = c.tier === m.best && m.best >= V.glowFrom;
     if (fly <= 0) return;
     const x = VW / 2 + (tx - VW / 2) * e, y = 170 + (ty - 170) * e + bob;
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.beginPath(); ctx.ellipse(x, y + H * 0.56 * sc + 6 - bob, W * 0.42 * sc, 5 * sc, 0, 0, Math.PI * 2); ctx.fill();   // its shadow below it
@@ -118,7 +118,7 @@ function drawSummonReveal(m, now) {
     
   });
   const end = V.flipAt + n * V.flipEach + 500, ready = age > end;
-  text(ready ? 'Click / Enter to continue' : 'Click to skip', 96, VH - 16, `rgba(255,255,255,${0.5 + 0.4 * Math.sin(now / 250)})`, 8);
+  if (ready || !m.flips) text(ready ? 'Click / Enter to continue' : 'Click to skip', 96, VH - 16, `rgba(255,255,255,${0.5 + 0.4 * Math.sin(now / 250)})`, 8);
 }
 // a steel plate like the inventory's: dark slate, a bevelled rim
 function shrinePlate(x, y, w, h) {

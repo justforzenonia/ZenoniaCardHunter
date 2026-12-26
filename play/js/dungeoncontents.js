@@ -230,7 +230,7 @@ const dconVaultChestNear = w => { const p = w.player; return p && w.objects.find
     }
     const was = o.opened, r = oc(world, o);
     if (o.rcChest && !was && o.opened) dconRelics(world, o.x, o.bottom + 14, dconRoll(o.rcRich ? DCON.relic.ruins : DCON.relic.keeper));
-    if (o.pocket && !was && o.opened) { const Z = ZONES[o.rcZone != null ? o.rcZone : ctreasZone(world)]; world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(rollRank(Z))), x: o.x, y: o.bottom + 16 }); }
+    if (o.pocket && !was && o.opened) { const Z = ZONES[o.rcZone != null ? o.rcZone : ctreasZone(world)]; world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(rollRank(Z))), x: o.x, y: o.bottom + 16 }); }
     return r;
   };
   // the vault: its finds fly to you as in the caves

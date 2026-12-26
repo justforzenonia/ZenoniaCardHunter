@@ -190,34 +190,35 @@ function drawSlash(g, s) {
     g.globalAlpha = 1 - k / 0.45; g.fillStyle = rg; g.beginPath(); g.arc(0, 0, c, 0, Math.PI * 2); g.fill();
     g.restore();
   }
-  // slash streak: diagonal across the target, swept in the attack direction
-  if (k < 0.6) {
-    const sk = k / 0.6, len = (big ? 40 : 30) *(0.6 + 0.4 * Math.min(1, sk * 3));
-    g.save(); g.rotate(ang + Math.PI / 2 + 0.6 * (s.rot > 1.5 ? 1 : -1));
-    const thick = (big ? 6 : 4.5) * (1 - sk);
-    const off = (sk - 0.3) * 6;
-    g.translate(off, 0);
-    g.globalAlpha = 1 - sk * 0.7;
-    g.fillStyle = s.col;
-    g.beginPath(); g.moveTo(0, -len / 2); g.quadraticCurveTo(thick * 1.6, 0, 0, len / 2); g.quadraticCurveTo(thick * 0.4, 0, 0, -len / 2); g.fill();
-    g.fillStyle = '#ffffff';
-    g.beginPath(); g.moveTo(0, -len / 2 + 2); g.quadraticCurveTo(thick * 0.9, 0, 0, len / 2 - 2); g.quadraticCurveTo(thick * 0.2, 0, 0, -len / 2 + 2); g.fill();
-    g.restore();
-  }
   // shockwave ring
   g.globalAlpha = (1 - k) * 0.9;
   g.strokeStyle = s.col; g.lineWidth = (big ? 2.4 : 1.6) * (1 - k) + 0.5;
   g.beginPath(); g.ellipse(0, 0, R * e, R * e * 0.7, 0, 0, Math.PI * 2); g.stroke();
   // 4-point flare with dark edge
   const fk = k < 0.2 ? k / 0.2 : 1 - (k - 0.2) / 0.8;
-  const fl = (big ? 20 : 14) * fk;
+  const fl = (big ? 11 : 7) * fk;   // (smaller since 2026-12-26: the cut is the main thing)
   if (fl > 0.5) {
     g.rotate(s.rot);
     g.globalAlpha = 1;
     const star = (len, wid) => { g.beginPath(); g.moveTo(0, -len); g.lineTo(wid, -wid); g.lineTo(len * 0.75, 0); g.lineTo(wid, wid); g.lineTo(0, len); g.lineTo(-wid, wid); g.lineTo(-len * 0.75, 0); g.lineTo(-wid, -wid); g.closePath(); };
     g.fillStyle = s.col; star(fl, fl * 0.2); g.fill();
     g.strokeStyle = 'rgba(60,20,0,0.35)'; g.lineWidth = 0.6; g.stroke();
-    g.fillStyle = '#ffffff'; star(fl * 0.6, fl * 0.12); g.fill();
+    g.fillStyle = '#ffffff'; star(fl * 0.6, fl * 0.12); g.fill(); g.rotate(-s.rot);
+  }
+  // the cut, over everything else: diagonal across the target, swept in the attack direction
+  if (k < 0.6) {
+    // (2026-12-26: a crisp cut in whole pixels, white with a rim in the blow's colour; it runs across the foe, then closes behind itself. hitfeel.js)
+    const sk = k / 0.6, L = big ? 21 : 15, a2 = ang + Math.PI / 2 + 0.6 * (s.rot > 1.5 ? 1 : -1), cx = Math.cos(a2 + Math.PI / 2), cy = Math.sin(a2 + Math.PI / 2), to = Math.min(1, sk / 0.35), from = Math.max(0, (sk - 0.4) / 0.6), wide = Math.abs(cx) > Math.abs(cy);
+    g.save(); g.translate(Math.cos(ang) * 5, Math.sin(ang) * 3); g.globalAlpha = 1;   // (over the foe's middle: the spark sits on its near side)
+    for (const rim of [2, 0]) {
+      g.fillStyle = rim ? s.rim || (s.rim = /^#[0-9a-f]{6}$/i.test(s.col) ? dmgMix(s.col, -0.6) : s.col) : '#ffffff';
+      for (let i = -L; i <= L; i++) {
+        const u = (i + L) / (2 * L); if (u > to || u < from) continue;
+        const th = Math.max(1, Math.round((1 - Math.abs(i) / L) * (big ? 4 : 3))) + rim, x = Math.round(cx * i), y = Math.round(cy * i), h = th >> 1;
+        if (wide) g.fillRect(x, y - h, 1, th); else g.fillRect(x - h, y, th, 1);
+      }
+    }
+    g.restore();
   }
   g.restore();
 }

@@ -76,6 +76,8 @@ const netIdOf = a => a.netId || (a.netId = ++NET_ID);
 }
 // can friends be in this world with the host? Anywhere their game can build the same ground: out of doors, black holes, rifts,
 // towers, raids, and indoors too (houses, shops, your home and its rooms). Worlds built some other way (the training arena) are not.
+// (2026-12-26: a room with nobody else in it, the pact's or an open world's (visit.js), is no company: what waits for a hunter alone still comes)
+const netShared = g => !!(g && g.net && !(g.net.role === 'host' && !g.net.oraid && !Object.keys(g.net.guests).length));
 const netShareable = w => !!w && (w.overworld || !!w.netRecipe);
 function netWorldTag(game, w) {
   const N = game.net; if (N.wObj !== w) { N.wObj = w; N.wid = (N.wid || 0) + 1; }
@@ -442,20 +444,23 @@ function netGuestBoot(game) {
     try { sessionStorage.setItem('zch_inv_used', room); } catch (e) {}
     game.invGuest = true; game.profile.invasion = 1;
   }
+  // a VISITOR (visit.js, ?visit=1): a guest in a stranger's world, let in by their own secret
+  const vis = netParams().get('visit') === '1' && typeof visBoot === 'function'; if (vis && !visBoot(game, room)) return true;
   netDataPaths(); game.refreshPlayer = () => {};   // (a guest's hero on screen is the host's copy: nothing to rebuild here)
   game.save = () => { if (game.net) { saveGame(netMine(game)); game.net.profDirty = true; } };   // (only the guest's own profile, with their own clock; the host rebuilds Player 2 from it)
   { const cm = game.closeMenu.bind(game); game.closeMenu = () => { cm(); game.save(); }; }   // (gear or cards changed in a menu: saved and sent)
   for (const k of ['goTown', 'goHub', 'goAdventure', 'goTraining', 'goArena']) game[k] = () => game.toast('Only the host decides where you go · Esc leaves the room', '#ffb07a');   // (a guest stays in the host's world)
   game.backToTitle = () => { const N = game.net; if (N && !N.lost) netApi(`leave?who=guest&gid=${N.gid}&room=${N.room}`, {}).catch(() => {}); location.href = zchHref('index.html'); };   // (the main menu from the pause screen: leave the room properly)
-  netApi('join?room=' + room, { profile: game.profile }).then(r => {
-    const gid = r.gid, IN = `in?room=${room}&gid=${gid}`;
-    game.profile.coopLast = { room, at: Date.now() };   // (REJOIN in the menu; saved with the first save below)
+  game.netJoining = true;   // (visit.js visWaiting: its calm screen is up until the answer comes)
+  netApi('join?room=' + room, vis ? { profile: game.profile, vk: visKey() } : { profile: game.profile }).then(r => {
+    game.netJoining = false; const gid = r.gid, IN = `in?room=${room}&gid=${gid}`;
+    if (!vis) game.profile.coopLast = { room, at: Date.now() };   // (REJOIN in the menu; saved with the first save below)
     game.net = { role: 'guest', room, gid, IN, gen: r.gen, snap: null, acts: {}, held: {}, sendT: 0, pollT: 0, busy: false, seen: false, ack: 0, myClock: game.profile.clock, heard: performance.now() };
     game.closeMenu(); game.world = makeOverworld(game, { x: ALTAR.x, y: ALTAR.y + 40 }); game.world.actors = []; game.scene = 'world'; game.net.wObj = game.world;   // (the one world a guest may be in: changed only by following the host)
-    game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
+    if (!vis && !game.oraidGuest) game.toast(`Joined room ${room}: waiting for the host…`, '#8fd8ff');
     addEventListener('pagehide', () => { if (!game.net.lost) navigator.sendBeacon(srvUrl(`net/leave?who=guest&gid=${gid}&room=${room}`)); });   // (closing the tab steps out of the room at once)
     setInterval(() => { const M = game.net; if (M && !M.lost && performance.now() - (M.sentAt || 0) > 900) { M.sentAt = performance.now(); netApi(IN, { mx: 0, my: 0, ack: M.ack }).catch(() => {}); } }, 1000);   // (a heartbeat while this tab is in the background and draws no frames, so the host doesn't think you left)
-  }).catch(e => { if (typeof orJoinFailed === 'function' && orJoinFailed(game, e)) return; game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
+  }).catch(e => { game.netJoining = false; if (vis) { visHome(game, e === 426 ? 'Their game is a different version from yours' : 'That world just closed', true); return; } if (typeof orJoinFailed === 'function' && orJoinFailed(game, e)) return; game.invGuest = false; game.toast(e === 409 ? `Room ${room} is full (four players) · if you just left it, try again in a few seconds` : e === 426 ? `Your game and the host's are different versions · update the game (the website: reload it; the phone: install the new app)` : `Room ${room} is gone`, '#ff9a8a'); try { history.replaceState(null, '', zchHref('index.html')); } catch (er) {} });
   delete game.profile.invasion;
   return true;
 }
@@ -526,7 +531,7 @@ function netGuestTalk(game, w) {
 // drawn on the guest's screen (main.js): the host's health on the right, as local co-op shows Player 2, and your own countdown when you fall
 function netGuestHud(game, w, now) {
   const h = w.actors.find(a => a.netWho === 'h'), me = w.player;
-  if (h) drawHUD(h, 1, now, `Host · ${className(h.cls)}`);
+  if (h) drawHUD(h, 1, now, `${game.visGuest ? game.visGuest.name : 'Host'} · ${className(h.cls)}`);
   netMiniBars(w.actors.filter(a => a.kind === 'player' && a !== me && a.netWho && a.netWho !== 'h').map(a => ({ a, name: a.label || netName((game.net.peers || {})[a.netWho]), col: a.marker || '#8fd8ff' })));   // the other friends, small
   if (me && (me.dead || me.hp <= 0)) text(`You are down · back in ${Math.max(0, Math.ceil((COOP.revive - (me.coopDown || 0)) / 1000))}s`, VW / 2, 120, '#ff9a8a', 9);
 }

@@ -380,7 +380,8 @@ function updateClass(game, m) {
   if (k.ok) {
     if (game.saved && !m.sure) { m.sure = true; return; }   // (the warning box in drawClass asks first)
     // ONBOARDING 5: a short name-and-START step first (firstday.js); "Customize look" there opens this full editor
-    game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
+    // (2026-12-26, the 30 minute list R3: play before naming. The partners come at once; NAME & LOOK there opens that step)
+    if (typeof fdQuickMenu === 'function' && typeof nameTick === 'function') { const q = fdQuickMenu(game, m.cur); q.random = true; q.fdCur = 1; game.menu = fdStarterMenu(q); } else game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
   }
 }
 function drawClass(game, m, now) {
@@ -608,7 +609,7 @@ function customDone(game, m) {
   const sec = typeof secretHero === 'function' ? secretHero(m.cls, look.name) : -1;
   if (sec >= 0) { m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
   game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner);
-  if (typeof fdNewHero === 'function') fdNewHero(game.profile);   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
+  if (typeof fdNewHero === 'function') { fdNewHero(game.profile); if (m.random && game.profile.firstDay) game.profile.firstDay.random = true; }   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
   // ONBOARDING 1: in a slot with no hero yet the title's world was built from a spare seed nobody owns: the new hero takes that
   // seed, so the next load builds this very world, and starts here with no reload. They go through the same save-and-load a
   // reload gave them (a copy, migrateProfile), so they are exactly the hero the next load will read.

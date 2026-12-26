@@ -553,6 +553,8 @@ function touchOn() {
     if (play && G.scene === 'world' && tc._n % 20 === 1) {
       const cr = cv.getBoundingClientRect(), br = ui.bag.getBoundingClientRect();
       TOUCH.colR = br.width && cr.width ? Math.max(0, (br.right - cr.left) * VW / cr.width) : 0;
+      // (2026-12-26: on a squarer screen the column lies over the game: the partner's panel and the buff list start right of it)
+      { const lx = TOUCH.colR > 0 ? Math.round(TOUCH.colR) + 4 : 6; if (typeof BUFF_LIST !== 'undefined') BUFF_LIST.x = lx; if (typeof HERO_P !== 'undefined') HERO_P.hud.x = lx; }
       if (typeof RADAR !== 'undefined' && !RADAR._touch) { RADAR._touch = true; RADAR.at = () => ({ x: radarX(), y: 148 }); }
       if (typeof BELT !== 'undefined') BELT.x = radarX() + 32 + 6;
     }
@@ -830,7 +832,7 @@ function mbookZoneCheck(game, sp) {
   pr.bookZones = pr.bookZones || {}; if (pr.bookZones[z]) return;
   const all = mbookZoneSpecies(z); if (!all.every(s2 => pr.book && pr.book[s2])) return;
   pr.bookZones[z] = Date.now();
-  const P = MBOOK_ZONE_PRIZE(z), pool = all.filter(id => !D.monsters || D.monsters[id]), c = makeCard(pick(pool.length ? pool : all), P.tier);
+  const P = MBOOK_ZONE_PRIZE(z), pool = all.filter(id => !D.monsters || D.monsters[id]), c = rwCard(pool.length ? pool : all, P.tier);
   pr.coins = (pr.coins || 0) + P.coins; pr.gold = (pr.gold || 0) + P.gold; game.pickup({ kind: 'card', item: c });
   game.toast(`MONSTER BOOK: ${ZONES[z].name} complete! All ${all.length} pages · +${P.coins} coins, +${P.gold} G, a ${rankLabel(c)} card`, '#ffd860');
   if (typeof SFX !== 'undefined' && SFX.smite) SFX.smite();

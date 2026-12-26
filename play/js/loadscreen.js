@@ -37,6 +37,7 @@
       const q = new URLSearchParams(location.search), c = JSON.parse(sessionStorage.getItem('zch_cross') || 'null');
       sessionStorage.removeItem('zch_cross');
       if (!c || !(Date.now() - c.at < 120000)) return null;
+      if (c.v && ((c.d === 'in' && q.get('visit') === '1') || (c.d === 'home' && q.get('visback') === '1'))) return c;
       if ((c.d === 'in' && q.get('inv') === '1') || (c.d === 'home' && q.get('invback') === '1')) return c;
     } catch (e) {}
     return null;
@@ -44,11 +45,12 @@
   const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
   const crossWho = CROSS ? String(CROSS.name || 'a hunter').slice(0, 24) : '';
   const crossSub = !CROSS ? '' : CROSS.d === 'in' ? `INTO ${crossWho.toUpperCase()}'S WORLD${CROSS.lv ? ' · LV ' + (+CROSS.lv || '?') : ''}`
+    : CROSS.v ? String(CROSS.why || 'WELCOME BACK').slice(0, 60).toUpperCase()
     : CROSS.won ? `YOU WON${CROSS.why ? ' · ' + String(CROSS.why).slice(0, 40).toUpperCase() : ''}`
     : CROSS.none ? (CROSS.why ? String(CROSS.why).slice(0, 48).toUpperCase() : 'NOTHING WON OR LOST')
     : `THE HUNT IS OVER${CROSS.why ? ' · ' + String(CROSS.why).slice(0, 40).toUpperCase() : ''}`;
   const crossSteps = !CROSS ? null : CROSS.d === 'in' ? ['Opening the way', 'Loading', `Building ${crossWho}'s world`, 'Arriving']
-    : ['Leaving the hunt', 'Loading', 'Building your world', 'Arriving home'];
+    : [CROSS.v ? 'Saying goodbye' : 'Leaving the hunt', 'Loading', 'Building your world', 'Arriving home'];
   const css = `
   #ls { position: fixed; inset: 0; z-index: 50; overflow: hidden; font-family: 'Fredoka', Tahoma, Verdana, sans-serif; transition: opacity 0.45s;
     background: radial-gradient(ellipse at 50% 42%, #241d44 0%, #120e26 55%, #06050c 100%); }
@@ -117,12 +119,20 @@
   #ls-tip .st.on { color: #ffd27a; font-weight: 700; }
   #ls-tip .st.done { color: #ffb0a0; }
   #ls-tip .dot { color: #7a5a58; margin: 0 6px; }`;
-  const st = document.createElement('style'); st.textContent = css + (CROSS ? cssCross : ''); document.head.appendChild(st);
+  // (a friendly visit, visit.js: the same screen in sky blue instead of the invasion's red)
+  const cssVisit = `
+  #ls-red { background: radial-gradient(ellipse at 50% 45%, rgba(60,130,190,0.30) 0%, rgba(30,70,120,0.16) 40%, rgba(0,0,0,0) 75%); }
+  #ls.cross #ls-title { color: #a8e0ff; text-shadow: 0 2px 0 #123a5a, 0 3px 8px rgba(0,0,0,0.75); }
+  #ls.cross #ls-sub { color: #e4f4ff; }
+  #ls.cross #ls-tip { color: #b4c4d0; }
+  #ls-tip .st.done { color: #a8d8f0; }
+  #ls-tip .dot { color: #587088; }`;
+  const st = document.createElement('style'); st.textContent = css + (CROSS ? cssCross + (CROSS.v ? cssVisit : '') : ''); document.head.appendChild(st);
   try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => document.fonts.add(f)).catch(() => {}); } catch (e) {}
   const ls = document.createElement('div'); ls.id = 'ls';
   if (CROSS) ls.className = 'cross';
   ls.innerHTML = `<div id="ls-cards"></div><div id="ls-veil"></div><div id="ls-hex"></div><canvas id="ls-motes"></canvas>
-    ${CROSS ? '<div id="ls-red"></div>' : ''}<div id="ls-mid"><div id="ls-title">${CROSS ? (CROSS.d === 'in' ? 'CROSSING WORLDS' : 'RETURNING HOME') : 'ZENONIA'}</div><div id="ls-sub">${CROSS ? esc(crossSub) : 'CARD HUNTERS'}</div>
+    ${CROSS ? '<div id="ls-red"></div>' : ''}<div id="ls-mid"><div id="ls-title">${CROSS ? (CROSS.v && CROSS.d === 'in' ? 'VISITING' : CROSS.d === 'in' ? 'CROSSING WORLDS' : 'RETURNING HOME') : 'ZENONIA'}</div><div id="ls-sub">${CROSS ? esc(crossSub) : 'CARD HUNTERS'}</div>
       <div id="ls-art"><div id="ls-planet"><img id="ls-globe" src="assets/rank_globe.png" alt="" draggable="false"><canvas id="ls-life" width="320" height="310"></canvas></div><div id="ls-beam"></div><img id="ls-base" src="assets/rank_pedestal.png" alt=""><img id="ls-hero" alt=""><canvas id="ls-orb"></canvas></div>
       <div id="ls-status"></div><div id="ls-tip"></div></div>
     <div id="ls-pop"><div class="box"><img id="ls-popImg" alt=""><div class="txt"><div class="name" id="ls-popName"></div><div class="meta" id="ls-popMeta"></div>

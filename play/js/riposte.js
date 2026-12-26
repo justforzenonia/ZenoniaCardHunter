@@ -101,7 +101,9 @@ function drawPaybacks(game, now) {
   const Z = w.zoom || ZOOM;
   w.paybacks = w.paybacks.filter(P => now - P.t0 < F.ms);
   for (const P of w.paybacks) {
-    const t = now - P.t0, sx = (P.x - w.cam.x) * Z, sy = Math.max(40, (P.y - w.cam.y) * Z - 8 - 6 * (t / F.ms)), out = Math.max(0, (t - (F.ms - F.out)) / F.out);
+    // (lag report AUWS5D, 2026-12-26: a counter made after this frame's clock was read is a hair in the future: its rings came out
+    // smaller than nothing, and the rest of that frame was lost)
+    const t = Math.max(0, now - P.t0), sx = (P.x - w.cam.x) * Z, sy = Math.max(40, (P.y - w.cam.y) * Z - 8 - 6 * (t / F.ms)), out = Math.max(0, (t - (F.ms - F.out)) / F.out);
     ctx.save(); ctx.globalAlpha = 1 - out;
     ctx.save(); ctx.globalCompositeOperation = 'lighter';
     if (t < 300) {   // one faint ring opening out as it appears

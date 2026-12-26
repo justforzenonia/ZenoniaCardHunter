@@ -202,10 +202,39 @@ function wikiStart() {
   // ---------------------------------------------------------------- CARDS
   const PAGE = 96;
   let lastList = null;
+  // WHAT A CARD DOES, for searching (2026-12-26): the sentences of its own info page, without the ones every card has (its opening
+  // line, power and cooldown, the combo tip, the rank). The spell's own words and the passive count before its twist and element.
+  const cardDoes = c => c.does || (c.does = (() => {
+    const out = [[], []]; let part = '';
+    for (const l of c.lines || []) {
+      if (l.b) { part = /^SPELL/.test(l.s) ? 'spell' : /^PASSIVE/.test(l.s) ? 'passive' : ''; continue; }
+      if (!part || /^Power \d|^Cast it right after/.test(l.s)) continue;
+      out[/^(Twist|Element)\b/.test(l.s) ? 1 : 0].push(l.s.replace(/^◆ /, ''));
+    }
+    return out;
+  })());
+  // how well a card matches: 0 its name, 1 its spell, passive, kind or element, 2 what it does, 3 its twist or element bonus, 9 not at all;
+  // and for 2 and 3 the sentence that matched, to show under the card
+  function cardHit(c, q) {
+    const has = (t, w) => t.toLowerCase().includes(w), ws = q.split(/\s+/), all = t => t && ws.every(w => has(t, w));
+    if (all(c.name)) return [0];
+    if (all([c.name, c.spell, c.trait, KIND_ONE[c.kind], c.el && elName(c.el)].filter(Boolean).join(' '))) return [1];
+    const D = cardDoes(c); for (const k of [0, 1]) { const l = D[k].find(all); if (l) return [2 + k, l]; }
+    const every = [c.name, c.spell, c.trait, KIND_ONE[c.kind], c.el && elName(c.el), ...D[0], ...D[1]].filter(Boolean).join(' ');
+    return all(every) ? [3, [...D[0], ...D[1]].find(l => ws.some(w => has(l, w)))] : [9];
+  }
+  // the matching sentence, cut to the part around the word
+  function hitText(l, q) {
+    const w = q.split(/\s+/)[0]; let i = l.toLowerCase().indexOf(w); if (i < 0) i = 0;
+    let a = l.length > 84 ? Math.max(0, i - 34) : 0; if (a) a = l.indexOf(' ', a) + 1;
+    let z = l.length > 84 ? Math.min(l.length, a + 80) : l.length; if (z < l.length) z = Math.max(l.lastIndexOf(' ', z), i + w.length);
+    return (a ? '…' : '') + mark(l.slice(a, z), w) + (z < l.length ? '…' : '');
+  }
   function filterCards(p) {
     const q = (p.q || '').trim().toLowerCase();
-    let L = CARDS.filter(c => (!p.kind || c.kind === p.kind) && (!p.el || c.el === p.el) &&
-      (!q || [c.name, c.spell, c.trait, KIND_ONE[c.kind], c.el && elName(c.el)].some(s => s && s.toLowerCase().includes(q))));
+    let L = CARDS.filter(c => (!p.kind || c.kind === p.kind) && (!p.el || c.el === p.el));
+    if (q) L = L.map(c => [c, cardHit(c, q)]).filter(x => x[1][0] < 9).sort((a, b) => a[1][0] - b[1][0]).map(([c, h]) => { c.why = h[1] ? hitText(h[1], q) : null; return c; });   // (the best matches first; else the card book's order)
+    else L.forEach(c => { c.why = null; });
     if (p.sort === 'name') L = L.slice().sort((a, b) => a.name.localeCompare(b.name));
     return L;
   }
@@ -217,7 +246,7 @@ function wikiStart() {
       <p class="lead">Every card you can hold: ${num(CARDS.length)} of them, each with its spell, its passive and its words as the game writes them. Cards are shown at rank S. The twelve level cards have <a href="#level">their own cabinet</a>.</p>
       <div class="kinds" id="kinds" role="group" aria-label="Card kind">${[['', 'All', CARDS.length], ...KINDS.filter(([k]) => G.counts[k]).map(([k, n]) => [k, n, G.counts[k]])].map(([k, n, c]) => `<button type="button" data-k="${k}">${esc(n)}<span>${num(c)}</span></button>`).join('')}</div>
       <div class="filters">
-        <label>Search<input id="fq" type="search" placeholder="Name, spell, passive…" value="${esc(p.q || '')}" autocomplete="off"></label>
+        <label>Search<input id="fq" type="search" placeholder="Name, spell or what it does…" value="${esc(p.q || '')}" autocomplete="off"></label>
         <label>Kind<select id="fk"><option value="">All kinds</option>${KINDS.filter(([k]) => G.counts[k]).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select></label>
         <label>Element<select id="fe"><option value="">All elements</option>${els.map(e => `<option value="${e}">${esc(elName(e))}</option>`).join('')}</select></label>
         <label>Order<select id="fs"><option value="">Card book order</option><option value="name">Name, A to Z</option></select></label>
@@ -230,7 +259,7 @@ function wikiStart() {
     const draw = (keep) => {
       const L = filterCards(st); lastList = L.map(c => c.id);
       if (!keep) st.n = PAGE;
-      $('#grid').innerHTML = L.length ? L.slice(0, st.n).map(c => cardTile(c)).join('') : '<p class="empty">No card matches that. Try a shorter word, or clear the filters.</p>';
+      $('#grid').innerHTML = L.length ? L.slice(0, st.n).map(c => cardTile(c, c.why || undefined)).join('') : '<p class="empty">No card matches that. Try a shorter word, or clear the filters.</p>';
       $('#fcount').textContent = `${num(L.length)} / ${num(CARDS.length)} cards`;
       $('#fmore').parentNode.hidden = L.length <= st.n;
       $('#kinds').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.k === st.kind));
@@ -440,7 +469,7 @@ function wikiStart() {
 
   // ---------------------------------------------------------------- search
   const IDX = [];
-  CARDS.forEach(c => IDX.push({ g: 'Cards', t: c.name, s: [KIND_ONE[c.kind], c.spell, c.el && elName(c.el)].filter(Boolean).join(' · '), h: '#card/' + c.id, img: cardImg(c.id), x: [c.trait, c.passives && c.passives.map(p => p.name).join(' ')].join(' ') }));
+  CARDS.forEach(c => IDX.push({ g: 'Cards', t: c.name, s: [KIND_ONE[c.kind], c.spell, c.el && elName(c.el)].filter(Boolean).join(' · '), h: '#card/' + c.id, img: cardImg(c.id), x: [c.trait, c.passives && c.passives.map(p => p.name).join(' '), ...cardDoes(c)[0]].join(' ') }));
   LV.forEach(l => IDX.push({ g: 'Level cards', t: l.name, s: `Level card · ${l.spell || ''}`, h: '#level/' + l.theme, img: lvImg(l.theme), x: l.desc || '' }));
   HEROES.forEach(h => IDX.push({ g: 'Heroes', t: h.name, s: `Hero · ${h.title || h.weapon || ''}`, h: '#hero/' + h.i, x: h.blurb || '', img: h.card && BYID[h.card] ? cardImg(h.card) : null }));
   G.zones.forEach(Z => IDX.push({ g: 'World', t: Z.name, s: 'Zone · ' + Z.desc, h: '#monsters?z=' + Z.i, x: '' }));

@@ -137,7 +137,7 @@ function endDojoFight(game, w, won) {
   if (I > 0) {
     const first = !dojoBeaten(pr, I), gold = first ? Dj.gold : Math.round(Dj.gold * 0.15); (pr.dojos = pr.dojos || {})[I] = true;
     pr.gold = (pr.gold || 0) + gold;
-    if (first) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[I - 1].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[I - 1].ranks[1] + 1)) });
+    if (first) game.pickup({ kind: 'card', item: rwCard(ZONES[I - 1].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[I - 1].ranks[1] + 1)) });
     if (first && I === DOJO_KI) {
       chiUnlock(game);
       const dm = dialogMenu(Dj.label, 'Every master before me taught your hands. I will teach what moves them.', null);

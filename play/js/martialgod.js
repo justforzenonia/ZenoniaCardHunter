@@ -232,7 +232,7 @@ function omgFree(O) { for (const W of [O.world, window.GAME && GAME.world]) for 
 function omgPaid(game) {
   const pr = game.profile, S = omgOf(pr), got = [`+${OMG.coins} summon coins`, `+${OMG.rtok} R coins`];
   S.wins++; pr.coins = (pr.coins || 0) + OMG.coins; pr.rtok = (pr.rtok || 0) + OMG.rtok;
-  if (S.wins === 1 || Math.random() < OMG.cardAgain) { game.pickup({ kind: 'card', item: makeCard(OMG.sp, 9), force: true }); got.push('his card'); }
+  if (S.wins === 1 || Math.random() < OMG.cardAgain) { const own = S.wins === 1, c = own ? makeCard(OMG.sp, 9) : rwCard(null, 9); game.pickup({ kind: 'card', item: c, force: true }); got.push(own ? 'his card' : `${cardName(c)} (${RANKS[9]})`); }
   if (S.wins >= OMG.keyWins && !S.key) { S.key = true; S.on = true; got.push('the Crown Seal'); game.toast('Key item: the CROWN SEAL. While it is ON he stays away (bag, KEY page)', OMG.col); }
   if (typeof logAdd === 'function') logAdd(game, `${OMG.name} defeated (${S.wins})`, OMG.col);
   if (game.net && game.net.role === 'guest') { game.net.omgGot = got; game.net.profDirty = true; }

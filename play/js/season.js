@@ -73,7 +73,7 @@ function seasonPay(game, t) {
   if (R.gold) pr.gold = (pr.gold || 0) + R.gold;
   if (R.item) addItem(pr, R.item, 1);
   if (R.egg) giveDrakeEgg(game);
-  if (R.card != null) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id])), R.card) });
+  if (R.card != null) game.pickup({ kind: 'card', item: rwCard(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id]), R.card) });
 }
 function seasonClaim(game) {
   const pr = game.profile, S = seasonState(pr), top = seasonTier(S), from = S.got; if (top <= from) return 0;
@@ -114,7 +114,7 @@ function seasonHarvest(game, crop) {
 function seasonFestival(game, S) {
   if (!S.prize) return ''; const pr = game.profile, [, name, coins] = prizeGrade(S.prize.score), top = name === 'Golden';
   pr.coins = (pr.coins || 0) + coins;
-  if (top) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[storyZone(pr)].ranks[1] + 1)) });
+  if (top) game.pickup({ kind: 'card', item: rwCard(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[storyZone(pr)].ranks[1] + 1)) });
   return ` · Harvest Festival: ${prizeName(S.prize)} wins ${coins} coins${top ? ' and a card' : ''}`;
 }
 function seasonMenu() { return { type: 'season', t: 0 }; }

@@ -195,20 +195,29 @@ resetView();
 const IMGS = {}, IMG_STAMP = D.version + '_' + (window.ZCH_BUILD || Date.now());   // (by build id on the website and app, so the browser can keep them)
 // (the kind of picture by its first byte: FF a jpg, R (RIFF) a lossless WebP, else a png: tools/build_pack.py)
 const packBlob = P => { const b = ASSET_PACK.bytes.subarray(P[0], P[0] + P[1]); return new Blob([b], { type: b[0] === 0xff ? 'image/jpeg' : b[0] === 0x52 ? 'image/webp' : 'image/png' }); };
+// (js/boot.js, THE BEACH FIRST: a new player's pictures that are still on their way)
+const imgLate = src => { const A = window.ASSET_PACK, P = A && A.index[src]; return !!(P && A.have !== undefined && A.have >= 0 && P[0] + P[1] > A.have); };
 function img(src) {
   if (!src) return null;
   let i = IMGS[src];
   if (!i) {
     i = IMGS[src] = new Image(); i.tries = 0;
     i.addEventListener('error', () => { if (++i.tries < 6) setTimeout(() => { i.src = `${src}?v=${IMG_STAMP}&r=${i.tries}`; }, 300 * i.tries); });   // a dropped request tries again
-    const P = window.ASSET_PACK && ASSET_PACK.index[src];   // from the pack if it's in there (tools/build_pack.py)
+    if (imgLate(src)) {   // (it says "not loaded" until its bytes are in, so nothing keeps an empty copy of it)
+      Object.defineProperty(i, 'complete', { value: false, configurable: true });
+      ASSET_PACK.wait.push(() => { delete i.complete; imgFill(i, src); }); return i;
+    }
+    imgFill(i, src);
+  }
+  return i;
+}
+function imgFill(i, src) {
+    const P = window.ASSET_PACK && ASSET_PACK.have !== -1 && ASSET_PACK.index[src];   // from the pack if it's in there (tools/build_pack.py)
     if (!P && window.ZCH_LIVE) i.crossOrigin = 'anonymous';   // (the app running the website's game, boot.js: an image from the website, asked for so the canvas can still read its pixels)
     i.src = P ? URL.createObjectURL(packBlob(P)) : src + '?v=' + IMG_STAMP;
     // C7 (2026-11-27): a picture from the pack lets go of its blob address once it has loaded (or failed, and retries from the
     // server), so the blob's copy of its bytes can be freed; the loaded image itself stays usable for drawing and pixel reads
     if (P) { const url = i.src, drop = () => { i.removeEventListener('load', drop); i.removeEventListener('error', drop); URL.revokeObjectURL(url); }; i.addEventListener('load', drop); i.addEventListener('error', drop); }
-  }
-  return i;
 }
 const PRELOAD_MAX = 40000;
 function preloadAll() {
@@ -231,6 +240,7 @@ function preloadAll() {
   // (the effect sheets first: casts happen in everyday play, raids less often)
   const FXS = ['assets/level_fx.png', 'assets/hollow_fx.png', 'assets/extra_fx.png', 'assets/spellcraft.png', 'assets/fx_skill.png'];
   for (const f of FXS.slice().reverse()) { const k = later.indexOf(f); if (k >= 0) later.splice(k, 1); later.unshift(f); }
+  { const q = [...new Set(srcs.filter(imgLate))]; if (q.length) { for (let k = srcs.length - 1; k >= 0; k--) if (imgLate(srcs[k])) srcs.splice(k, 1); later.push(...q); } }   // (a new player: these come behind the title)
   const warm = () => { const s = later.shift(); if (!s) return; const i = img(s), go = () => setTimeout(warm, 1200); if (i.complete && i.naturalWidth) go(); else { i.addEventListener('load', go, { once: true }); i.addEventListener('error', go, { once: true }); } };
   setTimeout(warm, 8000);
   const status = document.getElementById('load'), head = status ? status.textContent.split(' (')[0] : ''; let done = 0;
@@ -922,6 +932,8 @@ const SFX = (() => {
       // body thump that falls a long way and rings longer, a wooden knock and a crunchy mid burst; big blows and criticals add a low
       // kick that you feel. Pitch still varies per hit; the Effects volume in Settings sets it all)
       if (!ok('hit', wav.hit1 ? 45 : 30)) return;
+      // (2026-12-26: a soft low thump under the original's own sound, a little deeper for a big blow: hitfeel.js)
+      if (wav.hit1 && !o.hurtPlayer) { const d = o.big || o.crit; tone('sine', d ? 110 : 130, 48, d ? 0.22 : 0.15, d ? 0.34 : 0.22); }
       if (o.hurtPlayer ? play('hurt', 0.75) : o.crit ? play('crit', 0.95) : o.magic ? play('magic', 0.7) : o.big ? play('heavy', 0.85) : play(pick(['hit1', 'hit2', 'hit3']), 0.8)) { if (o.big && !o.crit) heavyAt = performance.now(); return; }
       const p = o.hurtPlayer ? 0.7 : 1, v = rand(0.92, 1.08);
       noise(0.022, 'highpass', 4200, 2200, 0.55 * p, 0.8);

@@ -495,7 +495,7 @@ function cardName(c) {
   return SPECIES[c.sp].name;
 }
 function cardPassives(c) {
-  if (c.fusion) return c.fusion.flatMap(cardPassives);   // a fused card carries every passive of the cards merged into it, at full strength
+  if (c.fusion) return fuseInside(c).flatMap(x => cardPassives(x));   // a fused card carries every passive of the cards merged into it, at full strength
   if (SPECIES[c.sp].sigs) return SPECIES[c.sp].sigs.map(([id, trait]) => ({ id, tier: c.tier, mul: c.sun ? 1.25 : 1, trait }));   // (the Ki Bomb carries five)
   return [{ id: SPECIES[c.sp].sig, tier: c.tier, mul: c.sun ? 1.25 : 1, trait: SPECIES[c.sp].trait, note: SPECIES[c.sp].note }];   // (c.sun: a Sunforged card, trials.js)
 }
@@ -536,7 +536,18 @@ function fuseCards(cards) {
   const name = `${prefixes[(cards.length - 2) * 2 + (tier >= 6 ? 1 : 0)] || 'Chimera'} ${parts.join('-')}`;
   return { uid: uid(), fusion: cards.map(c => JSON.parse(JSON.stringify(c))), tier, name };
 }
-function fusionSpells(c) { return c.fusion.flatMap(x => x.fusion ? fusionSpells(x) : [cardSpell(x)]); }
+// (2026-12-26, the user: SSS+ "makes them stronger") A fusion ascended at the Raid Trader (raidtrader.js) counts every card inside it as SSS+:
+// power, spell effects and passives. It is known by its rank: SSS+ although its cards alone would not have made it so (fuseCards). The
+// cards kept inside don't change, level cards follow their own level, and cards ascended before this day gain it too.
+const fuseAscended = c => !!(c && c.fusion && c.tier === 9 && Math.max(...c.fusion.map(x => x.tier || 0)) + (c.fusion.length >= 3 ? 1 : 0) < 9);
+const FUSE_UP = new WeakMap();   // (each inner card's SSS+ copy, made once: fusionPower runs every frame)
+function fuseLift(x) {
+  if (x.fusion) { let u = FUSE_UP.get(x); if (!u) FUSE_UP.set(x, u = { ...x, tier: 9, fusion: x.fusion.map(fuseLift) }); return u; }
+  if (x.hl || (x.tier || 0) >= 9) return x;
+  let u = FUSE_UP.get(x); if (!u) FUSE_UP.set(x, u = { ...x, tier: 9 }); return u;
+}
+const fuseInside = c => (fuseAscended(c) ? c.fusion.map(fuseLift) : c.fusion);
+function fusionSpells(c) { return fuseInside(c).flatMap(x => x.fusion ? fusionSpells(x) : [cardSpell(x)]); }
 function fusionPower(c) {
   const sum = fusionSpells(c).reduce((s, sp) => s + sp.power, 0);
   return Math.round(sum * (c.fusion.length >= 3 ? 2.2 : 1.5));
@@ -723,7 +734,8 @@ function gearLines(g) {
 // ---------- levels ----------
 const MAX_LV = 101;   // (2026-11-26: was 99; the user: "make the level limit 100"; 2026-12-13: 101, REGRESSION, regression.js)
 // (REGRESSION: a hero who went back to level 1 needs twice the EXP for every level: regExpMul, regression.js)
-const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5) * (typeof regExpMul === 'function' ? regExpMul() : 1));
+// (2026-12-26, the 30 minute list R14: levels 1 to 9 need less, so the first ten minutes bring several)
+const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5) * (lv < 6 ? 0.6 : lv < 10 ? 0.8 : 1) * (typeof regExpMul === 'function' ? regExpMul() : 1));
 // REGRESSION (regression.js): a hero who walked through the gate at level 101 keeps the stats of those levels: pr.regress.keep
 // levels count for HP / MP / ATK growth and stat points on top of the level they are now. lvPeak: the highest level they have
 // stood at (for the things that ask whether you ever reached the top: the rank line, the Star card's path).
@@ -1418,34 +1430,35 @@ function drawSlash(g, s) {
     g.globalAlpha = 1 - k / 0.45; g.fillStyle = rg; g.beginPath(); g.arc(0, 0, c, 0, Math.PI * 2); g.fill();
     g.restore();
   }
-  // slash streak: diagonal across the target, swept in the attack direction
-  if (k < 0.6) {
-    const sk = k / 0.6, len = (big ? 40 : 30) *(0.6 + 0.4 * Math.min(1, sk * 3));
-    g.save(); g.rotate(ang + Math.PI / 2 + 0.6 * (s.rot > 1.5 ? 1 : -1));
-    const thick = (big ? 6 : 4.5) * (1 - sk);
-    const off = (sk - 0.3) * 6;
-    g.translate(off, 0);
-    g.globalAlpha = 1 - sk * 0.7;
-    g.fillStyle = s.col;
-    g.beginPath(); g.moveTo(0, -len / 2); g.quadraticCurveTo(thick * 1.6, 0, 0, len / 2); g.quadraticCurveTo(thick * 0.4, 0, 0, -len / 2); g.fill();
-    g.fillStyle = '#ffffff';
-    g.beginPath(); g.moveTo(0, -len / 2 + 2); g.quadraticCurveTo(thick * 0.9, 0, 0, len / 2 - 2); g.quadraticCurveTo(thick * 0.2, 0, 0, -len / 2 + 2); g.fill();
-    g.restore();
-  }
   // shockwave ring
   g.globalAlpha = (1 - k) * 0.9;
   g.strokeStyle = s.col; g.lineWidth = (big ? 2.4 : 1.6) * (1 - k) + 0.5;
   g.beginPath(); g.ellipse(0, 0, R * e, R * e * 0.7, 0, 0, Math.PI * 2); g.stroke();
   // 4-point flare with dark edge
   const fk = k < 0.2 ? k / 0.2 : 1 - (k - 0.2) / 0.8;
-  const fl = (big ? 20 : 14) * fk;
+  const fl = (big ? 11 : 7) * fk;   // (smaller since 2026-12-26: the cut is the main thing)
   if (fl > 0.5) {
     g.rotate(s.rot);
     g.globalAlpha = 1;
     const star = (len, wid) => { g.beginPath(); g.moveTo(0, -len); g.lineTo(wid, -wid); g.lineTo(len * 0.75, 0); g.lineTo(wid, wid); g.lineTo(0, len); g.lineTo(-wid, wid); g.lineTo(-len * 0.75, 0); g.lineTo(-wid, -wid); g.closePath(); };
     g.fillStyle = s.col; star(fl, fl * 0.2); g.fill();
     g.strokeStyle = 'rgba(60,20,0,0.35)'; g.lineWidth = 0.6; g.stroke();
-    g.fillStyle = '#ffffff'; star(fl * 0.6, fl * 0.12); g.fill();
+    g.fillStyle = '#ffffff'; star(fl * 0.6, fl * 0.12); g.fill(); g.rotate(-s.rot);
+  }
+  // the cut, over everything else: diagonal across the target, swept in the attack direction
+  if (k < 0.6) {
+    // (2026-12-26: a crisp cut in whole pixels, white with a rim in the blow's colour; it runs across the foe, then closes behind itself. hitfeel.js)
+    const sk = k / 0.6, L = big ? 21 : 15, a2 = ang + Math.PI / 2 + 0.6 * (s.rot > 1.5 ? 1 : -1), cx = Math.cos(a2 + Math.PI / 2), cy = Math.sin(a2 + Math.PI / 2), to = Math.min(1, sk / 0.35), from = Math.max(0, (sk - 0.4) / 0.6), wide = Math.abs(cx) > Math.abs(cy);
+    g.save(); g.translate(Math.cos(ang) * 5, Math.sin(ang) * 3); g.globalAlpha = 1;   // (over the foe's middle: the spark sits on its near side)
+    for (const rim of [2, 0]) {
+      g.fillStyle = rim ? s.rim || (s.rim = /^#[0-9a-f]{6}$/i.test(s.col) ? dmgMix(s.col, -0.6) : s.col) : '#ffffff';
+      for (let i = -L; i <= L; i++) {
+        const u = (i + L) / (2 * L); if (u > to || u < from) continue;
+        const th = Math.max(1, Math.round((1 - Math.abs(i) / L) * (big ? 4 : 3))) + rim, x = Math.round(cx * i), y = Math.round(cy * i), h = th >> 1;
+        if (wide) g.fillRect(x, y - h, 1, th); else g.fillRect(x - h, y, th, 1);
+      }
+    }
+    g.restore();
   }
   g.restore();
 }
@@ -1580,11 +1593,15 @@ function fitAnim(a, name, ms, loop = false) {
   if (ms > 0 && L > ms) a.animMul = L / ms;
 }
 // how long a hero's spell cast lasts: the cast animation's own length, at least the old 260 ms and at most 450 ms
-const CAST_FIT = { min: 260, max: 450, dash: 480 };
+// (2026-12-26, the user: "when i turn using my card it feels like its x2 speed", BUILD IT: the longest casts, Lu's, Morpice's and
+// Daza's, played about twice as fast as drawn to fit those 450 ms; now none plays faster than CAST_FIT.fast, it lasts longer instead)
+const CAST_FIT = { min: 260, max: 450, dash: 480, fast: 1.3 };
+// how long a move of this animation lasts: its own length, within lo and hi ms, and never squeezed more than CAST_FIT.fast
+function castFit(a, name, lo, hi) { const L = animLen(a, name); return Math.max(lo, Math.min(hi, L), L / CAST_FIT.fast); }
 // a dash card's swing: the hero's third combo swing, whole, over the dash (at least CAST_FIT.dash ms so a long swing isn't a blur)
 function dashSwing(a) {
   if (a.kind !== 'player') { setAnim(a, 'attack'); return; }
-  a.castLen = Math.max(a.castLen || 0, CAST_FIT.dash); fitAnim(a, 'atk3', a.castLen);
+  a.animMul = 1; a.castLen = Math.max(a.castLen || 0, castFit(a, 'atk3', CAST_FIT.dash, CAST_FIT.dash)); fitAnim(a, 'atk3', a.castLen);
 }
 function animLen(a, name = a.anim) { return seqDur(animSeq(a, name), animSpeed(a)); }
 function animDone(a) { return !a.loop && a.t >= animLen(a); }
@@ -1763,7 +1780,7 @@ function dealDamage(world, att, def, opts) {
   if (def.exhausted > 0) dmg *= 1 + LAYER.exhaust;     // exhausted afterwards: +100% damage taken
   if (att.hp < att.maxHp * 0.3) dmg *= 1 + (AP.last || 0) / 100;
   let crit = false;
-  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0)) { dmg *= 2; crit = true; }
+  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { dmg *= 2; crit = true; }
   if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', crit ? dmg / 2 : dmg, att);   // the heat is on: every cut burns
   if (def.status.crack) dmg *= 1.25;
   dmg *= 1 - (P.hide || 0) / 100;
@@ -1819,12 +1836,12 @@ function dealDamage(world, att, def, opts) {
     }
   }
   const asc = att.kind === 'player' && att.transcend > 0;   // ascended: numbers come out huge and gold; hits the hero takes show in soft red, so taken and dealt read apart
-  floatText(world, def.x, def.y - (def.h || 26) * (def.scale || 1) * 0.55 - def.z, crit && !opts.plain ? dmg + '!' : String(dmg),   /* (from the middle of the body, clear of the health capsule above the head: world.js) */   // (plain: no "!" on a crit — the layer swords' small chip hits)
- def.kind === 'player' && att.kind !== 'player' ? (crit ? '#ff5a6a' : '#ff8a8a') : asc ? (crit ? '#ffffff' : '#fff0a0') : crit ? '#ffd23f' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : '#fff', asc ? (crit ? 18 : opts.echo ? 11 : 14) : crit ? 13 : 10);
-  if (crit && !opts.plain && typeof dmgWord === 'function') dmgWord(world, att, def, dmg);   // (DAMAGE on the biggest: dmgfont.js)
+  floatText(world, def.x, hitNumY(def), crit && !opts.plain ? dmg + '!' : String(dmg),   /* (over the head and its health capsule; a tall foe: from the middle of the body, hitfeel.js) */   // (plain: no "!" on a crit — the layer swords' small chip hits)
+ def.kind === 'player' && att.kind !== 'player' ? (crit ? '#ff5a6a' : '#ff8a8a') : crit ? '#ffd23f' : asc ? '#fff0a0' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : '#fff', asc ? (crit ? 18 : opts.echo ? 11 : 14) : crit ? 13 : 10);
+  const slam = crit && !opts.plain && typeof dmgWord === 'function' && dmgWord(world, att, def, dmg);   // (a critical says DAMAGE: dmgfont.js)
   def.flashT = 90;
   const HL = att.kind === 'player' && !opts.spell ? heroLayer(att) : null;   // (a hero's blows spark in their Layer's colours)
-  const hitCol = HL ? (crit ? HL.inner : HL.bloom) : opts.fist && !crit ? '#ffd27a' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : crit ? '#ff5a3a' : '#ffa632';
+  const hitCol = HL ? (crit ? HL.inner : HL.bloom) : opts.fist && !crit ? '#ffd27a' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : crit ? '#ffb81e' : '#ffa632';
   const big = !!opts.launch || crit;
   // the spark sits on the foe's near side, at most 6 px off its middle (a caster far away used to leave it hanging in the air);
   // a thrown weapon can say where it struck (opts.hitAt: {x, y, dx, dy})
@@ -1860,7 +1877,8 @@ function dealDamage(world, att, def, opts) {
   if (att !== def) fightSfx(world, def, 'ouch');
   if (typeof gearWear === 'function') gearWear(world, att, def, dmg);   // gear wears down in fights (durability.js)
   if (def.kind === 'player' && dmg > def.maxHp * 0.06) world.flash = { t: 0, dur: 160, col: '#ff2a2a' };
-  react(world, att, def, opts);
+  react(world, att, def, opts); hitFeel(world, att, def, opts);   // (the jolt, the dust and the last flight: hitfeel.js)
+  if (slam && def.kind === 'monster' && !def.boss && !def.miniBoss && !def.heavy && def.state === 'hurt') { def.vx *= DMGF.push; def.vy *= DMGF.push; }   // (a DAMAGE hit pushes a small foe a little further: dmgfont.js)
   if (def.boss && def.kind === 'monster' && def.hp > 0) bossComboBreak(world, att, def);
   if (asc && !opts.echo && lsk(att, 'ascend')) ascendedImpact(world, att, def, opts);
   if (def.hp <= 0 && def.kind === 'monster' && att.team !== def.team) {   // the killing blow lands heavier
@@ -2167,7 +2185,7 @@ function speedOf(a) {
   if (a.transcend > 0) s *= layerBoost(a);
   if (a.meal && a.meal.speed) s *= a.meal.speed;
   if (a.devSpeed) s *= a.devSpeed;   // OmegaKingX's developer speed
-  if (a.driving) s *= VEH.speed;   // at the wheel (vehicles.js)
+  if (a.driving) s *= VEH.speed * RUN.mul;   // at the wheel (vehicles.js)
   if (a.weedsT > 0) s *= WEEDS.haste;
   if (a.spellHasteT > 0) s *= 1.25;   // a Haste skill
   if (a.status.slow) s *= 0.6;
@@ -2220,7 +2238,7 @@ function playerFree(world, a, dt, input) {
     a.dir = input.mx ? (input.mx > 0 ? 1 : 3) : (input.my > 0 ? 2 : 0);
     a.moveT = (a.moveT || 0) + dt;
     a.running = a.moveT > RUN.after;
-    const n = Math.hypot(input.mx, input.my), sp = speedOf(a) * (a.running ? RUN.mul : 1) * dt / 1000;
+    const n = Math.hypot(input.mx, input.my), sp = speedOf(a) * (a.running && !a.driving ? RUN.mul : 1) * dt / 1000;   // (a car has its one top speed, no second kick after 0.7 s: speedOf)
     moveBy(world, a, input.mx / n * sp, input.my / n * sp);
     setAnim(a, 'walk', true);
     if (a.running) {
@@ -2417,7 +2435,7 @@ function kill(world, a) {
     return;
   }
   if (a.kind === 'monster') {
-    setAnim(a, 'die');
+    setAnim(a, 'die'); hitLand(world, a);
     if (a.passives.burst) {
       world.fx.push(fxAt(FX.EXPLODE + 2, a.x, a.y - 10, 1));
       for (const o of enemiesOf(world, a)) if (dist(a, o) < 46) dealDamage(world, a, o, { base: a.maxHp * a.passives.burst / 100 * 0.5, launch: 200, el: 'fire', spell: true });
@@ -2490,7 +2508,7 @@ function castSpell(world, a, sp, link, boost = 1) {
     if (along <= 0 || side > Math.max(26, along * 0.6)) a.dir = dirTo(dx, dy);
   }
   a.state = 'cast'; a.hitLanded = false;
-  if (a.kind === 'player') { setAnim(a, 'cast'); a.castLen = Math.min(CAST_FIT.max, Math.max(CAST_FIT.min, animLen(a, 'cast'))); fitAnim(a, 'cast', a.castLen); }   // (the whole cast, release pose included)
+  if (a.kind === 'player') { setAnim(a, 'cast'); a.castLen = castFit(a, 'cast', CAST_FIT.min, CAST_FIT.max); fitAnim(a, 'cast', a.castLen); }   // (the whole cast, release pose included)
   else { setAnim(a, 'attack'); a.castLen = 260; }
   if (boost === 1) world.spellName = { str: sp.name, col: ELEMENTS[el].col, t: 1200, team: a.team };
   if (a.kind === 'player' && !a.pet) {   // a hero's cast: a small sigil at the feet in their Layer's colours (the spell itself keeps its element)

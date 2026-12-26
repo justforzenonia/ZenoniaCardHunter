@@ -2586,6 +2586,7 @@ function drawActor(a, now, opts = {}) {
     ctx.translate((Math.floor(pn / 28) % 2 ? 1 : -1) * Math.min(2.2, 2.2 * k + 0.6), 0);
     ctx.translate(a.x, a.y); ctx.scale(1 + 0.08 * Math.min(1, k), 1 - 0.06 * Math.min(1, k)); ctx.translate(-a.x, -a.y);
   }
+  if (a.jolt) hitJoltDraw(a, pn);   // (hitfeel.js)
   ctx.globalAlpha = (blink ? 0.4 : 1) * (a.alpha ?? 1);
   const f = a.flashT > 0 ? 'brightness(3.2) saturate(0)' : actorFilter(a);
   if (f !== 'none') ctx.filter = f;
@@ -2643,6 +2644,7 @@ function drawActor(a, now, opts = {}) {
   if (a.say && window.GAME && GAME.world) (GAME.world.lateDraw = GAME.world.lateDraw || []).push(() => drawFolkSay(a, y));   // (over the night's tint)
   const qm = a.kind === 'npc' && window.GAME && GAME.scene === 'world' && questMarkNpc(GAME, a);
   if (qm && !(window.GAME && GAME.world && GAME.world.storyGoal && Math.hypot(GAME.world.storyGoal.x - a.x, GAME.world.storyGoal.y - a.y) < 40)) drawQuestMark(a.x, y - QMARK.npcTop, now);   // (the story's goal wears the star instead)
+  else if ((a.marker || a.netWho === 'h') && typeof visOver === 'function' && visOver(a, y)) {}
   else if (a.marker) { ctx.fillStyle = a.marker; ctx.beginPath(); ctx.moveTo(a.x - 3, y - 42); ctx.lineTo(a.x + 3, y - 42); ctx.lineTo(a.x, y - 38); ctx.fill(); }
   if (a.kind === 'player' && typeof pearlOverHead === 'function') pearlOverHead(a, y);   // a regressed hero's pearl name (pearl.js)
 }
@@ -3657,6 +3659,7 @@ function drawNameplate(a, y, now) {
   // a hit (its health went down since the last look): the bar flashes white and bounces, popping back in if it had faded
   if (a.hpSeen == null) a.hpSeen = a.hp;
   if (a.hp < a.hpSeen - 0.01) { if (a.hpShow == null || !(a.plateA > 0)) a.hpShow = clamp(a.hpSeen / a.maxHp, 0, 1); a.plateWasHidden = !(a.plateA > 0.3); a.hitAt = now; if (!ally && window.GAME) GAME.plateTarget = a; }   // (the latest monster hit is the target: only it shows its full name)
+  if (!ally && a.hp < a.hpSeen - 0.01) hitBit(a, clamp(a.hp / a.maxHp, 0, 1), clamp(a.hpSeen / a.maxHp, 0, 1), now);   // (the health it lost breaks off: hitfeel.js)
   a.hpSeen = a.hp;
   // IDLE BARS FADE: a monster's bar stays for a while after its last hit, then fades; one close to your hero keeps a soft
   // bar, so a fight only shows the bars that matter. Bosses and allies always show theirs.
@@ -3682,19 +3685,18 @@ function drawNameplate(a, y, now) {
   if (boss) text(a.guardian != null ? 'GUARDIAN' : a.alphaKey ? 'ALPHA' : a.miniBoss ? 'MINI BOSS' : 'BOSS', x + 2, top - 10.5, a.alphaKey ? ALPHA.col : '#ffd24a', 5, 'left');
   // the label: only the monster you hit last (and bosses, allies) shows a line above its bar, rank then name; the others keep just the bar
   const tgt = ally || boss || !window.GAME || GAME.plateTarget === a, rcol = rc === 'rainbow' ? '#ffffff' : rc;
-  if (tgt) { const tw = textW(rk ? rk + ' ' : '', fs) + textW(name, fs); let lx = a.x - tw / 2; if (rk) { text(rk, lx, top - 3.5, rcol, fs, 'left'); lx += textW(rk + ' ', fs); } text(name, lx, top - 3.5, ally ? '#c8ffd8' : '#fff4d8', fs, 'left'); }
+  a.plateName = null;   // (where its name is written: hud.js headIconSpot keeps your status icon off it)
+  if (tgt) { const tw = textW(rk ? rk + ' ' : '', fs) + textW(name, fs); let lx = a.x - tw / 2; a.plateName = { x: lx, y: top - 3.5, w: tw }; if (rk) { text(rk, lx, top - 3.5, rcol, fs, 'left'); lx += textW(rk + ' ', fs); } text(name, lx, top - 3.5, ally ? '#c8ffd8' : '#fff4d8', fs, 'left'); }
   // the capsule
   const k = clamp(a.hp / a.maxHp, 0, 1), dtr = Math.min(80, now - (a.hpTrailT || now)); a.hpTrailT = now;
-  const gh = hpGhost(a, 'ghPlate', k, now);   // the yellow chunk a hit leaves, which fades out
   if (!ally) drawStatusChips(a, x, top, H);
   ctx.fillStyle = 'rgba(20,8,16,0.35)'; pxRound(x + 1, top + 1, W, H, 2);   // (a soft drop shadow)
   ctx.fillStyle = a.lastStretch && !ally ? `rgba(255,${200 + Math.round(30 * Math.sin(now / 220))},80,1)` : B.line; pxRound(x, top, W, H, 2);   // (on its last stretch the pill's own outline glows gold, laststretch.js)
-  a.hpShow = a.hpShow == null || k > a.hpShow ? k : Math.max(k, a.hpShow - dtr * 0.004);   // (the health slides down over about a quarter-second)
-  const ix = x + 2, iy = top + 2, iw = W - 4, ih = H - 4, fw = Math.round(iw * a.hpShow), tw = ally || gh.a <= 0 ? fw : Math.max(fw, Math.round(iw * gh.v));
+  a.hpShow = !ally || a.hpShow == null || k > a.hpShow ? k : Math.max(k, a.hpShow - dtr * 0.004);   // (a friend's health slides down over about a quarter-second; a foe's breaks off at once)
+  const ix = x + 2, iy = top + 2, iw = W - 4, ih = H - 4, fw = Math.round(iw * a.hpShow);
   ctx.fillStyle = B.track; pxRound(ix, iy, iw, ih, 1);
   ctx.fillStyle = B.trackTop; ctx.fillRect(ix + 2, iy + 1, iw - 4, 1);
   ctx.save(); ctx.beginPath(); ctx.rect(ix, iy, iw, ih); ctx.clip();
-  if (tw > fw) { ctx.save(); ctx.beginPath(); ctx.rect(ix + fw, iy, tw - fw, ih); ctx.clip(); ctx.globalAlpha *= gh.a; ctx.fillStyle = B.trail; pxRound(ix, iy, iw, ih, 1); ctx.restore(); }
   if (fw > 0) {
     const blink = !ally && k < 0.25 && Math.floor(now / 160) % 2;
     ctx.save(); ctx.beginPath(); ctx.rect(ix, iy, fw, ih); ctx.clip();
@@ -3704,9 +3706,10 @@ function drawNameplate(a, y, now) {
     if (fw > 4) { ctx.fillStyle = B.shine; ctx.fillRect(ix + 2, iy + 1, fw - 4, 1); ctx.fillStyle = B.shine2; ctx.fillRect(ix + 2, iy + 2, Math.max(0, fw - 6), 1); }   // the glossy shine
     if (fw > 3) { ctx.fillStyle = '#ffffff'; ctx.fillRect(ix + 1, iy + 1, 1, 1); }   // a sparkle at its rounded start
   }
-  const fl = a.hitAt ? 1 - (now - a.hitAt) / B.flash : 0;
+  const fl = ally && a.hitAt ? 1 - (now - a.hitAt) / B.flash : 0;
   if (fl > 0) { ctx.fillStyle = `rgba(255,255,255,${0.85 * fl})`; pxRound(ix, iy, iw, ih, 1); }   // the hit flash
   ctx.restore();
+  if (!ally) hitBitsDraw(a, ix, iy, iw, ih, now);
   if (!ally && (a.fgRoll || a.fgUp > 0) && typeof FOEGUARD !== 'undefined' && !(a.fgBroken > 0)) {   // a shield-bearer's GUARD: a small blue capsule tucked under the health one, orange when nearly broken (foeguard.js)
     const g = clamp((a.fgSt ?? FOEGUARD.st) / FOEGUARD.st, 0, 1), gx = x + 3, gyy = top + H - 1, gW = W - 6, gH = 5, gi = gW - 2, gw = Math.round(gi * g);
     ctx.fillStyle = B.line; pxRound(gx, gyy, gW, gH, 1);
@@ -4159,8 +4162,11 @@ const mapBg = key => {
   if (MAP_BG[key]) return MAP_BG[key]; const c = renderMapBg(MAPS[key], key !== 'arena2', mapSoft(key)); if (waterRef() && (!map088(MAPS[key]) || BANK088.art)) MAP_BG[key] = c; return c;
 };   // (overworld maps: tiles only, see paintOverworld)   // (never cache before the tiles are ready)
 // a map drawn into the chunks that are painted on the CPU (chunkNeedsPixels) is kept on the CPU too (renderMapBg soft)
-const MAP_SOFT = {};
+const MAP_SOFT = {}; let MAP_SOFT_OW = null;
 function mapSoft(key) {
+  // (LAG REPORT 4UX4EW, 2026-12-26: on a phone whose graphics chip is behind, every draw-out of a map on the graphics card waited for it,
+  // up to 141 ms. Once that is seen (BG_JOB.cpu) the lands' maps are drawn by the processor, as the Verdant Fields' are: the same pixels)
+  if (BG_JOB.cpu) { if (!MAP_SOFT_OW) { MAP_SOFT_OW = new Set(); for (const r of REGIONS) for (const q of [r, ...(r.subs || [])]) MAP_SOFT_OW.add(q.map); } if (MAP_SOFT_OW.has(key)) return true; }
   if (key in MAP_SOFT) return MAP_SOFT[key];
   // (not before z2tint.js has loaded)
   if (typeof Z2TINT === 'undefined') return false;
@@ -4211,7 +4217,7 @@ function chunkCanvas(bg, ch) {
 // each step in one go, no one-pixel reads).
 // (lag: the usual time between frames now. Over struggle ms, lag report QHQ732 2026-12-25, only the ground next to the view is painted
 // ahead, and a step that ran long gives the game a quarter second before the next: such a step waited up to 0.5 s on the graphics chip)
-const BG_JOB = { lag: 16, struggle: 50, rest: 250, slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, last: null, syncs: 0, early: 0 };
+const BG_JOB = { cpu: false, lag: 16, struggle: 50, rest: 250, slice: 2.5, ahead: 2, aheadTouch: 3, px: 131072, dl: Infinity, last: null, syncs: 0, early: 0 };
 // PHONE FRAME WORK, ROUND 2 (2026-11-29; the user's phone, report PFY67D: 150 idle calls of 20-43 ms, the phone ~10-15x slower
 // than this PC at this work). STEPS SIZED BY THE DEVICE (bgTune): each kind of step whose size can be chosen (tiles of a map, the
 // ground's parts between two draw-outs, z2tint's bands, the bands put on the graphics card) measures how long it took (bgJobRun
@@ -4263,7 +4269,7 @@ function bgTuneNote(kind, units, ms) {
 const BG_MENU_FULL = new Set(['inv', 'invpact', 'fusion', 'custom', 'class', 'title', 'layerscene']);
 function bgMenuWait(bg, cam, vw) {
   if (!(window.GAME && GAME.menu) || !bg || !bg.chunks) return false;
-  if (BG_MENU_FULL.has(GAME.menu.type)) return true;
+  if (BG_MENU_FULL.has(GAME.menu.type) || GAME.scene === 'title') return true;
   const a = cam.x - vw / 2, b = cam.x + vw * 1.5;
   for (const ch of bg.chunks) if (!ch.c && ch.x < b && ch.x + ch.w > a) return false;
   return true;
@@ -4447,7 +4453,7 @@ function bgIdleAsk() { if (!BG_IDLE.id) BG_IDLE.id = requestIdleCallback(bgIdleP
 const bgShown = bg => !!bg && performance.now() - (bg.tendAt || 0) < 400;
 function tendChunks(bg, cam, vw) {
   const now = performance.now(), gap = now - (bg.tendAt || 0);
-  if (gap > 0 && gap < 1500) BG_JOB.lag += (gap - BG_JOB.lag) * 0.1;
+  if (gap > 0 && gap < 1500) { BG_JOB.lag += (gap - BG_JOB.lag) * 0.1; if (BG_JOB.lag > BG_JOB.struggle) BG_JOB.cpu = true; }
   bg.tendAt = now;
   const ahead = bgIdleNext(bg, cam, vw);
   if (ahead) {
@@ -5297,7 +5303,7 @@ function dropFadeK(d) { return d.age > DROP_LIFE.ms - DROP_LIFE.fade ? Math.max(
 const MAGNET = { r: 96, take: 16, speed: 140, accel: 900 };
 function collectDrops(game, w, dt) {
   const p0 = w.player; if (!p0) return;
-  const gs = game.net && game.net.role === 'host' ? w.actors.filter(a => a.netGid && !a.dead) : [];   // (online co-op: a friend's loot goes to them, net.js)
+  const gs = game.net && game.net.role === 'host' ? w.actors.filter(a => a.netGid && !a.dead && !(game.net.guests[a.netGid] || {}).vis) : [];   // (online co-op: a friend's loot goes to them, net.js)
   for (const d of w.drops) {
     if (!d.pulled && dropFades(d)) { d.age = (d.age || 0) + dt; if (d.age >= DROP_LIFE.ms) { d.taken = true; continue; } }   // (left lying too long: gone, D4 below)
     let p = p0; for (const g of gs) if (Math.hypot(g.x - d.x, g.y - d.y) < Math.hypot(p.x - d.x, p.y - d.y)) p = g;

@@ -17,7 +17,7 @@ const NPQ_KINDS = [
 ];
 // the host's contracts: three different ones, refilled as they finish
 function netPqFill(N) {
-  N.pq = N.pq || [];
+  N.pq = N.pq || []; if (N.visit) return;
   while (N.pq.length < NPQ.keep) {
     const free = NPQ_KINDS.filter(K => !N.pq.some(q => q.kind === K.kind)), K = pick(free.length ? free : NPQ_KINDS);
     N.pq.push({ id: (N.pqSeq = (N.pqSeq || 0) + 1), kind: K.kind, need: K.need, have: 0, text: K.text(K.need) });
@@ -50,10 +50,10 @@ function drawNetPq(game, w, now) {
   const N = game.net; if (!N) return;
   const list = N.role === 'host' ? (netGuestList(game).length ? N.pq || [] : []) : N.pqShown || []; if (!list.length) return;
   const bars = N.role === 'host' ? Math.max(0, netGuestList(game).length - 1) : w.actors.filter(a => a.kind === 'player' && a !== w.player && a.netWho && a.netWho !== 'h').length;
-  const x = VW - 112, y0 = 84 + bars * 16 + 4;
-  ctx.fillStyle = 'rgba(20,13,8,0.78)'; rrect(ctx, x, y0, 106, 12 + list.length * 11, 3); ctx.fill();
-  text('PARTY QUESTS', x + 53, y0 + 6, '#8fffd0', 6.5);
-  list.forEach((q, i) => { const y = y0 + 16 + i * 11, done = q.have >= q.need; text(q.text.length > 26 ? q.text.slice(0, 25) + '…' : q.text, x + 4, y, done ? '#8fffd0' : '#e8e2cf', 5.8, 'left'); text(`${q.have}/${q.need}`, x + 102, y, '#ffd27a', 5.8, 'right'); });
+  const W = N.visit || game.visGuest ? 134 : 106, x = VW - 6 - W, y0 = 84 + bars * 16 + 4;
+  ctx.fillStyle = 'rgba(20,13,8,0.78)'; rrect(ctx, x, y0, W, 12 + list.length * 11, 3); ctx.fill();
+  text(N.visit || game.visGuest ? 'TOGETHER' : 'PARTY QUESTS', x + W / 2, y0 + 6, '#8fffd0', 6.5);
+  list.forEach((q, i) => { const y = y0 + 16 + i * 11, done = q.have >= q.need; text(q.text.length > 26 ? q.text.slice(0, 25) + '…' : q.text, x + 4, y, done ? '#8fffd0' : '#e8e2cf', 5.8, 'left'); text(`${q.have}/${q.need}`, x + W - 4, y, '#ffd27a', 5.8, 'right'); });
 }
 
 // ---- SPECTATE: a downed guest's camera follows a living friend (main.js asks for the target)

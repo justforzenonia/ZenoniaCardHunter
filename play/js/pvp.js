@@ -92,6 +92,7 @@ function heroPedestal(cls, look, wlook, cx, cy, scale, now, col, dir = 2, anim =
 const HUB_OPTS = [
   { id: 'ranked', title: 'RANKED ARENA', sub: 'Climb ten leagues · win coins, cards and gear', icon: '⚔', col: '#ffd23f' },
   { id: 'online', title: 'ONLINE CO-OP', sub: 'Up to four players · friends anywhere, or on your home network', icon: '⇄', col: '#8fd8ff' },
+  { id: 'wander', title: 'WANDER', sub: "Visit a random hunter's world", icon: '❀', col: '#8fd8ff' },   // (visit.js)
   { id: 'training', title: 'TRAINING', sub: 'A dummy that never falls · test your combos and damage', icon: '◎', col: '#7fc0ff' },
   { id: 'adventure', title: 'ADVENTURE', sub: 'Start at home in Hearthvale · farm, cook, then set out to hunt', icon: '✦', col: '#8fffb0' },
   { id: 'deck', title: 'DECK & GEAR', sub: 'Cards, spells, equipment, stats and Layer element', icon: '❖', col: '#e0b0ff' },
@@ -99,6 +100,7 @@ const HUB_OPTS = [
   { id: 'quit', title: 'SAVE & EXIT', sub: 'Back to the title screen', icon: '◀', col: '#c9c1a8' },
 ];
 // a hub tile title's width (gold lettering is drawn with 1 px between letters) and the largest size, down to 7, that fits avail
+const HUB_SHORT = { ranked: 'Climb ten leagues', online: '4 hunters · 1 boss', wander: 'Visit a random world', training: 'Practice · the Dojo' };
 function hubTitleW(s, size, gold) { return gold ? goldTextW(s, size) + Math.max(0, String(s).length - 1) : textW(s, size); }
 function hubTitleFit(s, size, avail, gold) { let fs = size; while (fs > 7 && hubTitleW(s, fs, gold) > avail) fs -= 0.5; return fs; }
 // a tile title from its left edge x: shrunk to fit, and if it is still too wide at 7 (Large text, a long translation) squeezed
@@ -114,6 +116,7 @@ function hubChoose(game, id) {
   const pr = game.profile;
   if (id === 'ranked') game.openMenu(vsMenu(game));
   else if (id === 'online') game.openMenu(netMenu());   // (net.js)
+  else if (id === 'wander') game.openMenu(wanderMenu());   // (visit.js)
   else if (id === 'training') { game.closeMenu(); game.goTraining(); }   // (training.js)
   else if (id === 'adventure') { game.closeMenu(); game.goAdventure(); }
   else if (id === 'deck') game.openMenu(inventoryMenu(game));
@@ -127,7 +130,7 @@ function hubChoose(game, id) {
 // (2026-12-04, the user: INVADE "take same amount of size as adventure but at the bottom": the tiers were made shorter so a
 // fourth one, INVADE, as tall as ADVENTURE, fits under the bottom row (js/invasion.js INV_TILE); the news strip stays at 340)
 const HUB_L = { card: { x: 16, y: 46, w: 172, h: 284 }, right: { x: 200, w: 424 }, prim: { y: 46, h: 74 }, sec: { y: 128, h: 74 }, util: { y: 210, h: 42 }, gap: 8, news: 342 };
-const HUB_GRID = [['adventure'], ['ranked', 'online', 'training'], ['deck', 'summon', 'quit']];
+const HUB_GRID = [['adventure'], ['ranked', 'online', 'wander', 'training'], ['deck', 'summon', 'quit']];
 const HUB_BTN = i => {
   const id = HUB_OPTS[i].id, L = HUB_L, row = HUB_GRID.findIndex(r => r.includes(id)), col = HUB_GRID[row].indexOf(id), n = HUB_GRID[row].length;
   const band = [L.prim, L.sec, L.util][row], w = (L.right.w - L.gap * (n - 1)) / n;
@@ -248,8 +251,10 @@ function hubArt(o, T, on, locked, now, pr) {
   } else if (o.id === 'online') {   // three heroes side by side
     const fr = [8, 7, 3, 4, 10].filter(c => c !== pr.cls && CLASSES[c]);   // (two friends who look nothing alike: Morpice, Ecne, the Mage…)
     [[-26, fr[0]], [0, pr.cls], [26, fr[1]]].forEach(([dx, c], i) => { try { drawPlayerPreview(c, c === pr.cls ? pr.look : null, null, 'idle', 2, x + w - 34 + dx * 0.8, y + h - 6, 1.15, now + i * 300); } catch (e) {} });
+  } else if (o.id === 'wander') {   // the stone archway to other worlds
+    if (typeof visArch === 'function') visArch(x + w - 24, y + h - 5, now, 0.72);
   } else if (o.id === 'training') {   // the straw dummy, rocking gently
-    ctx.save(); ctx.translate(x + w - 30, y + h - 8); ctx.scale(1.5, 1.5); drawTrainingDummy({ x: 0, y: 0, label: '', wob: 120 + 100 * Math.sin(now / 700) }, now); ctx.restore();
+    const dk = w < 120 ? 1 : 1.5; ctx.save(); ctx.translate(x + w - (w < 120 ? 20 : 30), y + h - 8); ctx.scale(dk, dk); drawTrainingDummy({ x: 0, y: 0, label: '', wob: 120 + 100 * Math.sin(now / 700) }, now); ctx.restore();
   } else if (o.id === 'deck') {   // a fan of your best cards
     const top = (pr.cards || []).slice().sort((p, q) => (q.tier || 0) - (p.tier || 0)).slice(0, 3);
     top.forEach((c, i) => { ctx.save(); ctx.translate(x + w - 22 + (i - 1) * 7, y + h + 6); ctx.rotate((i - 1) * 0.22); try { drawCardFront(c, -9, -30, 18, 26, now, { small: true }); } catch (e) {} ctx.restore(); });   // (smaller and further right since the MARKET tile narrowed this row, 2026-11-19)
@@ -385,7 +390,7 @@ function hubTile(o, T, on, locked, now, pr) {
     if (on && !locked) hubTitle(o.title, x + 34, y + 18, 9.5, T.w - 34 - 8, true, hexA(o.col, 0.6));
     else hubTitle(o.title, x + 34, y + 18, 9, T.w - 34 - 8, false, dim || '#e8e2cf');
     // (a locked tile keeps three lines: its level plate sits on the fourth, 2026-11-30)
-    hubWrap(sub, 6.5, T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + Math.min(38, T.h - 42) + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
+    hubWrap(T.w < 120 && HUB_SHORT[o.id] ? HUB_SHORT[o.id] : sub, 6.5, T.w < 120 ? T.w - 56 : T.w - 84, locked ? 3 : 4).forEach((s, i) => text(s, x + 12, y + Math.min(38, T.h - 42) + i * 9, dim || (on ? '#f0ecff' : '#a8a08c'), 6.5, 'left', false));
   } else {   // a utility tile: slimmer, icon and title with the line under
     text(o.icon, x + 16, y + T.h / 2, ic, 13);
     if (on && !locked) hubTitle(o.title, x + 30, y + T.h / 2 - 8, 8.5, T.w - 30 - 7, true, hexA(o.col, 0.6));
@@ -533,7 +538,7 @@ function finishRanked(game, won) {
     pr.coins = (pr.coins || 0) + coins; rewards.push(`◆ +${coins} summon coins`);
     if (Math.random() < 0.45) {
       const mobs = SPECIES_IDS.filter(id => D.monsters[id]);
-      const c = makeCard(pick(mobs), Math.min(9, R.league + (Math.random() < 0.2 ? 1 : 0)));
+      const c = rwCard(mobs, Math.min(9, R.league + (Math.random() < 0.2 ? 1 : 0)));
       game.pickup({ kind: 'card', item: c }); rewards.push(`🂠 ${rankStr(c)} ${SPECIES[c.sp].name} card`);
     }
     if (Math.random() < 0.3) {

@@ -8,7 +8,7 @@ const PACHI = {
   screen: { x: 74, y: 32, w: 492, h: 240, r: 14 }, field: { x: 74, y: 32, w: 492, h: 240 },
   pinDX: 30, pinDY: 24, pinTop: 44, pinR: 2, ball: 3.5, gravity: 640, bounce: 0.55, maxBalls: 150, spawn: 90,
   start: 1100, stops: [1900, 2900, 2400], reachStop: 4300, reachFrom: 5, spin: 0.018, ease: 260, reachEase: 1500, blank: 420, kanjiIn: 180,
-  hold: 3000, holdBig: 3800, bigFrom: 6, floodFor: 900, reelW: 136, reelH: 196, reelGap: 14, shards: 70,
+  hold: 3000, holdBig: 3800, bigFrom: 6, floodFor: 900, reelW: 136, reelH: 166, reelGap: 14, reelDY: 22, shards: 70,
 };
 // what the machine calls your pull: [kanji, the word before FEVER]
 const pachiTitle = best => best >= 9 ? ['神当たり', 'GOD'] : best >= 8 ? ['超大当たり', 'MEGA'] : best >= PACHI.bigFrom ? ['大当たり', 'SUPER'] : best >= PACHI.reachFrom ? ['大当たり', 'BIG'] : ['当たり', 'LUCKY'];
@@ -90,13 +90,16 @@ function drawPachinko(game, m, now) {
   else if (burst < 0) drawBlankBoard(m, now);
   else if (age < FEVER.in) drawBurst(m, now, burst);
   else drawFeverScreen(m, now, age);
+  // (the strip under the Z and the best win: slotstrip.js, 2026-12-26)
+  if (!hit && slotShown(m)) drawSlotBest(m, now);
   ctx.restore();
   drawCabinetFrame(L, now);
+  if (!hit) drawSlotStrip(m, now);
   drawCabinetTray(L, now);
   if (!(hit && age >= P.blank)) drawLogoPlate('SUMMONING SHRINE', now);
   summonTokens(pr.coins || 0, now, true);
   ledPlate(420, 312, 86, 24, pr.coins || 0, now);
-  if (m.reach && !hit && m.t > P.stops[2]) { const s = 1 + 0.07 * Math.sin(now / 60); ctx.save(); ctx.translate(VW / 2, 56); ctx.scale(s, s); feverWord('リーチ!', 0, 0, 34, 9999, 0, true, now); ctx.restore(); }
+  if (m.reach && !hit && m.t > P.stops[2] && !slotShown(m)) { const s = 1 + 0.07 * Math.sin(now / 60); ctx.save(); ctx.translate(VW / 2, 106); ctx.scale(s, s); feverWord('リーチ!', 0, 0, 34, 9999, 0, true, now); ctx.restore(); }
   if (hit && burst >= 0) drawJackpotWords(m, now, age, burst);
   if (hit && burst >= 0 && burst < 240) { ctx.fillStyle = `rgba(255,255,255,${1 - burst / 240})`; ctx.fillRect(-20, -20, VW + 40, VH + 40); }
   if (m.t < m.intro) text('Click to skip', 92, VH - 16, `rgba(255,255,255,${0.6 + 0.3 * Math.sin(now / 250)})`, 8);
@@ -111,7 +114,7 @@ function drawSilhouette(m, now, q, a) {
 }
 // REELS: three huge drums filling the screen, with speed behind them
 function drawBigReels(m, now) {
-  const P = PACHI, S = P.screen, cy = S.y + S.h / 2 + 8, x0 = VW / 2 - (P.reelW * 3 + P.reelGap * 2) / 2, reaching = m.reach && m.t > P.stops[2], red = reaching && Math.floor(now / 110) % 2;
+  const P = PACHI, S = P.screen, cy = S.y + S.h / 2 + P.reelDY, x0 = VW / 2 - (P.reelW * 3 + P.reelGap * 2) / 2, reaching = m.reach && m.t > P.stops[2] && !(m.stopAt && m.t >= m.stopAt), red = reaching && Math.floor(now / 110) % 2;
   const bg = ctx.createRadialGradient(VW / 2, cy, 40, VW / 2, cy, 320); bg.addColorStop(0, reaching ? (red ? '#c01830' : '#0ca078') : '#2a2a90'); bg.addColorStop(1, '#040410'); ctx.fillStyle = bg; ctx.fillRect(S.x, S.y, S.w, S.h);
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = reaching ? (red ? 'rgba(255,90,110,0.16)' : 'rgba(90,255,200,0.16)') : 'rgba(120,150,255,0.13)'; for (let i = 0, n = 20, sp = now / (reaching ? 240 : 800); i < n; i++) { const a0 = sp + i / n * Math.PI * 2, w = 0.1; ctx.beginPath(); ctx.moveTo(VW / 2, cy); ctx.lineTo(VW / 2 + Math.cos(a0 - w) * 460, cy + Math.sin(a0 - w) * 460); ctx.lineTo(VW / 2 + Math.cos(a0 + w) * 460, cy + Math.sin(a0 + w) * 460); ctx.fill(); } ctx.restore();
   for (let i = 0; i < 3; i++) {

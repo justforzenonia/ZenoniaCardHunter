@@ -42,12 +42,16 @@ function dayTick(game, w, dt) {
 // glow at dusk and dawn
 const DARK = document.createElement('canvas');
 // (the veil's own resolution: pixels per game pixel, at most RES; rockcaves.js uses it too)
-const DARK_RES = 1;
+const DARK_RES = 1, DUSK_LIGHT = { on: true, a: 0.11, col: 'rgb(255,133,0)' };
 function drawDayNight(w, cam, now) {
   if (!w || (w.interior && !w.dimFarm) || w.cave || (w.rift && w.rift.oraid)) return;   // (the online raid's castle hall and crypt are indoors, lit by torches: 2026-12-23)
   const pr = GAME.profile, k = nightK(pr), f = dayPhase(pr);
   const warm = f > DAY.dusk - 0.04 && f < DAY.night + 0.02 ? 1 - Math.abs((f - (DAY.dusk + DAY.night) / 2) / 0.07) : f > DAY.dawn - 0.02 ? 1 - Math.abs((f - (DAY.dawn + 1) / 2) / 0.05) : 0;
-  if (warm > 0) { ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = `rgba(255,140,60,${0.45 * Math.min(1, warm)})`; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
+  // (LAG REPORT 4UX4EW, 2026-12-26: soft light makes a phone's chip read the whole screen back; on a phone or with PERFORMANCE Fast it is one
+  // plain layer, DUSK_LIGHT, fitted to the lands' colours, and none at the lowest effects)
+  const low = typeof QL !== 'undefined' && QL.lv >= 3;
+  if (warm > 0 && !low && DUSK_LIGHT.on && (SET.fast || (typeof TOUCH !== 'undefined' && TOUCH.on))) { ctx.save(); ctx.globalAlpha = DUSK_LIGHT.a * Math.min(1, warm); ctx.fillStyle = DUSK_LIGHT.col; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
+  else if (warm > 0 && !low) { ctx.save(); ctx.globalCompositeOperation = 'soft-light'; ctx.fillStyle = `rgba(255,140,60,${0.45 * Math.min(1, warm)})`; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
   if (k <= 0.01) return;
   // (LAG REPORT XFVKAU, 2026-12-07: the veil is a flat colour with soft round holes, so it is drawn at one pixel per game pixel and
   // put down scaled up smoothly: the same look, a quarter or less of the pixels cleared, filled and cut every frame)
@@ -170,7 +174,7 @@ function paintSky(g, ff, nk, P, now) {
 // the message pills, the event banner) now follows HUD_TOP: the clock sets where its foot is, and each row is placed under
 // the last one, so nothing can overlap.
 const CLOCK_BN = { y: 4, h: 46, minW: 160, maxW: 260, skyH: 20, skyY: 14, rowY: 39.5, plate: 'rgba(26,17,11,0.88)', ink: '#f4ecd8', dia: '#e8be64', fade: 0.18 };
-const HUD_TOP = { y: 70, t: -1e9 };
+const HUD_TOP = { y: 70, t: -1e9, left: 999, lowL: 999, low: 0 };
 // the sky's spot this frame (rainyday.js draws its drizzle there)
 const CLOCK_SKY = { x: 0, y: 0, w: 0, h: 0 };
 const hudTopOn = () => performance.now() - HUD_TOP.t < 250;
@@ -183,6 +187,7 @@ function hudTopPlate(str, col, edge, alpha = 1) {
   ctx.fillStyle = 'rgba(18,10,14,0.94)'; ctx.fillRect(x + 2, y + 2, w - 4, 8);
   text(str, VW / 2, y + 6.2, col, size);
   ctx.restore();
+  if (y > 64) HUD_TOP.left = Math.min(HUD_TOP.left, x);   // (how far left the lower rows reach: buffbar.js keeps its columns clear)
   HUD_TOP.y = y + 14;
   return y;
 }
@@ -235,7 +240,7 @@ function drawClock(now) {
   ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(clockSky(sw, B.skyH, now, pr), sx, sy); ctx.restore();
   CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
   // the rows under it start here
-  HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now(); HUD_TOP.cardSet = false;   // (unlocks.js drawGoalCard)
+  HUD_TOP.low = HUD_TOP.y; HUD_TOP.lowL = HUD_TOP.left; HUD_TOP.left = VW; HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now(); HUD_TOP.cardSet = false;   // (unlocks.js drawGoalCard)
   // what night means
   if (nk > 0.5) {
     const nl = nightCalm(pr) ? `☾ NIGHT · calm until Lv ${NIGHT_CALM.lv}` : `☾ foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`;

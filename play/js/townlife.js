@@ -18,7 +18,7 @@ function tlGain(game, i, n) {
   S.renown[i] = (S.renown[i] || 0) + n;
   for (let L = before + 1; L <= tlLevel(pr, i); L++) {
     const gold = 500 * (i + 1) * L, coins = 3 * L; pr.gold = (pr.gold || 0) + gold; pr.coins = (pr.coins || 0) + coins;
-    if (L === TL_RENOWN.length) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[i].mobs.filter(id => D.monsters[id])), Math.min(9, ZONES[i].ranks[1] + 1)) });
+    if (L === TL_RENOWN.length) game.pickup({ kind: 'card', item: rwCard(ZONES[i].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[i].ranks[1] + 1)) });
     game.toast(`⌂ ${OUTPOST_TOWNS[i].name} Renown ${L}! +${gold} G · +${coins} coins${L === TL_RENOWN.length ? ' · and a rare card' : ''}`, '#ffd27a');
   }
 }
@@ -380,7 +380,7 @@ function endDuel(game, m) {
   const pr = game.profile, S = tlState(pr), id = m.who.id, won = m.you > m.them; m.over = true; m.won = won; m.t = 0;
   if (!won) { m.prize = 'Sit down again when you are ready.'; tlGain(game, 1, 8); return; }
   const first = !S.duels[id]; S.duels[id] = (S.duels[id] || 0) + 1; const gold = first ? m.who.gold : Math.round(m.who.gold * 0.2); pr.gold = (pr.gold || 0) + gold; tlGain(game, 1, first ? 60 : 25);
-  if (first) game.pickup({ kind: 'card', item: makeCard(pick(ZONES[1].mobs.filter(s => D.monsters[s])), m.who.rank) });
+  if (first) game.pickup({ kind: 'card', item: rwCard(ZONES[1].mobs.filter(s => D.monsters[s]), m.who.rank) });
   m.prize = `+${gold} G${first ? ' and a rank ' + RANKS[m.who.rank] + ' card' : ''}`; game.save();
 }
 const duelX = (i, n) => VW / 2 - n * 32 + i * 64 + 3;

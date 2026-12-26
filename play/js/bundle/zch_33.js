@@ -929,7 +929,7 @@ function fgoalDraw(game, now) {
 // Kept on the hero as pr.firstDay = { step: 'start' | 'card' | 'home' | 'done', kill: 1 once the first kill's card is
 // settled, at }. Only new heroes get it, so every older save simply has none and nothing here touches them.
 const FIRSTDAY = {
-  col: '#8fffb0', edge: '#103a20', gold: 100, slimes: 3, nameMax: 12,
+  col: '#8fffb0', edge: '#103a20', gold: 100, cardTier: 5, slimes: 3, nameMax: 12,
   // the errand pointer's own ring at the screen's edge (chapters.js drawGoalPointer: 0 the story, 1 the return arrow and Homecoming)
   slot: 2,
   // the starters, best first (only those the partner list really offers are shown, charmake.js charList): four townsfolk and two
@@ -951,7 +951,7 @@ const FIRSTDAY = {
     ['m030', 'Shadow Squire', 'Quiet as a shadow, fierce in a fight.'],
     ['m019', 'Orc Raider', 'Gruff, loud, and fiercely loyal once won over.'],
   ],
-  rule: 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; then it is goodbye, with a keepsake.',   // (LIST2 decision 2)
+  rule: 'They walk beside you and grow with you.',   // (LIST2 decision 2 said more; 2026-12-26 R78: shorter, and the long line ran under BACK on a phone)
 };
 const fdState = pr => (pr && pr.firstDay) || null;
 const fdIsFresh = pr => { const F = fdState(pr); return !!F && F.step === 'start'; };
@@ -984,7 +984,7 @@ function fdQuickMenu(game, cls) {
 const FDQ = { name: { x: 352, y: 128, w: 196, h: 22 }, dice: { x: 552, y: 128, w: 22, h: 22 }, start: { x: 352, y: 170, w: 222, h: 26 }, look: { x: 352, y: 206, w: 222, h: 22 }, hero: { x: 178, y: 236 } };
 function fdQuickUpdate(game, m, dt) {
   m.dirT += dt; m.t = (m.t || 0) + dt;
-  const onName = m.fdCur === 0, up = hit('ArrowUp'), down = hit('ArrowDown') || hit('Tab'), go = () => { m.fdCur = 1; customDone(game, m); };
+  const onName = m.fdCur === 0, up = hit('ArrowUp'), down = hit('ArrowDown') || hit('Tab'), go = () => { m.fdCur = 1; if (m.later) m.edit = true; customDone(game, m); };   // (later: the name asked at home, stay.js)
   if (!onName && typed.some(ch => /^[\w \-']$/.test(ch))) m.fdCur = 0;   // (start typing anywhere: the letters go into the name)
   if (m.fdCur === 0) {
     for (const ch of typed) if (/^[\w \-']$/.test(ch) && m.name.length < FIRSTDAY.nameMax) m.name += ch;
@@ -999,10 +999,10 @@ function fdQuickUpdate(game, m, dt) {
   m.row = m.fdCur === 0 ? 0 : customRows(m).length - 1;   // (phonetype.js offers the keyboard while the row is the name)
   if (clicked(FDQ.dice.x, FDQ.dice.y, FDQ.dice.w, FDQ.dice.h)) { m.fdCur = 0; m.name = randomHeroName(m.name); }
   else if (clicked(FDQ.name.x, FDQ.name.y, FDQ.name.w, FDQ.name.h)) m.fdCur = 0;
-  const openLook = () => { m.fdQuick = false; m.row = 0; };
+  const openLook = () => { m.fdQuick = false; m.row = 0; if (m.later) m.edit = true; };
   if (clicked(FDQ.look.x, FDQ.look.y, FDQ.look.w, FDQ.look.h)) { openLook(); return; }
   if (clicked(FDQ.start.x, FDQ.start.y, FDQ.start.w, FDQ.start.h)) { go(); return; }
-  if (hit('Escape')) { game.menu = { type: 'class', cur: m.cls, sure: true }; return; }
+  if (hit('Escape')) { if (m.later) { go(); return; } game.menu = { type: 'class', cur: m.cls, sure: true }; return; }
   // (on the name, J and F are letters: only Enter starts)
   if (hit('Enter', 'NumpadEnter') || (!onName && hit('KeyJ', 'KeyF', 'Space'))) { consume('Enter'); if (m.fdCur === 2) openLook(); else go(); }
 }
@@ -1031,14 +1031,14 @@ function fdQuickDraw(game, m, now) {
   const S = FDQ.start, L = FDQ.look;
   if (m.fdCur === 1) { ctx.fillStyle = 'rgba(255,210,63,0.12)'; rrect(ctx, S.x - 4, S.y - 3, S.w + 8, S.h + 6, 6); ctx.fill(); }
   if (m.fdCur === 2) { ctx.fillStyle = 'rgba(255,210,63,0.12)'; rrect(ctx, L.x - 4, L.y - 3, L.w + 8, L.h + 6, 6); ctx.fill(); }
-  popupButton({ ...S, label: 'START  ▸', primary: true, col: '#ffd27a' }, now);
+  popupButton({ ...S, label: m.later ? 'THAT’S MY NAME  ▸' : 'START  ▸', primary: true, col: '#ffd27a' }, now);
   popupButton({ ...L, label: 'Customize look', on: m.fdCur === 2, col: '#8fd0ff' }, now);
   text('Your look can change any time at the Stylist in town.', S.x + S.w / 2, L.y + L.h + 14, '#c9c1a8', 7.5);
   text(m.fdCur === 0 ? 'Type a name · ←→ or 🎲: another name · Enter: start · ↓: more · Esc: back' : '↑↓ choose · Enter: pick · type to rename · Esc: back', VW / 2, 346, '#b8ae96', 7.5);
 }
 
 // ---------------------------------------------------------------- 4. the starter partners
-const FDP = { w: 178, h: 104, gap: 10, y0: 52, see: { x: VW / 2 + 8, y: 282, w: 150, h: 22 }, pick: { x: VW / 2 - 158, y: 282, w: 150, h: 22 } };
+const FDP = { w: 178, h: 104, gap: 10, y0: 52, see: { x: VW / 2 + 76, y: 282, w: 142, h: 22 }, name: { x: VW / 2 - 71, y: 282, w: 142, h: 22 }, pick: { x: VW / 2 - 218, y: 282, w: 142, h: 22 } };
 const fdpCell = i => { const x0 = (VW - (FDP.w * 3 + FDP.gap * 2)) / 2; return { x: x0 + (i % 3) * (FDP.w + FDP.gap), y: FDP.y0 + Math.floor(i / 3) * (FDP.h + FDP.gap), w: FDP.w, h: FDP.h }; };
 let FD_STARTERS = null;
 function fdStarters() {
@@ -1060,8 +1060,9 @@ function updateFdPartner(game, m) {
   if (k.u || k.d) m.cur = (m.cur + 3) % (n > 3 ? 6 : n) % n;
   for (let i = 0; i < n; i++) { const R = fdpCell(i); if (clicked(R.x, R.y, R.w, R.h)) { if (m.cur === i) k.ok = true; m.cur = i; } }
   if (hit('Tab') || btnHit(FDP.see)) { consume('Tab'); fdSeeAll(game, m); return; }
+  if (btnHit(FDP.name) || hit('KeyN')) { m.back.random = false; m.back.fromPartner = true; game.menu = m.back; return; }
   if (btnHit(FDP.pick)) k.ok = true;
-  if (k.back) { game.menu = m.back; return; }
+  if (k.back) { game.menu = m.back.random ? { type: 'class', cur: m.back.cls, sure: true } : m.back; return; }
   if (k.ok) { const B = m.back; B.partner = L[m.cur].id; customDone(game, B); }
 }
 function drawFdPartner(game, m, now) {
@@ -1080,7 +1081,7 @@ function drawFdPartner(game, m, now) {
     wrap(P.line, R.w - 78, 7.5).slice(0, 4).forEach((ln, j) => text(ln, R.x + 70, R.y + 46 + j * 11, '#e8e2cf', 7.5, 'left', false));
   });
   popupButton({ ...FDP.pick, label: 'CHOOSE  [Enter]', primary: true, col: '#ffd27a' }, now);
-  popupButton({ ...FDP.see, label: 'See all  [Tab]', col: '#8fd0ff' }, now);
+  popupButton({ ...FDP.see, label: 'See all  [Tab]', col: '#8fd0ff' }, now); popupButton({ ...FDP.name, label: 'Name & look  [N]', col: '#8fd0ff' }, now);
   let sz = 7.5; while (sz > 7 && textW(FIRSTDAY.rule, sz) > VW - 24) sz -= 0.25;
   text(FIRSTDAY.rule, VW / 2, 322, '#ffe0a8', sz);
   text('Arrows or click: choose · Enter or click again: pick · Tab: see everyone · Esc: back', VW / 2, 338, '#c9c1a8', 7);
@@ -1163,8 +1164,8 @@ function fdStartHere(game, o = {}) {
   const n0 = w && w.drops ? w.drops.length : 0, out = base.call(this, game, w, m, ...r), F = fdState(game && game.profile);
   if (F && !F.kill && F.step !== 'done' && w && w.drops && m && !m.ally && SPECIES[m.sp] && !fdGuest(game)) {
     const fresh = w.drops.slice(n0).filter(d => d.kind === 'card');
-    for (const d of fresh) { d.keep = true; d.noRoll = true; }
-    if (!fresh.length && !w.drops.some(d => d.kind === 'card' && !d.taken)) w.drops.push({ kind: 'card', item: makeCard(m.sp, dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true, noRoll: true });
+    for (const d of fresh) { d.keep = true; d.noRoll = true; if (F.v === 2 && d.item && !d.item.fusion) d.item.tier = Math.max(d.item.tier || 0, FIRSTDAY.cardTier); }
+    if (!fresh.length && !w.drops.some(d => d.kind === 'card' && !d.taken)) w.drops.push({ kind: 'card', item: makeCard(m.sp, F.v === 2 ? FIRSTDAY.cardTier : dropRank(m.tier || 0)), x: m.x, y: m.y, keep: true, noRoll: true });
   }
   return out;
 }; }
@@ -1181,26 +1182,26 @@ function fdStartHere(game, o = {}) {
 // talking to Grandpa while the errand runs
 { const base = grandpaVisit; grandpaVisit = (game, ...r) => {
   const pr = game.profile, F = fdState(pr); if (!F || !(F.step === 'card' || F.step === 'home' || F.step === 'start' || F.step === 'shore' || F.step === 'fuse' || F.step === 'house')) return base(game, ...r);
-  if (F.step === 'fuse') { game.openDialog('Grandpa', 'The Fusion Fountain is right there in the plaza. Put two cards in its slots and they become one stronger card.', null); return; }
+  if (F.step === 'fuse') { game.openDialog('Grandpa', 'The Fusion Fountain is there in the plaza. Two cards go in, one stronger card comes out.', null); return; }
   if (F.step === 'house') { game.openDialog('Grandpa', 'Go on in and get warm. The kettle is on, and your bed is made.', null); return; }
-  if (F.step === 'shore') { game.openDialog('Grandpa', 'There you are! I saw the boat go down from the window. Are you hurt? Come home the moment the shore is safe.', null); return; }
-  if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait just past the bridge on the road west. Take your time, and stay close to your partner.', null); return; }
+  if (F.step === 'shore') { game.openDialog('Grandpa', 'There you are! I saw the boat go down. Come home once the shore is safe.', null); return; }
+  if (F.step !== 'home') { game.openDialog('Grandpa', 'The slimes wait past the bridge, on the road west. Stay close to your partner.', null); return; }
   const c = (pr.cards || []).find(q => q.sp === F.card), cn = c && typeof cardName === 'function' ? cardName(c) : 'a card';
-  const m = dialogMenu('Grandpa', F.shore ? `You’re home! I saw the squall take the boat and I have not sat down since. And what is this, ${cn}? Your very first card!` : `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
+  const m = dialogMenu('Grandpa', F.shore ? `You’re home! I have not sat down since the squall took your boat. And what is this, ${cn}? Your very first card!` : `Well now, ${cn}! Your very first card. I knew you had it in you.`, null);
   // LIST2 item 1: the old bridge talk (story.js) no longer comes for a new hero, so its useful parts are said here, gently: the
   // rent is a later worry (with the 300 G it gave toward it), and the dog he keeps until the farm can feed it (pet.js). A hero who
   // already heard it at the bridge (pr.grandpa) is not told twice. pr.grandpa then starts the rent as before (rent.js).
   const told = !!pr.grandpa, gold = FIRSTDAY.gold + (told ? 0 : GRANDPA.gold);
   m.pages = ['Keep it in your deck: cards are a hunter’s best friends, after the ones who walk beside you.',
-    ...(told ? [] : ['One thing for later, no need to fret today: once your first chapter’s work on the road west is done, the landlord will come asking for the rent on the house. A hunter like you will manage it, and here is a little to put by.',
-      'And your pup is staying with me for now. Grow some crops on the farm beside the house; at Farm Level 2, put a point into LOYAL HOUND at the Farm Board, and I will bring it to you.']),
-    ...(F.shore ? ['Before you go in: see the fountain in the plaza? That is the Fusion Fountain. Put two cards in it and they become one stronger card. I caught a slime of my own this morning: take its card, and fuse the two.'] : []),
+    ...(told ? [] : ['One thing for later: after your first chapter, the landlord will ask for the rent. You will manage it, and here is a little to put by.',
+      'Your pup stays with me for now. Grow some crops, reach Farm Level 2 and take LOYAL HOUND at the Farm Board: then I bring it to you.']),
+    ...(F.shore ? ['See the Fusion Fountain in the plaza? Two cards become one stronger card there. I caught a slime this morning: take its card, and fuse the two.'] : []),
     'The Gate Warden by the west road has real work for a hunter. Go and see him when you are ready. And here, for the road.'];
   // (a hero from the shore has one step left: going inside, beachstart.js bsFinish)
   // (a new hero has only their first card and their three spell cards: Grandpa adds a second card of the same monster, so the
   // fountain step fuses the two and no spell is lost)
   m.onDone = () => { if (F.step !== 'home') return; F.step = F.shore ? 'fuse' : 'done'; F.fz0 = (pr.stats && pr.stats.fusions) || 0;
-    if (F.shore && typeof makeCard === 'function') { const g = makeCard(F.card || '006', 0); pr.cards.push(g); if (Array.isArray(pr.deck) && !pr.deck.includes(g.uid)) pr.deck.push(g.uid); F.gift = g.uid; } pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, F.shore ? `★ Grandpa gave you ${gold} G and a slime card · now fuse your two slime cards at the fountain` : `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
+    if (F.shore && typeof makeCard === 'function') { const g = makeCard(F.card || '006', F.v === 2 ? FIRSTDAY.cardTier : 0); pr.cards.push(g); if (Array.isArray(pr.deck) && !pr.deck.includes(g.uid)) pr.deck.push(g.uid); F.gift = g.uid; } pr.grandpa = pr.grandpa || true; pr.gold = (pr.gold || 0) + gold; fdToast(game, F.shore ? `★ Grandpa gave you ${gold} G and a slime card · now fuse your two slime cards at the fountain` : `★ Grandpa’s errand done · he slipped you ${gold} G`, '#ffd27a'); game.save(); };
   game.openMenu(m);
 }; }
 // 3. the tracker: the errand is the first line under the story's
@@ -1208,9 +1209,9 @@ function fdStartHere(game, o = {}) {
   const pr = game && game.profile, F = fdState(pr);
   if (fdActive(pr) && game.scene === 'world' && !fdGuest(game)) {
     // (the beach quest, beachstart.js: its title, how far along, and the step)
-    const sh = F.shore || F.step === 'shore', n = F.step === 'shore' ? (F.s || 0) + 1 : F.step === 'home' ? SHORE.steps.length + 1 : F.step === 'fuse' ? SHORE.steps.length + 2 : SHORE.steps.length + 3, N = SHORE.steps.length + 3;
+    const sh = F.shore || F.step === 'shore', n = F.step === 'shore' ? (F.s || 0) + 1 : F.step === 'home' ? bsSteps(F).length + 1 : F.step === 'fuse' ? bsSteps(F).length + 2 : bsSteps(F).length + 3, N = bsSteps(F).length + 3;
     text(sh ? `★ Washed Ashore ${n}/${N}` : '★ Grandpa’s errand', VW - 8, y, '#ffd23f', 8, 'right');
-    text(F.step === 'shore' ? bsStepText(F, SHORE.steps[F.s || 0]) : F.step === 'house' ? 'Go inside your house' : F.step === 'fuse' ? 'Fuse your two slime cards at the Fusion Fountain (plaza)' : F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : sh ? 'Cross into Hearthvale: show Grandpa your card' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7.5, 'right');
+    text(F.step === 'shore' ? bsStepText(F, bsSteps(F)[F.s || 0]) : F.step === 'house' ? 'Go inside your house' : F.step === 'fuse' ? 'Fuse your two slime cards at the Fusion Fountain (plaza)' : F.step === 'card' ? 'Bring Grandpa a card from a slime (road west)' : sh ? 'Cross into Hearthvale: show Grandpa your card' : 'Show Grandpa your card (by your door)', VW - 8, y + 10, '#ffffff', 7.5, 'right');
     y += 24;
   }
   return base(game, y, ...r);

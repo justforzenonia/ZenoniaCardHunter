@@ -28,7 +28,6 @@ const homeComfort = pr => { const H = homeBits(pr); return H.decor.reduce((n, p)
 const restPower = pr => Math.min(HL.restMax, HL.rest0 + homeComfort(pr) * HL.restPer);
 function restStats(pr, st) { const R = pr.rested; if (!R || R.ms <= 0) return; st.atk = Math.round(st.atk * (1 + R.pow) * 10) / 10; st.hp = Math.round(st.hp * (1 + R.pow)); }
 function restTick(game, dt) { const pr = game.profile, R = pr && pr.rested; if (!R) return; R.ms -= dt; if (R.ms <= 0) { pr.rested = null; game.toast('Well Rested wore off', '#c9c1a8'); game.refreshPlayer(); } }
-function drawRestChip(game) { const pr = game.profile, R = pr && pr.rested, w = game.world; if (!R || !w || game.menu) return; ctx.fillStyle = 'rgba(30,20,13,0.86)'; rrect(ctx, 6, 98, 104, 12, 3); ctx.fill(); text(`☾ Well Rested +${Math.round(R.pow * 100)}% · ${Math.ceil(R.ms / 60000)} min`, 58, 104, '#c8d8ff', 6.5); }
 // the bed: sleep until morning
 function sleepMenu() { return { type: 'sleep', t: 0 }; }
 function updateSleep(game, m, dt) {

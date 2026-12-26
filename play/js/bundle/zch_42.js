@@ -241,7 +241,7 @@ const nfSound = (k, ...a) => { if (typeof SFX === 'undefined' || !SFX[k]) return
 // A HIT YOU FEEL AT ONCE (32): the foe flashes and shudders, a small spark, the sound. Its number comes with the host's word
 function nfHitFeel(N, w, me, o, x, y) {
   const now = performance.now(); if (o._felt > now - 60) return; o._felt = now;
-  o.flashT = 90; o.vibUntil = now + 96;
+  o.flashT = 90; o.vibUntil = now + 96; if (o.kind === 'monster' && !o.ally && !o.dummy) hitJolt(o, o.x - me.x || 1, o.y - me.y);
   const L = heroLayer(me), dx = o.x - me.x || 1, dy = o.y - me.y;
   nfLocal(N, w, () => impactBurst(w, x == null ? o.x - clamp(dx * 0.15, -6, 6) : x, (y == null ? o.y : y) - 14 - (o.z || 0), L ? L.bloom : '#ffd27a', 5, dx, dy));
   nfSound('hit', { big: false, crit: false, magic: false, hurtPlayer: false });
@@ -275,7 +275,7 @@ function nfCastable(N, P, me, M, S, i) {
 }
 function nfCast(N, w, P, me, sp, i) {   // (only its beginning: the pose, the sound, a small sigil. The spell itself is the host's)
   P.st = 'cast'; P.at = performance.now(); nfWait(P, N); me.state = 'cast'; me.running = false;
-  setAnim(me, 'cast'); me.castLen = Math.min(CAST_FIT.max, Math.max(CAST_FIT.min, animLen(me, 'cast'))); fitAnim(me, 'cast', me.castLen);
+  setAnim(me, 'cast'); me.castLen = castFit(me, 'cast', CAST_FIT.min, CAST_FIT.max); fitAnim(me, 'cast', me.castLen);
   if (sp) { const ms = sp.cd * (1 - (me.cdr || 0) / 100); P.cd = { i, ms, at: P.at, q: P.wait }; if (me.cds) me.cds[i] = ms; const L = heroLayer(me); nfLocal(N, w, () => w.rings.push({ x: P.x, y: P.y, r: 12, t: 60, col: L.bloom })); }
   nfSound('cast', false);
 }
@@ -323,7 +323,7 @@ function nfFree(N, w, P, me, pad, dt, M, S) {   // (combat.js playerFree)
   if (pad && pad.atk && !(me.counterT > 0) && !me.driving) { nfSwing(N, w, P, me, 'atk1'); P.chain = 0; nfWait(P, N); return; }
   if (pad && (pad.mx || pad.my)) {
     nfFace(me, pad); P.moveT += dt; me.running = P.moveT > RUN.after;
-    const n = Math.hypot(pad.mx, pad.my), sp = (me.pspd || speedOf(me)) * (me.running ? RUN.mul : 1) * dt / 1000;
+    const n = Math.hypot(pad.mx, pad.my), sp = (me.pspd || speedOf(me)) * (me.running && !me.driving ? RUN.mul : 1) * dt / 1000;
     netPredMove(w, me, pad.mx / n * sp, pad.my / n * sp); setAnim(me, 'walk', true);
   } else { P.moveT = 0; me.running = false; setAnim(me, 'idle', true); }
 }

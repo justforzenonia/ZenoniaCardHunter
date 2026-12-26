@@ -124,12 +124,12 @@ function riftReward(game, w) {
   const Z = ZONES[w.rift.zone], pr = game.profile;
   for (const d of w.drops) if (d.kind === 'card' || d.kind === 'gear' || d.kind === 'goods') game.pickup(d);   // nothing left behind
   w.drops = [];
-  const card = makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, Z.ranks[1] + 1));
+  const card = rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1] + 1));
   game.pickup({ kind: 'card', item: card });
   game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.min(9, Z.ranks[1] + 1), pr.cls) });
   if (Math.random() < 0.3) pickCoin(game);
   // (2026-12-24: fighting back pays: a second card past RIFT.more kills, two summon coins past RIFT.most)
-  const nk = w.rift.kills; if (nk >= RIFT.more) game.pickup({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, Z.ranks[1])) });
+  const nk = w.rift.kills; if (nk >= RIFT.more) game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1])) });
   if (nk >= RIFT.most) { pickCoin(game); pickCoin(game); }
   game.gainExp(killExp(Z.ranks[1]) * (10 + w.rift.kills));
   questEvent(game, 'rift');

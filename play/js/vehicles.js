@@ -222,6 +222,7 @@ function vehicleInput(game, w, inp) {
   return vehHandle(p, inp, vehStick());
 }
 // the handling itself, for any car: yours (with an analog stick, st) and, on the host, a co-op friend's (net.js netGuestCar)
+const VEH_TURN = { dip: 0.35, ms: 320 };
 function vehHandle(p, inp, st) {
   const D = VEH.drive, t = performance.now(), sec = Math.min(50, t - (p.vT || t)) / 1000; p.vT = t;
   if (p.vAng == null) { const v = VEH_DIRVEC[p.vDir ?? 2]; p.vAng = p.vVel = Math.atan2(v[1], v[0]); p.vThrottle = 0; }
@@ -233,7 +234,9 @@ function vehHandle(p, inp, st) {
     else {
       if (p.vThrottle <= 0.08 && Math.abs(diff) > 2.4) p.vAng = p.vVel = target;   // (from a standstill it simply turns round)
       const rate = D.turnSlow + (D.turn - D.turnSlow) * p.vThrottle; p.vAng += clamp(diff, -rate * sec, rate * sec);
-      const cap = Math.min(1, Math.hypot(mx, my));   // (a stick tilted part way drives slower: gamepad, touch; keys always give 1)
+      // a turn costs a little speed for a moment (VEH_TURN), so the car has some weight
+      if (p.vAim != null && Math.abs(vehAngDiff(target, p.vAim)) > 0.7 && p.vThrottle > 0.5) p.vTurnT = VEH_TURN.ms; p.vAim = target; p.vTurnT = Math.max(0, (p.vTurnT || 0) - sec * 1000);
+      const cap = Math.min(1 - VEH_TURN.dip * p.vTurnT / VEH_TURN.ms, Math.hypot(mx, my));   // (a stick tilted part way drives slower: gamepad, touch; keys always give 1)
       p.vThrottle = p.vThrottle > cap ? Math.max(cap, p.vThrottle - D.coast * sec) : Math.min(cap, p.vThrottle + D.accel * sec);
     }
   } else p.vThrottle = Math.max(0, p.vThrottle - D.coast * sec);
@@ -387,15 +390,18 @@ function drawVehicleTab(game, m, now) {
 // LOOK-AHEAD CAMERA (2026-11-06): at three times walking speed you met things before you could see them. While you drive,
 // the view eases ahead the way the car is travelling, more the faster it goes (up to VEH_LOOK.x / .y at full throttle), and
 // eases back to centre when you slow, stop or step out. Only for the camera on your own hero (co-op's shared view is untouched).
-const VEH_LOOK = { x: 60, y: 36, ease: 1.8 };   // (2026-11-07: a little less look-ahead and a slower glide, to match the calmer car)
+// (2026-12-26, the user: "when i turn using my" car "it feels like its x2 speed", BUILD IT: the car kept its speed, but the view swung to
+// its other side so fast that the ground went by at up to twice that. The view now moves at most VEH_LOOK.max of the car's speed)
+const VEH_LOOK = { x: 44, y: 28, ease: 1.8, max: 0.15 };   // (2026-11-07: a little less look-ahead and a slower glide, to match the calmer car)
 {
-  const cf = cameraFor;
+  const cf = cameraFor, a0 = p => p.spd * VEH.speed * RUN.mul;   // (the car's plain top speed)
   cameraFor = (world, target) => {
     const p = world && world.player; if (!p || target !== p) return cf(world, target);
     const t = performance.now(), sec = Math.min(0.05, (t - (p.vLookT || t)) / 1000); p.vLookT = t;
     const L = p.vLookOff || (p.vLookOff = { x: 0, y: 0 }), th = p.driving ? (p.vThrottle || 0) : 0;
     const gx = th ? Math.cos(p.vVel || 0) * VEH_LOOK.x * th : 0, gy = th ? Math.sin(p.vVel || 0) * VEH_LOOK.y * th : 0, k = 1 - Math.exp(-VEH_LOOK.ease * sec);
-    L.x += (gx - L.x) * k; L.y += (gy - L.y) * k;
+    let mx = (gx - L.x) * k, my = (gy - L.y) * k; const most = VEH_LOOK.max * a0(p) * sec, m = Math.hypot(mx, my); if (m > most) { mx *= most / m; my *= most / m; }
+    L.x += mx; L.y += my;
     if (!p.driving && Math.abs(L.x) < 0.3 && Math.abs(L.y) < 0.3) { L.x = L.y = 0; return cf(world, target); }
     return cf(world, { x: p.x + L.x, y: p.y + L.y });
   };

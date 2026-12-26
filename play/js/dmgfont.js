@@ -1,13 +1,20 @@
-// FIRE NUMBERS (2026-12-25): damage in pixel numbers with the fire of the original Zenonia's CRASH! sprite, and on your biggest
+// FIRE NUMBERS (2026-12-25): damage in pixel numbers with the fire of the original Zenonia's CRASH! sprite, and on your
 // critical hits the word DAMAGE (that sprite redrawn: _mockups/damage_sprites/make_damage.py). The user picked "1 Fire" from
 // the mock-up; the original's burst was tried behind the word and taken out again the same day at the user's wish. MISS is the original's own "miss!" sprite.
 //   world.js drawWorld calls dmgDraw(f, u) for each float; true = drawn here, false = drawn as text as before.
 //   combat.js dealDamage calls dmgWord after a critical hit. The word is a float ("~DAMAGE"), so co-op friends see it too (net.js).
 // Every art pixel is a whole number of screen pixels. A number is put together once and kept (DMGF.keep).
 const DMGF = {
-  keep: 80, big: 1.4, large: 1.25, maxW: 92,   // (critical hits x1.4; TEXT SIZE Large x1.25; never wider than this many world pixels)
-  gap: 3000, room: 1000, near: 0.85, half: 30000, leap: 1.5,   // (DAMAGE: 3 s apart for one hero, 1 s for everyone; a critical within 85% of your best lately, "your best" halves every 30 s; one 1.5 times your best need not wait the 3 s)
+  keep: 140, big: 1.4, large: 1.25, maxW: 92,   // (critical hits x1.4; TEXT SIZE Large x1.25; never wider than this many world pixels)
+  // (2026-12-26, the user: "shouldnt critical be yellow and double damage by a critical hit be the damage": every critical is yellow and says DAMAGE,
+  // one word a second at most, so a hero who lands many keeps the fight in view)
+  room: 1000,
+  pop: 90, popFrom: 1.75, popWhite: 150,   // (a number lands big, settles in `pop` ms and is white at first)
   calm: 10, packed: 16,   // (a crowd: over 10 numbers up, all are drawn at the plain size; over 16, the small ticks are left out)
+  // (2026-12-26, the user: "damage word doesnt feel like i caused damage"): the word and its number drop onto the foe from `from` times their
+  // size in `slam` ms, flash white for `flash` ms, give one small bounce of `hop` px, the fight holds for `hold` ms (not online), and a small foe is
+  // pushed `push` times as far. They sit `over` px over its head, so its body and its health bar stay in view. MOTION reduced: they just appear.
+  slam: 100, from: 2, flash: 110, hop: 3, bounce: 150, hold: 60, push: 2.2, over: 39,
   tally: 3000,   // (TOTAL DAMAGE: starts again this long after your last hit)
 };
 const DMG_GLYPH = {"0": ".#####.|#######|##...##|##...##|##...##|##...##|##...##|#######|.#####.",
@@ -42,11 +49,11 @@ const DMG_ART = {}; for (const [k, src] of Object.entries({
 const dmgMix = (c, k) => { const v = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); return '#' + v.map(x => Math.round(k > 0 ? x + (255 - x) * k : x * (1 + k)).toString(16).padStart(2, '0')).join(''); };
 const dmgRamp = (c, edge) => ({ bands: [-0.1, 0, 0.25, 0.5, 0.85].map(k => dmgMix(c, k)), edge });
 // COLOUR SCHEME A, "silver hits, fire criticals" (picked by the user, 2026-12-25: _mockups/damage_sprites/colour_schemes.jpg)
-const DMG_FIRE = { bands: ['#ff6100', '#ff6100', '#ffae18', '#ffae18', '#ffd34a', '#fff37b', '#ffffff'], edge: '#7b0000' }, DMG_RED = dmgRamp('#ff3a3a', '#7b0000'), DMG_EMBER = dmgRamp('#ff6a1e', '#6a1c00');
+const DMG_RED = dmgRamp('#ff3a3a', '#7b0000'), DMG_EMBER = dmgRamp('#ff6a1e', '#6a1c00');
 const DMG_SILVER = { bands: ['#ffffff', '#ffffff', '#f0f2fa', '#d4d8e8', '#b4bad0', '#98a0bc'], edge: '#3a4058' }, DMG_ASC = { bands: ['#ffffff', '#ffffff', '#e8d8ff', '#ccb0ff', '#b48cff'], edge: '#3c1c8c' };
 // the float's own colour says what kind of hit it was (combat.js): the key here -> how it is painted. Any other colour gets a ramp of itself.
 const DMG_PAINT = {
-  '#fff': DMG_SILVER, '#ffd23f': DMG_FIRE,   // (a plain hit; a critical of any kind)
+  '#fff': DMG_SILVER,   // (a plain hit; a critical, '#ffd23f', is set below in the TOTAL DAMAGE gold)
   '#ff7a2f': DMG_EMBER, '#ff9a3c': DMG_EMBER, '#ff9a3a': DMG_EMBER,   // (fire, burn)
   '#7fd6ff': dmgRamp('#3cb4ff', '#0c2c6c'), '#fff36b': { bands: ['#ffff50', '#ffff50', '#ffff8c', '#ffffc0', '#ffffff'], edge: '#1c3c9c' },   // (ice, lightning)
   '#c69a5b': dmgRamp('#b87a3c', '#3c2008'), '#9df7c5': dmgRamp('#3ce6a8', '#0a4c38'), '#b06bff': dmgRamp('#a050ff', '#30106a'),   // (earth, wind, dark)
@@ -78,36 +85,61 @@ function dmgMake(c, s, paint, thin) {
 }
 // centred on x, y (world), each art pixel n screen pixels
 function dmgPut(t, im, x, y, n) { ctx.drawImage(im, Math.round(t.a * x + t.e - im.width * n / 2), Math.round(t.d * y + t.f - im.height * n / 2), im.width * n, im.height * n); }
+// the drop: how far along (0..1), the size to add in whole screen pixels per art pixel, the bounce, and the white flash's strength
+function dmgSlam(f, u, still) {
+  const now = performance.now(), e = still ? 1e9 : now - (f.born || (f.born = now)), k = Math.min(1, e / DMGF.slam), b = (e - DMGF.slam) / DMGF.bounce;
+  return { in: 0.35 + 0.65 * k, add: Math.ceil(u * (DMGF.from - 1) * (1 - k * k)), up: b > 0 && b < 1 ? Math.sin(b * Math.PI) * DMGF.hop : 0, white: k < 1 ? 0 : Math.max(0, 1 - (e - DMGF.slam) / DMGF.flash) };
+}
+const DMG_WHITE = { bands: ['#ffffff'], edge: '#ffae18' };   // (a warm edge, so the digits stay readable in the flash)
+let DMG_WORD_WHITE = null;
+function dmgWordWhite() {
+  const im = DMG_ART.word; if (DMG_WORD_WHITE || !im) return DMG_WORD_WHITE;
+  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); return (DMG_WORD_WHITE = c);
+}
 const dmgHop = t => (t < 260 ? Math.sin(t / 260 * Math.PI) * 6 : 0);
 function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js)
   const s = f.str; if (typeof s !== 'string') return false;
   const word = s === '~DAMAGE', miss = s === 'MISS' && DMG_ART.miss && !(typeof I18N !== 'undefined' && I18N.lang && I18N.lang !== 'en'), lost = !f.num && /^-\d+$/.test(s);
   if (!word && !miss && !lost && !(f.num && /^\d+!?$/.test(s))) return false;
-  const u = Math.max(1, Math.round(t.a)), large = typeof SET !== 'undefined' && SET.textSize === 'large', still = typeof SET !== 'undefined' && SET.motion, y = f.y - (still ? 0 : dmgHop(f.t)) - Math.max(0, f.t - 260) * 0.02, x = f.x + (still ? 0 : (f.vx || 0) * f.t / 1000);
+  const u = Math.max(1, Math.round(t.a)), large = typeof SET !== 'undefined' && SET.textSize === 'large', still = typeof SET !== 'undefined' && SET.motion, y = f.y - (still || f.said || word ? 0 : dmgHop(f.t)) - Math.max(0, f.t - 260) * 0.02, x = f.x + (still ? 0 : (f.vx || 0) * f.t / 1000);
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (800 - f.t) / 250));
   if (word) {
     f.up = (f.up || 0) + ((f.lift || 0) - (f.up || 0)) * 0.3;   // (it climbs over numbers that stack up under it)
-    if (DMG_ART.word) dmgPut(t, DMG_ART.word, x, y - 25 - f.up, u);
+    if (DMG_ART.word) {
+      const S = dmgSlam(f, u, still), n = u + S.add, al = ctx.globalAlpha;
+      // (a tall foe near the top of the screen: the pair comes down together, clear of the clock and of a buff list that reaches the middle)
+      const top = t.d * (y - 25 - f.up - S.up) + t.f - DMG_ART.word.height * u / 2, roof = (typeof BUFF_LIST !== 'undefined' && BUFF_LIST.wide ? 130 : 66) * cv.height / VH, low = Math.max(0, roof - top) / t.d; if (f.pair) f.pair.low = low;
+      ctx.globalAlpha = al * S.in; dmgPut(t, DMG_ART.word, x, y - 25 - f.up - S.up + low, n);
+      if (S.white > 0) { ctx.globalAlpha = al * S.white; dmgPut(t, dmgWordWhite(), x, y - 25 - f.up - S.up + low, n); }
+    }
   } else if (miss) dmgPut(t, DMG_ART.miss, x, y, large ? Math.max(u, Math.round(t.a * DMGF.large)) : u);
   else {
     if (busy > DMGF.packed && f.size < 9 && f.num) { ctx.restore(); return true; }
     if (f.thin === undefined) f.thin = f.size < 9;   // (settled when it appears: merged hits grow f.size)
     const im = dmgPic(lost ? s.slice(1) : s, lost ? DMG_RED : dmgPaint(f.col), f.thin), k = large && busy <= DMGF.calm ? DMGF.large : 1; let n = Math.max(1, Math.round(t.a * k));
     const big = !f.thin && (s.endsWith('!') || f.size >= 13); if (big && (busy <= DMGF.calm || f.said)) n = Math.max(n + 1, Math.round(t.a * k * DMGF.big));
-    if (f.t < 60 && !still && !big && busy <= DMGF.calm) n++;   // (a soft pop)
+    const own = f.num && !f.said && !f.thin && !still && busy <= DMGF.calm && f.col !== '#ff8a8a' && f.col !== '#ff5a6a', e = own ? performance.now() - (f.born || (f.born = performance.now())) : 1e9;   // (not the hits you take)
+    if (f.t < 60 && !still && !big && !own && busy <= DMGF.calm) n++;   // (a soft pop)
     while (n > 1 && im.width * n > DMGF.maxW * t.a) n--;
-    dmgPut(t, im, x, y, n);
+    if (f.said) {
+      const S = dmgSlam(f, u, still), al = ctx.globalAlpha, Y = y - S.up + (f.low || 0);
+      ctx.globalAlpha = al * S.in; dmgPut(t, im, x, Y, n + S.add); if (S.white > 0) { ctx.globalAlpha = al * S.white; dmgPut(t, dmgPic(s, DMG_WHITE, f.thin), x, Y, n); }
+    } else {
+      const k2 = Math.min(1, e / DMGF.pop), N = n + (k2 < 1 ? Math.ceil(n * (DMGF.popFrom - 1) * (1 - k2 * k2)) : 0), al = ctx.globalAlpha; dmgPut(t, im, x, y, N);
+      if (e < DMGF.popWhite && !(typeof SET !== 'undefined' && SET.noFlash)) { ctx.globalAlpha = al * (1 - e / DMGF.popWhite); dmgPut(t, dmgPic(lost ? s.slice(1) : s, DMG_WHITE, f.thin), x, y, N); }
+    }
   }
   ctx.restore(); return true;
 }
-// DAMAGE over the number just made (the last float), on a hero's biggest critical hits only, so a long fight stays calm
+// DAMAGE over the number just made (the last float), on a hero's critical hits, one word a second at most
 function dmgWord(world, att, def, dmg) {
-  const h = critHero(att), F = world.floats, f = F[F.length - 1]; if (!h || def === h || !f || f.str !== dmg + '!' || (typeof SET !== 'undefined' && !SET.nums)) return;
-  const now = performance.now(), B = h.dmgBest || (h.dmgBest = { v: 0, at: now, said: -1e9 }), best = B.v * Math.pow(0.5, (now - B.at) / DMGF.half);
-  B.v = Math.max(best, dmg); B.at = now;
-  if (dmg < best * DMGF.near || now - B.said < (dmg > best * DMGF.leap ? DMGF.room : DMGF.gap) || now - (world.dmgSaid || -1e9) < DMGF.room) return;
-  B.said = world.dmgSaid = now; f.x = f.x0; f.vx = 0; f.said = true;
-  F.splice(F.length - 1, 0, { x: f.x, y: f.y, x0: f.x, y0: f.y, str: '~DAMAGE', col: '#ff6100', size: 1, t: 0, num: false, vx: 0 });   // (before the number, so the number is on top)
+  const h = critHero(att), F = world.floats, f = F[F.length - 1]; if (!h || def === h || !f || f.str !== dmg + '!' || (typeof SET !== 'undefined' && !SET.nums)) return false;
+  const now = performance.now(); if (now - (world.dmgSaid || -1e9) < DMGF.room) return false;
+  world.dmgSaid = now; f.x = f.x0; f.vx = 0; f.said = true; f.born = now;
+  f.y = Math.min(f.y, def.y - (def.z || 0) - (def.h || 26) * (def.scale || 1) - DMGF.over);   // (over its name and health bar)
+  if (!(window.GAME && GAME.net)) world.hitStop = Math.max(world.hitStop || 0, DMGF.hold / HIT_STOP);   // (HIT_STOP: a freeze lasts that share of its number, combat.js)
+  F.splice(F.length - 1, 0, { x: f.x, y: f.y, x0: f.x, y0: f.y, str: '~DAMAGE', col: '#ff6100', size: 1, t: 0, num: false, vx: 0, born: now, pair: f });   // (before the number, so the number is on top)
+  return true;
 }
 // a friend's game gets it as a float by name (net.js): it goes straight in, not to the reaction icons (elemreact.js)
 { const ft = floatText; floatText = (world, x, y, str, ...r) => {
@@ -137,7 +169,7 @@ Object.assign(DMG_THIN, {"T": "######|######|..##..|..##..|..##..|..##..|..##..|
   "G": ".#####|######|##....|##....|##.###|##.###|##..##|######|.#####",
   "E": "######|######|##....|#####.|#####.|##....|##....|######|######",
   " ": "..|..|..|..|..|..|..|..|.."});
-const DMG_TOTAL = { bands: ['#fff6c8', '#ffe98a', '#ffd83f', '#ffd83f', '#f0b81e', '#d89a10'], edge: '#5c3c00' };
+const DMG_TOTAL = { bands: ['#fff6c8', '#ffe98a', '#ffd83f', '#ffd83f', '#f0b81e', '#d89a10'], edge: '#5c3c00' }; DMG_PAINT['#ffd23f'] = DMG_TOTAL;
 const DMG_SIDE = { x: 14, y: 132, shown: 0, at: 0, str: '', pic: null };
 function drawDmgTally(a, now) {
   const S = DMG_SIDE; if (!(a.tallyT > 0) || !(a.tallyN >= 2) || (typeof SET !== 'undefined' && !SET.nums)) { S.shown = 0; S.str = ''; return; }

@@ -109,7 +109,7 @@ function holeQuestBossKill(game, w, rank, m) {
   done.forEach((q, i) => {
     pr.gold = (pr.gold || 0) + q.gold; pr.coins = (pr.coins || 0) + q.coins;
     const pool = ZONES[q.zone].mobs.filter(id => D.monsters[id]);
-    w.drops.push({ kind: 'card', item: makeCard(pick(pool), q.cardRank), x: m.x + (i - 1) * 14, y: m.y + 10 });
+    w.drops.push({ kind: 'card', item: rwCard(pool, q.cardRank), x: m.x + (i - 1) * 14, y: m.y + 10 });
     game.toast(`QUEST COMPLETE · ${q.title}: +${q.gold} G, +${q.coins} coin${q.coins > 1 ? 's' : ''} and a card (from ${q.from})`, '#ffd23f');
   });
 }

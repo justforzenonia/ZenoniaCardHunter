@@ -25,6 +25,7 @@
 //   Transformation switch is off) and windCd (ms until Second Wind is ready again).
 
 const DOG_SP = 'n100';
+const PET_WILD = 8;   // Wild Strike: this % chance a level (combat.js dealDamage, with the pet's own critical hits)
 const PET_SKILLS = {
   opener: { name: 'Opener',     max: 5, desc: l => `${l * 18}% chance to open with its spell` },
   focus:  { name: 'Focus',      max: 5, desc: l => `casts ${l * 12}% more often` },
@@ -47,7 +48,9 @@ const PET_SKILLS = {
   mastery: { name: 'Card Mastery', max: 5, tree: 2, lv: 45, desc: l => `its card spell hits ${l * 8}% harder` },
   warm:    { name: 'Warm Heart', max: 5, tree: 2, lv: 45, desc: l => `Healing Lick and Quick Mend heal ${l * 10}% more` },
   share:   { name: 'Shared Might', max: 5, tree: 2, lv: 60, desc: l => `you hit ${l * 3}% harder while it is out with you` },
-  long:    { name: 'Long Form', max: 5, tree: 2, lv: 60, desc: l => `transformations last ${l * 10}% longer and the rest is ${l * 8}% shorter` },
+  // (2026-12-26, the user: "change the long form stat in pet tree to spmwthing els involving damage": it was Long Form, longer
+  // transformations; the key stays 'long', so points already spent on it are now in Wild Strike)
+  long:    { name: 'Wild Strike', max: 5, tree: 2, lv: 60, desc: l => `${l * PET_WILD}% chance that a bite or spell of its hits for double damage` },
   howl:    { name: 'Moon Howl', max: 5, tree: 2, lv: 60, desc: l => `in a fight, every ${petHowlSec(l)} s a soft howl slows the foes near it for ${(1.5 + l * 0.2).toFixed(1)} s` },
 };
 const petWindPct = l => 20 + l * 6, petWindMin = l => 11 - l, petHowlSec = l => 16 - l * 2;
@@ -121,7 +124,7 @@ function petStats(P) {
   const lv = P.lv, sk = P.sk;
   const W = P.kind === 'wolf', Dr = P.kind === 'drake', St = Dr ? DRAKE.stages[drakeStage(P)] : null, m = St && St.mul || petEvo(P).mul;
   return { hp: Math.round((120 + lv * 28) * (1 + sk.coat * 0.15) * (W ? 0.8 : 1) * m * (1 + (Dr ? drakeDiet(P, 'ice') * DRAKE.per : 0))), atk: (5 + lv * 1.3) * (1 + sk.fangs * 0.12) * (W ? 1.35 : 1) * m * (1 + (Dr ? drakeDiet(P, 'fire') * DRAKE.per : 0)), def: lv * 0.8, guard: Math.min(0.8, sk.coat * 0.05 + sk.hide * 0.06),
-    swift: 1 + (sk.swift || 0) * 0.06, opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
+    swift: 1 + (sk.swift || 0) * 0.06, wild: (sk.long || 0) * PET_WILD, opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
 }
 // the dog's sprite has only idle and walk: its bite and its tumble reuse those frames (memoised on the bank)
 function fullAnims(bank) {
@@ -154,7 +157,7 @@ function petSpell(card, P) { const sp = cardSpell(card), l = P.sk.mastery || 0; 
 // another, PET_FUSE.gap ms apart, up to PET_FUSE.most a turn; a fusion of fusions holds more, so its next turn goes on from there.
 // Each hits as hard as that card does alone. It transforms into the first of them that has a character.
 const PET_FUSE = { most: 3, gap: 450 };
-const petParts = c => c.fusion ? c.fusion.flatMap(petParts) : [c];   // (the plain cards inside a card)
+const petParts = c => c.fusion ? fuseInside(c).flatMap(petParts) : [c];   // (the plain cards inside a card)
 const petCardPow = c => petParts(c).reduce((n, q) => n + ((cardSpell(q) || {}).power || 0), 0);
 function petSpells(a, card, P) {
   const L = card ? petParts(card).map(q => petSpell(q, P)).filter(Boolean) : [];
@@ -182,7 +185,7 @@ function applyPetForm(d, P, owner) {
 }
 function petTransform(game, w, d, P) {
   if (!applyPetForm(d, P, w.player)) return;
-  P.formT = PET_FORM.dur() * (1 + (P.sk.long || 0) * 0.1); d.howlT = 1500;
+  P.formT = PET_FORM.dur(); d.howlT = 1500;
   world_flashForm(w, d);
   game.toast(`Your ${petWord(P.kind)} TRANSFORMS into ${SPECIES[d.sp] ? SPECIES[d.sp].name : 'its card'}! Beast Soul for one day`, PET_FORM.col); game.save();
 }
@@ -192,7 +195,7 @@ function world_flashForm(w, d) {
   w.spellName = { str: 'BEAST SOUL — YOUR PARTNER TRANSFORMS', col: PET_FORM.mote, t: 1800, team: d.team, big: true };
 }
 function petRevert(game, w, P, quiet) {
-  P.formT = 0; P.formCd = PET_FORM.cd() * (1 - (P.sk.long || 0) * 0.08);
+  P.formT = 0; P.formCd = PET_FORM.cd();
   const d = petActor(w, P.kind);
   if (d) { w.rings.push({ x: d.x, y: d.y, r: 24, t: 0, col: PET_FORM.mote }); respawnDog(game, P.kind); }
   if (!quiet) game.toast(`Your ${petWord(P.kind)} returns to its own shape — it needs 12 hours before it can transform again`, '#ffd27a'); game.save();
@@ -309,8 +312,12 @@ function petMenu(kind) {
 }
 // its card list, in the order the SORT button chose (pr.petSort: 0 rank high to low, 1 rank low to high, 2 name A to Z)
 const PET_SORTS = ['RANK ▼', 'RANK ▲', 'NAME A–Z'];
-const petCards = pr => { const L = pr.cards.slice(), k = pr.petSort || 0;
-  return L.sort(k === 2 ? (a, b) => cardName(a).localeCompare(cardName(b)) || b.tier - a.tier : k === 1 ? (a, b) => a.tier - b.tier || petCardPow(a) - petCardPow(b) : (a, b) => b.tier - a.tier || petCardPow(b) - petCardPow(a)); };
+// (LAG REPORT AUWS5D, 2026-12-26: the CARD tab ran at 32 fps: every row drawn sorted every card you hold anew, some nine times a frame.
+// The sorted list is kept for a fifth of a second, or until the cards or the order change)
+const PET_LIST = { of: null, n: -1, k: -1, at: 0, L: null };
+const petCards = pr => { const k = pr.petSort || 0, Q = PET_LIST, now = performance.now(); if (Q.of === pr.cards && Q.n === pr.cards.length && Q.k === k && now - Q.at < 200) return Q.L;
+  Object.assign(Q, { of: pr.cards, n: pr.cards.length, k, at: now }); return (Q.L = petCardsSort(pr.cards.slice(), k)); };
+const petCardsSort = (L, k) => L.sort(k === 2 ? (a, b) => cardName(a).localeCompare(cardName(b)) || b.tier - a.tier : k === 1 ? (a, b) => a.tier - b.tier || petCardPow(a) - petCardPow(b) : (a, b) => b.tier - a.tier || petCardPow(b) - petCardPow(a));
 // what it casts, in words: the spell, or how many a fused card holds
 const petCastWords = c => { const n = petParts(c).length; return n > 1 ? `the ${n} spells of ${cardName(c)}` : cardSpell(petParts(c)[0]).name; };
 const PU = { x: 26, y: 42, w: 588, h: 298 }, PU_L = { x: 36, y: 50, w: 206, h: 282 }, PU_R = { x: 250, y: 50, w: 354, h: 282 };
@@ -320,7 +327,7 @@ const PU_TAB = i => ({ x: PU_R.x + 4 + i * 87, y: PU.y - 19, w: 84, h: 19 });
 const puGrid = tab => tab === 0 || tab === 3, puKeys = tab => tab === 3 ? PET_KEYS2 : PET_KEYS;
 const PU_FEED = { x: PU_L.x + 12, y: PU_L.y + 232, w: PU_L.w - 24, h: 22 };
 const PET_SK_ICON = { mend: ['❤', '#ff6a8a'], heal: ['✚', '#5ad88a'], opener: ['⚡', '#ffd23f'], focus: ['◎', '#8fd0ff'], fangs: ['⚔', '#ff8a8a'], coat: ['♥', '#ff9ab8'], hide: ['⛨', '#b8c8ff'], light: ['🍖', '#ffc07a'], transform: ['✪', '#ff6a2a'],
-  guard: ['🛡', '#9fd8ff'], nose: ['🐾', '#ffd25a'], swift: ['»', '#8fffb0'], wind: ['↺', '#ffb8d8'], mastery: ['✦', '#c8a0ff'], warm: ['❀', '#ff9ab8'], share: ['✊', '#ffa040'], long: ['☾', '#ffa060'], howl: ['♪', '#c8d8ff'] };
+  guard: ['🛡', '#9fd8ff'], nose: ['🐾', '#ffd25a'], swift: ['»', '#8fffb0'], wind: ['↺', '#ffb8d8'], mastery: ['✦', '#c8a0ff'], warm: ['❀', '#ff9ab8'], share: ['✊', '#ffa040'], long: ['✸', '#ff7a5a'], howl: ['♪', '#c8d8ff'] };
 const PU_SWAP = { x: PU_L.x + 84, y: 23, w: 74, h: 15 };
 const PU_ROWH = 26, PU_VIS = { 0: 9, 1: 9, 2: 10, 3: 9 };
 const PU_SORT = { x: PU_R.x + PU_R.w - 92, y: PU_R.y + 6 + 9 * PU_ROWH + 1, w: 86, h: 17 };   // the card tab's SORT button, under its 9 rows

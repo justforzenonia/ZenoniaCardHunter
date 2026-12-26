@@ -28,7 +28,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/net/') or p.startswith('/rank/') or p.startswith('/invboard/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
+        return p.startswith('/market/') or p.startswith('/visit/') or p.startswith('/net/') or p.startswith('/rank/') or p.startswith('/invboard/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -236,9 +236,32 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     if v['raid'].get('open'): rooms += 1
                     hunters += 1 + sum(1 for g in v['guests'].values() if now - g['seen'] < 5)
                 return out({ 'rooms': rooms, 'hunters': hunters })
+            # VISITING WORLDS (2026-12-26, js/visit.js, the user: "i joined the raid room and sent me into a randoms person world, i want to
+            # turn that into a feature"). A hunter whose OPEN MY WORLD is on marks their room (visopen); another asks for one at random.
+            #   POST /net/visfind {k, lv, blk: [ids], not: [ids]} -> {room, seed, id, name, lv} · 404 none
+            #   POST /net/visopen?room=R {open, only, lv, name, seed, k, blk: [ids]} · POST /net/visclose?room=R
+            #   GET  /net/viscount -> {open}
+            # k is the caller's own secret; everyone else only ever sees its id (vis_id). A world takes one visitor at a time, never one its
+            # hunter blocked, and one handed out is held 12 s for whoever got it.
+            if u.path == '/net/viscount': return out({ 'open': len(vis_open(time.time())) })
+            if u.path == '/net/visfind' and method == 'POST':
+                try: I = json.loads(body or b'{}')
+                except ValueError: I = {}
+                me = vis_id(I.get('k')) if isinstance(I, dict) else None
+                if not me: return out({ 'error': 'bad request' }, code=400)
+                now = time.time(); mine_p = net_proto_q(q); skip = set(vis_ids(I.get('blk')))
+                L = [(k, v) for k, v in vis_open(now) if v['vis']['id'] != me and v['vis']['id'] not in skip and me not in v['vis']['blk'] and net_fits(v.get('proto', (1, 1)), mine_p)]
+                far = [e for e in L if e[1]['vis']['id'] not in set(vis_ids(I.get('not')))]   # (worlds just visited only when there is no other)
+                L = far or L
+                if not L: return out({ 'error': 'no open world' }, code=404)
+                try: lv = int(I.get('lv') or 1)
+                except (TypeError, ValueError): lv = 1
+                L.sort(key=lambda e: abs(e[1]['vis']['lv'] - lv)); k, v = random.choice(L[:4])
+                v['vis']['held'] = (now, me); V = v['vis']
+                return out({ 'room': k, 'seed': V['seed'], 'id': V['id'], 'name': V['name'], 'lv': V['lv'] })
             if not R: return out({ 'error': 'no such room' }, code=404)
             # (only the host's own calls from here on, by their key)
-            if u.path in ('/net/raidopen', '/net/raidgive', '/net/invopen', '/net/invclose', '/net/hello') or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST') or (u.path == '/net/leave' and (q.get('who') or [''])[0] != 'guest'):
+            if u.path in ('/net/raidopen', '/net/raidgive', '/net/invopen', '/net/invclose', '/net/visopen', '/net/visclose', '/net/hello') or (u.path == '/net/in' and method != 'POST') or (u.path == '/net/snap' and method == 'POST') or (u.path == '/net/leave' and (q.get('who') or [''])[0] != 'guest'):
                 if not host_key_ok(R, hk): return not_host(R)
             # (2026-12-23, online stability item 77) POST /net/raidgive?room=R&on=1: the host put the game away in the middle of a fight
             # and hands the room on: RAID_GIVE seconds later the next hunter may take it. on=0: they are back
@@ -260,6 +283,16 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 since = None if busy else (old.get('since') if not old.get('busy') and old.get('since') else time.time())
                 R['inv'] = { 'lv': int(I.get('lv') or 1), 'name': str(I.get('name') or '')[:24], 'seed': I.get('seed'), 'busy': busy, 'claimed': old.get('claimed', 0), 'since': since, 'cid': str(I.get('cid') or '')[:24] }   # (a world held for a searching invader stays held)
                 R['seen'] = time.time(); return out({ 'ok': True })
+            if u.path == '/net/visopen' and method == 'POST':
+                try: I = json.loads(body or b'{}')
+                except ValueError: I = {}
+                me = vis_id(I.get('k')) if isinstance(I, dict) else None
+                if not me: return out({ 'error': 'bad request' }, code=400)
+                try: lv = max(1, min(999, int(I.get('lv') or 1)))
+                except (TypeError, ValueError): lv = 1
+                R['vis'] = { 'open': bool(I.get('open')), 'only': bool(I.get('only')), 'lv': lv, 'name': vis_name(I.get('name')), 'seed': I.get('seed'), 'id': me, 'blk': vis_ids(I.get('blk')), 'held': (R.get('vis') or {}).get('held') }
+                R['seen'] = time.time(); return out({ 'ok': True, 'id': me })
+            if u.path == '/net/visclose' and method == 'POST': R.pop('vis', None); R['seen'] = time.time(); return out({ 'ok': True })
             if u.path == '/net/invclose' and method == 'POST': R.pop('inv', None); R['seen'] = time.time(); return out({ 'ok': True })
             R['seen'] = time.time(); G = R['guests']
             # (2026-12-08: hseen is when the HOST last called (hello, its keys poll, a snapshot): an invader is only offered a world
@@ -272,6 +305,18 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             full = len(kept) >= NET_GUESTS
             if u.path == '/net/info': return out(None, R['info'][:-1] + b', "full": true}' if full and R['info'].endswith(b'}') else R['info'])
             if u.path == '/net/join' and method == 'POST':
+                # (2026-12-26, visits: who a visitor is comes from their secret, vk, which goes no further than here; without one nobody
+                # is a visitor. A world open to visitors takes nobody else, but for the pact's invaders)
+                try: J = json.loads(body or b'{}')
+                except ValueError: J = None
+                if isinstance(J, dict) and isinstance(J.get('profile'), dict) and ('vk' in J or 'visitor' in J['profile'] or R.get('vis')):
+                    who = vis_id(J.pop('vk', None)); J['profile'].pop('visitor', None); V = R.get('vis'); again = (q.get('want') or [''])[0]
+                    if who:
+                        others = [g for k, g in G.items() if k != again and time.time() - g['seen'] < 20]
+                        if not V or who in V['blk'] or who == V['id'] or others or not (V['open'] or again): return out({ 'error': 'that world is closed' }, code=410)
+                        J['profile']['visitor'] = who
+                    elif V and V.get('only') and not (J['profile'].get('invasion') and R.get('inv')): return out({ 'error': 'no such room' }, code=404)
+                    body = json.dumps(J, separators=(',', ':')).encode()
                 # (guests who vanished without a word make room; an invader keeps their place 20 s, the hunt's reconnect grace,
                 # js/invasion.js INV.grace, 2026-12-03)
                 for k in [k for k in G if k not in kept]:
@@ -711,7 +756,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if method == 'GET':
                 rows = sorted(L.values(), key=order)[:50]
                 me = L.get(rid) if ok_rid else None
-                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg', 'cards') if e.get(k) is not None } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
+                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg', 'cards', 'cn') if e.get(k) is not None } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
             E = score_entry(board, req)
             if isinstance(E, str): return out({ 'err': E }, 400)
             if not ok_rid: return out({ 'err': 'bad entry' }, 400)
@@ -722,8 +767,11 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             at = int(now) if not old or better(E['n'], old.get('n', 0)) else old.get('at') or int(now)
             # (the cards belong to the number: an older, better score keeps its own; the same score shared again without any keeps them)
             if old and better(old.get('n', 0), E['n']):
-                E['n'] = old['n']; E.pop('cards', None)
-            if old and E['n'] == old.get('n') and 'cards' not in E and old.get('cards'): E['cards'] = old['cards']
+                E['n'] = old['n']; E.pop('cards', None); E.pop('cn', None)
+            # (cards held at sharing time, cn, never replace the ones the record was really made with)
+            if old and E['n'] == old.get('n') and old.get('cards') and ('cards' not in E or (E.get('cn') and not old.get('cn'))):
+                E['cards'] = old['cards']; E.pop('cn', None)
+                if old.get('cn'): E['cn'] = 1
             E['at'] = at; L[rid] = E
             if len(L) > SCORE_KEEP:
                 for k, _ in sorted(L.items(), key=lambda kv2: order(kv2[1]))[SCORE_KEEP:]: L.pop(k, None)
@@ -877,6 +925,88 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         except Exception: return out({ 'err': 'storage' }, 503)
         return out({ 'ok': 1, 'code': code })
 
+    # VISITS WHEN NOBODY IS ON (2026-12-26, js/visit.js). A hunter with OPEN MY WORLD on leaves an ECHO: a trimmed copy of their hero
+    # and home others can visit. Whoever visits may leave one gift; it waits here until its hunter plays again. All POST, JSON; k is the
+    # hunter's own secret (20-40 letters), known to nobody else: they are only ever named by its hash, id.
+    #   /visit/echo {k, p: {hero}, blk: [ids]} | {k, off: 1}   leave or take down your echo   -> {ok, id}
+    #   /visit/meet {k, lv, not: [ids]}                        one echo at random             -> {id, p} · 404 none
+    #   /visit/gift {k, to: id, name, lv, cls, i, n}           i: flower, meal or note; n: which note   -> {ok}
+    #   /visit/mail {k}                                        what was left for you          -> {id, list: [{u, by, name, lv, cls, i, n, at}]}
+    #   /visit/ack  {k, n}                                     the first n have been taken    -> {ok}
+    # Upstash: zch_vecho (a hash, id -> echo) and zch_vmail:ID (a list, 30 days). On a PC: saves/visit_<port>.json.
+    def _visit(self):
+        import json, random, time
+        n = int(self.headers.get('Content-Length') or 0)
+        def out(obj, code=200):
+            b = json.dumps(obj, ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        if n < 2 or n > VIS_BODY: self.close_connection = True; return self.send_error(413 if n > 2 else 400)
+        try: q = json.loads(self.rfile.read(n), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+        except (ValueError, RecursionError): return out({ 'err': 'bad request' }, 400)
+        me = vis_id(q.get('k')) if isinstance(q, dict) else None
+        if not me: return out({ 'err': 'bad request' }, 400)
+        ip, now, what = market_ip(self), time.time(), self.path.split('?')[0]
+        most = { '/visit/echo': 20, '/visit/meet': 60, '/visit/gift': 20, '/visit/mail': 60, '/visit/ack': 60 }.get(what)
+        if not most: return out({ 'err': 'bad request' }, 400)
+        with MARKET_LOCK:
+            if not market_rate(what, ip, now, 3600, most): return out({ 'err': 'Slow down a little: try again later' }, 429)
+        S = VisStore(self.server.server_address[1])
+        try:
+            if what == '/visit/echo':
+                if q.get('off'): S.echo_del(me); return out({ 'ok': 1, 'id': me })
+                p = vis_hero(q.get('p'))
+                if not p: return out({ 'err': 'bad hero' }, 400)
+                S.echo_put(me, { 'at': int(now), 'blk': vis_ids(q.get('blk')), 'p': p }); return out({ 'ok': 1, 'id': me })
+            if what == '/visit/meet':
+                skip = set(vis_ids(q.get('not'))); L = []
+                for i, e in S.echo_some(12):
+                    if now - (e.get('at') or 0) > VIS_KEEP: S.echo_del(i); continue
+                    if i != me and me not in (e.get('blk') or []): L.append((i, e))
+                L = [e for e in L if e[0] not in skip] or L
+                if not L: return out({ 'err': 'none' }, 404)
+                i, e = random.choice(L); return out({ 'id': i, 'p': e['p'] })
+            if what == '/visit/gift':
+                to, i, k = q.get('to'), q.get('i'), q.get('n')
+                if vis_ids([to]) != [to] or to == me or i not in ('flower', 'meal', 'note') or not isinstance(k, int) or isinstance(k, bool) or not 0 <= k < 64: return out({ 'err': 'bad gift' }, 400)
+                e = S.echo_get(to)
+                if not e or me in (e.get('blk') or []): return out({ 'err': 'none' }, 404)
+                with MARKET_LOCK:
+                    if not market_rate('vis_gift', me + to, now, 72000, 1): return out({ 'err': 'You left them something today already' }, 429)
+                try: lv = max(1, min(999, int(q.get('lv') or 1)))
+                except (TypeError, ValueError): lv = 1
+                cls = q.get('cls') if isinstance(q.get('cls'), int) and not isinstance(q.get('cls'), bool) and 0 <= q.get('cls') < 64 else 0
+                S.mail_put(to, { 'u': gen_id(), 'by': me, 'name': vis_name(q.get('name')), 'lv': lv, 'cls': cls, 'i': i, 'n': k, 'at': int(now * 1000) }); return out({ 'ok': 1 })
+            if what == '/visit/mail': return out({ 'id': me, 'list': S.mail_get(me) })
+            k = q.get('n')
+            if isinstance(k, int) and not isinstance(k, bool) and 0 < k <= VIS_MAIL: S.mail_drop(me, k)
+            return out({ 'ok': 1 })
+        except Exception: return out({ 'err': 'storage' }, 503)
+
+    # OTHER HUNTERS (2026-12-26, the 30 minute list R61-R68, js/crowd.js). All POST, with the visit secret k; others only see its id.
+    #   /crowd/sync   {k, pv, on, name, cls, lv, look, area, do, kills, pts, tier, blk}  one call a minute while playing
+    #                 -> {id, wk, goal, target, ghosts, open, league, love}      (on: they share their hero; off: nothing of theirs is kept)
+    #   /crowd/boss   {k, on, name, cls, look, f}  the hour's boss: f, how much of one boss they have beaten so far (0-1) -> {h, sum, n, who}
+    #   /crowd/note   {k, area, fx, fy, t, name}   a ready-made note on the ground (t: which one)      /crowd/notes {k, area} -> {list}
+    #   /crowd/thank  {k, kind: note | ghost, id}  a thank-you to a note, or a wave to a ghost
+    #   /crowd/gift   {k, to, name, lv, cls}       one summon coin a day to a hunter you have met (it waits in their mail)
+    #   /crowd/guide  {k, p | off}  be a guide · {k, find: 1} -> a guide's hero · {k, done: id, name, lv}  their pupil has grown up
+    #   /crowd/last   {k, wk}       how last week's league ended
+    def _crowd(self):
+        import json
+        n = int(self.headers.get('Content-Length') or 0)
+        def out(obj, code=200):
+            b = json.dumps(obj, ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        if n < 2 or n > VIS_BODY: self.close_connection = True; return self.send_error(413 if n > 2 else 400)
+        try: q = json.loads(self.rfile.read(n), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+        except (ValueError, RecursionError): return out({ 'err': 'bad request' }, 400)
+        me = vis_id(q.get('k')) if isinstance(q, dict) else None; what = self.path.split('?')[0][7:]
+        if not me or what not in CROWD_RATE: return out({ 'err': 'bad request' }, 400)
+        now = time.time()
+        with MARKET_LOCK:
+            if not market_rate('crowd_' + what, me, now, 3600, CROWD_RATE[what]) or not market_rate('crowdip_' + what, market_ip(self), now, 3600, CROWD_RATE[what] * 6): return out({ 'err': 'Slow down a little: try again later' }, 429)
+        try: r = crowd_call(self.server.server_address[1], what, me, q, now)
+        except Exception as e: print('crowd', what, repr(e), flush=True); return out({ 'err': 'storage' }, 503)
+        return out(r[0], r[1]) if isinstance(r, tuple) else out(r)
+
     def do_GET(self):
         if self._private(): return self.send_error(404)
         if self.path == '/health': b = b'ok'; self.send_response(200); self.send_header('Content-Length', '2'); self.end_headers(); self.wfile.write(b); return
@@ -908,6 +1038,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if self.path.startswith('/market/'): return self._market('POST')
         if self.path.startswith('/rank/'): return self._rank('POST')
         if self.path.startswith('/invboard/'): return self._invboard('POST')
+        if self.path.startswith('/visit/'): return self._visit()
+        if self.path.startswith('/crowd/'): return self._crowd()
         if self.path.startswith('/net/'): return self._net('POST')
         if self.path.split('?')[0] == '/lag/report': return self._lag('POST')
         if self.path.split('?')[0] in ('/save', '/save/share'): return self._save('POST')
@@ -1202,6 +1334,347 @@ def rank_trim(R):   # each finish line keeps its best RANK_KEEP (fewest days, th
 RANK_LINES = ('story', 'lv100', 'ch6')
 
 
+# VISITING WORLDS (2026-12-26): what /net/vis* and /visit/* share
+VIS_BODY, VIS_HERO, VIS_KEEP, VIS_ECHOES, VIS_MAIL = 40 << 10, 28 << 10, 60 * 86400, 500, 20   # (bytes in a call, in a hero; an echo's life; how many echoes; gifts waiting)
+VIS_KEYS = ('cls', 'look', 'lv', 'gear', 'eq', 'cards', 'deck', 'spells', 'fusion', 'attr', 'layerChoice', 'home', 'relics', 'pedestals', 'title')
+VIS_LOCK = threading.Lock()
+
+
+def vis_id(k):   # a hunter's public id from their secret, or None
+    import hashlib
+    if not isinstance(k, str) or not 20 <= len(k) <= 40 or not all(ch.isascii() and ch.isalnum() for ch in k): return None
+    return hashlib.sha256(('zenonia-visit:' + k).encode()).hexdigest()[:16]
+
+
+def vis_ids(L):   # a list of public ids, checked
+    return [i for i in (L if isinstance(L, list) else [])[:60] if isinstance(i, str) and len(i) == 16 and all(ch in '0123456789abcdef' for ch in i)]
+
+
+def vis_name(v):
+    s = rank_name(v, 'A hunter'); return 'A hunter' if rank_rude(s) else s
+
+
+def vis_open(now):   # the rooms a visitor may walk into right now (NET_LOCK held)
+    def held(V): return V.get('held') and now - V['held'][0] < 12
+    return [(k, v) for k, v in ROOMS.items() if v.get('vis') and v['vis']['open'] and now - v.get('hseen', v['seen']) < 8 and not held(v['vis']) and not any(now - g['seen'] < 20 for g in v['guests'].values())]
+
+
+def vis_hero(p):   # an echo's hero: only the parts that are drawn or fought with, plain and small, with a kind name; None when it isn't one
+    import json
+    if not isinstance(p, dict): return None
+    p = { k: p[k] for k in VIS_KEYS if k in p }
+    def plain(v, d=0):
+        if d > 7: return False
+        if v is None or isinstance(v, bool): return True
+        if isinstance(v, (int, float)): return abs(v) < 1e13
+        if isinstance(v, str): return len(v) <= 80
+        if isinstance(v, list): return len(v) <= 120 and all(plain(x, d + 1) for x in v)
+        return isinstance(v, dict) and len(v) <= 120 and all(len(k) <= 40 and k not in ('__proto__', 'constructor', 'prototype') and plain(x, d + 1) for k, x in v.items())
+    whole = lambda v, a, b: isinstance(v, int) and not isinstance(v, bool) and a <= v <= b
+    if not plain(p) or not whole(p.get('cls'), 0, 63) or not whole(p.get('lv'), 1, 999) or not isinstance(p.get('look'), dict): return None
+    if not isinstance(p.get('gear', []), list) or not isinstance(p.get('cards', []), list) or not isinstance(p.get('home', {}), dict): return None
+    p['look']['name'] = vis_name(p['look'].get('name'))
+    return p if len(json.dumps(p)) <= VIS_HERO else None
+
+
+class VisStore:
+    """Echoes and waiting gifts: in Upstash on the hosted server, in one file on a PC."""
+    def __init__(self, port): self.f = os.path.join(ROOT, 'saves', 'visit_%d.json' % port)
+
+    def _file(self, fn):   # fn(data) -> its answer; what it changed is written back
+        import json
+        with VIS_LOCK:
+            try: D = json.loads(open(self.f, 'rb').read())
+            except (OSError, ValueError): D = {}
+            D.setdefault('echo', {}); D.setdefault('mail', {}); was = json.dumps(D); r = fn(D); now = json.dumps(D)
+            if now != was:
+                os.makedirs(os.path.dirname(self.f), exist_ok=True)
+                with open(self.f + '.tmp', 'w', encoding='utf-8', newline='') as o: o.write(now)
+                os.replace(self.f + '.tmp', self.f)
+            return r
+
+    @staticmethod
+    def _pairs(v):   # HRANDFIELD ... WITHVALUES: [id, echo, id, echo, ...]
+        import json
+        L = []
+        for i in range(0, len(v or []) - 1, 2):
+            try: L.append((v[i], json.loads(v[i + 1])))
+            except ValueError: pass
+        return L
+
+    def echo_put(self, i, e):
+        import json
+        if not KV_URL:
+            def put(D):
+                D['echo'][i] = e
+                while len(D['echo']) > VIS_ECHOES: D['echo'].pop(min(D['echo'], key=lambda k: D['echo'][k].get('at') or 0))
+            return self._file(put)
+        # (full: the oldest of a few picked at random makes room)
+        if kv(['HSET', 'zch_vecho', i, json.dumps(e, ensure_ascii=False, separators=(',', ':'))]) and (kv(['HLEN', 'zch_vecho']) or 0) > VIS_ECHOES:
+            L = [x for x in self.echo_some(8) if x[0] != i]
+            if L: self.echo_del(min(L, key=lambda x: x[1].get('at') or 0)[0])
+
+    def echo_del(self, i):
+        if KV_URL: kv(['HDEL', 'zch_vecho', i])
+        else: self._file(lambda D: D['echo'].pop(i, None))
+
+    def echo_get(self, i):
+        import json
+        if not KV_URL: return self._file(lambda D: D['echo'].get(i))
+        v = kv(['HGET', 'zch_vecho', i]); return json.loads(v) if v else None
+
+    def echo_some(self, n):
+        import random
+        if KV_URL: return self._pairs(kv(['HRANDFIELD', 'zch_vecho', str(n), 'WITHVALUES']))
+        def some(D): L = list(D['echo'].items()); random.shuffle(L); return L[:n]
+        return self._file(some)
+
+    def mail_put(self, i, m):
+        import json
+        if not KV_URL:
+            def put(D): D['mail'][i] = (D['mail'].get(i, []) + [m])[-VIS_MAIL:]
+            return self._file(put)
+        k = 'zch_vmail:' + i
+        kv(['RPUSH', k, json.dumps(m, ensure_ascii=False, separators=(',', ':'))]); kv(['LTRIM', k, str(-VIS_MAIL), '-1']); kv(['EXPIRE', k, str(30 * 86400)])
+
+    def mail_get(self, i):
+        import json
+        if not KV_URL: return self._file(lambda D: D['mail'].get(i, []))
+        return [json.loads(x) for x in kv(['LRANGE', 'zch_vmail:' + i, '0', '-1']) or []]
+
+    def mail_drop(self, i, n):
+        if KV_URL: return kv(['LTRIM', 'zch_vmail:' + i, str(n), '-1'])
+        def drop(D):
+            D['mail'][i] = D['mail'].get(i, [])[n:]
+            if not D['mail'][i]: D['mail'].pop(i)
+        self._file(drop)
+
+
+# OTHER HUNTERS (2026-12-26, js/crowd.js): what /crowd/* keeps. In memory, and every CROWD_SAVE seconds what changed goes to Upstash
+# (or saves/crowd_<port>.json on a PC). Numbers a hunter sends are running totals, so a restart loses nothing for good:
+#   goal    monsters everyone defeated this week: zch_cgoal:WEEK, only ever added to · target: what the week asks for
+#   league  zch_clg:WEEK, a hash id -> {g, n, c, l, p}: groups of 20 by rank, in the order they came
+#   notes   zch_cnotes, a hash uid -> {i, n, a, x, y, t, at, th} · love  zch_clove, a hash id -> {w, t} (waves, thanks, not yet told)
+#   guides  zch_cguides, a hash id -> {p, at} · ghosts  zch_cghosts, one value: the last CROWD_GHOSTS hunters who share theirs
+CROWD_RATE = { 'sync': 90, 'boss': 400, 'note': 12, 'notes': 120, 'thank': 40, 'gift': 12, 'guide': 12, 'last': 12 }
+CROWD_SAVE, CROWD_GHOSTS, CROWD_NOTES, CROWD_GUIDES, CROWD_GROUP, CROWD_TIERS = int(os.environ.get('ZCH_CROWD_SAVE') or 120), 160, 500, 60, 20, 6
+CROWD_LOCK, CROWD = threading.RLock(), {}
+CROWD_DO = ('hunt', 'boss', 'farm', 'fish', 'town', 'summon', 'cave', 'rest')
+
+
+def crowd_week(now): return int((now / 86400 + 3) // 7)   # (weeks turn on Monday, UTC)
+
+
+def crowd_look(v):   # how a hero looks: small plain values only
+    if not isinstance(v, dict): return {}
+    return { k: x for k, x in list(v.items())[:24] if isinstance(k, str) and len(k) <= 20 and k != 'name' and k not in ('__proto__', 'constructor', 'prototype') and (isinstance(x, bool) or (isinstance(x, (int, float)) and abs(x) < 1e6) or (isinstance(x, str) and len(x) <= 24)) }
+
+
+def crowd_int(v, a, b, d=0): return max(a, min(b, int(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) < 1e15 else d
+
+
+def crowd_area(v): return v if isinstance(v, str) and 1 <= len(v) <= 24 and all(ch.isascii() and (ch.isalnum() or ch in '-_@:') for ch in v) else None
+
+
+def crowd_hash(key):
+    import json
+    v, D = kv(['HGETALL', key]) or [], {}
+    for i in range(0, len(v) - 1, 2):
+        try: D[v[i]] = json.loads(v[i + 1])
+        except ValueError: pass
+    return D
+
+
+def crowd_mem(port, now):   # this server's memory, read from the store the first time and when the week turns
+    import json
+    C, wk = CROWD.get(port), crowd_week(now)
+    if C is None:
+        C = { 'port': port, 'wk': 0, 'ghosts': {}, 'notes': {}, 'love': {}, 'guides': {}, 'lg': {}, 'goals': {}, 'targets': {}, 'add': 0, 'dirty': {}, 'boss': {}, 'old': {} }
+        if KV_URL: C['notes'], C['love'] = crowd_hash('zch_cnotes'), crowd_hash('zch_clove'); g = kv(['GET', 'zch_cghosts']); C['ghosts'] = json.loads(g) if g else {}
+        else:
+            try: C.update({ k: v for k, v in json.loads(open(crowd_file(port), 'rb').read()).items() if k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets') })
+            except (OSError, ValueError): pass
+        CROWD[port] = C; threading.Thread(target=crowd_keep, args=(port,), daemon=True).start()
+    if C['wk'] != wk:
+        if C['wk']: crowd_save(C)   # (the old week's last numbers first)
+        w, last = str(wk), str(wk - 1)
+        if KV_URL:
+            C['lg'] = { w: crowd_hash('zch_clg:' + w) }; C['goals'] = { w: int(kv(['GET', 'zch_cgoal:' + w]) or 0) }; before = int(kv(['GET', 'zch_cgoal:' + last]) or 0)
+        else: before = C['goals'].get(last, 0); C['lg'].setdefault(w, {}); C['goals'].setdefault(w, 0)
+        # (what the week asks for: a little more than the last one brought, so few hunters or many can reach it)
+        C['targets'] = { w: max(3000, min(5000000, int(round(before * 1.1, -2)))) if before else 5000 }; C['wk'] = wk
+        for k in ('lg', 'goals'):
+            for o in [o for o in C[k] if int(o) < wk - 3]: C[k].pop(o)
+    return C
+
+
+def crowd_file(port): return os.path.join(ROOT, 'saves', 'crowd_%d.json' % port)
+
+
+def crowd_save(C):
+    import json
+    J = lambda o: json.dumps(o, ensure_ascii=False, separators=(',', ':'))
+    with CROWD_LOCK:
+        D, C['dirty'] = C['dirty'], {}; add, C['add'] = C['add'], 0; w = str(C['wk'])
+        if not D and not add: return
+        if not KV_URL:
+            os.makedirs(os.path.dirname(crowd_file(C['port'])), exist_ok=True); tmp = crowd_file(C['port']) + '.tmp'
+            with open(tmp, 'w', encoding='utf-8', newline='') as o: o.write(J({ k: C[k] for k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets') }))
+            os.replace(tmp, crowd_file(C['port'])); return
+        cmds = []
+        for kind, key, src in (('lg', 'zch_clg:' + w, C['lg'].get(w, {})), ('notes', 'zch_cnotes', C['notes']), ('love', 'zch_clove', C['love'])):
+            put, cut = [], []
+            for i in D.get(kind, ()):
+                if i in src: put += [i, J(src[i])]
+                else: cut.append(i)
+            if put: cmds.append(['HSET', key, *put])
+            if cut: cmds.append(['HDEL', key, *cut])
+        if D.get('lg') and C.get('exp') != w: C['exp'] = w; cmds.append(['EXPIRE', 'zch_clg:' + w, str(24 * 86400)]); cmds.append(['EXPIRE', 'zch_cgoal:' + w, str(24 * 86400)])
+        if D.get('ghosts'): cmds.append(['SET', 'zch_cghosts', J(C['ghosts'])])
+    try:   # (outside the lock: a slow database never holds a player up)
+        if add: kv(['INCRBY', 'zch_cgoal:' + w, str(add)]); add = 0
+        for c in cmds: kv(c)
+    except Exception as e:
+        print('crowd not saved:', e, flush=True)
+        with CROWD_LOCK:   # (tried again next time)
+            if str(C['wk']) == w: C['add'] += add
+            for k, L in D.items(): C['dirty'].setdefault(k, set()).update(L)
+
+
+def crowd_keep(port):
+    while True:
+        time.sleep(CROWD_SAVE)
+        try: crowd_save(CROWD[port])
+        except Exception as e: print('crowd', e, flush=True)
+
+
+def crowd_rows(L, g):   # one group's table, most points first
+    return sorted(((i, e) for i, e in L.items() if e.get('g') == g), key=lambda x: (-x[1].get('p', 0), x[1].get('at', 0)))
+
+
+def crowd_call(port, what, me, q, now):
+    import json, random
+    S = VisStore(port); on = q.get('on') is True; name = vis_name(q.get('name')); cls = crowd_int(q.get('cls'), 0, 63); lv = crowd_int(q.get('lv'), 1, 999, 1)
+    if what == 'guide' and KV_URL and q.get('find'):   # (whole heroes: read a few straight from the database, never kept in memory)
+        L = [(i, e) for i, e in S._pairs(kv(['HRANDFIELD', 'zch_cguides', '4', 'WITHVALUES'])) if i != me]
+        if not L: return { 'err': 'none' }, 404
+        i, e = random.choice(L); return { 'id': i, 'p': e['p'] }
+    if what == 'last':
+        wk = crowd_int(q.get('wk'), 0, 10 ** 6)
+        if not crowd_week(now) - 3 <= wk < crowd_week(now): return { 'err': 'none' }, 404
+        with CROWD_LOCK:
+            C = crowd_mem(port, now); L = C['lg'].get(str(wk)) or C['old'].get(wk)
+        if L is None:
+            L = crowd_hash('zch_clg:%d' % wk) if KV_URL else {}
+            with CROWD_LOCK: C['old'] = { wk: L }
+        if me not in L: return { 'err': 'none' }, 404
+        R = crowd_rows(L, L[me]['g']); return { 'place': [i for i, _ in R].index(me) + 1, 'of': len(R), 'p': L[me].get('p', 0) }
+    if what == 'gift':
+        to = q.get('to')
+        if vis_ids([to]) != [to] or to == me: return { 'err': 'bad gift' }, 400
+        e = S.echo_get(to)
+        if e and me in (e.get('blk') or []): return { 'err': 'none' }, 404
+        with MARKET_LOCK:
+            if not market_rate('crowd_day', me, now, 72000, 5): return { 'err': 'That was the last gift for today' }, 429
+            if not market_rate('crowd_to', to, now, 72000, 10): return { 'err': 'Their mailbox is full today' }, 429
+            if not market_rate('vis_gift', me + to, now, 72000, 1): return { 'err': 'You left them something today already' }, 429
+        S.mail_put(to, { 'u': gen_id(), 'by': me, 'name': name, 'lv': lv, 'cls': cls, 'i': 'coin', 'n': 0, 'at': int(now * 1000) }); return { 'ok': 1 }
+    if what == 'guide' and q.get('done'):
+        to = q.get('done')
+        if vis_ids([to]) != [to] or to == me: return { 'err': 'bad guide' }, 400
+        with MARKET_LOCK:
+            if not market_rate('crowd_grown', me, now, 86400 * 30, 1): return { 'ok': 1 }   # (a hero has one guide)
+        S.mail_put(to, { 'u': gen_id(), 'by': me, 'name': name, 'lv': lv, 'cls': cls, 'i': 'guide', 'n': 0, 'at': int(now * 1000) }); return { 'ok': 1 }
+    if what == 'guide':
+        if q.get('off'):
+            if KV_URL: kv(['HDEL', 'zch_cguides', me])
+            else:
+                with CROWD_LOCK: C = crowd_mem(port, now); C['guides'].pop(me, None); C['dirty'].setdefault('guides', set()).add(me)
+            return { 'ok': 1 }
+        if q.get('find'):
+            with CROWD_LOCK: L = [(i, e) for i, e in crowd_mem(port, now)['guides'].items() if i != me]
+            if not L: return { 'err': 'none' }, 404
+            i, e = random.choice(L); return { 'id': i, 'p': e['p'] }
+        p = vis_hero(q.get('p'))
+        if not p or p['lv'] < 30: return { 'err': 'bad hero' }, 400
+        p.pop('home', None); e = { 'at': int(now), 'p': p }
+        if KV_URL:
+            kv(['HSET', 'zch_cguides', me, json.dumps(e, ensure_ascii=False, separators=(',', ':'))])
+            if (kv(['HLEN', 'zch_cguides']) or 0) > CROWD_GUIDES:
+                L = [x for x in S._pairs(kv(['HRANDFIELD', 'zch_cguides', '8', 'WITHVALUES'])) if x[0] != me]
+                if L: kv(['HDEL', 'zch_cguides', min(L, key=lambda x: x[1].get('at') or 0)[0]])
+        else:
+            with CROWD_LOCK: C = crowd_mem(port, now); C['guides'][me] = e; C['dirty'].setdefault('guides', set()).add(me)
+        return { 'ok': 1 }
+    with CROWD_LOCK:
+        C = crowd_mem(port, now); w = str(C['wk']); mark = lambda k, i: C['dirty'].setdefault(k, set()).add(i)
+        if what == 'boss':   # the hour's boss: its health is one share for the first hunter and 0.6 for each one more; what each has done is a running total
+            h = int(now // 3600)
+            if C['boss'].get('h') != h: C['boss'] = { 'h': h, 'who': {}, 'down': 0 }
+            B = C['boss']; f = q.get('f'); f = max(0.0, min(1.0, float(f))) if isinstance(f, (int, float)) and not isinstance(f, bool) and f == f else 0.0
+            E = B['who'].get(me)
+            if not E:
+                if B['down'] or now % 3600 > 960 or len(B['who']) >= 300: return { 'h': h, 'down': bool(B['down']), 'late': True, 'n': len(B['who']) }
+                E = B['who'][me] = { 'f': 0.0, 't0': now, 'n': '' }
+            E['f'] = max(E['f'], min(f, 0.1 + (now - E['t0']) / 25)); E['at'] = now   # (nobody can bring it down in one message)
+            if on: E.update(n=name, c=cls, k=crowd_look(q.get('look')))
+            need = 1 + 0.6 * (len(B['who']) - 1); s = sum(x['f'] for x in B['who'].values())
+            if s >= need * 0.999 and not B['down']: B['down'] = int(now)
+            R = [x for i, x in B['who'].items() if i != me and x.get('n') and now - x.get('at', 0) < 40][:6]
+            return { 'h': h, 'left': 0 if B['down'] else round(max(0.0, 1 - s / need), 4), 'need': need, 'down': bool(B['down']), 'n': len(B['who']), 'who': [{ 'n': x['n'], 'c': x['c'], 'k': x['k'] } for x in R] }
+        if what == 'notes':
+            a = crowd_area(q.get('area')); L = [(u, N) for u, N in C['notes'].items() if N['a'] == a and N['i'] not in set(vis_ids(q.get('blk')))]
+            L.sort(key=lambda x: -(x[1].get('th', 0) * 86400 + x[1]['at'])); return { 'list': [{ 'u': u, 'n': N['n'], 'x': N['x'], 'y': N['y'], 't': N['t'], 'th': N.get('th', 0), 'me': N['i'] == me } for u, N in L[:6]] }
+        if what == 'note':
+            a, t = crowd_area(q.get('area')), q.get('t')
+            if not on or not a or not isinstance(t, int) or isinstance(t, bool) or not 0 <= t < 64: return { 'err': 'bad note' }, 400
+            for u in [u for u, N in C['notes'].items() if (N['i'] == me and N['a'] == a) or now - N['at'] > 45 * 86400]: C['notes'].pop(u); mark('notes', u)   # (one note of yours in an area)
+            here = sorted((u for u, N in C['notes'].items() if N['a'] == a), key=lambda u: C['notes'][u].get('th', 0) * 86400 + C['notes'][u]['at'])
+            for u in here[:max(0, len(here) - 23)]: C['notes'].pop(u); mark('notes', u)
+            if len(C['notes']) >= CROWD_NOTES: u = min(C['notes'], key=lambda u: C['notes'][u]['at']); C['notes'].pop(u); mark('notes', u)
+            frac = lambda v: round(max(0.0, min(1.0, float(v))), 3) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else 0.5
+            u = gen_id(); C['notes'][u] = { 'i': me, 'n': name, 'a': a, 'x': frac(q.get('fx')), 'y': frac(q.get('fy')), 't': t, 'at': int(now), 'th': 0 }; mark('notes', u); return { 'ok': 1, 'u': u }
+        if what == 'thank':
+            k, i = q.get('kind'), q.get('id'); N = C['notes'].get(i) if k == 'note' and isinstance(i, str) else None; to = N['i'] if N else i if k == 'ghost' and vis_ids([i]) == [i] and i in C['ghosts'] else None
+            if not to or to == me: return { 'err': 'none' }, 404
+            with MARKET_LOCK:
+                if not market_rate('crowd_love', me + str(i), now, 72000, 1): return { 'ok': 1 }
+            if N: N['th'] = N.get('th', 0) + 1; mark('notes', i)
+            E = C['love'].setdefault(to, { 'w': 0, 't': 0 }); E['t' if N else 'w'] += 1; mark('love', to)
+            if len(C['love']) > 3000: o = next(iter(C['love'])); C['love'].pop(o); mark('love', o)
+            return { 'ok': 1 }
+        # sync
+        kills = crowd_int(q.get('kills'), 0, 2000)
+        with MARKET_LOCK: fresh = market_rate('crowd_kills', me, now, 40, 1)
+        if kills and fresh: C['goals'][w] = C['goals'].get(w, 0) + kills; C['add'] += kills
+        G, a, blk = C['ghosts'], crowd_area(q.get('area')), set(vis_ids(q.get('blk')))
+        if on and a:
+            G.pop(me, None); G[me] = { 'n': name, 'c': cls, 'l': lv, 'k': crowd_look(q.get('look')), 'a': a, 'd': q.get('do') if q.get('do') in CROWD_DO else 'rest', 'at': int(now), 'blk': vis_ids(q.get('blk'))[:20] }; mark('ghosts', me)
+            while len(G) > CROWD_GHOSTS: G.pop(next(iter(G)))
+        elif not on and me in G: G.pop(me); mark('ghosts', me)
+        L = C['lg'].setdefault(w, {}); lg = None
+        if on:
+            E, pts = L.get(me), crowd_int(q.get('pts'), 0, 8400)
+            if not E and pts > 0:   # (their first points of the week put them in a group of their rank: the newest one with room)
+                t = crowd_int(q.get('tier'), 0, CROWD_TIERS - 1); n = {}
+                for x in L.values(): n[x['g']] = n.get(x['g'], 0) + 1
+                mine = [g for g in n if g.startswith('%d-' % t)]; room = [g for g in mine if n[g] < CROWD_GROUP]
+                E = L[me] = { 'g': room[-1] if room else '%d-%d' % (t, len(mine)), 'p': 0, 'at': int(now) }
+            if E:
+                most = 1200 * (int(now // 86400 + 3) % 7 + 1)   # (a day's points have an end, so do a cheater's)
+                p = max(E['p'], min(pts, most))
+                if p != E['p'] or E.get('n') != name or E.get('l') != lv: E.update(n=name, c=cls, l=lv, p=p, at=int(now) if p != E['p'] else E['at']); mark('lg', me)
+        elif me in L: L.pop(me); mark('lg', me)
+        if me in L: lg = { 't': int(L[me]['g'].split('-')[0]), 'rows': [{ 'n': x['n'], 'c': x['c'], 'l': x['l'], 'p': x['p'], 'id': i, **({ 'me': 1 } if i == me else {}) } for i, x in crowd_rows(L, L[me]['g'])] }
+        near = [(i, g) for i, g in G.items() if i != me and i not in blk and me not in g.get('blk', [])]; here = [x for x in near if x[1]['a'] == a]
+        random.shuffle(here); rest = [x for x in near if x[1]['a'] != a]; random.shuffle(rest); love = C['love'].pop(me, None)
+        if love: mark('love', me)
+        r = { 'id': me, 't': int(now * 1000), 'wk': C['wk'], 'goal': C['goals'].get(w, 0), 'target': C['targets'].get(w, 5000), 'league': lg, 'love': love, 'on': sum(1 for g in G.values() if now - g['at'] < 180),
+              'ghosts': [{ 'id': i, 'n': g['n'], 'c': g['c'], 'l': g['l'], 'k': g['k'], 'd': g['d'], 'at': g['at'], 'here': g['a'] == a } for i, g in (here + rest)[:6]] }
+    with NET_LOCK: r['open'] = len(vis_open(now))
+    return r
+
+
 # (2026-12-19, tester: "I pressed share twice and it added a new entry instead of updating my score") the id used to live on the
 # device only, so a hero shared from a new device, slot or cleared storage came back as a second row. The game now keeps the id in
 # the save; this clears the rows already doubled: a row whose name and class match another's, and whose every line is also on that
@@ -1249,7 +1722,7 @@ SCORE_MS = { 'asc': 20000, 'tower': 15000, 'arena': 1000, 'book': 3000, 'farm': 
 # rtime: the fastest raid clear in ms, where LOWER is better (SCORE_LOW), and no clear is under RTIME_MIN.)
 # (2026-12-23: rtime4 is the same board for the boss with four times the health; rtime is kept for games not updated yet)
 SCORE_LOW = { 'rtime', 'rtime4' }
-RTIME_MIN = 20000
+RTIME_MIN = 5000   # (2026-12-26: was 20 s; strong heroes clear the raid faster than that and could never share)
 # (2026-12-25, the user: "for any damage in ranking can see the 3 cards they used to do that damage": js/rank.js rkCardsNow)
 SCORE_CARDS = { 'combo', 'rdmg' }
 def score_cards(L):   # the cards sent with a damage score: at most three, each a species id, a rank 0-9, Sunforged or not, and a merged card's parts
@@ -1281,13 +1754,14 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
     if nv * SCORE_MS[board] > pm + 60000: return 'This hero has too little play time for that score'
     if board == 'asc' and nv and lv < 100 and not rank_rg(req): return 'Ascension needs a level 100 or regressed hero'
-    if board in SCORE_LOW and nv < RTIME_MIN: return 'Raid clears under 20 seconds are not counted'
+    if board in SCORE_LOW and nv < RTIME_MIN: return 'Raid clears under %d seconds are not counted' % (RTIME_MIN // 1000)
     E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
     rg = rank_rg(req)
     if rg: E['rg'] = rg
     if board in SCORE_CARDS:
         cs = score_cards(req.get('cards'))
         if cs: E['cards'] = cs
+        if cs and req.get('cn'): E['cn'] = 1   # (2026-12-26: the cards held when it was shared: the record is older than the saving of cards)
     if board == 'book':
         tot = req.get('tot')
         if not isint(tot) or not (1 <= tot <= SCORE_MAX['book']) or nv > tot: return 'bad entry'
@@ -1532,9 +2006,14 @@ class Shared:
 # FIRST STEPS (2026-11-28): the funnel's steps in order (js/funnel.js ZFUN_STEPS has the same keys), how long its counts are
 # kept, the most builds tracked at once, and the per-address limit (a new hero sends 7 steps at most, a few heroes per family)
 FUNNEL_STEPS = [('start', 'started (hero created)'), ('world', 'entered the world'), ('fight', 'won a first fight'), ('card', 'got a first card'),
-                ('min10', 'played 10 minutes'), ('day2', 'came back another day'), ('day7', 'came back after 7 days')]
+                ('min1', 'played 1 minute'), ('b_spell', 'beach: used a card'), ('b_big', 'beach: beat the Giant Slime'), ('b_town', 'beach: left for town'), ('min3', 'played 3 minutes'),
+                ('homein', 'finished the first quest at home'), ('sum1', 'made a first summon'), ('min5', 'played 5 minutes'), ('min10', 'played 10 minutes'), ('min20', 'played 20 minutes'), ('min30', 'played 30 minutes'),
+                ('day2', 'came back another day'), ('day7', 'came back after 7 days'),
+                # (2026-12-26, js/stay.js: where a visit in the first half hour ended, and the one question on exit)
+                ('q_beach', 'closed the game: on the beach'), ('q_town', 'closed the game: in a town'), ('q_house', 'closed the game: in a house'), ('q_wild', 'closed the game: in the Wilds'), ('q_menu', 'closed the game: in a menu'), ('q_hub', 'closed the game: on the hub'), ('q_down', 'closed the game: after falling'),
+                ('why_bed', 'stopped: bedtime'), ('why_busy', 'stopped: something came up'), ('why_lost', 'stopped: lost or confused'), ('why_hard', 'stopped: too hard'), ('why_slow', 'stopped: ran slowly'), ('why_bore', 'stopped: boring')]
 FUNNEL_KEYS = { k for k, _ in FUNNEL_STEPS }
-FUNNEL_DAYS, FUNNEL_BUILDS_MAX, FUNNEL_RATE = 30, 40, (600, 60)
+FUNNEL_DAYS, FUNNEL_BUILDS_MAX, FUNNEL_RATE = 30, 40, (600, 150)
 FUNNEL_FILE = os.path.join(ROOT, 'saves', 'funnel_stats.json')
 FUNNEL_LOCK, FUNNEL_IPS, FUNNEL_MEM = threading.Lock(), {}, [None]
 
@@ -1686,7 +2165,7 @@ def raid_records(body, port):   # body: a clear to add (POST), or None -> what /
         if body is not None:
             try: E = json.loads(body or b'{}'); ms = int(E.get('ms') or 0); names = [str(x)[:24] for x in (E.get('names') or [])][:4]
             except (ValueError, TypeError, AttributeError): return { 'error': 'bad record' }
-            if not (20000 <= ms <= 3600000) or not names: return { 'error': 'bad record' }
+            if not (RTIME_MIN <= ms <= 3600000) or not names: return { 'error': 'bad record' }
             rec = { 'ms': ms, 'names': names, 'at': int(time.time()) }; changed = False
             for key in (('wbest', 'best') if E.get('x') == RAID_X else ()):
                 if not RAIDREC.get(key) or ms < RAIDREC[key]['ms']: RAIDREC[key] = rec; changed = True

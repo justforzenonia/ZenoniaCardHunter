@@ -150,6 +150,8 @@ const SFX = (() => {
       // body thump that falls a long way and rings longer, a wooden knock and a crunchy mid burst; big blows and criticals add a low
       // kick that you feel. Pitch still varies per hit; the Effects volume in Settings sets it all)
       if (!ok('hit', wav.hit1 ? 45 : 30)) return;
+      // (2026-12-26: a soft low thump under the original's own sound, a little deeper for a big blow: hitfeel.js)
+      if (wav.hit1 && !o.hurtPlayer) { const d = o.big || o.crit; tone('sine', d ? 110 : 130, 48, d ? 0.22 : 0.15, d ? 0.34 : 0.22); }
       if (o.hurtPlayer ? play('hurt', 0.75) : o.crit ? play('crit', 0.95) : o.magic ? play('magic', 0.7) : o.big ? play('heavy', 0.85) : play(pick(['hit1', 'hit2', 'hit3']), 0.8)) { if (o.big && !o.crit) heavyAt = performance.now(); return; }
       const p = o.hurtPlayer ? 0.7 : 1, v = rand(0.92, 1.08);
       noise(0.022, 'highpass', 4200, 2200, 0.55 * p, 0.8);

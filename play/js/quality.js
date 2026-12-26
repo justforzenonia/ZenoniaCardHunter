@@ -14,6 +14,12 @@
 // A hot phone (the app tells: MainActivity.java, zchHeat) holds at least step 1, a very hot one step 2.
 const QL = { lv: 0, auto: 0, heat: 0, n: 0, late: 0, calm: 0, cool: 0, mode: 0, hold: 9000, up: 0, win: 90, winMs: 4000, few: 12, slow: 45, t0: 0, lateShare: 0.16, last: 0,
   sparks: [1e9, 160, 80, 40], floats: [1e9, 40, 24, 24], max: 3 };
+// (2026-12-26, lag report 4UX4EW: every start began at the full look, so a slow phone played its first 40 s at 3 to 5 frames a second.
+// The furthest step AUTO reached is kept (zch_ql) and the next start begins there; five played minutes without needing it lower it
+// again. A phone under 10 frames a second goes to step 3 at once)
+const QLK = { key: 'zch_ql', from: 0, worst: 0, ms: 0, keep: 300000, bad: 100 };
+try { QL.auto = QLK.from = Math.max(0, Math.min(3, Math.floor(+localStorage.getItem(QLK.key)) || 0)); } catch (e) {}
+function qlKeep() { try { localStorage.setItem(QLK.key, String(QLK.ms < QLK.keep ? Math.max(QLK.from, QLK.worst) : QLK.worst)); } catch (e) {} }
 if (SET.fx == null) SET.fx = 'full';
 if (SET.autoFx == null) SET.autoFx = true;
 const qlBase = () => (SET.fx === 'low' ? 3 : SET.fx === 'medium' ? 1 : 0);
@@ -23,13 +29,17 @@ function qlFrame(now) {
   const G = window.GAME, gap = now - QL.last; QL.last = now;
   if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; return; }
   const want = SET.fps === 30 ? 33.4 : 16.7;
+  { const b = QLK.ms; QLK.ms += gap; if (b < QLK.keep && QLK.ms >= QLK.keep && QLK.worst < QLK.from) qlKeep(); }
   if (!QL.n) QL.t0 = now - gap;
   QL.n++; if (gap > want * 1.55) QL.late++;
-  if (QL.n < QL.win && (now - QL.t0 < QL.winMs || QL.n < QL.few)) return;
+  const awful = QL.n >= QL.few && (now - QL.t0) / QL.n > QLK.bad && QL.late > QL.n * 0.7;
+  if (!awful && QL.n < QL.win && (now - QL.t0 < QL.winMs || QL.n < QL.few)) return;
   const share = QL.late / QL.n, slow = (now - QL.t0) / QL.n > QL.slow; QL.n = QL.late = 0;
   if (share > QL.lateShare) {
+    // (still late at this step: it is needed)
+    if (QL.auto > QLK.worst) { QLK.worst = QL.auto; qlKeep(); }
     // (down a step; if this comes soon after a step up, the next try up waits twice as long, two minutes at most)
-    if (now - QL.cool > 2500 && (QL.auto < 2 || (QL.auto === 2 && slow))) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto++; QL.cool = now; }
+    if (now - QL.cool > 2500 && (QL.auto < 2 || (QL.auto === 2 && slow))) { if (now - QL.up < 12000) QL.hold = Math.min(120000, QL.hold * 2); QL.auto = awful ? 3 : QL.auto + 1; QL.cool = now; if (QL.auto > QLK.worst) { QLK.worst = QL.auto; qlKeep(); } }
     QL.calm = 0;
   } else if (share < 0.04) { QL.calm = QL.calm || now; if (QL.auto && now - QL.calm > (QL.auto === 3 ? Math.max(60000, QL.hold) : QL.hold)) { QL.auto--; QL.up = QL.cool = QL.calm = now; } } else QL.calm = 0;
   qlSet();

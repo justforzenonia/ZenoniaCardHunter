@@ -190,21 +190,20 @@ function drawSoulPlate(pr, m, now) {
 
 // ---- MILEAGE: the plate on the right of the console, and the page to pick a card
 const SOUL_AUTO = { x: 86, y: 294, w: 28, h: 20 };   // (U, or a click: auto-melt on / off)
-const MILE_BTN = { x: 528, y: 330, w: 96, h: 24, cx: 606, cy: 338 };   // (the dome and its label: either clicks)
+const MILE_BTN = { x: 528, y: 333, w: 96, h: 23, cx: 606, cy: 342 };   // (the dome and its label: either clicks)
 function drawMilePlate(pr, now) {
   const fx = 514, fy = 282, fw = 116, fh = 74, miles = pr.miles || 0, ready = miles >= MILE.s;
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 5 * RES; ctx.fillStyle = '#12061c'; rrect(ctx, fx, fy, fw, fh, 7); ctx.fill(); ctx.restore();
   const gg = ctx.createLinearGradient(fx, fy, fx + fw, fy + fh); gg.addColorStop(0, '#fff0b8'); gg.addColorStop(0.5, '#c8861a'); gg.addColorStop(1, '#fff0b8'); ctx.strokeStyle = gg; ctx.lineWidth = 1.8; rrect(ctx, fx, fy, fw, fh, 7); ctx.stroke();
   text('MILEAGE', fx + fw / 2, fy + 7.5, '#ffe08a', 7);
-  const x = fx + 8, y = fy + 13, w = fw - 16, h = 18;   // miles on a violet LED, a bar filling toward the next trade
+  const x = fx + 8, y = fy + 12.5, w = fw - 16, h = 15.5;   // miles on a violet LED, a bar filling toward the next trade
   ctx.fillStyle = '#0e0418'; rrect(ctx, x, y, w, h, 4); ctx.fill();
   const goal = miles >= MILE.s ? MILE.ss : MILE.s, k = Math.min(1, miles / goal); ctx.fillStyle = 'rgba(200,106,255,0.25)'; rrect(ctx, x + 1, y + 1, Math.max(0, (w - 2) * k), h - 2, 3); ctx.fill();
   ctx.strokeStyle = 'rgba(200,106,255,0.6)'; ctx.lineWidth = 1; rrect(ctx, x, y, w, h, 4); ctx.stroke();
   // (past the top goal: just the miles)
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `12px ${FEVER.font}`; ctx.shadowColor = '#c86aff'; ctx.shadowBlur = 4 * RES; ctx.fillStyle = '#e6c8ff'; ctx.fillText(miles >= MILE.ss ? `${miles}` : `${miles}/${goal}`, x + w / 2, y + h / 2 + 0.5); ctx.restore();
-  text(`S in at most ${Math.max(1, PITY.n - (pr.pity || 0))}`, fx + fw / 2, fy + 36.5, '#ffd860', 7);
-  // G9: the SS ceiling's count, under the S one
-  text(`SS in at most ${Math.max(1, PITY_SS.n - (pr.pitySS || 0))}`, fx + fw / 2, fy + 44.5, '#ffe9a8', 7);
+  // the S and SS ceilings as two bars that fill after every summon (S13: slotplus.js, 2026-12-26)
+  spBars(pr, x, fy + 29.6, w, now);
   cabDome(MILE_BTN.cx, MILE_BTN.cy, 12, 8, '#c86aff', ready, ready && overBox(MILE_BTN), now);
   text('TRADE (T)', MILE_BTN.cx - 42, MILE_BTN.cy + 3, ready ? '#ffffff' : '#9a8aa8', 7);
 }

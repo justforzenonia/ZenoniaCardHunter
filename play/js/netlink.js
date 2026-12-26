@@ -146,7 +146,7 @@ function netLineBusy(N) {
 const NET_KEYS = {};
 const netKeyed = path => {
   const m = /[?&]room=([A-Z]{4})\b/.exec(path), k = m && NET_KEYS[m[1]];
-  return k && !/[?&](gid|hk)=/.test(path) && /^(hello|in|snap|leave|raidopen|raidgive|invopen|invclose|ws)\?/.test(path) ? path + '&hk=' + k : path;
+  return k && !/[?&](gid|hk)=/.test(path) && /^(hello|in|snap|leave|raidopen|raidgive|invopen|invclose|visopen|visclose|ws)\?/.test(path) ? path + '&hk=' + k : path;
 };
 function netTaken(game, N) {
   if (N.taken) return; N.taken = true; netNote('room taken over');
@@ -400,7 +400,7 @@ function netGuestRoomGone(game, N, code) {
 function netRejoin(game, N) {
   if (game.net !== N || !N.rejoining || N.lost) return;
   const pr = netMine(game); if (game.invGuest) pr.invasion = 1;
-  netApi(`join?room=${N.room}&want=${N.gid}`, { profile: pr }).then(r => {
+  netApi(`join?room=${N.room}&want=${N.gid}`, game.visGuest ? { profile: pr, vk: visKey() } : { profile: pr }).then(r => {
     if (game.net !== N) return;
     N.rejoining = false;
     if (r.gid && r.gid !== N.gid) { N.gid = r.gid; N.IN = `in?room=${N.room}&gid=${r.gid}`; }
@@ -411,6 +411,7 @@ function netRejoin(game, N) {
     if (N.ws) { const old = N.ws; N.ws = null; N.wsUp = false; try { old.close(); } catch (e) {} }
     game.toast('Back in the room', '#8fd8ff');
   }).catch(e => {
+    if (game.visGuest && (e === 404 || e === 410)) { visHome(game, 'Their world has closed for now'); return; }
     if (e === 426) { netGiveUp(game, N, 'The host’s game is a different version now'); return; }
     setTimeout(() => netRejoin(game, N), NETR.retry);
   });

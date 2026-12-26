@@ -53,7 +53,7 @@ function mailClaim(game, M, quiet) {
   for (const [id, n] of Object.entries(g.items || {})) if (ITEMS[id]) addItem(pr, id, n);
   for (const c of g.cards || []) {
     if (c.hl) { if (typeof makeHollowCard === 'function' && !hsOwned(pr, c.hl)) game.pickup({ kind: 'card', item: makeHollowCard(c.hl), force: true }); continue; }   // (a level card, hollowsoul.js: one per player)
-    const sp = c.sp || pick(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id])); if (sp) game.pickup({ kind: 'card', item: makeCard(sp, c.tier || 0) });
+    game.pickup({ kind: 'card', item: c.sp ? makeCard(c.sp, c.tier || 0) : rwCard(ZONES[storyZone(pr)].mobs.filter(id => D.monsters[id]), c.tier || 0) });
   }
   for (const G of g.gear || []) game.pickup({ kind: 'gear', item: G });
   M.claimed = M.read = true;

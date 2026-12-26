@@ -111,7 +111,7 @@ function journeyKill(game, w, m) {
   if (m.guardian == null) return;
   const pr = game.profile, zi = m.guardian, Z = ZONES[zi], first = !pr.cleared[zi];
   const mobs = Z.mobs.filter(id => D.monsters[id]), tier = Math.min(9, Z.ranks[1] + 1);
-  game.pickup({ kind: 'card', item: makeCard(pick(mobs), tier) });
+  game.pickup({ kind: 'card', item: rwCard(mobs, tier) });
   game.pickup({ kind: 'relic', item: makeRelic(m.sp, tier, 'guardian') });
   if (first) {
     pr.cleared[zi] = true;
@@ -769,7 +769,7 @@ function drawBanner(game, now, dt) {
     ctx.save(); ctx.globalAlpha = k;
     // (below the clock and the message pills, so nothing overlaps; 2026-12-03: lower still when the rows under the clock's
     // banner, daynight.js HUD_TOP, reach down this far, leaving room for one message pill)
-    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 27 : 0), w = Math.max(160, textW(B.sub, 7) + 40);
+    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.max(Math.round(HUD_TOP.y) + 27, typeof buffPillY === 'function' && buffPillY() ? buffPillY() + 22 : 0) : 0), w = Math.max(160, textW(B.sub, 7) + 40);
     const g = ctx.createLinearGradient(VW / 2 - w / 2, 0, VW / 2 + w / 2, 0);
     g.addColorStop(0, 'rgba(46,28,18,0)'); g.addColorStop(0.2, 'rgba(46,28,18,0.7)'); g.addColorStop(0.8, 'rgba(46,28,18,0.7)'); g.addColorStop(1, 'rgba(46,28,18,0)');   // (warm cocoa, like the message pills)
     ctx.fillStyle = g; ctx.fillRect(VW / 2 - w / 2, y - 14, w, B.discovered ? 41 : 32);

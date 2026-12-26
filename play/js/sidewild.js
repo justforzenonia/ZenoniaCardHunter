@@ -301,7 +301,7 @@ function swFace(w, n) { const p = w.player; setAnim(n, 'idle', true); if (Math.h
         const seed = (id, dx) => world.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, x: x + dx, y, keep: true });
         if (C.kind === 'rainbow') { for (let i = 0; i < 3; i++) seed(dropSeed(C.rank), i * 14 - 14); world.drops.push({ kind: 'coin', item: { tier: 9 }, x: x + 24, y }); }
         if (C.kind === 'spirit' && Math.random() < 0.25) swMapGive(game, world, regionAt(o.x));
-        if (dig) { const Z = ZONES[z]; world.drops.push({ kind: 'card', item: makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rareGate(Math.min(9, C.rank + 1))), x: x - 22, y }, { kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), game.profile.cls), x: x + 22, y }); for (let i = 0; i < 3; i++) world.drops.push({ kind: 'coin', item: { tier: 9 }, x: x + i * 12 - 12, y: y + 8 }); if (Math.random() < 0.2) seed('seed_moonflower', 0); }
+        if (dig) { const Z = ZONES[z]; world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(Math.min(9, C.rank + 1))), x: x - 22, y }, { kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), game.profile.cls), x: x + 22, y }); for (let i = 0; i < 3; i++) world.drops.push({ kind: 'coin', item: { tier: 9 }, x: x + i * 12 - 12, y: y + 8 }); if (Math.random() < 0.2) seed('seed_moonflower', 0); }
         game.save();
       } else if (swOn(game, world) && !o.sideCache && Math.random() < SW.map.chest) swMapGive(game, world, regionAt(o.x));
     } catch (e) { console.warn('sidewild', e); }
@@ -436,7 +436,7 @@ function swInteract(game, w) {
 // ---- the merchants' shop: five things, one of each
 function swStock(game, S) {
   if (S.shop.L) return; const z = S.R.zone, Z = ZONES[z], pr = game.profile, rank = Math.min(9, Z.ranks[1]), cut = 1 - S.shop.off, P = n => Math.max(10, Math.round(n * cut / 10) * 10);
-  const card = makeCard(pick(Z.mobs.filter(id => D.monsters[id])), rank), arc = makeCard(pick(ARCANA_CARDS), Math.max(1, rank - 1)), gear = makeGear(pick(GEAR_SLOTS), rank, pr.cls);
+  const card = rwCard(Z.mobs.filter(id => D.monsters[id]), rank), arc = makeCard(pick(ARCANA_CARDS), Math.max(1, rank - 1)), gear = makeGear(pick(GEAR_SLOTS), rank, pr.cls);
   S.shop.L = [{ kind: 'card', it: card, price: P(cardWorth(card) * 3) }, { kind: 'card', it: arc, price: P(cardWorth(arc) * 3) }, { kind: 'gear', it: gear, price: P(gearPrice(gear) * 1.5) },
     { kind: 'map', name: 'Treasure Map', sub: 'A buried chest, somewhere near', price: P(1200 + z * 900) }, { kind: 'item', id: 'seed_moonflower', name: ITEMS.seed_moonflower.name, sub: 'Three real days to bloom, very rare', price: P(1500) }];
 }
@@ -456,10 +456,10 @@ MAIN_MENU_UPDATE.swshop = (game, m) => {
 };
 MAIN_MENU_DRAW.swshop = (game, m, now) => {
   const W = SW_SHOP, S = m.S, L = S.shop.L || [], pr = game.profile; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); zWindow(W.x, W.y, W.w, W.h);
-  goldText(S.kind === 'cart' ? 'GRATEFUL MERCHANT' : 'SECRET MERCHANT', W.x + W.w / 2, W.y + 20, 11, { spacing: 1 }); text(S.kind === 'cart' ? 'Everything 30% off, for saving the cart' : 'One of each, and only today', W.x + 20, W.y + 38, '#e8e2cf', 7.5, 'left'); text(`You have ${fmtG(pr.gold || 0)}`, W.x + W.w - 20, W.y + 38, '#ffd23f', 8, 'right');
+  goldText(S.title || (S.kind === 'cart') ? S.title || 'GRATEFUL MERCHANT' : 'SECRET MERCHANT', W.x + W.w / 2, W.y + 20, 11, { spacing: 1 }); text(S.sub ? S.sub : S.kind === 'cart' ? 'Everything 30% off, for saving the cart' : 'One of each, and only today', W.x + 20, W.y + 38, '#e8e2cf', 7.5, 'left'); text(`You have ${fmtG(pr.gold || 0)}`, W.x + W.w - 20, W.y + 38, '#ffd23f', 8, 'right');
   L.forEach((r, i) => { const B = swRow(i), on = m.cur === i, can = (pr.gold || 0) >= r.price; ctx.fillStyle = on ? 'rgba(255,216,96,0.16)' : 'rgba(0,0,0,0.3)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.strokeStyle = on ? '#ffd860' : 'rgba(201,168,90,0.35)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
     ctx.save(); if (r.sold) ctx.globalAlpha = 0.4;
-    if (r.it) mktThumb(r.kind, r.it, B.x, B.y, now); else if (r.kind === 'map') swScroll(B.x + 20, B.y + B.h / 2); else iconCentered('items', itemIcon(r.id), B.x + 20, B.y + B.h / 2, 20);
+    if (r.it) mktThumb(r.kind, r.it, B.x, B.y, now); else if (r.kind === 'map') swScroll(B.x + 20, B.y + B.h / 2); else if (r.id === 'coins') casinoCoin(B.x + 20, B.y + B.h / 2, 20, now); else iconCentered('items', itemIcon(r.id), B.x + 20, B.y + B.h / 2, 20);
     const nm = r.it ? mktItemName(r.kind, r.it) : r.name, sub = r.it ? `Rank ${RANKS[r.it.tier || 0]} ${r.kind === 'gear' ? 'gear' : 'card'}` : r.sub; text(nm, B.x + 42, B.y + 11, r.it ? rankColor(r.it.tier || 0, now) : '#ffe9a8', fitSize(nm, B.w - 130, 9, 7), 'left'); text(sub, B.x + 42, B.y + 23.5, '#e0d2b8', 7.5, 'left');
     ctx.restore(); text(r.sold ? 'SOLD' : fmtG(r.price), B.x + B.w - 10, B.y + B.h / 2 + 0.5, r.sold ? '#ff9a8a' : can ? '#ffd23f' : '#d8a088', 9, 'right'); });
   const r = L[m.cur]; popupButton({ ...swBuyBtn(), label: !r || r.sold ? 'SOLD' : `BUY · ${fmtG(r.price)}  [Enter]`, primary: !!r && !r.sold && (pr.gold || 0) >= r.price }, now); popupButton({ ...swShutBtn(), label: 'CLOSE' }, now);

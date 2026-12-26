@@ -252,7 +252,7 @@ function gevKill(game, w, m) {
   const bl = blackHoleLoot;
   blackHoleLoot = (game, w, m, rank) => {
     const r = bl(game, w, m, rank), n = GEV.mul('holeCards');
-    if (n > 0 && w && m && ZONES[w.zone]) { const mobs = ZONES[w.zone].mobs.filter(id => D.monsters[id]); for (let i = 0; i < n; i++) w.drops.push({ kind: 'card', item: makeCard(pick(mobs), Math.min(9, rank + 1)), x: m.x + rand(-10, 10), y: m.y + 18 }); }
+    if (n > 0 && w && m && ZONES[w.zone]) { const mobs = ZONES[w.zone].mobs.filter(id => D.monsters[id]); for (let i = 0; i < n; i++) w.drops.push({ kind: 'card', item: rwCard(mobs, Math.min(9, rank + 1)), x: m.x + rand(-10, 10), y: m.y + 18 }); }
     return r;
   };
 }

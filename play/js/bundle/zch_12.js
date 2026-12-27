@@ -2067,14 +2067,22 @@ function updateCustom(game, m, dt) {
   if (hit('Escape')) { if (m.fdFrom && !m.edit) { m.fdQuick = true; m.fdCur = 2; return; } game.menu = m.edit ? null : { type: 'class', cur: m.cls, sure: true }; return; }
   if (go) customDone(game, m);
 }
+// a Regret who types the hidden hero's code when Grandpa asks for the name becomes him, with everything found so far; his Hood's Veil makes room for the new hero's own card
+function secretLater(game, m, look) {
+  const pr = game.profile, S = secretFind(pr.cls, look.name), sec = S && S.as ? secretHero(pr.cls, look.name) : -1; if (sec < 0) return;
+  const gone = new Set(typeof VEIL !== 'undefined' ? pr.cards.filter(c => c.sp === VEIL.sp).map(c => c.uid) : []);
+  pr.cards = pr.cards.filter(c => !gone.has(c.uid)); pr.deck = (pr.deck || []).filter(u => !gone.has(u)); pr.spells = (pr.spells || [null, null, null]).map(u => (gone.has(u) ? null : u));
+  pr.cls = m.cls = sec; Object.assign(look, { name: S.as, char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); secretToast(game);
+}
 function customDone(game, m) {
   const look = lookOf(m);
+  if (m.edit && m.later) secretLater(game, m, look);   // (named at home, after the first steps: the code works there too)
   if (m.edit) { game.profile.look = look; game.save(); game.closeMenu(); game.refreshPlayer(); game.toast('Looking sharp!', '#ffe9a8'); return; }
   // the hero is made: who stands beside them. ONBOARDING 3/4: six starters first (firstday.js), no warning; else the old way (heropartner.js)
   if (!m.partner) { game.menu = typeof fdStarterMenu === 'function' ? fdStarterMenu(m) : partnerWarn(m); return; }
   // the secret hero: an Assassin named OmegaKingX becomes OmegaKingX, in his own body and colours (the name, title and glow stay)
   const sec = typeof secretHero === 'function' ? secretHero(m.cls, look.name) : -1;
-  if (sec >= 0) { m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
+  if (sec >= 0) { const S = secretFind(m.cls, look.name); if (S.as) look.name = S.as; m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
   game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner);
   if (typeof fdNewHero === 'function') { fdNewHero(game.profile); if (m.random && game.profile.firstDay) game.profile.firstDay.random = true; }   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
   // ONBOARDING 1: in a slot with no hero yet the title's world was built from a spare seed nobody owns: the new hero takes that
@@ -2088,7 +2096,7 @@ function customDone(game, m) {
   if (game.profile.worldSeed !== WORLD_SEED) { try { sessionStorage.setItem('zch_autostart', '1'); if (sec >= 0) sessionStorage.setItem('zch_secret', '1'); } catch (e) {} location.reload(); return; }
   if (typeof fdStartHere === 'function') { fdStartHere(game, { secret: sec >= 0 }); return; }   // ONBOARDING 2: no lobby for a new hero
   game.goHub();
-  if (sec >= 0) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
+  if (sec >= 0) secretToast(game);
 }
 function drawCustom(game, m, now) {
   if (m.fdQuick && typeof fdQuickDraw === 'function') { fdQuickDraw(game, m, now); return; }   // ONBOARDING 5: the name step (firstday.js)

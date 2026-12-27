@@ -466,7 +466,7 @@ function updateArenaScene(dt) {
       else {
         A.round++;
         game.world = makeArena(game, game.profile, A.p2, A.cpu);
-        A.state = 'fight'; A.banner = { str: 'Round ' + A.round, t: 1300, t0: 1300 };
+        A.state = 'fight'; A.banner = { str: 'Round ' + A.round, sub: A.srNote || '', t: A.srNote ? 2400 : 1300, t0: A.srNote ? 2400 : 1300 };   // (srNote: the rival changed its cards, smartrival.js)
       }
     }
   }
@@ -803,9 +803,10 @@ function drawScene(now) {
     if (A.banner) {
       const B = A.banner, k = 1 - B.t / (B.t0 || B.t || 1), pop = 1 + 0.9 * Math.max(0, 1 - k * 6);
       const ko = B.str === 'K.O.!', fight = B.str === 'FIGHT!';
-      goldText(B.str.toUpperCase(), VW / 2, VH / 2 - 46, (ko ? 36 : fight ? 30 : 22) * pop,
+      const up = B.sub && B.str.startsWith('Round') ? 22 : 0;   // (the note about changed cards stays clear of the fighters' heads)
+      goldText(B.str.toUpperCase(), VW / 2, VH / 2 - 46 - up, (ko ? 36 : fight ? 30 : 22) * pop,
         ko ? { glow: 'rgba(255,60,40,0.9)', spacing: 4, cols: ['#ffffff', '#ffd860', '#ff3a1a', '#ffe8a0'] } : { glow: 'rgba(255,200,80,0.8)', spacing: 3 });
-      if (B.sub) text(B.sub, VW / 2, VH / 2 - 18, '#ffffff', 9);
+      if (B.sub) text(B.sub, VW / 2, VH / 2 - 18 - up, '#ffffff', 9);
     }
     if (A.state === 'match' && !A.ranked) {
       panel(140, 140, 360, 70, '#ffd23f');
@@ -1067,7 +1068,7 @@ preloadAll().then(idbBackupRestore).then(diskRestore).then(appFileRestore).then(
   // just made a new hero: their new world is ready. ONBOARDING 2/6: straight out of the front door, no lobby (firstday.js)
   if (auto && game.saved) { game.profile = game.saved; game.closeMenu(); if (typeof fdStartHere === 'function' && fdIsFresh(game.profile)) fdStartHere(game, {}); else game.goHub(); }
   { let sec = false; try { sec = sessionStorage.getItem('zch_secret') === '1'; sessionStorage.removeItem('zch_secret'); } catch (e) {}
-    if (sec && game.profile) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f'); }   // (the secret Assassin name, ui.js customDone)
+    if (sec && game.profile) secretToast(game); }   // (the secret Assassin name, ui.js customDone)
   // J4: just switched hero slots (saveslots.js): an empty slot opens straight on choosing a new hero, a filled one says whose it is
   { let sw = null; try { sw = sessionStorage.getItem('zch_slotgo'); sessionStorage.removeItem('zch_slotgo'); } catch (e) {}
     if (sw && !auto) {

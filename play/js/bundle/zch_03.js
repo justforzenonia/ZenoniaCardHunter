@@ -330,6 +330,7 @@ const HERO_CARDS = {
   h12: [12, 'OmegaKingX', 'brutal', 'Brawler', ['King Strike', 'dash', 'lightning', FX.LIGHTNING]],
   h13: [13, 'Archer', 'swift', 'Ranger', ['Arrow Rain', 'rain', 'wind', FX.WIND]],
   h14: [14, 'Regret', 'brutal', 'Hooded Blade', ['Crimson Arc', 'nova', 'dark', FX.VORTEX]],
+  h15: [15, 'Unknown', 'brutal', 'Storm Blade', ['Azure Arc', 'dash', 'lightning', FX.LIGHTNING]],
 };
 for (const [id, [cls, name, sig, trait, [n, a, el, fx]]] of Object.entries(HERO_CARDS)) SPECIES[id] = { name, hero: cls, sig, trait, spell: { n, a, el, fx, icon: 31 } };
 const NPC_CARDS2 = {
@@ -340,7 +341,8 @@ const NPC_CARDS2 = {
   nz071: ['z071', 'Farmer Tuck', 'hide', 'Good Hat', ['Pitchfork Toss', 'bolt', 'earth', FX.SPIKE]],
 };
 for (const [id, [npc, name, sig, trait, [n, a, el, fx]]] of Object.entries(NPC_CARDS2)) if (D.npcs[npc]) { SPECIES[id] = { name, npc, sig, trait, spell: { n, a, el, fx, icon: 31 } }; NPC_CARDS[id] = NPC_CARDS2[id]; }
-NPC_CARD_IDS.push(...Object.keys(NPC_CARDS2).filter(id => SPECIES[id]), ...Object.keys(HERO_CARDS).filter(id => SPECIES[id]));   // (summons and chests give them, like townsfolk)
+NPC_CARD_IDS.push(...Object.keys(NPC_CARDS2).filter(id => SPECIES[id]), ...Object.keys(HERO_CARDS).filter(id => SPECIES[id] && id !== 'h15'));   // (summons and chests give them, like townsfolk; h15, the hidden hero, never)
+if (SPECIES.h15) SPECIES.h15.hush = true;   // (hush: in no list the player can read, so a hidden hero stays hidden: book.js, tools/wiki_dump_page.js)
 // (2026-11-18, the user: "yes, add more"): eleven more kinds, so every regular monster has 13 versions and the game passes 1000 cards.
 // The eight ELEMENT kinds turn the monster's skill to their element (a monster already of that element moves its skill a step up
 // instead); ANCIENT, LITTLE and CRYSTAL keep the element. These appear in the Wilds themselves (morecards.js: a few of a zone's spawns
@@ -650,6 +652,7 @@ const Z2_SUB_SLOT = { 0: 'weapon', 1: 'head', 2: 'body', 3: 'accessory', 4: 'boo
 // our class -> Zenonia 2 weapon line (0 swords, 1 pistols, 2 armlets, 3 knuckles)
 const Z2_WEAPON_LINE = [0, 0, 0, 2, 2, 3, 0, 1, 2, 3, 0];
 Z2_WEAPON_LINE[14] = 0;   // Regret finds swords
+Z2_WEAPON_LINE[15] = 0;   // and so does Unknown
 const Z2_GEAR = {}, Z2_GOODS = [], Z2_ITEM = {};
 (function buildZ2Items() {
   const groups = {};
@@ -810,17 +813,25 @@ const CLASSES = [
   // sword (assets/regret.png + regret_body.js, tools/build_regret_sheet.py); the Berserker's slash effects stay (keepFx)
   { name: 'Regret', title: 'Hooded Blade', sprite: 0, bodySheet: 'assets/regret.png', bank: 'REGRET_BODY', keepFx: true, style: 'melee', hp: 130, mp: 80, atk: 10, spd: 72, anim: 1, weapon: 'Red Greatsword', icon: 0,
     blurb: 'A hooded swordsman. Swings the great red blade he carries on his back.', hair: 'orig', outfit: 'orig' },
+  // ---- Unknown (2026-12-26, first called Aven; a hidden hero since 2026-12-27): the user's own sheet, every pixel kept (assets/blade.png + blade_body.js, tools/build_blade_sheet.py;
+  // core.js denDraw). His slashes are painted in; his fighting moves are drawn from the side (sideMoves); his charge-up: bladesurge.js
+  { name: 'Unknown', title: 'Storm Blade', sprite: 0, bodySheet: 'assets/blade.png', bank: 'BLADE_BODY', sideMoves: true, ownSkill: true, style: 'melee', hp: 130, mp: 90, atk: 10, spd: 74, anim: 1, weapon: 'Broadsword', icon: 0,
+    blurb: 'A great blade and a stored charge: charge to 100%, then release it when you choose.', hair: 'orig', outfit: 'orig' },
 ];
 // hidden: no longer offered as a new hero (the Martial Artist); a saved hero of that class still plays
 // (2026-11-13, the user: "too many unusable characters"; they chose to keep ten) Iron Sentinel (a monster body with no attack, skill or
 // cast frames), Chef Daddy and OmegaKingX leave the select screen too. A saved hero of one of them still loads and plays.
 // (2026-11-20, the user) the Archer leaves the select screen, and OmegaKingX becomes a secret: pick the Assassin and name the
 // hero OmegaKingX (any upper / lower case) to get him instead (SECRET_HEROES, used by customDone in ui.js).
-for (const n of ['Iron Sentinel', 'Chef Daddy', 'OmegaKingX', 'Archer']) { const C = CLASSES.find(q => q.name === n); if (C) C.hidden = true; }
-const SECRET_HEROES = [{ from: 'Assassin', name: 'omegakingx', to: 'OmegaKingX' }];
+// (2026-12-27, the user: "build unknown as a hidden playable character") Unknown: pick Regret and type his code as the name. The code is
+// kept only as a scramble (secretCode), so nobody reads it in the game's files, and he is then named Unknown (as), so it never shows on a board.
+for (const n of ['Iron Sentinel', 'Chef Daddy', 'OmegaKingX', 'Archer', 'Unknown']) { const C = CLASSES.find(q => q.name === n); if (C) C.hidden = true; }
+const SECRET_HEROES = [{ from: 'Assassin', name: 'omegakingx', to: 'OmegaKingX' }, { from: 'Regret', code: 'l9y9kzf39l3j', to: 'Unknown', as: 'Unknown' }];
+const secretCode = s => { let a = 0x811c9dc5, b = 0x9e3779b9; for (const c of s) { const k = c.charCodeAt(0); a = Math.imul(a ^ k, 0x01000193) >>> 0; b = Math.imul(b ^ k, 0x85ebca6b) >>> 0; b = ((b << 13) | (b >>> 19)) >>> 0; } return a.toString(36) + b.toString(36); };
+const secretFind = (cls, name) => { const from = CLASSES[cls] && CLASSES[cls].name, nm = String(name || '').trim().toLowerCase(); return SECRET_HEROES.find(q => q.from === from && (q.name ? q.name === nm : q.code === secretCode(nm))); };
+const secretToast = game => game.toast(`A hidden hero answers: ${CLASSES[game.profile.cls].name}!`, '#ffd23f');
 function secretHero(cls, name) {
-  const from = CLASSES[cls] && CLASSES[cls].name, nm = String(name || '').trim().toLowerCase();
-  const S = SECRET_HEROES.find(q => q.from === from && q.name === nm); if (!S) return -1;
+  const S = secretFind(cls, name); if (!S) return -1;
   return CLASSES.findIndex(q => q.name === S.to);
 }
 const CLASS_PICKS = () => CLASSES.map((C, i) => i).filter(i => !CLASSES[i].hidden);

@@ -427,7 +427,7 @@ const ivChainOn = a => { const L = ivChainLv(a); return L && a.style !== 'mage' 
   const base = dealDamage;
   dealDamage = (world, att, def, opts = {}) => {
     const L = att && att.kind === 'player' && opts.melee ? ivChainOn(att) : 0;
-    if (!L || !def || def.kind === 'player') return base(world, att, def, opts);
+    if (!L || !def || (def.kind === 'player' && !rankedOn(world))) return base(world, att, def, opts);   // (2026-12-27: in the Ranked Arena it works on the other fighter too, both ways)
     if (att.ivSlamNow) {
       // THE SLAM: no lift; the foe is driven down, the hero dives after it
       const r = base(world, att, def, Object.assign({}, opts, { launch: 0, pop: 0 }));

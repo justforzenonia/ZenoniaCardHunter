@@ -1144,7 +1144,7 @@ function fdStartHere(game, o = {}) {
   if (o.fresh && game.saved === pr && pr.worldSeed === WORLD_SEED) { try { localStorage.setItem('zch_world_seed', String(1 + Math.floor(Math.random() * 2147483646))); } catch (e) {} }
   game.goTown('home');
   // (2026-11-30: the new hero wakes on Driftwood Shore instead, beachstart.js; the outdoor start below is kept for a world with no beach)
-  if (typeof bsWake === 'function' && bsReg()) { bsWake(game); if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f'); return; }
+  if (typeof bsWake === 'function' && bsReg()) { bsWake(game); if (o.secret) secretToast(game); return; }
   const w = game.world; F.step = 'card'; F.at = Date.now();
   try { fdPlaceGrandpa(game, w); fdPlaceSlimes(w); } catch (e) { console.warn('firstday: placing', e); }
   if (w && w.player) w.player.dir = 3;   // (facing west, down the road)
@@ -1155,7 +1155,7 @@ function fdStartHere(game, o = {}) {
   m.onDone = () => fdToast(game, '★ Grandpa’s errand: a card from a slime on the road west', FIRSTDAY.col);
   game.openMenu(m);
   game.save();
-  if (o.secret) game.toast('A hidden hero answers: OmegaKingX!', '#ffd23f');
+  if (o.secret) secretToast(game);
 }
 // a fresh hero reaching the world any other way (CONTINUE, then the hub's adventure) still starts outdoors with Grandpa
 { const ga = GAME.goAdventure; GAME.goAdventure = function (...a) { if (fdIsFresh(this.profile) && !this.net) return fdStartHere(this, {}); if (typeof bsOn === 'function' && bsOn(this.profile) && !this.net) return bsResume(this); return ga.apply(this, a); }; }

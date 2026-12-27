@@ -787,7 +787,7 @@ function prevHeroRestore(game, row) {
 // A WHERE TO HUNT guide too: a page says which zone the monster lives in (ZONES mobs / mobs2: 52 of them) and where you first
 // beat it; one not met yet shows as a dark silhouette of its shape, with its zone if it has one.
 const MBOOK = { key: 'Minus', cols: 8, cell: { w: 46, h: 38 }, every: 10, rows: 7, prize: n => ({ coins: 8, gold: 25 * n }) };   // (rows: how many show at once; it scrolls)
-const mbookList = () => Object.keys(SPECIES).filter(k => SPECIES[k] && SPECIES[k].name).sort();
+const mbookList = () => Object.keys(SPECIES).filter(k => SPECIES[k] && SPECIES[k].name && !SPECIES[k].hush).sort();   // (hush: a hidden hero's cards)
 // (a zone's bookHome: monsters filed under it though an earlier zone also has them: the desert's sand golems, scorpions, mummies)
 const MBOOK_ZONE = {}; ZONES.forEach((Z, z) => (Z.bookHome || []).forEach(sp => { MBOOK_ZONE[sp] = z; })); ZONES.forEach((Z, z) => [...(Z.mobs || []), ...(Z.mobs2 || [])].forEach(sp => { if (MBOOK_ZONE[sp] == null) MBOOK_ZONE[sp] = z; }));
 // where a monster fell: the area of the road, or the kind of place off it

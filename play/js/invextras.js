@@ -79,6 +79,11 @@ const CARD_SORTS = ['rank', 'element', 'newest'];
 }
 // GEAR LOCKS (L on the Bag page, pr.gearLock): a locked piece shows a small gold padlock and cannot be sold, by X or by
 // "sell weaker" (V). L again unlocks it.
+function gearLockToggle(game, it) {
+  const pr = game.profile, all = [...pr.gear, ...((pr.storage && pr.storage.gear) || [])], L = pr.gearLock = (pr.gearLock || []).filter(u => all.some(g => g.uid === u)), i = L.indexOf(it.uid);
+  if (i >= 0) L.splice(i, 1); else L.push(it.uid);
+  game.save(); game.toast(i >= 0 ? `${it.name} unlocked` : `${it.name} locked: it can't be sold and stays first in your bag`, i >= 0 ? '#c9c1a8' : '#ffd860');
+}
 const gearLocked = (pr, g) => !!g && (pr.gearLock || []).includes(g.uid);
 {
   const ub = updateBagTab;
@@ -87,9 +92,7 @@ const gearLocked = (pr, g) => !!g && (pr.gearLock || []).includes(g.uid);
     if (m.slotFilter !== 'goods') {
       const it = sortedGear(pr, m.slotFilter)[m.cur];
       if (it && hit('KeyL')) {
-        consume('KeyL'); const L = pr.gearLock = (pr.gearLock || []).filter(u => pr.gear.some(g => g.uid === u)), i = L.indexOf(it.uid);
-        if (i >= 0) L.splice(i, 1); else L.push(it.uid);
-        m.confirm = null; game.save(); game.toast(i >= 0 ? `${it.name} unlocked` : `${it.name} locked: it can't be sold`, i >= 0 ? '#c9c1a8' : '#ffd860'); return;
+        consume('KeyL'); gearLockToggle(game, it); m.confirm = null; return;
       }
       if (it && gearLocked(pr, it) && hit('KeyX', 'Delete')) { consume('KeyX'); consume('Delete'); m.confirm = null; game.toast(`${it.name} is locked · L: unlock`, '#ffd27a'); return; }
     }

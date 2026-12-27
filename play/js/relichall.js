@@ -98,6 +98,18 @@ function riteBox(x, y, w, h, col) {
   ctx.strokeStyle = hexA(col || '#e8be64', 0.75); ctx.lineWidth = 0.9; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 5); ctx.stroke();
 }
 const RITE_SRC = { guardian: ' · from a Guardian', hole: ' · from a black hole', rite: ' · forged' };
+// the hall's own carved circle (assets/relic_hall_bg.jpg), seen from above and tinted warm, made once a size (2026-12-27; thin lines before)
+const RITE_STONE = {};
+function riteStone(cx, cy, r) {
+  let c = RITE_STONE[r];
+  if (!c) {
+    const im = img('assets/relic_hall_bg.jpg'); if (!(im && im.complete && im.naturalWidth)) return false;
+    const n = r * 4; c = document.createElement('canvas'); c.width = c.height = n; const q = c.getContext('2d');
+    q.beginPath(); q.arc(n / 2, n / 2, n / 2, 0, Math.PI * 2); q.clip(); q.drawImage(im, 183, 172, 210, 130, 0, 0, n, n);
+    q.globalCompositeOperation = 'multiply'; q.fillStyle = '#a07038'; q.fillRect(0, 0, n, n); RITE_STONE[r] = c;
+  }
+  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(c, cx - r, cy - r, r * 2, r * 2); ctx.restore(); return true;
+}
 function drawRitePick(game, m, now) {
   const pr = game.profile, L = RITE_L, spare = riteSpare(pr), n = spare.length, chosen = riteChosen(pr, m), got = chosen.filter(Boolean), full = got.length === RITE.need;
   ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0, 0, VW, VH); zWindow(L.x, L.y, L.w, L.h);
@@ -116,9 +128,10 @@ function drawRitePick(game, m, now) {
   }
   // the circle and its three sockets
   const cx = L.x + 130, cy = L.y + 134;
+  if (!riteStone(cx, cy, 80)) {
   ctx.save(); ctx.translate(cx, cy); ctx.strokeStyle = hexA(RITE.col, full ? 0.9 : 0.7); ctx.lineWidth = 1.3;
   for (const r of [78, 64]) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
-  ctx.rotate(now / 6000); ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = i / 6 * Math.PI * 2; i ? ctx.lineTo(Math.cos(a) * 64, Math.sin(a) * 64) : ctx.moveTo(64, 0); } ctx.stroke(); ctx.restore();
+  ctx.rotate(now / 6000); ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = i / 6 * Math.PI * 2; i ? ctx.lineTo(Math.cos(a) * 64, Math.sin(a) * 64) : ctx.moveTo(64, 0); } ctx.stroke(); ctx.restore(); }
   if (full) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 60); g.addColorStop(0, hexA(RITE.col, 0.12 + 0.05 * Math.sin(now / 700))); g.addColorStop(1, hexA(RITE.col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, 60, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
   for (let i = 0; i < RITE.need; i++) {
     const S = riteSock(i), r = chosen[i], hov = r && Math.hypot(mouse.x - S.x, mouse.y - S.y) <= S.r + 3;
@@ -213,8 +226,9 @@ function drawRitual(game, m, now) {
   ctx.fillStyle = 'rgba(4,3,10,0.9)'; ctx.fillRect(0, 0, VW, VH);
   const k = m.st === 'forge' ? m.t / RITE.forge : 1, spin = now / 500;
   ctx.save(); ctx.translate(cx, cy); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 120 + k * 60); g.addColorStop(0, hexA(RITE.col, 0.25 + k * 0.5)); g.addColorStop(1, hexA(RITE.col, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 180, 0, Math.PI * 2); ctx.fill();
+  ctx.restore(); if (!riteStone(cx, cy, 102)) { ctx.save(); ctx.translate(cx, cy); ctx.globalCompositeOperation = 'lighter';
   ctx.strokeStyle = hexA(RITE.col, 0.8); ctx.lineWidth = 1.4; for (const r of [100, 84]) { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); }
-  ctx.rotate(spin / 3); ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = i / 6 * Math.PI * 2; i ? ctx.lineTo(Math.cos(a) * 84, Math.sin(a) * 84) : ctx.moveTo(84, 0); } ctx.stroke(); ctx.restore();
+  ctx.rotate(spin / 3); ctx.beginPath(); for (let i = 0; i <= 6; i++) { const a = i / 6 * Math.PI * 2; i ? ctx.lineTo(Math.cos(a) * 84, Math.sin(a) * 84) : ctx.moveTo(84, 0); } ctx.stroke(); ctx.restore(); }
   if (m.st === 'forge') {
     (m.gone || []).forEach((r, i) => { const a = i / RITE.need * Math.PI * 2 + spin * (1 + k * 3), d = 84 * (1 - k * k); iconCentered('items', r.icon, cx + Math.cos(a) * d, cy + Math.sin(a) * d, 20 * (1 - k * 0.5)); });
     if (k > 0.85) { ctx.fillStyle = `rgba(255,255,255,${(k - 0.85) / 0.15})`; ctx.fillRect(0, 0, VW, VH); }

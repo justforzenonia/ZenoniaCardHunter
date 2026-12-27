@@ -345,7 +345,7 @@ const CRAFT_LIST = [
 const CR_STONES = { [M.impact]: 'brutal', [M.swiftS]: 'swift', [M.wealth]: 'regen', [M.fortune]: 'crit' };
 const crNeedUp = g => { const i = crBand(g.tier); return { alloy: CR_BAND.alloy[i], dust: CR_BAND.dust[i] }; };
 const crTopSet = () => { const W = wornSets(GAME.profile); return Object.keys(W).sort((a, b) => W[b].n - W[a].n)[0] || null; };
-const crSpare = (pr, g) => !Object.values(pr.eq || {}).includes(g.uid);
+const crSpare = (pr, g) => !Object.values(pr.eq || {}).includes(g.uid) && !(pr.gearLock || []).includes(g.uid);   // (a locked piece is never broken or combined)
 const crTwin = g => { const pr = GAME.profile; return pr.gear.find(x => x !== g && x.slot === g.slot && x.tier === g.tier && crSpare(pr, x)); };
 function crCombine(g) {   // a scroll, and the part that suits the slot
   const i = crBand(g.tier), W = g.slot === 'weapon', Bd = g.slot === 'body', Ar = Bd || g.slot === 'head' || g.slot === 'boots';
@@ -414,7 +414,7 @@ const hoeBonus = pr => { const H = CRAFT.hoe.find(([r]) => matHave(pr, r) > 0); 
 function fertilize(pr, P) { if ((pr.farmer && pr.farmer.fertOff) || matHave(pr, M.fert) <= 0) return false; matGive(pr, M.fert, -1); P.fert = true; return true; }
 // ---------------------------------------------------------------- the menu
 function craftMenu() { return { type: 'craft', tab: 0, cur: 0, scroll: 0, pick: null }; }
-const crPieces = (pr, U) => pr.gear.filter(g => U.fit(g) && (!U.bag || !Object.values(pr.eq || {}).includes(g.uid)));
+const crPieces = (pr, U) => pr.gear.filter(g => U.fit(g) && (!U.bag || crSpare(pr, g)));
 // (2026-12-19, tester: "Sheathe Stone XL vanished from MATERIALS") a late row used to show only while you held its output or a
 // direct ingredient. Now it also stays listed once you have made it (pr.crafted, kept from now on; for older saves a honed piece
 // counts for the stone its rank takes), and it shows when you hold an ingredient of one of its ingredients (one step down the

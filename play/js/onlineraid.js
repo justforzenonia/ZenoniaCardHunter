@@ -111,7 +111,7 @@ function orOpenRoom(game, m) {
     game.net = { role: 'host', room: r.room, guests: {}, sendT: 0, pollT: 0, helloT: 0, busy: false, hbusy: false, oraid: true };
     addEventListener('pagehide', () => { const N = game.net; if (N && N.room) navigator.sendBeacon(srvUrl('net/' + netKeyed('leave?room=' + N.room))); });
     orState(pr).last = null;
-    game.closeMenu(); game.goTown('home'); orEnterRoom(game);
+    game.closeMenu(); game.goTown('home', { keep: true }); orEnterRoom(game);
   }).catch(() => { if (game.menu !== m) return; m.busy = false; m.msg = 'Could not open a room · trying again…'; m.retry = 4000; });
 }
 // the raid arena's court, with its four pads (the same on every computer: the recipe carries 'court')

@@ -92,7 +92,7 @@ function heroPedestal(cls, look, wlook, cx, cy, scale, now, col, dir = 2, anim =
 const HUB_OPTS = [
   { id: 'ranked', title: 'RANKED ARENA', sub: 'Climb ten leagues · win coins, cards and gear', icon: '⚔', col: '#ffd23f' },
   { id: 'online', title: 'ONLINE CO-OP', sub: 'Up to four players · friends anywhere, or on your home network', icon: '⇄', col: '#8fd8ff' },
-  { id: 'wander', title: 'WANDER', sub: "Visit a random hunter's world", icon: '❀', col: '#8fd8ff' },   // (visit.js)
+  { id: 'wander', title: 'WANDER', sub: "Visit a random hunter's world", icon: '❀', pic: 58, col: '#8fd8ff' },   // (visit.js)
   { id: 'training', title: 'TRAINING', sub: 'A dummy that never falls · test your combos and damage', icon: '◎', col: '#7fc0ff' },
   { id: 'adventure', title: 'ADVENTURE', sub: 'Start at home in Hearthvale · farm, cook, then set out to hunt', icon: '✦', col: '#8fffb0' },
   { id: 'deck', title: 'DECK & GEAR', sub: 'Cards, spells, equipment, stats and Layer element', icon: '❖', col: '#e0b0ff' },
@@ -251,8 +251,9 @@ function hubArt(o, T, on, locked, now, pr) {
   } else if (o.id === 'online') {   // three heroes side by side
     const fr = [8, 7, 3, 4, 10].filter(c => c !== pr.cls && CLASSES[c]);   // (two friends who look nothing alike: Morpice, Ecne, the Mage…)
     [[-26, fr[0]], [0, pr.cls], [26, fr[1]]].forEach(([dx, c], i) => { try { drawPlayerPreview(c, c === pr.cls ? pr.look : null, null, 'idle', 2, x + w - 34 + dx * 0.8, y + h - 6, 1.15, now + i * 300); } catch (e) {} });
-  } else if (o.id === 'wander') {   // the stone archway to other worlds
-    if (typeof visArch === 'function') visArch(x + w - 24, y + h - 5, now, 0.72);
+  } else if (o.id === 'wander') {   // a hunter's compass, as big as the league's badge (2026-12-27; it was the stone archway)
+    const cx = x + w - 30, cy = y + h - 30, g = ctx.createRadialGradient(cx, cy, 2, cx, cy, 34); g.addColorStop(0, hexA(o.col, 0.3)); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+    iconCentered('items', homeIcon(57), cx, cy, 32);
   } else if (o.id === 'training') {   // the straw dummy, rocking gently
     const dk = w < 120 ? 1 : 1.5; ctx.save(); ctx.translate(x + w - (w < 120 ? 20 : 30), y + h - 8); ctx.scale(dk, dk); drawTrainingDummy({ x: 0, y: 0, label: '', wob: 120 + 100 * Math.sin(now / 700) }, now); ctx.restore();
   } else if (o.id === 'deck') {   // a fan of your best cards
@@ -385,7 +386,7 @@ function hubTile(o, T, on, locked, now, pr) {
     hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + T.h / 2 + 6 + i * 10, on ? '#f0ecff' : '#b8b0a0', 7.5, 'left', false));
     if (on) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,8,18,0.7)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(o.col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, o.col, 8); }
   } else if (T.row === 1) {   // a mode tile: icon, title, and its line broken at the dots
-    text(o.icon, x + 18, y + 18, ic, 15);
+    if (o.pic) { ctx.save(); ctx.globalAlpha *= locked ? 0.4 : on ? 1 : 0.85; iconCentered('items', homeIcon(o.pic), x + 18, y + 18, 16); ctx.restore(); } else text(o.icon, x + 18, y + 18, ic, 15);
     // (2026-11-28, "not in frame": a title too wide for its tile, gold or plain, any text size or language, shrinks until it fits)
     if (on && !locked) hubTitle(o.title, x + 34, y + 18, 9.5, T.w - 34 - 8, true, hexA(o.col, 0.6));
     else hubTitle(o.title, x + 34, y + 18, 9, T.w - 34 - 8, false, dim || '#e8e2cf');

@@ -484,7 +484,7 @@ function netGuestFrame(game, dt) {
   netTry('titles', () => netGuestTitles(game, dt));   // titles, the party ones too, on your own save (netsocial.js)
   for (const a of w.actors) a.t = (a.t || 0) + dt;
   netTry('vis', () => netAgeVis(w, dt));
-  w.floats = (w.floats || []).filter(f => (f.t += dt) < 900); for (const f of w.floats) { f.y -= dt * 0.03; f.x += (f.vx || 0) * dt / 1000; }
+  w.floats = (w.floats || []).filter(f => (f.t += dt) < floatLife(f, 900)); for (const f of w.floats) { f.y -= dt * 0.03; f.x += (f.vx || 0) * dt / 1000; }
 }
 // fetch the newest snapshot (each guest frame, and the trade window while it is open); the trades in it are kept at once
 // (only answers that bring nothing new count as the host going quiet: a guest tab that sat in the background isn't the host's fault)

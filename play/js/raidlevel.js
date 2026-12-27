@@ -220,3 +220,12 @@ function drawXcShop(game, m, now) {
     desc: xcFull(pr) ? 'Full. Absorb it now, or keep it for later: it holds one whole level bar.' : `Fills by itself. Full in ${xcLeft(pr)}.`, use: g => xcAsk(g) });
   return L;
 }; }
+// FULL CARDS TELL YOU (2026-12-27, the user: "reminder when golden exp and z coin is full"): a message when one fills up, again every XCF.again ms while
+// it stays full, and a gold icon among your effects (buffbar.js) until you empty it.
+const XCF = { every: 3000, again: 900000, at: {} };
+const xcfList = pr => { const L = []; if (!pr) return L; if (xcOf(pr) && xcFull(pr)) L.push({ key: 'fullxp', name: 'Golden EXP Card is full', does: 'Bag, KEY page: absorb the EXP' }); if (zcOf(pr) && zcFull(pr)) L.push({ key: 'fullzc', name: 'Golden Z Coin Card is full', does: 'Bag, KEY page: collect the coins' }); return L; };
+setInterval(() => {
+  const g = window.GAME, pr = g && g.profile; if (!pr || (g.scene !== 'world' && g.scene !== 'hub') || (g.scene === 'world' && g.menu)) return;
+  const now = Date.now(), L = xcfList(pr); for (const k in XCF.at) if (!L.some(q => q.key === k)) delete XCF.at[k];
+  const q = L.find(e => !(now - XCF.at[e.key] < XCF.again)); if (q) { XCF.at[q.key] = now; g.toast(`${q.name.replace(' is', '')}! See Bag, KEY page`, '#ffe27a'); }
+}, XCF.every);

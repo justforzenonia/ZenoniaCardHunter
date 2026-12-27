@@ -56,10 +56,6 @@ function drawHUD(a, side, now, label) {
   const ready = a.fusion && a.fgauge >= 100;
   bar(x, 40, 170, 4, (a.fgauge || 0) / 100, ready ? `hsl(${(now / 4) % 360},90%,60%)` : '#c9a85a');
   text(a.fusion ? (ready ? 'FUSION READY' : 'Fusion') + ` · ${a.fusion.name}` : 'No fusion card equipped', left ? x : x + 170, 51, ready ? '#ffd23f' : '#9a917c', 7, left ? 'left' : 'right');
-  if (a.combo >= 2) {
-    const pulse = 1 + Math.max(0, a.comboT - 1100) / 300;
-    text(a.combo + ' HITS', left ? 12 : VW - 12, 74, '#ffd23f', Math.round(15 * pulse), left ? 'left' : 'right');
-  }
 }
 function drawSpellBar(a, keysLbl, x, y, now) {
   for (let i = 0; i < 3; i++) {

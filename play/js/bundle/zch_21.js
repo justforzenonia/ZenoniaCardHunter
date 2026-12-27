@@ -2148,7 +2148,7 @@ function drawQuestMark(x, y, now, star = false) {
 
 // ---------------------------------------------------------------- icons (assets/home_icons.png, 32x32 each)
 const HOME_BASE = 200000;   // icon ids at or above this come from the home sheet (see iconCentered)
-D.icons.home = { img: 'assets/home_icons.png', frames: Array.from({ length: 51 }, (_, i) => [i * 32, 0, 32, 32]) };
+D.icons.home = { img: 'assets/home_icons.png', frames: Array.from({ length: 59 }, (_, i) => [i * 32, 0, 32, 32]) };
 const homeIcon = i => HOME_BASE + i;
 
 // ---------------------------------------------------------------- items
@@ -3254,13 +3254,15 @@ function drawPantryChest({ x, y }) {
 
 // ---------------------------------------------------------------- relics
 const RELIC_TYPES = {
-  atk:  { name: 'Ember Heart',   icon: 15, per: 0.55, fmt: v => `+${v} Attack` },
-  def:  { name: 'Titan Shell',   icon: 16, per: 0.45, fmt: v => `+${v} Defence` },
-  hp:   { name: 'Life Bloom',    icon: 17, per: 6,    fmt: v => `+${v} HP` },
-  mp:   { name: 'Mana Prism',    icon: 18, per: 4,    fmt: v => `+${v} MP` },
-  spd:  { name: 'Swift Feather', icon: 19, per: 0.45, fmt: v => `+${v} Speed` },
-  crit: { name: "Hunter's Eye",  icon: 20, per: 0.3,  fmt: v => `+${v}% Crit` },
+  atk:  { name: 'Ember Heart',   icon: 51, per: 0.55, fmt: v => `+${v} Attack` },
+  def:  { name: 'Titan Shell',   icon: 52, per: 0.45, fmt: v => `+${v} Defence` },
+  hp:   { name: 'Life Bloom',    icon: 53, per: 6,    fmt: v => `+${v} HP` },
+  mp:   { name: 'Mana Prism',    icon: 54, per: 4,    fmt: v => `+${v} MP` },
+  spd:  { name: 'Swift Feather', icon: 55, per: 0.45, fmt: v => `+${v} Speed` },
+  crit: { name: "Hunter's Eye",  icon: 56, per: 0.3,  fmt: v => `+${v}% Crit` },
 };
+// (new pictures 2026-12-27, the user: "looks like it was made for a 1999 game"; tools/build_relic_icons.py; relics found before get them when the save opens)
+function relicArt(pr) { for (const r of pr.relics || []) if (r && RELIC_TYPES[r.type]) r.icon = homeIcon(RELIC_TYPES[r.type].icon); }
 const SIG_RELIC = { brutal: 'atk', last: 'atk', frenzy: 'atk', hide: 'def', thorns: 'def', barrier: 'def', unstop: 'def',
   regen: 'hp', vamp: 'hp', burst: 'hp', mana: 'mp', frost: 'mp', venom: 'crit', crit: 'crit', evade: 'spd', swift: 'spd' };
 const RELIC_MINI_CHANCE = 0.12, PEDESTALS = 6;
@@ -3531,7 +3533,7 @@ function homeInteract(game, w) {
 // teleport home (inventory button): straight back to the village and in through your front door
 function teleportHome(game) {
   if (!game.profile || leadingBlocks(game)) return;
-  game.closeMenu(); game.goTown('home'); enterHome(game, typeof homePointDoor === 'function' ? homePointDoor(game.profile) : null);   // (the home point: towns.js)
+  game.closeMenu(); game.goTown('home', { keep: true }); enterHome(game, typeof homePointDoor === 'function' ? homePointDoor(game.profile) : null);   // (the home point: towns.js)
   const p = game.world.player; game.world.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: '#9fe8ff' }, { x: p.x, y: p.y, r: 18, t: -120, col: '#ffffff' });
   game.toast('Teleported home', '#9fe8ff');
 }
@@ -4114,7 +4116,7 @@ function cstWhy(pr, c) {
 // a side's stacks (q: the FIND words), sorted by pr.storeSort; st.free: the copies that may move (every copy in Storage)
 function cstStacks(pr, side, q) {
   const list = cstList(pr, side), sort = (pr.storeSort | 0) % 3, K = side ? null : cstKept(pr);
-  const id = side + '|' + (q || '') + '|' + sort, sig = [list, list.length, CST.ver, side ? 0 : CST.keptAt], old = CST.memo.get(id);
+  const id = side + '|' + (q || '') + '|' + sort, sig = [list, list.length, CST.ver, side ? 0 : CST.keptAt, (pr.deckLock || []).join('|')], old = CST.memo.get(id);
   if (old && old.pr === pr && old.sig.every((v, i) => v === sig[i])) return old.out;
   const map = new Map(), out = [];
   for (let i = 0; i < list.length; i++) {
@@ -4128,6 +4130,7 @@ function cstStacks(pr, side, q) {
   for (const st of out) { st.n = st.cards.length; st.c = (K && st.cards.find(c => K.has(c.uid))) || st.cards[0]; st.name = cardName(st.c); }
   const byRank = (a, b) => (b.c.fusion ? 1 : 0) - (a.c.fusion ? 1 : 0) || (b.c.tier | 0) - (a.c.tier | 0) || a.name.localeCompare(b.name);
   out.sort(sort === 1 ? (a, b) => a.name.localeCompare(b.name) || (b.c.tier | 0) - (a.c.tier | 0) : sort === 2 ? (a, b) => b.last - a.last : byRank);
+  { const lk = pr.deckLock || []; if (lk.length) { const f = st => (st.cards.some(c => lk.includes(c.uid)) ? 0 : 1); out.sort((a, b) => f(a) - f(b)); } }   // (locked cards first)
   CST.memo.set(id, { pr, sig, out });
   if (CST.memo.size > 12) CST.memo.delete(CST.memo.keys().next().value);
   return out;

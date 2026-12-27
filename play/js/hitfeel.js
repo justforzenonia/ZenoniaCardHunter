@@ -9,14 +9,13 @@ const HITF = {
   dust: 4, dustGap: 140, busy: 160, // (puffs a hit; ms between them for one foe; none with this many sparks about)
   fly: 105, flyZ: 185, puff: 9,     // (a small foe's last flight: speed along the ground, speed up; puffs where it lands)
   hold: 130, fall: 430, bits: 4,    // (the health that breaks off: white for hold ms, then it falls for fall ms; at most this many pieces a bar)
-  headTall: 62,                     // (a foe taller than this keeps its numbers on its body: over its head they could leave the screen)
 };
 const hitStill = () => typeof SET !== 'undefined' && !!SET.motion;
 const hitSmall = a => a.kind === 'monster' && !a.boss && !a.miniBoss && !a.heavy && !a.ally && !a.pet;
-// where a hit's number starts: over the head and the bar of a foe that isn't tall, else the middle of its body as before
+// where a hit's number starts: always over the head and the bar (2026-12-27; a tall foe's too: dmgfont.js keeps it on the screen)
 function hitNumY(def) {
   const h = (def.h || 26) * (def.scale || 1);
-  return def.kind === 'monster' && !def.ally && !def.pet && !def.dummy && h <= HITF.headTall ? def.y - (def.z || 0) - h - (def.boss ? 43 : 33) : def.y - h * 0.55 - (def.z || 0);
+  return def.y - (def.z || 0) - h - (def.boss ? 43 : 33);
 }
 function hitJolt(def, dx, dy) { const n = Math.hypot(dx, dy) || 1; def.jolt = { t0: performance.now(), x: dx / n, y: dy / n }; }
 // called once for every blow that lands (combat.js dealDamage), after the foe has reacted

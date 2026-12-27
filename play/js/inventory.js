@@ -19,7 +19,7 @@ function cardStacks(pr) {
   for (const st of out) { st.cards.sort((a, b) => inUse(pr, b) - inUse(pr, a)); st.c = st.cards[0]; st.n = st.cards.length; }
   return out;
 }
-const spareOf = (pr, st) => st.cards.find(x => !inUse(pr, x));
+const spareOf = (pr, st) => st.cards.find(x => !inUse(pr, x) && !(pr.deckLock || []).includes(x.uid)) || st.cards.find(x => !inUse(pr, x));   // (a locked copy last)
 // Put a card into a deck slot: replaces the card there (inheriting its Q/E/R spell key) or swaps if already in the deck
 function equipToSlot(game, card, slot) {
   const pr = game.profile;
@@ -1455,6 +1455,7 @@ function updateCardPopup(game, m) {
     m.confirm = null; game.toast("The Dojo Master's gift can't be sold", '#ffd27a');
   } else if (act === 'discard') {   // a spare copy goes first
     const t = spare || c;
+    if ((pr.deckLock || []).includes(t.uid)) { m.confirm = null; game.toast(`${cardName(t)} is locked. Unlock it first`, '#ffd27a'); return; }
     const drop = () => {
       if (!pr.cards.includes(t)) return;
       pr.cards = pr.cards.filter(x => x !== t); pr.deck = pr.deck.filter(u => u !== t.uid);

@@ -7,16 +7,14 @@
 //   combat.js dealDamage calls dmgWord after a double critical hit (combat.js DCRIT). The word is a float ("~DAMAGE"), so co-op friends see it too (net.js).
 // Every art pixel is a whole number of screen pixels. A number is put together once and kept (DMGF.keep).
 const DMGF = {
-  keep: 140, big: 1.4, large: 1.25, maxW: 92,   // (critical hits x1.4; TEXT SIZE Large x1.25; never wider than this many world pixels)
+  keep: 140, maxW: 92,   // (never wider than this many world pixels)
+  life: 1500, rows: 4, row: 12, word: 40, said: 25, near: 22,   // (how long a number stays, ms; at most this many over one foe; px each takes; with DAMAGE; DAMAGE over its number; one spot)
   // (2026-12-26, the user: "shouldnt critical be yellow and double damage by a critical hit be the damage": a critical is yellow and, since "i want 3 colors" the same day, only a double critical says DAMAGE,
   // one word a second at most, so a hero who lands many keeps the fight in view)
   room: 1000,
-  pop: 90, popFrom: 1.75, popWhite: 150,   // (a number lands big, settles in `pop` ms and is white at first)
-  calm: 10, packed: 16,   // (a crowd: over 10 numbers up, all are drawn at the plain size; over 16, the small ticks are left out)
-  // (2026-12-26, the user: "damage word doesnt feel like i caused damage"): the word and its number drop onto the foe from `from` times their
-  // size in `slam` ms, flash white for `flash` ms, give one small bounce of `hop` px, the fight holds for `hold` ms (not online), and a small foe is
-  // pushed `push` times as far. They sit `over` px over its head, so its body and its health bar stay in view. MOTION reduced: they just appear.
-  slam: 100, from: 2, flash: 110, hop: 3, bounce: 150, hold: 60, push: 2.2, over: 39,
+  packed: 16,   // (a crowd: over 16 numbers up, the small ticks are left out)
+  // (DAMAGE and its number sit `over` px over the foe's head; the fight holds for `hold` ms, not online, and a small foe is pushed `push` times as far)
+  hold: 60, push: 2.2, over: 39,
   tally: 3000,   // (TOTAL DAMAGE: starts again this long after your last hit)
 };
 const DMG_GLYPH = {"0": ".#####.|#######|##...##|##...##|##...##|##...##|##...##|#######|.#####.",
@@ -88,69 +86,63 @@ function dmgMake(c, s, paint, thin) {
 }
 // centred on x, y (world), each art pixel n screen pixels
 function dmgPut(t, im, x, y, n) { ctx.drawImage(im, Math.round(t.a * x + t.e - im.width * n / 2), Math.round(t.d * y + t.f - im.height * n / 2), im.width * n, im.height * n); }
-// the drop: how far along (0..1), the size to add in whole screen pixels per art pixel, the bounce, and the white flash's strength
-function dmgSlam(f, u, still) {
-  const now = performance.now(), e = still ? 1e9 : now - (f.born || (f.born = now)), k = Math.min(1, e / DMGF.slam), b = (e - DMGF.slam) / DMGF.bounce;
-  return { in: 0.35 + 0.65 * k, add: Math.ceil(u * (DMGF.from - 1) * (1 - k * k)), up: b > 0 && b < 1 ? Math.sin(b * Math.PI) * DMGF.hop : 0, white: k < 1 ? 0 : Math.max(0, 1 - (e - DMGF.slam) / DMGF.flash) };
+// PLAIN NUMBERS (2026-12-27, the user: "make number same size as the abyss tower number font size", "its those popping font that make it look big",
+// "the number pop with a white effect its to fast to even know the number", "should only show up above and only above enemies heads"): every
+// number is one plain size, stands still over the foe with a slow rise, no pop, no white flash, and stays DMGF.life ms. A new one takes the
+// place over the head and the older ones step up (dmgStack), at most DMGF.rows at a time.
+const DMG_FLOAT = f => f.num || f.str === '~DAMAGE';
+const floatLife = (f, words = 800) => DMG_FLOAT(f) ? DMGF.life : words;
+const dmgTall = f => f.said ? DMGF.word : DMGF.row;
+function dmgStack(world, f) {
+  const L = world.floats.filter(o => o !== f && o.num && Math.abs(o.x0 - f.x0) < DMGF.near && Math.abs(o.y0 - f.y0) < 60).sort((a, b) => a.t - b.t);
+  let top = f.y - dmgTall(f);
+  L.forEach((o, i) => { const y = Math.min(o.y - (o.lift || 0), top); o.lift = o.y - y; top = y - dmgTall(o); if (i >= DMGF.rows - 1) o.t = Math.max(o.t, DMGF.life - 200); });
 }
-const DMG_WHITE = { bands: ['#ffffff'], edge: '#ffae18' };   // (a warm edge, so the digits stay readable in the flash)
-let DMG_WORD_WHITE = null;
-function dmgWordWhite() {
-  const im = DMG_ART.word; if (DMG_WORD_WHITE || !im) return DMG_WORD_WHITE;
-  const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); return (DMG_WORD_WHITE = c);
-}
-const dmgHop = t => (t < 260 ? Math.sin(t / 260 * Math.PI) * 6 : 0);
 function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js)
   const s = f.str; if (typeof s !== 'string') return false;
   const word = s === '~DAMAGE', miss = s === 'MISS' && DMG_ART.miss && !(typeof I18N !== 'undefined' && I18N.lang && I18N.lang !== 'en'), lost = !f.num && /^-\d+$/.test(s);
   if (!word && !miss && !lost && !(f.num && /^\d+!?$/.test(s))) return false;
-  const u = Math.max(1, Math.round(t.a)), large = typeof SET !== 'undefined' && SET.textSize === 'large', still = typeof SET !== 'undefined' && SET.motion, y = f.y - (still || f.said || word ? 0 : dmgHop(f.t)) - Math.max(0, f.t - 260) * 0.02, x = f.x + (still ? 0 : (f.vx || 0) * f.t / 1000);
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (800 - f.t) / 250));
-  if (word) {
-    f.up = (f.up || 0) + ((f.lift || 0) - (f.up || 0)) * 0.3;   // (it climbs over numbers that stack up under it)
-    if (DMG_ART.word) {
-      const S = dmgSlam(f, u, still), n = u + S.add, al = ctx.globalAlpha;
-      // (a tall foe near the top of the screen: the pair comes down together, clear of the clock and of a buff list that reaches the middle)
-      const top = t.d * (y - 25 - f.up - S.up) + t.f - DMG_ART.word.height * u / 2, roof = 66 * cv.height / VH, low = Math.max(0, roof - top) / t.d; if (f.pair) f.pair.low = low;
-      ctx.globalAlpha = al * S.in; dmgPut(t, DMG_ART.word, x, y - 25 - f.up - S.up + low, n);
-      if (S.white > 0) { ctx.globalAlpha = al * S.white; dmgPut(t, dmgWordWhite(), x, y - 25 - f.up - S.up + low, n); }
-    }
-  } else if (miss) dmgPut(t, DMG_ART.miss, x, y, large ? Math.max(u, Math.round(t.a * DMGF.large)) : u);
-  else {
-    if (busy > DMGF.packed && f.size < 9 && f.num) { ctx.restore(); return true; }
-    if (f.thin === undefined) f.thin = f.size < 9;   // (settled when it appears: merged hits grow f.size)
-    const im = dmgPic(lost ? s.slice(1) : s, lost ? DMG_RED : dmgPaint(f.col), f.thin), k = large && busy <= DMGF.calm ? DMGF.large : 1; let n = Math.max(1, Math.round(t.a * k));
-    const big = !f.thin && (s.endsWith('!') || f.size >= 13); if (big && (busy <= DMGF.calm || f.said)) n = Math.max(n + 1, Math.round(t.a * k * DMGF.big));
-    const own = f.num && !f.said && !f.thin && !still && busy <= DMGF.calm && f.col !== '#ff8a8a' && f.col !== '#ff5a6a', e = own ? performance.now() - (f.born || (f.born = performance.now())) : 1e9;   // (not the hits you take)
-    if (f.t < 60 && !still && !big && !own && busy <= DMGF.calm) n++;   // (a soft pop)
-    while (n > 1 && im.width * n > DMGF.maxW * t.a) n--;
-    if (f.said) {
-      const S = dmgSlam(f, u, still), al = ctx.globalAlpha, Y = y - S.up + (f.low || 0);
-      ctx.globalAlpha = al * S.in; dmgPut(t, im, x, Y, n + S.add); if (S.white > 0) { ctx.globalAlpha = al * S.white; dmgPut(t, dmgPic(s, DMG_WHITE, f.thin), x, Y, n); }
-    } else {
-      const k2 = Math.min(1, e / DMGF.pop), N = n + (k2 < 1 ? Math.ceil(n * (DMGF.popFrom - 1) * (1 - k2 * k2)) : 0), al = ctx.globalAlpha; dmgPut(t, im, x, y, N);
-      if (e < DMGF.popWhite && !(typeof SET !== 'undefined' && SET.noFlash)) { ctx.globalAlpha = al * (1 - e / DMGF.popWhite); dmgPut(t, dmgPic(lost ? s.slice(1) : s, DMG_WHITE, f.thin), x, y, N); }
-    }
-  }
-  ctx.restore(); return true;
+  if (f.mine || (busy > DMGF.packed && f.size < 9 && f.num)) return true;
+  let n = Math.max(1, Math.round(t.a)); const own = word && f.pair ? f.pair : f; if (!word || !f.pair) own.up = (own.up || 0) + ((own.lift || 0) - (own.up || 0)) * 0.3;
+  const x = own.x0, life = floatLife(f), y = own.y - (own.up || 0) - Math.max(0, own.t - 260) * 0.006 - (word ? DMGF.said : 0);
+  const im = word ? DMG_ART.word : miss ? DMG_ART.miss : dmgPic(lost ? s.slice(1) : s, lost ? DMG_RED : dmgPaint(f.col), f.thin === undefined ? (f.thin = f.size < 9) : f.thin); if (!im) return true;
+  while (n > 1 && im.width * n > DMGF.maxW * t.a) n--;
+  // (a tall foe near the top of the screen: its newest number stays under the clock, older ones above that are not drawn)
+  let Y = y; if (word || f.num) { const roof = (66 * cv.height / VH - t.f + im.height * n / 2) / t.d + (f.said ? DMGF.said : 0); if (Y < roof) { if (own.lift > 4) return true; Y = roof; } }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (life - f.t) / 250));
+  dmgPut(t, im, x, Y, n); ctx.restore(); return true;
 }
 // DAMAGE over the number just made (the last float), on a hero's double critical hits, one word a second at most
 function dmgWord(world, att, def, dmg) {
   const h = critHero(att), F = world.floats, f = F[F.length - 1]; if (!h || def === h || !f || f.str !== dmg + '!' || (typeof SET !== 'undefined' && !SET.nums)) return false;
   const now = performance.now(); if (now - (world.dmgSaid || -1e9) < DMGF.room) return false;
-  world.dmgSaid = now; f.x = f.x0; f.vx = 0; f.said = true; f.born = now;
+  world.dmgSaid = now; f.said = true;
   f.y = Math.min(f.y, def.y - (def.z || 0) - (def.h || 26) * (def.scale || 1) - DMGF.over);   // (over its name and health bar)
   if (!(window.GAME && GAME.net)) world.hitStop = Math.max(world.hitStop || 0, DMGF.hold / HIT_STOP);   // (HIT_STOP: a freeze lasts that share of its number, combat.js)
-  F.splice(F.length - 1, 0, { x: f.x, y: f.y, x0: f.x, y0: f.y, str: '~DAMAGE', col: '#ff6100', size: 1, t: 0, num: false, vx: 0, born: now, pair: f });   // (before the number, so the number is on top)
+  F.splice(F.length - 1, 0, { x: f.x, y: f.y, x0: f.x, y0: f.y, str: '~DAMAGE', col: '#ff6100', size: 1, t: 0, num: false, vx: 0, pair: f });   // (before the number, so the number is on top)
+  dmgStack(world, f);
   return true;
 }
-// a friend's game gets it as a float by name (net.js): it goes straight in, not to the reaction icons (elemreact.js)
+// ONLY OVER ENEMIES (2026-12-27, the user): no number over your own hero, your helpers or a friend (hits taken, heals, shields, gains: the
+// bars show them), and no skill or combo names. 1: not at all, 2: only for the friend you duel online (they need to see it), 0: show it.
+const DMG_NAMES = /^(COMBO LINK|LAYERED ×|PAIR ·|ECHO:|RESONANCE$|SOUL BURST$|MISSING PIECES$)/;
+function dmgHush(w, x, y, str) {
+  if (typeof str !== 'string') return 0; if (DMG_NAMES.test(str)) return 1;
+  const p = w && w.player, G = window.GAME; if (!p || !w.actors || !/^[+\-−]?\s?\d/.test(str) || /Farm/.test(str) || (w.p2 && !(G && G.arena && G.arena.cpu))) return 0;
+  for (const a of w.actors) if (a.x === x && Math.abs(a.y - y) < 110 && (a === p || (a.team === p.team && !a.duelLive))) return a === p && p.duelLive && G && G.net ? 2 : 1;
+  return p.duelLive && G && G.net && Math.abs(p.x - x) <= 12 && y < p.y && p.y - y < 80 ? 1 : 0;   // (a friend's screen gets the spot in whole pixels)
+}
+// a friend's game gets DAMAGE as a float by name (net.js): it goes straight in, not to the reaction icons (elemreact.js); its number comes right after it
 { const ft = floatText; floatText = (world, x, y, str, ...r) => {
   if (str === '~DAMAGE') { if (typeof SET === 'undefined' || SET.nums) world.floats.push({ x, y, x0: x, y0: y, str, col: '#ff6100', size: 1, t: 0, num: false, vx: 0 }); return; }
+  const hush = dmgHush(world, x, y, str); if (hush === 1) return;
   const n = world.floats.length; ft(world, x, y, str, ...r); if (world.floats.length === n) return;
-  const f = world.floats[world.floats.length - 1]; if (f.num) for (const o of world.floats) if (o.str === '~DAMAGE' && o.t < 600 && Math.abs(o.x0 - x) < 24 && Math.abs(o.y0 - f.y) < 90 && o.y - f.y > (o.lift || 0)) o.lift = o.y - f.y;
+  const f = world.floats[world.floats.length - 1]; if (hush) f.mine = true; if (!f.num) return;
+  const W = world.floats[world.floats.length - 2]; if (W && W.str === '~DAMAGE' && !W.pair && W.t < 60 && Math.abs(W.x0 - x) <= 5 && Math.abs(W.y0 - y) <= 1) { W.pair = f; f.said = true; }
+  dmgStack(world, f);
 }; }
 
+// (2026-12-27: not drawn any more, numbers only over enemies' heads; it still counts, for BEST COMBO below)
 // TOTAL DAMAGE (2026-12-25, the user: "counter on the side adds up all the damage you did in a spam of 3 seconds, after 3 seconds
 // counter resets"): every hit you or your helpers land adds up at the right side, above the HITS; it starts again DMGF.tally ms
 // after the last hit. Burn and poison you left add to it without keeping it going. Kept on the hero (tally, tallyN, tallyT), so
@@ -211,14 +203,13 @@ const HITF = {
   dust: 4, dustGap: 140, busy: 160, // (puffs a hit; ms between them for one foe; none with this many sparks about)
   fly: 105, flyZ: 185, puff: 9,     // (a small foe's last flight: speed along the ground, speed up; puffs where it lands)
   hold: 130, fall: 430, bits: 4,    // (the health that breaks off: white for hold ms, then it falls for fall ms; at most this many pieces a bar)
-  headTall: 62,                     // (a foe taller than this keeps its numbers on its body: over its head they could leave the screen)
 };
 const hitStill = () => typeof SET !== 'undefined' && !!SET.motion;
 const hitSmall = a => a.kind === 'monster' && !a.boss && !a.miniBoss && !a.heavy && !a.ally && !a.pet;
-// where a hit's number starts: over the head and the bar of a foe that isn't tall, else the middle of its body as before
+// where a hit's number starts: always over the head and the bar (2026-12-27; a tall foe's too: dmgfont.js keeps it on the screen)
 function hitNumY(def) {
   const h = (def.h || 26) * (def.scale || 1);
-  return def.kind === 'monster' && !def.ally && !def.pet && !def.dummy && h <= HITF.headTall ? def.y - (def.z || 0) - h - (def.boss ? 43 : 33) : def.y - h * 0.55 - (def.z || 0);
+  return def.y - (def.z || 0) - h - (def.boss ? 43 : 33);
 }
 function hitJolt(def, dx, dy) { const n = Math.hypot(dx, dy) || 1; def.jolt = { t0: performance.now(), x: dx / n, y: dy / n }; }
 // called once for every blow that lands (combat.js dealDamage), after the foe has reacted

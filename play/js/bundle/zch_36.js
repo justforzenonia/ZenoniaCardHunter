@@ -2254,8 +2254,9 @@ if (typeof soulAltarPaths === 'function') {
 //               ends: a dark hand rises out of the ground in front of you, the Dimensional Caves' black hole swells over its
 //               palm for 10 s pulling the foes round it in (each one swallowed drops its card, 100%), then the hand clenches on
 //               it. A boss is only crushed, and swallowed too if the crush leaves it under 5% health.
-//   COURT       key 4, every 60 s: the King's crown over you, and up to six of the strongest foes Devour ever ate rise as golden
-//               spirits that fight beside you for 20 s.
+//   COURT       key 4, every 60 s: the King's crown over you, and a golden court of random monsters rises to fight beside you for 20 s.
+//               (2026-12-27, the user: "should summon 10 as base level and goes up to 20, the enemies that is summoned are always gold and is
+//               random they are x3 the stats of there counter parts"): 10 at Lv 1, one more a level, 20 from Lv 11. Until then: the six strongest it ate.
 // Both cards are level cards (hollowsoul.js): one each, no rank, they level for ever from kills and work from the level slot.
 // Their frames (tools/make_regression_frames.py) recolour approved ones: the Chain's steel window (Devour, the hand and its black
 // hole shown in it) and the Armoury's throne (Court, its red turned royal violet).
@@ -2264,7 +2265,7 @@ const REGR = {
   names: { devour: { card: 'Devour', short: 'Devour', spell: 'Devour' },
     court: { card: 'Court of the Devoured', short: 'Court', spell: 'Court of the Devoured' } },
   devour: { sp: 'rgdevour', art: '024', col: '#e8b850', el: 'dark', cd: 30000, mp: 30 },
-  court: { sp: 'rgcourt', art: 'omega', col: '#ffd76a', el: 'holy', cd: 60000, mp: 40, n: 6, ms: 20000 },
+  court: { sp: 'rgcourt', art: 'omega', col: '#ffd76a', el: 'holy', cd: 60000, mp: 40, n: 10, most: 20, k: 3, ms: 20000 },
   // the gate of light's colours (the mock-up the user picked), darkest to brightest
   ramp: ['#8a5c1e', '#c08a30', '#e8b850', '#ffd76a', '#fff0b8', '#fffbe8', '#ffffff'],
   light: ['#fff0b8', '#fffbe8', '#ffffff'],
@@ -2284,8 +2285,8 @@ SPECIES[REGR.devour.sp] = { name: rgName('devour', 'card'), raid: true, hp: 400,
     short: 'Devour: a black hole in a giant hand swallows the foes round it; each drops its card.' } };
 SPECIES[REGR.court.sp] = { name: rgName('court', 'card'), raid: true, hp: 400, dmg: 30, spd: 30, sig: 'crit', trait: 'Royal Decree',
   spell: { n: rgName('court', 'spell'), a: 'nova', el: 'holy', fx: FX.HOLY, icon: 31, sx: 'rgcourt', mp: REGR.court.mp, cd: REGR.court.cd, always: true,
-    d: 'The King\'s crown over you: the strongest foes Devour ate rise as golden spirits and fight beside you',
-    short: 'Court of the Devoured: what Devour ate rises to fight for you.' } };
+    d: 'The King\'s crown over you: 10 to 20 random golden monsters rise and fight beside you, each three times as strong as the wild ones',
+    short: 'Court of the Devoured: a golden army rises to fight for you.' } };
 setTimeout(function rgWait() {
   let ok = true;
   for (const k of ['devour', 'court']) { const S = REGR[k]; if (!D.monsters[S.sp]) { if (D.monsters[S.art]) D.monsters[S.sp] = D.monsters[S.art]; else ok = false; } }
@@ -2297,7 +2298,8 @@ HS_INK.court = { top: '#fff6d0', mid: '#f0b838', line: '#22063a' };
 HS_PANEL.devour = { edge: ['#0a0210', '#e8d8ff', '#a890c8', '#e8b850', '#160622'], fill: '#120a1c' };
 HS_PANEL.court = { edge: ['#0a0100', '#f5dc7a', '#e6c64a', '#7a3aa8', '#160522'], fill: '#140c26' };
 HS_FOOT.devour = L => 'every foe before it, swallowed';
-HS_FOOT.court = L => `up to ${REGR.court.n} golden spirits`;
+const rgCourtN = L => Math.min(REGR.court.most, REGR.court.n + Math.max(0, (L || 1) - 1));
+HS_FOOT.court = L => `${rgCourtN(L)} golden monsters, x${REGR.court.k} strong`;
 
 // ---------------------------------------------------------------- the frames: the Chain's and the Armoury's, recoloured
 // (same art, same measured boxes: only the pictures differ)
@@ -2463,7 +2465,7 @@ HS_POWER_SETS.devour = [
 ];
 HS_LADDERS.court = [[1, 'The Court rises'], [3, 'Royal guard'], [5, 'Crowned blades'], [7, 'Loyal unto death'], [10, "The King's own"]];
 HS_POWER_SETS.court = [
-  [1, 'The Court rises', `key 4: up to ${REGR.court.n} of the strongest foes Devour ate rise as golden spirits and fight for you`, 1, 1],
+  [1, 'The Court rises', L => `key 4: ${rgCourtN(L)} random golden monsters fight for you, with x${REGR.court.k} the stats of the wild ones (one more each level, up to ${REGR.court.most})`, 1, 1],
   [3, 'Royal guard', 'the spirits take 30% less damage', null, 0],
   [5, 'Crowned blades', 'the spirits hit 30% harder', null, 0],
   [7, 'Loyal unto death', 'a spirit that falls bursts in golden light', null, 0],
@@ -2669,36 +2671,43 @@ function rgCourtCast(world, a, sp, link, boost) {
   const L = sp.hlv || 1, G = window.GAME, pr = G && G.profile;
   a.castLen = 600;
   world.spellName = { str: rgName('court', 'spell').toUpperCase(), col: REGR.court.col, t: 2200, team: a.team, big: true };
-  // the strongest it ate; a hero who never fed it gets the strongest cards in their collection instead
-  let pool = ((pr && pr.regress && pr.regress.eaten) || []).slice(0, REGR.court.n);
-  if (!pool.length && pr) pool = (pr.cards || []).filter(c => !c.hl && SPECIES[c.sp] && D.monsters[c.sp] && !SPECIES[c.sp].arcana && !SPECIES[c.sp].chef && !SPECIES[c.sp].npc).sort((p, q) => (q.tier || 0) - (p.tier || 0)).slice(0, REGR.court.n).map(c => ({ sp: c.sp, tier: c.tier || 0 }));
+  // (2026-12-27: any monster of the Wilds, as strong as one of its kind would be right here, regressed foes' double health and blows counted, times three)
+  const all = [...new Set(ZONES.flatMap(Z => Z.mobs.concat(Z.mobs2 || [])))].filter(id => D.monsters[id] && SPECIES[id] && D.monsters[id].h <= 48), N = rgCourtN(sp.hlvShown || L), pool = [];
+  let deck = []; while (pool.length < N && all.length) { if (!deck.length) deck = all.slice().sort(() => Math.random() - 0.5); pool.push(deck.pop()); }
+  const R0 = world.overworld && !world.interior ? regionAt(a.x) : G && G.outside && G.outside.overworld && world.from ? regionAt(world.from.x) : null, foe = world.actors.find(m => m.kind === 'monster' && !m.ally && !m.pet && !m.dead && !m.boss && m.tier != null);
+  const rank = R0 && R0.zone >= 0 ? areaRank(R0) : foe ? foe.tier : Math.min(9, Math.floor(((pr && pr.lv) || 1) / 11)), K = REGR.court.k * (pr && rgOn(pr) ? REGR.foeK : 1);
   // the old court goes before the new one rises
   for (const m of world.actors) if (m.rgCourt && m.owner === a && !m.dead) m.legionT = 1;
   const ms = rgCourtMs(L);
   world.fx.push({ rgCrown: true, owner: a, t: 0, dur: 2200 });
   rgSound('court');
-  pool.forEach((e, i) => {
-    world.timers.push({ t: 500 + i * 160, fn: () => {
+  pool.forEach((id, i) => {
+    world.timers.push({ t: 500 + i * 90, fn: () => {
       if (a.dead) return;
-      const n = pool.length, an = Math.PI + (i + 0.5) / n * Math.PI, m = makeMonster(e.sp, Math.max(0, Math.min(9, e.tier || 0)), a.x + Math.cos(an) * 46, a.y + Math.sin(an) * 26 + 18);
-      Object.assign(m, { ally: true, owner: a, team: a.team, slot: (i - n / 2) * 0.5, scale: 0.9, rgCourt: L, legionT: ms });
-      m.atk *= (L >= 5 ? 1.3 : 1) * (1 + 0.04 * ((sp.hlvShown || L) - 1)); m.spell = null; m.home = { x: m.x, y: m.y }; m.hp = m.maxHp;
+      // (in two rings round you, the inner one ten strong)
+      const n = pool.length, out = i >= 10, inN = Math.min(10, n), an = out ? (i - 10 + 0.5) / (n - 10) * Math.PI * 2 : i / inN * Math.PI * 2, r = out ? 74 : 46, at = findOpen(world, a.x + Math.cos(an) * r, a.y + Math.sin(an) * r * 0.6), m = makeMonster(id, Math.max(0, Math.min(9, rank)), at.x, at.y);
+      Object.assign(m, { ally: true, owner: a, team: a.team, slot: (i % 10 - 4.5) * 0.6, scale: 0.9, rgCourt: L, legionT: ms, rgAt: { x: Math.cos(an) * r, y: Math.sin(an) * r * 0.6 } });
+      m.maxHp = Math.round(m.maxHp * K); m.def *= REGR.court.k; m.atk *= K * (L >= 5 ? 1.3 : 1) * (1 + 0.04 * ((sp.hlvShown || L) - 1)); m.spell = null; m.home = { x: m.x, y: m.y }; m.hp = m.maxHp;
       if (m.ai) m.ai.t = 0;
       m.alpha = 0; m.rgIn = 0;
       world.actors.push(m);
       world.fx.push({ rgRise: true, x: Math.round(m.x), y: Math.round(m.y), t: 0, dur: 900 });
       world.rings.push({ x: m.x, y: m.y, r: 18, t: 0, col: '#ffd76a' });
-      for (let k = 0; k < 8; k++) world.particles.push({ x: m.x + rand(-8, 8), y: m.y, vx: rand(-10, 10), vy: rand(-70, -30), t: 0, life: 600, col: k % 2 ? '#fff0b8' : '#ffd76a', size: 1.6 });
+      for (let k = 0; k < 5; k++) world.particles.push({ x: m.x + rand(-8, 8), y: m.y, vx: rand(-10, 10), vy: rand(-70, -30), t: 0, life: 600, col: k % 2 ? '#fff0b8' : '#ffd76a', size: 1.6 });
     } });
   });
-  if (!pool.length) floatText(world, a.x, a.y - 58, 'The Court is empty: let Devour feed first', '#ffe9a8', 8);
 }
 // the spirits: gold, taking less (LV 3), and bursting in light when they fall (LV 7)
 // (bright gold with a one-pixel rim of pale light, 2026-12-13: plain sepia read as a dull brown, not a royal court)
 const RG_GOLD_F = 'grayscale(1) sepia(1) saturate(3.4) hue-rotate(-4deg) brightness(1.42) contrast(1.08) drop-shadow(0 0 1px #fff3c0)';
+// (a phone draws the same gold without the rim: colours alone need one copy of a monster's sheet, a rim needs one for every frame, and there can be 20)
+const RG_GOLD_T = RG_GOLD_F.replace(/ drop-shadow.*$/, '');
+{ const np = drawNameplate; drawNameplate = (a, ...r) => (a && a.rgCourt ? undefined : np(a, ...r)); }   // (no names or bars over the Court: up to 20 at once hid the fight)
 {
   const af = actorFilter;
-  actorFilter = a => (a && a.rgCourt ? RG_GOLD_F : af(a));
+  // each stands in its own place in the two rings round you (all of them trailing behind made one heap)
+  const fs = followSpot; followSpot = (o, m, ...r) => (m && m.rgAt && o ? { x: o.x + m.rgAt.x, y: o.y + m.rgAt.y } : fs(o, m, ...r));
+  actorFilter = a => (a && a.rgCourt ? (TOUCH.on ? RG_GOLD_T : RG_GOLD_F) : af(a));
 }
 {
   const base = dealDamage;
@@ -2775,6 +2784,8 @@ function rgCrownDraw(F) {
       if (rgFoesOn(w)) for (const m of w.actors) if (m.kind === 'monster' && !m.ally && !m.pet && !m.animalBody && !m.rgHp && !m.dead) { m.rgHp = 1; m.rgBase = m.maxHp; m.maxHp = Math.round(m.maxHp * REGR.foeK); m.hp = Math.round(m.hp * REGR.foeK); }
       // a court spirit rising: fading in over half a second
       for (const m of w.actors) if (m.rgCourt && m.rgIn != null && m.rgIn < 1) { m.rgIn = Math.min(1, m.rgIn + dt / 500); m.alpha = m.rgIn; }
+      // (your hero is made anew when a menu closes: the Court follows the new one)
+      if (w.player) for (const m of w.actors) if (m.rgCourt && m.owner !== w.player && m.team === w.player.team && !w.actors.includes(m.owner)) m.owner = w.player;
       // a court spirit that falls bursts in light (LV 7)
       for (const m of w.actors) if (m.rgCourt && (m.dead || m.remove) && !m.rgGone) {
         m.rgGone = 1;

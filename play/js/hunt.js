@@ -10,16 +10,39 @@ const huntPause = (id, title, sub, col, after, open) => { pauseRowAdd({ id, titl
 
 // ==== R35: AUTO
 // (2026-12-26, the user: "auto overlaps pet icon": it sat on the pet's button and on the phone's stick. Now above the pet and the level slot, clear of both)
-const AUTO = { on: false, box: { get x() { return TOUCH.on ? 150 : 102; }, y: VH - 82, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0 };
+const AUTO = { on: false, box: { get x() { return TOUCH.on ? 150 : 102; }, y: VH - 82, w: 43, h: 24 }, see: 340, idle: 300000, low: 0.35, pot: 0, cast: 0, D: {}, lost: 0, used: {}, wait: 0, mixAt: 0, save: 3500 };
 // (2026-12-26, the user: "auto is unlocked after 1 regression i want people to play normal first play through")
 const autoOpen = g => !!(g && rgOn(g.profile));
 const autoOk = g => autoOpen(g) && tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
 const autoFoe = (w, p) => { let b = null, bd = AUTO.see; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || (a.guardian && !a.chasing)) continue; const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.chasing ? 0.7 : 1); if (d < bd) { bd = d; b = a; } } return b; };
 const autoLoot = (w, p) => { let b = null, bd = 130; for (const d of w.drops || []) { if (d.taken || !['card', 'gear', 'coin', 'item'].includes(d.kind)) continue; const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < bd) { bd = k; b = d; } } return b; };
 function autoSet(g, on, why) { AUTO.on = on; AUTO.D = {}; AUTO.lost = 0; if (why) g.toast(why, on ? '#a8f0b0' : '#c9c1a8'); }
+// (2026-12-27, the user: "Auto mode doesnt use all the skills doesnt use layer or level card"): Q, E and R, the level card and the Layer (or the Ki
+// in its place) take turns, the one rested longest first. One it lacks the MP for is saved up for, AUTO.save ms at most, so a dear spell gets its turn.
+// While Layered it picks every rested card at once and layers them; the fusion card joins by itself as always.
+function autoCast(g, w, p, foe, out) {
+  if (p.hushT > 0 || p.stun > 0 || p.state === 'down' || p.state === 'hurt') return; const pr = g.profile, U = AUTO.used, now = performance.now(), face = () => { p.dir = dirTo(foe.x - p.x, foe.y - p.y); }, did = (k, ms) => { U[k] = now; AUTO.wait = 0; AUTO.cast = ms; };
+  const rest = [0, 1, 2].filter(i => p.spells[i] && !(p.cds[i] > 0));
+  if (p.transcend > 0) {
+    if ((p.layeredT || 0) <= 0) {
+      if (layeredPicks(p).length) { face(); out.layer = true; did('mix', 900); return; }
+      if (!AUTO.mixAt) AUTO.mixAt = now; const all = p.spells.filter(Boolean).length;
+      if (rest.length && (rest.length === all || now - AUTO.mixAt > 2500 || p.transcend < 2500)) { AUTO.mixAt = 0; p.selReq = [0, 1, 2].map(i => rest.includes(i)); AUTO.cast = 250; return; }
+    }
+  } else AUTO.mixAt = 0;
+  const L = [], c = typeof lvCard === 'function' ? lvCard(pr) : null, lv = c && cardSpell(c);
+  if (lv && now >= LV.readyAt) L.push({ k: 'lv', mp: lv.mp, go: () => { face(); lvCast(g, w, p); } });
+  if (!(p.transcend > 0)) {
+    for (const i of rest) L.push({ k: 's' + i, mp: p.spells[i].mp, go: () => { face(); out.spell = [i === 0, i === 1, i === 2]; } });
+    if (unlocked(pr, 'layer') && (kiPicked(pr) ? (p.chi || 0) >= CHI.need && !(p.chiT > 0) && !(p.kiCharge > 0) : !((p.layerCd || 0) > 0))) L.push({ k: 'layer', mp: 0, go: () => { out.layer = true; } });
+  }
+  const can = q => p.mp >= Math.min(p.maxMp, q.mp + (q.mp ? p.maxMp * 0.1 : 0)); L.sort((a, b) => (U[a.k] || 0) - (U[b.k] || 0));
+  let q = L[0]; if (!q) return; if (!can(q)) { if (!AUTO.wait) AUTO.wait = now; if (now - AUTO.wait < AUTO.save) return; q = L.find(can); if (!q) return; }
+  q.go(); did(q.k, 900);
+}
 function autoInput(g, w, p, inp, dt) {
   // (your own hands first: any step, blow or card of yours plays as it is)
-  if (inp.mx || inp.my || inp.atk || inp.fusion || inp.block || (inp.spell && inp.spell.some(Boolean))) return inp;
+  if (inp.mx || inp.my || inp.atk || inp.fusion || inp.layer || inp.block || (inp.spell && inp.spell.some(Boolean))) return inp;
   if (performance.now() - STAY.at > AUTO.idle) { autoSet(g, false, 'AUTO is resting: five minutes with nobody at the keys'); return inp; }
   AUTO.pot -= dt; AUTO.cast -= dt; if (p.hp < p.maxHp * AUTO.low && AUTO.pot <= 0) { AUTO.pot = 4000; const q = quickPotion(g.profile); if (q) useBeltEntry(g, q); else if (p.hp < p.maxHp * 0.2) { autoSet(g, false, 'AUTO stopped: you are hurt and out of potions'); return inp; } }
   const C = CLASSES[g.profile.cls] || {}, far = C.style === 'mage' || C.style === 'bow' ? 95 : 26, foe = autoFoe(w, p), loot = autoLoot(w, p), fd = foe ? Math.hypot(foe.x - p.x, foe.y - p.y) : 1e9, out = { ...inp, spell: [false, false, false] };
@@ -27,7 +50,7 @@ function autoInput(g, w, p, inp, dt) {
   const dx = T0.x - p.x, dy = T0.y - p.y, d = Math.hypot(dx, dy);
   if (T0 !== foe || d > far || Math.abs(dy) > (far > 50 ? 40 : 16)) { const q = d > 40 ? invPathDir(w, p, T0, AUTO.D) : { x: Math.abs(dx) > 5 ? Math.sign(dx) : 0, y: Math.abs(dy) > 5 ? Math.sign(dy) : 0 }; out.mx = q.x; out.my = q.y; }
   if (T0 === foe && d < far + 8) { p.dir = dirTo(dx, dy); out.atk = Math.floor(performance.now() / 90) % 2 === 0; }
-  if (foe && fd < 130 && AUTO.cast <= 0) for (let i = 0; i < 3; i++) { const s = p.spells[i]; if (s && !(p.cds[i] > 0) && p.mp >= s.mp + p.maxMp * 0.1) { out.spell = [i === 0, i === 1, i === 2]; p.dir = dirTo(foe.x - p.x, foe.y - p.y); AUTO.cast = 900; break; } }
+  if (foe && fd < 130 && AUTO.cast <= 0) autoCast(g, w, p, foe, out);
   return out;
 }
 { const base = stepWorld; stepWorld = (w, dt, inputFor) => { const g = window.GAME; if (!AUTO.on || !g || w !== g.world || !autoOk(g)) return base(w, dt, inputFor); return base(w, dt, a => (a === w.player && a.duelLive !== true ? autoInput(g, w, a, inputFor(a) || NO_INPUT, dt) : inputFor(a))); }; }
@@ -82,7 +105,7 @@ function pktSpawn(w, boss) {
 }
 function pktTick(g, w, dt) {
   const Rf = w.rift; if (Rf.failed || Rf.done) return; const alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length; Rf.t -= dt; if (Rf.t <= 0) { Rf.failed = true; w.leaveT = 1200; g.toast('Time is up. The pocket dungeon closes', '#ff8a8a'); return; }
-  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; const R = tripOf(g); g.openMenu(pick3Menu('pocket', shuffled3(tripLeft(R)))); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
+  if (Rf.gap > 0) { Rf.gap -= dt; if (Rf.gap > 0 || g.menu) { if (Rf.gap <= 0) Rf.gap = 1; return; } if (Rf.power) { Rf.power = false; Rf.gap = 700; tripGive(g, true); return; } Rf.room++; Rf.left = Rf.room > PKT.rooms ? 1 : PKT.each; Rf.spawnT = 0; floatText(w, w.player.x, w.player.y - 58, Rf.room > PKT.rooms ? 'THE KEEPER' : `ROOM ${Rf.room} OF ${PKT.rooms}`, PKT.col, 12); return; }
   if (Rf.left > 0) { if ((Rf.spawnT -= dt) <= 0) { Rf.spawnT = 220; if (pktSpawn(w, Rf.room > PKT.rooms)) Rf.left--; } return; } if (alive) return;
   if (Rf.room > PKT.rooms) { Rf.done = true; pktPrize(g, w); w.leaveT = 3200; return; } const p = w.player; p.hp = Math.min(p.maxHp, p.hp + p.maxHp * 0.25); p.mp = Math.min(p.maxMp, p.mp + p.maxMp * 0.4); Rf.gap = 900; Rf.power = tripOf(g).L.length <= TRIP_POWERS.length - 3;
 }

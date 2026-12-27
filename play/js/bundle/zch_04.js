@@ -1916,7 +1916,10 @@ function tilesetImg(ts) {
     for (const t of REF_FLAT_WATER) g.drawImage(W.tile, (t % 16) * T, Math.floor(t / 16) * T);   // blue-green trees must stay as drawn)
     return (TILESET_FIX[ts] = c);
   }
-  let id; try { id = g.getImageData(0, 0, c.width, c.height); } catch (e) { return (TILESET_FIX[ts] = im); }
+  // (2026-12-27, lag report JEAW4Y: up to 381 ms at the title. The pixels were read back from the graphics card, here and once more for the CPU copy,
+  // each time waiting for all of its work. They are read from a copy in plain memory now, and the CPU copy is made from the same pixels)
+  const soft = () => { const s = document.createElement('canvas'); s.width = c.width; s.height = c.height; return [s, s.getContext('2d', { willReadFrequently: true })]; };
+  let id; try { const [, tg] = soft(); tg.drawImage(im, 0, 0); id = tg.getImageData(0, 0, c.width, c.height); } catch (e) { return (TILESET_FIX[ts] = im); }
   const d = id.data, cw = c.width, sky = +ts === ISLES.ts;
   for (let ty = 0; ty < c.height; ty += T) for (let tx = 0; tx < cw; tx += T) {
     let water = 0, solid = 0;
@@ -1935,7 +1938,7 @@ function tilesetImg(ts) {
   }
   if (+ts === DESERT_ROCK.ts) { desertRockRecolor(d, cw); desertPlateauPieces(d, cw); }
   if (sky) islesPlateauPieces(d, cw);   // (Skyreach Isles' cloud-stone cliffs: plateaus.js, 2026-11-07)
-  g.putImageData(id, 0, 0);
+  g.putImageData(id, 0, 0); { const [s, sg] = soft(); sg.putImageData(id, 0, 0); TILESET_SOFT.set(c, s); }
   return (TILESET_FIX[ts] = c);
 }
 // PHONE FRAME WORK (2026-11-28): a CPU copy of a piece of static art (the tilesets of tilesetImg, the water tile, the stone bridges:

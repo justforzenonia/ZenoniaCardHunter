@@ -9,7 +9,8 @@
 //     a power aura round you, a mark under the foe, a burst, a shockwave ring and a last flourish (feathers, stars, hearts...),
 //     a little bigger each level
 //   - a soft flash in the card's colour, a firm shake and a chime of its own
-const LCAST = { cut: 1100, slide: 180, fade: 220, near: 300, cut0: null,
+// (2026-12-27, the user: "remove the every skill name shows up on screen": the band is off, band: true brings it back)
+const LCAST = { band: false, cut: 1100, slide: 180, fade: 220, near: 300, cut0: null,
   theme: {
     dark: { col: '#c9a8ff', light: '#3a1a5a', notes: [392, 466, 587] },
     holy: { col: '#ffe28a', light: '#fff4c8', notes: [523, 659, 784] },
@@ -67,7 +68,7 @@ function lcSpectacle(world, a, sp) {
 }
 // ---- the cut-in band, drawn over the world (under the toasts)
 function drawLevelCutIn(now) {
-  const C = LCAST.cut0; if (!C) return;
+  const C = LCAST.cut0; if (!C || !LCAST.band) return;
   const t = now - C.t0; if (t > LCAST.cut) { LCAST.cut0 = null; return; }
   if (!window.GAME || GAME.scene !== 'world' || GAME.menu) return;
   const T = LCAST.theme[C.th], ease = q => 1 - Math.pow(1 - q, 3);

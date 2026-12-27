@@ -213,7 +213,7 @@ const game = {
   },
   // The whole game world is one overworld; `from` only picks where in town you appear.
   goTown(from) {
-    this.outside = null; this.titleW = null;
+    this.outside = null; this.titleW = null; this.hubOW = null;
     grantCoins(this);
     const spawn = from === 'home' ? { x: HOME_DOOR.x, y: HOME_DOOR.y + 18, dir: 2 } : { x: VILLAGE.spawn[0] * T + 8, y: VILLAGE.spawn[1] * T + 8, dir: 2 };
     this.world = makeOverworld(this, spawn); this.scene = 'world';
@@ -224,12 +224,12 @@ const game = {
     // (2026-12-01, the user: going to the hub and back to adventure "should remember players last position": out in the world, or
     // just inside a house or shop (then its door), the spot is kept in pr.lastPos and ADVENTURE puts you back there)
     try {
-      const w = this.world, pr = this.profile, ow = w && w.overworld && !w.interior ? w : null;
-      const at = ow && ow.player ? { x: ow.player.x, y: ow.player.y } : w && w.door && this.outside && this.outside.overworld ? { x: w.door.x, y: w.door.y + 16 } : null;
       // (2026-12-22: not from the title: CONTINUE comes through here, and the title's background town is no place you left off,
       // so the next ADVENTURE put you outdoors by the town square in place of at home. The saved spot stays as it was.)
-      if (pr && !netShared(this) && this.scene !== 'title') { if (at) pr.lastPos = { x: Math.round(at.x), y: Math.round(at.y), at: Date.now() }; else delete pr.lastPos; }
+      if (this.scene !== 'title') spotKeep(this);   // (lastspot.js; a cave or a dungeon: its way in)
     } catch (e) {}
+    // (2026-12-27, lag report JEAW4Y: the outdoor world you leave is kept, for the way back in without building it again: travelfast.js tfWorld)
+    this.hubOW = this.net && this.net.role === 'guest' ? null : [this.world, this.outside].find(w => w && w.overworld && !w.interior && !w.title) || null;
     this.titleW = owForTitle(this);   // (kept for SAVE & EXIT from the hub: backToTitle)
     this.outside = null; this.arena = null; this.world = null;
     grantCoins(this);
@@ -246,10 +246,9 @@ const game = {
   // Adventure always begins in Hearthvale: the road west out of town leads into the Wilds (no jumping ahead to a zone)
   // an adventure starts inside your home in Hearthvale; out the door, the road west leads into the Wilds
   goAdventure() {
-    const L = this.profile && this.profile.lastPos;
+    const L = spotLast(this.profile);
     if (L && !this.net && isFinite(L.x) && isFinite(L.y)) {   // back where you left off (goHub)
-      delete this.profile.lastPos;
-      this.goTown('home');
+      this.goTown('home', { keep: true });
       const w = this.world, p = w && w.player;
       if (p) {
         const at = typeof findOpen === 'function' ? findOpen(w, L.x, L.y) : L; p.x = at.x; p.y = at.y; p.vx = p.vy = 0; p.dir = 2;
@@ -260,7 +259,7 @@ const game = {
         return;
       }
     }
-    this.goTown('home'); enterHome(this, typeof homePointDoor === 'function' ? homePointDoor(this.profile) : null);   // (your home point: towns.js)
+    this.goTown('home', { keep: true }); enterHome(this, typeof homePointDoor === 'function' ? homePointDoor(this.profile) : null);   // (your home point: towns.js)
     this.toast(typeof homePointOf === 'function' && homePointOf(this.profile) != null ? `Home sweet home in ${homePlace(this.profile)}` : 'Home sweet home — step outside and take the road west into the Wilds', '#ffe9a8');
   },
   backToTitle() {
@@ -269,7 +268,7 @@ const game = {
     this.profile = this.saved || newProfile(0);
     // (LAG REPORT 4UX4EW, 2026-12-26: a TECNO phone froze 3.2 s here, building a whole new world just for the title's backdrop. The
     // overworld you were in is used again; only leaving from a place without one, such as the coliseum, still builds it)
-    this.world = owForTitle(this) || makeOverworld(this, { x: ALTAR.x, y: ALTAR.y + 40 }); this.world.player.alpha = 0; this.titleW = null; this.outside = null;
+    this.world = owForTitle(this) || makeOverworld(this, { x: ALTAR.x, y: ALTAR.y + 40 }); this.world.player.alpha = 0; this.titleW = null; this.hubOW = null; this.outside = null;
     this.scene = 'title'; this.profile = null; this.arena = null; this.menu = { type: 'title', cur: this.saved ? 1 : 0 };   // (CONTINUE picked when there is a save)
   },
   goTraining() {   // the training dummy in the coliseum (training.js)
@@ -815,7 +814,7 @@ function drawScene(now) {
       text('Enter: rematch · Esc: back to the Hub', VW / 2, 190, '#e8e2cf', 10);
     }
   }
-  if (w.spellName && game.scene !== 'title') {
+  if (w.spellName && w.spellName.keep && game.scene !== 'title') {   // (2026-12-27, the user: no skill names on screen; only the Dojo's own words, keep: true)
     const s = w.spellName;
     const sz = s.big ? 11 : 8.5, fit = Math.max(8, Math.min(sz, sz * (VW * 0.7) / Math.max(1, textW(s.str, sz))));   // long layered names shrink to fit
     if (s.cannon != null && s.life) drawCannonShout(s, now); else text(s.str, VW / 2, 84, s.col, fit);

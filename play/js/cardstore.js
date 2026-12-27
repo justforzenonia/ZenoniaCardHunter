@@ -53,7 +53,7 @@ function cstWhy(pr, c) {
 // a side's stacks (q: the FIND words), sorted by pr.storeSort; st.free: the copies that may move (every copy in Storage)
 function cstStacks(pr, side, q) {
   const list = cstList(pr, side), sort = (pr.storeSort | 0) % 3, K = side ? null : cstKept(pr);
-  const id = side + '|' + (q || '') + '|' + sort, sig = [list, list.length, CST.ver, side ? 0 : CST.keptAt], old = CST.memo.get(id);
+  const id = side + '|' + (q || '') + '|' + sort, sig = [list, list.length, CST.ver, side ? 0 : CST.keptAt, (pr.deckLock || []).join('|')], old = CST.memo.get(id);
   if (old && old.pr === pr && old.sig.every((v, i) => v === sig[i])) return old.out;
   const map = new Map(), out = [];
   for (let i = 0; i < list.length; i++) {
@@ -67,6 +67,7 @@ function cstStacks(pr, side, q) {
   for (const st of out) { st.n = st.cards.length; st.c = (K && st.cards.find(c => K.has(c.uid))) || st.cards[0]; st.name = cardName(st.c); }
   const byRank = (a, b) => (b.c.fusion ? 1 : 0) - (a.c.fusion ? 1 : 0) || (b.c.tier | 0) - (a.c.tier | 0) || a.name.localeCompare(b.name);
   out.sort(sort === 1 ? (a, b) => a.name.localeCompare(b.name) || (b.c.tier | 0) - (a.c.tier | 0) : sort === 2 ? (a, b) => b.last - a.last : byRank);
+  { const lk = pr.deckLock || []; if (lk.length) { const f = st => (st.cards.some(c => lk.includes(c.uid)) ? 0 : 1); out.sort((a, b) => f(a) - f(b)); } }   // (locked cards first)
   CST.memo.set(id, { pr, sig, out });
   if (CST.memo.size > 12) CST.memo.delete(CST.memo.keys().next().value);
   return out;

@@ -73,12 +73,16 @@ function gwSign(a) {
   const rows = [[lv >= need, lv >= need ? `Level ${need}` : `Level ${need} · ${who} ${lv}`]]; if (C) rows.push([!!key, `${C.key}${key ? '' : ' · not found'}`]);
   const title = `GUARDIAN · ${gwName(a)}`, W = Math.ceil(Math.max(textW(title, 7.5), ...rows.map(r => textW(r[1], 7) + 12)) + 16), H = 30 + rows.length * 11;
   let y = Math.round(a.y - (a.h || 26) * (a.scale || 1) + 4 - H); if (w.cam) y = Math.max(y, Math.round(w.cam.y + 83 / (w.zoom || ZOOM)));
-  const x = Math.round(a.x - W / 2);
+  let x = Math.round(a.x - W / 2);
+  // (your buff icons stand under the health bar: the sign steps below them, 2026-12-27)
+  { const z = w.zoom || ZOOM, R = typeof BROW !== 'undefined' && BROW.rect; if (w.cam && R && (x - w.cam.x) * z < R.x + R.w && (x + W - w.cam.x) * z > R.x) y = Math.max(y, Math.round(w.cam.y + (R.y + R.h + 2) / z));
+    if (w.cam && typeof RADAR !== 'undefined' && SET.radar !== false) { const q = RADAR.at(), r = RADAR.r + 3, X = (x - w.cam.x) * z, Y = (y - w.cam.y) * z; if (X < q.x + r && X + W * z > q.x - r && Y < q.y + r && Y + H * z > q.y - r) x = Math.round(w.cam.x + (q.x + r) / z); } }   // (and beside the round map)
+  const mx = x + W / 2;
   ctx.save(); ctx.globalAlpha = 1;
   ctx.fillStyle = 'rgba(18,12,30,0.92)'; rrect(ctx, x, y, W, H, 4); ctx.fill(); ctx.strokeStyle = 'rgba(200,160,255,0.85)'; ctx.lineWidth = 1; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 4); ctx.stroke();
-  text(title, a.x, y + 8.5, '#ffd24a', 7.5);
+  text(title, mx, y + 8.5, '#ffd24a', 7.5);
   // its health, grey and locked
-  const bw = GWS.w, bx = Math.round(a.x - bw / 2 + 5), by = y + 16; ctx.fillStyle = PIXBAR.line; pxRound(bx, by, bw - 10, 8, 2); ctx.fillStyle = '#8c8a98'; pxRound(bx + 2, by + 2, bw - 14, 4, 1); ctx.fillStyle = '#b4b2c0'; ctx.fillRect(bx + 4, by + 2, bw - 18, 1);
+  const bw = GWS.w, bx = Math.round(mx - bw / 2 + 5), by = y + 16; ctx.fillStyle = PIXBAR.line; pxRound(bx, by, bw - 10, 8, 2); ctx.fillStyle = '#8c8a98'; pxRound(bx + 2, by + 2, bw - 14, 4, 1); ctx.fillStyle = '#b4b2c0'; ctx.fillRect(bx + 4, by + 2, bw - 18, 1);
   gwLock(bx - 10, by);
   rows.forEach(([ok, s], i) => { const ry = y + 31.5 + i * 11; gwMark(x + 8, ry - 3, ok); text(s, x + 19, ry, ok ? GWS.ok : '#ffffff', 7, 'left'); });
   ctx.restore();

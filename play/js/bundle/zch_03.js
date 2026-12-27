@@ -1000,7 +1000,7 @@ function migrateProfile(pr) {
   if (pr.eq.charm) { pr.eq.accessory = pr.eq.charm; delete pr.eq.charm; }
   // home life (older saves start with an empty house)
   pr.gold = pr.gold || 0; pr.items = pr.items || { bread: 2, seed_wheat: 3 }; if (pr.hunger == null) pr.hunger = 80;
-  pr.storage = pr.storage || { cards: [], gear: [] }; pr.relics = pr.relics || []; pr.pedestals = pr.pedestals || [null, null, null, null, null, null];
+  pr.storage = pr.storage || { cards: [], gear: [] }; pr.relics = pr.relics || []; if (typeof relicArt === 'function') relicArt(pr); pr.pedestals = pr.pedestals || [null, null, null, null, null, null];
   pr.home = pr.home || { layout: 0, tint: 0 }; if (!pr.worldSeed && typeof WORLD_SEED !== 'undefined') pr.worldSeed = WORLD_SEED;
   return pr;
 }
@@ -1652,8 +1652,7 @@ function floatText(world, x, y, str, col = '#fff', size = 10) {
     const same = world.floats.find(f => f.num && f.t < 250 && !f.netSent && f.col === col && (tick ? /^\d+!$/ : /^\d+$/).test(f.str) && Math.abs(f.x0 - x0) < 14 && Math.abs(f.y0 - y0) < 14);
     if (same) { same.str = parseInt(same.str, 10) + parseInt(str, 10) + (tick ? '!' : ''); same.size = Math.min(size + 3, Math.max(same.size, size) + 0.5); same.t = Math.min(same.t, 60); return; }   // (it grows a touch with each hit; not after it went to co-op friends)
   }
-  if (num) { const tall = z => (z >= 13 ? 21 : z < 9 ? 11 : 14); let up = 0, last = 0; for (const f of world.floats) if (f.num && f.t < 300 && Math.abs(f.x0 - x0) < 14 && Math.abs(f.y0 - y0) < 14) up += last = tall(f.size); if (up) y -= Math.min(60, up + Math.max(0, tall(size) - last) / 2); }   // (fast hits on one spot stack into a little column instead of piling up)
-  else if (!/^[+\-~]/.test(str) && str !== 'PAYBACK!') {   // the same message again (a spell on cooldown, Not enough MP, pressed over and over) refreshes the one already showing instead of piling up copies
+  if (!num && !/^[+\-~]/.test(str) && str !== 'PAYBACK!') {   // the same message again (a spell on cooldown, Not enough MP, pressed over and over) refreshes the one already showing instead of piling up copies
     const key = str.replace(/[\d.]+/g, '#'), same = world.floats.find(f => !f.num && f.t < 600 && Math.abs(f.x0 - x0) < 34 && typeof f.str === 'string' && f.str.replace(/[\d.]+/g, '#') === key);
     if (same) { const t = Math.min(same.t, 120); same.y -= (same.t - t) * 0.035; same.str = str; same.col = col; same.t = t; return; }   /* (it stays where it is and simply lasts longer) */
   }
@@ -1754,7 +1753,7 @@ function dealDamage(world, att, def, opts) {
       let dmg = opts.base * (opts.spell ? GUARD.spell : opts.crush ? GCRUSH.soak : GUARD.melee) * 100 / (100 + (def.def || 0) * totemDef(def) * 4);
       dmg = Math.max(1, Math.round(dmg * (rankedOn(world) ? RANKED_RULES.dmg : 1))); if (def.chance || def.sup) dmg = oneSoft(def, dmg);
       def.hp = Math.max(def.dojoGuard || def.duelLive ? 1 : 0, def.hp - dmg); if (def.dummy) dummyHit(world, def, dmg);   // (a guard can't save you from a blow you can't afford; only Dojo sparring stops at 1 HP)
-      floatText(world, def.x, def.y - 34, opts.crush ? `${dmg} CRUSHED` : `${dmg} BLOCK`, opts.crush ? '#ff8a6a' : '#9fd8ff', 9);
+      floatText(world, def.x, def.y - 34, opts.crush ? 'CRUSHED' : 'BLOCK', opts.crush ? '#ff8a6a' : '#9fd8ff', 9);
       impactBurst(world, hx, hy, '#9fd8ff', 6, tx || 1, ty);
       def.vx = -tx / tl * 45; def.vy = -ty / tl * 45;   // pushed back a little, but no stagger
       world.hitStop = Math.max(world.hitStop, 55); world.shake = Math.max(world.shake, 1.5);
@@ -1819,7 +1818,8 @@ function dealDamage(world, att, def, opts) {
   if (def.driving && typeof vehShieldHit === 'function') { vehShieldHit(world, def, dmg); impactBurst(world, def.x, def.y - 14, '#8fd8ff', 6, 1, 0); return true; }   // at the wheel: the car's shield takes the whole blow, the hero doesn't even flinch (vehicles.js)
   if (def.chance || def.sup) dmg = oneSoft(def, dmg);   // (half for a while after its five hits are used: onechance.js)
   if (def.chiOn && dmg > 0) kiAdd(def, CHI.hurt, true);   // (a hit your shield soaks up feeds the Ki too)
-  if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; if (ab) floatText(world, def.x, def.y - 44 - def.z, '-' + ab + ' shield', '#9fd3ff', 8); }
+  let soak = 0;   // (2026-12-27: one number a hit, over the head: what the shield took is part of it, not a second line of its own)
+  if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; soak = Math.round(ab); }
   if (def.gc) dmg = gcLast(world, def, dmg);   // (the Great Constellation's Moon Veil and Iron Will: constellation.js)
   def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg);
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
@@ -1853,9 +1853,9 @@ function dealDamage(world, att, def, opts) {
     }
   }
   const asc = att.kind === 'player' && att.transcend > 0;   // ascended: numbers come out huge and gold; hits the hero takes show in soft red, so taken and dealt read apart
-  floatText(world, def.x, hitNumY(def), crit && !opts.plain ? dmg + '!' : String(dmg),   /* (over the head and its health capsule; a tall foe: from the middle of the body, hitfeel.js) */   // (plain: no "!" on a crit — the layer swords' small chip hits)
+  floatText(world, def.x, hitNumY(def), crit && !opts.plain ? dmg + soak + '!' : String(dmg + soak),   /* (over the head and its health capsule; a tall foe: from the middle of the body, hitfeel.js) */   // (plain: no "!" on a crit — the layer swords' small chip hits)
  def.kind === 'player' && att.kind !== 'player' ? (crit ? '#ff5a6a' : '#ff8a8a') : crit ? critCol(critX) : asc ? '#fff0a0' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : '#fff', asc ? (crit ? 18 : opts.echo ? 11 : 14) : crit ? 13 : 10);
-  const slam = critX > 2 && !opts.plain && typeof dmgWord === 'function' && dmgWord(world, att, def, dmg);   // (a double critical says DAMAGE: dmgfont.js)
+  const slam = critX > 2 && !opts.plain && typeof dmgWord === 'function' && dmgWord(world, att, def, dmg + soak);   // (a double critical says DAMAGE: dmgfont.js)
   def.flashT = 90;
   const HL = att.kind === 'player' && !opts.spell ? heroLayer(att) : null;   // (a hero's blows spark in their Layer's colours)
   const hitCol = HL ? (crit ? HL.inner : HL.bloom) : opts.fist && !crit ? '#ffd27a' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : crit ? '#ffb81e' : '#ffa632';
@@ -1965,7 +1965,7 @@ function react(world, att, def, opts) {
     def.vx = nx * 60; def.vy = ny * 60; setAnim(def, 'knock');
     return;
   }
-  if (armor) { floatText(world, def.x, def.y - 46, 'ARMOR', '#ffb36b', 8); return; }
+  if (armor) { floatText(world, def.x, def.y + 8, 'ARMOR', '#ffb36b', 8); return; }   // (at its feet: over its head it lay across the numbers, 2026-12-27)
   def.queued = false;
   if (def.state === 'air') {
     def.juggled++;
@@ -2727,7 +2727,7 @@ function updateEntities(world, dt) {
   for (const c of world.circles) { c.t += dt; if (c.owner && !c.owner.dead) { c.x = c.owner.x; c.y = c.owner.y; } }
   compactIn(world.circles, c => c.t < c.dur);
   for (const f of world.floats) f.t += dt;
-  compactIn(world.floats, f => f.t < 800);
+  compactIn(world.floats, f => f.t < floatLife(f));   // (numbers stay longer: dmgfont.js)
   for (const p of world.particles) { p.t += dt; p.x += p.vx * dt / 1000; p.y += p.vy * dt / 1000; if (p.drag) { const f = Math.pow(p.drag, dt / 16); p.vx *= f; p.vy *= f; } }
   compactIn(world.particles, p => p.t < p.life);
   if (world.spellName) { world.spellName.t -= dt; if (world.spellName.t <= 0) world.spellName = null; }
@@ -2855,7 +2855,7 @@ function tryLayer(world, a, input) {
   if (a.kind === 'player' && a.transcend > 0) return layerTapOrHold(world, a, want ? { ...input, layer: true } : input);   // (every frame: a held LAYER is timed there)
   if (!want || a.kind !== 'player') return false;
   if (window.GAME && GAME.scene === 'world' && a === (GAME.world && GAME.world.player) && kiPicked(GAME.profile)) return kiRelease(GAME, world, a);   // Ki picked in place of Layer (chi.js)
-  if ((a.layerCd || 0) > 0) { floatText(world, a.x, a.y - 44, `Layer Skill ${Math.ceil(a.layerCd / 1000)}s`, '#c8a8ff', 8); return false; }
+  if ((a.layerCd || 0) > 0) return false;   // (the LAYER button shows the seconds)
   castLayer(world, a);
   return true;
 }
@@ -2943,7 +2943,7 @@ function layerSelect(world, a, input) {
     if (!input.spell[i] && !req[i]) continue;
     const sp = a.spells[i];
     if (!sp) { floatText(world, a.x, a.y - 44, 'No spell in slot ' + (i + 1), '#aaa', 8); continue; }
-    if (a.cds[i] > 0) { floatText(world, a.x, a.y - 44, `${sp.name} ${(a.cds[i] / 1000).toFixed(1)}s`, '#aaa', 8); continue; }
+    if (a.cds[i] > 0) continue;   // (its card shakes: hud.js; no skill names on screen, 2026-12-27)
     a.layerSel[i] = !a.layerSel[i]; changed = true;
   }
   if (changed && had && !trio() && a.layerSel[3]) { a.layerSel[3] = false; floatText(world, a.x, a.y - 52, 'Fusion card steps back', '#ffe9a8', 8); }

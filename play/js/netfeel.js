@@ -382,7 +382,7 @@ function netGuestMenuFrame(game, dt) {
   if (N.snap) netApply(game, w, N.snap, dt);
   const W = game.world; for (const a of W.actors) a.t = (a.t || 0) + dt;
   netTry('vis', () => netAgeVis(W, dt));
-  W.floats = (W.floats || []).filter(f => (f.t += dt) < 900); for (const f of W.floats) { f.y -= dt * 0.03; f.x += (f.vx || 0) * dt / 1000; }
+  W.floats = (W.floats || []).filter(f => (f.t += dt) < floatLife(f, 900)); for (const f of W.floats) { f.y -= dt * 0.03; f.x += (f.vx || 0) * dt / 1000; }
   netTry('own steps', () => netPredStep(game, dt));
 }
 

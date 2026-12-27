@@ -608,7 +608,7 @@ const ADVCARD = { on: true, inMs: 220, outMs: 380, s: null, go: false };
 function advCardWords(pr) {
   let place = 'HEARTHVALE', line = 'The road out of the hub is opening...';
   try {
-    const L = pr && pr.lastPos;
+    const L = spotLast(pr);
     if (L && isFinite(L.x) && isFinite(L.y) && typeof regionIndexAt === 'function' && typeof regionName === 'function') {
       const R = REGIONS[regionIndexAt(L.x)], nm = String(regionName(regionIndexAt(L.x)) || '').replace(/^.*· /, '').replace(/ \(.*$/, '');
       if (R && !R.town && nm) { place = nm.toUpperCase(); line = 'Back where you left off...'; }

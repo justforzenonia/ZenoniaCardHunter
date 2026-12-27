@@ -1507,7 +1507,7 @@ function drawDojoBoard(game, m, now) {
     const r = s(game);
     if (T2 && w.dojo && w.dojo.master) {
       w.dojo.lesson = T2; if (T2.on) T2.on(w.dojo.master);
-      w.spellName = { str: `LESSON: ${T2.name.toUpperCase()}`, col: '#ffd27a', t: 2000, team: 0, big: true };
+      w.spellName = { keep: true, str: `LESSON: ${T2.name.toUpperCase()}`, col: '#ffd27a', t: 2000, team: 0, big: true };
       game.toast(`Today's lesson, ${T2.name}: ${T2.sub}`, DOJO_LESSON.col);
     }
     return r;

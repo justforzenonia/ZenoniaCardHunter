@@ -683,7 +683,7 @@ function setupDojoRoom(game, w, master) {
   }
   w.dojoRoom = true; w.name = 'Dojo'; w.dojoRing = at;
   Object.assign(master, { x: at.x, y: at.y, dir: 2, home: { ...at }, marker: '#ffd27a' });
-  w.spellName = { str: `${w.door.place.toUpperCase()} — THE MASTER AWAITS`, col: '#ffd27a', t: 2200, team: 0, big: true };
+  w.spellName = { str: `${w.door.place.toUpperCase()} — THE MASTER AWAITS`, keep: true, col: '#ffd27a', t: 2200, team: 0, big: true };
   const Dj = dojoOf(w), I = DOJOS.indexOf(Dj); master.line = Dj.say || master.line;
   game.toast(I === 0 ? (game.profile.dojoWon ? 'The Dojo Master waits in the ring — spar again for gold (Enter to challenge)' : 'The Dojo Master waits in the ring — beat him to learn the SPIRIT CANNON (Enter to challenge)') : `${Dj.label} waits in the ring (Enter to challenge)`, '#ffd27a');
 }
@@ -722,7 +722,7 @@ function startDojoFight(game) {
   if (Dj.kit) { giveKit(m, Dj.kit); m.label = Dj.label; }
   w.actors.push(m); w.peaceful = false; w.dojo = { master: m, at, stats: {} };
   p.dojoGuard = true;   // a sparring match: you are never taken below 1 HP here
-  w.spellName = { str: `${Dj.label.toUpperCase()} — FIGHT!`, col: '#ffd27a', t: 1800, team: 0, big: true };
+  w.spellName = { str: `${Dj.label.toUpperCase()} — FIGHT!`, keep: true, col: '#ffd27a', t: 1800, team: 0, big: true };
   game.toast(`${Dj.label} bows… then attacks! Watch for the Spirit Cannon — block or parry it`, '#ffd27a');
 }
 function endDojoFight(game, w, won) {
@@ -1523,10 +1523,6 @@ function drawHUD(a, side, now, label) {
   const ready = a.fusion && a.fgauge >= 100;
   bar(x, 40, 170, 4, (a.fgauge || 0) / 100, ready ? `hsl(${(now / 4) % 360},90%,60%)` : '#c9a85a');
   text(a.fusion ? (ready ? 'FUSION READY' : 'Fusion') + ` · ${a.fusion.name}` : 'No fusion card equipped', left ? x : x + 170, 51, ready ? '#ffd23f' : '#9a917c', 7, left ? 'left' : 'right');
-  if (a.combo >= 2) {
-    const pulse = 1 + Math.max(0, a.comboT - 1100) / 300;
-    text(a.combo + ' HITS', left ? 12 : VW - 12, 74, '#ffd23f', Math.round(15 * pulse), left ? 'left' : 'right');
-  }
 }
 function drawSpellBar(a, keysLbl, x, y, now) {
   for (let i = 0; i < 3; i++) {

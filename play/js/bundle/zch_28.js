@@ -2260,6 +2260,8 @@ const CREDITS = [
   { name: 'Hit sparks and bursts: Free Pixel Effects', sub: 'cs5475 (Godot Asset Store) · CC0 1.0' },
   { name: 'Rare-drop twinkles: Pixel FX Pack', sub: 'CodeManu (OpenGameArt) · CC0' },
   { name: 'Debuff icons: Status Effect Icons', sub: 'GlitchedSpirit (itch.io) · CC-BY 3.0, some recoloured' },
+  { name: 'Relic icons: Ancient Artifacts, 30 Relics', sub: 'Kelano Studio (itch.io), free pack' },
+  { name: 'WANDER icons: Free Pirate Stuff Icons', sub: 'CraftPix (craftpix.net), free pack' },
   { name: 'Phone button pictures', sub: '7Soul1 and ArlanTR (OpenGameArt) · CC0; the backpack by the creator, with Google Gemini' },
   { name: 'Casino hall backdrop', sub: 'Generated with Pollinations' },
   // H10: art the creator designed and painted with Google Gemini (DESIGN.md)
@@ -2567,8 +2569,8 @@ const overBox = B => mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && 
 // every card id the save points at outside the card lists themselves (deck, spell keys, loadouts, locks, the fusion…)
 // (2026-12-13, the user: "cards i still have in inventory still arnt being sold": lists that only remember what you have SEEN are not use.
 // pr.invKnown, invextras.js's NEW-dot list, holds every card you have looked at, so every card looked kept and auto-sell's SELL BAG,
-// MELT SPARES, SELL CARDS, the market and engraving found no spares. glog is the activity log's text.)
-const SOUL_NOT_USE = new Set(['cards', 'storage', 'invKnown', 'glog']);
+// MELT SPARES, SELL CARDS, the market and engraving found no spares. glog is the activity log's text; funnel, 2026-12-27, remembers a new hero's first cards.)
+const SOUL_NOT_USE = new Set(['cards', 'storage', 'invKnown', 'glog', 'funnel']);
 function soulKeptUids(pr) {
   const rest = {}; for (const k in pr) if (!SOUL_NOT_USE.has(k)) rest[k] = pr[k];
   return new Set(JSON.stringify(rest).match(/u[0-9a-z]{4,}/g) || []);
@@ -5146,7 +5148,7 @@ function mktSellables(pr, kind) {
   // (2026-12-19, tester) the Spirit Cannon guard: a Ki card (ki.js isKi), the Dojo Master's gift, is never offered for sale
   const cards = (pr.cards || []).filter(c => !kept.has(c.uid) && !(typeof isKi === 'function' && isKi(c))).map(c => ({ kind: 'card', it: c }));
   const worn = new Set(GEAR_SLOTS.map(s => pr.eq && pr.eq[s]).filter(Boolean));
-  const gear = (pr.gear || []).filter(g => !worn.has(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
+  const gear = (pr.gear || []).filter(g => !worn.has(g.uid) && !(pr.gearLock || []).includes(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
   return (kind === 'card' ? cards : kind === 'gear' ? gear : [...cards, ...gear]).sort((a, b) => (b.it.tier || 0) - (a.it.tier || 0));
 }
 function mktTake(pr, kind, it) {   // the item leaves your save
@@ -8322,7 +8324,8 @@ function lvdHide(pr, fn) {
 //     a power aura round you, a mark under the foe, a burst, a shockwave ring and a last flourish (feathers, stars, hearts...),
 //     a little bigger each level
 //   - a soft flash in the card's colour, a firm shake and a chime of its own
-const LCAST = { cut: 1100, slide: 180, fade: 220, near: 300, cut0: null,
+// (2026-12-27, the user: "remove the every skill name shows up on screen": the band is off, band: true brings it back)
+const LCAST = { band: false, cut: 1100, slide: 180, fade: 220, near: 300, cut0: null,
   theme: {
     dark: { col: '#c9a8ff', light: '#3a1a5a', notes: [392, 466, 587] },
     holy: { col: '#ffe28a', light: '#fff4c8', notes: [523, 659, 784] },
@@ -8380,7 +8383,7 @@ function lcSpectacle(world, a, sp) {
 }
 // ---- the cut-in band, drawn over the world (under the toasts)
 function drawLevelCutIn(now) {
-  const C = LCAST.cut0; if (!C) return;
+  const C = LCAST.cut0; if (!C || !LCAST.band) return;
   const t = now - C.t0; if (t > LCAST.cut) { LCAST.cut0 = null; return; }
   if (!window.GAME || GAME.scene !== 'world' || GAME.menu) return;
   const T = LCAST.theme[C.th], ease = q => 1 - Math.pow(1 - q, 3);

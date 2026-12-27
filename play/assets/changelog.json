@@ -2,6 +2,56 @@
  "released": [
   {
    "date": "2026-12-27",
+   "build": "1.0.0-20261227153925",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "No more long freeze going home from the Abyss Tower, or into a raid room"
+    },
+    {
+     "kind": "new",
+     "text": "Lock cards and gear: a LOCK button in your bag and cards. Locked ones come first in your lists and are never sold"
+    },
+    {
+     "kind": "new",
+     "text": "A third skill tab for your dog, MASTER, from level 75, so every skill point has a use"
+    },
+    {
+     "kind": "new",
+     "text": "A message and an icon tell you when your Golden EXP Card or Z Coin Card is full"
+    },
+    {
+     "kind": "changed",
+     "text": "Court of the Devoured summons 10 random golden monsters, up to 20 as the card levels, each 3 times as strong as its own kind"
+    },
+    {
+     "kind": "changed",
+     "text": "Damage numbers are small, stay longer and show only above enemies' heads. Skill names no longer cover the screen"
+    },
+    {
+     "kind": "changed",
+     "text": "AUTO also uses your level card and your Layer"
+    },
+    {
+     "kind": "changed",
+     "text": "Trip bonuses are given at once, with no screen to answer"
+    },
+    {
+     "kind": "fixed",
+     "text": "ADVENTURE takes you back to where you last stood"
+    },
+    {
+     "kind": "fixed",
+     "text": "SELL BAG sells your duplicate cards too, and keeps your best copy"
+    },
+    {
+     "kind": "changed",
+     "text": "New icons for your relics and for WANDER, and a carved stone circle for the Ritual"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-27",
    "build": "1.0.0-20261227030446",
    "items": [
     {

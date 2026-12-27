@@ -2099,6 +2099,7 @@ function pmCardsSig(pr) {
   }
   for (const u of pr.deck || []) h = pmHash(h, u);
   for (const u of pr.spells || []) h = pmHash(h, u || '-');
+  for (const u of pr.deckLock || []) h = pmHash(h, u);   // (locked cards stand first: locks.js)
   return pmHash(h, pr.fusion || '');
 }
 {

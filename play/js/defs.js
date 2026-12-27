@@ -997,7 +997,7 @@ function migrateProfile(pr) {
   if (pr.eq.charm) { pr.eq.accessory = pr.eq.charm; delete pr.eq.charm; }
   // home life (older saves start with an empty house)
   pr.gold = pr.gold || 0; pr.items = pr.items || { bread: 2, seed_wheat: 3 }; if (pr.hunger == null) pr.hunger = 80;
-  pr.storage = pr.storage || { cards: [], gear: [] }; pr.relics = pr.relics || []; pr.pedestals = pr.pedestals || [null, null, null, null, null, null];
+  pr.storage = pr.storage || { cards: [], gear: [] }; pr.relics = pr.relics || []; if (typeof relicArt === 'function') relicArt(pr); pr.pedestals = pr.pedestals || [null, null, null, null, null, null];
   pr.home = pr.home || { layout: 0, tint: 0 }; if (!pr.worldSeed && typeof WORLD_SEED !== 'undefined') pr.worldSeed = WORLD_SEED;
   return pr;
 }

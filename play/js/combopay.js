@@ -7,7 +7,7 @@ function comboPay(world, a, n) {
   const G = window.GAME, pr = G && G.profile; if (!pr || G.world !== world) return;
   const g = COMBO_PAY.grades.find(x => n >= x[0]); if (!g) return;
   const rank = ZONES[storyZone(pr)].ranks[0], gold = Math.round(n * COMBO_PAY.gold * (1 + rank) * g[1]), exp = Math.round(n * killExp(rank) * COMBO_PAY.exp * g[1]);
-  floatText(world, a.x, a.y - 56, `${g[2]} ×${n} · +${gold} G +${exp} EXP`, n >= 20 ? '#ff9a5a' : '#ffd23f', 8);
+  if (a === world.player && typeof logAdd === 'function') logAdd(G, `${g[2]} ×${n} · +${gold} G +${exp} EXP`, '#ffd23f');   // (in the log, not over the hero, 2026-12-27)
   if (a === world.player) { pr.gold = (pr.gold || 0) + gold; G.gainExp(exp); pr.stats = pr.stats || {}; pr.stats.comboBest = Math.max(pr.stats.comboBest || 0, n); }   // (the longest chain ever)
   else if (a.netGid && typeof netShare === 'function') { netShare(G, 'statMax', { k: 'comboBest', n }, a.netGid);   // (their longest chain, on their save: net.js)
     netShare(G, 'gold', gold, a.netGid); netShare(G, 'exp', exp, a.netGid); }

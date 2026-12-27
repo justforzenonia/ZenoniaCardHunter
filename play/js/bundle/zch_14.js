@@ -22,7 +22,7 @@ function cardStacks(pr) {
   for (const st of out) { st.cards.sort((a, b) => inUse(pr, b) - inUse(pr, a)); st.c = st.cards[0]; st.n = st.cards.length; }
   return out;
 }
-const spareOf = (pr, st) => st.cards.find(x => !inUse(pr, x));
+const spareOf = (pr, st) => st.cards.find(x => !inUse(pr, x) && !(pr.deckLock || []).includes(x.uid)) || st.cards.find(x => !inUse(pr, x));   // (a locked copy last)
 // Put a card into a deck slot: replaces the card there (inheriting its Q/E/R spell key) or swaps if already in the deck
 function equipToSlot(game, card, slot) {
   const pr = game.profile;
@@ -1458,6 +1458,7 @@ function updateCardPopup(game, m) {
     m.confirm = null; game.toast("The Dojo Master's gift can't be sold", '#ffd27a');
   } else if (act === 'discard') {   // a spare copy goes first
     const t = spare || c;
+    if ((pr.deckLock || []).includes(t.uid)) { m.confirm = null; game.toast(`${cardName(t)} is locked. Unlock it first`, '#ffd27a'); return; }
     const drop = () => {
       if (!pr.cards.includes(t)) return;
       pr.cards = pr.cards.filter(x => x !== t); pr.deck = pr.deck.filter(u => u !== t.uid);
@@ -2274,7 +2275,7 @@ const DECK_SORTS = ['newest', 'rank', 'element', 'power'];
 // the cards N / Shift+N always keep: your Q / E / R spells, then the cards you locked (L)
 function deckKeep(pr) {
   const own = u => u && pr.cards.some(c => c.uid === u && !c.fusion), out = [];
-  for (const u of [...(pr.spells || []), ...(pr.deckLock || [])]) if (own(u) && !out.includes(u)) out.push(u);
+  for (const u of [...(pr.spells || []), ...(pr.deckLock || []).filter(x => (pr.deck || []).includes(x))]) if (own(u) && !out.includes(u)) out.push(u);
   return out.slice(0, deckMax(pr));
 }
 function bestDeck(game) {
@@ -2407,20 +2408,19 @@ if (typeof TITLE_BY !== 'undefined' && !TITLE_BY.architect) {
   const t = { id: 'architect', name: 'Deck Architect', tier: 2, how: 'Have 3 deck synergies at once', prog: pr => [Math.min(3, deckSynCount(pr)), 3] };
   TITLE_LIST.push(t); TITLE_BY.architect = t; TITLE_PASSIVES.architect = ['mana', 'crit', 'swift'];
 }
-// LOCKS (L on the Spell Deck page, pr.deckLock): a locked card stays in the deck whenever N or Shift + N rebuild it (locking a card
-// that is not in the deck puts it in, when there is room). A small gold padlock marks it on the card.
+// LOCKS (L on the Spell Deck page, pr.deckLock): a locked card in the deck stays there whenever N or Shift + N rebuild it. A small gold padlock marks it on the card.
 // UNDO (U or Ctrl + Z on the Spell Deck page, the DECK circuit too): takes back the last change to your deck, spells or fusion card,
 // up to DECK_UNDO.n steps; the list is kept while the book is open (m.deckUndo).
 // ELEMENT COUNT: a small DECK column right of the R slot lists each element in the deck (its symbol and how many cards), most first;
 // point at it for the element names. (It was a colour bar first, which read as a mystery to a new player.)
 const DECK_UNDO = { n: 15 }, DECK_MIX = { x: PAGE_L.x + PAGE_L.w - 26, y: 124, w: 20, row: 12 };
+// (2026-12-27, the user: "locked cards ... cant be sold if locked in any way", "always at the top": any card can be locked now, a fusion too, and a
+// lock no longer puts a card into the deck; one already in the deck stays there when N rebuilds it. Locking a stack locks its top copy; unlocking frees all.)
 function deckLockToggle(game, uid) {
-  const pr = game.profile, L = pr.deckLock = (pr.deckLock || []).filter(u => pr.cards.some(c => c.uid === u)), i = L.indexOf(uid), c = pr.cards.find(x => x.uid === uid);
-  if (!c || c.fusion) { game.toast('Fusion cards sit in their own socket: no lock needed', '#c9c1a8'); return; }
-  if (i >= 0) { L.splice(i, 1); game.save(); game.toast(`${cardName(c)} unlocked`, '#c9c1a8'); return; }
-  L.push(uid); let added = false;
-  if (!pr.deck.includes(uid) && pr.deck.length < deckMax(pr)) { pr.deck.push(uid); added = true; game.refreshPlayer(); }
-  game.save(); game.toast(`${cardName(c)} locked: it can't be sold, and N keeps it${added ? ' (added to your deck)' : pr.deck.includes(uid) ? '' : ' (your deck is full: N will make room)'}`, '#ffd860');
+  const pr = game.profile, all = [...pr.cards, ...((pr.storage && pr.storage.cards) || [])], c = all.find(x => x.uid === uid); if (!c) return;
+  const L = pr.deckLock = (pr.deckLock || []).filter(u => all.some(x => x.uid === u)), st = cardStacks(pr).find(s => s.cards.includes(c)), had = (st ? st.cards : [c]).filter(x => L.includes(x.uid)).map(x => x.uid);
+  if (had.length) pr.deckLock = L.filter(u => !had.includes(u)); else L.push(uid);
+  game.save(); game.toast(had.length ? `${cardName(c)} unlocked` : `${cardName(c)} locked: it can't be sold and stays first in your lists`, had.length ? '#c9c1a8' : '#ffd860');
 }
 function drawLockMark(x, y) {
   ctx.fillStyle = 'rgba(10,8,18,0.9)'; rrect(ctx, x - 1, y - 1, 9, 10, 2); ctx.fill();
@@ -2889,6 +2889,11 @@ const CARD_SORTS = ['rank', 'element', 'newest'];
 }
 // GEAR LOCKS (L on the Bag page, pr.gearLock): a locked piece shows a small gold padlock and cannot be sold, by X or by
 // "sell weaker" (V). L again unlocks it.
+function gearLockToggle(game, it) {
+  const pr = game.profile, all = [...pr.gear, ...((pr.storage && pr.storage.gear) || [])], L = pr.gearLock = (pr.gearLock || []).filter(u => all.some(g => g.uid === u)), i = L.indexOf(it.uid);
+  if (i >= 0) L.splice(i, 1); else L.push(it.uid);
+  game.save(); game.toast(i >= 0 ? `${it.name} unlocked` : `${it.name} locked: it can't be sold and stays first in your bag`, i >= 0 ? '#c9c1a8' : '#ffd860');
+}
 const gearLocked = (pr, g) => !!g && (pr.gearLock || []).includes(g.uid);
 {
   const ub = updateBagTab;
@@ -2897,9 +2902,7 @@ const gearLocked = (pr, g) => !!g && (pr.gearLock || []).includes(g.uid);
     if (m.slotFilter !== 'goods') {
       const it = sortedGear(pr, m.slotFilter)[m.cur];
       if (it && hit('KeyL')) {
-        consume('KeyL'); const L = pr.gearLock = (pr.gearLock || []).filter(u => pr.gear.some(g => g.uid === u)), i = L.indexOf(it.uid);
-        if (i >= 0) L.splice(i, 1); else L.push(it.uid);
-        m.confirm = null; game.save(); game.toast(i >= 0 ? `${it.name} unlocked` : `${it.name} locked: it can't be sold`, i >= 0 ? '#c9c1a8' : '#ffd860'); return;
+        consume('KeyL'); gearLockToggle(game, it); m.confirm = null; return;
       }
       if (it && gearLocked(pr, it) && hit('KeyX', 'Delete')) { consume('KeyX'); consume('Delete'); m.confirm = null; game.toast(`${it.name} is locked · L: unlock`, '#ffd27a'); return; }
     }
@@ -3653,7 +3656,7 @@ function comboPay(world, a, n) {
   const G = window.GAME, pr = G && G.profile; if (!pr || G.world !== world) return;
   const g = COMBO_PAY.grades.find(x => n >= x[0]); if (!g) return;
   const rank = ZONES[storyZone(pr)].ranks[0], gold = Math.round(n * COMBO_PAY.gold * (1 + rank) * g[1]), exp = Math.round(n * killExp(rank) * COMBO_PAY.exp * g[1]);
-  floatText(world, a.x, a.y - 56, `${g[2]} ×${n} · +${gold} G +${exp} EXP`, n >= 20 ? '#ff9a5a' : '#ffd23f', 8);
+  if (a === world.player && typeof logAdd === 'function') logAdd(G, `${g[2]} ×${n} · +${gold} G +${exp} EXP`, '#ffd23f');   // (in the log, not over the hero, 2026-12-27)
   if (a === world.player) { pr.gold = (pr.gold || 0) + gold; G.gainExp(exp); pr.stats = pr.stats || {}; pr.stats.comboBest = Math.max(pr.stats.comboBest || 0, n); }   // (the longest chain ever)
   else if (a.netGid && typeof netShare === 'function') { netShare(G, 'statMax', { k: 'comboBest', n }, a.netGid);   // (their longest chain, on their save: net.js)
     netShare(G, 'gold', gold, a.netGid); netShare(G, 'exp', exp, a.netGid); }

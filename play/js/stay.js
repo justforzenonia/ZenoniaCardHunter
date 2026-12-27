@@ -134,7 +134,7 @@ function stayTop(g) {
   return y;
 }
 // (TOTAL DAMAGE, dmgfont.js, stands at the right from y 107 while a run of hits counts: these lines step aside for it)
-const tallyUp = g => { const p = g.world && g.world.player; return !!(p && p.tallyT > 0 && p.tallyN >= 2 && SET.nums); };
+const tallyUp = () => false;   // (2026-12-27: TOTAL DAMAGE is not drawn any more, so nothing steps aside)
 // (2026-12-26, the user: "next gift got kinda anoying": the box with its countdown is gone from the screen. A gift says one small line when
 // it comes, and the list waits in Esc, JOURNAL, TODAY'S GIFTS)
 const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };

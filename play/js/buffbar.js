@@ -49,10 +49,12 @@ function buffExtraRows(a, pr) {
   const boost = (a.sup || []).filter(b => b.t > 0).sort((x, y) => x.t - y.t).map(b => ({ ms: b.t, B: { key: 'sup:' + b.id + b.k, k: b.k, half: typeof ONE !== 'undefined' && b.id === ONE.sp, name: `${b.label} ${b.stat || ''}`.trim(), mark: typeof ONE !== 'undefined' && b.id === ONE.sp ? '½' : '▲', col: b.col, boost: true, max: () => b.max } }));
   const w = window.GAME && GAME.scene === 'world' && GAME.world, R = w && a === w.player && !(typeof orArena === 'function' && orArena(GAME)) && pr && pr.rested;   // (not in the online raid's calm arena)
   const rest = R && R.ms > 0 ? [{ ms: R.ms, B: { key: 'rested', name: `Well Rested +${Math.round(R.pow * 100)}%`, mark: '☾', col: '#c8d8ff', max: () => HL.restMs, val: () => `${Math.ceil(R.ms / 60000)} min` } }] : [];
+  if (w && a === w.player && typeof xcfList === 'function') for (const q of xcfList(pr)) rest.push({ ms: Infinity, B: { key: q.key, name: q.name, mark: '★', col: '#ffe27a', does: q.does } });   // (a full golden card: raidlevel.js)
   return { boost, rest };
 }
 const buffName = (B, pr) => (typeof B.name === 'function' ? B.name(pr) : B.name);
 function buffDoes(B, pr) {
+  if (B.does) return B.does;
   if (B.k && BUFF_STAT[B.k]) return B.half ? 'You take half damage' : BUFF_STAT[B.k][1];
   try {
     if (B.key === 'meal') return mealText(MEAL_FX[pr.meal.id]); if (B.key === 'snack') return mealText(MEAL_FX[pr.snack.id]); if (B.key === 'tea') return mealText(DOJO_TEAS[pr.tea.i]);
@@ -79,6 +81,7 @@ function buffIcon(B, x, y, s, now, pr) {
   const mark = () => text(B.mark, x + s / 2, y + s / 2 + 0.5, B.col, 9);
   try {
     if (B.bad) { if (!(typeof dbIcon === 'function' && dbIcon(B.key, x, y, s, now))) mark(); }
+    else if (B.key === 'fullxp' || B.key === 'fullzc') drawXpCard(x + s / 2, y + s / 2, s, now, B.key === 'fullzc');
     else if (B.key === 'rested') bits(BUFF_MOON, '#e8ecff'); else if (B.key === 'tea') bits(BUFF_CUP, '#d8f0b0'); else if (B.k === 'regen') bits(BUFF_CROSS, '#7af08a');
     else if (BUFF_LONG.has(B.key)) iconCentered('items', itemIcon(B.key === 'meal' ? pr.meal.id : B.key === 'snack' ? pr.snack.id : 'wheat'), x + s / 2, y + s / 2, s * 0.92);
     else { const im = img(BUFF_LIST.sheet), i = B.half ? 31 : B.k && BUFF_STAT[B.k] ? BUFF_STAT[B.k][0] : BUFF_ICON[B.key] != null ? BUFF_ICON[B.key] : 2; if (im && im.naturalWidth) ctx.drawImage(im, i * 13, 0, 12, 12, x, y, s, s); else mark(); }

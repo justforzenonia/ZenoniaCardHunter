@@ -10,9 +10,9 @@
 const TFAST = { on: true, inMs: 140, outMs: 260, slice: 40, most: 4000, s: null, keep: false, log: [] };
 // the outdoor world to travel in, or null: a new one is needed
 function tfWorld(game) {
-  if (!TFAST.on || game.scene !== 'world' || (game.net && game.net.role === 'guest')) return null;
+  if (!TFAST.on || (game.scene !== 'world' && game.scene !== 'hub') || (game.net && game.net.role === 'guest')) return null;
   const out = w => !!(w && w.overworld && !w.interior && !w.home && !w.cave && !w.rift && w.player && w.map && w.actors);
-  const W = out(game.world) ? game.world : out(game.outside) ? game.outside : null;
+  const W = game.scene === 'hub' ? (out(game.hubOW) ? game.hubOW : null) : out(game.world) ? game.world : out(game.outside) ? game.outside : null;
   if (!W || W.tfDay !== wdDay() || W.tfPr !== game.profile) return null;
   if (game.riv || game.omg || invLive(game) || (game.net && game.net.duel)) return null;
   return W;
@@ -24,7 +24,7 @@ function tfWorld(game) {
 // main.js goTown('home') in the world as it is: the same hero as a new world would hold, at the front door
 function tfHome(game, W) {
   const old = new Set([game.world && game.world.player, W.player, ...W.actors.filter(a => a.kind === 'player' && !a.netGid && !a.visEcho && !a.coop2)]);
-  grantCoins(game); game.outside = null; game.titleW = null; game.vehPark = null;
+  grantCoins(game); game.outside = null; game.titleW = null; game.hubOW = null; game.vehPark = null;
   W.actors = W.actors.filter(a => !old.has(a) && !(a.ally && old.has(a.owner)) && !a.netGid);   // (friends online come in beside you again: net.js)
   if (W.respawns) W.respawns = W.respawns.filter(r => !old.has(r.owner));
   W.reviveT = null; W.hitStop = 0; W.shake = 0; W.flash = null;
@@ -35,7 +35,9 @@ function tfHome(game, W) {
 }
 {
   const base = GAME.goTown;
-  GAME.goTown = function (from, ...a) { const W = TFAST.keep && from === 'home' ? tfWorld(this) : null; if (W) { tfHome(this, W); return; } return base.call(this, from, ...a); };
+  // (2026-12-27, lag report JEAW4Y, the user: "BUILD IT": 0.7-1.1 s of standing still on every way home out of the Abyss Tower, a raid or the hub, and into a
+  // raid room. They ask with { keep: true }: teleportHome, goAdventure, orOpenRoom. A new hero, a Regression and the like do not ask, and get a new world.)
+  GAME.goTown = function (from, o, ...a) { const W = (TFAST.keep || (o && o.keep)) && from === 'home' ? tfWorld(this) : null; if (W) { tfHome(this, W); return; } return base.call(this, from, o, ...a); };
 }
 {
   const base = travelTo;
@@ -104,6 +106,7 @@ const TGUEST = { x: null, w: null, far: 1500 };
   netGuestFrame = (game, dt, ...a) => {
     const r = base(game, dt, ...a), w = game.world, p = w && w.player;
     if (!w || !w.overworld || !p) { TGUEST.x = null; return r; }
+    w.tfPr = null;   // (a friend's world, as the host shows it: never kept as your own)
     const i = regionIndexAt(p.x); if (i !== w.region || w.tfNamed !== i) { w.region = w.tfNamed = i; w.name = regionName(i); }
     if (TFAST.on && !TFAST.s && TGUEST.w === w && TGUEST.x != null && Math.abs(p.x - TGUEST.x) > TGUEST.far && tfNext(w))
       TFAST.s = { phase: 'paint', guest: true, t: 0, t0: performance.now(), longest: 0, goMs: 0, w, place: String(w.name || '').replace(/^.*· /, '').replace(/ \(.*$/, '').toUpperCase() };

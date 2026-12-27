@@ -22,8 +22,8 @@ const overBox = B => mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && 
 // every card id the save points at outside the card lists themselves (deck, spell keys, loadouts, locks, the fusion…)
 // (2026-12-13, the user: "cards i still have in inventory still arnt being sold": lists that only remember what you have SEEN are not use.
 // pr.invKnown, invextras.js's NEW-dot list, holds every card you have looked at, so every card looked kept and auto-sell's SELL BAG,
-// MELT SPARES, SELL CARDS, the market and engraving found no spares. glog is the activity log's text.)
-const SOUL_NOT_USE = new Set(['cards', 'storage', 'invKnown', 'glog']);
+// MELT SPARES, SELL CARDS, the market and engraving found no spares. glog is the activity log's text; funnel, 2026-12-27, remembers a new hero's first cards.)
+const SOUL_NOT_USE = new Set(['cards', 'storage', 'invKnown', 'glog', 'funnel']);
 function soulKeptUids(pr) {
   const rest = {}; for (const k in pr) if (!SOUL_NOT_USE.has(k)) rest[k] = pr[k];
   return new Set(JSON.stringify(rest).match(/u[0-9a-z]{4,}/g) || []);

@@ -1,6 +1,6 @@
 'use strict';
 // THE TRIP (2026-12-26, the 30 minute list, "build all"): why the next ten minutes out in the Wilds are worth it. After js/stay.js.
-//   R31 POWERS    every TRIP.every kills out there you pick 1 of 3 powers. They last until you go home, so every trip is another one
+//   R31 POWERS    every TRIP.every kills out there you get 1 of these powers at random. They last until you go home, so every trip is another one
 //   R26, R32      a hunting streak: +1% EXP and gold for every 5 kills of the trip, 20% at most; it ends at home, never by standing still
 //   R22 GOALS     pick 1 of 3 small goals (fight, explore, cozy); finish it, get paid, pick again. Asked for with a tap, never pushed
 //   R28           every 10 minutes of play without a better piece of gear, the next kill drops one for your weakest slot
@@ -93,28 +93,32 @@ MAIN_MENU_UPDATE.pick3 = (g, m, dt) => {
     if (m.kind === 'tint') { tintSet(g, Q); return; }   // (cozy.js)
     if (m.kind === 'loan') { jrnRec(g.profile).loan = { sp: Q.sp, ms: LOAN.ms }; g.toast(`${Q.name} is yours for ten minutes, on Q`, LOAN.col); g.save(); return; }   // (hunt.js)
     if (m.kind === 'goal') { g.profile.goal3 = { id: Q.id, have: 0, need: Q.need }; g.toast(`GOAL: ${Q.t}`, Q.col); g.save(); }
-    else { const R = tripOf(g); R.L.push(Q); if (m.kind !== 'pocket') { R.picks++; R.due = Math.max(0, R.due - 1); } tripWear(g.world.player, R); g.world.rings.push({ x: g.world.player.x, y: g.world.player.y, r: 26, t: 0, col: TRIP.col }); g.toast(`${Q.name}: ${Q.d}, until you go home`, TRIP.col); try { fgoalChime([659, 880]); } catch (e) {} }
   };
-  if (k.back) { if (m.kind === 'power') { const R = tripOf(g); R.due = Math.max(0, R.due - 1); R.picks++; } g.closeMenu(); return; }
+  if (k.back) { g.closeMenu(); return; }
   if (k.l) m.cur = (m.cur + 2) % 3; if (k.r) m.cur = (m.cur + 1) % 3;
   for (let i = 0; i < 3; i++) { const B = pick3(i); if (clicked(B.x, B.y, B.w, B.h)) return go(i); } if (k.ok) go(m.cur);
 };
 MAIN_MENU_DRAW.pick3 = (g, m, now) => {
-  const goal = m.kind === 'goal'; ctx.fillStyle = 'rgba(6,4,14,0.66)'; ctx.fillRect(0, 0, VW, VH); goldTitle(goal ? 'PICK A GOAL' : m.kind === 'loan' ? 'BORROW ONE CARD' : m.kind === 'tint' ? 'COLOUR YOUR HOME' : 'PICK A BONUS', VW / 2, 66, 15, now);
-  text(goal ? 'Any one you like. When it is done, pick again.' : m.kind === 'tint' ? 'Your first night here. Which one feels like you?' : m.kind === 'loan' ? 'A goddess lends it to you, once a day. It takes the place of your Q card.' : `${tripOf(g).kills} kills on this trip. It stays with you until you go home.`, VW / 2, 86, '#ffffff', 8.5);
+  const goal = m.kind === 'goal'; ctx.fillStyle = 'rgba(6,4,14,0.66)'; ctx.fillRect(0, 0, VW, VH); goldTitle(goal ? 'PICK A GOAL' : m.kind === 'loan' ? 'BORROW ONE CARD' : m.kind === 'tint' ? 'COLOUR YOUR HOME' : '', VW / 2, 66, 15, now);
+  text(goal ? 'Any one you like. When it is done, pick again.' : m.kind === 'tint' ? 'Your first night here. Which one feels like you?' : m.kind === 'loan' ? 'A goddess lends it to you, once a day. It takes the place of your Q card.' : '', VW / 2, 86, '#ffffff', 8.5);
   m.L.forEach((Q, i) => { const B = pick3(i), on = i === m.cur, col = Q.col || TRIP.col, cx = B.x + B.w / 2; rgPlate(B.x, B.y, B.w, B.h, on ? '#ffd23f' : 'rgba(170,150,255,0.7)', on ? '#4a3a78' : '#2e2648', '#15112a');
     text(Q.name, cx, B.y + 24, col, fitSize(Q.name, B.w - 16, 12, 9)); ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(B.x + 18, B.y + 38, B.w - 36, 1);
     const pic = m.kind === 'loan'; wrap(Q.t || Q.d, B.w - 20, pic ? 8 : 9).slice(0, pic ? 2 : 3).forEach((s, j) => text(s, cx, B.y + (pic ? 88 : 56) + j * (pic ? 10 : 13), '#ffffff', pic ? 8 : 9)); if (pic) monsterPreview(Q.sp, cx - 30, B.y + 41, 60, 40, 9, now, 'idle', 1.5); if (Q.pay) text(Q.pay, cx, B.y + B.h - 16, '#ffe08a', 8); });
   const s = TOUCH.on ? 'Tap one' : '←→ choose · Enter: take it · Esc: none'; rgBacking(VW / 2, 252, textW(s, 8) + 20); text(s, VW / 2, 260, '#ffffff', 8);
 };
 const shuffled3 = L => { const A = L.slice(), out = []; while (out.length < 3 && A.length) out.push(A.splice(Math.floor(Math.random() * A.length), 1)[0]); return out; };
+// (2026-12-27, the user: "I want Gift Pick to not show up, it just gives the buff": one bonus at random, one small line, no screen)
+function tripGive(g, free) {
+  const R = tripOf(g), Q = pick(tripLeft(R)), p = g.world.player; if (!Q) return; R.L.push(Q); if (!free) { R.picks++; R.due = Math.max(0, R.due - 1); }
+  tripWear(p, R); g.world.rings.push({ x: p.x, y: p.y, r: 26, t: 0, col: TRIP.col }); g.toast(`${Q.name}: ${Q.d}, until you go home`, TRIP.col); try { fgoalChime([659, 880]); } catch (e) {}
+}
 // ---- once a frame in the world
 function tripTick(g, dt) {
   if (!tripOn(g)) return; const w = g.world, p = w.player, out = tripOut(g), R = g.trip;
   if (g.trip && !out && !p.dead && (w.home || (w.overworld && !w.interior))) tripEnd(g);
   if (out && R) { tripWear(p, R);
     // (a pick waits for a calm moment: nobody near, no other screen, not in a duel)
-    if (R.due > 0 && !g.menu && !p.dead && !p.driving && !p.duelLive && !g.levelFx && !g.goalCard && !w.rift && !(p.transcend > 0) && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && (a.chasing || Math.hypot(a.x - p.x, a.y - p.y) < 90))) { const L = tripLeft(R); if (L.length < 3) R.due = 0; else g.openMenu(pick3Menu('power', shuffled3(L))); } }
+    if (R.due > 0 && !g.menu && !p.dead && !p.driving && !p.duelLive && !g.levelFx && !g.goalCard && !w.rift && !(p.transcend > 0) && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && (a.chasing || Math.hypot(a.x - p.x, a.y - p.y) < 90))) { const L = tripLeft(R); if (!L.length) R.due = 0; else tripGive(g); } }
   goal3Tick(g); if (performance.now() - STAY.at < STAY.idle && out) { const S = g.profile.sureUp = g.profile.sureUp || { ms: 0 }; S.ms += dt; }
   const gold = tripGolden(g.profile); if (gold && !g.goldSaid) { g.goldSaid = true; g.toast('✦ The golden five minutes: +50% EXP and gold!', '#ffd23f'); } if (!gold) g.goldSaid = false;
 }

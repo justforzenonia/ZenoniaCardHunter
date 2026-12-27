@@ -190,7 +190,7 @@ function visStamp(game, s) {
 }
 function visGo(game, r) {
   const pr = game.profile, w = game.world, from = game.scene === 'world' ? 'world' : 'hub';
-  if (from === 'world' && visOut(game)) pr.lastPos = { x: Math.round(w.player.x), y: Math.round(w.player.y), at: Date.now() };
+  if (from === 'world') spotKeep(game);
   visRec(pr, r.id); visShut(game); if (game.inv) invShut(game); game.save(); if (typeof saveFlush === 'function') saveFlush();
   visSs('zch_vis_used', null); visSs('zch_visit', JSON.stringify({ name: visClean(r.name), id: r.id, lv: r.lv, from })); visSs('zch_cross', JSON.stringify({ v: 1, d: 'in', name: visClean(r.name), lv: r.lv, at: Date.now() }));
   location.href = zchHref(`index.html?join=${r.room}&seed=${r.seed}&visit=1`);

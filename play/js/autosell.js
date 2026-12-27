@@ -92,7 +92,7 @@ const asOpen = game => { AS.ui = { menu: game.menu, sel: 0, at: performance.now(
 // what SELL BAG would sell now, worked out again at most every 0.4 s and at once when a rank or tick changes (asBagPlan reads the whole save)
 function asBagNow(pr, U) {
   const now = performance.now(), sig = asSig(asState(pr));
-  if (!U.plan || U.plan.sig !== sig || now - U.plan.t > 400) { const P = asBagPlan(pr); U.plan = { sig, t: now, n: P.gear.length + P.nc }; }
+  if (!U.plan || U.plan.sig !== sig || now - U.plan.t > 400) { const P = asBagPlan(pr, true); U.plan = { sig, t: now, n: P.gear.length + P.nc }; }
   return U.plan.n;
 }
 const asRankX = t => AS.B.x + 96 + 34 + t * 26;
@@ -219,8 +219,8 @@ function asDraw(now) {
   tick(B.x + 274, S.keepSet !== false, U.sel === 3, 'Keep set pieces');
   ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, B.x + 20, B.y + 140, B.w - 40, 58, 4); ctx.fill();
   petInk('NEVER SOLD', B.x + 28, B.y + 150, '#8fffd0', 7.5, 'left');
-  ['• what you wear, locked (L), in your deck or in Storage (SELL BAG: bag spares only)',
-    '• LEVEL cards, fusions, skill cards, socketed gear, your best upgrade, SSS+',
+  ['• what you wear, what you locked, cards in your deck',
+    '• LEVEL cards, fusions, socketed gear, your best upgrade (SELL BAG: every spare card, any rank)',
     '• one-of-a-kind rewards, quest rewards, summons, mail, trades, market buys'].forEach((s, i) => petInk(s, B.x + 28, B.y + 163 + i * 11, '#e8dcc0', 7, 'left'));
   petInk(`Today: ${asTally(S).slice(7)}`, B.x + 24, B.y + 212, '#ffd23f', 8, 'left');
   popupButton(Object.assign(asAllBtn(), { label: 'SELL ALL GEAR [R]', col: '#ffb88a' }), now);
@@ -247,15 +247,19 @@ const ASG = { y0: 76, rowH: 19, rows: 7, rare: 6, fy: 48 };
 function asGivable(c, kept) {
   if (!c || !c.uid || !c.sp || c.hl || c.fusion || c.fused || c.legend || c.aw || c.eng || c.skin || (c.skinOwn && c.skinOwn.length)) return false;
   const sp = SPECIES[c.sp];
-  if (!sp || sp.chef || sp.arcana || sp.ki || (c.tier | 0) > AS.top) return false;
+  if (!sp || sp.chef || sp.ki) return false;   // (2026-12-27, the user: "the ones that have duplicates are still in bag": skill cards and SSS+ can go too; your best copy stays)
   return !kept.has(c.uid);
+}
+// your best copy of each kind: the highest rank; between two alike, the one in use or locked
+function asBest(all, kept) {
+  const best = {}, v = c => (c.tier | 0) * 2 + (kept.has(c.uid) ? 1 : 0); for (const c of all) if (c && c.sp && (!best[c.sp] || v(c) > v(best[c.sp]))) best[c.sp] = c;
+  return best;
 }
 function asGiveStacks(pr) {
   const kept = typeof soulKeptUids === 'function' ? soulKeptUids(pr) : new Set([...(pr.deck || []), ...(pr.spells || []), ...(pr.deckLock || []), pr.fusion]);
   const all = [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])].filter(Boolean);
   // (the best copy of each kind, counting the cards in use too: ALL SPARES never gives it)
-  const best = {}; for (const c of all) if (c.sp && (!best[c.sp] || (c.tier | 0) > (best[c.sp].tier | 0))) best[c.sp] = c;
-  const map = new Map();
+  const best = asBest(all, kept), map = new Map();
   for (const c of all) {
     if (!asGivable(c, kept)) continue;
     const key = c.sp + ':' + (c.tier | 0);
@@ -264,7 +268,7 @@ function asGiveStacks(pr) {
     st.cards.push(c);
   }
   const out = [...map.values()];
-  for (const st of out) { st.n = st.cards.length; st.own = asOwnCount(pr, st.sp); st.spare = st.n - (st.cards.includes(best[st.sp]) ? 1 : 0); }
+  for (const st of out) { st.best = best[st.sp]; st.n = st.cards.length; st.own = asOwnCount(pr, st.sp); st.spare = st.n - (st.cards.includes(best[st.sp]) ? 1 : 0); }
   return out.sort((a, b) => b.tier - a.tier || a.name.localeCompare(b.name));
 }
 // the rows shown (the rank filter applied); the stacks are worked out again at most every 0.4 s, and at once after a gift
@@ -494,7 +498,7 @@ const asOfferBtn = () => ({ x: gdX0() + gdW() / 2 - 80, y: GD.y + GD.h - 66, w: 
     const per = typeof SOUL !== 'undefined' ? SOUL.per : [1, 2, 4, 8, 15, 30];
     wrap(`Sell her the cards you can spare. She pays each one for the Souls it would melt into: F ${per[0]}, E ${per[1]}, D ${per[2]}, C ${per[3]}, B ${per[4]}, A ${per[5]}, S ${per[6] || '—'} and up. Tick as many as you like; your best copy of each kind can stay with you.`, W - 16, 7.5)
       .slice(0, 6).forEach((l, i) => text(l, x0 + 6, y0 + 28 + i * 11, '#e8dccb', 7.5, 'left'));
-    text('Never sold here: LEVEL cards, fusions, skill cards,', x0 + 6, y0 + 102, '#c9b89a', 7, 'left');
+    text('Never sold here: LEVEL cards, fusions,', x0 + 6, y0 + 102, '#c9b89a', 7, 'left');
     text('and cards in your deck, on a spell key or locked.', x0 + 6, y0 + 112, '#c9b89a', 7, 'left');
     // what you could give now (worked out once a second: it reads the whole save)
     const O = m.asOffer && now - m.asOffer.t < 1000 ? m.asOffer : (m.asOffer = (() => { const L = asGiveStacks(pr); return { t: now, n: L.reduce((s, st) => s + st.spare, 0), v: L.reduce((s, st) => s + st.spare * st.per, 0) }; })());
@@ -555,7 +559,9 @@ if (typeof updateStorage === 'function') {
 // piece, a set piece while KEEP SETS is ticked, a socketed piece or an upgrade), and the spare cards at or below the card rank (your
 // best copy of each kind, cards in use, locked cards, LEVEL cards and fusions stay; cards in Storage at home are not touched).
 // One confirm says what goes and what it pays; each sale is listed in SEE SOLD and the log.
-function asBagPlan(pr) {
+// (2026-12-27, the user: "the ones that have duplicates are still in bag even after I press sell in bag") the SELL BAG button (all) sells every
+// spare copy of a card, whatever its rank; the offer when the panel closes keeps to the card rank
+function asBagPlan(pr, all) {
   const S = asState(pr), gl = pr.gearLock || [], worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean));
   const gear = S.gear < 0 ? [] : (pr.gear || []).filter(g => g && (g.tier | 0) <= Math.min(S.gear, AS.top) && !worn.has(g.uid) && !gl.includes(g.uid)
     && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)) && !(g.set && S.keepSet !== false) && !g.sock);
@@ -566,22 +572,18 @@ function asBagPlan(pr) {
   const upKeep = new Set(Object.values(bestUp)), upN = gear.filter(g => upKeep.has(g)).length;
   for (let i = gear.length - 1; i >= 0; i--) if (upKeep.has(gear[i])) gear.splice(i, 1);
   const bag = new Set((pr.cards || []).filter(Boolean).map(c => c.uid)), cards = [];
-  if (S.card >= 0) for (const st of asGiveStacks(pr)) {
-    if (st.tier > Math.min(S.card, AS.top) || st.spare <= 0) continue;
-    const best = st.n - st.spare;
-    // (the stack's own best copy, when it holds one, stays: it is the first card that is the best of its kind)
-    const keep = new Set(best ? [st.cards.reduce((m, c) => ((c.tier | 0) > (m.tier | 0) ? c : m), st.cards[0]).uid] : []);
-    const sell = st.cards.filter(c => bag.has(c.uid) && !keep.has(c.uid)).slice(0, st.spare);
+  if (all || S.card >= 0) for (const st of asGiveStacks(pr)) {
+    if ((!all && st.tier > Math.min(S.card, AS.top)) || st.spare <= 0) continue;
+    const sell = st.cards.filter(c => bag.has(c.uid) && c !== st.best);
     if (sell.length) cards.push({ st, sell });
   }
   const gold = gear.reduce((t, g) => t + sellGear(g), 0), nc = cards.reduce((t, x) => t + x.sell.length, 0), souls = cards.reduce((t, x) => t + x.sell.length * x.st.per, 0);
   // (2026-12-13, the user's 2a: the spare cards at or below the card rank that stay only because they sit in your spell deck or on a
   // spell key, counted so the confirm can say so; your best copy of each kind is not counted, it stays anyway)
   let inDeck = 0;
-  if (S.card >= 0) {
-    const use = new Set([...(pr.deck || []), ...(pr.spells || [])]), none = new Set(), best = {};
-    for (const c of [...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])]) if (c && c.sp && (!best[c.sp] || (c.tier | 0) > (best[c.sp].tier | 0))) best[c.sp] = c;
-    for (const c of pr.cards || []) if (c && use.has(c.uid) && best[c.sp] !== c && (c.tier | 0) <= Math.min(S.card, AS.top) && asGivable(c, none)) inDeck++;
+  if (all || S.card >= 0) {
+    const use = new Set([...(pr.deck || []), ...(pr.spells || [])]), none = new Set(), best = asBest([...(pr.cards || []), ...((pr.storage && pr.storage.cards) || [])], use);
+    for (const c of pr.cards || []) if (c && use.has(c.uid) && best[c.sp] !== c && (all || (c.tier | 0) <= Math.min(S.card, AS.top)) && asGivable(c, none)) inDeck++;
   }
   return { S, gear, cards, gold, nc, souls, inDeck, upN };
 }
@@ -612,13 +614,12 @@ function asSellAllGear(game, U, sure) {
 // U: the open panel (null: asked as the panel closed, asClose); onKeep: what KEEP does on that closing confirm
 function asBagSell(game, U, sure, onKeep) {
   if (sure && U && AS.ui !== U) return;
-  const pr = game.profile, P = asBagPlan(pr), S = P.S;
-  if (S.gear < 0 && S.card < 0) { game.toast('Set a rank for gear or cards first: they say what SELL BAG may sell', '#c9c1a8'); return; }
-  if (!P.gear.length && !P.nc) { game.toast(P.inDeck ? `Nothing to sell: ${P.inDeck} matching card${P.inDeck > 1 ? 's are' : ' is'} in your spell deck, so ${P.inDeck > 1 ? 'they stay' : 'it stays'}` : 'Nothing in your bag matches your auto-sell ranks', '#c9c1a8'); return; }
+  const pr = game.profile, P = asBagPlan(pr, !!U), S = P.S;
+  if (!P.gear.length && !P.nc) { game.toast(P.inDeck ? `Nothing to sell: ${P.inDeck} matching card${P.inDeck > 1 ? 's are' : ' is'} in your spell deck, so ${P.inDeck > 1 ? 'they stay' : 'it stays'}` : S.gear < 0 ? 'No spare cards to sell. For gear, pick a rank first' : 'Nothing to sell: no spare cards, and no gear at that rank', '#c9c1a8'); return; }
   const what = [P.gear.length ? `${P.gear.length} gear · +${P.gold.toLocaleString('en-US')} G` : '', P.nc ? `${P.nc} card${P.nc > 1 ? 's' : ''} · +${P.souls.toLocaleString('en-US')} Souls` : ''].filter(Boolean).join('  and  ');
   if (!sure && typeof zAsk === 'function') {
     zAsk({ title: U ? 'SELL FROM YOUR BAG?' : 'ALSO SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8', onNo: onKeep,
-      lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, cards ${S.card < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.card, AS.top)]} (your best copy of each stays)`}.`,
+      lines: [`Gear ${S.gear < 0 ? 'off' : `up to rank ${RANKS[Math.min(S.gear, AS.top)]}`}, ${U ? `every spare card${P.nc ? `, up to rank ${RANKS[Math.max(...P.cards.map(x => x.st.tier))]}` : ''}` : S.card < 0 ? 'cards off' : `cards up to rank ${RANKS[Math.min(S.card, AS.top)]}`} (your best copy of each stays).`,
         P.inDeck ? `Kept: worn, locked, set, socketed, best upgrades; ${P.inDeck} card${P.inDeck > 1 ? 's' : ''} in deck.` : 'Kept: worn, locked, set, socketed, and the best upgrade for a slot.', 'Sold things do not come back.'],
       yes: 'SELL', no: 'KEEP', col: '#ffd27a', onYes: () => asBagSell(game, U, true) });
     return;

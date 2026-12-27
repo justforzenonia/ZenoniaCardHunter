@@ -18,7 +18,7 @@ const ntMine = game => ntList(game).find(T => T.a === ntMe(game) || T.b === ntMe
 const ntEmpty = () => ({ cards: [], gear: [], gold: 0 });
 // what may go on the table: cards, and gear that is neither worn nor held by the Hero Partner
 const ntCards = pr => pr.cards || [];
-const ntGear = pr => (pr.gear || []).filter(g => !GEAR_SLOTS.some(s => pr.eq && pr.eq[s] === g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)));
+const ntGear = pr => (pr.gear || []).filter(g => !(pr.gearLock || []).includes(g.uid) && !GEAR_SLOTS.some(s => pr.eq && pr.eq[s] === g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)));
 
 // T in the world (main.js for the host, net.js for a guest): trade with the nearest other player in reach
 function netTradeKey(game, w) {

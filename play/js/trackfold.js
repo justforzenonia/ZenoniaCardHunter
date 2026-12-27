@@ -66,3 +66,14 @@ function tfoldMute(fn) {
     return uw(dt);
   };
 }
+// the buff icons' click and their whole list (buffbar.js), hooked on here, after every other wrapper of the world's step
+{
+  const dt0 = drawTip; drawTip = (game, now, dt) => { const r = dt0(game, now, dt); if (BROW.open && game.scene === 'world' && game.world && !game.menu && !game.goalCard) drawBuffPage(game, now); return r; };
+  const uw = updateWorldScene; updateWorldScene = dt => {
+    const g = window.GAME, R = BROW, p = g && g.world && g.world.player, tc = typeof TOUCH !== 'undefined' && TOUCH.on && document.getElementById('tc'), dim = R.open ? '0.12' : '';
+    if (tc && tc.style.opacity !== dim) tc.style.opacity = dim;   // (a phone's stick and buttons fade while the list lies under them; they still work, and moving closes it)
+    if (R.open) { if (!p || g.menu || g.scene !== 'world' || p.dead || Math.hypot(p.x - R.px, p.y - R.py) > 14) R.open = false; else if (mouse.click) { mouse.click = false; R.open = false; } }
+    else if (p && R.rect && !g.menu && g.scene === 'world' && performance.now() - R.at < 250 && clicked(R.rect.x, R.rect.y, R.rect.w, R.rect.h)) { mouse.click = false; R.open = true; R.px = p.x; R.py = p.y; }
+    return uw(dt);
+  };
+}

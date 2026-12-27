@@ -1815,7 +1815,7 @@ function drawTitle(game, m, now) {
 function drawPlayerPreview(cls, look, wlook, anim, dir, x, y, scale, now, center = false) {
   const B = playerBanks(cls, look, wlook);
   const seq = (B.anims[anim] || B.anims.idle)[dir];
-  const e = seqFrame(seq, now, true);
+  const e = seqFrame(seq, now, true); if (B.body && B.body.den) { scale = denFit(B.body, scale); DENS.crisp = true; }   // (a finely drawn hero keeps his pixels sharp: core.js)
   if (center && e) { const r = B.body.frames[e[0]]; if (r) x -= (e[2] + r[4] + r[2] / 2) * scale; }   // centre the body (not its weapon) on x
   ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
   if (B.aura) drawAura(0, 0, B.aura, now);
@@ -1826,7 +1826,7 @@ function drawPlayerPreview(cls, look, wlook, anim, dir, x, y, scale, now, center
     else drawBankFrame(b, b === B.fx ? fxEntry(e) : e, 0, 0);
   }
   if (B.focus && dir !== 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // the orb / tome held in the hand
-  ctx.restore();
+  ctx.restore(); DENS.crisp = false;
 }
 
 // Choose your hero: the chosen hero stands large in a spotlight on the left (turning through its facings, on a

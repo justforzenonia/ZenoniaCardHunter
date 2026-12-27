@@ -206,15 +206,72 @@ function drawRec(image, rec, x, y, flipX = false, scale = 1) {
   }
 }
 // A FINER SHEET (2026-12-26, Aven): bank.den sheet pixels make one game pixel, so his pictures keep every pixel of the user's art.
-// rec: [sheet x, sheet y, w, h, ox, oy, mirrored], w to oy in game pixels. Not rounded to whole game pixels (that would shake him), and
-// smoothed only while the sheet is finer than the screen. draw(sx, sy, sw, sh, dx, dy, dw, dh) does the drawing (world.js: through a filter)
-function denDraw(bank, rec, x, y, s, draw) {
-  const D = bank.den, t = ctx.getTransform(), sm = ctx.imageSmoothingEnabled, q = ctx.imageSmoothingQuality, fine = Math.hypot(t.a, t.b) * s < D;
-  const w = rec[2] * s, h = rec[3] * s, X = Math.round(x) + rec[4] * s, Y = Math.round(y) + rec[5] * s;
+// rec: [sheet x, sheet y, w, h, ox, oy, mirrored, size], w to oy in game pixels. CRISP (the user: "the frames arnt detailed and crisp"): the
+// browser's own shrinking smeared him, so denShot makes each picture once at the exact screen size (a sharp filter, a touch of sharpening,
+// its spot worked in to a part of a pixel so nothing shakes) and it is laid on whole screen pixels. draw(im, sx, sy, sw, sh, dx, dy, dw, dh)
+const DENS = { ids: new WeakMap(), nid: 1, map: new Map(), cap: 220, frame: -1, made: 0, perFrame: 6 };
+// BIG PORTRAITS (2026-12-26, the user on the title screen: "the way he looks here is ugly make character maller"): stretched to the other heroes' size
+// his fine art went soft. A portrait shows him about DENP.big times the game's size (a small one DENP.small), at a whole number of screen pixels
+// per sheet pixel when one lies between the two limits; else that size, softly.
+const DENP = { from: 2.3, big: [2.4, 2, 2.85], small: [1.25, 1, 1.35] };
+function denFit(bank, scale) {
+  const a = Math.abs(ctx.getTransform().a) || 1, D = bank.den, [mid, lo, hi] = scale >= DENP.from ? DENP.big : DENP.small; if (scale <= mid && scale * a <= D) return scale;
+  const s = Math.max(1, Math.round(mid * a / D)) * D / a; return s >= lo && s <= hi ? s : Math.min(scale, mid);
+}
+function denDraw(bank, rec, image, x, y, s, draw) {
+  const D = bank.den, t = ctx.getTransform(), sm = ctx.imageSmoothingEnabled, q = ctx.imageSmoothingQuality, k = rec[7] || 1;
+  const w = rec[2] * s, h = rec[3] * s, sw = Math.round(rec[2] * D / k), sh = Math.round(rec[3] * D / k);
+  if (!t.b && !t.c && t.a > 0 && Math.abs(t.a - t.d) < 1e-6) {
+    const N = DENS.crisp ? Math.round(t.a * s / D) : 0;
+    if (N >= 1 && Math.abs(t.a * s / D - N) < 0.02) {   // (a portrait: his own pixels, each N screen pixels, nothing smoothed)
+      const X = Math.round((Math.round(x) + rec[4] * s) * t.a + t.e), Y = Math.round((Math.round(y) + rec[5] * s + h) * t.d + t.f) - sh * N; ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+      if (rec[6]) { ctx.translate(X + sw * N, Y); ctx.scale(-1, 1); draw(image, rec[0], rec[1], sw, sh, 0, 0, sw * N, sh * N); } else draw(image, rec[0], rec[1], sw, sh, X, Y, sw * N, sh * N);
+      ctx.restore(); return;
+    }
+    const S = t.a * s, c = denShot(image, rec, sw, sh, S);
+    if (c) {
+      const X = Math.round(Math.round(x) * t.a + t.e) + c.dx, Y = Math.round(Math.round(y) * t.d + t.f) + c.dy;
+      ctx.imageSmoothingEnabled = false; draw(c, 0, 0, c.width, c.height, (X - t.e) / t.a, (Y - t.f) / t.d, c.width / t.a, c.height / t.d); ctx.imageSmoothingEnabled = sm; return;
+    }
+  }
+  const X = Math.round(x) + rec[4] * s, Y = Math.round(y) + rec[5] * s, fine = Math.hypot(t.a, t.b) * s * k < D;
   ctx.imageSmoothingEnabled = fine; if (fine) ctx.imageSmoothingQuality = 'medium';
-  if (rec[6]) { ctx.save(); ctx.translate(X + w, Y); ctx.scale(-1, 1); draw(rec[0], rec[1], Math.round(rec[2] * D), Math.round(rec[3] * D), 0, 0, w, h); ctx.restore(); }
-  else draw(rec[0], rec[1], Math.round(rec[2] * D), Math.round(rec[3] * D), X, Y, w, h);
+  if (rec[6]) { ctx.save(); ctx.translate(X + w, Y); ctx.scale(-1, 1); draw(image, rec[0], rec[1], sw, sh, 0, 0, w, h); ctx.restore(); }
+  else draw(image, rec[0], rec[1], sw, sh, X, Y, w, h);
   ctx.imageSmoothingEnabled = sm; ctx.imageSmoothingQuality = q;
+}
+// one picture at S screen pixels per game pixel: a canvas, and where its corner lies from his spot (dx, dy, whole screen pixels)
+function denShot(image, rec, sw, sh, S) {
+  if (rec[2] * rec[3] * S * S > 7e5 || !(sw > 0 && sh > 0)) return null;
+  let id = DENS.ids.get(image); if (!id) DENS.ids.set(image, id = DENS.nid++);
+  const key = id + '|' + rec[0] + ',' + rec[1] + ',' + rec[4] + ',' + rec[5] + (rec[6] ? 'm' : '') + '|' + Math.round(S * 1000), M = DENS.map; let c = M.get(key);
+  if (c) { M.delete(key); M.set(key, c); return c; }
+  const fr = Math.floor(performance.now() / 16); if (DENS.frame !== fr) { DENS.frame = fr; DENS.made = 0; } if (DENS.made++ >= DENS.perFrame) return null;
+  try { c = denMake(image, rec, sw, sh, S); } catch (e) { return null; }
+  M.set(key, c); if (M.size > DENS.cap) M.delete(M.keys().next().value);
+  return c;
+}
+function denMake(image, rec, sw, sh, S) {
+  const t = document.createElement('canvas'); t.width = sw; t.height = sh; const g = t.getContext('2d', { willReadFrequently: true });
+  if (rec[6]) { g.translate(sw, 0); g.scale(-1, 1); } g.drawImage(image, rec[0], rec[1], sw, sh, 0, 0, sw, sh);
+  const P = g.getImageData(0, 0, sw, sh).data, kx = rec[2] * S / sw, ky = rec[3] * S / sh, ox = rec[4] * S, oy = rec[5] * S;
+  const dx = Math.floor(ox) - 1, dy = Math.floor(oy) - 1, W = Math.ceil(ox + sw * kx) - dx + 1, H = Math.ceil(oy + sh * ky) - dy + 1;
+  // for each screen pixel along a side: the sheet pixels under it and their shares (Lanczos, 2 lobes)
+  const lan = v => { v = Math.abs(v); if (v < 1e-6) return 1; if (v >= 2) return 0; const p = Math.PI * v; return 2 * Math.sin(p) * Math.sin(p / 2) / (p * p); };
+  const shares = (n, N, k, o) => { const R = [], f = Math.max(1, 1 / k); for (let i = 0; i < N; i++) { const m = (i + 0.5 - o) / k - 0.5, a = Math.ceil(m - 2 * f), b = Math.floor(m + 2 * f), L = []; let u = 0; for (let j = a; j <= b; j++) { const v = lan((j - m) / f); u += v; if (j >= 0 && j < n) L.push(j, v); } for (let j = 1; j < L.length; j += 2) L[j] /= u; R.push(L); } return R; };
+  const A = shares(sw, W, kx, ox - dx), B = shares(sh, H, ky, oy - dy), T = new Float32Array(W * sh * 4), O = new Float32Array(W * H * 4);
+  for (let y = 0; y < sh; y++) for (let x = 0; x < W; x++) { const L = A[x], o = (y * W + x) * 4; for (let j = 0; j < L.length; j += 2) { const p = (y * sw + L[j]) * 4, al = P[p + 3] * L[j + 1]; if (!al) continue; T[o] += P[p] * al; T[o + 1] += P[p + 1] * al; T[o + 2] += P[p + 2] * al; T[o + 3] += al; } }
+  for (let y = 0; y < H; y++) { const L = B[y]; for (let j = 0; j < L.length; j += 2) { let p = L[j] * W * 4, o = y * W * 4; const v = L[j + 1]; for (let e = o + W * 4; o < e; o++, p++) O[o] += T[p] * v; } }
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const cg = c.getContext('2d'), I = cg.createImageData(W, H), Q = I.data, C = new Float32Array(W * H * 3);
+  for (let i = 0, n = W * H; i < n; i++) { const al = O[i * 4 + 3]; if (al > 1) for (let q = 0; q < 3; q++) C[i * 3 + q] = Math.max(0, Math.min(255, O[i * 4 + q] / al)); Q[i * 4 + 3] = Math.max(0, Math.min(255, (al - 127.5) * 1.7 + 127.5)); }
+  // sharpen against the four neighbours that are part of him; the same step on all three colours, so no colour fringes
+  const lum = i => 0.3 * C[i * 3] + 0.59 * C[i * 3 + 1] + 0.11 * C[i * 3 + 2];
+  for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) {
+    if (!Q[i * 4 + 3]) continue; const l = lum(i); let s = 0, n = 0;
+    if (x && Q[i * 4 - 1] > 90) { s += lum(i - 1); n++; } if (x < W - 1 && Q[i * 4 + 7] > 90) { s += lum(i + 1); n++; } if (y && Q[(i - W) * 4 + 3] > 90) { s += lum(i - W); n++; } if (y < H - 1 && Q[(i + W) * 4 + 3] > 90) { s += lum(i + W); n++; }
+    const d = n ? (l - s / n) * 0.9 : 0; for (let q = 0; q < 3; q++) Q[i * 4 + q] = C[i * 3 + q] + d;
+  }
+  cg.putImageData(I, 0, 0); c.dx = dx; c.dy = dy; return c;
 }
 // bank: {img|imgs, frames}; entry: seq frame [fi, ms, dx, dy]
 function drawBankFrame(bank, entry, x, y, opt = {}) {
@@ -222,7 +279,7 @@ function drawBankFrame(bank, entry, x, y, opt = {}) {
   const image = bank.canvas || img(bank.imgs ? bank.imgs[Math.min(opt.pal || 0, bank.imgs.length - 1)] : bank.img);
   const rec = bank.frames[entry[0]];
   const s = opt.scale || 1;
-  if (bank.den) { if (rec && image && image.complete !== false) denDraw(bank, rec, x + entry[2] * s, y + entry[3] * s, s, (...r) => ctx.drawImage(image, ...r)); return; }
+  if (bank.den) { if (rec && image && image.complete !== false) denDraw(bank, rec, image, x + entry[2] * s, y + entry[3] * s, s, (...r) => ctx.drawImage(...r)); return; }
   drawRec(image, rec, x + entry[2] * s, y + entry[3] * s, false, s);
 }
 

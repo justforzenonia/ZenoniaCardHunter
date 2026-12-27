@@ -170,7 +170,7 @@ function drawTip(game, now, dt) {
   if (T.t > show) { game.tip = null; return; }
   const k = Math.min(1, T.t / TIP_SLIDE, (show - T.t) / TIP_SLIDE);
   const ease = 1 - Math.pow(1 - Math.max(0, k), 3);
-  const x = Math.round(6 - (1 - ease) * (W + 10)), y = 78;
+  const x = Math.round(6 - (1 - ease) * (W + 10)), y = 78 + (T.dy = Math.max(T.dy || 0, typeof buffTipDy === 'function' ? buffTipDy() : 0));   // (under the buff icons: buffbar.js)
   if (clicked(x, y + 30, W, H - 30)) { T.t = Math.max(T.t, show - TIP_SLIDE); }
   ctx.save();
   ctx.globalAlpha = Math.max(0, ease);

@@ -10,7 +10,7 @@
 // the screen. VIBRATION (settings.js): a light buzz when your hero is hit, a firmer one for a parry, a perfect dodge or a guard break.
 // (2026-11-27, batch 3: long hints become key chips E8, hidden pills take no taps E11, controls shrink on short phones E12, safe
 // areas E13, one finger per drag and let go in the background E15, press and hold for tooltips J6)
-const TOUCH = { on: false, stick: { r: 58, dead: 0.35 }, dirs: { u: 'KeyW', d: 'KeyS', l: 'KeyA', r: 'KeyD' } };
+const TOUCH = { on: false, stick: { r: 46, pad: 0.22 }, dirs: { u: 'KeyW', d: 'KeyS', l: 'KeyA', r: 'KeyD' } };
 // (TOUCH.held: every key a touch control holds down right now, so all of them can be let go at once: improvement list E15)
 TOUCH.held = new Set();
 const tDown = code => { if (!code) return; if (!keys.has(code)) pressed.add(code); keys.add(code); TOUCH.held.add(code); };
@@ -322,12 +322,16 @@ function touchOn() {
     #tc .b.sq { border-radius: 10px; }
     #tc .b[data-id="bag"], #tc .b[data-id="map"], #tc .b[data-id="meal"] { background: rgba(34,22,14,0.78); }
     #tc .b.sq.on { background: rgba(255,216,96,0.45) !important; }
-    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 132px; height: 132px; border-radius: 50%; pointer-events: auto;
-      background: rgba(34,22,14,0.35); border: 2px solid rgba(255,216,96,0.4); }
-    #tc .knob { position: absolute; left: 41px; top: 41px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255,216,96,0.55); border: 2px solid #fff4d8; }
+    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 100px; height: 100px; border-radius: 50%; pointer-events: auto; touch-action: none; }
+    #tc .stick::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; }   /* (the thumb's area is a little bigger than the picture) */
+    /* (2026-12-26, the user: "lets make it like a GBA directional keypad", then B, gold): a cross in the buttons' brown and gold; the
+       arms you press light up. It is touched like the joystick it replaces: slide the thumb round it, between two arms walks diagonally */
+    #tc .stick svg { position: absolute; left: -2px; top: -2px; width: 104px; height: 104px; pointer-events: none; opacity: 0.92; }
+    #tc .stick .arm { fill: #4a2f1e; opacity: 0; } #tc .stick .tri { fill: #e8c070; } #tc .stick .cross { transition: transform 60ms; }
+    #tc .stick .arm.on { opacity: 1; } #tc .stick .tri.on { fill: #fff6c8; }
     /* (2026-11-28, the user: "you removed the ability to scroll on phone with directional pad", then A: in menus the stick comes back
-       at two thirds of its size, half see-through, low in the corner; js below: a quick tap on it goes to the menu) */
-    #tc .stick.mini { transform: scale(0.66); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
+       at four fifths of its size, half see-through, low in the corner; js below: a quick tap on it goes to the menu) */
+    #tc .stick.mini { transform: scale(0.8); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
     #tc .hide { display: none; }
     #tc-turn { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center; background: #0c0f16; color: #ffd860;
       font: 700 18px "Fredoka", "Trebuchet MS", system-ui, sans-serif; text-align: center; padding: 24px; }
@@ -480,17 +484,24 @@ function touchOn() {
     if (native || !d.requestFullscreen || document.fullscreenEnabled === false) full.classList.add('hide'); }
   full.addEventListener('pointerdown', e => { e.preventDefault(); const d = document.documentElement; if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else if (d.requestFullscreen) d.requestFullscreen().then(() => screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {})).catch(() => {}); });
   // the joystick: holds W/A/S/D (which also move the choice in menus)
-  const stick = document.createElement('div'); stick.className = 'stick'; const knob = document.createElement('div'); knob.className = 'knob'; stick.appendChild(knob); tc.appendChild(stick);
+  const stick = document.createElement('div'); stick.className = 'stick'; tc.appendChild(stick);
+  { const plus = 'M23 6h20v17h17v20h-17v17h-20v-17h-17v-20h17z', arm = { u: '24,7', d: '24,41', l: '7,24', r: '41,24' }, tri = { u: '33,10 38,17 28,17', d: '33,56 38,49 28,49', l: '10,33 17,28 17,38', r: '56,33 49,28 49,38' };
+    stick.innerHTML = `<svg viewBox="0 0 66 66"><path d="${plus}" transform="translate(0 1.6)" fill="rgba(0,0,0,0.55)"/><g class="cross" shape-rendering="crispEdges"><path d="${plus}" fill="#2c1b14" stroke="#d8a848" stroke-width="1.4"/><path d="M24.2 22V7.2h17.6M7.2 41V24.2H23M43 24.2h15.8" fill="none" stroke="#6d4a2c"/>`
+      + Object.keys(arm).map(k => { const [x, y] = arm[k].split(','); return `<rect class="arm" data-k="${k}" x="${x}" y="${y}" width="18" height="18"/>`; }).join('') + '<circle cx="33" cy="33" r="6" fill="#1d110c" stroke="#8a6428" shape-rendering="auto"/>'
+      + Object.keys(tri).map(k => `<polygon class="tri" data-k="${k}" points="${tri[k]}" shape-rendering="auto"/>`).join('') + '</g></svg>'; }
+  const padParts = [...stick.querySelectorAll('[data-k]')], padCross = stick.querySelector('.cross');
+  const padShow = on => { for (const e of padParts) e.classList.toggle('on', on.includes(e.dataset.k)); const v = (a, b) => (on.includes(b) ? 1 : 0) - (on.includes(a) ? 1 : 0); padCross.style.transform = on ? `translate(${v('l', 'r') * 0.8}px, ${v('u', 'd') * 0.8}px)` : ''; };
   let sid = null; const held = new Set();
   const setDirs = (dx, dy) => {
     const want = new Set(), S = TOUCH.stick, n = Math.hypot(dx, dy) / S.r;
-    TOUCH.vec = n > S.dead ? { x: dx / S.r, y: dy / S.r } : null;   // (the stick's real tilt: vehicles.js steers and sets the throttle by it)
+    TOUCH.vec = n > S.pad ? { x: dx / S.r, y: dy / S.r } : null;   // (how far the thumb is from the middle: vehicles.js steers and sets the throttle by it)
     // (in a menu the stick presses the arrow keys: W/A/S/D are actions in some menus, S sells and A awakens; 2026-11-27)
     const D = window.GAME && GAME.menu ? { u: 'ArrowUp', d: 'ArrowDown', l: 'ArrowLeft', r: 'ArrowRight' } : TOUCH.dirs;
-    if (n > S.dead) { const ax = dx / Math.max(1, Math.hypot(dx, dy)), ay = dy / Math.max(1, Math.hypot(dx, dy)); if (ax > 0.38) want.add(D.r); if (ax < -0.38) want.add(D.l); if (ay > 0.38) want.add(D.d); if (ay < -0.38) want.add(D.u); }
+    let lit = '';
+    if (n > S.pad) { const ax = dx / Math.max(1, Math.hypot(dx, dy)), ay = dy / Math.max(1, Math.hypot(dx, dy)); if (ax > 0.38) lit += 'r'; if (ax < -0.38) lit += 'l'; if (ay > 0.38) lit += 'd'; if (ay < -0.38) lit += 'u'; for (const q of lit) want.add(D[q]); }
     for (const k of held) if (!want.has(k)) { tUp(k); held.delete(k); }
     for (const k of want) if (!held.has(k)) { tDown(k); held.add(k); }
-    const k = Math.min(1, n), a = Math.atan2(dy, dx); knob.style.transform = `translate(${Math.cos(a) * k * 40}px, ${Math.sin(a) * k * 40}px)`;
+    padShow(lit);
   };
   const stickAt = e => { const r = stick.getBoundingClientRect(); setDirs(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2)); };
   // (2026-11-27, improvement list E7: the co-op quick-chat and emote wheels open under the stick; a tap on one of their rows, or on any
@@ -503,7 +514,7 @@ function touchOn() {
   stick.addEventListener('pointermove', e => { if (e.pointerId !== sid) return;
     if (!MSTICK.live && (performance.now() - MSTICK.t0 > MSTICK.holdMs || Math.hypot(e.clientX - MSTICK.x0, e.clientY - MSTICK.y0) > MSTICK.move)) MSTICK.live = true;
     if (MSTICK.live) stickAt(e); });
-  const stickEnd = () => { sid = null; setDirs(0, 0); knob.style.transform = ''; };
+  const stickEnd = () => { sid = null; setDirs(0, 0); };
   stick.addEventListener('pointerup', e => {
     const tap = !MSTICK.live && stick.classList.contains('mini'); stickEnd();
     if (tap) { const P = tGamePt(e); if (P) tCanvasTap(P.x, P.y); }

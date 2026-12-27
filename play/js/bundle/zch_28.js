@@ -8644,6 +8644,8 @@ function hmailPillShown(game) { return !!(game && game.scene === 'world' && !gam
   const base = drawTowerPill;
   drawTowerPill = (game, now) => {
     const r = base(game, now); if (!hmailPillShown(game)) return r;
+    // (under the list on the right, which can reach further down since the Weekly line joined it; in co-op that list sits lower by itself)
+    HMAIL.pill.y = typeof WCHIP === 'object' && isFinite(WCHIP.low) && !(typeof tfoldDy === 'function' && tfoldDy(game)) ? Math.max(70, WCHIP.low + 8) : 70;
     hudPill(HMAIL.pill, HMAIL.col, `✉ Mail (${hmailWaiting(game)})`, '#fff4d8');
     return r;
   };

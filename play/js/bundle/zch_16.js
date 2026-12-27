@@ -4,11 +4,11 @@
 // critical hits the word DAMAGE (that sprite redrawn: _mockups/damage_sprites/make_damage.py). The user picked "1 Fire" from
 // the mock-up; the original's burst was tried behind the word and taken out again the same day at the user's wish. MISS is the original's own "miss!" sprite.
 //   world.js drawWorld calls dmgDraw(f, u) for each float; true = drawn here, false = drawn as text as before.
-//   combat.js dealDamage calls dmgWord after a critical hit. The word is a float ("~DAMAGE"), so co-op friends see it too (net.js).
+//   combat.js dealDamage calls dmgWord after a double critical hit (combat.js DCRIT). The word is a float ("~DAMAGE"), so co-op friends see it too (net.js).
 // Every art pixel is a whole number of screen pixels. A number is put together once and kept (DMGF.keep).
 const DMGF = {
   keep: 140, big: 1.4, large: 1.25, maxW: 92,   // (critical hits x1.4; TEXT SIZE Large x1.25; never wider than this many world pixels)
-  // (2026-12-26, the user: "shouldnt critical be yellow and double damage by a critical hit be the damage": every critical is yellow and says DAMAGE,
+  // (2026-12-26, the user: "shouldnt critical be yellow and double damage by a critical hit be the damage": a critical is yellow and, since "i want 3 colors" the same day, only a double critical says DAMAGE,
   // one word a second at most, so a hero who lands many keeps the fight in view)
   room: 1000,
   pop: 90, popFrom: 1.75, popWhite: 150,   // (a number lands big, settles in `pop` ms and is white at first)
@@ -60,6 +60,7 @@ const DMG_PAINT = {
   '#7fd6ff': dmgRamp('#3cb4ff', '#0c2c6c'), '#fff36b': { bands: ['#ffff50', '#ffff50', '#ffff8c', '#ffffc0', '#ffffff'], edge: '#1c3c9c' },   // (ice, lightning)
   '#c69a5b': dmgRamp('#b87a3c', '#3c2008'), '#9df7c5': dmgRamp('#3ce6a8', '#0a4c38'), '#b06bff': dmgRamp('#a050ff', '#30106a'),   // (earth, wind, dark)
   '#8cff4e': dmgRamp('#78e020', '#224c04'), '#ffe9a8': { bands: ['#ffffff', '#fff4fa', '#ffdcee', '#ffc4e0', '#ffb0d4'], edge: '#8c3468' },   // (poison, holy)
+  '#ff6102': { bands: ['#ffe35a', '#ffc23a', '#ff9420', '#ff6212', '#f03a10', '#c81e10'], edge: '#5a0a00' },   // (a double critical, x4: combat.js DCRIT.col; the fire of the word DAMAGE)
   '#ff8a8a': DMG_RED, '#ff5a6a': DMG_RED, '#fff0a0': DMG_ASC, '#ffffff': DMG_ASC,   // (hits on you; ascended)
 };
 const dmgPaint = col => DMG_PAINT[col] || (DMG_PAINT[col] = /^#[0-9a-f]{6}$/i.test(col) ? dmgRamp(col, dmgMix(col, -0.7)) : DMG_SILVER);
@@ -133,7 +134,7 @@ function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js
   }
   ctx.restore(); return true;
 }
-// DAMAGE over the number just made (the last float), on a hero's critical hits, one word a second at most
+// DAMAGE over the number just made (the last float), on a hero's double critical hits, one word a second at most
 function dmgWord(world, att, def, dmg) {
   const h = critHero(att), F = world.floats, f = F[F.length - 1]; if (!h || def === h || !f || f.str !== dmg + '!' || (typeof SET !== 'undefined' && !SET.nums)) return false;
   const now = performance.now(); if (now - (world.dmgSaid || -1e9) < DMGF.room) return false;
@@ -202,7 +203,7 @@ setInterval(() => { try { comboBestTick(); } catch (e) {} }, 500);
 // A HIT YOU FEEL (2026-12-26, the user picked all of it from _mockups/damage_feel/damage_mockup.html, "BUILD IT, all"):
 //   1 the number pops in over the foe's head (dmgfont.js), 2 the foe jolts back, squashes and kicks up dust, 3 a crisp cut across it
 //   (effects.js drawSlash), 4 the health it lost breaks off its bar and drops away (world.js drawNameplate), 5 the finishing blow sends it
-//   flying, with a puff where it lands, 6 a soft low thump under the hit sound (sfx.js). Critical hits are yellow and say DAMAGE.
+//   flying, with a puff where it lands, 6 a soft low thump under the hit sound (sfx.js). Critical hits are yellow; a double critical is fire-coloured and says DAMAGE (combat.js DCRIT).
 // The jolt is only drawn: the foe itself stays where the fight needs it, so combos reach as before. MOTION reduced: no jolt, no falling health.
 const HITF = {
   jolt: 4, heavy: 2, back: 200,     // (px away from the blow; a boss or heavy foe; ms until it is back)

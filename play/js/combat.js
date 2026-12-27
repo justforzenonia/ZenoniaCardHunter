@@ -204,6 +204,10 @@ const critOwn = a => (a.crit || 0) + ((a.passives && a.passives.crit) || 0);
 const critPct = a => { const h = critHero(a); return Math.min(CRIT_CAP, h && h !== a ? Math.max(critOwn(a), critOwn(h)) : critOwn(a)); };
 const critTick = a => (critHero(a) ? critPct(a) : 0);   // (kept on the burn or poison itself, s.burn.cc: who left it may be gone by then)
 const critRoll = pct => pct > 0 && Math.random() * 100 < pct;
+// THREE KINDS OF HIT (2026-12-26, the user: "i want 3 colors": normal, critical, "double amage with critical"): 1 in DCRIT.one criticals
+// is a DOUBLE CRITICAL, x4 in place of x2, in its own fire colour with the word DAMAGE. Yours and your helpers' only (critHero), never a monster's.
+const DCRIT = { one: 5, mul: 4, col: '#ff6102' }, CRIT_COL = '#ffd23f';
+const critMul = own => (own && Math.random() * DCRIT.one < 1 ? DCRIT.mul : 2), critCol = mul => (mul > 2 ? DCRIT.col : CRIT_COL);
 // WHOSE SOUND IS IT (2026-12-25, the user: "hit sound effects should only work when the player attacks", everyone else's silent). Every blow's sound goes
 // through here with the fighters it belongs to: it plays only for a hero steered on this screen. A friend's (online) is sent to that friend alone
 // (netsfx.js). Partners, pets, monsters and rivals make none. Being hit yourself is SFX.ouch, a soft hurt.
@@ -306,9 +310,9 @@ function dealDamage(world, att, def, opts) {
   if (def.alphaKey) dmg /= ALPHA.guard;
   if (def.exhausted > 0) dmg *= 1 + LAYER.exhaust;     // exhausted afterwards: +100% damage taken
   if (att.hp < att.maxHp * 0.3) dmg *= 1 + (AP.last || 0) / 100;
-  let crit = false;
-  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { dmg *= 2; crit = true; }
-  if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', crit ? dmg / 2 : dmg, att);   // the heat is on: every cut burns
+  let crit = false, critX = 1;
+  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { critX = critMul(critHero(att)); dmg *= critX; crit = true; }
+  if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', dmg / critX, att);   // the heat is on: every cut burns
   if (def.status.crack) dmg *= 1.25;
   dmg *= 1 - (P.hide || 0) / 100;
   dmg *= 100 / (100 + (def.def || 0) * totemDef(def) * 4);
@@ -364,8 +368,8 @@ function dealDamage(world, att, def, opts) {
   }
   const asc = att.kind === 'player' && att.transcend > 0;   // ascended: numbers come out huge and gold; hits the hero takes show in soft red, so taken and dealt read apart
   floatText(world, def.x, hitNumY(def), crit && !opts.plain ? dmg + '!' : String(dmg),   /* (over the head and its health capsule; a tall foe: from the middle of the body, hitfeel.js) */   // (plain: no "!" on a crit — the layer swords' small chip hits)
- def.kind === 'player' && att.kind !== 'player' ? (crit ? '#ff5a6a' : '#ff8a8a') : crit ? '#ffd23f' : asc ? '#fff0a0' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : '#fff', asc ? (crit ? 18 : opts.echo ? 11 : 14) : crit ? 13 : 10);
-  const slam = crit && !opts.plain && typeof dmgWord === 'function' && dmgWord(world, att, def, dmg);   // (a critical says DAMAGE: dmgfont.js)
+ def.kind === 'player' && att.kind !== 'player' ? (crit ? '#ff5a6a' : '#ff8a8a') : crit ? critCol(critX) : asc ? '#fff0a0' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : '#fff', asc ? (crit ? 18 : opts.echo ? 11 : 14) : crit ? 13 : 10);
+  const slam = critX > 2 && !opts.plain && typeof dmgWord === 'function' && dmgWord(world, att, def, dmg);   // (a double critical says DAMAGE: dmgfont.js)
   def.flashT = 90;
   const HL = att.kind === 'player' && !opts.spell ? heroLayer(att) : null;   // (a hero's blows spark in their Layer's colours)
   const hitCol = HL ? (crit ? HL.inner : HL.bloom) : opts.fist && !crit ? '#ffd27a' : opts.spell ? (ELEMENTS[opts.el] || {}).col || '#fff' : crit ? '#ffb81e' : '#ffa632';
@@ -381,10 +385,10 @@ function dealDamage(world, att, def, opts) {
   if (AP.vamp) heal(world, att, dmg * AP.vamp / 100, true);
   if (opts.status && opts.el === 'dark') heal(world, att, dmg * 0.25, true);
   if (opts.status && opts.el === 'holy') heal(world, att, dmg * 0.15, true);
-  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), r = Math.round(dmg * P.thorns / 100) * (cr ? 2 : 1); if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? '#ffd23f' : '#ff8a8a', 8); } }
+  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), cx = cr ? critMul(true) : 1, r = Math.round(dmg * P.thorns / 100) * cx; if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? critCol(cx) : '#ff8a8a', 8); } }
   // on-hit passives & element statuses
   if (AP.frost && Math.random() * 100 < AP.frost) def.status.slow = 1500;
-  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / 2 : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) }, dmgOwn(def.status.poison, att);   // (its ticks roll their own crits)
+  if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / critX : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) }, dmgOwn(def.status.poison, att);   // (its ticks roll their own crits)
   if (opts.status) applyStatus(def, opts.el, opts.base, att);
   // meters
   if (att.kind === 'player') {
@@ -556,7 +560,7 @@ function updateActor(world, a, dt, input) {
     s[k].t -= dt; s[k].acc = (s[k].acc || 0) + s[k].dps * dt / 1000;
     // (2026-12-02: a duellist, invasions too, is held at 1 HP by poison and burn as by blows, and that ends the duel; before,
     // a poison tick could take them to 0 and kill them)
-    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), d1 = cr ? d0 * 2 : d0, d = a.chance || a.sup ? oneSoft(a, d1) : d1; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); if (typeof dmgTallyTick === 'function') dmgTallyTick(s[k], d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? '#ffd23f' : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
+    if (s[k].acc >= 1) { const d0 = Math.floor(s[k].acc), cr = critRoll(s[k].cc), cx = cr ? critMul(true) : 1, d1 = d0 * cx, d = a.chance || a.sup ? oneSoft(a, d1) : d1; s[k].acc -= d0; if (s[k].ki && world.player && world.player !== a) kiAdd(world.player, CHI.tick, true); a.hp = Math.max(a.dojoGuard || a.duelLive ? 1 : 0, a.hp - d); if (typeof dmgTallyTick === 'function') dmgTallyTick(s[k], d); floatText(world, a.x, a.y - 30 - a.z, cr ? d + '!' : String(d), cr ? critCol(cx) : k === 'burn' ? '#ff9a3c' : '#8cff4e', 8); if (a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a); }
     if (s[k] && s[k].t <= 0) delete s[k];
   }
   // anything left at 0 HP (burn/poison ticks, regen rounding) falls over and dies instead of standing around

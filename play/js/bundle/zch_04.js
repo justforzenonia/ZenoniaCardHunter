@@ -2503,7 +2503,7 @@ function drawBankFrameF(bank, entry, x, y, opt = {}) {
   const rec = bank.frames[entry[0]];
   if (!rec || !image || image.complete === false) return;
   const s = opt.scale || 1, X = x + entry[2] * s, Y = y + entry[3] * s;
-  if (bank.den) { denDraw(bank, rec, X, Y, s, (...r) => drawFiltered(image, ...r)); return; }
+  if (bank.den) { denDraw(bank, rec, image, X, Y, s, (...r) => drawFiltered(...r)); return; }
   drawFiltered(image, rec[0], rec[1], rec[2], rec[3], Math.round(X + rec[4] * s), Math.round(Y + rec[5] * s), rec[2] * s, rec[3] * s);
 }
 const STATUS_FILTER = { freeze: 'saturate(0.4) brightness(1.35) hue-rotate(170deg)', burn: 'sepia(0.8) saturate(3) hue-rotate(-25deg)',

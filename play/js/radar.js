@@ -4,7 +4,7 @@
 //   monsters   red dots (bosses bigger and orange); elites in their trait's colour; one not yet in your Monster Book has a
 //              purple ring (book.js)
 //   your hunt target (Monster Book ▸ Enter)   a gold star
-//   on this week's hunt list (not yet done)   a soft green ring; with no hunt target, the next one is named under the radar
+//   on this week's hunt list (not yet done)   a soft green ring; the next one is named in the list on the right
 //   chests     gold squares          your partner and pets   green          co-op friends   blue
 //   plateaus   pale blocks with a bright notch at their stairs (plateaus.js)
 //   camps      a little tent, gold while its folk have a job for you today, dim once it is done (tentfolk.js)
@@ -64,17 +64,7 @@ function drawRadar(world, now) {
   ctx.restore();
   // you: an arrow the way you face
   const an = [-Math.PI / 2, 0, Math.PI / 2, Math.PI][p.dir] ?? -Math.PI / 2;   // (combat.js dirTo: 0 up, 1 right, 2 down, 3 left)
-  // under the radar: two short lines on a dark backing, so they read over grass, sand or snow (the user found them hard to see)
-  const under = (l1, c1, l2) => { ctx.font = `700 ${fontPx(7)}px ${FONT}`; const w2 = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) / 1.1 + 10;
-    RADAR.lab = { r: cx + w2 / 2, t: performance.now() };   // (buffbar.js keeps its column clear of it)
-    ctx.fillStyle = 'rgba(14,9,20,0.82)'; rrect(ctx, cx - w2 / 2, cy + R + 1.5, w2, 19, 4); ctx.fill();
-    text(l1, cx, cy + R + 7, c1, 7); text(l2, cx, cy + R + 15.5, '#f0e8d8', 7); };
-  if (pr.hunt && SPECIES[pr.hunt]) {   // what you hunt, and where it lives (book.js)
-    const z = typeof MBOOK_ZONE !== 'undefined' ? MBOOK_ZONE[pr.hunt] : null;
-    under(`★ ${SPECIES[pr.hunt].name}`, '#ffe070', z != null ? ZONES[z].name : 'off the road');
-  } else if (wkNext) {   // no hunt target: the next monster on this week's list, and how far along
-    if (!(typeof eveBare === 'function' && eveBare(G))) under(`Weekly: ${SPECIES[wkNext.sp].name}`, '#a8ffb4', `${wkNext.have} / ${MBOOK_WEEK.need}`);
-  }
+  // (what you hunt and the next monster of the weekly list were written under here; since 2026-12-26 they are a line of the list on the right: quests.js)
   if (pr.wishUntil > Date.now()) {   // a wish on a shooting star is running (pats.js): a little ☆ and the minutes left, on the rim
     const left = Math.ceil((pr.wishUntil - Date.now()) / 60000), wx = cx + R * 0.72, wy = cy - R * 0.72;
     ctx.fillStyle = 'rgba(20,16,36,0.85)'; ctx.beginPath(); ctx.arc(wx, wy, 6.5, 0, Math.PI * 2); ctx.fill();

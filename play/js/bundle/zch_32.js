@@ -1519,7 +1519,7 @@ if (typeof JOURNAL === 'object' && Array.isArray(JOURNAL) && !JOURNAL.some(o => 
 // a small calm chip sits under the right-hand trackers ("✧ Holy Goddess · 12 days", "☾ Moonwatch 3/8 weeks"); a click or tap
 // opens the Soul Altar on that card, and Esc there comes straight back to the world.
 // It waits for SEASON & DAILY (Lv 6) like the daily contracts, so a brand-new hero's screen stays clear. Nothing is saved.
-const WCHIP = { col: '#c9a8ff', h: 13, gapBelow: 5, mailPill: 86, rect: null, at: 0 };
+const WCHIP = { col: '#c9a8ff', h: 13, gapBelow: 5, rect: null, at: 0 };
 function wchipLines(pr) {
   if (!pr || typeof soulAltarPaths !== 'function' || (typeof unlocked === 'function' && !unlocked(pr, 'season'))) return [];
   const own = t => typeof hsOwned === 'function' && hsOwned(pr, t), mk = pr.mailKeys || {}, out = [];
@@ -1549,7 +1549,7 @@ const wchipShown = game => !!(game && game.scene === 'world' && !game.menu && ga
       const L = wchipShown(game) ? wchipLines(game.profile) : []; if (!L.length) { WCHIP.rect = null; return r; }
       const label = L.map(e => e.s).join('  ·  '), w = Math.ceil(textW(label, 7)) + 14;
       let y = Math.max(26, (isFinite(WCHIP.low) ? WCHIP.low : 20) + 8 + WCHIP.gapBelow);
-      if (typeof hmailPillShown === 'function' && hmailPillShown(game) && y < WCHIP.mailPill) y = WCHIP.mailPill;   // (clear of the ✉ Mail pill, housemail.js)
+      if (typeof hmailPillShown === 'function' && hmailPillShown(game) && y < HMAIL.pill.y + 16) y = HMAIL.pill.y + 16;   // (clear of the ✉ Mail pill, housemail.js)
       const P = { x: VW - 6 - w, y, w, h: WCHIP.h };
       hudPill(P, WCHIP.col, label, '#efe4ff');
       // (in co-op main.js draws the trackers moved down; the same offset, for the click box)

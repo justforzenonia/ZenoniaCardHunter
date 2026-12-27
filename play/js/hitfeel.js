@@ -1,7 +1,7 @@
 // A HIT YOU FEEL (2026-12-26, the user picked all of it from _mockups/damage_feel/damage_mockup.html, "BUILD IT, all"):
 //   1 the number pops in over the foe's head (dmgfont.js), 2 the foe jolts back, squashes and kicks up dust, 3 a crisp cut across it
 //   (effects.js drawSlash), 4 the health it lost breaks off its bar and drops away (world.js drawNameplate), 5 the finishing blow sends it
-//   flying, with a puff where it lands, 6 a soft low thump under the hit sound (sfx.js). Critical hits are yellow and say DAMAGE.
+//   flying, with a puff where it lands, 6 a soft low thump under the hit sound (sfx.js). Critical hits are yellow; a double critical is fire-coloured and says DAMAGE (combat.js DCRIT).
 // The jolt is only drawn: the foe itself stays where the fight needs it, so combos reach as before. MOTION reduced: no jolt, no falling health.
 const HITF = {
   jolt: 4, heavy: 2, back: 200,     // (px away from the blow; a boss or heavy foe; ms until it is back)

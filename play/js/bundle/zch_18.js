@@ -1763,6 +1763,15 @@ function drawQuestTrackerLines(game, now) {
     text(q.line, VW - 8, y + 10, '#e8dcff', 7, 'right');
     y += 24;
   }
+  huntLine(game, y);
+}
+// WHAT YOU HUNT, the list's last line (2026-12-26, the user: "remove the weekly from the left and add it to the right so when you collapse the
+// menu it also collapses with it"): your hunt target and where it lives (book.js), or else the next monster of this week's list and how far along
+function huntLine(game, y) {
+  const w = game.world, pr = game.profile; if (!w || !w.overworld || w.home || w.interior || typeof mbookWeek !== 'function') return;
+  if (pr.hunt && SPECIES[pr.hunt]) { const z = typeof MBOOK_ZONE !== 'undefined' ? MBOOK_ZONE[pr.hunt] : null; text(`★ ${SPECIES[pr.hunt].name} · ${z != null ? ZONES[z].name : 'off the road'}`, VW - 8, y, '#ffe070', 7, 'right'); return; }
+  if (typeof eveBare === 'function' && eveBare(game)) return;
+  const W = mbookWeek(pr), e = W && W.list.find(q => q.have < MBOOK_WEEK.need); if (e) text(`Weekly: ${SPECIES[e.sp].name} ${e.have}/${MBOOK_WEEK.need}`, VW - 8, y, '#a8ffb4', 7, 'right');
 }
 
 ;

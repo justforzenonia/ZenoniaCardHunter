@@ -51,10 +51,12 @@ function srSide(S, P, spells, rival) {
   const mul = (1 + (q.brutal || 0) / 100 + (q.last || 0) / 400) * (1 + Math.min(75, (S.crit || 0) + (q.crit || 0)) / 100), melee = S.atk * 0.8 * (1 + (q.frenzy || 0) / 100);
   return { melee: melee * mul, spell: spell * mul, dot: melee * (q.venom || 0) / 100, crack, heal: heal + ((q.regen || 0) / 100 + (q.barrier || 0) / 100 / 8 * 0.6) * S.hp, vamp: (q.vamp || 0) / 100, thorns: (q.thorns || 0) / 100, mit: srMit(S, q), hp: S.hp * (1 + Math.min(1, more)) };
 }
+// (what Thorns can take from a hero in a second: combat.js THORN)
+const srThorn = (v, S) => Math.min(v, S.hp * THORN.sec);
 // seen: what really hurt it in the round before (melee and spells as shares), used in place of the guess
 function srScore(A, B, seen) {
   const d = RANKED_RULES.dmg, bAll = B.melee + B.spell, bm = seen ? bAll * seen.melee : B.melee;
-  const out = ((A.melee + A.spell) * (A.crack ? 1.12 : 1) * B.mit + A.dot * Math.sqrt(B.mit) + bm * A.thorns * 0.6) * d, inn = ((bAll) * A.mit + B.dot + A.melee * B.thorns * 0.6) * d;
+  const out = ((A.melee + A.spell) * (A.crack ? 1.12 : 1) * B.mit + A.dot * Math.sqrt(B.mit)) * d + srThorn(bm * A.thorns * 0.6 * d, B), inn = ((bAll) * A.mit + B.dot) * d + srThorn(A.melee * B.thorns * 0.6 * d, A);
   const kill = B.hp / Math.max(out * 0.2, out - B.heal - inn * B.vamp), fall = A.hp / Math.max(inn * 0.2, inn - A.heal - out * A.vamp);
   SR.last = Math.log(fall / kill); return SR.last - (SR.tempo - 1) * Math.log(Math.max(1, kill / 40));   // (tempo: a set that takes for ever to win is worth less; last: without it, for the underdog's sum)
 }

@@ -64,7 +64,10 @@ setTimeout(function heartInkWait() { const F = HS_FRAMES.heart && HS_FRAMES.hear
 HS_FOOT.heart = L => `${heartNodes(L)} nodes lit in its web`;
 // the web: how many nodes are lit at level L, and how many on each line
 const heartNodes = L => Math.min(L, 30) + Math.floor(Math.max(0, Math.min(L, 60) - 30) / 2) + Math.floor(Math.max(0, L - 60) / 5);
-const heartOnLine = (L, b) => { const n = heartNodes(L), B = HEART.branches.length; return Math.floor(n / B) + (b < n % B ? 1 : 0); };
+const heartOwn = (L, b) => { const n = heartNodes(L), B = HEART.branches.length; return Math.floor(n / B) + (b < n % B ? 1 : 0); };
+// (and the nodes won in the Abyss's graveyard, for good: pr.zg.h, abysspath.js)
+const heartGift = (pr, b) => (pr && pr.zg && pr.zg.h && pr.zg.h[b]) || 0, heartOnLine = (L, b) => heartOwn(L, b) + heartGift(window.GAME && GAME.profile, b);
+const heartWon = () => HEART.branches.reduce((n, B, i) => n + heartGift(window.GAME && GAME.profile, i), 0);
 const heartNextAt = L => { let l = L + 1; while (heartNodes(l) === heartNodes(L)) l++; return l; };
 // the card back's list: the six lines
 HS_LADDERS.heart = HEART.branches.map((B, i) => [i + 1, B.name]);
@@ -344,7 +347,7 @@ function drawHeart(game, m, now) {
   ctx.save(); ctx.globalAlpha = E(2250, 400);
   // (2026-12-19) the next node in plain words (its line, before → after), then the level, the kills to go and the nodes lit
   text(heartNextLine(L), VW / 2, PM.y + PM.h - 15, '#ffc8e0', 7.5);
-  text(`LV ${L} · ${(c.hl.k || 0).toLocaleString()} / ${HSOUL.need(L).toLocaleString()} kills to LV ${L + 1} · ${heartNodes(L)} nodes lit`, VW / 2, PM.y + PM.h - 4, '#e8e2cf', 7);
+  text(`LV ${L} · ${(c.hl.k || 0).toLocaleString()} / ${HSOUL.need(L).toLocaleString()} kills to LV ${L + 1} · ${heartNodes(L)} nodes lit${heartWon() ? ` + ${heartWon()} won` : ''}`, VW / 2, PM.y + PM.h - 4, '#e8e2cf', 7);
   ctx.restore(); text(t < HEART_ANIM.end ? 'Any key: skip' : 'Its passives always count, from its own slot · Esc: close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 // the pause menu: HEART, under ASCENSION
@@ -487,7 +490,7 @@ function heartTech(B, cx, cy, ink, now, A) {
   ctx.restore();
 }; }
 // THE SIX LINES' EFFECTS (2026-11-27): each line gives heartBonus(pr, id), a share (0.12 = +12%), while the Heart is in its slot.
-const heartBonus = (pr, id) => { const c = heartCard(pr), i = HEART.branches.findIndex(B => B.id === id); return c && i >= 0 ? heartOnLine(c.hl.lv || 1, i) * HEART.branches[i].per / 100 : 0; };
+const heartBonus = (pr, id) => { const c = heartCard(pr), i = HEART.branches.findIndex(B => B.id === id); return c && i >= 0 ? (heartOwn(c.hl.lv || 1, i) + heartGift(pr, i)) * HEART.branches[i].per / 100 : 0; };
 const heartRoll = x => Math.floor(x) + (Math.random() < x % 1 ? 1 : 0);   // (a share of a whole, rounded by chance)
 // Fortune: a second chance at a card from a monster, worth the bonus share of its usual card drop
 { const base = onMonsterKill; onMonsterKill = (game, w, m, ...a) => { const r = base(game, w, m, ...a), f = heartBonus(game.profile, 'fortune');

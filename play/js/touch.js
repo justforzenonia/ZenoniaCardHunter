@@ -10,7 +10,7 @@
 // the screen. VIBRATION (settings.js): a light buzz when your hero is hit, a firmer one for a parry, a perfect dodge or a guard break.
 // (2026-11-27, batch 3: long hints become key chips E8, hidden pills take no taps E11, controls shrink on short phones E12, safe
 // areas E13, one finger per drag and let go in the background E15, press and hold for tooltips J6)
-const TOUCH = { on: false, stick: { r: 46, pad: 0.22 }, dirs: { u: 'KeyW', d: 'KeyS', l: 'KeyA', r: 'KeyD' } };
+const TOUCH = { on: false, stick: { r: 54, pad: 0.2 }, dirs: { u: 'KeyW', d: 'KeyS', l: 'KeyA', r: 'KeyD' } };
 // (TOUCH.held: every key a touch control holds down right now, so all of them can be let go at once: improvement list E15)
 TOUCH.held = new Set();
 const tDown = code => { if (!code) return; if (!keys.has(code)) pressed.add(code); keys.add(code); TOUCH.held.add(code); };
@@ -322,16 +322,16 @@ function touchOn() {
     #tc .b.sq { border-radius: 10px; }
     #tc .b[data-id="bag"], #tc .b[data-id="map"], #tc .b[data-id="meal"] { background: rgba(34,22,14,0.78); }
     #tc .b.sq.on { background: rgba(255,216,96,0.45) !important; }
-    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 100px; height: 100px; border-radius: 50%; pointer-events: auto; touch-action: none; }
-    #tc .stick::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; }   /* (the thumb's area is a little bigger than the picture) */
+    #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 118px; height: 118px; border-radius: 50%; pointer-events: auto; touch-action: none; }
+    #tc .stick::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; }   /* (the thumb's area is a little bigger than the picture; 118 wide since 2026-12-28, was 100: "directional pad too small, make a bit bigger". With its area it still ends under the 152 px fit() keeps for it) */
     /* (2026-12-26, the user: "lets make it like a GBA directional keypad", then B, gold): a cross in the buttons' brown and gold; the
        arms you press light up. It is touched like the joystick it replaces: slide the thumb round it, between two arms walks diagonally */
-    #tc .stick svg { position: absolute; left: -2px; top: -2px; width: 104px; height: 104px; pointer-events: none; opacity: 0.92; }
+    #tc .stick svg { position: absolute; left: -2px; top: -2px; width: 122px; height: 122px; pointer-events: none; opacity: 0.92; }
     #tc .stick .arm { fill: #4a2f1e; opacity: 0; } #tc .stick .tri { fill: #e8c070; } #tc .stick .cross { transition: transform 60ms; }
     #tc .stick .arm.on { opacity: 1; } #tc .stick .tri.on { fill: #fff6c8; }
     /* (2026-11-28, the user: "you removed the ability to scroll on phone with directional pad", then A: in menus the stick comes back
        at four fifths of its size, half see-through, low in the corner; js below: a quick tap on it goes to the menu) */
-    #tc .stick.mini { transform: scale(0.8); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
+    #tc .stick.mini { transform: scale(0.68); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
     #tc .hide { display: none; }
     #tc-turn { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center; background: #0c0f16; color: #ffd860;
       font: 700 18px "Fredoka", "Trebuchet MS", system-ui, sans-serif; text-align: center; padding: 24px; }

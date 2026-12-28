@@ -763,6 +763,8 @@ const ATTRS = [
   { id: 'foc', name: 'FOC', full: 'Focus',     col: '#8a4ac8', desc: '-0.5% card cooldown (max 20%)' },
 ];
 const attrOf = (pr, id) => (pr.attr && pr.attr[id]) || 0;
+// stats won for good in the Abyss's graveyard (pr.zg, abysspath.js): beside the points you spend, so no level, reset or Regression takes them
+const attrGift = (pr, id) => (pr.zg && pr.zg[id]) || 0, attrAll = (pr, id) => attrOf(pr, id) + attrGift(pr, id);
 // a save that spent more points than its level now gives (the old 5 a level): every stat keeps its share, scaled down to fit
 function attrFit(pr) {
   if (!pr || !pr.attr) return;
@@ -916,12 +918,12 @@ function profileStats(pr) {
     def: 0, crit: 0, spd: base.spd, look: 0, lv, spellAmp: 0 };
   // spent stat points
   const K = ATTR_K;
-  st.atk += Math.round(attrOf(pr, 'str') * K.str);
-  st.hp += Math.round(attrOf(pr, 'vit') * K.vitHp); st.def += Math.round(attrOf(pr, 'vit') * K.vitDef * 10) / 10;
-  st.mp += Math.round(attrOf(pr, 'int') * K.intMp); st.spellAmp = attrOf(pr, 'int') * K.intAmp;
-  st.crit += Math.round(attrOf(pr, 'dex') * K.dex * 10) / 10;
-  st.spd += Math.round(attrOf(pr, 'agi') * K.agi * 10) / 10;
-  st.cdr = Math.min(FOCUS_CAP, attrOf(pr, 'foc') * K.foc);
+  st.atk += Math.round(attrAll(pr, 'str') * K.str);
+  st.hp += Math.round(attrAll(pr, 'vit') * K.vitHp); st.def += Math.round(attrAll(pr, 'vit') * K.vitDef * 10) / 10;
+  st.mp += Math.round(attrAll(pr, 'int') * K.intMp); st.spellAmp = attrAll(pr, 'int') * K.intAmp;
+  st.crit += Math.round(attrAll(pr, 'dex') * K.dex * 10) / 10;
+  st.spd += Math.round(attrAll(pr, 'agi') * K.agi * 10) / 10;
+  st.cdr = Math.min(FOCUS_CAP, attrAll(pr, 'foc') * K.foc);
   const byId = id => pr.cards.find(c => c.uid === id) || pr.gear.find(g => g.uid === id);
   const passives = [];
   for (const slot of GEAR_SLOTS) {

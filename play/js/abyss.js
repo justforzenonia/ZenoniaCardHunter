@@ -10,7 +10,7 @@
 // Several Wardens and Wardens with cards: towermix.js towerPlan and tower.js towerSpawn. The run's state is in w.rift, which a friend's game gets
 // as it is (net.js), so the doors, the statue and the merchants are drawn from it on every screen.
 const AB = {
-  every: 50, jewel: 2500, sh: { foe: 1, elite: 5, gold: 25, boss: 90 }, first: 100, clean: 0.5, col: '#b98cff', shrine: 0.25, most: 3, floors: 10,
+  every: 50, top: 10000, jewel: 2500, sh: { foe: 1, elite: 5, gold: 25, boss: 90 }, first: 100, clean: 0.5, col: '#b98cff', shrine: 0.25, most: 3, floors: 10,
   doors: [130, 414], doorY: 208, mid: 272, shrineAt: { x: 272, y: 214 }, start: { x: 272, y: 318 }, reach: 58, near: 54,
   price: { gear: 1, card: 3 },
   npc: { goddess: { x: 200, y: 262, name: 'Goddess of the Abyss', col: '#d8b8ff' }, smith: { x: 344, y: 262, name: 'The Goldsmith', col: '#ffd23f' }, statue: { x: 272, y: 222 } },
@@ -112,7 +112,6 @@ function abPlace(game, w) {
 const abKinds = Object.keys(TOWER_KINDS), AB_KIND = { horde: 'many foes', swarm: 'a crowd of small ones', casters: 'foes that cast from afar', ambush: 'all at once', elites: 'strong foes, more shards', hoard: 'five times the gold' };
 function abOpen(game, w) {
   const Rf = w.rift, f = Rf.floor, n = f + 1; Rf.ph = 'doors'; Rf.phT = 0; Rf.gap = 0; Rf.arm = false;
-  if (Rf.pt) { Rf.doors = [{ x: AP.W * T / 2, y: 236, to: f % AB.every === 0 ? 'merch' : 'floor' }]; SFX.open && SFX.open(); return; }   // (the choice is on the way up now, abysspath.js: one gate at the top)
   Rf.sh = Rf.shr ? 1 : 0; Rf.shr = false;
   if (f % AB.every === 0) { Rf.doors = [{ x: AB.mid, to: 'merch' }]; Rf.sh = 0; return; }
   if (towerBoss(n)) { const L = abWardens(game, w, n); Rf.doors = AB.doors.map((x, i) => ({ x, to: 'floor', bs: L[i] })); }
@@ -126,7 +125,7 @@ function abNextFloor(game, w, d) {
 }
 function abMerchant(game, w, visit) {
   const Rf = w.rift, A = abOf(game.profile), f = Rf.floor; A.merch = Math.max(A.merch || 0, visit ? 0 : Math.floor(f / AB.every) * AB.every);
-  Object.assign(Rf, { ph: 'merch', pt: null, sa: null, other: null, m: 1, phT: 0, sh: 0, arm: false, gap: 0, left: 0, waveLeft: 0, doors: [{ x: 130, to: 'home' }, ...(!visit || towerTop(game.profile) >= f ? [{ x: 414, to: 'floor' }] : [])] });   // (a visit in a new season is no way past the floors)
+  Object.assign(Rf, { ph: 'merch', pt: null, sa: null, other: null, m: 1, phT: 0, sh: 0, arm: false, gap: 0, left: 0, waveLeft: 0, doors: [{ x: 130, to: 'home' }, ...(f < AB.top && (!visit || towerTop(game.profile) >= f) ? [{ x: 414, to: 'floor' }] : [])] });   // (a visit in a new season is no way past the floors)
   w.peaceful = true;
   abRelook(game, w, abLook(f, true)); abPlace(game, w); for (const a of w.actors) if (a.team === w.player.team && !a.dead) { a.hp = a.maxHp; if (a.maxMp) a.mp = a.maxMp; }
   game.toast('THE MERCHANT FLOOR · rest, look around, no one fights here', '#ffe9a8'); if (typeof abSeasonLook === 'function') abSeasonLook(game); game.save();

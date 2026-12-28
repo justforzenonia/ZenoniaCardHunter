@@ -29,14 +29,14 @@ const towerRank = f => Math.min(9, Math.floor((f - 1) / 4));
 const towerBoss = f => f % TOWER.boss === 0;
 // (since 2026-12-28 the climb starts from the season's own best: abyssseason.js)
 const towerTop = pr => (typeof abSeasonBest === 'function' ? abSeasonBest(pr) : towerOf(pr).best);
-const towerCheckpoint = pr => Math.floor(towerTop(pr) / TOWER.boss) * TOWER.boss + 1;
+const towerCheckpoint = pr => Math.min(9996, Math.floor(towerTop(pr) / TOWER.boss) * TOWER.boss + 1);   // (floor 10,000 is the top: abyss.js AB.top)
 function towerMenu() { return { type: 'tower', cur: 0, scroll: 0 }; }
 function towerRows(pr) {
   const best = towerOf(pr).best, cp = towerCheckpoint(pr), rows = [{ floor: 1, icon: ITEM2_BASE + 1026, name: 'Enter at Floor 1', sub: 'Choose your paths to the top · every fifth floor is a boss', right: 'GO', rightCol: '#8fffb0' }];
   if (cp > 1) rows.unshift({ floor: cp, icon: ITEM2_BASE + 1042, name: `Enter at Floor ${cp}`, sub: `Your checkpoint · your best is Floor ${towerTop(pr)}`, right: 'GO', rightCol: '#ffd27a' });
   if ((abOf(pr).merch || 0) > 0) rows.push({ merch: abOf(pr).merch, icon: goldIcon('jewel'), name: 'Visit the merchant floor', sub: `Gold level cards and the Goldspark set · ${abOf(pr).jw} Abyssal Jewel${abOf(pr).jw === 1 ? '' : 's'}`, right: 'GO', rightCol: '#e0c8ff' });
   if (typeof abBoardMenu === 'function') rows.push({ board: true, icon: ITEM2_BASE + 1032, name: `Season board · ${abSeasonName()}`, sub: `Your best this season: Floor ${towerTop(pr)} · of all time: Floor ${best}`, right: 'LOOK', rightCol: '#ffd27a' });
-  rows.push({ notes: true, icon: ITEM2_BASE + 1026, name: 'Odo’s notes', sub: `The lamplighter’s story so far · ${apNotes(pr).length} of ${Object.keys(AP_STORY).length} found`, right: 'READ', rightCol: '#ffd27a' });
+  rows.push({ notes: true, icon: ITEM2_BASE + 1026, name: 'Odo’s notes', sub: `The old hunter’s story so far · ${apNotes(pr).length} of ${Object.keys(AP_STORY).length} found`, right: 'READ', rightCol: '#ffd27a' });
   return rows;
 }
 function updateTowerMenu(game, m) {
@@ -127,7 +127,7 @@ function updateTower(game, w, dt) {
     Rf.wave++; Rf.waveLeft = Rf.wave >= Rf.waves ? Rf.left : Math.min(Rf.left, B ? 2 + ((Rf.bsPick || []).length || 1) : Math.ceil(Rf.total / Rf.waves)); Rf.slot = randi(0, 20); if (Rf.wave > 1) Rf.spawnT = 700;
     if (Rf.wave > 1) { floatText(w, w.player.x, w.player.y - 58, B ? 'MORE GUARDS!' : `WAVE ${Rf.wave} OF ${Rf.waves}`, TOWER.col, 11); w.rings.push({ x: w.player.x, y: w.player.y, r: 90, t: 0, col: TOWER.col }); }
   }
-  const cap = typeof TOUCH !== 'undefined' && TOUCH.on ? TOWER.alivePhone : TOWER.alive;
+  const cap = (typeof TOUCH !== 'undefined' && TOUCH.on ? TOWER.alivePhone : TOWER.alive) + apSwarm(w);
   if (Rf.waveLeft > 0 && (Rf.spawnT -= dt) <= 0 && alive < cap) { Rf.spawnT = K.ms && !B ? K.ms : TOWER.spawnMs; if (towerSpawn(w)) { Rf.left--; Rf.waveLeft--; } return; }
   if (Rf.left <= 0 && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead)) { if (apWon(game, w)) return; towerCleared(game, w); Rf.gap = TOWER.gap; }
 }
@@ -138,8 +138,10 @@ function drawTowerOverlay(w, now) {
   { const tt = Rf.m ? 'REST' : towerBoss(Rf.floor) ? 'BOSS' : towerTitle(Rf), full = 'ABYSS TOWER · ' + tt; text(textW(full, 7) < H * 2 - 8 ? full : tt, VW / 2, 16, '#e0d0ff', 7); }
   if (Rf.m) { text('MERCHANT FLOOR', VW / 2, 30, '#ffd23f', 11); return; }
   if (Rf.wave && Rf.waves > 1 && !(Rf.gap > 0) && !Rf.ph && !(Rf.pt && !Rf.pt.fight)) text(`${ph ? '' : 'wave '}${Rf.wave}/${Rf.waves}`, VW / 2 - H + 7, 35, '#d8c8ff', 7, 'left');
-  text(`FLOOR ${Rf.floor}`, VW / 2, 29, towerBoss(Rf.floor) ? '#ffd25a' : '#ffffff', 13);
-  text(Rf.gap > 0 || Rf.ph ? 'cleared!' : Rf.pt && !Rf.pt.fight ? '' : `${alive} left`, VW / 2 + H - 7, 35, '#d8c8ff', 7, 'right');
+  // (the floor number shrinks a little when the count beside it needs the room: 42 zombies on a phone)
+  const say = Rf.gap > 0 || Rf.ph ? 'cleared!' : Rf.pt && !Rf.pt.fight ? '' : `${alive} left`, fl = `FLOOR ${Rf.floor}`; let fz = 13; while (fz > 9 && say && textW(fl, fz) / 2 + 4 > H - 7 - textW(say, 7)) fz -= 0.5;
+  text(fl, VW / 2, 29, towerBoss(Rf.floor) ? '#ffd25a' : '#ffffff', fz);
+  text(say, VW / 2 + H - 7, 35, '#d8c8ff', 7, 'right');
 }
 function drawTowerPill(game, now) {
   const P = TOWER.pill, pr = game.profile, w = game.world; if (!pr || !w || game.menu || w.rift || w.cave) return;

@@ -75,7 +75,7 @@ const towerGolden = w => w.rift.floor >= TGOLD.from && Math.random() < TGOLD.cha
 function towerGild(w, m) {
   m.golden = true; m.elite = null; m.eliteRoll = true; m.foeRole = null;   // (no elite and no Warleader on top: they would take its golden name; foeelite.js, foeroles.js)
   m.maxHp = m.hp = Math.round(m.maxHp * TGOLD.mul); m.atk *= TGOLD.mul; m.def *= TGOLD.mul; m.scale = (m.scale || 1) * TGOLD.scale;
-  m.label = `Golden ${(SPECIES[m.sp] || {}).name || 'monster'}`; SFX.golden(); if (window.GAME) GAME.toast(`A ${m.label} steps in!`, '#ffd23f');
+  m.label = `Golden ${typeof apSwarm === 'function' && apSwarm(w) ? 'Zombie' : (SPECIES[m.sp] || {}).name || 'monster'}`; SFX.golden(); if (window.GAME) GAME.toast(`A ${m.label} steps in!`, '#ffd23f');
 }
 { const base = onMonsterKill; onMonsterKill = (game, w, m, ...a) => {
   const r = base(game, w, m, ...a); if (!m || !m.golden) return r;

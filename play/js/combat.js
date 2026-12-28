@@ -218,6 +218,21 @@ function fightSfx(world, who, k, arg) {
   if (typeof netSfxTo === 'function') for (const a of new Set(L)) if (a && a.netGid) netSfxTo(a.netGid, k, arg);
   if (L.some(a => ownHero(world, a))) { if (typeof netSfxOwn === 'function') netSfxOwn(k, arg); else SFX[k](arg); }
 }
+// THORNS ON A HERO (2026-12-28, a fan: "he has high damage so hes 1 shoting himself"): a share of the hitter's own blow came back with no
+// limit, past shield and armour, and left a strong hero at 1 HP. Now one blow costs a hero at most `hit` of the full health and a second
+// at most `sec`, the shield takes it first, and it stops below `floor`. Heroes are you, friends, rivals, invaders and helpers;
+// a monster that runs into your own Thorns feels them as before.
+const THORN = { hit: 0.02, sec: 0.05, floor: 0.2 };
+const thornHero = a => a.kind === 'player' || !!a.ally || a.team === 0;
+function thornBack(a, r) {
+  if (!(r > 0) || !thornHero(a)) return r;
+  if (a.devGod || a.dead || !(a.hp > 0)) return 0;
+  const now = performance.now(), T = a.thornT && now - a.thornT.at < 1000 && now >= a.thornT.at ? a.thornT : (a.thornT = { at: now, sum: 0 });
+  r = Math.floor(Math.min(r, Math.max(1, a.maxHp * THORN.hit), a.maxHp * THORN.sec - T.sum)); if (r <= 0) return 0;
+  const ab = Math.min(a.shield || 0, r), hurt = Math.floor(Math.max(0, Math.min(r - ab, a.hp - a.maxHp * THORN.floor)));
+  if (ab > 0) a.shield -= ab;
+  a.hp -= hurt; r = Math.round(ab + hurt); T.sum += r; return r;
+}
 function dealDamage(world, att, def, opts) {
   if (def.heroPartner) def.dojoGuard = !!world.dojoRoom;   // (sparring never costs you your partner)
   if (def.state === 'dashing' && !def.dodged) { def.dodged = true; floatText(world, def.x, def.y - 40, 'DODGE', '#9fe8ff', 9); }
@@ -338,6 +353,7 @@ function dealDamage(world, att, def, opts) {
   if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; soak = Math.round(ab); }
   if (typeof abLast === 'function') dmg = abLast(world, def, dmg);
   if (def.gc) dmg = gcLast(world, def, dmg);   // (the Great Constellation's Moon Veil and Iron Will: constellation.js)
+  const hp0 = Math.max(0, def.hp);   // (what it had left: Thorns answers only the health a blow really took)
   def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg); if (typeof zsHit === 'function') zsHit(world, att, def, dmg, critX);   // (Z SPARK: zspark.js)
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
   if (def.pet && !def.heroPartner && !def.netOf && typeof petBowlGuard === 'function') petBowlGuard(world, def);
@@ -388,7 +404,7 @@ function dealDamage(world, att, def, opts) {
   if (AP.vamp) heal(world, att, dmg * AP.vamp / 100, true);
   if (opts.status && opts.el === 'dark') heal(world, att, dmg * 0.25, true);
   if (opts.status && opts.el === 'holy') heal(world, att, dmg * 0.15, true);
-  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), cx = cr ? critMul(critHero(def)) : 1, r = Math.round(dmg * P.thorns / 100) * cx; if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? critCol(cx) : '#ff8a8a', 8); } }
+  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), cx = cr ? critMul(critHero(def)) : 1, r = thornBack(att, Math.round((thornHero(att) ? Math.min(dmg, hp0) : dmg) * P.thorns / 100) * cx); if (r > 0) { if (!thornHero(att)) att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? critCol(cx) : '#ff8a8a', 8); } }
   // on-hit passives & element statuses
   if (AP.frost && Math.random() * 100 < AP.frost) def.status.slow = 1500;
   if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / critX : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) }, dmgOwn(def.status.poison, att);   // (its ticks roll their own crits)

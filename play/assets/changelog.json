@@ -2,6 +2,52 @@
  "released": [
   {
    "date": "2026-12-28",
+   "build": "1.0.0-20261228082746",
+   "items": [
+    {
+     "kind": "new",
+     "text": "The Abyss Tower is a real adventure now: walk a winding trail from the camp to the boss, five floors at a time"
+    },
+    {
+     "kind": "new",
+     "text": "Six lands to climb through: meadow, beach, dark wood, desert, ice and lava"
+    },
+    {
+     "kind": "new",
+     "text": "A broken bridge to mend, a hidden chest to find, and forks where you choose your way"
+    },
+    {
+     "kind": "new",
+     "text": "The graveyard: walk through a red gate and beat three waves of powerful zombies"
+    },
+    {
+     "kind": "new",
+     "text": "Clear it and a random stat grows for good, mostly by 1 to 3 and up to 100. The Goddess's Heart can grow too"
+    },
+    {
+     "kind": "changed",
+     "text": "A wrong way leads nowhere now: beat the other you, then go back and take another"
+    },
+    {
+     "kind": "changed",
+     "text": "Odo is an old monster hunter now, with a whole new story in his notes"
+    },
+    {
+     "kind": "changed",
+     "text": "The top of the Abyss Tower is floor 10,000"
+    },
+    {
+     "kind": "changed",
+     "text": "On phones the direction pad is a little bigger"
+    },
+    {
+     "kind": "fixed",
+     "text": "Enemies with Thorns no longer knock you down to 1 HP with your own big hits"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-28",
    "build": "1.0.0-20261228050935",
    "items": [
     {

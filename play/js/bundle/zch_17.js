@@ -1341,7 +1341,7 @@ function drawStatsPage(game, m, now) {
     text(A.name, R.x + 12, R.y + R.h / 2 + 0.4, '#ffffff', 6.5);
     ink(A.full, R.x + 26, R.y + 8.5, INK, 8.5);
     ink(A.desc + ' per point', R.x + 26, R.y + 19, INK_SOFT, 6.6, 'left', false);
-    ink(String(v), R.x + R.w - 34, R.y + R.h / 2 + 0.5, A.col, 11, 'right');
+    const won = attrGift(pr, A.id); ink(String(v), R.x + R.w - 34, R.y + (won ? 8.5 : R.h / 2 + 0.5), A.col, 11, 'right'); if (won) ink(`+${won.toLocaleString()} won`, R.x + R.w - 62, R.y + 8.5, '#2a7a3a', 7.5, 'right');   // (won for good in the graveyard)
     // + button
     const B = STAT_PLUS(i), ok = pts > 0;
     const bg = ctx.createLinearGradient(0, B.y, 0, B.y + B.h);

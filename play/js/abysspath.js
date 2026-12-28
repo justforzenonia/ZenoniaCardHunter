@@ -1,16 +1,16 @@
 'use strict';
 // THE WALK UP THE ABYSS (2026-12-28, the user: "make tthe abyss maps like a story each level is a mini zone you walk or take the wrong direction you
-// face a monster with x3 your stats … simple, path that branch out you have 2 path sometimes three but each one either has a buff, a strong enemie").
-//   A FLOOR    start at the foot, choose a path, choose again, then the hall with the floor's guards, and the gate up. A Warden's floor has one fork.
-//   A PATH     says what waits on it (AP_KIND). The moment you step in, iron bars shut the others; a fight's way out opens when it is won.
-//   WRONG WAYS from floor 3, at the second fork of about half the floors: a path that looks kind and holds THE OTHER YOU, three times as strong.
-//              The lamp beside it is out up to floor 20; and Odo's note (AP_MARKS) always tells the truth about it.
-//   THE STORY  is Odo the lamplighter's: a note on every floor (AP_STORY), kept to read again in the tower's menu.
-// Rf.pt = { row: [[{ k, as }…]…] foot first, pick: [], at: the fork you are at, fight: 'room'|'hall'|null, n: the floor's foes } goes to friends with the
-// run (net.js); the map is built from w.netRecipe.abP on every screen alike, the hall's own picture at its top.
-const AP = { ox: 3, hall: { x0: 6, x1: 33, y0: 8, y1: 22 }, W: 40, top: 29, low: 56, rh: 10, cols: { 2: { w: 14, x: [4, 22] }, 3: { w: 10, x: [3, 15, 27] } }, land: { x0: 3, x1: 36 },
-  three: 0.4, wrong: 0.5, wrongFrom: 3, lampTill: 20, other: 3, room: 0.4, hallShare: 0.6, elites: 4, cache: 10, spring: 0.12, odds: { foes: 3, elite: 3, gold: 1, bless: 2, spring: 2, cache: 2 }, goldFrom: 10,
-  hue: [null, '#2c8a78', '#a04a30', '#3a6cb8', '#a04488'], cv: null, key: '', maps: {} };
+// face a monster with x3 your stats … simple, path that branch out you have 2 path sometimes three but each one either has a buff, a strong enemie";
+// then "i wanted a mini advemture and then we can just repeate it not walking ledt and right" and "i wanted no limit to the climb", BUILD IT).
+// Since then a floor is a leg of the Hunter's Trail (abysstrail.js has the map), five floors one walk, and the walk begins again above the Warden.
+//   A STOP     lies on each way of a fork (AP_KIND). Once you are there barricades shut the others; the way on opens when its fight is won.
+//   WRONG WAYS a way that looks kind and holds THE OTHER YOU, three times as strong. It leads nowhere: beat it, go back, take another.
+//              The fire beside it is out up to floor 20; and Odo's note (AP_MARKS) always tells the truth about it.
+//   THE BRIDGE is out on every walk's third floor: find its planks, bring them.   A CHEST is hidden in one of three places on every walk.
+//   THE STORY  is Odo's, a monster hunter who finds that what he hunts has his own face (the user, 2026-12-28: "light lamps sounds lme", then "Old monster hunter"): a note on every floor (AP_STORY, AP_LATE past 100), kept to read again in the tower's menu.
+// Rf.pt = { leg, row: [the fork's [{ k, as }…]], pick: [taken], at: 1 once past it, fight: 'room'|'nook'|'hall'|null, tried, over, n: the floor's foes } and
+// Rf.tr = { a: which walk, plank, got, mended, chest, open, old: what you chose behind you } go to friends with the run (net.js); the map comes from w.netRecipe.abP.
+const AP = { room: 0.4, hallShare: 0.8, elites: 4, cache: 10, hidden: 20, other: 3, spring: 0.12, wrong: [0, 0, 0.35, 0.75, 0], lampTill: 20, goldFrom: 10, odds: { foes: 3, elite: 3, gold: 1, bless: 2, spring: 2, cache: 2, zomb: 2.5 }, zombFrom: 6, zombN: 14, zombCap: 5, zombPay: 60, zombHp: 2, zombAtk: 1.25 };
 AB.sh.other = 100;
 const AP_KIND = {
   foes:   ['FOES', 'a pack in the way', '#ffffff'],
@@ -19,201 +19,250 @@ const AP_KIND = {
   bless:  ['A BLESSING', 'choose one of two', '#ffe08a'],
   spring: ['HEALING SPRING', 'rest a while', '#8fffc0'],
   cache:  ['SHARDS', 'a chest, no guards', '#d8b8ff'],
+  zomb:   ['THE GRAVEYARD', 'three waves of zombies', '#b4ec8a'],
 };
 
 // ---- ODO'S NOTES. A floor without one of its own shows none (every second floor past 50)
 const AP_STORY = {
-  1: 'My name is Odo. I light lamps. The tower wanted one man for one night. Two silver, bring your own ladder.',
-  2: 'There are more floors than they said. I have asked for three silver.',
-  3: 'If you are reading this, one rule. I light a lamp by every good way. If a lamp is out, I left it out.',
-  4: 'The ladder does not fit on the stairs. I left it on floor 2. If you saw it, it is mine.',
-  5: 'Something large lives on this floor. I lit its lamp very quickly.',
-  6: 'I ate my bread on the step. It was still warm. It was warm yesterday too.',
-  7: 'My wife packed two apples. I have eaten three.',
-  8: 'Somebody has been up here before me. The lamps were already lit. Good work, too. Neat wicks.',
-  9: 'I called up the stairs to thank him. He only said thank you back.',
-  10: 'A big one again. Every fifth floor. You could set a clock by it, if you had a clock and no sense.',
-  11: 'I found a ladder today. It has my name on it, and the rung I broke in March.',
-  12: 'He draws on the wall beside my notes. It is all arrows. He holds the chalk like a spoon.',
-  13: 'I followed the arrows a little. Every one of them points where I would not go.',
-  14: 'I took a wrong turn here. Only the once, and only a few steps. I came straight back.',
-  15: 'The big one let me pass. It looked at me like a man who has already paid.',
-  16: 'I am fairly sure I came straight back.',
-  17: 'There is a man on the stairs below me. He stops when I stop.',
-  18: 'I went down to shake his hand. He has my coat on. It fits him better.',
-  19: 'He is three times as strong as I am. I know because he carried the ladder up.',
+  1: 'My name is Odo. I hunt monsters. One of them came up this tower, and eleven hunters went after it. I am the twelfth.',
+  2: 'I have followed it for nine years. It has never once been in a hurry.',
+  3: 'If you are hunting too, one rule. I light a fire by every way I trust. If the fire is out, I put it out.',
+  4: 'Boot prints on the stairs. My size. I thought that was a nice coincidence.',
+  5: 'A big one sits on every fifth floor. They are not what I came for. They are just in front of it.',
+  6: 'I set a snare here. Something untied it and coiled the rope up for me. I coil rope like that.',
+  7: 'My daughter Hild said to take two knives. I took one. Don’t tell her.',
+  8: 'I found the first hunter’s camp. Bed made, kettle clean, sword on the wall. Nobody leaves their sword.',
+  9: 'It sat here an hour ago. Back to the wall, eyes on both doors. That is where I would sit.',
+  10: 'I fought the big one until supper. It limps on the left now, if that helps.',
+  11: 'I found the second hunter’s sword, and the third’s. They were stacked like firewood.',
+  12: 'Somebody has scratched the days into this wall, in fives. I do it in fives.',
+  13: 'It knows my traps. It steps over the good one and pats the bad one.',
+  14: 'I took a wrong way here. Only a few steps. I think there was a mirror at the end. I came straight back.',
+  15: 'The big one let me by. It sniffed me twice first.',
+  16: 'Tonight it was close enough to hear. It hums. I know the tune.',
+  17: 'I saw it. It was across the gap, lighting a pipe. It has my coat on.',
+  18: 'It has my face on, too.',
+  19: 'We fought. It is three times as strong as I am. It fights just like me and it doesn’t get tired.',
   20: 'So that is what a wrong way does. It lets you go, and it keeps a copy.',
-  21: 'He has started lighting lamps. All of them, good way or bad. So forget the lamps. Read what I write.',
-  22: 'He still can’t write. If it is in words, it is from me.',
-  23: 'We met at the spring. I asked what he wants. He held out his hand for my apple.',
-  24: 'I gave it to him. He did not know what it was for. I had to show him.',
-  25: 'The big one took one look at the two of us and sat down again. It will get up for you.',
-  26: 'He follows me at ten steps. I said five is friendlier. He counted it out.',
-  27: 'My wife would like him. He does not talk and he carries things.',
-  28: 'There are others up here. A baker, two soldiers, a girl with a kite. Everyone who ever turned wrong.',
-  29: 'The baker is kneading. There is no dough. I said it smelled good.',
-  30: 'The big ones keep them in. I had thought they were keeping us out.',
-  31: 'I have been up here one night. My beard disagrees.',
-  32: 'I did the sum on the wall and got eleven years. I did it again and got twelve, so I stopped.',
-  33: 'Two silver.',
-  34: 'I would like to go down now. He is standing on the stairs. He shakes his head, very politely.',
-  35: 'I told the big one I was expected at home. It looked at him, and he looked at the floor.',
-  36: 'He took me to a window. You can see my street from it. Somebody lights the lamps there every evening.',
-  37: 'He does it well. Neat wicks.',
-  38: 'A man comes out of my door at six and goes back in at seven. My wife waves to him.',
-  39: 'I asked the other one how long he has been behind me. He pointed at the wall, at my first note, and then above it.',
-  40: 'I looked at my hands for a while on this floor. Then I lit the lamp.',
-  41: 'If I came straight back, then who is that at my door?',
-  42: 'The other one gave me half an apple. He had been saving it.',
-  43: 'A goddess lives above floor 50. He drew her for me. He has been practising.',
-  44: 'I have one question for her. I keep making it shorter.',
-  45: 'The big one here looks tired. I know the look. It is the nights.',
-  46: 'It was: which one of us is Odo? Now it is only: which?',
-  47: 'Nine of them walk with us now. The baker brought a basket. We all thanked him for what was in it.',
-  48: 'I wrote my wife a letter. Then I thought about who would be reading it to her.',
-  49: 'If you meet the man who lights my street, tell him the wick on the corner lamp is short.',
-  50: 'One more big one, then a bench, I am told. I would climb fifty floors for a bench. I have.',
-  51: 'I asked her which. She said, you are the one who lights the lamps. I said that is no answer. She gave me a cushion.',
-  53: 'She sells things for jewels. She let me look at a wick. It was a very good wick.',
-  55: 'She says the tower only keeps people who stop at a fork and wonder about the other way.',
-  57: 'I did wonder. It was a nice looking way. It smelled of bread.',
-  59: 'The girl with the kite is called Pim. She turned wrong because her brother told her not to.',
-  61: 'Pim asked if the girl at home still has a kite. I said I had seen it from the window. I had not.',
-  63: 'The lamps are further apart up here. I have started carrying two.',
-  65: 'The big one used to be his dog, the baker says. He threw it nothing. It brought it back.',
-  67: 'The other one said his first word. It was lamp. I had to go and stand somewhere else for a bit.',
-  69: 'His second word was left. It was left, too.',
-  71: 'I have stopped writing the other one. He is Odo. I have been called worse.',
-  73: 'That leaves me without a name. It is like the ladder. You notice how light you are on the stairs.',
-  75: 'The big one asked who goes there. We all looked at each other.',
-  77: 'Some of them went back down. They got as far as the window and stayed.',
-  79: 'The soldiers play cards. They have no cards. One of them cheats.',
-  81: 'Odo does the lamps on the left and I do the right. We are done by noon. There is no noon.',
-  83: 'Pim asked what is at the top. A lamp, I said, probably. She asked who lights it.',
-  85: 'The big one let her pat it.',
-  87: 'Somebody new came up today. Good boots. They fight like they are late for something.',
-  89: 'I would have said hello. I am told we are a lot to meet on a staircase.',
-  91: 'You are quick, whoever you are. We can hear you two floors down. Mind the third step.',
-  93: 'If you turned wrong on the way here, one of yours is with us now. It is doing fine. It has your walk.',
-  95: 'I told the big one what you look like, so it would not be rude.',
-  97: 'We can see the top from here. The lamp is out.',
-  99: 'I am not sure it should be me who lights it. I have written that down, and I have the match in my hand.',
-  100: 'It is lit. Go home by the good way. If my wife waves, wave.',
+  21: 'It has started lighting my fires. All of them, good way or bad. So forget the fires. Read what I write.',
+  22: 'It can’t write. I watched it try. If it is in words, it is from me.',
+  23: 'That explains the eleven. They all came up here after a monster, and each of them met himself.',
+  24: 'I asked it what it wants. It pointed down the stairs. I live down there.',
+  25: 'The big one has eleven notches on its horn. It looked at me as if there was room.',
+  26: 'I had this the wrong way round. It never ran from me. It has been looking for my house.',
+  27: 'Hild opens the door to anyone with my face. I taught her better, but it is an honest face.',
+  28: 'I have blocked the stairs with two beds and a cupboard.',
+  29: 'It is sitting on the other side. It has brought a chair.',
+  30: 'The big one leaned on my cupboard all night. I don’t think it knew it was helping.',
+  31: 'We talked through the cupboard. It nods at the right places. I can hear it nodding.',
+  32: 'It knows my wedding day. It remembers the rain better than I do.',
+  33: 'We agreed to sleep in turns. I took the first watch. So did it.',
+  34: 'It came through the cupboard tonight. I held the stairs with a frying pan.',
+  35: 'The big one picked a side. It picked mine. I have never been so pleased to have something sit on me.',
+  36: 'It got past. I was forty steps behind it, and then I was four hundred.',
+  37: 'There is a window on this floor. You can see my door from it. The light is on.',
+  38: 'It knocked. Hild opened. She looked at it for a long time.',
+  39: 'She asked it one question. Then she shut the door on its foot.',
+  40: 'It came back up with a black eye. It is three times as strong as I am. She is four foot eleven.',
+  41: 'I asked what gave it away. It showed me its belt. It had brought two knives.',
+  42: 'It won’t go down again. We had soup. I held the spoon in one hand and the pan in the other.',
+  43: 'There is a goddess above floor 50. I want to ask her who makes these.',
+  44: 'It wants to ask her something as well. It won’t show me what.',
+  45: 'The big one here has seen the two of us now, and it has asked for a day off.',
+  46: 'The other eleven found us. They came up all at once, very politely, with their swords back.',
+  47: 'I said I was here to hunt the monster. All twelve of them put a hand up.',
+  48: 'They never asked to be made. Something at the top does it. It has not once come down to look at them.',
+  49: 'So I have a new job. Same tower, other monster. Thirteen of us and one frying pan.',
+  50: 'One more big one and then a bench, I am told. My knees have voted for the bench.',
+  51: 'I asked the goddess what is up there. She said, the first one who ever took a wrong way.',
+  53: 'It never found the way back, she says. It has been making itself company ever since.',
+  55: 'I said that was no way to treat people. Number six said it was all right, actually. He likes the stairs.',
+  57: 'It can hear us. I hummed on the last floor and something above me got the tune wrong.',
+  59: 'It sent one down tonight with everybody’s face at once. We each hit the part we knew.',
+  61: 'Number four is gone. He went out like a match. We kept his hat.',
+  63: 'My other one has stopped humming. I started the tune on the stairs, and it came in at the second line.',
+  65: 'The big one here had number four’s glove. We asked for it back. It took all of us to ask.',
+  67: 'A letter came up from Hild. I don’t know who carried it. It says: two knives.',
+  69: 'She had packed the second one in with it.',
+  71: 'I gave it to my other one. It has never owned anything before. It keeps checking that it’s there.',
+  73: 'We take turns to walk in front. I stopped looking behind me about ten floors ago.',
+  75: 'The big one was stuck in the door. We pushed it out and then we fought it.',
+  77: 'Number nine asked what happens to them if we win. Nobody finished their soup.',
+  79: 'I said I would think of something. I have been thinking for two floors.',
+  81: 'Somebody is coming up behind us, fast. I put my good ear to the stairs. That will be you.',
+  83: 'We went back to look at your last fight. Number two took notes.',
+  85: 'The big ones have started talking about you. This one asked me if you were tall.',
+  87: 'If you ever turned wrong, one of yours is with us now. It eats for three.',
+  89: 'Yours says you never sit down. We gave it a chair and it walked round it.',
+  91: 'I can see the top. Somebody is standing there. It lifted a hand and then looked at the hand.',
+  93: 'Number nine wants to do the talking. We have never heard him talk.',
+  95: 'The last big one was asleep. We went by in our socks. You wear boots, so good luck.',
+  97: 'It has no face. It tried on every one of ours and handed them back.',
+  99: 'Hild, if this goes badly, the good pan is yours. So is the other pan.',
+  100: 'It asked me what I had come to hunt. I looked at it for a while and said, supper. It is having soup. Now it wants to meet you.',
 };
-// (what he writes at the second fork: where the wrong way is, always true, or that there is none)
+// (past floor 100 the climb goes on: these come round again and again, the fifth of each five at a big one's, the third of each at the bridge)
+const AP_LATE = [
+  'There are more stairs. It built them while it waited for you. It says it was nervous.',
+  'It has stopped making copies. It makes chairs now. One of them has seven legs.',
+  'There are old monsters left up here. Nobody has told them it is over, so I am telling them.',
+  'Hild is coming up to visit. She is bringing a list.',
+  'The big one here won’t have soup. It wants what is in your boots.',
+  'Number four is back. It had kept him in a drawer. He wants to know who has his hat.',
+  'The bridge is down again. Number six took it apart to see how it worked.',
+  'My other one hunts on the left and I hunt on the right. It is ahead by six.',
+  'I met one of yours today. It beat me at cards, then at arm wrestling, and it said sorry both times.',
+  'This big one ate the good pan. If you find a handle, that is mine.',
+  'Hild came. She has met all thirteen of us. She says the other one has better manners.',
+  'She took number nine hunting. He came back with a fish and one word. It was fish.',
+  'I hid the planks so nothing could steal the bridge. Then I drew a map, and I hid that.',
+  'I counted the wrong ways that are left. I stopped at a number I didn’t like.',
+  'The big one is up and it has had its breakfast. You are late. I told it you would be.',
+];
 const AP_MARKS = {
-  bad: ['Not the {d} one. I went and looked so you don’t have to.', 'The {d} way smells of fresh bread. Nobody bakes on that side.', 'Somebody who isn’t me has swept the {d} path. Leave it.', 'I count my steps. On the {d} way I counted somebody else’s.',
-    'The {d} one looks the nicest. That is how it got me.', 'He came out of the {d} way this morning, whistling. I don’t whistle.', 'My chalk won’t write on the {d} wall. I would listen to the chalk.', 'I waved down the {d} way. I waved back.'],
+  bad: ['Not the {d} one. I went and looked so you don’t have to.', 'The {d} way smells of my own pipe. I have not been down there.', 'There are boot prints down the {d} way. They are yours. Leave it.', 'I count my steps. On the {d} way I counted somebody else’s.',
+    'The {d} one looks the nicest. That is how it got me.', 'It came out of the {d} way this morning, humming.', 'I threw a stone down the {d} way. Somebody threw it back.', 'I waved down the {d} way. I waved back.'],
   ok: { 2: ['Both ways are fine here. I checked.', 'Nothing wrong with either of these. I did look.', 'Left or right, please yourself. They are both good.'], 3: ['All three are fine. I checked twice.', 'Nothing wrong on this floor. Take the one you like.', 'Three good ways. I had to sit down.'] },
 };
 const apWhere = (i, n) => (i === 0 ? 'left' : i === n - 1 ? 'right' : 'middle');
-function apNote(Rf) {
-  const pt = Rf.pt; if (!pt || pt.fight || Rf.ph) return ''; const r = pt.at, L = pt.row[r];
-  if (r === 0) return AP_STORY[Rf.floor] || ''; if (!L || pt.pick[r] != null) return '';
-  const bad = L.findIndex(o => o.k === 'wrong'), S = bad >= 0 ? AP_MARKS.bad : AP_MARKS.ok[L.length]; return S[pt.s % S.length].replace('{d}', apWhere(bad, L.length));
+const apStory = f => AP_STORY[f] || (f > 100 ? AP_LATE[(f - 101) % AP_LATE.length] : '');
+function apNote(Rf) {   // at a fork that could have a wrong way he writes about the ways, else his story
+  const pt = Rf.pt, tr = Rf.tr; if (!pt || !tr || pt.fight || pt.over || Rf.ph) return ''; const L = pt.row[0];
+  if (pt.leg === 2 && !tr.mended) return tr.got ? '' : apStory(Rf.floor);
+  if (!L || pt.leg === 0 || pt.pick[0] != null) return apStory(Rf.floor);
+  const bad = L.findIndex(o => o.k === 'wrong'), S = bad >= 0 ? AP_MARKS.bad : AP_MARKS.ok[L.length]; return pt.tried ? '' : S[pt.s % S.length].replace('{d}', apWhere(bad, L.length));
 }
 
-// ---- THE PLAN OF A FLOOR
+// ---- THE PLAN OF A FLOOR: one leg of the trail (abysstrail.js). tr is what the whole walk of five floors shares
+const apLeg = f => (f - 1) % 5, apWalk = f => Math.floor((f - 1) / 5);
 function apFork(f, n, wrong) {
-  const has = { ...AP.odds }; if (f < AP.goldFrom) delete has.gold; const out = [];
+  const has = { ...AP.odds }; if (f < AP.goldFrom) delete has.gold; if (f < AP.zombFrom) delete has.zomb; const out = [];
   while (out.length < n) { let r = Math.random() * Object.values(has).reduce((a, b) => a + b, 0), k = null; for (const q in has) { k = q; if ((r -= has[q]) < 0) break; } delete has[k]; out.push({ k }); }
-  if (!out.some(o => ['foes', 'elite', 'gold'].includes(o.k))) out[randi(0, n - 1)] = { k: Math.random() < 0.5 ? 'foes' : 'elite' };   // (never a fork with no fight at all)
+  if (!out.some(o => ['foes', 'elite', 'gold', 'zomb'].includes(o.k))) out[randi(0, n - 1)] = { k: Math.random() < 0.5 ? 'foes' : 'elite' };   // (never a fork with no fight at all)
   if (wrong) { const left = ['bless', 'spring', 'cache'].filter(k => !out.some(o => o.k === k)); out[randi(0, n - 1)] = { k: 'wrong', as: pick(left) }; }
   return out;
 }
 function apPlan(f) {
-  const n = () => (Math.random() < AP.three ? 3 : 2), boss = towerBoss(f), row = [apFork(f, n(), false)];
-  if (!boss) row.push(apFork(f, f < AP.wrongFrom ? 2 : n(), f === AP.wrongFrom || (f > AP.wrongFrom && Math.random() < AP.wrong)));
-  return { row, pick: [], at: 0, fight: null, n: null, s: randi(0, 997) };
+  const leg = apLeg(f), F = TRAIL.forks[leg], row = F ? [apFork(f, F.length, Math.random() < (f === 4 ? 1 : AP.wrong[leg]))] : [];
+  return { leg, row, pick: [], at: 0, fight: null, n: null, s: randi(0, 997) };
 }
 
-// ---- THE MAP: rooms in tiles, foot of the floor at the bottom
-const apRow = (cnt, r) => { const top = r === cnt.length - 1, C = AP.cols[cnt[r]], y0 = top ? AP.top : AP.low; return { L: { x0: AP.land.x0, x1: AP.land.x1, y0: y0 + 16, y1: y0 + 20 + (r === 0 ? 1 : 0) }, rooms: C.x.map(x => ({ x0: x, x1: x + C.w - 1, y0, y1: y0 + AP.rh - 1, c: x + C.w / 2 })) }; };
-const apCnt = pt => pt.row.map(q => q.length);
-const apRows = pt => { const cnt = apCnt(pt); return cnt.map((n, r) => apRow(cnt, r)); };
-function apMap(cnt) {
-  const key = cnt.join(); if (AP.maps[key]) return AP.maps[key]; const W = AP.W, R = cnt.map((n, r) => apRow(cnt, r)), h = R[0].L.y1 + 11,   // (room below, so you start in the middle of the screen, clear of the note and the skill bar)
-     solid = new Uint8Array(W * h).fill(1), cut = (x0, y0, x1, y1) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) solid[y * W + x] = 0; };
-  const H = AP.hall; cut(H.x0, H.y0, H.x1, H.y1);
-  R.forEach((Q, r) => { cut(Q.L.x0, Q.L.y0, Q.L.x1, Q.L.y1); for (const q of Q.rooms) { cut(q.x0, q.y0, q.x1, q.y1); const up = r === R.length - 1 ? H.y1 : R[r + 1].L.y1; cut(q.c - 2, up + 1, q.c + 1, q.y0 - 1); cut(q.c - 2, q.y1 + 1, q.c + 1, Q.L.y0 - 1); } });
-  const M0 = evilCourtMap(); return (AP.maps[key] = Object.assign({}, M0, { w: W, h, solid, reach: solid.map(v => (v ? 0 : 1)), ground: new Uint8Array(W * h), overlay: null, objB: [], objA: [] }));
-}
-// the picture: the hall as it is, and below it rooms laid out of the hall's own stones (floor, wall pieces, edges, carpet), in its chapter's colour
-function apPic(src, cnt, P) {
-  const key = [P.i, P.hue, P.s, cnt].join('|'); if (AP.key === key) return AP.cv;
-  const M = apMap(cnt), S = T, c = document.createElement('canvas'); c.width = M.w * S; c.height = M.h * S; const g = c.getContext('2d'), R = cnt.map((n, r) => apRow(cnt, r)); let sd = P.s * 7919 + 13; const rnd = n => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return (sd >> 8) % n; };
-  g.imageSmoothingEnabled = false; g.fillStyle = '#0a0a0a'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, AP.ox * S, 0);
-  const cp = (sx, sy, w, h, x, y) => g.drawImage(src, sx, sy, w, h, x, y, w, h);
-  const floor = (x, y, w, h) => { for (let yy = 0; yy < h; yy += 48) for (let xx = 0; xx < w; xx += 32) { const ww = Math.min(32, w - xx), hh = Math.min(48, h - yy); cp(112 + 32 * rnd(10), 192, ww, hh, x + xx, y + yy); } };
-  // pieces of the back wall, 72 px tall: pillar, window, banners
-  const PC = { P: [[112, 16], [160, 16], [224, 16], [304, 16], [368, 16], [416, 16]], W: [[128, 32], [384, 32]], B: [[48, 64], [432, 64]], b: [[176, 48], [320, 48]] };
-  const RUN = { 48: 'WP', '48r': 'PW', 80: 'BP', '80r': 'PB', 96: 'PBP', 128: 'PbbP', 224: 'PBPWPBP' };
-  const wall = (x, y, w, right) => { let at = x; for (const k of RUN[(right && RUN[w + 'r']) ? w + 'r' : w] || '') { const q = PC[k][rnd(PC[k].length)]; cp(q[0], 64, q[1], 72, at, y - 72); at += q[1]; } };
-  const area = (q, ways, downs) => {
-    const x = q.x0 * S, y = q.y0 * S, w = (q.x1 - q.x0 + 1) * S, h = (q.y1 - q.y0 + 1) * S; floor(x, y, w, h);
-    let at = x; for (const W2 of [...ways.map(v => (v - 2) * S), x + w]) { if (W2 > at) wall(at, y, W2 - at, at !== x && W2 === x + w); at = W2 + 64; }
-    for (let yy = -64; yy < h; yy += 32) { const hh = Math.min(32, h - yy), sy = 176 + 32 * rnd(4); cp(40, sy, 8, hh, x - 8, y + yy); cp(496, sy, 8, hh, x + w, y + yy); }
-    for (let xx = -8; xx < w + 8; xx += 32) cp(80 + 32 * rnd(8), 368, Math.min(32, w + 8 - xx), 10, x + xx, y + h);
-    if (P.carpet !== 0 && h > 100) cp(176 + 16 * rnd(4), 240 + 16 * rnd(2), 96, 64, x + w / 2 - 48, y + h / 2 - 32);
-    for (const v of downs) void v;
-  };
-  const way = (cx, yTop, yBot) => { const x = (cx - 2) * S; floor(x, yTop, 64, yBot - yTop); for (let yy = yTop + 10; yy < yBot - 72; yy += 16) { cp(40, 192, 8, Math.min(16, yBot - 72 - yy), x - 8, yy); cp(496, 192, 8, Math.min(16, yBot - 72 - yy), x + 64, yy); } g.fillStyle = 'rgba(8,4,18,0.28)'; g.fillRect(x, yBot - 72, 64, 72); };
-  R.forEach((Q, r) => { area(Q.L, Q.rooms.map(q => q.c), []); for (const q of Q.rooms) area(q, [q.c], [q.c]); });
-  R.forEach((Q, r) => { for (const q of Q.rooms) { way(q.c, (q.y1 + 1) * S, Q.L.y0 * S); way(q.c, ((r === R.length - 1 ? AP.hall.y1 : R[r + 1].L.y1) + 1) * S, q.y0 * S); } });
-  if (AP.hue[P.hue]) { g.globalCompositeOperation = 'color'; g.globalAlpha = 0.3; g.fillStyle = AP.hue[P.hue]; g.fillRect(0, 0, c.width, c.height); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
-  AP.key = key; AP.cv = c; return c;
-}
-const apSrc = i => { const im = img(AB_HALL.src(i)); return im && im.complete && im.naturalWidth ? im : null; };
-function apDress(w, i, P) {
-  const M = apMap(P.cnt), R0 = apRow(P.cnt, 0); w.map = M; w.bounds = { x0: 0, y0: 0, x1: M.w * T, y1: M.h * T }; w.objects = []; w._grid = null; w.abLook = 'p'; w.apKey = [i, P.hue, P.s].join(); const key = w.apKey, wall = blockedFn(w);
-  w.blocked = (x, y, a) => wall(x, y, a) || apBarred(w, x, y); w.tileSolid = (x, y) => mapSolidAt(M, x, y); w.apStart = { x: AP.W * T / 2, y: R0.L.y1 * T - 4 };
-  const src = apSrc(i); if (src) { w.bg = apPic(src, P.cnt, P); return; }
-  const c = document.createElement('canvas'); c.width = M.w * T; c.height = M.h * T; const g = c.getContext('2d'); g.fillStyle = '#0a0a0a'; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#343044'; for (let k = 0; k < M.solid.length; k++) if (!M.solid[k]) g.fillRect((k % M.w) * T, Math.floor(k / M.w) * T, T, T); w.bg = c;
-  img(AB_HALL.src(i)).addEventListener('load', () => { const s = apSrc(i); if (s && w.apKey === key && w.abLook === 'p') w.bg = apPic(s, P.cnt, P); }, { once: true });
+// ---- THE WORLD: the trail's ground, the trees and stones that stand on it
+function apDress(w, P) {
+  trailUse(Math.floor(P.a / TRAIL_LANDS.length) % 2); const M = trailMap(), col = trLand(P.a).hue || '', leg = P.leg || 0; w.map = M; w.bounds = { x0: 0, y0: 0, x1: M.w * T, y1: M.h * T }; w._grid = null; w.abLook = 'p'; w.apKey = 'w' + P.a; w.apA = P.a; w.apCol = col;
+  const at = (x, y, sort, get) => ({ x, y, bottom: sort, sortY: sort, apSet: true, draw: () => { const q = get(); if (q) ctx.drawImage(q.c, Math.round(x + q.ox), Math.round(y + q.oy)); } });
+  w.objects = trStands(P.a).map(q => at(q[2], q[3], q[3], () => trTree(q[0], q[1], q[3] > TRAIL.yardY * T ? TRAIL.yardHue : col, q[4])));
+  const wall = blockedFn(w); w.blocked = (x, y, a) => wall(x, y, a) || apBarred(w, x, y); w.tileSolid = (x, y) => mapSolidAt(M, x, y); w.apStart = { x: TRAIL.begin[leg][0] * T, y: TRAIL.begin[leg][1] * T };
+  const key = w.apKey, paint = () => { if (w.abLook !== 'p' || w.apKey !== key) return; const c = trailPic(P.a); if (c) w.bg = c; else setTimeout(paint, 120); };
+  { const c = document.createElement('canvas'); c.width = c.height = 1; w.bg = c; } paint();
 }
 { const base = abDress; abDress = (w, i) => { w.apStart = null; w.apKey = ''; const r = base(w, i); w.bounds = { x0: 0, y0: 0, x1: w.map.w * T, y1: w.map.h * T }; return r; }; }
-{ const base = netGuestWorld; netGuestWorld = (game, T2) => { const w = base(game, T2); if (w && T2 && T2.r && T2.r.abP) apDress(w, T2.r.abHall, T2.r.abP); return w; }; }
+{ const base = netGuestWorld; netGuestWorld = (game, T2) => { const w = base(game, T2); if (w && T2 && T2.r && T2.r.abP) apDress(w, T2.r.abP); return w; }; }
 { const base = towerFloor; towerFloor = (game, w) => {
-  const Rf = w.rift, i = abLook(Rf.floor), pt = Rf.pt = apPlan(Rf.floor), P = { cnt: apCnt(pt), i, hue: Math.floor((Rf.floor - 1) / 10) % AP.hue.length, s: pt.s }; Rf.sh = 0; Rf.sa = null; Rf.other = null; Rf.offer = null;
-  apDress(w, i, P); w.netRecipe = Object.assign({}, w.netRecipe, { abHall: i, abP: P }); if (game.net) game.net.wObj = null; abPlace(game, w);
-  const A = abOf(game.profile); A.nt = Math.max(A.nt || 0, Rf.floor); return base(game, w);
+  const Rf = w.rift, f = Rf.floor, leg = apLeg(f), a = apWalk(f), on = w.abLook === 'p' && Rf.tr && Rf.tr.a === a && leg > 0, old = Rf.pt, keep = on && Rf.sh === 1 ? Rf.sa : null;
+  if (!on) { Rf.tr = { a, chest: randi(0, TRAIL.chests.length - 1), plank: randi(0, TRAIL.planks.length - 1), got: leg > 1, mended: leg > 1, open: false, old: [] };
+    const P = { a, leg }; apDress(w, P); w.netRecipe = Object.assign({}, w.netRecipe, { abHall: abLook(f), abP: P }); if (game.net) game.net.wObj = null; }
+  else if (old && old.row[0] && old.pick[0] != null) Rf.tr.old.push({ l: old.leg, i: old.pick[0], o: old.row[0][old.pick[0]] });   // (what you chose behind you stays there)
+  Rf.pt = apPlan(f); Rf.other = null; if (!keep) { Rf.sh = 0; Rf.sa = null; Rf.offer = null; } if (!on) { abPlace(game, w); game.banner = { kind: 'area', title: trLand(a).name, sub: `Floors ${a * 5 + 1} to ${a * 5 + 5}`, t: 0, dur: 3200 }; }
+  const A = abOf(game.profile); A.nt = Math.max(A.nt || 0, f); return base(game, w);
+}; }
+// a floor's end: on the trail the next one is simply further up; past the Warden stands the gate
+{ const base = abOpen; abOpen = (game, w) => {
+  const Rf = w.rift, pt = Rf.pt; if (!pt || w.abLook !== 'p') return base(game, w); Rf.gap = 0;
+  if (pt.leg === 4) { Object.assign(Rf, { ph: 'doors', phT: 0, arm: false, doors: [{ x: TRAIL.gate.x * T, y: TRAIL.gate.y * T, to: Rf.floor % AB.every === 0 ? 'merch' : 'floor' }] }); SFX.open && SFX.open(); return; }
+  Rf.floor++; Object.assign(Rf, { ph: null, doors: null, m: 0, kd: null, bsPick: null, shr: false, zone: towerZone(Rf.floor) }); SFX.open && SFX.open(); towerFloor(game, w);
 }; }
 
-// ---- BARS. Below a room they fall once a path of its fork is taken; above it they lift only for the path you took, when it is done
-const apLoShut = (pt, r) => pt.pick[r] != null, apHiShut = (pt, r, i) => !(pt.pick[r] === i && pt.at > r) || (r === pt.row.length - 1 && pt.fight === 'hall');
-function apBarred(w, x, y) {
-  const pt = w.rift && w.rift.pt; if (!pt || w.abLook !== 'p') return false; const ty = Math.floor(y / T), tx = x / T;
-  return apRows(pt).some((Q, r) => (ty === Q.rooms[0].y1 + 2 && apLoShut(pt, r) && Q.rooms.some(q => tx > q.c - 2.6 && tx < q.c + 2.6)) || (ty === Q.rooms[0].y0 - 1 && Q.rooms.some((q, i) => tx > q.c - 2.6 && tx < q.c + 2.6 && apHiShut(pt, r, i))));
+// ---- WHAT IS SHUT. Barricades stand across: the ways you did not take, the way out of a stop till its fight is won, a wrong way's far end for good,
+// and the stairs at a leg's end till its guards are down. The river stands open to nobody until the bridge is mended.
+function apShuts(w) {
+  const Rf = w.rift, pt = Rf && Rf.pt, tr = Rf && Rf.tr; if (!pt || !tr) return []; const key = [pt.leg, pt.at, pt.pick[0], pt.fight, pt.over ? 1 : 0, pt.tried || '', tr.mended ? 1 : 0].join(); if (w.apSh && w.apSh.key === key) return w.apSh.L;
+  const L = [], F = TRAIL.forks[pt.leg], s = TRAIL.steps[pt.leg], B = TRAIL.bridge, got = pt.pick[0]; L.key = key;
+  if (F) F.forEach((q, i) => { if (got != null && got !== i) L.push(trShut(...q.lo)); if (!(got === i && pt.at > 0)) L.push(trShut(...q.hi)); });
+  if (s && !pt.over) L.push({ x0: s[0] - 1, x1: s[0], y: s[1] + 1 }); if (pt.leg === 4 && pt.fight) L.push({ x0: TRAIL.steps[3][0] - 1, x1: TRAIL.steps[3][0], y: TRAIL.steps[3][1] + 1 });
+  if (!tr.mended) for (let y = B.y - 1; y < B.y + B.h; y++) L.push({ x0: B.x - 1, x1: B.x + B.w, y, water: true });
+  const S = new Set(); for (const q of L) for (let x = q.x0; x <= q.x1; x++) S.add(q.y * TRAIL.W + x); w.apSh = { key, L, S }; return L;
 }
-const apPx = q => ({ x0: q.x0 * T, y0: q.y0 * T, x1: (q.x1 + 1) * T, y1: (q.y1 + 1) * T });
-// where this fight is: the room you chose, or the hall
-function apArea(w) { const pt = w.rift && w.rift.pt; if (!pt || !pt.fight) return null; if (pt.fight === 'hall') return apPx(AP.hall); const r = pt.at; return apPx(apRows(pt)[r].rooms[pt.pick[r]]); }
-const apInRoom = w => { const pt = w && w.rift && w.rift.pt; return !!pt && pt.fight === 'room'; };
-const apKindNow = (w, K) => { const pt = w && w.rift && w.rift.pt; return pt && pt.fight === 'room' && pt.do === 'elite' ? Object.assign({}, TOWER_KINDS.horde, { elite: 1, waves: 1 }) : pt && pt.fight === 'room' ? Object.assign({}, K, { waves: 1 }) : K; };
-// a spot for the next foe: in this room, not on top of you
-function apSpot(w, k) { const A = apArea(w); if (!A) return null; const p = w.player; for (let j = 0; j < 12; j++) { const x = rand(A.x0 + 14, A.x1 - 14), y = rand(A.y0 + 22, A.y1 - 8); if (k > 25 || Math.hypot(x - p.x, y - p.y) > 58) return { x, y }; } return { x: (A.x0 + A.x1) / 2, y: A.y0 + 26 }; }
+function apBarred(w, x, y) { if (w.abLook !== 'p' || !w.rift || !w.rift.pt) return false; const now = performance.now(); if (!w.apSh || now - (w.apShAt || 0) > 50) { apShuts(w); w.apShAt = now; } if (!w.apSh) return false; const S = w.apSh.S, ty = Math.floor(y / T) * TRAIL.W; return S.has(ty + Math.floor((x - 4) / T)) || S.has(ty + Math.floor((x + 4) / T)); }
+const apStop = (l, i) => TRAIL.forks[l][i], apIn = (o, x, y, k = 1) => ((x / T - o.x) / (o.rx * k)) ** 2 + ((y / T - o.y) / (o.ry * k)) ** 2 < 1;
+// a stop's own thing (statue, spring, chest) stands beside the road, on its outer side
+const apThing = (l, i, k) => { const q = apStop(l, i); if (k === 'spring') return apPond(l, i); return { x: (q.x + (q.x < 20 ? -2.6 : q.x > 40 ? 2.4 : -2.2)) * T, y: (q.y + 0.4) * T }; };
+// (a spring is wider: the spot of its stop with open ground all round, clear of the pines in front, and as little road under it as can be)
+function apPond(l, i) {
+  const key = [TRAIL.side, l, i].join(), H = apPond.kept || (apPond.kept = {}); if (H[key]) return H[key]; const M = trailMap(), q = apStop(l, i); let best = null;
+  for (let y = Math.floor(q.y - q.ry - 1); y <= q.y + q.ry + 1; y++) for (let x = Math.floor(q.x - q.rx - 1); x <= q.x + q.rx + 1; x++) { let shut = 0, road = 0; for (let j = -1; j <= 3; j++) for (let k = -3; k <= 3; k++) { const v = M.kind[(y + j) * M.w + x + k], out = Math.abs(k) === 3; if (out && (j < 0 || j > 1)) continue; if (v !== 1 && v !== 2) shut += out ? 0.4 : 1; else if (v === 2 && j < 2) road++; } const s = shut * 6 + road + Math.hypot(x - q.x, y - q.y) * 0.3; if (!best || s < best.s) best = { s, shut, x: x * T + 8, y: y * T + 8 }; }
+  return (H[key] = best);
+}
+// where this fight is: the stop you chose, the nook with the planks, or the leg's glade
+function apArea(w) { const Rf = w.rift, pt = Rf && Rf.pt; if (!pt || !pt.fight) return null; if (pt.fight === 'hall') return TRAIL.glades[pt.leg]; if (pt.fight === 'yard') return TRAIL.yard; if (pt.fight === 'nook') { const p = TRAIL.planks[Rf.tr.plank]; return { x: p[0], y: p[1], ...TRAIL.nook }; } return apStop(pt.leg, pt.pick[0]); }
+const apInRoom = w => { const pt = w && w.rift && w.rift.pt; return !!pt && (pt.fight === 'room' || pt.fight === 'nook' || pt.fight === 'yard'); };
+const apKindNow = (w, K) => { const pt = w && w.rift && w.rift.pt; if (pt && pt.fight === 'yard') return Object.assign({}, TOWER_KINDS.horde, { elite: 0, waves: 3, ms: 110 }); return pt && pt.fight === 'room' && pt.do === 'elite' ? Object.assign({}, TOWER_KINDS.horde, { elite: 1, waves: 1 }) : apInRoom(w) ? Object.assign({}, K, { waves: 1 }) : K; };
+// a spot for the next foe: on this ground, not on top of you
+function apSpot(w, k) { const A = apArea(w); if (!A) return null; const p = w.player; let at = null; for (let j = 0; j < 14; j++) { const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * 0.86; at = { x: (A.x + Math.cos(a) * A.rx * d) * T, y: (A.y + Math.sin(a) * A.ry * d) * T }; if (!w.blocked(at.x, at.y) && (k > 25 || Math.hypot(at.x - p.x, at.y - p.y) > 58)) return at; } return at; }
+
+// ---- THE GRAVEYARD (2026-12-28, the user: "i qant some areas that take you to a mass swarm of powerful zombies that spawn for 3 waves"): a way whose
+// gate takes everyone to the glade below the map; three waves, then back to where you stood. The zombie is the game's own, Zenonia 1's char/028, the
+// Twilight Grove's Guardian (the user: "one of the zone guardian is a zombie"), over the Desert Mummy's strength and blows. The name says which colour,
+// so a friend's game draws the same
+const ZOMB = { 'Pale Zombie': 0, 'Rotten Zombie': 1, 'Grave Zombie': 2, 'Zombie Brute': 1, 'Golden Zombie': 1 };
+function zombDress(a) { const k = ZOMB[a.label], B = D.monsters['028']; if (k == null || !B) return false; if (a.bank !== B) { a.bank = B; a.h = B.h; } a.pal = k; return true; }
+function apWarp(game, w, x, y) {
+  for (const a of w.actors) if (!a.dead && a.team === w.player.team) { let X = x, Y = y; if (a !== w.player) for (let j = 0; j < 10; j++) { const u = x + rand(-26, 26), v = y + rand(-8, 14); if (!w.blocked(u, v)) { X = u; Y = v; break; } } a.x = X; a.y = Y; a.vx = a.vy = 0; if (a.netGid && game.net) { const G = game.net.guests && game.net.guests[a.netGid]; if (G) { G.prj = (G.prj || 0) + 1; G.pAt = 0; } } }
+  w.player.steps = null; AB.fade = performance.now(); SFX.warp && SFX.warp();
+}
+{ const base = towerSpawn; towerSpawn = w => {
+  const Rf = w.rift, pt = Rf && Rf.pt; if (!pt || pt.fight !== 'yard' || !w.tplan) return base(w); const P = w.tplan, cast = P.cast, n = w.actors.length; P.cast = ['234']; let ok; try { ok = base(w); } finally { P.cast = cast; }
+  const m = ok && w.actors[n]; if (m && m.golden) { m.label = 'Golden Zombie'; zombDress(m); }
+  else if (m) { const big = Math.random() < 0.14; m.label = big ? 'Zombie Brute' : pick(['Pale Zombie', 'Rotten Zombie', 'Rotten Zombie', 'Grave Zombie']); m.maxHp = m.hp = Math.round(m.maxHp * AP.zombHp * (big ? 2 : 1)); m.atk *= AP.zombAtk; m.elite = null; m.eliteRoll = true; m.foeRole = null; m.passives = {}; m.shiny = false; if (big) { m.heavy = true; m.scale = (m.scale || 1) * 1.3; } zombDress(m); } return ok;
+}; }
+// WHAT IT GIVES FOR GOOD (the user: "i want the randomness to go up to 100 on this mode, all stats obtained are permanent make sure its mostly 1 - 3
+// increase on a random stat if heart of the goddess is unlocked it can also give random 1- 3 for that tree"): one roll for a graveyard cleared, kept
+// in pr.zg beside the points you spend (defs.js attrAll) and the Heart's own nodes (heart.js heartGift). Each friend there rolls for themself
+const ZGIFT = { odds: [[0.92, 1, 3], [0.06, 4, 10], [0.016, 11, 30], [0.0035, 31, 99], [0.0005, 100, 100]], heart: 1 / 3 };
+function zombRoll() { let r = Math.random(); for (const [p, a, b] of ZGIFT.odds) { if ((r -= p) < 0) return randi(a, b); } return randi(1, 3); }
+function zombGift(game) {
+  const pr = game.profile, Z = pr.zg || (pr.zg = {}), p = game.world && game.world.player, K = ATTR_K, full = { foc: attrAll(pr, 'foc') * K.foc >= FOCUS_CAP, dex: attrAll(pr, 'dex') * K.dex >= CRIT_CAP };   // (never a stat that is already full)
+  const A = pick(ATTRS.filter(q => !full[q.id])), n = zombRoll(); Z[A.id] = (Z[A.id] || 0) + n; const say = [[`${A.full.toUpperCase()} +${n}`, n >= 11 ? '#ffd23f' : '#b4ec8a', n >= 11 ? 16 : 12]];
+  game.toast(`+${n} ${A.full}, yours for good${n >= 31 ? '. That almost never happens' : ''}`, n >= 11 ? '#ffd23f' : '#b4ec8a');
+  if (heartCard(pr) && Math.random() < ZGIFT.heart) { const i = randi(0, HEART.branches.length - 1), k = randi(1, 3), B = HEART.branches[i]; Z.h = Z.h || HEART.branches.map(() => 0); Z.h[i] = (Z.h[i] || 0) + k; say.push([`${B.name.toUpperCase()} +${k}`, HEART.col, 11]); game.toast(`The Goddess’s Heart: +${k} node${k > 1 ? 's' : ''} on ${B.name}, for good`, HEART.col); }
+  if (p && game.refreshPlayer) game.refreshPlayer();
+  // (shown once the way back has faded in; the name first: a +number over the hero is hidden as healing, dmgfont.js dmgHush)
+  if (p) setTimeout(() => { const w = game.world, q = w && w.player; if (!q || game.profile !== pr) return; say.forEach(([t, c, z], i) => floatText(w, q.x, q.y - 60 - i * 16, t, c, z)); w.rings.push({ x: q.x, y: q.y, r: 34, t: 0, col: say[0][1] }); abChime(); }, 1000);
+  game.save(); return n;
+}
+{ const base = netDungeonPaid; netDungeonPaid = (game, v) => { if (v && v.kind === 'zgift') { zombGift(game); return; } return base(game, v); }; }
+const apSwarm = w => { const pt = w.rift && w.rift.pt; return pt && pt.fight === 'yard' ? AP.zombCap : 0; };
+// a zombie climbs up out of the ground, then the game draws it like any other monster
+{ const base = drawActor; drawActor = (a, now, ...r) => {
+  if (!a || a.kind !== 'monster' || !a.label || !zombDress(a)) return base(a, now, ...r);
+  if (a.zAt == null) a.zAt = now; const up = (now - a.zAt) / 520; if (up >= 1 || a.dead) return base(a, now, ...r);
+  ctx.save(); ctx.beginPath(); ctx.rect(a.x - 60, a.y - 110, 120, 113); ctx.clip(); ctx.translate(0, Math.round((1 - up) * 34 * (a.scale || 1))); try { base(a, now, ...r); } finally { ctx.restore(); }
+}; }
 
 // ---- WALKING
 const apHeroes = w => w.actors.filter(a => a.kind === 'player' && a.team === w.player.team && !a.dead);
-function apPull(game, w, hero, A) {   // (friends, dogs and summons come in with whoever steps in first, before the bars fall)
-  for (const a of w.actors) if (a !== hero && !a.dead && a.team === w.player.team && !(a.x > A.x0 && a.x < A.x1 && a.y > A.y0 && a.y < A.y1)) {
-    a.x = clamp(hero.x + rand(-20, 20), A.x0 + 10, A.x1 - 10); a.y = clamp(hero.y + rand(0, 8), A.y0 + 10, A.y1 - 4); a.vx = a.vy = 0; if (a.netGid && game.net) { const G = game.net.guests && game.net.guests[a.netGid]; if (G) { G.prj = (G.prj || 0) + 1; G.pAt = 0; } } }
+function apPull(game, w, hero, A) {   // (friends, dogs and summons come along with whoever gets there first)
+  for (const a of w.actors) if (a !== hero && !a.dead && a.team === w.player.team && !apIn(A, a.x, a.y, 1.15)) {
+    let x = hero.x, y = hero.y; for (let j = 0; j < 8; j++) { const X = hero.x + rand(-20, 20), Y = hero.y + rand(-6, 10); if (!w.blocked(X, Y)) { x = X; y = Y; break; } }
+    a.x = x; a.y = y; a.vx = a.vy = 0; if (a.netGid && game.net) { const G = game.net.guests && game.net.guests[a.netGid]; if (G) { G.prj = (G.prj || 0) + 1; G.pAt = 0; } } }
 }
 function apFight(w, where, n, what) { const Rf = w.rift, pt = Rf.pt; pt.fight = where; pt.do = what || ''; Rf.left = Math.max(0, Math.round(n)); Rf.total = null; Rf.wave = 0; Rf.waveLeft = 0; Rf.spawnT = 350; }
-function apTake(game, w, r, i, hero) {
-  const Rf = w.rift, pt = Rf.pt, q = apRows(pt)[r].rooms[i], A = apPx(q), o = pt.row[r][i], cx = (A.x0 + A.x1) / 2, cy = (A.y0 + A.y1) / 2, more = 1 + 0.5 * netDunHere(game).length; pt.pick[r] = i; apPull(game, w, hero, A); try { SFX.open && SFX.open(); } catch (e) {}
+const apOpenSound = () => { try { SFX.open && SFX.open(); } catch (e) {} };
+function apTake(game, w, i, hero) {
+  const Rf = w.rift, pt = Rf.pt, q = apStop(pt.leg, i), o = pt.row[0][i], cx = q.x * T, cy = q.y * T, more = 1 + 0.5 * netDunHere(game).length; pt.pick[0] = i; apPull(game, w, hero, q); apOpenSound();
   if (o.k === 'foes') apFight(w, 'room', Math.max(4, pt.n * AP.room), 'foes');
   else if (o.k === 'elite') apFight(w, 'room', AP.elites * more, 'elite');
   else if (o.k === 'gold') { apFight(w, 'room', 3 * more, 'foes'); const m = makeMonster(pick(w.tplan.cast), towerRank(Rf.floor), cx, cy - 20), k = 1 + Rf.floor * TOWER.hpStep; m.maxHp = m.hp = Math.round(m.maxHp * k); m.atk *= 1 + Rf.floor * TOWER.atkStep; towerGild(w, m); m.home = { x: cx, y: cy - 20 }; m.aggro = true; w.actors.push(m); }
-  else if (o.k === 'wrong') { apFight(w, 'room', 0, 'wrong'); apOther(game, w, cx, cy - 26); }
-  else { if (o.k === 'bless') { Rf.sh = 1; Rf.sa = { x: cx, y: cy }; Rf.offer = null; } pt.at = r + 1; apRowDone(w); }
+  else if (o.k === 'zomb') { apWarp(game, w, TRAIL.yard.x * T, (TRAIL.yard.y + 1) * T); apFight(w, 'yard', AP.zombN * 3 * more, 'zomb'); Rf.spawnT = 1100; game.toast('THE GRAVEYARD · they come in three waves', '#b4ec8a'); }
+  else if (o.k === 'wrong') { apFight(w, 'room', 0, 'wrong'); apOther(game, w, cx, cy - 20); }
+  else { if (o.k === 'bless') { Rf.sh = 1; Rf.sa = apThing(pt.leg, i); Rf.offer = null; } pt.at = 1; apRowDone(w); }
 }
 const apRowDone = w => { const pt = w.rift.pt; pt.fight = null; pt.do = ''; w.rift.left = 0; w.rift.waveLeft = 0; };
 // THE OTHER YOU: your hero in shadow, with three times your health, attack and defence (never less health than a Warden of this floor) and your cards
-function apOther(game, w, x, y) {
+function apOther(game, w, x, y) {   // (rgHp: a regression's doubled foes leave it alone, it is three times you already)
   const p = w.player, pr = game.profile, Rf = w.rift, f = Rf.floor, sp = pick(w.tplan.cast), m = makeMonster(sp, towerRank(f), x, y), warden = Math.max(...w.tplan.cast.map(id => SPECIES[id].hp)) * (1 + f * TOWER.hpStep) * TOWER.bossHp;
   const name = `The Other ${(typeof rkName === 'function' && rkName(pr)) || 'You'}`; m.elite = null; m.eliteRoll = true; m.foeRole = null; m.passives = {};
-  m.maxHp = m.hp = Math.round(Math.max(p.maxHp * AP.other, warden)); m.atk = p.atk * AP.other; m.def = (p.def || 0) * AP.other; Object.assign(m, { boss: true, other: true, heavy: true, shiny: false, scale: TOWER.bossScale, label: name, h: 30, home: { x, y }, dir: 2, aggro: true });
+  m.maxHp = m.hp = Math.round(Math.max(p.maxHp * AP.other, warden)); m.atk = p.atk * AP.other; m.def = (p.def || 0) * AP.other; Object.assign(m, { rgHp: 1, boss: true, other: true, heavy: true, shiny: false, scale: TOWER.bossScale, label: name, h: 30, home: { x, y }, dir: 2, aggro: true });
   let L = []; try { L = rkCardsNow(pr).flatMap(q => (Array.isArray(q.f) ? q.f : [q])).filter(q => q && SPECIES[q.s] && SPECIES[q.s].spell).slice(0, 2).map(q => ({ sp: q.s, tier: clamp(q.t | 0, 0, 9) })); } catch (e) {} abBossCards(m, L); m.label = name; if (m.ai) m.ai.cast = rand(3000, 4500);
   const look = Object.assign({}, pr.look || {}); delete look.name; delete look.title; Rf.other = { name, cls: pr.cls, look }; w.actors.push(m); w.rings.push({ x, y, r: 34, t: 0, col: '#8a6ad8' }); game.toast('The wrong way. It looks like you, and it is three times as strong', '#c8a0ff');
 }
@@ -224,63 +273,109 @@ function apOther(game, w, x, y) {
 }; }
 // one tick of the walk; false: a fight is on, and tower.js runs it
 function apStep(game, w, dt) {
-  const Rf = w.rift, pt = Rf.pt; if (!pt) return false; if (pt.n == null) { pt.n = Rf.left; Rf.left = 0; } Rf.t = (Rf.t || 0) + dt; apRooms(game, w, dt); if (pt.fight || Rf.gap > 0) return false; if (pt.over) return true;
-  const R = apRows(pt), H = apHeroes(w);
-  if (pt.at >= R.length) { const h = H.find(a => a.y < AP.hall.y1 * T); if (h) { const A = apPx(AP.hall), B = towerBoss(Rf.floor); apPull(game, w, h, A); apFight(w, 'hall', B ? pt.n : Math.max(4, pt.n * AP.hallShare), 'hall'); try { SFX.open && SFX.open(); } catch (e) {} } return true; }
-  if (pt.pick[pt.at] == null) for (const h of H) { const i = R[pt.at].rooms.findIndex(q => h.x > q.x0 * T && h.x < (q.x1 + 1) * T && h.y > q.y0 * T && h.y < q.y1 * T); if (i >= 0) { apTake(game, w, pt.at, i, h); break; } }
+  const Rf = w.rift, pt = Rf.pt, tr = Rf.tr; if (!pt || !tr) return false; if (pt.n == null) { pt.n = Rf.left; Rf.left = 0; } Rf.t = (Rf.t || 0) + dt; apRooms(game, w, dt); if (pt.fight || Rf.gap > 0) return false; if (pt.over) return true;
+  const H = apHeroes(w), L = pt.row[0], B = TRAIL.bridge;
+  if (pt.leg === 2 && !tr.mended) {   // the bridge: its planks, a few foes round them, and back
+    const P = TRAIL.planks[tr.plank], h = !tr.got && H.find(a => Math.hypot(a.x - P[0] * T, (a.y - P[1] * T) * 1.3) < 26); if (h) { tr.got = true; apChimeUp(w, P[0] * T, P[1] * T, 'THE PLANKS', '#ffd9a0'); apFight(w, 'nook', 4 * (1 + 0.5 * netDunHere(game).length), 'foes'); return true; }
+    if (tr.got && H.some(a => Math.abs(a.x - (B.x + B.w / 2) * T) < 40 && Math.abs(a.y - (B.y + B.h + 0.8) * T) < 26)) { tr.mended = true; tr.mendT = 0; apChimeUp(w, (B.x + B.w / 2) * T, (B.y + B.h) * T, 'THE BRIDGE IS MENDED', '#ffe9c0'); apOpenSound(); game.save(); }
+    return true;
+  }
+  if (L && pt.at === 0) { if (pt.pick[0] == null) for (const h of H) { const i = L.findIndex((o, j) => j !== pt.tried && apIn(apStop(pt.leg, j), h.x, h.y, 0.92)); if (i >= 0) { apTake(game, w, i, h); break; } } return true; }
+  const G = TRAIL.glades[pt.leg], h = H.find(a => apIn(G, a.x, a.y, 0.8)); if (h) { apPull(game, w, h, G); apFight(w, 'hall', towerBoss(Rf.floor) ? pt.n : Math.max(4, pt.n * AP.hallShare), 'hall'); apOpenSound(); }
   return true;
 }
-// a fight is won: a room opens its way out, the hall ends the floor (true: it was a room)
-function apWon(game, w) { const pt = w.rift.pt; if (!pt || pt.fight !== 'room') { if (pt) { pt.fight = null; pt.over = true; } return false; } pt.at++; apRowDone(w); try { SFX.open && SFX.open(); } catch (e) {} game.save(); return true; }
-// what the kind rooms do while you stand in them
+function apChimeUp(w, x, y, s, col) { floatText(w, x, y - 30, s, col, 9); w.rings.push({ x, y, r: 26, t: 0, col }); abChime(); }
+// a fight is won: a stop opens its way on, the glade ends the floor (true: it was not the glade)
+function apWon(game, w) {
+  const pt = w.rift.pt; if (!pt || !apInRoom(w)) { if (pt) { pt.fight = null; pt.over = true; } return false; } const nook = pt.fight === 'nook', yard = pt.fight === 'yard', wrong = pt.do === 'wrong';
+  if (wrong) { pt.tried = pt.pick[0]; pt.pick[0] = null; pt.au = null; game.toast('It is gone. This way leads nowhere: go back and take another', '#c8a0ff'); } else if (!nook) pt.at = 1;   // (a wrong way has no way on)
+  if (yard) { const q = apStop(pt.leg, pt.pick[0]); apWarp(game, w, q.x * T, q.y * T); apShards(game, w, AP.zombPay, q.x * T, q.y * T); zombGift(game); for (const G of netDunHere(game)) G.rw.push({ n: ++G.rwSeq, k: 'dungeon', v: { kind: 'zgift' } }); }
+  apRowDone(w); apOpenSound(); game.save(); return true;
+}
+function apShards(game, w, n, x, y) { n = Math.round(n * abMul(w.rift.floor) * (abHas(w, 'twin') ? 2 : 1)); const Rf = w.rift; abGain(game, n); Rf.shF = (Rf.shF || 0) + n; Rf.shAll = (Rf.shAll || 0) + n; for (const G of netDunHere(game)) G.rw.push({ n: ++G.rwSeq, k: 'dungeon', v: { kind: 'absh', n } }); abFly(w, { x, y }, 7); floatText(w, x, y - 34, `+${n} SHARDS`, '#e0c8ff', 9); abChime(); }
+// everything you have chosen on this walk: [{ l, i, o }]
+const apChosen = Rf => { const pt = Rf.pt, L = (Rf.tr && Rf.tr.old) || []; return pt.row[0] && pt.pick[0] != null ? [...L, { l: pt.leg, i: pt.pick[0], o: pt.row[0][pt.pick[0]] }] : L; };
+// what the kind stops do while you stand by them, and the hidden chest
 function apRooms(game, w, dt) {
-  const Rf = w.rift, pt = Rf.pt, R = apRows(pt);
-  pt.row.forEach((L, r) => { const i = pt.pick[r]; if (i == null) return; const o = L[i], q = R[r].rooms[i], cx = q.c * T, cy = (q.y0 + q.y1 + 1) / 2 * T;
-    if (o.k === 'spring' && !o.done) for (const h of apHeroes(w)) if (Math.hypot(h.x - cx, (h.y - cy) * 1.6) < 62) { h.hp = Math.min(h.maxHp, h.hp + h.maxHp * AP.spring * dt / 1000); if (h.maxMp) h.mp = Math.min(h.maxMp, h.mp + h.maxMp * AP.spring * dt / 1000); }
-    if (o.k === 'cache' && !o.done && apHeroes(w).some(h => Math.hypot(h.x - cx, h.y - cy) < 34)) { o.done = 1; const n = AP.cache * abMul(Rf.floor) * (abHas(w, 'twin') ? 2 : 1); abGain(game, n); Rf.shF = (Rf.shF || 0) + n; Rf.shAll = (Rf.shAll || 0) + n; for (const G of netDunHere(game)) G.rw.push({ n: ++G.rwSeq, k: 'dungeon', v: { kind: 'absh', n } }); abFly(w, { x: cx, y: cy }, 7); floatText(w, cx, cy - 34, `+${n} SHARDS`, '#e0c8ff', 9); abChime(); }
-  });
-  if (Rf.sh && Rf.sa) for (const p of apHeroes(w)) { const dx = p.x - Rf.sa.x, dy = (p.y - Rf.sa.y + 3) * 1.7, d = Math.hypot(dx, dy); if (d < 20) { const k = 20 / (d || 1); p.x = Rf.sa.x + (d ? dx : 0) * k; p.y = Rf.sa.y - 3 + (d ? dy : 1) * k / 1.7; } }
+  const Rf = w.rift, tr = Rf.tr, H = apHeroes(w); if (tr.mended && tr.mendT != null && tr.mendT < 900) tr.mendT += dt;
+  for (const { l, i, o } of apChosen(Rf)) { const q = apThing(l, i, o.k);
+    if (o.k === 'spring') for (const h of H) if (Math.hypot(h.x - q.x, (h.y - q.y) * 1.6) < 66) { h.hp = Math.min(h.maxHp, h.hp + h.maxHp * AP.spring * dt / 1000); if (h.maxMp) h.mp = Math.min(h.maxMp, h.mp + h.maxMp * AP.spring * dt / 1000); }
+    if (o.k === 'cache' && !o.done && H.some(h => Math.hypot(h.x - q.x, h.y - q.y) < 34)) { o.done = 1; apShards(game, w, AP.cache, q.x, q.y); }
+  }
+  if (!tr.open) { const c = TRAIL.chests[tr.chest]; if (H.some(h => Math.hypot(h.x - c[0] * T, h.y - c[1] * T) < 26)) { tr.open = true; apShards(game, w, AP.hidden, c[0] * T, c[1] * T); game.toast('A hidden chest. Odo must have missed it', '#ffd27a'); } }
+  if (Rf.sh && Rf.sa) for (const p of H) { const dx = p.x - Rf.sa.x, dy = (p.y - Rf.sa.y + 3) * 1.7, d = Math.hypot(dx, dy); if (d < 20) { const k = 20 / (d || 1), X = Rf.sa.x + (d ? dx : 0) * k, Y = Rf.sa.y - 3 + (d ? dy : 1) * k / 1.7; if (!w.blocked(X, Y)) { p.x = X; p.y = Y; } } }
   if (Rf.sh === 1 && Rf.sa && typeof AUTO === 'object' && AUTO.on && !game.menu && Math.hypot(w.player.x - Rf.sa.x, w.player.y - Rf.sa.y) < AB.reach) abBless(game, w, pick(Rf.offer || abOffer(w)));
 }
 // ---- AUTO walks it too: a blessing, shards or a spring when there is one, else a fight; it reads Odo's note four times in five
-function apAutoPick(w, r) {
-  const pt = w.rift.pt, L = pt.row[r]; pt.au = pt.au || []; if (pt.au[r] != null) return pt.au[r]; const hurt = w.player.hp < w.player.maxHp * 0.6, wise = Math.random() < 0.8;
-  const v = o => { const k = o.k === 'wrong' ? (wise ? 'no' : o.as) : o.k; return ({ no: -9, spring: hurt ? 9 : 1, bless: 5, cache: 4, elite: hurt ? 0 : 3, foes: 2, gold: hurt ? -1 : 2.5 })[k] + Math.random() * 2; };
-  return (pt.au[r] = L.map((o, i) => [v(o), i]).sort((a, b) => b[0] - a[0])[0][1]);
+function apAutoPick(w) {
+  const pt = w.rift.pt, L = pt.row[0]; if (pt.au != null) return pt.au; const hurt = w.player.hp < w.player.maxHp * 0.6, wise = Math.random() < 0.8;
+  const v = (o, i) => { if (i === pt.tried) return -99; const k = o.k === 'wrong' ? (wise ? 'no' : o.as) : o.k; return ({ no: -9, spring: hurt ? 9 : 1, bless: 5, cache: 4, elite: hurt ? 0 : 3, foes: 2, gold: hurt ? -1 : 2.5, zomb: hurt ? -1 : 2.6 })[k] + Math.random() * 2; };
+  return (pt.au = L.map((o, i) => [v(o, i), i]).sort((a, b) => b[0] - a[0])[0][1]);
 }
 { const base = autoRoam; autoRoam = (w, p, dt) => {
-  const Rf = w.rift, pt = Rf && Rf.pt; if (!pt || Rf.ph || pt.fight || pt.over || w.abLook !== 'p') return base(w, p, dt); const R = apRows(pt), r = pt.at; let G;
-  if (r > 0) { const o = pt.row[r - 1][pt.pick[r - 1]], q = R[r - 1].rooms[pt.pick[r - 1]], c = { x: q.c * T, y: (q.y0 + q.y1 + 1) / 2 * T }; if ((o.k === 'cache' && !o.done) || (o.k === 'bless' && Rf.sh === 1)) G = { x: c.x, y: c.y + 26 }; else if (o.k === 'spring' && p.hp < p.maxHp * 0.95) { if (Math.hypot(p.x - c.x, p.y - c.y) < 40) return null; G = c; } }
-  if (!G) { const q = r < R.length ? R[r].rooms[apAutoPick(w, r)] : null; G = q ? { x: q.c * T, y: (q.y1 - 2) * T } : { x: AP.W * T / 2, y: (AP.hall.y1 - 3) * T }; }
+  const Rf = w.rift, pt = Rf && Rf.pt, tr = Rf && Rf.tr; if (!pt || !tr || Rf.ph || pt.fight || (pt.over && pt.leg === 4) || w.abLook !== 'p') return base(w, p, dt); if (pt.over) { const q = TRAIL.begin[pt.leg + 1]; return invPathDir(w, p, { x: q[0] * T, y: q[1] * T }, AUTO.R.D); } const B = TRAIL.bridge, L = pt.row[0], at = (x, y) => ({ x: x * T, y: y * T }); let G;
+  if (pt.leg === 2 && !tr.mended) G = tr.got ? at(B.x + B.w / 2, B.y + B.h + 0.7) : at(...TRAIL.planks[tr.plank]);
+  if (!G && L && pt.pick[0] != null) { const o = L[pt.pick[0]], c = apThing(pt.leg, pt.pick[0], o.k); if ((o.k === 'cache' && !o.done) || (o.k === 'bless' && Rf.sh === 1)) G = { x: c.x, y: c.y + 20 }; else if (o.k === 'spring' && p.hp < p.maxHp * 0.95) { G = { x: c.x + (c.x < 640 && c.x > 320 ? 34 : c.x < 320 ? 34 : -34), y: c.y }; if (Math.hypot(p.x - c.x, (p.y - c.y) * 1.6) < 50) return null; } }
+  if (!G) { const q = L && pt.at === 0 ? apStop(pt.leg, apAutoPick(w)) : TRAIL.glades[pt.leg]; G = at(q.x, q.y); }
   return invPathDir(w, p, G, AUTO.R.D);
 }; }
 
-// ---- WHAT YOU SEE: the bars, a lamp by each way, what stands in the rooms, and each path's sign
+// ---- WHAT YOU SEE: barricades, a fire by each way, what stands at the stops, the bridge, Odo's camp and each path's sign
 function apLamp(x, y, lit, now) {
-  const r = objRec('020', lit ? Math.floor(now / 160) % 3 : 0) || objRec('020', 0); if (!r) return; swShade(x, y - 1, 8, 3);
+  const r = objRec('020', lit ? 1 + Math.floor(now / 160) % 3 : 0) || objRec('020', 0); if (!r) return; swShade(x, y - 1, 8, 3);
   const cut = lit ? 0 : Math.round(r[3] * 0.52); ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(img(D.objects.img), r[0], r[1] + cut, r[2], r[3] - cut, Math.round(x - r[2] / 2), Math.round(y - r[3] + cut), r[2], r[3] - cut); ctx.restore();
 }
-function apBars(cx, y) {   // (iron bars across a way, in whole pixels, in the hall's dark stone colours)
-  const x0 = cx * T - 32, h = 34; for (let i = 0; i < 8; i++) { const x = x0 + 3 + i * 8; ctx.fillStyle = '#0c0a14'; ctx.fillRect(x - 1, y - h - 1, 5, h + 1); ctx.fillStyle = '#4a4660'; ctx.fillRect(x, y - h, 3, h); ctx.fillStyle = '#8e88ac'; ctx.fillRect(x, y - h, 1, h - 1); ctx.fillStyle = '#0c0a14'; ctx.fillRect(x, y - h - 3, 3, 3); ctx.fillStyle = '#8e88ac'; ctx.fillRect(x + 1, y - h - 2, 1, 2); }
-  for (const yy of [y - h + 6, y - 9]) { ctx.fillStyle = '#0c0a14'; ctx.fillRect(x0, yy - 1, 64, 5); ctx.fillStyle = '#5a5674'; ctx.fillRect(x0, yy, 64, 3); ctx.fillStyle = '#9a94b8'; ctx.fillRect(x0, yy, 64, 1); }
+function apBars(q, col) {   // (the game's own spiked barricade, as many as the way is wide)
+  const P = trObj('294', 0, col); if (!P) return; const x0 = q.x0 * T, W = (q.x1 - q.x0 + 1) * T, n = Math.max(1, Math.round(W / (P.w - 6))), y = (q.y + 1) * T - P.h; for (let i = 0; i < n; i++) ctx.drawImage(P.c, Math.round(x0 + W * (i + 0.5) / n - P.w / 2), y);
+}
+// the bridge: the game's own plank bridge turned to run north; two stubs until it is mended
+function apBridge(col, k) {
+  const B = TRAIL.bridge, r = objRec('070', 0), P = trObj('070', 0, col); if (!P || !r) return; const key = 'br' + col; let c = TRAIL.pine[key]; const len = (B.h + 1) * T;
+  if (!c) { c = document.createElement('canvas'); c.width = P.h; c.height = len; const g = c.getContext('2d'); g.translate(0, len); g.rotate(-Math.PI / 2); g.imageSmoothingEnabled = false; g.drawImage(P.c, 0, 0); if (P.w < len) g.drawImage(P.c, P.w - 8, 0); TRAIL.pine[key] = c; }
+  const x = Math.round((B.x + B.w / 2) * T - c.width / 2), y = B.y * T - 8, put = (a, b) => { if (b > a) ctx.drawImage(c, 0, a, c.width, b - a, x, y + a, c.width, b - a); }; if (k >= 1) { put(0, len); return; } const e = 20; put(0, e); put(len - e - Math.floor((len - e * 2) * k / 8) * 8, len);
+}
+const AP_ODO = 'z105';
+// THE RED GATE (2026-12-28, the user: "foesnt this game have cool looking red doors cant we use that and edit it how we want"; the invaders' door was
+// "not the red door i had in mind", then "BUILD IT: B"): the game's own carved gate (object 244, the Teleporter's, evilgate.js) in deep red. A slow
+// ember whirl turns in its doorway while it still leads somewhere; once used, and behind you in the graveyard, the doorway is dark
+const APRD = { ramp: ['#2a080c', '#5c0e14', '#92181c', '#c62c26', '#ec6040', '#ffb478', '#ffe8be'], whirl: ['#1a0406', '#c83020', '#ff8a4a', '#ffe0b0'], c: null };
+function apRedArt() {
+  if (APRD.c) return APRD.c; const A = evilDoorArt(); if (!A) return null; const make = () => { const c = document.createElement('canvas'); c.width = A.w; c.height = A.h; return c; }, c = make(), g = c.getContext('2d'); g.drawImage(A.frame, 0, 0);
+  const I = g.getImageData(0, 0, A.w, A.h), d = I.data, to = APRD.ramp.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)));
+  for (let k = 0; k < d.length; k += 4) if (d[k + 3]) { const L = (d[k] * 0.3 + d[k + 1] * 0.59 + d[k + 2] * 0.11) / 255; if (L >= 0.08) [d[k], d[k + 1], d[k + 2]] = to[Math.min(6, Math.floor(L * 7.6))]; }
+  g.putImageData(I, 0, 0); return (APRD.c = { frame: c, mask: A.mask, whirl: make(), w: A.w, h: A.h });
+}
+function apRedDoor(x, y, live, now) {
+  const A = apRedArt(); if (!A) { swObj('016', 1, x, y, 1, 1); return; } const X = Math.round(x - A.w / 2), Y = Math.round(y - A.h); swShade(x, y - 1, 26, 6); ctx.drawImage(A.frame, X, Y); if (!live) return;
+  const q = A.whirl.getContext('2d'), cx = A.w / 2, cy = A.h * 0.62, C = APRD.whirl; q.globalCompositeOperation = 'source-over'; q.globalAlpha = 1; q.fillStyle = C[0]; q.fillRect(0, 0, A.w, A.h);
+  for (let n = 0; n < 90; n++) { const t = n / 90, a = t * Math.PI * 5 - now / 900 + (n % 2) * Math.PI, r = 2 + t * 22; q.globalAlpha = 0.85 - t * 0.55; q.fillStyle = C[n % 2 ? 2 : 1]; q.fillRect(Math.round(cx + Math.cos(a) * r), Math.round(cy + Math.sin(a) * r * 0.8), 1, 1); }
+  q.globalAlpha = 1; q.fillStyle = C[3]; q.fillRect(Math.round(cx) - 1, Math.round(cy) - 1, 2, 2); q.globalCompositeOperation = 'destination-in'; q.drawImage(A.mask, 0, 0); ctx.drawImage(A.whirl, X, Y);
 }
 function apItems(w, now, items) {
-  const Rf = w.rift, pt = Rf.pt; if (!pt || w.abLook !== 'p') return; const R = apRows(pt), p = w.player;
-  R.forEach((Q, r) => Q.rooms.forEach((q, i) => {
-    const o = pt.row[r][i], took = pt.pick[r] === i, look = o.k === 'wrong' ? (pt.pick[r] === i ? '' : o.as) : o.k, cx = q.c * T, cy = (q.y0 + q.y1 + 1) / 2 * T, yL = (q.y1 + 3) * T - 2, yH = q.y0 * T - 1, lit = !(o.k === 'wrong' && Rf.floor <= AP.lampTill), ly = Q.L.y0 * T + 12;
-    if (Math.abs(cy - p.y) > 420) return;
-    if (apLoShut(pt, r)) items.push({ y: yL, draw: () => apBars(q.c, yL) }); if (apHiShut(pt, r, i)) items.push({ y: yH, draw: () => apBars(q.c, yH) });
-    items.push({ y: ly, draw: () => apLamp(cx + 42, ly, lit, now) }); if (lit) swGlow(w, cx + 42, ly - 20, 46, '#ffb860', 0.16);
-    if (look === 'bless' && !(took && Rf.sh)) items.push({ y: cy, draw: () => { swShade(cx, cy - 2, 17, 6); swObj('039', 0, cx, cy, 0.62, 1); } });
-    if (look === 'spring') items.push({ y: cy - 40, draw: () => drawSpringPond({ x: cx, y: cy, t: 1e6, dur: 1e9 }, now) });
-    if (look === 'cache') items.push({ y: cy, draw: () => { swShade(cx, cy - 1, 11, 4); swObj('003', o.done ? 1 : 0, cx, cy, 1.4, 1); } });
-    if (r === pt.at && pt.pick[r] == null && !pt.fight) { const K = AP_KIND[o.k === 'wrong' ? o.as : o.k]; items.push({ y: Q.L.y0 * T, draw: () => worldTagLate(w, [[K[0], K[2], 8.5], [K[1], '#e8e0f8', 7]], cx, Q.L.y0 * T - 22) }); }
-  }));
+  const Rf = w.rift, pt = Rf.pt, tr = Rf.tr; if (!pt || !tr || w.abLook !== 'p') return; const p = w.player, col = w.apCol, near = (x, y, r = 420) => Math.abs(x - p.x) < r + 60 && Math.abs(y - p.y) < r, F = TRAIL.forks[pt.leg], B = TRAIL.bridge, bx = (B.x + B.w / 2) * T;
+  for (const q of apShuts(w)) if (!q.water && near(q.x0 * T, q.y * T)) items.push({ y: (q.y + 1) * T - 3, draw: () => apBars(q, col) });
+  const thing = (k, x, y, done, gone) => { if (!near(x, y)) return;
+    if (k === 'bless' && !gone) items.push({ y, draw: () => { swShade(x, y - 2, 17, 6); swObj('039', 0, x, y, 0.62, 1); } });
+    if (k === 'spring') items.push({ y: y - 40, draw: () => drawSpringPond({ x, y, t: 1e6, dur: 1e9 }, now) });
+    if (k === 'zomb') items.push({ y, draw: () => { apRedDoor(x, y, !done, now); swObj('285', 0, x - 33, y + 2, 1, 1); } });
+    if (k === 'cache') items.push({ y, draw: () => { swShade(x, y - 1, 11, 4); swObj('003', done ? 1 : 0, x, y, 1.4, 1); } }); };
+  if (pt.fight === 'yard') { const x = TRAIL.yard.x * T, y = 153.6 * T; items.push({ y, draw: () => apRedDoor(x, y, false, now) }); }   // (the gate you came in by, dark behind you until the last wave is down)
+  for (const { l, i, o } of apChosen(Rf)) { const q = apThing(l, i, o.k); thing(o.k, q.x, q.y, o.done || o.k === 'zomb', Rf.sa && Rf.sh && Math.hypot(Rf.sa.x - q.x, Rf.sa.y - q.y) < 2); }
+  if (F && pt.pick[0] == null && !pt.fight) F.forEach((q, i) => { const o = pt.row[0][i], S = trShut(...q.lo), cx = (S.x0 + S.x1 + 1) / 2 * T, cy = (S.y + 1) * T, lit = !(o.k === 'wrong' && Rf.floor <= AP.lampTill), t = apThing(pt.leg, i, o.k === 'wrong' ? o.as : o.k); if (i === pt.tried || !near(cx, cy)) return;
+    thing(o.k === 'wrong' ? o.as : o.k, t.x, t.y); const lx = q.x > TRAIL.W * 0.6 ? S.x0 * T + 10 : S.x1 * T + 6; items.push({ y: cy, draw: () => apLamp(lx, cy, lit, now) }); if (lit) swGlow(w, lx, cy - 8, 50, '#ffb860', 0.2);
+    const K = AP_KIND[o.k === 'wrong' ? o.as : o.k]; if (!(pt.leg === 2 && !tr.mended)) items.push({ y: cy + 200, draw: () => worldTagLate(w, [[K[0], K[2], 8.5], [K[1], '#e8e0f8', 7]], cx, cy - 34) }); });
+  if (near(bx, B.y * T)) { const k = tr.mended ? (tr.mendT == null ? 1 : Math.min(1, tr.mendT / 900)) : 0; items.push({ y: -1e6, draw: () => apBridge(col, k) });
+    if (pt.leg === 2 && !tr.mended && !pt.fight) items.push({ y: 1e6, draw: () => worldTagLate(w, tr.got ? [['LAY THE PLANKS HERE', '#ffd9a0', 8.5]] : [['THE BRIDGE IS OUT', '#ffffff', 8.5], ['its planks are somewhere near', '#ffd9a0', 7]], bx, (B.y + B.h) * T - 12) }); }
+  if (!tr.got && pt.leg <= 2) { const q = TRAIL.planks[tr.plank], x = q[0] * T, y = q[1] * T; if (near(x, y)) { items.push({ y, draw: () => { swShade(x, y - 1, 12, 4); swObj('046', 11, x, y, 1, 1); if (pt.leg === 2) apTwinkle(x, y - 8, now); } }); } }
+  { const c = TRAIL.chests[tr.chest], x = c[0] * T, y = c[1] * T; if (near(x, y)) items.push({ y, draw: () => { swShade(x, y - 1, 11, 4); swObj('003', tr.open ? 1 : 0, x, y, 1.2, 1); if (!tr.open) apTwinkle(x, y - 12, now); } }); }
+  { const f = trailMap().props.find(q => q[5] === 'fire'), x = f[2] * T, y = f[3] * T; if (near(x, y)) { items.push({ y, draw: () => apLamp(x, y, true, now) }); swGlow(w, x, y - 6, 70, '#ffb050', 0.26);
+    const ox = x + 26, oy = y - 12, N = D.npcs[AP_ODO]; if (N) items.push({ y: oy, draw: () => { swShade(ox, oy, 10, 4); const L = N.anims.idle[2] || N.anims.idle[0]; drawBankFrameF(N, L[Math.floor(now / 300) % L.length], ox, oy, { pal: 0 }); if (pt.leg === 0 && pt.pick[0] == null) worldTagLate(w, [['Odo', '#ffcf80', 8]], ox, oy - 44); } }); } }
 }
+function apTwinkle(x, y, now) { const k = (now % 1800) / 1800; if (k > 0.35) return; const s = Math.sin(k / 0.35 * Math.PI) * 4; ctx.save(); ctx.globalAlpha = Math.min(1, s / 2.5); ctx.fillStyle = '#fff6d0'; const r = Math.round(s); x = Math.round(x + 6); y = Math.round(y - 4); ctx.fillRect(x - r, y, r * 2 + 1, 1); ctx.fillRect(x, y - r, 1, r * 2 + 1); ctx.restore(); }
 { const base = drawSideShrines; drawSideShrines = (w, now, items) => { const r = base(w, now, items); if (abIn(w)) try { apItems(w, now, items); } catch (e) { if (!AP.warned) { AP.warned = true; AB.err = String(e && e.stack || e); console.warn('abyss path', e); } } return r; }; }
 // Odo's note, a dark slip low on the screen while you walk (under the hero, clear of the paths' signs)
 { const base = abOverlay; abOverlay = (w, now) => {
-  base(w, now); const Rf = w.rift, s = Rf && w.abLook === 'p' && !w.player.dead ? apNote(Rf) : ''; const N = AP.note || (AP.note = {}); if (N.s !== s) { N.s = s; N.at = performance.now(); N.L = s ? wrap(s, 268, 8.5) : []; } if (!s) return;
+  base(w, now); const Rf = w.rift, s = Rf && w.abLook === 'p' && !w.player.dead && !(window.GAME && GAME.menu) ? apNote(Rf) : ''; const N = AP.note || (AP.note = {}); if (N.s !== s) { N.s = s; N.at = performance.now(); N.L = s ? wrap(s, 268, 8.5) : []; } if (!s) return;
   const a = Math.min(1, (performance.now() - N.at) / 500), h = 15 + N.L.length * 11, y = 277 - h, W = Math.max(90, ...N.L.map(q => textW(q, 8.5))) + 22; ctx.save(); ctx.globalAlpha = a;
   ctx.fillStyle = 'rgba(20,14,30,0.9)'; rrect(ctx, VW / 2 - W / 2, y, W, h, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,208,120,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, VW / 2 - W / 2 + 0.4, y + 0.4, W - 0.8, h - 0.8, 4); ctx.stroke();
   text('Odo’s note', VW / 2, y + 7, '#ffcf80', 7); N.L.forEach((q, i) => text(q, VW / 2, y + 18 + i * 11, '#fff6e4', 8.5)); ctx.restore();

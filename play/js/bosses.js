@@ -246,7 +246,7 @@ function drawBossFx(w, now) {
     }
     // the unseen: only its eyes show while it is faded; the frost shield as a ring of ice
     if (a.fadeT > 0 && !a.dead) { const ey = a.y - (a.h || 26) * (a.scale || 1) * 0.75; ctx.fillStyle = '#ff3a3a'; ctx.fillRect(a.x - 5, ey, 3, 2); ctx.fillRect(a.x + 2, ey, 3, 2); }
-    if (a.iceShield > 0 && !a.dead) { ctx.save(); ctx.strokeStyle = 'rgba(190,240,255,0.85)'; ctx.lineWidth = 2; ctx.shadowColor = '#8fd8ff'; ctx.shadowBlur = 6 * RES; ctx.beginPath(); ctx.ellipse(a.x, a.y - 16, 26 * (a.scale || 1) * 0.7, 30 * (a.scale || 1) * 0.6, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+    // (no oval round an ice shield since 2026-12-28: it is the small bar under its health, world.js drawNameplate)
   }
 }
 // ---------------------------------------------------------------- the boss bar (top centre, when you are near one)

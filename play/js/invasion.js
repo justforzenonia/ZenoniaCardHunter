@@ -196,7 +196,7 @@ function invChampStart(game) {
   const w = game.world, p = w && w.player;
   if (!p || p.dead || !w.overworld || w.interior || w.cave || w.rift || invLive(game) || (game.net && game.net.duel)) return false;
   const pr = game.profile, PP = invPr(pr), C = invChampProfile(pr), at = invLanding(w, p), a = makePlayerActor(C.P, 1, at.x, at.y);
-  const id = 1e6 + (++INV_CHAMP_SEQ), L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(pr).rp || 0) : 0;
+  const id = 1e6 + (++INV_CHAMP_SEQ), L = typeof leagueOf === 'function' && typeof pvpOf === 'function' ? leagueOf(pvpOf(pr).sn > 0 ? Math.max(pvpOf(pr).rp || 0, pvpOf(pr).best || 0) : pvpOf(pr).rp || 0) : 0;   // (a new ranked season does not make the champions easier)
   // (after two champions in a row beat you, the next is a little gentler: a hidden count, never shown)
   const gentle = (PP.champLoss || 0) >= 2;
   const D = { id, inv: true, champ: true, a: 'h', b: 'champ', phase: 'fall', t: INV.time, fallT: 0, land: { x: Math.round(at.x), y: Math.round(at.y) }, dmg: { h: 0, i: 0 }, name: C.name, host: netName(pr), ilv: C.P.lv, hlv: pr.lv || 1, skill: Math.max(INV.champ.skillMin - (gentle ? 0.2 : 0), Math.min(2, (typeof cpuSkillFor === 'function' ? cpuSkillFor(L) : 0.6) + INV.champ.sharper - (gentle ? 0.2 : 0))) };

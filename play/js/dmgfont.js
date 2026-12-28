@@ -6,16 +6,20 @@
 // Every art pixel is a whole number of screen pixels. A number is put together once and kept (DMGF.keep).
 const DMGF = {
   keep: 140, maxW: 92, maxBig: 100,   // (never wider than this many world pixels)
-  life: 1500, rows: 4, row: 12, rowMid: 14, word: 53, said: 30, near: 22,   // (how long a number stays, ms; at most this many over one foe; px each takes; with DAMAGE; DAMAGE over its number; one spot)
+  // (2026-12-27, the user: "slow down the numbers showing its a little to fast": life 1500, fallMs 80, dipMs 110, the step up about 47, the fade 250, rows 4 before; in a fast combo the rows decide how long a number stays)
+  // (2026-12-28, the user: "remove damage we will use it for something else, max 3 numbers show dropping down overlapping old one": say false = the word
+  // DAMAGE is off, its picture and code stay; rows 3 (was 5); a new number drops in front of the old ones, which peek out over it by row / rowMid px, 12 / 14 before)
+  say: false,
+  life: 2000, fade: 350, step: 70, rows: 3, row: 6, rowMid: 7, word: 53, said: 30, near: 22,   // (how long a number stays, ms; at most this many over one foe; px each takes; with DAMAGE; DAMAGE over its number; one spot)
   // (2026-12-26, the user: "shouldnt critical be yellow and double damage by a critical hit be the damage": a critical is yellow and, since "i want 3 colors" the same day, only a double critical says DAMAGE,
   // one word a second at most, so a hero who lands many keeps the fight in view)
   room: 1000,
-  packed: 16,   // (a crowd: over 16 numbers up, the small ticks are left out)
+  packed: 20,   // (a crowd: over 20 numbers up, the small ticks are left out)
   // (DAMAGE and its number sit `over` px over the foe's head; the fight holds for `hold` ms, not online, and a small foe is pushed `push` times as far)
   hold: 60, push: 2.2, over: 42,
   // (THE DROP, below: falls this far, this fast, sinks this deep for this long; a critical that many times as much, DAMAGE `slam` times)
-  fall: 15, fallMs: 80, dip: 2.4, dipMs: 110, heavy: 1.4, slam: 2,
-  tally: 3000,   // (TOTAL DAMAGE: starts again this long after your last hit)
+  fall: 15, fallMs: 130, dip: 2.4, dipMs: 170, heavy: 1.4, slam: 2,
+  tally: 2000,   // (TOTAL DAMAGE: starts again this long after your last hit; 3000 until 2026-12-28, the user: "lets go with 2 second is when chain ends")
 };
 const DMG_GLYPH = {"0": ".#####.|#######|##...##|##...##|##...##|##...##|##...##|#######|.#####.",
   "1": "..###|.####|#####|..###|..###|..###|..###|..###|..###",
@@ -76,7 +80,7 @@ function dmgPic(s, paint, thin, mid) {
   c = dmgMake(c || document.createElement('canvas'), s, paint, thin, mid); DMG_KEPT.set(key, c); return c;
 }
 function dmgMake(c, s, paint, thin, mid) {
-  const F = thin ? DMG_THIN : mid ? DMG_MID : DMG_GLYPH, G = [...s].map(c => (F[c] || F['0']).split('|')), h = G[0].length, W = G.reduce((n, g) => n + g[0].length + 1, 3), H = h + 4, m = new Uint8Array(W * H);
+  const F = thin ? DMG_THIN : mid ? (mid === true ? DMG_MID : mid) : DMG_GLYPH, G = [...s].map(c => (F[c] || F['0']).split('|')), h = G[0].length, W = G.reduce((n, g) => n + g[0].length + 1, 3), H = h + 4, m = new Uint8Array(W * H);
   let x0 = 2; for (const g of G) { g.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === '#') m[(y + 2) * W + x0 + x] = 1; }); x0 += g[0].length + 1; }
   for (let ring = 2; ring < 4; ring++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (m[y * W + x]) continue; let hit = false;
@@ -98,7 +102,7 @@ function dmgPut(t, im, x, y, n) { ctx.drawImage(im, Math.round(t.a * x + t.e - i
 // number is one plain size, stands still over the foe with a slow rise, no pop, no white flash, and stays DMGF.life ms. A new one takes the
 // place over the head and the older ones step up (dmgStack), at most DMGF.rows at a time. (Since the same evening it drops in: dmgFall.)
 // THE DROP (2026-12-27, the user: "the damage numbers dont feel like im doing damage", then "BUILD IT: A Drop" from
-// _mockups/damage_feel2/damage_numbers.html): a new number falls onto its place, sinks a little and is still after 0.2 s. Same size, no
+// _mockups/damage_feel2/damage_numbers.html): a new number falls onto its place, sinks a little and is still after 0.3 s. Same size, no
 // flash. It runs on the real clock, so it lands while the fight holds still for the blow. Not for the small ticks (burn, poison), nor with MOTION reduced.
 function dmgFall(f, own) {
   if (!DMG_FLOAT(f) || f.thin || (typeof SET !== 'undefined' && SET.motion)) return 0;
@@ -110,27 +114,33 @@ const DMG_FLOAT = f => f.num || f.str === '~DAMAGE';
 const floatLife = (f, words = 800) => DMG_FLOAT(f) ? DMGF.life : words;
 const dmgTall = f => f.said ? DMGF.word : dmgMid(f) ? DMGF.rowMid : DMGF.row;
 function dmgStack(world, f) {
-  const L = world.floats.filter(o => o !== f && o.num && Math.abs(o.x0 - f.x0) < DMGF.near && Math.abs(o.y0 - f.y0) < 60).sort((a, b) => a.t - b.t);
+  const L = world.floats.filter(o => o !== f && o.num && Math.abs(o.x0 - f.x0) < DMGF.near && Math.abs(o.y0 - f.y0) < 60 && !o.gone).reverse().sort((a, b) => a.t - b.t);   // (the newest first; reverse: hits of the same moment too)
   let top = f.y - dmgTall(f);
-  L.forEach((o, i) => { const y = Math.min(o.y - (o.lift || 0), top); o.lift = o.y - y; top = y - dmgTall(o); if (i >= DMGF.rows - 1) o.t = Math.max(o.t, DMGF.life - 200); });
+  L.forEach((o, i) => { const y = Math.min(o.y - (o.lift || 0), top); o.lift = o.y - y; top = y - dmgTall(o); if (i >= (typeof zsRows === 'function' ? zsRows(f) : DMGF.rows) - 1) o.gone = true; });   // (gone at once: never more than that many up)
 }
 function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js)
   const s = f.str; if (typeof s !== 'string') return false;
   const word = s === '~DAMAGE', miss = s === 'MISS' && DMG_ART.miss && !(typeof I18N !== 'undefined' && I18N.lang && I18N.lang !== 'en'), lost = !f.num && /^-\d+$/.test(s);
   if (!word && !miss && !lost && !(f.num && /^\d+!?$/.test(s))) return false;
+  if ((f.num || word) && typeof zsCovers === 'function' && zsCovers(f)) return true;
+  const onZ = typeof zsOnZ === 'function' && zsOnZ(f); if (onZ && (word || (f.num && f.lift > 4))) return true;   // (under a filling Z only the newest hit shows, zspark.js)
+  if (f.gone || (word && !DMGF.say)) return true;
   if (f.mine || (busy > DMGF.packed && f.size < 9 && f.num)) return true;
-  let n = Math.max(1, Math.round(t.a)); const own = word && f.pair ? f.pair : f; if (!word || !f.pair) own.up = (own.up || 0) + ((own.lift || 0) - (own.up || 0)) * 0.3;
+  let n = Math.max(1, Math.round(t.a)); const own = word && f.pair ? f.pair : f; if (!word || !f.pair) { const q = performance.now(); own.up = (own.up || 0) + ((own.lift || 0) - (own.up || 0)) * (1 - Math.exp(-(q - (own.upAt || q - 16)) / DMGF.step)); own.upAt = q; }   // (by the clock: the same at 30 and 60 frames)
+ 
   const x = own.x0, life = floatLife(f), y = own.y - (own.up || 0) - Math.max(0, own.t - 260) * 0.006 - (word ? DMGF.said : 0);
   const im = word ? DMG_ART.word : miss ? DMG_ART.miss : dmgPic(lost ? s.slice(1) : s, lost ? DMG_RED : dmgPaint(f.col), f.thin === undefined ? (f.thin = f.size < 9) : f.thin, dmgMid(f)); if (!im) return true;
   const big = word || f.said; if (big) n++;   // (2026-12-27, the user: "make damage pop out a bit more then the rest": DAMAGE and its number are one size bigger)
   while (n > 1 && im.width * n > (big ? DMGF.maxBig : DMGF.maxW) * t.a) n--;
   // (a tall foe near the top of the screen: its newest number stays under the clock, older ones above that are not drawn)
   let Y = y; if (word || f.num) { const roof = (66 * cv.height / VH - t.f + im.height * n / 2) / t.d + (f.said ? DMGF.said : 0); if (Y < roof) { if (own.lift > 4) return true; Y = roof; } }
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (life - f.t) / 250));
-  dmgPut(t, im, x, Y + dmgFall(f, own), n); ctx.restore(); return true;
+  const fall = onZ ? 0 : dmgFall(f, own); if ((f.num || word) && typeof zsTaken === 'function' && zsTaken(x, Y + fall, im.width * n / t.a, im.height * n / t.d)) return true;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (life - f.t) / DMGF.fade));
+  dmgPut(t, im, x, Y + fall, n); ctx.restore(); return true;
 }
 // DAMAGE over the number just made (the last float), on a hero's double critical hits, one word a second at most
 function dmgWord(world, att, def, dmg) {
+  if (!DMGF.say) return false;
   const h = critHero(att), F = world.floats, f = F[F.length - 1]; if (!h || def === h || !f || f.str !== dmg + '!' || (typeof SET !== 'undefined' && !SET.nums)) return false;
   const now = performance.now(); if (now - (world.dmgSaid || -1e9) < DMGF.room) return false;
   world.dmgSaid = now; f.said = true;
@@ -159,7 +169,6 @@ function dmgHush(w, x, y, str) {
   dmgStack(world, f);
 }; }
 
-// (2026-12-27: not drawn any more, numbers only over enemies' heads; it still counts, for BEST COMBO below)
 // TOTAL DAMAGE (2026-12-25, the user: "counter on the side adds up all the damage you did in a spam of 3 seconds, after 3 seconds
 // counter resets"): every hit you or your helpers land adds up at the right side, above the HITS; it starts again DMGF.tally ms
 // after the last hit. Burn and poison you left add to it without keeping it going. Kept on the hero (tally, tallyN, tallyT), so
@@ -182,16 +191,35 @@ Object.assign(DMG_THIN, {"T": "######|######|..##..|..##..|..##..|..##..|..##..|
   "E": "######|######|##....|#####.|#####.|##....|##....|######|######",
   " ": "..|..|..|..|..|..|..|..|.."});
 const DMG_TOTAL = { bands: ['#fff6c8', '#ffe98a', '#ffd83f', '#ffd83f', '#f0b81e', '#d89a10'], edge: '#5c3c00' }; DMG_PAINT['#ffd23f'] = DMG_TOTAL;
-const DMG_SIDE = { x: 14, y: 132, shown: 0, at: 0, str: '', pic: null };
+const DMG_SIDE = { x: 14, y: 132, shown: 0, at: 0, str: '', pic: null, home: 132, max: 214, lowAt: 0, dx: 0, w: 84, btnAt: 0, seen: 0 };
+// Its place is y 132. A quest list that reaches lower pushes it down to just under the list (stay.js stayTop), so nothing covers it;
+// it goes back up once the list has been short for 0.4 s. With friends the lists start lower and leave its place free.
+// On a phone, a pushed-down counter also steps left past the touch buttons, wherever they have been dragged to (looked at twice a second).
+function dmgSideX(now) {
+  const S = DMG_SIDE; if (S.y === S.home || typeof TOUCH === 'undefined' || !TOUCH.on) { S.dx = 0; S.btnAt = 0; return; }
+  if (S.btnAt && now - S.btnAt < 500 && now >= S.btnAt && S.btnY === S.y) return; S.btnAt = now; S.btnY = S.y;
+  const c = cv.getBoundingClientRect(), kx = VW / c.width, ky = VH / c.height, B = [];
+  for (const b of document.querySelectorAll('#tc .b')) { const q = b.getBoundingClientRect(); if (q.width) B.push([(q.left - c.left) * kx, (q.top - c.top) * ky, (q.right - c.left) * kx, (q.bottom - c.top) * ky]); }
+  const free = d => { const x1 = VW - S.x - d + 2, x0 = x1 - S.w - 2; return !B.some(q => q[0] < x1 && q[2] > x0 && q[1] < S.y + 12 + (S.rows ? 14 : 0) && q[3] > S.y - 20); };
+  S.dx = 0; for (let d = 0; d <= 170; d += 3) if (free(d)) { S.dx = d; break; }
+}
+function dmgSideY(now) {
+  const S = DMG_SIDE, g = window.GAME; let y = S.home;
+  try { if (g && g.scene === 'world' && !tfoldOn() && !tfoldDy(g)) y = Math.min(S.max, Math.max(S.home, Math.ceil(stayTop(g) + 21))); } catch (e) { y = S.home; }
+  if (y >= S.y) { S.y = y; S.lowAt = now; } else if (now - S.lowAt > 400 || now < S.lowAt) { S.y = y; S.lowAt = now; }
+}
+// (a goal arrow at the right edge steps to just under the counter while it shows: chapters.js drawGoalPointer)
+const dmgSideClear = (x, y) => { const S = DMG_SIDE; return x > VW - S.x - S.dx - S.w - 10 && x < VW - S.x - S.dx + 24 && S.seen && performance.now() - S.seen < 120 && y > S.y - 27 && y < S.y + 22 + (S.rows || 0) * 12 ? S.y + 22 + (S.rows || 0) * 12 : y; };   // (rows: the Z SPARK counts under it)
 function drawDmgTally(a, now) {
   const S = DMG_SIDE; if (!(a.tallyT > 0) || !(a.tallyN >= 2) || (typeof SET !== 'undefined' && !SET.nums)) { S.shown = 0; S.str = ''; return; }
+  dmgSideY(now); dmgSideX(now); S.seen = performance.now();
   // the number runs up to the new total, a new picture at most every 40 ms
   if (now - S.at > 40 || now < S.at) { S.at = now; const d = a.tally - S.shown; S.shown = d < 0 || (typeof SET !== 'undefined' && SET.motion) ? a.tally : Math.min(a.tally, S.shown + Math.max(1, Math.ceil(d * 0.35))); }
   const s = S.shown.toLocaleString('en-US'); if (s !== S.str || !S.pic) { S.pic = dmgMake(S.pic || document.createElement('canvas'), s, DMG_TOTAL, false); S.str = s; }
-  const t = ctx.getTransform(), n = Math.max(1, Math.round(t.a)), x = VW - S.x, w = S.pic.width * n / t.a;
+  const t = ctx.getTransform(), n = Math.max(1, Math.round(t.a)), x = VW - S.x - S.dx, w = S.pic.width * n / t.a;
   ctx.save(); ctx.globalAlpha *= Math.min(1, a.tallyT / 350);
-  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; const N = dmgPic('TOTAL DAMAGE', DMG_TOTAL, true); dmgPut(t, N, x - N.width * n / t.a / 2 + 1, S.y - 14, n); dmgPut(t, S.pic, x - w / 2 + 1, S.y, n); ctx.restore();
-  const L = 40, k = Math.min(1, a.tallyT / DMGF.tally);
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; const N = dmgPic('TOTAL DAMAGE', DMG_TOTAL, true); S.w = Math.max(N.width * n / t.a, w); dmgPut(t, N, x - N.width * n / t.a / 2 + 1, S.y - 14, n); dmgPut(t, S.pic, x - w / 2 + 1, S.y, n); if (typeof zsSide === 'function') S.w = Math.max(S.w, zsSide(a, t, x, S.y + 19, n, now)); ctx.restore();
+  const L = 40, zl = typeof zsLeft === 'function' ? zsLeft(a) : null, k = Math.min(1, zl === null ? a.tallyT / DMGF.tally : zl);   // (while a Z SPARK chain runs: what is left of it)
   ctx.fillStyle = 'rgba(40,20,30,0.6)'; ctx.fillRect(x - L, S.y + 9, L, 1.5); ctx.fillStyle = '#ffd83f'; ctx.fillRect(x - L * k, S.y + 9, L * k, 1.5);
   ctx.restore();
 }

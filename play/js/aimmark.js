@@ -2,13 +2,14 @@
 // AIM MARK: spells turn to face the nearest foe within 170 px (combat.js castSpell, nearestEnemy). That foe now wears four
 // tiny white pixel corners round its feet, so you can see who your next spell will hit. It shows only while one of your
 // spells is ready, fades in and out, and slides to a new foe instead of jumping. Only on your own hero, never in menus.
-const AIM_MARK = { r: 170, w: 18, h: 9, fade: 160, alpha: 0.85 };
+// 2026-12-28, the user: "dont show the lock on": on false = never drawn; spells and swings still find their foe by themselves.
+const AIM_MARK = { on: false, r: 170, w: 18, h: 9, fade: 160, alpha: 0.85 };
 {
   const tf = drawTitleFx;
   drawTitleFx = (game, now) => { const r = tf(game, now); drawAimMark(game, now); return r; };
 }
 function drawAimMark(game, now) {
-  const w = game.world, p = w && w.player, M = AIM_MARK;
+  const w = game.world, p = w && w.player, M = AIM_MARK; if (!M.on) return;
   if (!p || (game.scene !== 'world' && !(game.scene === 'arena' && game.arena && game.arena.training)) || !w.cam || (typeof SET !== 'undefined' && SET.hints === false)) return;   // (Settings > COMBAT HINTS)
   const ready = !game.menu && !p.dead && (p.spells || []).some((sp, i) => sp && !((p.cds || [])[i] > 0));
   const t = ready ? nearestEnemy(w, p, M.r) : null;

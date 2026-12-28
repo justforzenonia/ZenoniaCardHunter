@@ -1438,6 +1438,7 @@ function drawWorld(world, cam, bg, now) {
   if (world.platePops && world.platePops.length) drawPlatePops(world, performance.now());
   if (world.glints && world.glints.length) drawGlints(world, performance.now());
   if (world.overworld && !world.interior) drawButterflies(world, cam, now);   // a few butterflies over the towns by day (below)
+  if (typeof zsDraw === 'function') zsDraw(world, performance.now());   // (the Z over a foe, the cuts and Z DAMAGE: zspark.js)
   const fT = world.floats.length && typeof dmgDraw === 'function' ? ctx.getTransform() : null; let fN = 0; if (fT) for (const f of world.floats) if (f.num) fN++;
   for (const f of world.floats) {
     if (fT && dmgDraw(f, fT, fN)) continue;   // (fire numbers, DAMAGE and miss!: dmgfont.js)
@@ -1805,7 +1806,7 @@ function drawNameplate(a, y, now) {
     alpha = since < B.stay ? 1 : since < B.stay + B.fade ? 1 - (since - B.stay) / B.fade : 0;
     if (p && Math.hypot(p.x - a.x, p.y - a.y) < B.near) alpha = Math.max(alpha, B.nearA);
     if (a.fgUp > 0) alpha = 1;   // (a raised shield always shows its guard)
-    if (a.shield > 0 || a.ward) alpha = 1;   // (2026-12-07: a foe behind a shield or a ward always shows it)
+    if (a.shield > 0 || a.iceShield > 0 || a.ward) alpha = 1;   // (2026-12-07: a foe behind a shield or a ward always shows it)
   }
   a.plateA = alpha;
   if (alpha <= 0) { a.plateBox = null; return; }
@@ -1857,10 +1858,11 @@ function drawNameplate(a, y, now) {
   // guard capsule when it has one too), as full as the shield is against the biggest it has been since it went up. A WARD (a
   // guardian you are too low for: no hit lands) is the same capsule full and violet.
   if (!ally) {
-    if (!(a.shield > 0)) a.shieldPeak = 0; else if (a.shield > (a.shieldPeak || 0)) a.shieldPeak = a.shield;
-    if (a.shield > 0 || a.ward) {
+    const shv = (a.shield || 0) + (a.iceShield || 0);   // (a boss's ice shield too, 2026-12-28)
+    if (!(shv > 0)) a.shieldPeak = 0; else if (shv > (a.shieldPeak || 0)) a.shieldPeak = shv;
+    if (shv > 0 || a.ward) {
       const under = (a.fgRoll || a.fgUp > 0) && typeof FOEGUARD !== 'undefined' && !(a.fgBroken > 0);
-      const g = a.ward ? 1 : clamp(a.shield / Math.max(1, a.shieldPeak), 0, 1), sx = x + 3, sy = top + H - 1 + (under ? 4 : 0), sW = W - 6, sH = 5, si = sW - 2, sw = Math.max(1, Math.round(si * g));
+      const g = a.ward ? 1 : clamp(shv / Math.max(1, a.shieldPeak), 0, 1), sx = x + 3, sy = top + H - 1 + (under ? 4 : 0), sW = W - 6, sH = 5, si = sW - 2, sw = Math.max(1, Math.round(si * g));
       ctx.fillStyle = B.line; pxRound(sx, sy, sW, sH, 1);
       ctx.fillStyle = a.ward ? '#2e1e4a' : '#1e3a44'; ctx.fillRect(sx + 1, sy + 1, si, sH - 2);
       ctx.fillStyle = a.ward ? '#b48cff' : '#bff4ff'; ctx.fillRect(sx + 1, sy + 1, sw, sH - 2);

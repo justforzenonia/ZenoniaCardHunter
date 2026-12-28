@@ -554,14 +554,27 @@ function gdmUpdateNow(game) {
 const GDL = { x: VW / 2 - 155, y: 86, w: 310, h: 188 };
 // WHAT THE UPDATE BRINGS (2026-12-12, the user picked mock-up E with the changelog, js/changelog.js; BUILD IT): the website's
 // version.json carries the newest update's changes ('news': { build, items, total }, tools/build_site.py). The letter keeps them
-// (M.news) and, while the update is still to come, lists the first four under her words with their tags, and how many more
-// WHAT'S NEW holds. The letter is taller then (GDL_NEWS).
+// (M.news) and, while the update is still to come, lists them under her words with their tags, page by page
+// (gdmPages). The letter is taller then (GDL_NEWS).
 const GDL_NEWS = { x: VW / 2 - 170, y: 40, w: 340, h: 270 }, GDM_NEWS_TEXT = 'A newer version of the game is ready. Press UPDATE and it loads at once, your progress kept safe. Here is what it brings:';
 function gdmNewsOn(M, info) {
   const N = info && info.news;
   if (N && Array.isArray(N.items) && N.items.length && (!N.build || N.build === info.build || N.build === info.apk_build))
-    M.news = { items: N.items.slice(0, 4).map(it => ({ kind: String(it.kind || 'changed'), text: String(it.text || '').slice(0, 140) })), total: Math.max(N.items.length, N.total | 0) };
+    M.news = { items: N.items.slice(0, 40).map(it => ({ kind: String(it.kind || 'changed'), text: String(it.text || '').slice(0, 400) })), total: Math.max(N.items.length, N.total | 0) };
 }
+// EVERY LINE (2026-12-27, the user: "fix the missing"): the website sent only six lines and the letter listed four, "+ 3 more in WHAT'S
+// NEW". Every line is sent now and the letter has pages, as many whole changes on each as fit: the arrows, Left / Right or a tap turn them.
+const GDP = { h: 104, w: GDL_NEWS.w - 100, rows: 4, y: GDL_NEWS.y + 210 };
+function gdmPages(M) {
+  if (M.news.pages && M.news.pages.n === M.news.items.length) return M.news.pages.L;
+  const L = []; let left = 0;
+  for (const it of M.news.items) { const ls = mailWrap(it.text, 7.5, GDP.w, GDP.rows), h = ls.length * 10 + 5; if (!L.length || h > left) { L.push([]); left = GDP.h; } L[L.length - 1].push({ kind: it.kind, ls }); left -= h; }
+  // (not saved with the letter)
+  Object.defineProperty(M.news, 'pages', { value: { n: M.news.items.length, L }, enumerable: false, configurable: true, writable: true });
+  return L;
+}
+const gdmArrow = d => ({ x: d < 0 ? GDL_NEWS.x + 20 : GDL_NEWS.x + GDL_NEWS.w - 54, y: GDP.y, w: 34, h: 20 });
+function gdmTurn(L, M, d) { const n = gdmPages(M).length, q = clamp((L.gdPage || 0) + d, 0, n - 1); if (q !== (L.gdPage || 0)) { L.gdPage = q; letterNote(784, 0.02); } }
 const gdmBox = M => M && M.news && !gdmDone(M) ? GDL_NEWS : GDL;
 function gdmLetterBtns(M) { const X = gdmBox(M), y = X.y + X.h - 34; GDM.btns.up.y = y; GDM.btns.later.y = y; return GDM.btns; }
 {
@@ -572,6 +585,7 @@ function gdmLetterBtns(M) { const X = gdmBox(M), y = X.y + X.h - 34; GDM.btns.up
     const k = navInput(), B = gdmLetterBtns(M0), done = gdmDone(M0), X = gdmBox(M0);
     const close = () => { m.open = null; if (m.gdm) game.closeMenu(); };
     if (k.back || (mouse.click && !clicked(X.x, X.y, X.w, X.h))) { mouse.click = false; close(); return; }
+    if (X === GDL_NEWS && gdmPages(M0).length > 1) for (const d of [-1, 1]) if ((d < 0 ? k.l : k.r) || btnHit(gdmArrow(d))) { gdmTurn(L, M0, d); return; }
     if (done) { if (k.ok || btnHit(B.later) || btnHit(B.up)) close(); return; }
     if (k.ok || btnHit(B.up)) { gdmUpdateNow(game); close(); return; }
     if (btnHit(B.later)) close();
@@ -580,10 +594,10 @@ function gdmLetterBtns(M) { const X = gdmBox(M), y = X.y + X.h - 34; GDM.btns.up
   drawLetter = (game, m, now) => {
     const L = m.open, M0 = L && L.list.length === 1 && L.list[0];
     if (!M0 || !M0.upd) return baseDraw(game, m, now);
-    gdmDrawLetter(game, M0, now);
+    gdmDrawLetter(game, M0, now, L.gdPage || 0);
   };
 }
-function gdmDrawLetter(game, M, now) {
+function gdmDrawLetter(game, M, now, page = 0) {
   const X = gdmBox(M), pr = game.profile, done = gdmDone(M), B = gdmLetterBtns(M), news = X === GDL_NEWS;
   ctx.fillStyle = 'rgba(6,4,12,0.62)'; ctx.fillRect(0, 0, VW, VH);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 10 * RES; ctx.shadowOffsetY = 3 * RES;
@@ -599,15 +613,16 @@ function gdmDrawLetter(game, M, now) {
   const body = done ? 'You have the newest version already. Thank you for keeping your path clear, hunter.' : news ? GDM_NEWS_TEXT : M.text;
   const lines = mailWrap(body, 7, X.w - 40, 6);
   lines.forEach((ln, i) => text(ln, lx, y + i * 10, '#f0e8d4', 7, 'left')); y += lines.length * 10 + 4;
-  if (news) {   // the changes, each with its tag, two rows at most
+  const PG = news ? gdmPages(M) : [];
+  if (news) {   // the changes of this page, each with its tag
     y += 4;
-    for (const it of M.news.items) {
-      const ls = mailWrap(it.text, 7.5, X.w - 40 - 56, 2);
+    for (const it of PG[page] || []) {
       if (typeof drawNewsTag === 'function') drawNewsTag(it.kind, lx, y + 1);
-      ls.forEach((ln, i) => text(ln, lx + 56, y + 1.5 + i * 10, '#fff6e4', 7.5, 'left')); y += ls.length * 10 + 5;
+      it.ls.forEach((ln, i) => text(ln, lx + 60, y + 1.5 + i * 10, '#fff6e4', 7.5, 'left')); y += it.ls.length * 10 + 5;
     }
-    const more = M.news.total - M.news.items.length;
-    if (more > 0) { text(`+ ${more} more in WHAT’S NEW (N on the hub)`, lx + 56, y + 1, '#ffd27a', 7.5, 'left'); y += 13; }
+    // (a letter from before the pages holds only its first lines)
+    const more = page === PG.length - 1 ? M.news.total - M.news.items.length : 0;
+    if (more > 0) { text(`+ ${more} more in WHAT’S NEW (N on the hub)`, lx + 60, y + 1, '#ffd27a', 7.5, 'left'); y += 13; }
   }
   text(`— ${M.from}`, X.x + X.w - 20, y, '#e8be64', 7.5, 'right');
   // her picture, small, in a soft glow
@@ -620,6 +635,10 @@ function gdmDrawLetter(game, M, now) {
     ctx.strokeStyle = lit ? '#ffd27a' : '#a08a60'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke();
     text(label, R.x + R.w / 2, R.y + R.h / 2 + 0.4, '#ffe9a8', 7);
   };
+  if (PG.length > 1) {
+    for (const d of [-1, 1]) if (d < 0 ? page > 0 : page < PG.length - 1) btn(gdmArrow(d), d < 0 ? '◀' : '▶', true);
+    text(`Page ${page + 1} of ${PG.length}`, X.x + 60, GDP.y + 10.4, '#ffd27a', 7.5, 'left');
+  }
   if (done) btn({ x: VW / 2 - 62, y: B.up.y, w: 124, h: 20 }, 'CLOSE (Enter)', true);
   else { btn(B.up, 'UPDATE (Enter)', true); btn(B.later, 'LATER', false); }
   text(done ? 'Esc: close' : 'Esc: later (the letter stays in your Mailbox)', VW / 2, X.y + X.h - 8, '#9a917c', 7);
@@ -641,6 +660,7 @@ function gdmTownTalk(game) {
   pr.mail = Array.isArray(pr.mail) ? pr.mail : [];
   let M = pr.mail.find(L => L.upd && L.upd.build === (info.build || '') && L.upd.apk === (info.apk_build || ''));
   if (!M) { M = sendMail(game, { title: GDM.title, from: GDM.from, text: GDM.text }, true); if (!M) return; M.upd = { build: info.build || '', apk: info.apk_build || '' }; gdmNewsOn(M, info); game.save(); }
+  else if (!M.news || (info.news && Array.isArray(info.news.items) && M.news.items.length < info.news.items.length)) gdmNewsOn(M, info);   // (an earlier letter with only its first lines)
   try { localStorage.setItem(GDM.seen, gdmKey(info)); } catch (e) {}
   GDS.info = null;
   [784, 988].forEach((f, i) => setTimeout(() => typeof letterNote === 'function' && letterNote(f, 0.03), i * 200));

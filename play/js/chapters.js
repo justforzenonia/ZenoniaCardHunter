@@ -439,7 +439,7 @@ function drawGoalPointer(w, tgt, now, col, edge, star = true, slot = 0) {
   else {
     const cx = VW / 2, cy = VH / 2, a = Math.atan2(sy - cy, sx - cx);
     const k = Math.min((VW / 2 - m - slot * 18) / Math.abs(Math.cos(a) || 1e-6), (VH / 2 - 50 - slot * 14) / Math.abs(Math.sin(a) || 1e-6));
-    const ax = cx + Math.cos(a) * k, ay = Math.max(m + 26, Math.min(VH - 64, cy + Math.sin(a) * k));
+    const ax = cx + Math.cos(a) * k, ay0 = Math.max(m + 26, Math.min(VH - 64, cy + Math.sin(a) * k)), ay = typeof dmgSideClear === 'function' ? dmgSideClear(ax, ay0) : ay0;
     ctx.save(); ctx.translate(ax, ay); ctx.rotate(a);
     ctx.globalAlpha = 0.75 + 0.25 * Math.sin(now / 200);
     ctx.fillStyle = col; ctx.strokeStyle = edge; ctx.lineWidth = 1.4;

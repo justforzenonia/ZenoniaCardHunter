@@ -837,7 +837,7 @@ const RG = { holo: 0.65, sphere: 0.766, tone: null, gx: 150, gy: 132, R: 60, pt:
   pills: [0, 1, 2, 3].map(i => ({ x: 300 + i * 81, y: 22, w: 75, h: 16 })), chipY: 41, chipH: 13,
   share: { x: 506, y: 306, w: 100, h: 20 },
   med: [['#ffe08a', '#9a6a10', '#ffd27a'], ['#f0f2fa', '#6a6e80', '#d8dcf0'], ['#f0b888', '#7a4220', '#e0a878']] };
-const rankMenu = () => ({ type: 'rank', g: 0, sub: {}, scroll: 0, J: null, S: {}, inv: {}, busy: false, msg: '' });
+let rankMenu = () => ({ type: 'rank', g: 0, sub: {}, scroll: 0, J: null, S: {}, inv: {}, busy: false, msg: '' });
 const rankBoard = m => { const G = RK_GROUPS[m.g] || RK_GROUPS[0]; return G.boards[Math.min(G.boards.length - 1, m.sub[m.g] || 0)]; };
 const rankInvBy = m => { const b = rankBoard(m); return RK_BOARDS[b].inv ? b : null; };
 const rankListTop = m => RK_GROUPS[m.g].boards.length > 1 ? RG.lyChips : RG.ly;
@@ -845,10 +845,12 @@ const rankListTop = m => RK_GROUPS[m.g].boards.length > 1 ? RG.lyChips : RG.ly;
 const rankListBot = m => rankBoard(m) === 'journey' ? RG.lb - 5 : RG.lb;
 // the chips under the group pills, right-aligned under them
 function rankChips(m) {
-  const G = RK_GROUPS[m.g]; if (G.boards.length < 2) return [];
+  const G0 = RK_GROUPS[m.g]; if (G0.boards.length < 2) return [];
+  // (few: the seasons, rankseason.js, a window of that many chips around the one shown)
+  const f0 = G0.few && G0.boards.length > G0.few ? clamp((m.sub[m.g] || 0) - (G0.few >> 1), 0, G0.boards.length - G0.few) : 0, G = G0.few ? { boards: G0.boards.slice(f0, f0 + G0.few) } : G0;
   // (a row too wide for the list's width sits closer together, so it never covers the words under the title)
   const tw = G.boards.map(b => textW(RK_BOARDS[b].chip, 7.5)), N = tw.length, room = RG.lw - tw.reduce((a, b) => a + b, 0), wide = room >= N * 14 + (N - 1) * 4, gap = wide ? 4 : 3, ws = tw.map(w => w + (wide ? 14 : Math.max(5, (room - (N - 1) * 3) / N))); let x = RG.lx + RG.lw - ws.reduce((a, b) => a + b, 0) - gap * (ws.length - 1);
-  return G.boards.map((b, i) => { const r = { b, i, x, y: RG.chipY, w: ws[i], h: RG.chipH }; x += ws[i] + gap; return r; });
+  return G.boards.map((b, i) => { const r = { b, i: i + f0, x, y: RG.chipY, w: ws[i], h: RG.chipH }; x += ws[i] + gap; return r; });
 }
 const rankFmtTime = ms => { const h = Math.floor((ms || 0) / 3600000), m = Math.floor((ms || 0) / 60000) % 60; return h ? `${h}h ${m}m` : `${m}m`; };
 const rankOrd = n => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
@@ -902,7 +904,7 @@ function rankShare(game, m) {
     if (!Object.keys(lines).length) { m.msg = 'Reach the Sun Sovereign, level 100 or Chapter VII first'; return; }
     body = ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines, rg: rkRg(pr) }];
   } else {
-    const K = RK_BOARDS[b], n = K.mine(pr); if (!n) { m.msg = K.need; return; }
+    const K = RK_BOARDS[b], n = K.mine(pr); if (!n) { m.msg = K.need; return; } if (K.shut && K.shut()) { m.msg = 'This season is over'; return; }
     body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr), ...rkCardsSend(pr, K) }];
   }
   m.busy = true; m.msg = 'Sharing…';
@@ -1251,7 +1253,7 @@ function drawRank(game, m, now) {
   // the list
   const L = rankLayout(D, m.scroll, ly, rankListBot(m));
   if (!D || !D.rows.length) {
-    const s = !D ? 'Asking the game server…' : D.err ? D.err : D.online ? 'No one has shared yet: be the first' : 'No hero here has reached a finish line yet';
+    const s = !D ? 'Asking the game server…' : D.err ? (D.err === 'bad board' ? 'This board is not open yet' : D.err) : K.none ? K.none : D.online ? 'No one has shared yet: be the first' : 'No hero here has reached a finish line yet';
     rgBacking(lx + lw / 2, ly + 100, textW(s, 8) + 24, 18); text(s, lx + lw / 2, ly + 109, '#ffffff', 8);
   }
   // (a damage board: room for three small cards, in one column left of the numbers)
@@ -1288,6 +1290,7 @@ function drawRank(game, m, now) {
   text('YOUR HERO', lx + 12, py + 11, '#f0ecff', 7.5, 'left');
   // (a tap here shows your own record's cards, shared or not)
   if (K.cards && K.mine(pr)) { const Q = rkCardsSend(pr, K), n = rkCardsOf(Q).length, x = lx + 18 + textW('YOUR HERO', 7.5); rgLine(n && !Q.cn ? (typeof TOUCH !== 'undefined' && TOUCH.on ? 'tap to see the cards' : 'click to see the cards') : n ? 'shares your cards now' : 'beat this to save its cards', x, py + 11, SB.x - 8 - x); }
+  if (K.info) { const s = K.info(pr), x = lx + 18 + textW('YOUR HERO', 7.5); if (s) rgLine(s, x, py + 11, SB.x - 8 - x); }
   const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : 'Shared';
   let big = '', s2 = '', can = false;
   if (by) {
@@ -1302,7 +1305,7 @@ function drawRank(game, m, now) {
     else s2 = m.msg || 'Reach the Sun Sovereign, level 100 or Chapter VII to join';
   } else {
     const n = K.mine(pr);
-    if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (rankShared(pr, b) ? placeLine() : 'Not shared yet'); can = true; }
+    if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (rankShared(pr, b) ? placeLine() : K.shut && K.shut() ? 'Not shared' : 'Not shared yet'); can = !(K.shut && K.shut()); }
     else s2 = m.msg || K.need;
   }
   // (an answer too long to sit beside the number takes the panel's two lines to itself, so none of it is cut off)
@@ -1316,7 +1319,7 @@ function drawRank(game, m, now) {
   else rgLine(s2, lx + 12, py + 27, SB.x - 8 - lx - 12);
   can = can && !m.busy;
   rgPlate(SB.x, SB.y, SB.w, SB.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
-  const shl = by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : rankShared(pr, b) ? 'SHARE AGAIN' : 'SHARE MY RESULT';
+  const shl = K.shut && K.shut() ? (K.rs > rsNow() ? 'NOT YET' : 'SEASON OVER') : by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : rankShared(pr, b) ? 'SHARE AGAIN' : 'SHARE MY RESULT';
   text(shl, SB.x + SB.w / 2, SB.y + SB.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', fitSize(shl, SB.w - 8, 8, 7));
   const seen = K.cards && D && D.rows.some(e => rkCardsOf(e).length), keys = typeof TOUCH !== 'undefined' && TOUCH.on && seen ? 'Tap a hunter to see the 3 cards' : `←→ group · Tab: board · ↑↓ scroll${seen ? ' · C or click: their 3 cards' : ''} · Enter: share · Esc: close`;
   rgBacking(VW / 2, VH - 14, textW(keys, 7.5) + 20, 13); text(keys, VW / 2, VH - 7.5, '#ffffff', 7.5);

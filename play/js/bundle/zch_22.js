@@ -24,11 +24,13 @@ function powerOf(pr) {
 }
 // a rival built for your league: same card ranks, levels and gear as that league's champions
 function makeRival(pr) {
-  const L = leagueOf(pvpOf(pr).rp), cls = CLASS_PICKS()[randi(0, CLASS_PICKS().length - 1)];
+  // (X: this season's own rival, rankseason.js; null before the first season)
+  const X = typeof rsPick === 'function' ? rsPick(pr) : null, L = leagueOf(pvpOf(pr).rp), cls = X ? X.cls : CLASS_PICKS()[randi(0, CLASS_PICKS().length - 1)];
   const p2 = randomProfile(cls, Math.min(9, L));
   p2.lv = clamp(1 + L * 6 + randi(-2, 2), 1, MAX_LV);
   const name = `${pick(RIVAL_NAMES)} ${pick(RIVAL_TITLES)}`;
   p2.look = { ...p2.look, name: name.split(' ')[0] };
+  if (X) { rsDress(p2, X); return { p2, name: `${X.name} ${X.title}`, league: L, power: powerOf(p2), cast: X }; }
   return { p2, name, league: L, power: powerOf(p2) };
 }
 // CPU rivals fight better in higher leagues
@@ -518,7 +520,7 @@ function drawVs(game, m, now) {
     goldText('VS', VW / 2, 150, 44 * pop, { glow: 'rgba(255,220,120,0.9)', spacing: 2 });
   }
   goldText('RANKED MATCH', VW / 2, 34, 13, { spacing: 3, glow: 'rgba(255,200,80,0.5)' });
-  text('Best of 3 rounds', VW / 2, 50, '#e8e2ff', 7);
+  text(typeof rsNow === 'function' ? `${rsName(rsNow())} · Best of 3 rounds` : 'Best of 3 rounds', VW / 2, 50, '#e8e2ff', 7);
   if (t > 2350) {
     const k = clamp((t - 2350) / 200, 0, 1);
     ctx.save(); ctx.globalAlpha = k;
@@ -2121,7 +2123,7 @@ function drawGoalPointer(w, tgt, now, col, edge, star = true, slot = 0) {
   else {
     const cx = VW / 2, cy = VH / 2, a = Math.atan2(sy - cy, sx - cx);
     const k = Math.min((VW / 2 - m - slot * 18) / Math.abs(Math.cos(a) || 1e-6), (VH / 2 - 50 - slot * 14) / Math.abs(Math.sin(a) || 1e-6));
-    const ax = cx + Math.cos(a) * k, ay = Math.max(m + 26, Math.min(VH - 64, cy + Math.sin(a) * k));
+    const ax = cx + Math.cos(a) * k, ay0 = Math.max(m + 26, Math.min(VH - 64, cy + Math.sin(a) * k)), ay = typeof dmgSideClear === 'function' ? dmgSideClear(ax, ay0) : ay0;
     ctx.save(); ctx.translate(ax, ay); ctx.rotate(a);
     ctx.globalAlpha = 0.75 + 0.25 * Math.sin(now / 200);
     ctx.fillStyle = col; ctx.strokeStyle = edge; ctx.lineWidth = 1.4;
@@ -2656,7 +2658,7 @@ function drawBossFx(w, now) {
     }
     // the unseen: only its eyes show while it is faded; the frost shield as a ring of ice
     if (a.fadeT > 0 && !a.dead) { const ey = a.y - (a.h || 26) * (a.scale || 1) * 0.75; ctx.fillStyle = '#ff3a3a'; ctx.fillRect(a.x - 5, ey, 3, 2); ctx.fillRect(a.x + 2, ey, 3, 2); }
-    if (a.iceShield > 0 && !a.dead) { ctx.save(); ctx.strokeStyle = 'rgba(190,240,255,0.85)'; ctx.lineWidth = 2; ctx.shadowColor = '#8fd8ff'; ctx.shadowBlur = 6 * RES; ctx.beginPath(); ctx.ellipse(a.x, a.y - 16, 26 * (a.scale || 1) * 0.7, 30 * (a.scale || 1) * 0.6, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+    // (no oval round an ice shield since 2026-12-28: it is the small bar under its health, world.js drawNameplate)
   }
 }
 // ---------------------------------------------------------------- the boss bar (top centre, when you are near one)

@@ -21,11 +21,13 @@ function powerOf(pr) {
 }
 // a rival built for your league: same card ranks, levels and gear as that league's champions
 function makeRival(pr) {
-  const L = leagueOf(pvpOf(pr).rp), cls = CLASS_PICKS()[randi(0, CLASS_PICKS().length - 1)];
+  // (X: this season's own rival, rankseason.js; null before the first season)
+  const X = typeof rsPick === 'function' ? rsPick(pr) : null, L = leagueOf(pvpOf(pr).rp), cls = X ? X.cls : CLASS_PICKS()[randi(0, CLASS_PICKS().length - 1)];
   const p2 = randomProfile(cls, Math.min(9, L));
   p2.lv = clamp(1 + L * 6 + randi(-2, 2), 1, MAX_LV);
   const name = `${pick(RIVAL_NAMES)} ${pick(RIVAL_TITLES)}`;
   p2.look = { ...p2.look, name: name.split(' ')[0] };
+  if (X) { rsDress(p2, X); return { p2, name: `${X.name} ${X.title}`, league: L, power: powerOf(p2), cast: X }; }
   return { p2, name, league: L, power: powerOf(p2) };
 }
 // CPU rivals fight better in higher leagues
@@ -515,7 +517,7 @@ function drawVs(game, m, now) {
     goldText('VS', VW / 2, 150, 44 * pop, { glow: 'rgba(255,220,120,0.9)', spacing: 2 });
   }
   goldText('RANKED MATCH', VW / 2, 34, 13, { spacing: 3, glow: 'rgba(255,200,80,0.5)' });
-  text('Best of 3 rounds', VW / 2, 50, '#e8e2ff', 7);
+  text(typeof rsNow === 'function' ? `${rsName(rsNow())} · Best of 3 rounds` : 'Best of 3 rounds', VW / 2, 50, '#e8e2ff', 7);
   if (t > 2350) {
     const k = clamp((t - 2350) / 200, 0, 1);
     ctx.save(); ctx.globalAlpha = k;

@@ -1,6 +1,40 @@
 {
  "released": [
   {
+   "date": "2026-12-28",
+   "build": "1.0.0-20261228015521",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "Seraphine's update letter now shows every change, with pages you can turn"
+    },
+    {
+     "kind": "changed",
+     "text": "TOTAL DAMAGE is back at the right side, and a long quest list no longer covers it"
+    },
+    {
+     "kind": "changed",
+     "text": "Damage numbers fall slower and stay longer, so they are easier to read"
+    },
+    {
+     "kind": "new",
+     "text": "Ranked seasons: each month everyone starts at 0 RP, with twelve new rivals, a new champion and a season list in the RANKING"
+    },
+    {
+     "kind": "new",
+     "text": "Z SPARK: land 3 hits on one enemy at once to fill the Z. At 10 sparks, 50 to 150 quick cuts hit every enemy you sparked, then the Z DAMAGE lands"
+    },
+    {
+     "kind": "changed",
+     "text": "An enemy shows 3 damage numbers at most, and each new one drops in front of the old ones. The word DAMAGE is gone"
+    },
+    {
+     "kind": "changed",
+     "text": "The white target corners and the glowing ovals around bosses are gone"
+    }
+   ]
+  },
+  {
    "date": "2026-12-27",
    "build": "1.0.0-20261227224816",
    "items": [

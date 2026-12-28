@@ -739,7 +739,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 return out({ 'top': [e for _, e in rows[:50]], 'n': len(rows), 'place': place })
             # the score boards
             board = str(req.get('board') if method == 'POST' else (q.get('board') or [''])[0])
-            if board not in SCORE_MAX: return out({ 'err': 'bad board' }, 400)
+            sn = season_board(board, now)
+            if board not in SCORE_MAX and sn is None: return out({ 'err': 'bad board' }, 400)
+            if method == 'POST' and sn is not None and not season_open(sn, now): return out({ 'err': 'That season is over' if sn < season_no(now) else 'That season has not begun' }, 400)
             f = os.path.join(ROOT, 'saves', 'score_%d.json' % port)
             if KV_URL:
                 try: S = db.load('zch_score', method == 'POST') or {}
@@ -773,6 +775,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                 E['cards'] = old['cards']; E.pop('cn', None)
                 if old.get('cn'): E['cn'] = 1
             E['at'] = at; L[rid] = E
+            season_trim(S, now)
             if len(L) > SCORE_KEEP:
                 for k, _ in sorted(L.items(), key=lambda kv2: order(kv2[1]))[SCORE_KEEP:]: L.pop(k, None)
             if KV_URL:
@@ -1740,6 +1743,19 @@ def score_cards(L):   # the cards sent with a damage score: at most three, each 
         out.append(c)
     return out
 SCORE_KEEP = 300
+# RANKED SEASONS (2026-12-28, js/rankseason.js): one board a month, 'rs1' for January 2027 (UTC), 'rs0' for the time before. A board takes
+# scores during its month and three days after (this server's clock decides); a closed one keeps its best SEASON_KEEP.
+SEASON_KEEP, SEASON_GRACE = 100, 3 * 86400
+def season_no(now):
+    t = time.gmtime(now); return max(0, (t.tm_year - 2027) * 12 + t.tm_mon)
+def season_board(board, now):   # 'rs3' -> 3, the coming season at the most; None: not a season's board
+    m = re.fullmatch(r'rs(0|[1-9]\d{0,3})', board); return int(m.group(1)) if m and int(m.group(1)) <= season_no(now) + 1 else None
+def season_open(n, now): return n == season_no(now) or n == season_no(now - SEASON_GRACE)
+def season_trim(S, now):
+    for b, L in S.items():
+        n = season_board(b, now)
+        if n is not None and not season_open(n, now) and isinstance(L, dict) and len(L) > SEASON_KEEP:
+            for k, _ in sorted(L.items(), key=lambda kv2: (-kv2[1].get('n', 0), kv2[1].get('at') or 0))[SEASON_KEEP:]: L.pop(k, None)
 
 
 # (2026-12-25, the user: "I keep getting bad entries when sharing rank": a regressed hero, back under level 100 with their Ascension levels
@@ -1749,6 +1765,7 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     isint = lambda v: isinstance(v, int) and not isinstance(v, bool)
     if isinstance(nv, float) and abs(nv) < 1e15: nv = round(nv)   # (a number with a fraction, from an older save)
     if not isint(nv) or nv < 0: return 'bad entry'
+    if board[:2] == 'rs': board = 'arena'   # (a ranked season's board holds the same points)
     if nv > SCORE_MAX[board]: return 'That score is higher than this board can hold'
     if not isint(lv) or not (1 <= lv <= 999): return 'bad entry'
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'

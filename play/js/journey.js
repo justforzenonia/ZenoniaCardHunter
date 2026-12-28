@@ -244,11 +244,7 @@ function drawJourney(w, now) {
     ctx.restore();
     { const s = (G.m && G.m.ward) || w.actors.some(a => a.wardNeed && a.wardNeed[0] === G.zi) ? 'SEALED' : 'SEALED · defeat the Guardian', wv = textW(s, 7) + 10; ctx.fillStyle = 'rgba(18,12,30,0.8)'; rrect(ctx, x - wv / 2, y0 - 13, wv, 12, 4); ctx.fill(); text(s, x, y0 - 6.8, '#d8b8ff', 7); }
   }
-  for (const G of w.guardians) {   // a warded Guardian's glow (what it waits for: the sign in guardsign.js)
-    const m = G.m; if (!m || m.dead || !m.ward) continue;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = `rgba(200,150,255,${0.45 + 0.2 * Math.sin(now / 250)})`; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.ellipse(m.x, m.y - 20, 30, 40, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
-  }
+  // (a sealed Guardian had a glowing oval round it here until 2026-12-28, the user: "the shield looks bad"; its sign with the lock tells it: guardsign.js)
 }
 
 // ================================================================ the adventure layer

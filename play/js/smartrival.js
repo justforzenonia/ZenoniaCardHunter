@@ -30,11 +30,12 @@ const SR = {
 const srI = L => clamp(L - SR.from, 0, 6), srOf = game => { const R = game && game.arena && game.arena.ranked; return R && R.sr ? R.sr : null; };
 const srSup = c => (!c.fusion && SPECIES[c.sp].spell && SPECIES[c.sp].spell.sup) || null;
 // ---------- the pile of cards it owns
-function srPool(L, cls) {
+function srPool(L, cls, X) {   // (X: a season's own rival, rankseason.js: its style's cards come first)
   const i = srI(L), up = () => clamp(L + (Math.random() < SR.up[i] ? 1 : 0), 0, 9), ids = SPECIES_IDS.filter(id => !SPECIES[id].own), out = [];   // (own: a hero's own card, no one else's)
   if (CLASSES[cls].chef) for (const sp of CHEF_CARDS) out.push(makeCard(sp, up()));
+  if (X) for (const id of rsMix(rsIds(X), Math.random).slice(0, 8)) { const k = ids.indexOf(id); if (k >= 0) { ids.splice(k, 1); out.push(makeCard(id, up())); } }
   while (out.length < SR.pool[i] && ids.length) out.push(makeCard(ids.splice(randi(0, ids.length - 1), 1)[0], up()));
-  const kinds = SR.sup.slice(); for (let n = 0; n < 5; n++) { const k = kinds.splice(randi(0, kinds.length - 1), 1)[0]; out.push(makeCard(`sup_${k}${k === 'heal' ? randi(0, 3) : randi(Math.min(2, i), Math.min(8, 2 + i))}`, up())); }
+  const kinds = SR.sup.slice(); for (let n = 0; n < 5; n++) { const own = X && X.style.sup ? kinds.findIndex(q => X.style.sup.includes(q)) : -1, k = kinds.splice(own >= 0 ? own : randi(0, kinds.length - 1), 1)[0]; out.push(makeCard(`sup_${k}${k === 'heal' ? randi(0, 3) : randi(Math.min(2, i), Math.min(8, 2 + i))}`, up())); }
   return out;
 }
 // ---------- how a fight would go. A: a fighter's worked-out numbers; ranked blows land for 5%, cooldowns run three times as long
@@ -69,7 +70,7 @@ function srPick(sr, p2, foe, seen, not) {
     const L1 = atk.slice().sort(() => Math.random() - 0.5), k = Math.random(), s = k < 0.4 ? 0 : k < 0.85 ? 1 : 2, H = srOne(sup.slice().sort(() => Math.random() - 0.5)), keys = H.slice(0, s).concat(L1.splice(0, 3 - s));
     if (not && keys.every(c => not.includes(c.uid))) continue;
     const rest = L1.slice(0, 5), two = L1.slice(5, 7), P = sumPassives([...keys, ...rest, ...two].flatMap(cardPassives)); for (const id in S.passives) P[id] = Math.min(PASSIVES[id].cap, (P[id] || 0) + S.passives[id]);
-    sets.push({ keys, rest, two, v: srScore(srSide(S, P, keys.map(cardSpell), 1 + SR.more[i]), foe, seen), raw: SR.last });
+    sets.push({ keys, rest, two, v: srScore(srSide(S, P, keys.map(cardSpell), 1 + SR.more[i]), foe, seen) + (sr.cast ? rsLean(sr.cast, keys) : 0), raw: SR.last });
   } sets.sort((a, b) => b.v - a.v); };
   lay(sr.pool.filter(c => !srSup(c)), sr.pool.filter(srSup), SR.tries[i]); sr.dog = !!sets.length && Math.max(...sets.map(s => s.raw)) < SR.under;
   if (sr.dog) {   // it can see it would lose: the survival cards come out
@@ -112,7 +113,7 @@ function srChain(p2, sr) {
   makeRival = pr => {
     const R = mr(pr), L = R.league; if (L < SR.from) return R;
     try {
-      const foe = srStats(pr), sr = R.sr = { L, pool: srPool(L, R.p2.cls), won: 0, hurt: { melee: 0, spell: 0 } }; R.p2.srL = L; srChain(R.p2, sr); srGear(R.p2, sr, foe);
+      const foe = srStats(pr), sr = R.sr = { L, pool: srPool(L, R.p2.cls, R.cast), cast: R.cast, won: 0, hurt: { melee: 0, spell: 0 } }; R.p2.srL = L; srChain(R.p2, sr); srGear(R.p2, sr, foe);
       const X = srPick(sr, R.p2, foe); if (X) { srTake(R.p2, X); sr.keys = X.keys.map(c => c.uid); srGear(R.p2, sr, foe); } R.power = Math.round(powerOf(R.p2) * (1 + SR.more[srI(L)] * 0.75));
     } catch (e) { console.warn('smart rival', e); delete R.sr; }
     return R;

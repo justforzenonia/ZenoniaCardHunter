@@ -335,7 +335,7 @@ function dealDamage(world, att, def, opts) {
   let soak = 0;   // (2026-12-27: one number a hit, over the head: what the shield took is part of it, not a second line of its own)
   if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; soak = Math.round(ab); }
   if (def.gc) dmg = gcLast(world, def, dmg);   // (the Great Constellation's Moon Veil and Iron Will: constellation.js)
-  def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg);
+  def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg); if (typeof zsHit === 'function') zsHit(world, att, def, dmg, critX);   // (Z SPARK: zspark.js)
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
   if (def.pet && !def.heroPartner && !def.netOf && typeof petBowlGuard === 'function') petBowlGuard(world, def);
   if (def.kind === 'monster' && !def.ally && !def.dummy && att && att.team === 0) chaseCall(world, def);
@@ -546,7 +546,7 @@ function updateActor(world, a, dt, input) {
   if (a.legionT != null && (a.legionT -= dt) <= 0 && !a.remove) { a.remove = true; world.rings.push({ x: a.x, y: a.y, r: 16, t: 0, col: '#ffe08a' }); }   // King's Legion: its time is up
   if (a.exhausted > 0) a.exhausted -= dt;
   if (a.trail) { for (const g of a.trail) g.t += dt; a.trail = a.trail.filter(g => g.t < 160); }
-  a.comboT -= dt; if (a.comboT <= 0) a.combo = 0; if (a.tallyT > 0) a.tallyT -= dt;
+  a.comboT -= dt; if (a.comboT <= 0) a.combo = 0; if (a.tallyT > 0) a.tallyT -= dt; if (a.zs) zsTick(world, a, dt);
   if (a.hitStreakT > 0) a.hitStreakT -= dt;
   if (a.spellHitT > 0) a.spellHitT -= dt;
   if (a.dashBuf > 0) a.dashBuf -= dt;

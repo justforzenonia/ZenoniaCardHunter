@@ -22,8 +22,8 @@ const TRAIL = { W: 56, H: 172, seed: 88, cv: {}, side: 0, maps: [], pine: {}, se
   // the stops on each leg's fork, left to right: lo, hi the column and row where the way in and the way out can be shut
   forks: [
     [{ x: 10, y: 112, rx: 6, ry: 4, lo: [13, 117], hi: [12, 105] }, { x: 46, y: 113.5, rx: 6, ry: 3.8, lo: [43, 119], hi: [41, 106] }], null,
-    [{ x: 9.5, y: 62, rx: 5.5, ry: 3.2, lo: [12, 66], hi: [11, 57] }, { x: 28, y: 61.8, rx: 4.6, ry: 3, lo: [31, 66], hi: [26, 57] }, { x: 48.5, y: 62.6, rx: 5, ry: 3, lo: [47, 66], hi: [47, 58] }],
-    [{ x: 9.5, y: 37.5, rx: 5.5, ry: 3.6, lo: [12, 42], hi: [10, 32] }, { x: 47, y: 36, rx: 5.5, ry: 3.8, lo: [43, 41], hi: [46, 30] }], null],
+    [{ x: 9.5, y: 62, rx: 5.5, ry: 3.2, lo: [12, 66], hi: [11, 57.8] }, { x: 28, y: 61.8, rx: 4.6, ry: 3, lo: [31, 66], hi: [26, 57.8] }, { x: 48.5, y: 62.6, rx: 5, ry: 3, lo: [47, 66], hi: [47, 58] }],
+    [{ x: 9.5, y: 36.7, rx: 5.5, ry: 3.6, lo: [11, 40.8], hi: [10, 32] }, { x: 47, y: 36, rx: 5.5, ry: 3.8, lo: [43, 41], hi: [46, 30] }], null],
   steps: [[21, 92], null, [23, 46], [33, 19]],   // the terrace and its stairs at the end of a leg: [middle, row]
   bridge: { x: 37, w: 2, y: 76, h: 5 }, planks: [[17, 85.5], [48, 88], [41, 94]], nook: { rx: 3.4, ry: 2.6 },
   // the graveyard: far below the camp with deep wood between, reached only through its gate (abysspath.js 'zomb'); from row yardY on everything is in its own dusk
@@ -32,6 +32,15 @@ const TRAIL = { W: 56, H: 172, seed: 88, cv: {}, side: 0, maps: [], pine: {}, se
   begin: [[36, 132], [21, 90.5], [38, 74], [23, 44.6], [33, 17.6]],   // where a leg starts
   gate: { x: 31, y: 6 } };
 // (2026-12-28, the user: "the path tile set doesnt blend well": the roads were square paving blocks; now each is worn ground, its land's own grain in a darker colour)
+// ROOM (2026-12-28, the user: "the path needs to be a bit longer and wider so people have room to so whats going on"): the walk above is drawn small and
+// made bigger here. far: how much longer every way is; stop, glade, nook: how much rounder the places you fight in; width, sand: half the open ground and
+// half the worn road, in tiles; stairs: half a stair; bridge: all of it. The graveyard keeps its size and only moves down. tools/test/trail_map.js checks the result
+const TRAIL_BIG = { far: 1.3, stop: 1.45, glade: 1.35, nook: 1.4, width: 3.8, sand: 1.9, stairs: 2, bridge: 4 };
+const trBig = (x, y) => (y < 144 ? [x * TRAIL_BIG.far, y * TRAIL_BIG.far] : [x + 8, y + 43]);   // (a spot of the small drawing on the big map)
+{ const Q = TRAIL, G = TRAIL_BIG, r = Math.round, at = p => trBig(p[0], p[1]), row = p => at(p).map(r), spot = (o, k) => { const [x, y] = trBig(o.x, o.y); return Object.assign(o, { x, y }, o.rx ? { rx: o.rx * k, ry: o.ry * k } : {}); };
+  Q.W = r(Q.W * G.far); Q.H += 43; Q.yardY += 43; Q.width = G.width; Q.sand = G.sand; Q.roads = Q.roads.map(P => P.map(at)); for (const k of ['planks', 'chests', 'begin']) Q[k] = Q[k].map(at);
+  spot(Q.camp, G.glade); spot(Q.yard, 1); spot(Q.gate); Q.glades.forEach(o => spot(o, G.glade)); Q.nook = { rx: Q.nook.rx * G.nook, ry: Q.nook.ry * G.nook };
+  Q.forks.forEach(F => F && F.forEach(o => { spot(o, G.stop); o.lo = row(o.lo); o.hi = row(o.hi); })); Q.steps = Q.steps.map(s => s && row(s)); { const B = Q.bridge, [x, y] = row([B.x + B.w / 2, B.y]); B.w = G.bridge; B.x = x - B.w / 2; B.y = y; } }
 // THE LANDS. ground, road, water: [tileset, tile…]; cliff: whose terraces (0: map 088's); wood: [bank, frame, share] of its trees; sea: beyond the trees lies
 // water (or lava) and not more wood; hue: one colour laid over all of it; swap: this land's own thing for one of the walk's set pieces; bits: small things
 const TRAIL_LANDS = [
@@ -53,6 +62,7 @@ const trNoise = (x, y) => { const h = (a, b) => { let v = (a * 374761393 + b * 6
 // a road's corners rounded off (each corner cut twice)
 const trCurve = P => { for (let k = 0; k < 2; k++) { const Q = [P[0]]; for (let i = 0; i + 1 < P.length; i++) { const [a, b] = [P[i], P[i + 1]]; if (i) Q.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]); if (i + 2 < P.length) Q.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } Q.push(P[P.length - 1]); P = Q; } return P; };
 const trDist = (P, x, y) => { let d = 1e9; for (let i = 0; i + 1 < P.length; i++) { const [ax, ay] = P[i], [bx, by] = P[i + 1], dx = bx - ax, dy = by - ay, t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1); d = Math.min(d, Math.hypot(x - ax - dx * t, y - ay - dy * t)); } return d; };
+const trStair = (s, x) => x >= s[0] - TRAIL_BIG.stairs && x < s[0] + TRAIL_BIG.stairs;
 // ---- THE MAP. kind: 0 forest, 1 grass, 2 road, 3 water, 4 cliff, 5 stairs, 6 bridge (solid until it is mended: abysspath.js)
 function trailMap() {
   const Q = TRAIL; if (Q.maps[Q.side]) return Q.maps[Q.side]; const mx = x => (Q.side ? Q.W - x : x), W = Q.W, H = Q.H, n = W * H, kind = new Uint8Array(n), I = (x, y) => y * W + x, R = Q.roads.map(trCurve), el = (o, x, y, g = 0) => ((x - o.x) / (o.rx + g)) ** 2 + ((y - o.y) / (o.ry + g)) ** 2;
@@ -65,10 +75,10 @@ function trailMap() {
   for (let k = 0; k < 3; k++) { const old = kind.slice(); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const c = old[I(x - 1, y)] + old[I(x + 1, y)] + old[I(x, y - 1)] + old[I(x, y + 1)]; if (!old[I(x, y)] && c >= 3) kind[I(x, y)] = 1; if (old[I(x, y)] && c <= 1) kind[I(x, y)] = 0; } }
   R.forEach((P, i) => { if (Q.noSand.has(i)) return; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (kind[I(x, y)] === 1 && trDist(P, x + 0.5, y + 0.5) < Q.sand) kind[I(x, y)] = 2; });
   // the river, wandering a little, from edge to edge
-  const B = Q.bridge; for (let x = 0; x < W; x++) { const near = Math.abs(x + 0.5 - B.x - B.w / 2) < 5, d = near ? 0 : Math.round((trNoise(mx(x) / 6 + 40, 3) - 0.5) * 3); for (let y = B.y + d; y < B.y + d + B.h; y++) kind[I(x, y)] = 3; }
+  const B = Q.bridge; for (let x = 0; x < W; x++) { const near = Math.abs(x + 0.5 - B.x - B.w / 2) < 6, d = near ? 0 : Math.round((trNoise(mx(x) / 6 + 40, 3) - 0.5) * 3); for (let y = B.y + d; y < B.y + d + B.h; y++) kind[I(x, y)] = 3; }
   for (let y = B.y; y < B.y + B.h; y++) for (let x = B.x; x < B.x + B.w; x++) kind[I(x, y)] = 6;
   // the terraces: a cliff across the open ground, and into the wood on both sides, with stairs in the road
-  for (const s of Q.steps) if (s) { let a = s[0], b = s[0]; while (kind[I(a - 1, s[1])] || kind[I(a - 1, s[1] + 1)]) a--; while (kind[I(b + 1, s[1])] || kind[I(b + 1, s[1] + 1)]) b++; for (let x = a - 2; x <= b + 2; x++) for (let j = 0; j < 2; j++) kind[I(x, s[1] + j)] = x >= s[0] - 1 && x <= s[0] ? 5 : 4; }
+  for (const s of Q.steps) if (s) { let a = s[0], b = s[0]; while (kind[I(a - 1, s[1])] || kind[I(a - 1, s[1] + 1)]) a--; while (kind[I(b + 1, s[1])] || kind[I(b + 1, s[1] + 1)]) b++; for (let x = a - 2; x <= b + 2; x++) for (let j = 0; j < 2; j++) kind[I(x, s[1] + j)] = trStair(s, x) ? 5 : 4; }
   const solid = new Uint8Array(n); for (let i = 0; i < n; i++) solid[i] = [1, 0, 0, 1, 1, 0, 0][kind[i]];
   // the trees: a pine on every second cell of the wood, rows staggered; a few in the glades' corners
   // (the third: one you can walk behind, drawn in turn with the hero)
@@ -79,7 +89,7 @@ function trailMap() {
   // set pieces: [bank, frame, x, y (tiles, its foot), solid half-width]
   const props = [['005', 0, 31.4, 131, 2], ['020', 1, 39.4, 132, 0.6, 'fire'], ['202', 7, 38.6, 127.6, 0.6], ['068', 0, 23.4, 24.6, 0.8], ['068', 1, 37, 24.4, 0.8], ['075', 0, 27, 23.6, 2.2], ['075', 1, 34.6, 30.4, 1.8], ['075', 3, 27, 29.6, 0], ['075', 4, 24.2, 27.8, 0], ['075', 6, 38, 28, 0.6],
     ['002', 0, 14.6, 98.6, 0.8], ['002', 0, 28.2, 96.8, 0.8], ['002', 0, 28.6, 90, 0.8], ['002', 0, 50, 112, 0.8], ['002', 0, 29.6, 49.8, 0.8], ['002', 0, 6.6, 36.8, 0.8], ['068', 0, 22, 9.4, 0.8], ['068', 1, 40, 9.4, 0.8], ['068', 1, 24.6, 14.2, 0.8], ['068', 0, 37.6, 14.4, 0.8], ['055', 11, 39.4, 87.4, 1], ['055', 11, 17.4, 54, 1], ['055', 11, 7.6, 114, 1],
-    ...[20, 24.6, 31.4, 36].map(x => ['207', 0, x, 152.6, 1.9]), ['285', 0, 22.3, 152.8, 0.4], ['285', 0, 33.7, 152.8, 0.4], ['248', 0, 17, 157, 0.6], ['248', 0, 39.6, 156.4, 0.6], ['248', 0, 20.4, 163, 0.6], ['301', 1, 37, 162.4, 0.4], ['285', 0, 17.6, 161, 0.4]].filter(p => objRec(p[0], p[1])).map(p => [p[0], p[1], mx(p[2]), ...p.slice(3)]).filter(p => !keep.some(q => Math.abs(q[0] - p[2]) < p[4] + 1.6 && Math.abs(q[1] - p[3]) < 2.6));
+    ...[20, 24.6, 31.4, 36].map(x => ['207', 0, x, 152.6, 1.9]), ['285', 0, 22.3, 152.8, 0.4], ['285', 0, 33.7, 152.8, 0.4], ['248', 0, 17, 157, 0.6], ['248', 0, 39.6, 156.4, 0.6], ['248', 0, 20.4, 163, 0.6], ['301', 1, 37, 162.4, 0.4], ['285', 0, 17.6, 161, 0.4]].filter(p => objRec(p[0], p[1])).map(p => { const [x, y] = trBig(p[2], p[3]); return [p[0], p[1], mx(x), y, ...p.slice(4)]; }).filter(p => !keep.some(q => Math.abs(q[0] - p[2]) < p[4] + 1.6 && Math.abs(q[1] - p[3]) < 2.6));
   for (const p of props) if (p[4]) for (let x = Math.floor(p[2] - p[4]); x < p[2] + p[4]; x++) for (const y of p[4] > 1.5 ? [Math.floor(p[3]) - 1, Math.floor(p[3])] : [Math.floor(p[3])]) if (kind[I(x, y)] === 1) solid[I(x, y)] = 1;
   const M0 = MAPS.arena2; return (Q.maps[Q.side] = Object.assign({}, M0, { w: W, h: H, kind, solid, reach: Array.from(solid, v => (v ? 0 : 1)), ground: new Uint8Array(n), overlay: null, objA: [], objB: [], trees, props, tileset: 1, sandShapes: null, waterShapes: null }));
 }
@@ -110,27 +120,32 @@ function trEdge(L, t, x, y) {
 // the shores: sea, river and lava, the squares' edge smoothed into a ragged natural line pixel by pixel, with the shore's own bands along it (SHORE_BANDS,
 // and on grass their lighter rim). A road, a cliff or a stair keeps its ground
 const TR_COAST = { sea: ['#084594', '#084594', '#0051ad', '#5af3ff'], lava: ['#1c0f12', '#1c0f12', '#1c0f12', '#7a2410', '#ffd070'], bank: ['#52c394', '#52c394', '#c6fba5', '#c6fba5', '#ade363', '#ade363'] };
+// one tile's own pixels, kept (read before a land is painted: a read in the middle of it waits for the graphics chip to finish everything so far)
+function trTile(Q) { const k = 'px' + Q[0] + ':' + Q[1]; if (TRAIL.pine[k]) return TRAIL.pine[k]; const c = document.createElement('canvas'); c.width = c.height = T; const q = c.getContext('2d', { willReadFrequently: true }); q.drawImage(tilesetImg(Q[0]), (Q[1] % 16) * T, Math.floor(Q[1] / 16) * T, T, T, 0, 0, T, T); return (TRAIL.pine[k] = q.getImageData(0, 0, T, T).data); }
 function trCoast(g, L, M, wet) {
-  const W = M.w, H = M.h, PW = W * T, PH = H * T, at = (x, y) => wet[(y < 0 ? 0 : y >= H ? H - 1 : y) * W + (x < 0 ? 0 : x >= W ? W - 1 : x)], mix = [], wa = new Uint8Array(PW * PH), band = new Int8Array(PW * PH).fill(-1), tile = Q => { const c = document.createElement('canvas'); c.width = c.height = T; const q = c.getContext('2d', { willReadFrequently: true }); q.drawImage(tilesetImg(Q[0]), (Q[1] % 16) * T, Math.floor(Q[1] / 16) * T, T, T, 0, 0, T, T); return q.getImageData(0, 0, T, T).data; };
-  const G = tile(L.ground), R = tile(L.water), rgb = Q => Q.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))), B = rgb(L.lava ? TR_COAST.lava : TR_COAST.sea), K = L.green ? rgb(TR_COAST.bank) : [];
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let n = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) n += at(x + i, y + j); if (n > 0 && n < 9) mix.push([x, y]); else if (n) for (let j = 0; j < T; j++) wa.fill(1, (y * T + j) * PW + x * T, (y * T + j) * PW + x * T + T); }
+  const W = M.w, H = M.h, PW = W * T, at = (x, y) => wet[(y < 0 ? 0 : y >= H ? H - 1 : y) * W + (x < 0 ? 0 : x >= W ? W - 1 : x)], mix = [];
+  const G = trTile(L.ground), R = trTile(L.water), rgb = Q => Q.map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))), B = rgb(L.lava ? TR_COAST.lava : TR_COAST.sea), K = L.green ? rgb(TR_COAST.bank) : [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let n = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) n += at(x + i, y + j); if (n > 0 && n < 9) mix.push([x, y]); }
+  // (only the rows with a shore in them, and one more on each side: most lands have just the river, and this is the slow part of a new land)
+  if (!mix.length) return; const Y0 = Math.max(0, mix[0][1] - 1), Y1 = Math.min(H, mix[mix.length - 1][1] + 2), PH = (Y1 - Y0) * T, wa = new Uint8Array(PW * PH), band = new Int8Array(PW * PH).fill(-1);
+  for (let y = Y0; y < Y1; y++) for (let x = 0; x < W; x++) { let n = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) n += at(x + i, y + j); if (n === 9) for (let j = 0; j < T; j++) wa.fill(1, ((y - Y0) * T + j) * PW + x * T, ((y - Y0) * T + j) * PW + x * T + T); }
   for (const [x, y] of mix) { if (!at(x, y) && M.kind[y * W + x] > 1) continue; const N = []; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) N.push((trNoise(x * 4 + i, y * 4 + j) - 0.5) * 0.2);
     for (let v = 0; v < 2; v++) for (let h = 0; h < 2; h++) { const a = at(x + h - 1, y + v - 1), b = at(x + h, y + v - 1), c = at(x + h - 1, y + v), e = at(x + h, y + v), one = a + b + c + e;   // (a quarter of the square at a time)
-      for (let j = v * 8; j < v * 8 + 8; j++) for (let i = h * 8; i < h * 8 + 8; i++) { if (!one) continue; const u = (i + 0.5) / T + (h ? -0.5 : 0.5), w = (j + 0.5) / T + (v ? -0.5 : 0.5); if (one === 4 || (a * (1 - u) + b * u) * (1 - w) + (c * (1 - u) + e * u) * w + N[(j >> 2) * 4 + (i >> 2)] > 0.5) wa[(y * T + j) * PW + x * T + i] = 1; } } }
+      for (let j = v * 8; j < v * 8 + 8; j++) for (let i = h * 8; i < h * 8 + 8; i++) { if (!one) continue; const u = (i + 0.5) / T + (h ? -0.5 : 0.5), w = (j + 0.5) / T + (v ? -0.5 : 0.5); if (one === 4 || (a * (1 - u) + b * u) * (1 - w) + (c * (1 - u) + e * u) * w + N[(j >> 2) * 4 + (i >> 2)] > 0.5) wa[((y - Y0) * T + j) * PW + x * T + i] = 1; } } }
   // how far each pixel near the line is from it, a step at a time
   let edge = []; const step = [1, -1, PW, -PW];
-  for (const [x, y] of mix) for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) { const X = x * T + i, Y = y * T + j, o = Y * PW + X, me = wa[o]; if ((X && wa[o - 1] !== me) || (X < PW - 1 && wa[o + 1] !== me) || (Y && wa[o - PW] !== me) || (Y < PH - 1 && wa[o + PW] !== me)) { if (me || K.length) band[o] = 0; edge.push(o); } }
+  for (const [x, y] of mix) for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) { const X = x * T + i, Y = (y - Y0) * T + j, o = Y * PW + X, me = wa[o]; if ((X && wa[o - 1] !== me) || (X < PW - 1 && wa[o + 1] !== me) || (Y && wa[o - PW] !== me) || (Y < PH - 1 && wa[o + PW] !== me)) { if (me || K.length) band[o] = 0; edge.push(o); } }
   for (let r = 1; r < Math.max(B.length, K.length); r++) { const next = []; for (const o of edge) { if (band[o] !== r - 1) continue; for (const q of step) { const p = o + q; if (p >= 0 && p < band.length && band[p] < 0 && wa[p] === wa[o] && r < (wa[o] ? B : K).length) { band[p] = r; next.push(p); } } } edge = next; }
   const over = document.createElement('canvas'); over.width = PW; over.height = PH; const og = over.getContext('2d', { willReadFrequently: true }), I = og.createImageData(PW, PH), d = I.data;   // (laid over the picture: reading the picture back is slow)
-  for (const [x, y] of mix) { const was = at(x, y), firm = !was && M.kind[y * W + x] > 1; for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) { const p = (y * T + j) * PW + x * T + i, k = (j * T + i) * 4, o = p * 4, w = wa[p], e = band[p]; let c = null;
+  for (const [x, y] of mix) { const was = at(x, y), firm = !was && M.kind[y * W + x] > 1; for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) { const p = ((y - Y0) * T + j) * PW + x * T + i, k = (j * T + i) * 4, o = p * 4, w = wa[p], e = band[p]; let c = null;
     if (w) c = e >= 0 ? B[e] : was ? null : [R[k], R[k + 1], R[k + 2]]; else if (firm) c = null; else c = e >= 0 ? K[e] : was ? [G[k], G[k + 1], G[k + 2]] : null;
     if (c) { d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = 255; } } }
-  og.putImageData(I, 0, 0); g.drawImage(over, 0, 0); over.width = over.height = 0;
+  og.putImageData(I, 0, 0); g.drawImage(over, 0, Y0 * T); over.width = over.height = 0;
 }
 function trailPic(a) {
   const ck = (a % TRAIL_LANDS.length) + '|' + TRAIL.side; if (TRAIL.cv.key === ck) return TRAIL.cv.c; const L = trLand(a), need = new Set([7, L.ground[0], L.road[0], L.water[0], L.cliff || 7]); for (const t of need) if (!tilesetImg(t) || !TILESET_FIX[t]) return null;
   const A = h088Art(); if (!A || !trObj('001', 2, '')) return null; if (need.has(3) && typeof desertPiece === 'function' && tilesetImg(3).height < 208) return null;
-  const M = trailMap(), W = M.w, H = M.h, c = document.createElement('canvas'); c.width = W * T; c.height = H * T; const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  trTile(L.ground); trTile(L.water); const M = trailMap(), W = M.w, H = M.h, c = document.createElement('canvas'); c.width = W * T; c.height = H * T; const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
   const k = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : M.kind[y * W + x]), put = (ts, t, x, y) => g.drawImage(tilesetImg(ts), (t % 16) * T, Math.floor(t / 16) * T, T, T, x * T, y * T, T, T), any = (Q, x, y) => put(Q[0], Q[1 + (Q.length > 2 && h088Hash(x, y) < 0.5 ? 1 : 0)], x, y);
   // (a square of ground with road on three sides is worn away too: its edge would be a flat notch)
   const paved = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) if (M.kind[i] === 2 || M.kind[i] === 5 || M.kind[i] === 6) paved[i] = 1;

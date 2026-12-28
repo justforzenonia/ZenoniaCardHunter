@@ -178,18 +178,19 @@ function apDress(w, P) {
 
 // ---- WHAT IS SHUT. Barricades stand across: the ways you did not take, the way out of a stop till its fight is won, a wrong way's far end for good,
 // and the stairs at a leg's end till its guards are down. The river stands open to nobody until the bridge is mended.
+const apStairs = s => ({ x0: s[0] - TRAIL_BIG.stairs, x1: s[0] + TRAIL_BIG.stairs - 1, y: s[1] + 1 });
 function apShuts(w) {
   const Rf = w.rift, pt = Rf && Rf.pt, tr = Rf && Rf.tr; if (!pt || !tr) return []; const key = [pt.leg, pt.at, pt.pick[0], pt.fight, pt.over ? 1 : 0, pt.tried || '', tr.mended ? 1 : 0].join(); if (w.apSh && w.apSh.key === key) return w.apSh.L;
   const L = [], F = TRAIL.forks[pt.leg], s = TRAIL.steps[pt.leg], B = TRAIL.bridge, got = pt.pick[0]; L.key = key;
   if (F) F.forEach((q, i) => { if (got != null && got !== i) L.push(trShut(...q.lo)); if (!(got === i && pt.at > 0)) L.push(trShut(...q.hi)); });
-  if (s && !pt.over) L.push({ x0: s[0] - 1, x1: s[0], y: s[1] + 1 }); if (pt.leg === 4 && pt.fight) L.push({ x0: TRAIL.steps[3][0] - 1, x1: TRAIL.steps[3][0], y: TRAIL.steps[3][1] + 1 });
+  if (s && !pt.over) L.push(apStairs(s)); if (pt.leg === 4 && pt.fight) L.push(apStairs(TRAIL.steps[3]));
   if (!tr.mended) for (let y = B.y - 1; y < B.y + B.h; y++) L.push({ x0: B.x - 1, x1: B.x + B.w, y, water: true });
   const S = new Set(); for (const q of L) for (let x = q.x0; x <= q.x1; x++) S.add(q.y * TRAIL.W + x); w.apSh = { key, L, S }; return L;
 }
 function apBarred(w, x, y) { if (w.abLook !== 'p' || !w.rift || !w.rift.pt) return false; const now = performance.now(); if (!w.apSh || now - (w.apShAt || 0) > 50) { apShuts(w); w.apShAt = now; } if (!w.apSh) return false; const S = w.apSh.S, ty = Math.floor(y / T) * TRAIL.W; return S.has(ty + Math.floor((x - 4) / T)) || S.has(ty + Math.floor((x + 4) / T)); }
 const apStop = (l, i) => TRAIL.forks[l][i], apIn = (o, x, y, k = 1) => ((x / T - o.x) / (o.rx * k)) ** 2 + ((y / T - o.y) / (o.ry * k)) ** 2 < 1;
 // a stop's own thing (statue, spring, chest) stands beside the road, on its outer side
-const apThing = (l, i, k) => { const q = apStop(l, i); if (k === 'spring') return apPond(l, i); return { x: (q.x + (q.x < 20 ? -2.6 : q.x > 40 ? 2.4 : -2.2)) * T, y: (q.y + 0.4) * T }; };
+const apThing = (l, i, k) => { const q = apStop(l, i); if (k === 'spring') return apPond(l, i); return { x: (q.x + (q.x < TRAIL.W * 0.36 ? -3.6 : q.x > TRAIL.W * 0.71 ? 3.4 : -3.2)) * T, y: (q.y + 0.4) * T }; };
 // (a spring is wider: the spot of its stop with open ground all round, clear of the pines in front, and as little road under it as can be)
 function apPond(l, i) {
   const key = [TRAIL.side, l, i].join(), H = apPond.kept || (apPond.kept = {}); if (H[key]) return H[key]; const M = trailMap(), q = apStop(l, i); let best = null;
@@ -202,6 +203,17 @@ const apInRoom = w => { const pt = w && w.rift && w.rift.pt; return !!pt && (pt.
 const apKindNow = (w, K) => { const pt = w && w.rift && w.rift.pt; if (pt && pt.fight === 'yard') return Object.assign({}, TOWER_KINDS.horde, { elite: 0, waves: 3, ms: 110 }); return pt && pt.fight === 'room' && pt.do === 'elite' ? Object.assign({}, TOWER_KINDS.horde, { elite: 1, waves: 1 }) : apInRoom(w) ? Object.assign({}, K, { waves: 1 }) : K; };
 // a spot for the next foe: on this ground, not on top of you
 function apSpot(w, k) { const A = apArea(w); if (!A) return null; const p = w.player; let at = null; for (let j = 0; j < 14; j++) { const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * 0.86; at = { x: (A.x + Math.cos(a) * A.rx * d) * T, y: (A.y + Math.sin(a) * A.ry * d) * T }; if (!w.blocked(at.x, at.y) && (k > 25 || Math.hypot(at.x - p.x, at.y - p.y) > 58)) return at; } return at; }
+
+// NOBODY IS THROWN INTO THE WOOD (2026-12-28): someone knocked into the air passes over everything (world.js blockedFn), and could land among the trees,
+// in the tent or past a barricade with no way out. On the trail closed ground stops them in the air as well: they slide along it
+const AP_OK = new WeakMap();   // (who: { w, x, y } where they last stood on open ground; not on the actor, which friends are sent)
+function apKeep(w) {
+  for (const a of w.actors) { if (a.dead || a.dying || a.remove) continue; const G = AP_OK.get(a);
+    if (!w.blocked(a.x, a.y)) { if (G && G.w === w) { G.x = a.x; G.y = a.y; } else AP_OK.set(a, { w, x: a.x, y: a.y }); continue; }
+    if (!G || G.w !== w) { const q = findOpen(w, a.x, a.y); a.x = q.x; a.y = q.y; continue; }
+    if (!w.blocked(a.x, G.y)) { a.y = G.y; a.vy = 0; G.x = a.x; } else if (!w.blocked(G.x, a.y)) { a.x = G.x; a.vx = 0; G.y = a.y; } else { a.x = G.x; a.y = G.y; a.vx = a.vy = 0; } }
+}
+{ const base = stepWorld; stepWorld = (w, dt, inputFor) => { const r = base(w, dt, inputFor); if (w.abLook === 'p') apKeep(w); return r; }; }
 
 // ---- THE GRAVEYARD (2026-12-28, the user: "i qant some areas that take you to a mass swarm of powerful zombies that spawn for 3 waves"): a way whose
 // gate takes everyone to the glade below the map; three waves, then back to where you stood. The zombie is the game's own, Zenonia 1's char/028, the
@@ -280,7 +292,7 @@ function apStep(game, w, dt) {
   const H = apHeroes(w), L = pt.row[0], B = TRAIL.bridge;
   if (pt.leg === 2 && !tr.mended) {   // the bridge: its planks, a few foes round them, and back
     const P = TRAIL.planks[tr.plank], h = !tr.got && H.find(a => Math.hypot(a.x - P[0] * T, (a.y - P[1] * T) * 1.3) < 26); if (h) { tr.got = true; apChimeUp(w, P[0] * T, P[1] * T, 'THE PLANKS', '#ffd9a0'); apFight(w, 'nook', 4 * (1 + 0.5 * netDunHere(game).length), 'foes'); return true; }
-    if (tr.got && H.some(a => Math.abs(a.x - (B.x + B.w / 2) * T) < 40 && Math.abs(a.y - (B.y + B.h + 0.8) * T) < 26)) { tr.mended = true; tr.mendT = 0; apChimeUp(w, (B.x + B.w / 2) * T, (B.y + B.h) * T, 'THE BRIDGE IS MENDED', '#ffe9c0'); apOpenSound(); game.save(); }
+    if (tr.got && H.some(a => Math.abs(a.x - (B.x + B.w / 2) * T) < 60 && Math.abs(a.y - (B.y + B.h + 0.8) * T) < 26)) { tr.mended = true; tr.mendT = 0; apChimeUp(w, (B.x + B.w / 2) * T, (B.y + B.h) * T, 'THE BRIDGE IS MENDED', '#ffe9c0'); apOpenSound(); game.save(); }
     return true;
   }
   if (L && pt.at === 0) { if (pt.pick[0] == null) for (const h of H) { const i = L.findIndex((o, j) => j !== pt.tried && apIn(apStop(pt.leg, j), h.x, h.y, 0.92)); if (i >= 0) { apTake(game, w, i, h); break; } } return true; }
@@ -318,7 +330,7 @@ function apAutoPick(w) {
 { const base = autoRoam; autoRoam = (w, p, dt) => {
   const Rf = w.rift, pt = Rf && Rf.pt, tr = Rf && Rf.tr; if (!pt || !tr || Rf.ph || pt.fight || (pt.over && pt.leg === 4) || w.abLook !== 'p') return base(w, p, dt); if (pt.over) { const q = TRAIL.begin[pt.leg + 1]; return invPathDir(w, p, { x: q[0] * T, y: q[1] * T }, AUTO.R.D); } const B = TRAIL.bridge, L = pt.row[0], at = (x, y) => ({ x: x * T, y: y * T }); let G;
   if (pt.leg === 2 && !tr.mended) G = tr.got ? at(B.x + B.w / 2, B.y + B.h + 0.7) : at(...TRAIL.planks[tr.plank]);
-  if (!G && L && pt.pick[0] != null) { const o = L[pt.pick[0]], c = apThing(pt.leg, pt.pick[0], o.k); if ((o.k === 'cache' && !o.done) || (o.k === 'bless' && Rf.sh === 1)) G = { x: c.x, y: c.y + 20 }; else if (o.k === 'spring' && p.hp < p.maxHp * 0.95) { G = { x: c.x + (c.x < 640 && c.x > 320 ? 34 : c.x < 320 ? 34 : -34), y: c.y }; if (Math.hypot(p.x - c.x, (p.y - c.y) * 1.6) < 50) return null; } }
+  if (!G && L && pt.pick[0] != null) { const o = L[pt.pick[0]], c = apThing(pt.leg, pt.pick[0], o.k); if ((o.k === 'cache' && !o.done) || (o.k === 'bless' && Rf.sh === 1)) G = { x: c.x, y: c.y + 20 }; else if (o.k === 'spring' && p.hp < p.maxHp * 0.95) { G = { x: c.x + (c.x < TRAIL.W * T * 0.71 ? 34 : -34), y: c.y }; if (Math.hypot(p.x - c.x, (p.y - c.y) * 1.6) < 50) return null; } }
   if (!G) { const q = L && pt.at === 0 ? apStop(pt.leg, apAutoPick(w)) : TRAIL.glades[pt.leg]; G = at(q.x, q.y); }
   return invPathDir(w, p, G, AUTO.R.D);
 }; }
@@ -334,7 +346,8 @@ function apBars(q, col) {   // (the game's own spiked barricade, as many as the 
 // the bridge: the game's own plank bridge turned to run north; two stubs until it is mended
 function apBridge(col, k) {
   const B = TRAIL.bridge, r = objRec('070', 0), P = trObj('070', 0, col); if (!P || !r) return; const key = 'br' + col; let c = TRAIL.pine[key]; const len = (B.h + 1) * T;
-  if (!c) { c = document.createElement('canvas'); c.width = P.h; c.height = len; const g = c.getContext('2d'); g.translate(0, len); g.rotate(-Math.PI / 2); g.imageSmoothingEnabled = false; g.drawImage(P.c, 0, 0); if (P.w < len) g.drawImage(P.c, P.w - 8, 0); TRAIL.pine[key] = c; }
+  if (!c) { const m = P.h >> 1, wide = Math.max(P.h, B.w * T); c = document.createElement('canvas'); c.width = wide; c.height = len; const g = c.getContext('2d'); g.translate(0, len); g.rotate(-Math.PI / 2); g.imageSmoothingEnabled = false;
+    for (let x = 0; x < len; x += P.w - 8) { for (let y = m; y < wide - m; y += 8) g.drawImage(P.c, 0, m - 4, P.w, 8, x, y, P.w, 8); g.drawImage(P.c, 0, 0, P.w, m, x, 0, P.w, m); g.drawImage(P.c, 0, m, P.w, P.h - m, x, wide - (P.h - m), P.w, P.h - m); } TRAIL.pine[key] = c; }
   const x = Math.round((B.x + B.w / 2) * T - c.width / 2), y = B.y * T - 8, put = (a, b) => { if (b > a) ctx.drawImage(c, 0, a, c.width, b - a, x, y + a, c.width, b - a); }; if (k >= 1) { put(0, len); return; } const e = 20; put(0, e); put(len - e - Math.floor((len - e * 2) * k / 8) * 8, len);
 }
 const AP_ODO = 'z105';
@@ -362,11 +375,11 @@ function apItems(w, now, items) {
     if (k === 'spring') items.push({ y: y - 40, draw: () => drawSpringPond({ x, y, t: 1e6, dur: 1e9 }, now) });
     if (k === 'zomb') items.push({ y, draw: () => { apRedDoor(x, y, !done, now); swObj('285', 0, x - 33, y + 2, 1, 1); } });
     if (k === 'cache') items.push({ y, draw: () => { swShade(x, y - 1, 11, 4); swObj('003', done ? 1 : 0, x, y, 1.4, 1); } }); };
-  if (pt.fight === 'yard') { const x = TRAIL.yard.x * T, y = 153.6 * T; items.push({ y, draw: () => apRedDoor(x, y, false, now) }); }   // (the gate you came in by, dark behind you until the last wave is down)
+  if (pt.fight === 'yard') { const x = TRAIL.yard.x * T, y = (TRAIL.yard.y - 4.4) * T; items.push({ y, draw: () => apRedDoor(x, y, false, now) }); }   // (the gate you came in by, dark behind you until the last wave is down)
   for (const { l, i, o } of apChosen(Rf)) { const q = apThing(l, i, o.k); thing(o.k, q.x, q.y, o.done || o.k === 'zomb', Rf.sa && Rf.sh && Math.hypot(Rf.sa.x - q.x, Rf.sa.y - q.y) < 2); }
   if (F && pt.pick[0] == null && !pt.fight) F.forEach((q, i) => { const o = pt.row[0][i], S = trShut(...q.lo), cx = (S.x0 + S.x1 + 1) / 2 * T, cy = (S.y + 1) * T, lit = !(o.k === 'wrong' && Rf.floor <= AP.lampTill), t = apThing(pt.leg, i, o.k === 'wrong' ? o.as : o.k); if (i === pt.tried || !near(cx, cy)) return;
     thing(o.k === 'wrong' ? o.as : o.k, t.x, t.y); const lx = q.x > TRAIL.W * 0.6 ? S.x0 * T + 10 : S.x1 * T + 6; items.push({ y: cy, draw: () => apLamp(lx, cy, lit, now) }); if (lit) swGlow(w, lx, cy - 8, 50, '#ffb860', 0.2);
-    const K = AP_KIND[o.k === 'wrong' ? o.as : o.k]; if (!(pt.leg === 2 && !tr.mended)) items.push({ y: cy + 200, draw: () => worldTagLate(w, [[K[0], K[2], 8.5], [K[1], '#e8e0f8', 7]], cx, cy - 34) }); });
+    const K = AP_KIND[o.k === 'wrong' ? o.as : o.k]; if (!(pt.leg === 2 && !tr.mended)) items.push({ y: cy + 200, draw: () => { const C = w.cam || { x: cx - WVW / 2 }, X = clamp(cx, C.x + 66, C.x + WVW - 66); worldTagLate(w, [[(X > cx ? '‹ ' : '') + K[0] + (X < cx ? ' ›' : ''), K[2], 8.5], [K[1], '#e8e0f8', 7]], X, cy - 34); } }); });   // (a way beyond the screen's edge keeps its sign at the edge, so every choice can be read from the fork)
   if (near(bx, B.y * T)) { const k = tr.mended ? (tr.mendT == null ? 1 : Math.min(1, tr.mendT / 900)) : 0; items.push({ y: -1e6, draw: () => apBridge(col, k) });
     if (pt.leg === 2 && !tr.mended && !pt.fight) items.push({ y: 1e6, draw: () => worldTagLate(w, tr.got ? [['LAY THE PLANKS HERE', '#ffd9a0', 8.5]] : [['THE BRIDGE IS OUT', '#ffffff', 8.5], ['its planks are somewhere near', '#ffd9a0', 7]], bx, (B.y + B.h) * T - 12) }); }
   if (!tr.got && pt.leg <= 2) { const q = TRAIL.planks[tr.plank], x = q[0] * T, y = q[1] * T; if (near(x, y)) { items.push({ y, draw: () => { swShade(x, y - 1, 12, 4); swObj('046', 11, x, y, 1, 1); if (pt.leg === 2) apTwinkle(x, y - 8, now); } }); } }

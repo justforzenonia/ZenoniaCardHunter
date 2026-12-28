@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-28",
+   "build": "1.0.0-20261228152359",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Abyss Tower: the trails are longer and much wider, with bigger clearings, stairs and bridge, so you can see what is going on"
+    },
+    {
+     "kind": "fixed",
+     "text": "Abyss Tower: a hard hit can no longer throw you into the trees and leave you stuck there"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-28",
    "build": "1.0.0-20261228100035",
    "items": [
     {

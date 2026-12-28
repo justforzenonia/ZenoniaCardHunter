@@ -1245,6 +1245,7 @@ function buildGenArea(key, name, R, TH, size = null) {
   }
   // each room's ring of trees (the zone's own wall trees, or its rock), every second tile, the opening toward the road left free; on
   // the wall's side the wall itself closes it
+  const box0 = M.objB.length, solid0 = pockets.length ? M.solid.slice() : null;
   for (const q of pockets) {
     const ring = [];
     for (let x = q.x0 - 1; x <= q.x1 + 1; x += 2) ring.push([x, q.y0 - 1], [x, q.y1 + 1]);
@@ -1265,6 +1266,8 @@ function buildGenArea(key, name, R, TH, size = null) {
       if (!used.has(x + ',' + y) && (x + y) % 2 === 0) put(TH.band[0], x, y, true); else used.add(x + ',' + y);
     }
   }
+  // (2026-12-28: the rings and the wood behind them are remembered; openplaces.js takes them out again and plants natural shapes)
+  if (solid0) { M.boxTrees = new Set(M.objB.slice(box0).map(o => o.join())); M.boxCells = []; for (let i = 0; i < solid0.length; i++) if (M.solid[i] && !solid0[i]) M.boxCells.push(i); }
   // A HUB (2026-12-04, POCKETS): every WG_POCKET.hubEvery-th road area has a camp by the road for sure, a tent and its tent folk
   // (tentfolk.js) as an MMO's small outpost: chosen before any tree or bush is set down, just above the road (its yard and door
   // facing it) or else just below, from the middle of each stretch of road outward

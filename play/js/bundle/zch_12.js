@@ -1,2522 +1,2762 @@
 'use strict';
 (window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_12.js'] = 1;
-// ==== js/rent.js ====
+// ==== js/props.js ====
 'use strict';
-// RENT: Grandpa warned you. It begins only once Chapter I is complete (rentStoryOk, LIST2 decision 1). Every RENT.days in-game days (counted by pr.day in daynight.js) the rent falls due:
-// 2500 G. While it is owed, the landlord waits at the first bridge out of Hearthvale, the next time you
-// head out. Pay him there and you are square for another month. Can't (or won't) pay? He sets his MERCENARIES on
-// you: while you are in the Wilds they keep finding you, a few at a time, scaled to your level and casting cards —
-// until you go back to the bridge and pay. If they kill you they take a tenth of your gold (G4, was all of it) and leave — and come back
-// RENT.back days later, again and again, until the rent is paid. Their sprite is a card too (species 'merc').
-// After you turn him away he leaves the bridge and comes back every in-game hour (RENT.lordEvery) until you pay;
-// once paid, the next rent is RENT.days days off as usual.
-// THE THIRD RENT IS THE LAST (2026-11-19, the user): pay him three times and he hands you the deed. The house is yours, no rent
-// ever again, and the landlord never comes back (pr.rent.owned).
-// Saved on the profile as pr.rent = { due (day number), owed, hunted, back (the day they return, while away),
-//   lordNext (in-game time, ms, when the landlord is back at the bridge), paid (times paid), owned }.
+// Interactive and solid props: collision boxes per object kind, pushable stone blocks,
+// breakable crates and treasure chests with random drops.
 
-const RENT = { rob: 0.1, buyout: 3, gold: 2500, days: 3, back: 3, lordEvery: () => DAY.len / 24, landlord: { npc: '113', name: 'The Landlord' }, every: 40000, first: 8000, max: 3, pack: 2 };
-const LANDLORD_PAY = [
-  'Ah, my favourite tenant. The rent is due — 2500 G, if you please.',
-  'Pleasure doing business. See you in three days… and not a day late.',
-];
-const LANDLORD_BROKE = [
-  'Ah, my favourite tenant. The rent is due — 2500 G, if you please.',
-  'What? You do not have it? Hmm. That is a shame.',
-  'My mercenaries will hunt you down out there until you pay. I will be back here every hour — bring the gold to call them off.',
-];
-
-// LIST2 decision 1 (gentle, 2026-11-28): no rent at all until Chapter I (The Road West) is complete: story.ch has moved past
-// it, or the story is over. Until then nothing is due, no landlord at the bridge and no mercenaries.
-const rentStoryOk = pr => !!(pr && pr.story && (pr.story.ch >= 1 || pr.story.step === -2));
-// a running rent from before (saved before Chapter I was done) is paused: nothing owed, no due day, the hunt and landlord called off.
-// R.paused marks it, so the first frame after Chapter I starts a fresh RENT.days countdown. Paid-so-far (R.paid) is kept.
-function rentPause(w, R) {
-  if (R.owned || R.paused) return;
-  Object.assign(R, { paused: true, owed: false, hunted: false, back: null, lordNext: null, due: null });
-  for (const a of w.actors) if ((a.hunter || a.landlord) && !a.dead) a.remove = true;
-}
-function rentTick(game, w, dt) {
-  const pr = game.profile; if (!pr || !pr.grandpa || game.scene !== 'world') return;   // the rent starts once Grandpa has told you
-  if (!rentStoryOk(pr)) { if (pr.rent) rentPause(w, pr.rent); return; }
-  const R = pr.rent || (pr.rent = { due: (pr.day || 0) + RENT.days, owed: false, hunted: false });
-  if (R.owned) return;
-  if (R.paused || R.due == null) { delete R.paused; R.due = (pr.day || 0) + RENT.days; game.save(); }
-  if (R.paid == null) R.paid = Math.min(RENT.buyout, (pr.stats && pr.stats.rentPaid) || 0);   // (older saves: what they have paid so far)
-  if (R.paid >= RENT.buyout && !R.owed) { rentOwned(game, w, R); return; }
-  const day = pr.day || 0;
-  if (!R.owed && R.due - day > RENT.days) R.due = day + RENT.days;   // (saves from when a month was 30 days)
-  if (!R.owed && day >= R.due) {
-    R.owed = true;
-    game.toast(`RENT IS DUE: ${RENT.gold} G. The landlord waits at the bridge out of town`, '#ffb84a'); game.save();
-  }
-  // killed by the mercenaries: they take RENT.rob (10%) of your gold, rounded down, and go; back RENT.back days later (G4)
-  const p = w.player;
-  if (p.hunterHitT > 0) p.hunterHitT -= dt;
-  if (R.hunted && p.dead && p.hunterHitT > 0 && !R.robbedNow) {
-    R.robbedNow = true;
-    const took = Math.floor((pr.gold || 0) * RENT.rob); pr.gold = (pr.gold || 0) - took; R.hunted = false; R.back = day + RENT.back;
-    for (const a of w.actors) if (a.hunter && !a.dead) a.remove = true;
-    game.toast(`The mercenaries beat you and took a tenth of your gold (−${took} G). They will be back in ${RENT.back} days unless the rent is paid`, '#ff6a6a'); game.save();
-  }
-  if (!p.dead) R.robbedNow = false;
-  if (R.owed && R.back != null && day >= R.back) {
-    R.back = null; R.hunted = true; w.huntT = RENT.first;
-    game.toast("The landlord's mercenaries are back for the rent!", '#ff6a6a'); game.save();
-  }
-  if (R.owed && w.overworld && !w.interior) landlordTick(game, w);
-  if (R.hunted && w.overworld && !w.interior && !inTown(w.player.x)) huntTick(game, w, dt);
-}
-// in-game time in ms since day 0
-const gameNow = pr => (pr.day || 0) * DAY.len + (pr.clock || 0);
-// the landlord at the bridgehead, where Grandpa stood (away for an in-game hour after you turn him away)
-function landlordTick(game, w) {
-  const pr = game.profile, B = firstBridge(); if (!B || game.menu) return;
-  const R = pr.rent; if (!R || R.owned) return;   // (the house is yours: he never comes back)
-  if (R.lordNext != null) {
-    if (gameNow(pr) < R.lordNext) return;   // still away
-    R.lordNext = null;
-    game.toast(`The landlord is back at the bridge — he still wants his ${RENT.gold} G`, '#ffb84a'); game.save();
-  }
-  const p = w.player, bx = (B.x1 + 1) * T, by = B.y * T + 12;
-  let L = w.actors.find(a => a.landlord);
-  if (!L) {
-    if (Math.abs(p.x - bx) > 360 || Math.abs(p.y - by) > 280) return;
-    const at = findOpen(w, bx + 34, by);
-    L = baseActor('npc', 2, at.x, at.y);
-    Object.assign(L, { npc: RENT.landlord.npc, label: RENT.landlord.name, h: 26, home: { x: at.x, y: at.y }, ai: { t: 0, still: true }, landlord: true, marker: '#ffb84a' });
-    w.actors.push(L);
-  }
-  const d = dist(L, p);
-  if (d > 140) L.spoke = false;   // walk away and come back: he has his say again
-  if (d > 64 || L.spoke) return;
-  L.spoke = true; L.dir = dirTo(p.x - L.x, p.y - L.y);
-  const pay = (pr.gold || 0) >= RENT.gold, lines = pay ? LANDLORD_PAY : LANDLORD_BROKE;
-  const m = dialogMenu(RENT.landlord.name, lines[0], null); m.pages = lines.slice(1);
-  m.onDone = () => {
-    const R = pr.rent;
-    if ((pr.gold || 0) >= RENT.gold) {
-      pr.gold -= RENT.gold; R.owed = false; R.back = null; R.lordNext = null; R.due = (pr.day || 0) + RENT.days; bumpStat('rentPaid');
-      if (R.hunted) { R.hunted = false; for (const a of w.actors) if (a.hunter && !a.dead) { a.remove = true; w.rings.push({ x: a.x, y: a.y, r: 18, t: 0, col: '#c9c1a8' }); } }
-      L.leaveT = 1500; L.marker = null; R.paid = (R.paid || 0) + 1;
-      if (R.paid >= RENT.buyout) rentOwned(game, w, R);
-      else game.toast(`Rent paid: −${RENT.gold} G. Next rent in ${RENT.days} days${RENT.buyout - R.paid === 1 ? ' · one more and the house is yours' : ''}`, '#8fffb0');
-    } else {
-      if (!R.hunted && R.back == null) {   // (robbed already: they are coming back on their own)
-        R.hunted = true; w.huntT = RENT.first;
-        game.toast(`You could not pay ${RENT.gold} G — the landlord's MERCENARIES are hunting you! He will be back at the bridge in an hour`, '#ff6a6a');
-      } else game.toast('The landlord stalks off — he will be back at the bridge in an hour', '#ffb84a');
-      R.lordNext = gameNow(pr) + RENT.lordEvery();   // he leaves, and is back in an in-game hour
-      L.leaveT = 1500; L.marker = null;
-    }
-    game.save();
-  };
-  game.openMenu(m);
-}
-// the deed: no more rent, no more landlord, the mercenaries called off
-function rentOwned(game, w, R) {
-  R.owned = true; R.owed = false; R.hunted = false; R.back = null; R.lordNext = null; R.due = null;
-  for (const a of w.actors) if (a.hunter && !a.dead) a.remove = true;
-  game.toast('The landlord hands you the deed: the house is yours now. No more rent, ever!', '#ffd23f'); game.save();
-}
-// he goes on his way once paid
-function landlordFade(w, dt) {
-  const L = w.actors.find(a => a.landlord && a.leaveT != null); if (!L) return;
-  L.leaveT -= dt; L.alpha = Math.max(0, Math.min(1, L.leaveT / 1000)); if (L.leaveT <= 0) L.remove = true;
-}
-// the hunt: every so often a pack of mercenaries closes in from off-screen
-function huntTick(game, w, dt) {
-  w.huntT = (w.huntT ?? RENT.first) - dt;
-  if (w.huntT > 0) return;
-  w.huntT = RENT.every;
-  const alive = w.actors.filter(a => a.hunter && !a.dead).length, p = w.player;
-  const n = Math.min(RENT.pack, RENT.max - alive); if (n <= 0) return;
-  for (let i = 0; i < n; i++) {
-    const an = Math.random() * Math.PI * 2, at = findOpen(w, p.x + Math.cos(an) * 230, p.y + Math.sin(an) * 150);
-    w.actors.push(makeMercenary(game.profile, p, at.x, at.y));
-  }
-  game.toast(alive ? 'More mercenaries are coming for the rent!' : "The landlord's mercenaries found you — pay the rent at the bridge to call them off!", '#ff8a6a');
-}
-// a mercenary scaled to the hero: about your HP, a bit under half your attack, your speed, and one of the cards
-function makeMercenary(pr, p, x, y) {
-  const lv = pr.lv || 1, tier = Math.max(0, Math.min(9, Math.floor(lv / 8)));
-  const m = makeMonster('merc', tier, x, y);
-  const pool = SPECIES_IDS.concat(ARCANA_CARDS).filter(id => id !== 'merc');
-  Object.assign(m, {
-    hunter: true, lvl: lv, maxHp: Math.round((p.maxHp || 120) * 1.1), atk: (p.atk || 10) * 0.45 + lv * 0.3, def: (p.def || 0) * 0.5 + lv * 0.3,
-    spd: Math.max(70, (p.spd || 72) * 0.95), crit: 5, pal: 0, scale: 1,
-    spell: cardSpell({ sp: Math.random() < 0.4 ? 'merc' : pick(pool), tier }),   // mercenaries fight with cards
-    ai: { mode: 'hunt', t: rand(0, 600), tx: x, ty: y, cast: rand(1500, 3500) },
-    home: { x, y },
-  });
-  m.hp = m.maxHp;
-  return m;
-}
-
-;
-// ==== js/titles.js ====
-'use strict';
-// TITLES: earned by playing, worn over the hero's head. Six tiers — the harder a title is to earn, the grander it looks:
-//   COMMON     plain silver lettering
-//   UNCOMMON   green lettering on a dark pill
-//   RARE       a glowing sapphire plate with diamond studs
-//   EPIC       an amethyst plate with a light sweeping across it and star studs, gently pulsing
-//   LEGENDARY  a forged gold plate, gold lettering, golden wings and sparkles
-//   MYTHIC     a prism plate whose rim runs through every colour, rainbow lettering, cosmic wings, a crown and
-//              stars orbiting it
-// Progress comes from the profile (level, cards, the hound, Layer mastery) and a few counters kept in pr.stats
-// (bumpStat). pr.titles = { id: time earned }, pr.title = the one you wear. Y opens the TITLES screen. The title you wear
-// also gives its passives (TITLE_PASSIVES): one per tier step, stronger the higher the tier.
-
-const TITLE_TIERS = [
-  { name: 'COMMON', col: '#d8dce4' }, { name: 'UNCOMMON', col: '#7aea8a' }, { name: 'RARE', col: '#6ac8ff' },
-  { name: 'EPIC', col: '#c88aff' }, { name: 'LEGENDARY', col: '#ffd23f' }, { name: 'MYTHIC', col: '#ff8aff' },
-];
-const titleStat = (pr, k) => (pr.stats && pr.stats[k]) || 0;
-const maxCardTier = pr => pr.cards.reduce((m, c) => Math.max(m, c.tier || 0), -1);
-const cardsAtLeast = (pr, t) => pr.cards.filter(c => (c.tier || 0) >= t).length;
-const partnerDays = pr => { const P = pr.partner; return P ? (P.fellOn || dayNo()) - (P.since || dayNo()) : 0; };
-const layerMaxed = pr => Object.values(pr.layerM || {}).some(M => LAYER_SK_KEYS.every(k => k === 'army' || (M.sk[k] || 0) >= LAYER_SKILLS[k].max));   // (One Man Army, added 2026-12-07, is not needed: the title keeps its old meaning)
-// [id, name, tier, what to do, progress (pr) → [have, need]]
-const TITLE_LIST = [
-  ['novice',      'Novice Hunter',        0, 'Reach level 12',                           pr => [pr.lv, 12]],
-  ['squasher',    'Slime Squasher',       0, 'Defeat 400 monsters',                      pr => [titleStat(pr, 'kills'), 400]],
-  ['greenthumb',  'Green Thumb',          0, 'Reach Farm Level 8',                       pr => [(pr.farmer && pr.farmer.lv) || 1, 8]],
-  // (2026-12-20, farm idea 13: the Farmer's Blessing brings a title every 10 Farm Levels)
-  ['harvestkeep', 'Harvest Keeper',       1, 'Reach Farm Level 20',                      pr => [(pr.farmer && pr.farmer.lv) || 1, 20]],
-  ['masterfarm',  'Master Farmer',        2, 'Reach Farm Level 30',                      pr => [(pr.farmer && pr.farmer.lv) || 1, 30]],
-  ['fieldlord',   'Lord of the Fields',   3, 'Reach Farm Level 40',                      pr => [(pr.farmer && pr.farmer.lv) || 1, 40]],
-  ['petpal',      'Best Friend',          0, 'Raise your hound to level 10',             pr => [(pr.pet && pr.pet.lv) || 0, 10]],
-  ['hunter',      'Monster Hunter',       1, 'Defeat 3,000 monsters',                    pr => [titleStat(pr, 'kills'), 3000]],
-  ['collector',   'Card Collector',       1, 'Own 150 cards at once',                    pr => [pr.cards.length, 150]],
-  ['tenant',      'Good Tenant',          1, 'Pay the rent 3 times (the house is yours)', pr => [titleStat(pr, 'rentPaid'), 3]],
-  ['ironwall',    'Iron Wall',            1, 'Land 250 perfect parries',                 pr => [titleStat(pr, 'parries'), 250]],
-  ['veteran',     'Veteran',              2, 'Reach level 45',                           pr => [pr.lv, 45]],
-  ['voidwalker',  'Void Walker',          2, 'Defeat 25 black hole bosses',              pr => [titleStat(pr, 'holeBosses'), 25]],
-  ['alchemist',   'Alchemist',            2, 'Fuse cards successfully 150 times',        pr => [titleStat(pr, 'fusions'), 150]],
-  ['mercbane',    'Mercenary Bane',       2, "Defeat 200 of the landlord's mercenaries", pr => [titleStat(pr, 'mercs'), 200]],
-  ['champion',    'Champion of the Wilds', 3, 'Defeat 25,000 monsters',                  pr => [titleStat(pr, 'kills'), 25000]],
-  ['beastmaster', 'Beastmaster',          3, 'Raise your hound to level 60',             pr => [(pr.pet && pr.pet.lv) || 0, 60]],
-  ['transcend',   'Transcendent',         3, 'Use your Layer 2,000 times',               pr => [titleStat(pr, 'layers'), 2000]],
-  ['giantslayer', 'Giant Slayer',         3, 'Defeat 300 mini bosses',                   pr => [titleStat(pr, 'miniBosses'), 300]],
-  ['legend',      'Legend Bearer',        4, 'Own 8 cards of rank SSS or higher at once', pr => [cardsAtLeast(pr, 8), 8]],   // (one lucky summon was enough before)
-  ['abyss',       'Abyss Conqueror',      4, 'Defeat 150 black hole bosses',             pr => [titleStat(pr, 'holeBosses'), 150]],
-  ['layermaster', 'Layer Master',         4, 'Max every skill of one Layer',             pr => [layerMaxed(pr) ? 1 : 0, 1]],
-  ['living',      'Living Legend',        4, 'Reach level 85',                           pr => [pr.lv, 85]],
-  ['chosen',      "Zenonia's Chosen",     5, 'Own 6 SSS+ cards at once',                 pr => [cardsAtLeast(pr, 9), 6]],
-  ['godslayer',   'Godslayer',            5, 'Defeat 500 black hole bosses',             pr => [titleStat(pr, 'holeBosses'), 500]],
-  ['eternal',     'The Eternal',          5, `Reach level ${MAX_LV}`,                      pr => [pr.lv, MAX_LV]],   // (2026-11-26: was 99; the level limit is now 100)
-  ['trialmaster', 'Trial Master',         4, 'Clear 3 Trials of the Sun',                pr => [pr.trial ? pr.trial.tier - 1 : 0, 3]],
-  ['angler',      'Master Angler',        3, 'Fill every page of the Fish Book',         pr => [pr.town ? Object.keys(pr.town.fish).length : 0, FISH.flat().length]],
-  ['tablemaster', 'Master of the Table',  3, 'Beat all five at the Lantern Table',        pr => [pr.town ? Object.keys(pr.town.duels).length : 0, 5]],
-  ['townfriend',  'Friend of the Four Towns', 4, 'Reach Renown 5 in all four towns',      pr => [[0, 1, 2, 3].filter(i => tlLevel(pr, i) >= 5).length, 4]],
-  ['wakebreaker', 'Sleeper\'s Bane',      4, 'Finish The Purple Mitten',                  pr => [pr.frostCharm ? 1 : 0, 1]],
-  ['gatebreaker', 'Gatebreaker',          3, 'Beat 40 evil NPCs in the Dark Court',       pr => [titleStat(pr, 'evils'), 40]],
-  ['sworn',       'Sworn Companions',     2, 'Keep your partner alive for 10 days',       pr => [partnerDays(pr), 10]],
-  ['sunbearer',   'Sunbearer',            5, 'Buy it at the Sigil Exchange',             pr => [pr.trial && pr.trial.bought.title ? 1 : 0, 1]],
-].map(([id, name, tier, how, prog]) => ({ id, name, tier, how, prog }));
-const TITLE_BY = Object.fromEntries(TITLE_LIST.map(t => [t.id, t]));
-// Every title carries passives while you wear it: one per tier step (COMMON 1 … MYTHIC 6), and each at a strength
-// that climbs with the tier (rank tier × 2, so a MYTHIC passive is as strong as an SSS+ card's)
-const TITLE_PASSIVES = {
-  novice: ['swift'], squasher: ['brutal'], greenthumb: ['regen'], petpal: ['hide'],
-  hunter: ['brutal', 'crit'], collector: ['mana', 'evade'], tenant: ['barrier', 'regen'], ironwall: ['hide', 'thorns'],
-  veteran: ['brutal', 'hide', 'crit'], voidwalker: ['evade', 'vamp', 'mana'], alchemist: ['mana', 'burst', 'barrier'], mercbane: ['crit', 'unstop', 'vamp'],
-  champion: ['brutal', 'crit', 'frenzy', 'swift'], beastmaster: ['frenzy', 'hide', 'regen', 'thorns'], transcend: ['mana', 'barrier', 'last', 'swift'], giantslayer: ['brutal', 'unstop', 'last', 'crit'],
-  legend: ['brutal', 'crit', 'vamp', 'hide', 'frenzy'], abyss: ['last', 'vamp', 'unstop', 'barrier', 'brutal'], layermaster: ['mana', 'frenzy', 'swift', 'crit', 'burst'], living: ['hide', 'regen', 'brutal', 'evade', 'barrier'],
-  chosen: ['brutal', 'crit', 'vamp', 'hide', 'frenzy', 'swift'], godslayer: ['brutal', 'last', 'unstop', 'vamp', 'crit', 'barrier'], eternal: ['regen', 'hide', 'mana', 'evade', 'brutal', 'frenzy'],
-  angler: ['regen', 'mana', 'evade', 'hide'], tablemaster: ['crit', 'burst', 'mana', 'evade'], townfriend: ['regen', 'hide', 'barrier', 'brutal', 'swift'],
-  wakebreaker: ['hide', 'barrier', 'regen', 'brutal', 'crit'], sworn: ['hide', 'regen', 'barrier'], gatebreaker: ['brutal', 'evade', 'vamp', 'crit'],
-  trialmaster: ['brutal', 'hide', 'crit', 'barrier', 'last'], sunbearer: ['brutal', 'crit', 'hide', 'vamp', 'barrier', 'regen'],
+// key "bank:frame" -> { wf: box width as a fraction of the sprite (or w: fixed px), h: box height, up: lift from the sprite's bottom }
+const PROP_SPEC = {
+  '2:0': { wf: 0.8, h: 14 }, '2:1': { wf: 0.8, h: 14 },          // boulders
+  '3:0': { wf: 0.9, h: 10, chest: true },                         // treasure chest
+  '6:0': { w: 6, h: 5 }, '6:2': { w: 6, h: 5 }, '6:1': { wf: 0.9, h: 7 },   // lamp posts, bench
+  '8:0': { wf: 0.8, h: 10 }, '8:1': { wf: 0.7, h: 5 }, '8:3': { wf: 0.7, h: 5 },
+  '11:0': { wf: 0.8, h: 8 }, '11:2': { wf: 0.8, h: 40, up: 4 },  // bush, plaza fountain
+  '17:0': { wf: 0.92, h: 10, breakable: true },                   // wooden crate
+  '18:0': { wf: 0.7, h: 10 }, '18:1': { wf: 0.7, h: 10 },        // stalagmites
+  '26:0': { wf: 0.95, h: 12, push: true },                        // stone block
+  '40:1': { wf: 0.4, h: 10 }, '42:0': { wf: 0.8, h: 14 }, '43:0': { wf: 0.8, h: 10 },
+  '50:0': { wf: 0.7, h: 10 }, '50:3': { wf: 0.7, h: 10 }, '54:2': { wf: 0.7, h: 8 }, '56:0': { w: 8, h: 5 },
+  '64:0': { wf: 0.8, h: 12 }, '64:1': { wf: 0.7, h: 10 }, '64:2': { wf: 0.7, h: 10 },
 };
-const titlePassiveList = t => (TITLE_PASSIVES[t.id] || []).map(id => ({ id, tier: Math.min(9, t.tier * 2), mul: 1, trait: null }));
-// the worn title's passives (defs.js profileStats adds them to the hero's)
-function titlePassives(pr) { const t = TITLE_BY[pr && pr.title]; return t && pr.titles && pr.titles[t.id] ? titlePassiveList(t) : []; }
-const titlePassiveText = t => titlePassiveList(t).map(p => `${PASSIVES[p.id].name} ${PASSIVES[p.id].fmt(passiveValue(p.id, p.tier))}`);
-
-function bumpStat(key, n = 1) {
-  const pr = window.GAME && GAME.profile; if (!pr) return;
-  pr.stats = pr.stats || {}; pr.stats[key] = (pr.stats[key] || 0) + n;
+function setPropBox(o, rec) {
+  const S = o.spec;
+  const bw = S.w || rec[2] * S.wf, cx = o.x + rec[4] + rec[2] / 2;
+  o.box = { x: cx - bw / 2, y: o.bottom - (S.up || 0) - S.h, w: bw, h: S.h };
 }
-// once a second: any title newly earned is awarded (and worn, if it outranks the one you wear)
-function titlesTick(game, dt) {
-  const pr = game.profile; if (!pr || game.scene !== 'world') return;
-  game.titleT = (game.titleT || 0) + dt; if (game.titleT < 1000) return; game.titleT = 0;
-  pr.titles = pr.titles || {};
-  for (const t of TITLE_LIST) {
-    if (pr.titles[t.id]) continue;
-    const [have, need] = t.prog(pr); if (have < need) continue;
-    pr.titles[t.id] = Date.now();
-    const cur = TITLE_BY[pr.title];
-    if (!cur || t.tier >= cur.tier) { pr.title = t.id; game.refreshPlayer(); }
-    (game.titleQ = game.titleQ || []).push(t.id);
-    game.toast(`New title: ${t.name} (${TITLE_TIERS[t.tier].name}) — press Y to see your titles`, TITLE_TIERS[t.tier].col);
-    game.save();
-  }
+function applyPropSpec(o, rec) {
+  const S = PROP_SPEC[`${Number(o.bank)}:${o.fi}`];
+  if (!S) return;
+  o.spec = S; o.push = !!S.push; o.breakable = !!S.breakable; o.chest = !!S.chest;
+  setPropBox(o, rec);
 }
 
-// ---- the badge itself, centred on (cx, cy); s scales it
-function drawTitleBadge(t, cx, cy, s, now) {
-  const tier = t.tier, size = (6 + tier * 0.35) * s, tw = textW(t.name, size, true), w = tw + (10 + tier * 4) * s, h = (9 + tier * 0.8) * s, x = cx - w / 2, y = cy - h / 2;
-  const hue = (now / 12) % 360, rain = k => `hsl(${(hue + k) % 360},100%,68%)`;
-  ctx.save();
-  if (tier >= 4) {   // wings behind the plate
-    const R = w * 0.92;   // (drawWingPair hangs the wings R * 0.3 above y and R * 0.55 out: level them with the plate's ends)
-    drawWingPair(cx, cy + R * 0.3 - h * 0.2, tier === 5 ? 'cosmic' : 'gold', h * (tier === 5 ? 2.4 : 2), R, now, 1, tier === 5);
+// Crates scattered at random through each wild region — a different layout every visit. Broken crates come back
+// later somewhere else (respawnCrates). (The old pushable stone blocks are gone: each area has a mini boss instead.)
+const CRATES_PER_REGION = 7;
+// (2026-11-29, smoother start-up) propBoxes(w, R): those pictures' boxes. scatterProps works them out once per area and hands the
+// list to each of the area's crates, adding each new crate's box as it lands: the list a fresh look would give (only crates are
+// added in between), without going through every object of the Wilds seven times an area (~0.35 s of every makeOverworld).
+const propBox = (o, x0, x1) => { if (o.x < x0 || o.x > x1 || o.ground || o.draw || !o.bank) return null; const r = objRec(o.bank, o.fi); return r ? [o.x + r[4], o.y + r[5], r[2], r[3]] : null; };
+function propBoxes(w, R) {
+  const x0 = R.ox * T - 64, x1 = (R.ox + R.w) * T + 64, boxes = [];
+  for (const o of w.objects) { const b = propBox(o, x0, x1); if (b) boxes.push(b); }
+  return boxes;
+}
+function placeProp(w, R, bank, avoid, shared) {
+  // nor on top of what already stands there: a crate sat in a desert brazier (2026-11-20, the user: "make sure there isnt any
+  // incorrect placement tiles"). The pictures of this area's things (lamps, braziers, statues, trees), to keep clear of
+  const x0 = R.ox * T - 64, x1 = (R.ox + R.w) * T + 64, boxes = shared || propBoxes(w, R);
+  for (let tries = 0; tries < 120; tries++) {
+    const x = (R.ox + 2 + Math.random() * (R.w - 4)) * T, y = (R.oy + 3 + Math.random() * (R.h - 5)) * T;
+    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 12) || w.blocked(x + 10, y) || w.blocked(x - 10, y)) continue;
+    if (boxes.some(([bx, by, bw, bh]) => x - 10 < bx + bw && x + 10 > bx && y - 18 < by + bh && y + 2 > by)) continue;
+    if (avoid && Math.hypot(x - avoid.x, y - avoid.y) < 140) continue;
+    // never on a crossing, a narrow path or a ledge: the whole 5x5-tile patch around it must be open ground
+    const tx = Math.floor(x / T), ty = Math.floor(y / T);
+    if (WILDS.bridges.some(b => b && tx >= b.x0 - 3 && tx <= b.x1 + 3 && ty >= b.y - 2 && ty <= b.y + bridgeRows(b) + 1)) continue;
+    if ((R.subs || []).some(u => (u.path || []).some(([px, py]) => Math.abs(px - tx) <= 2 && Math.abs(py - ty) <= 2))) continue;   // nor on the plank bridge to a stacked map
+    if (typeof sideSignNear === 'function' && sideSignNear(R, x, y)) continue;   // nor in front of a side zone's signpost (sidepaths.js)
+    if (typeof opStoneNear === 'function' && opStoneNear(x, y)) continue;   // nor where a waystone stands or will: a crate there gave the waystone another spot (openplaces.js, 2026-12-28)
+    if (onDeck(w, x, y)) continue;   // never on plank bridges, rail tracks or grates
+    if (cliffGround(R, x, y)) continue;   // nor up on brown cliff tops in the green lands
+    { const M = regMap(R), lx = Math.floor(x / T) - R.ox, ly = Math.floor(y / T) - R.oy;   // nor on (walkable, shallow) water
+      if (waterTile(M.tileset, (M.ground[ly * M.w + lx] & 0xff) - 1)) continue; }
+    let open = true;
+    for (let dy = -2; dy <= 2 && open; dy++) for (let dx = -2; dx <= 2; dx++) if (!mapReach(w.map, (tx + dx) * T + 8, (ty + dy) * T + 8)) { open = false; break; }   // 5x5 open: never at a cliff edge you can't reach it from
+    if (!open) continue;
+    const o = makeMapObject([bank, 0, Math.round(x), Math.round(y)]);
+    if (o && bank === 17 && regMap(R).z2field && objRec('322', 0)) o.bank = '322';   // (on a whole Zenonia 2 map, Zenonia 2's own box: the same frames, its own art)
+    if (o) { o.region = R; if (bank === 3) maybeMimic(o); w.objects.push(o); if (shared) { const b = propBox(o, x0, x1); if (b) shared.push(b); } return o; }
   }
-  if (tier === 0) { text(t.name, cx, cy, '#e8ecf4', size); ctx.restore(); return w; }
-  // the plate
-  const plate = [null, ['rgba(8,28,14,0.88)', 'rgba(8,28,14,0.88)'], ['#0c2a5a', '#2e1e13'], ['#3a1666', '#382518'], ['#3a2008', '#120802'], ['#2e1e13', '#08040e']][tier];
-  ctx.shadowColor = tier === 5 ? rain(0) : TITLE_TIERS[tier].col; ctx.shadowBlur = (tier >= 2 ? 3 + tier * 1.5 : 0) * RES * (tier === 3 ? 0.8 + 0.4 * Math.sin(now / 300) : 1);
-  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, plate[0]); g.addColorStop(1, plate[1]);
-  ctx.fillStyle = g; rrect(ctx, x, y, w, h, h / 2); ctx.fill(); ctx.shadowBlur = 0;
-  ctx.lineWidth = Math.max(0.6, (0.6 + tier * 0.15) * s);
-  if (tier === 5) { const rg = ctx.createLinearGradient(x, 0, x + w, 0); for (let i = 0; i <= 6; i++) rg.addColorStop(i / 6, rain(i * 60)); ctx.strokeStyle = rg; }
-  else ctx.strokeStyle = tier === 4 ? goldFrameGrad(y, h) : TITLE_TIERS[tier].col;
-  rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, h / 2 - 0.5); ctx.stroke();
-  if (tier === 3 || tier === 5) {   // a light sweeping across
-    ctx.save(); rrect(ctx, x, y, w, h, h / 2); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
-    const sx = x - 20 * s + ((now / 1600) % 1.4) * (w + 40 * s), sw = ctx.createLinearGradient(sx, 0, sx + 16 * s, 0);
-    sw.addColorStop(0, 'rgba(255,255,255,0)'); sw.addColorStop(0.5, 'rgba(255,255,255,0.45)'); sw.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sw; ctx.fillRect(sx, y, 16 * s, h); ctx.restore();
-  }
-  // studs at the ends
-  if (tier >= 2) {
-    const stud = tier === 2 ? '◆' : tier === 3 ? '✦' : tier === 4 ? '❖' : '✸', sc = tier === 5 ? rain(180) : tier === 4 ? '#fff2b8' : TITLE_TIERS[tier].col;
-    text(stud, x + 4 * s, cy + 0.2 * s, sc, size * 0.8); text(stud, x + w - 4 * s, cy + 0.2 * s, sc, size * 0.8);
-  }
-  // the lettering
-  if (tier === 4) goldText(t.name, cx, cy + 0.3 * s, size, { glow: 'rgba(255,200,80,0.6)' });
-  else if (tier === 5) drawPix(pixText(t.name, fontPx(size), 700, [rain(0), rain(120), rain(240)], '#1a0420'), cx, cy + 0.3 * s, 'center');
-  else text(t.name, cx, cy + 0.3 * s, ['#e8ecf4', '#9affa8', '#bfe8ff', '#f0d8ff'][tier], size);
-  // a crown and orbiting stars for MYTHIC, sparkles for LEGENDARY
-  if (tier === 5) {
-    text('♛', cx, y - 3.5 * s, '#ffe066', size * 1.2);
-    for (let i = 0; i < 3; i++) { const an = now / 700 + i * 2.094; text('✦', cx + Math.cos(an) * (w / 2 + 4 * s), cy + Math.sin(an) * (h / 2 + 3 * s), rain(i * 120), size * 0.7); }
-  }
-  if (tier >= 4) {
-    ctx.globalCompositeOperation = 'lighter';
-    for (let i = 0; i < 5; i++) { const k = ((now / 1300) + i / 5) % 1, sx = x + ((i * 37) % 100) / 100 * w, sy = y - 2 * s - k * 8 * s;
-      ctx.globalAlpha = Math.sin(k * Math.PI) * 0.9; ctx.fillStyle = tier === 5 ? rain(i * 72) : '#fff2b8'; ctx.fillRect(sx, sy, 1.2 * s, 1.2 * s); }
-  }
-  ctx.restore();
-  return w;
-}
-// over the hero's head (world.js), above the buff tile
-function drawHeroTitle(a, y, now) {
-  const pr = window.GAME && GAME.profile, t = pr && TITLE_BY[pr.title];
-  if (!t || !GAME.world || a !== GAME.world.player) return;
-  drawTitleBadge(t, a.x, y - (a.h || 28) * (a.scale || 1) - 24, 0.6, now);
-}
-// ---- a new title: it sweeps in big in the middle of the screen
-function drawTitleFx(game, now) {
-  if (!game.titleFx && game.titleQ && game.titleQ.length && !game.menu && !game.levelFx && !game.banner && !game.holeBanner) game.titleFx = { id: game.titleQ.shift(), t0: now };
-  const F = game.titleFx; if (!F) return;
-  const e = now - F.t0, D = 2600; if (e > D) { game.titleFx = null; return; }
-  const t = TITLE_BY[F.id], k = Math.min(1, e / 350), out = Math.min(1, (D - e) / 400), pop = 1 + 0.12 * Math.max(0, 1 - e / 350);
-  ctx.save(); ctx.globalAlpha = out;
-  ctx.fillStyle = `rgba(6,4,14,${0.16 * k})`; ctx.fillRect(0, 0, VW, VH);   // (only a light veil: the world stays in view)
-  goldText('NEW TITLE!', VW / 2, 120, 11 + t.tier, { glow: 'rgba(255,200,80,0.7)' });
-  ctx.translate(VW / 2, 160); ctx.scale(pop * k, pop * k);
-  drawTitleBadge(t, 0, 0, 1.6 + t.tier * 0.1, now);
-  ctx.restore();
-  ctx.save(); ctx.globalAlpha = out * k;
-  text(`${TITLE_TIERS[t.tier].name}  ·  ${t.how}`, VW / 2, 198, TITLE_TIERS[t.tier].col, 8);
-  titlePassiveText(t).forEach((s, i) => text('✦ ' + s, VW / 2, 212 + i * 10, '#e8f0ff', 6.8));
-  ctx.restore();
-}
-
-// ---- the inventory's TITLES tab: the list on the left page (tier colour, a mini badge, earned / progress), the
-// chosen title in full on the right (its badge, how to earn it, progress, its passives, WEAR)
-const TT_ROW = (m, i) => ({ x: PAGE_L.x + 12, y: 96 + (i - m.scroll) * 22, w: PAGE_L.w - 24, h: 20 }), TT_ROWS = 9;
-const TT_WEAR = () => ({ x: PAGE_R.x + PAGE_R.w / 2 - 40, y: 288, w: 80, h: 18 });   // (a function: titles.js loads before inventory.js defines PAGE_R)
-function wearTitle(game, t) {
-  const pr = game.profile;
-  if (!(pr.titles && pr.titles[t.id])) { game.toast(`Not earned yet — ${t.how}`, '#c9c1a8'); return; }
-  pr.title = pr.title === t.id ? null : t.id; game.save(); game.refreshPlayer();
-  game.toast(pr.title ? `Now wearing: ${t.name}` : 'Title taken off', TITLE_TIERS[t.tier].col);
-}
-function updateTitlesTab(game, m) {
-  const k = navInput(), n = TITLE_LIST.length;
-  if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(n - 1, m.cur + 1);
-  m.cur = clamp(m.cur, 0, n - 1);
-  if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + TT_ROWS) m.scroll = m.cur - TT_ROWS + 1;
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TT_ROWS); i++) { const R = TT_ROW(m, i); if (clicked(R.x, R.y, R.w, R.h)) m.cur = i; }
-  const W = TT_WEAR();
-  if (k.ok || clicked(W.x, W.y, W.w, W.h)) wearTitle(game, TITLE_LIST[m.cur]);
-  if (hit('KeyY')) game.openMenu(titlesMenu());
-}
-function drawTitlesPage(game, m, now) {
-  const pr = game.profile, got = pr.titles || {}, n = TITLE_LIST.length;
-  pageHeader('TITLES', PAGE_L);
-  ink(`${Object.keys(got).length} / ${n} earned`, PAGE_L.x + PAGE_L.w / 2, 89, INK_SOFT, 7, 'center', false);
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TT_ROWS); i++) {
-    const t = TITLE_LIST[i], R = TT_ROW(m, i), have = !!got[t.id], sel = m.cur === i, on = pr.title === t.id, col = TITLE_TIERS[t.tier].col;
-    ctx.fillStyle = sel ? 'rgba(255,240,200,0.6)' : on ? 'rgba(255,236,190,0.45)' : 'rgba(160,120,70,0.16)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
-    if (sel) { ctx.strokeStyle = 'rgba(120,70,20,0.7)'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke(); }
-    ctx.fillStyle = col; rrect(ctx, R.x + 3, R.y + 3, 3, R.h - 6, 1.5); ctx.fill();   // the tier's colour
-    ctx.save(); ctx.beginPath(); ctx.rect(R.x + 8, R.y, 150, R.h); ctx.clip(); if (!have) { ctx.globalAlpha = 0.5; ctx.filter = 'grayscale(1)'; }
-    drawTitleBadge(t, R.x + 80, R.y + R.h / 2, Math.min(0.8, 0.62 + t.tier * 0.03), have ? now : 0); ctx.restore();
-    if (have) ink(on ? '✔ wearing' : '✔ earned', R.x + R.w - 6, R.y + R.h / 2 + 0.3, on ? '#2a7a2a' : '#5a7a3a', 6.4, 'right');
-    else { const [hv, need] = t.prog(pr); ink(`${Math.floor(Math.min(1, hv / need) * 100)}%`, R.x + R.w - 6, R.y + R.h / 2 + 0.3, INK_SOFT, 6.4, 'right', false); }
-  }
-  if (n > TT_ROWS) ink(`↑↓ ${m.scroll + 1}–${Math.min(n, m.scroll + TT_ROWS)} of ${n}`, PAGE_L.x + PAGE_L.w / 2, 300, INK_SOFT, 6.4, 'center', false);
-}
-function drawTitleDetailPage(game, m, now) {
-  const pr = game.profile, t = TITLE_LIST[m.cur], have = !!(pr.titles && pr.titles[t.id]), on = pr.title === t.id, col = TITLE_TIERS[t.tier].col, P = PAGE_R, cx = P.x + P.w / 2;
-  pageHeader(TITLE_TIERS[t.tier].name, P);
-  ctx.save(); ctx.beginPath(); ctx.rect(P.x + 4, 86, P.w - 8, 60); ctx.clip(); if (!have) { ctx.globalAlpha = 0.55; ctx.filter = 'grayscale(1)'; }
-  drawTitleBadge(t, cx, 118, 1.35, now); ctx.restore();
-  ink(t.how, cx, 158, INK, 8, 'center');
-  const [hv, need] = t.prog(pr), k = have ? 1 : Math.min(1, hv / need);
-  ctx.fillStyle = 'rgba(120,80,30,0.25)'; rrect(ctx, P.x + 40, 168, P.w - 80, 8, 4); ctx.fill();
-  ctx.fillStyle = have ? '#5aa04a' : col; if (k > 0) { rrect(ctx, P.x + 40, 168, Math.max(8, (P.w - 80) * k), 8, 4); ctx.fill(); }
-  ink(have ? 'EARNED' : `${Math.min(hv, need).toLocaleString()} / ${need.toLocaleString()}`, cx, 184, have ? '#2a7a2a' : INK_SOFT, 7, 'center');
-  const pv = titlePassiveText(t);
-  ink(`${pv.length} passive${pv.length === 1 ? '' : 's'} while worn`, cx, 200, '#8a5a10', 7.5, 'center');
-  pv.forEach((s, i) => ink('◆ ' + s, P.x + 24, 214 + i * 11, INK, 6.8, 'left', false));
-  const B = TT_WEAR(), hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;
-  ctx.fillStyle = !have ? 'rgba(120,100,80,0.4)' : on ? '#3a8a3a' : hov ? '#b07a2a' : '#8a5a1a'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill();
-  text(!have ? '🔒 LOCKED' : on ? 'TAKE OFF' : 'WEAR', B.x + B.w / 2, B.y + B.h / 2 + 0.4, '#ffffff', 7.5);
-}
-// ---- the TITLES screen (Y): every title, grandest at the bottom; Enter wears the chosen one (again takes it off)
-function titlesMenu() { return { type: 'titles', cur: 0, scroll: 0 }; }
-const TM = { x: 60, y: 24, w: 520, h: 318, rowH: 25, rows: 9 };
-const tmRow = (m, i) => ({ x: TM.x + 12, y: TM.y + 46 + (i - m.scroll) * TM.rowH, w: TM.w - 24, h: TM.rowH - 3 });
-function updateTitlesMenu(game, m) {
-  const pr = game.profile, k = navInput(), n = TITLE_LIST.length;
-  if (k.back || hit('KeyY')) { game.closeMenu(); return; }
-  if (k.u) m.cur = Math.max(0, m.cur - 1); if (k.d) m.cur = Math.min(n - 1, m.cur + 1);
-  if (m.cur < m.scroll) m.scroll = m.cur; if (m.cur >= m.scroll + TM.rows) m.scroll = m.cur - TM.rows + 1;
-  let act = k.ok;
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TM.rows); i++) { const R = tmRow(m, i); if (clicked(R.x, R.y, R.w, R.h)) { act = m.cur === i; m.cur = i; } }
-  if (!act) return;
-  const t = TITLE_LIST[m.cur];
-  if (!(pr.titles && pr.titles[t.id])) { game.toast(`Not earned yet — ${t.how}`, '#c9c1a8'); return; }
-  pr.title = pr.title === t.id ? null : t.id; game.save(); game.refreshPlayer();
-  game.toast(pr.title ? `Now wearing: ${t.name}` : 'Title taken off', TITLE_TIERS[t.tier].col);
-}
-function drawTitlesMenu(game, m, now) {
-  const pr = game.profile, got = pr.titles || {}, n = TITLE_LIST.length;
-  ctx.fillStyle = 'rgba(6,4,14,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(TM.x, TM.y, TM.w, TM.h);
-  goldText('TITLES', VW / 2, TM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
-  text(`${Object.keys(got).length} / ${n} earned  ·  the harder a title is to earn, the grander it looks`, VW / 2, TM.y + 32, '#c9c1a8', 6.5);
-  for (let i = m.scroll; i < Math.min(n, m.scroll + TM.rows); i++) {
-    const t = TITLE_LIST[i], R = tmRow(m, i), have = !!got[t.id], sel = m.cur === i, on = pr.title === t.id, [hv, need] = t.prog(pr);
-    ctx.fillStyle = sel ? 'rgba(255,215,120,0.16)' : 'rgba(0,0,0,0.25)'; rrect(ctx, R.x, R.y, R.w, R.h, 6); ctx.fill();
-    ctx.strokeStyle = sel ? '#ffd23f' : hexA(TITLE_TIERS[t.tier].col, 0.35); ctx.lineWidth = sel ? 1.2 : 0.8; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 6); ctx.stroke();
-    // the badge (greyed while locked)
-    ctx.save(); if (!have) { ctx.globalAlpha = 0.45; ctx.filter = 'grayscale(1)'; }
-    ctx.beginPath(); ctx.rect(R.x + 2, R.y - 6, 176, R.h + 10); ctx.clip();
-    drawTitleBadge(t, R.x + 90, R.y + R.h / 2, 0.95, have ? now : 0); ctx.restore();
-    text(TITLE_TIERS[t.tier].name, R.x + 196, R.y + 7, TITLE_TIERS[t.tier].col, 5.8, 'left');
-    text(t.how, R.x + 196, R.y + 16, have ? '#e8e2cf' : '#9a917c', 6.4, 'left');
-    if (have) {
-      ctx.fillStyle = on ? '#3a8a3a' : 'rgba(90,70,40,0.8)'; rrect(ctx, R.x + R.w - 62, R.y + 4, 56, 14, 5); ctx.fill();
-      text(on ? '✔ WEARING' : 'WEAR', R.x + R.w - 34, R.y + 11.3, '#ffffff', 6.4);
-    } else {   // the progress
-      const k2 = Math.min(1, hv / need);
-      ctx.fillStyle = 'rgba(255,255,255,0.1)'; rrect(ctx, R.x + R.w - 92, R.y + 8, 86, 6, 3); ctx.fill();
-      ctx.fillStyle = TITLE_TIERS[t.tier].col; if (k2 > 0) { rrect(ctx, R.x + R.w - 92, R.y + 8, Math.max(6, 86 * k2), 6, 3); ctx.fill(); }
-      text(`${Math.min(hv, need).toLocaleString()} / ${need.toLocaleString()}`, R.x + R.w - 49, R.y + 18.5, '#9a917c', 5.4);
-    }
-  }
-  // the chosen title's passives
-  const ct = TITLE_LIST[m.cur], pv = titlePassiveText(ct), tc = TITLE_TIERS[ct.tier].col;
-  ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, TM.x + 12, TM.y + TM.h - 34, TM.w - 24, 29, 5); ctx.fill();
-  ctx.strokeStyle = hexA(tc, 0.5); ctx.lineWidth = 0.8; rrect(ctx, TM.x + 12.5, TM.y + TM.h - 33.5, TM.w - 25, 28, 5); ctx.stroke();
-  text(`${ct.name} · ${pv.length} passive${pv.length === 1 ? '' : 's'} while worn:`, TM.x + 20, TM.y + TM.h - 28, tc, 5.8, 'left');
-  text(pv.slice(0, 3).join('  ·  '), TM.x + 20, TM.y + TM.h - 19.5, '#e8e2cf', 5.6, 'left');   // (two lines of three)
-  if (pv.length > 3) text(pv.slice(3).join('  ·  '), TM.x + 20, TM.y + TM.h - 11, '#e8e2cf', 5.6, 'left');
-  text('↑↓ choose · Enter / click: wear or take off · Y or Esc: close', VW / 2, TM.y + TM.h + 10, '#9a917c', 6.5);
-}
-
-;
-// ==== js/safepoints.js ====
-'use strict';
-// SAFE POINTS: a glowing waystone at the far (western) end of every zone — the deepest area before the next zone.
-// Touch one and it is yours (pr.safePts[zone]). Inside its ring you are safe: monsters are pushed out and you slowly
-// heal. Back home, the WAYSTONE beside your front door opens TRAVEL: pick any safe point you have found (or
-// Hearthvale) and you are there at once.
-
-const SAFE = { r: 58, touch: 24, heal: 0.03 };
-const SAFE_COLS = ['#7aea8a', '#9fb0ff', '#ff8a4a', '#9fe8ff', '#ffd27a', '#ff9ab8'];
-// where each zone's safe point stands (worked out once per world): a reachable open spot in the western half of
-// the zone's westernmost area
-function safePoints(w) {
-  if (w.safePts) return w.safePts;
-  w.safePts = ZONES.map((Z, z) => {
-    const regs = REGIONS.filter(r => r.zone === z); if (!regs.length) return null;
-    const R = regs.reduce((a, b) => (b.ox < a.ox ? b : a)), r = rng(WORLD_SEED * 7 + z * 131);
-    for (let i = 0; i < 400; i++) {
-      const x = (R.ox + 3 + r() * Math.max(2, R.w * 0.45)) * T, y = (R.oy + 3 + r() * Math.max(2, R.h - 6)) * T;
-      // (2026-12-21: never inside a side room, a camp, cache, ruin or Alpha's den: the Dusk Woods stone stood in a den)
-      if (mapReach(w.map, x, y) && !(typeof pocketAt === 'function' && pocketAt(R, x, y)) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)) return { z, x, y };
-    }
-    const c = findOpen(w, (R.ox + R.w / 2) * T, (R.oy + R.h / 2) * T); return { z, x: c.x, y: c.y };
-  });
-  return w.safePts;
-}
-// the waystone by your front door
-const waystonePos = w => w.waystone || (w.waystone = findOpen(w, HOME_DOOR.x + TOWN_OX + 46, HOME_DOOR.y + TOWN_OY + 22));
-// every travel stone: Hearthvale's, then the one in front of each outpost house (town: its number)
-const homeStones = w => w.homeStones || (w.homeStones = [{ ...waystonePos(w), town: null }, ...OUTPOSTS.map(O => ({ ...findOpen(w, O.stone.x, O.stone.y), town: O.i }))]);
-const nearWaystone = w => w.overworld && !w.interior && homeStones(w).some(H => Math.hypot(w.player.x - H.x, w.player.y - H.y) < 26);
-// (2026-12-21, the user: "teleporter seems hard to understand", then BUILD IT on option A) every stop is now called a WAYSTONE and is
-// named by the place it stands in, as the area banner names it (Haru's Haven, Pinewood Trail), not "Travel Point · area 5"
-function placeOf(x) {
-  const R = typeof regionIndexAt === 'function' ? REGIONS[regionIndexAt(x)] : null;
-  if (!R) return { name: '', stage: '' };
-  if (R.zone < 0) return { name: areaLabel(R), stage: '' };
-  const s = areaStage(R); return { name: areaName(R), stage: `area ${s.i} of ${s.n}` };
-}
-// a found safe point you stand by: Enter opens TRAVEL there too (before, only the town and goddess waystones did)
-const nearSafeStone = (w, pr) => w.overworld && !w.interior && w.player && safePoints(w).some(S => S && pr && pr.safePts && pr.safePts[S.z] && Math.hypot(w.player.x - S.x, w.player.y - S.y) < 26);
-
-// after a fall sends you home: once you have touched a safe point, say that the waystone by the door takes you back to it
-function wakeHint(game) {
-  const pr = game.profile, n = pr && pr.safePts ? Object.keys(pr.safePts).length : 0;
-  if (n) game.toast(`The waystone by your door (Enter) opens TRAVEL: go back to any waystone you have found`, '#9fe8ff');
-}
-function safeTick(game, w, dt) {
-  if (!w.overworld || w.interior) return;
-  const pr = game.profile, p = w.player; pr.safePts = pr.safePts || {}; pr.townStones = pr.townStones || {};
-  for (const H of homeStones(w)) if (H.town != null && !pr.townStones[H.town] && Math.hypot(p.x - H.x, p.y - H.y) < SAFE.touch) {   // an outpost's stone: found
-    pr.townStones[H.town] = true; game.save();
-    w.rings.push({ x: H.x, y: H.y, r: 50, t: 0, col: '#ffd27a' }, { x: H.x, y: H.y, r: 30, t: -120, col: '#ffffff' });
-    game.toast(`WAYSTONE found: ${OUTPOSTS[H.town].name}. Open TRAVEL at any waystone to come back`, '#ffd27a');
-  }
-  for (const S of safePoints(w)) {
-    if (!S || Math.abs(S.x - p.x) > 700) continue;
-    const d = Math.hypot(p.x - S.x, p.y - S.y);
-    if (d < SAFE.touch && !pr.safePts[S.z]) {   // found it
-      pr.safePts[S.z] = true; game.save();
-      w.rings.push({ x: S.x, y: S.y, r: 50, t: 0, col: SAFE_COLS[S.z % 6] }, { x: S.x, y: S.y, r: 30, t: -120, col: '#ffffff' });
-      game.toast(`WAYSTONE found: ${placeOf(S.x).name}, the ${ZONES[S.z].name}'s safe point. Open TRAVEL at any waystone to come back`, SAFE_COLS[S.z % 6]);
-    }
-    // the ring keeps monsters out and mends you
-    for (const m of w.actors) {
-      if (m.kind !== 'monster' || m.ally || m.dead || m.boss) continue;
-      const dx = m.x - S.x, dy = m.y - S.y, md = Math.hypot(dx, dy * 1.4);
-      if (md < SAFE.r) { const k = (SAFE.r - md) * 0.25 + 1; m.x += dx / (md || 1) * k; m.y += dy / (md || 1) * k; }
-    }
-    if (d < SAFE.r && !p.dead) { p.hp = Math.min(p.maxHp, p.hp + p.maxHp * SAFE.heal * dt / 1000); if (p.maxMp) p.mp = Math.min(p.maxMp, p.mp + p.maxMp * SAFE.heal * dt / 1000); }
-  }
-}
-// a floating Z card (the card back) over a rune ring; found ones blaze in their zone's colour, unfound ones are grey. Shrines keep a crystal
-const SHRINE_SEAL = { r: 10, k: 0.27, cy: 0.485 };   // its size on the ground, and the emblem's circle on the card back (radius as a share of its width, centre height)
-// (2026-11-30: face, a picture for the card's front instead of the card back: a travel point shows its goddess's card, goddessvisit.js)
-function drawWaystone(x, y, col, lit, now, label, sub, face, tag) {
-  const bob = Math.sin(now / 500) * 2;
-  ctx.save();
-  const card = label !== 'SHRINE', cy = y - 20 + bob;
-  // (the card waystones float on their own: no glow, ring or shadow under them, 2026-11-20, the user: "remove ring from bottom of card")
-  if (!card) {
-  ctx.globalCompositeOperation = 'lighter';
-  const g = ctx.createRadialGradient(x, y, 2, x, y, SAFE.r); g.addColorStop(0, hexA(col, lit ? 0.35 : 0.12)); g.addColorStop(1, hexA(col, 0));
-  ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(x, y, SAFE.r, SAFE.r * 0.45, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = hexA(col, lit ? 0.75 : 0.3); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.ellipse(x, y, SAFE.r * 0.6, SAFE.r * 0.27, 0, 0, Math.PI * 2); ctx.stroke();
-  for (let i = 0; i < 8; i++) { const an = i / 8 * Math.PI * 2 + now / 2400; ctx.fillStyle = hexA(col, lit ? 0.9 : 0.35); ctx.fillRect(x + Math.cos(an) * SAFE.r * 0.6 - 1, y + Math.sin(an) * SAFE.r * 0.27 - 1, 2, 2); }
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(x, y + 1, 7, 2.5, 0, 0, Math.PI * 2); ctx.fill();
-  }
-  if (card) {
-    const W = 28, H = 39, turn = 0.88 + 0.12 * Math.cos(now / 900), tilt = Math.sin(now / 1300) * 0.05, im = img(CARD_BACK);   // it sways gently and never turns its back
-    ctx.save(); ctx.translate(x, y - 28 + bob); ctx.rotate(tilt); ctx.scale(turn, 1); ctx.imageSmoothingEnabled = true;
-    if (lit) { ctx.shadowColor = col; ctx.shadowBlur = (5 + 2 * Math.sin(now / 400)) * RES; } else ctx.filter = 'grayscale(1) brightness(0.65)';
-    if (face) face(W, H); else if (im && im.complete) ctx.drawImage(im, -W / 2, -H / 2, W, H);
-    ctx.restore();
-  } else {
-  // the shrine is the cards' back emblem: the ringed Z from the middle of the card back, cut out as a round seal (2026-11-20, the user:
-  // "make the shrine into a circle with a Z in the middle", then "use the back cover of the cards for shrine circle")
-  const r = SHRINE_SEAL.r, zy = cy - 2, im = img(CARD_BACK);
-  if (im && im.complete && im.naturalWidth) {
-    const W0 = im.naturalWidth, H0 = im.naturalHeight, sr = W0 * SHRINE_SEAL.k, sx = W0 * 0.5 - sr, sy = H0 * SHRINE_SEAL.cy - sr;
-    ctx.save(); ctx.beginPath(); ctx.arc(x, zy, r, 0, Math.PI * 2); ctx.clip(); ctx.imageSmoothingEnabled = true;
-    if (lit) { ctx.shadowColor = col; ctx.shadowBlur = (5 + 2 * Math.sin(now / 400)) * RES; } else ctx.filter = 'grayscale(1) brightness(0.65)';
-    ctx.drawImage(im, sx, sy, sr * 2, sr * 2, x - r, zy - r, r * 2, r * 2); ctx.restore();
-    ctx.strokeStyle = lit ? 'rgba(255,240,200,0.9)' : '#9a9aa8'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.arc(x, zy, r - 0.4, 0, Math.PI * 2); ctx.stroke();
-  }
-  }
-  if (lit) { ctx.globalCompositeOperation = 'lighter'; for (let i = 0; i < 4; i++) { const k = ((now / 1400) + i / 4) % 1; ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = col; ctx.fillRect(x - 6 + i * 4, cy + 8 - k * 26, 1.5, 1.5); } }
-  ctx.restore();
-  worldTag(sub ? [[label, lit ? '#ffffff' : '#c8c8d0', 7.5], [sub, lit ? col : '#c8c8d0', 7]] : [[label, lit ? '#ffffff' : '#c8c8d0', 7]], x + (tag ? tag.dx : 0), (tag ? y + tag.dy : y - (card ? 61 : 48)) + bob);   // (on a soft pill: hud.js worldTag; tag: beside the card instead, in a goddess haven)
-}
-function drawSafePoints(w, now, items) {
-  if (!w.overworld || w.interior) return;
-  const pr = window.GAME && GAME.profile, got = (pr && pr.safePts) || {}, p = w.player;
-  for (const S of safePoints(w)) {
-    if (!S || Math.abs(S.x - p.x) > 420 || Math.abs(S.y - p.y) > 300) continue;
-    const col = SAFE_COLS[S.z % 6], lit = !!got[S.z];
-    items.push({ y: S.y, draw: () => {
-      drawWaystone(S.x, S.y, col, lit, now, 'WAYSTONE', lit ? `${placeOf(S.x).name} · safe point` : 'touch it to add it to TRAVEL');
-      if (lit && Math.hypot(p.x - S.x, p.y - S.y) < 26) text('Enter: Travel', S.x, S.y + 12, '#ffe9a8', 7);
-    } });
-  }
-  const stones = (pr && pr.townStones) || {};
-  for (const H of homeStones(w)) {
-    if (Math.abs(H.x - p.x) > 420 || Math.abs(H.y - p.y) > 300) continue;
-    const lit = H.town == null || !!stones[H.town];
-    items.push({ y: H.y, draw: () => {
-      drawWaystone(H.x, H.y, '#ffd27a', lit, now, 'WAYSTONE', H.town == null ? 'Hearthvale · travel anywhere' : lit ? OUTPOSTS[H.town].name : 'touch it to add it to TRAVEL');
-      if (Math.hypot(p.x - H.x, p.y - H.y) < 26) text('Enter: Travel', H.x, H.y + 12, '#ffe9a8', 7);
-    } });
-  }
-}
-
-// ---- TRAVEL (from the Waystone at home): Hearthvale, then every zone's safe point
-function travelMenu() { return { type: 'travel', cur: 0, scroll: 0 }; }
-function travelRows(game) {
-  const pr = game.profile, got = pr.safePts || {}, stones = pr.townStones || {};
-  return [{ draw: HOUSE_ROW, name: 'Hearthvale · your front door', sub: 'Home, the farm and the town', right: 'GO', rightCol: '#8fffb0', dest: null },
-    ...OUTPOSTS.map(O => stones[O.i] ? { icon: ITEM2_BASE + 941, name: `${O.name} · Waystone`, sub: ownsTownHome(pr, O.i) ? 'your house and its farm' : `house for sale · ${fmtG(O.price)}`, right: 'GO', rightCol: '#ffd27a', dest: { town: O.i } }
-      : { icon: ITEM2_BASE + 1042, name: `${O.name}`, sub: `${OUTPOST_TOWNS[O.i].where || `The town past the ${ZONES[O.i].name}`} — touch its waystone to unlock`, right: '—', rightCol: '#7a7468', dim: true, locked: 'Not found yet — reach that town and touch its waystone' }),
-    ...ZONES.map((Z, z) => got[z] ? { icon: ITEM2_BASE + 940, name: `${Z.name} · Safe Point`, sub: `${Z.desc} · at the far end of the zone`, right: 'GO', rightCol: SAFE_COLS[z % 6], dest: { z } }
-      : { icon: ITEM2_BASE + 1042, name: `${Z.name}`, sub: 'Find the safe point at the far west end of this zone to unlock it', right: '—', rightCol: '#7a7468', dim: true, locked: 'Not found yet — walk to the far west end of that zone' })];
-}
-function updateTravel(game, m) {
-  const rows = travelRows(game), nav = panelNav(m, rows.length, 0);
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok) return;
-  const r = rows[m.cur]; if (r.locked) { game.toast(r.locked, '#c9c1a8'); return; }
-  if (leadingBlocks(game)) return;
-  game.closeMenu(); travelTo(game, r.dest);
-}
-function drawTravel(game, m, now) {
-  panelMenu(m, { title: 'TRAVEL', rows: travelRows(game), info: 'Safe points glow at the far end of each zone — touch one to add it here', keys: '↑↓ choose · Enter: travel · Esc: close' }, now);
-}
-// dest: null (Hearthvale), { z } (a zone's safe point) or { town } (an outpost's waystone)
-function travelTo(game, dest) {
-  if (typeof dest === 'number') dest = { z: dest };   // (older callers)
-  game.goTown('home');
-  const w = game.world, p = w.player;
-  const at = !dest ? null : dest.town != null ? homeStones(w).find(H => H.town === dest.town) : safePoints(w)[dest.z];
-  if (dest && !at) return;
-  if (at) {
-    p.x = at.x; p.y = at.y + 14; p.vx = p.vy = 0;
-    for (const a of w.actors) if (a.ally && a.owner === p) { a.x = p.x + rand(-20, 20); a.y = p.y + 10; }
-    w.region = regionIndexAt(p.x); w.name = regionName(w.region);
-  }
-  const col = !dest ? '#ffd27a' : dest.town != null ? '#ffd27a' : SAFE_COLS[dest.z % 6];
-  w.rings.push({ x: p.x, y: p.y, r: 34, t: 0, col }, { x: p.x, y: p.y, r: 20, t: -120, col: '#ffffff' });
-  game.toast(!dest ? 'Travelled home to Hearthvale' : dest.town != null ? `Travelled to ${OUTPOSTS[dest.town].name}` : `Travelled to ${placeOf(at.x).name}, the ${ZONES[dest.z].name}'s safe point`, col);
-}
-
-;
-// ==== js/dojo.js ====
-'use strict';
-// THE DOJO: a hall on the north street of Hearthvale, between the General Store and the Card Hall. Inside, the
-// DOJO MASTER (the monk) takes on anyone who asks. Beat him in his own dojo and he teaches you his SPIRIT CANNON —
-// a card found nowhere else (pr.dojoWon). It is a sparring match: he never finishes you off (you are held at 1 HP),
-// and if you are beaten he sends you back to train. He scales to you, and fights with the Spirit Cannon himself.
-
-const DOJO = { npc: '115', label: 'Dojo Master', place: 'Dojo', card: 'spiritcannon', rematchGold: 300, ring: 74 };
-// FIVE DOJOS: Hearthvale's, then one in each town along the road, each only open once you have beaten the one before.
-// Every master past the first also fights with a Guardian's kit (bosses.js). The last teaches KI (chi.js). pr.dojos[i].
-const DOJOS = [
-  { ...DOJO, lv: 1, hp: 5, atk: 0.55, def: 0.6, minHp: 0, minAtk: 0, kit: null, gold: 0, town: 'Hearthvale' },
-  { npc: '106', label: 'Master Rowan', lv: 15, hp: 7, atk: 0.7, def: 0.7, minHp: 2000, minAtk: 30, kit: 'rootcaller', gold: 2000, town: 'Mossbrook', say: 'Roots first, hunter. Stand where I cannot move you.' },
-  { npc: '118', label: 'Mistress Yue', lv: 30, hp: 9, atk: 0.85, def: 0.8, minHp: 6000, minAtk: 60, kit: 'unseen', gold: 6000, town: 'Duskhollow', say: 'If you can see me, I have already decided to let you.' },
-  { npc: '121', label: 'Iron Sage Bo', lv: 45, hp: 12, atk: 1, def: 0.9, minHp: 14000, minAtk: 90, kit: 'molten', gold: 15000, town: 'Cloudhold', say: 'Stand in the fire or step out of it. Either way, you will learn.' },
-  { npc: '103', label: 'The Last Grandmaster', lv: 60, hp: 16, atk: 1.2, def: 1, minHp: 30000, minAtk: 130, kit: 'sovereign', gold: 40000, town: 'Frostmere', say: 'Four masters sent you. Show me what they left in you.' },
-  { npc: '110', label: 'Sand Sage Oro', lv: 70, hp: 19, atk: 1.3, def: 1.05, minHp: 42000, minAtk: 160, kit: 'molten', gold: 60000, town: 'Mirage Springs', say: 'The Grandmaster taught you Ki. The desert will teach you patience. Few want that lesson.' },   // (after the Grandmaster: a master beyond the five, in the desert's oasis town)
-];
-const DOJO_KI = 4;   // (the Last Grandmaster teaches Ki and closes the old road; the Sand Sage comes after)
-const dojoOf = w => DOJOS[(w.door && w.door.dojoI) || 0];
-const dojoBeaten = (pr, i) => i === 0 ? !!pr.dojoWon : !!(pr.dojos && pr.dojos[i]);
-// the hall itself, laid out like the user's dojo picture but built from the game's own interior tiles and furniture
-// (tileset 100, object bank 100): a plaster-and-stone back wall hung with shields and swords, a golden shrine with
-// candles in the middle of it, weapon racks and armour stands either side, warm plank floor, a straw sparring mat
-// in the middle (the ring sits on it), tall plants in the corners, lantern stands down the sides. 24 x 20 tiles;
-// you come in at the bottom middle.
-function buildDojoHall() {
-  const W = 24, H = 20, M = blankMap(W, H, 100, 25);
-  for (let i = 0; i < W * H; i++) { M.ground[i] = 0; M.solid[i] = 1; }   // all void (black, solid) to start
-  for (let x = 1; x < W - 1; x++) { setTile(M, x, 1, x % 2 ? 9 : 8, 1); setTile(M, x, 2, x % 2 ? 19 : 18, 1); }   // the back wall
-  for (let y = 3; y < H - 1; y++) for (let x = 1; x < W - 1; x++) setTile(M, x, y, 24, 0);                       // smooth plank floor
-  for (const x of [11, 12]) setTile(M, x, H - 1, 24, 0);                                                         // the doorway
-  const mx0 = 6, mx1 = 17, my0 = 7, my1 = 15;                                                                    // the straw mat (nine tiles)
-  for (let y = my0; y <= my1; y++) for (let x = mx0; x <= mx1; x++) {
-    const col = x === mx0 ? 0 : x === mx1 ? 2 : 1, row = y === my0 ? 0 : y === my1 ? 2 : 1;
-    setTile(M, x, y, 43 + row * 3 + col, 0);
-  }
-  // furniture: [frame, centre x, bottom y, solid] (bank 100); placed by its own size so it stands on that spot
-  const put = (fi, cx, by, solid = 1) => {
-    const r = objRec('100', fi); if (!r) return;
-    M.objB.push([100, fi, Math.round(cx - r[4] - r[2] / 2), Math.round(by - r[5] - r[3]), solid]);
-    if (solid) for (let x = Math.floor((cx - r[2] * 0.3) / T); x <= Math.floor((cx + r[2] * 0.3) / T); x++) {   // its footprint is solid
-      const ty = Math.floor((by - 4) / T); if (M.solid[ty * W + x] === 0) { M.solid[ty * W + x] = 1; M.ground[ty * W + x] |= 1 << 8; }
-    }
-  };
-  const C = W * T / 2, wallY = 3 * T;                    // the hall's middle, the foot of the back wall
-  put(55, C, wallY + 30);                                 // the golden shrine
-  put(40, C - 30, wallY + 18); put(41, C + 30, wallY + 18);   // its candles
-  for (const s of [-1, 1]) {
-    put(5, C + s * 70, wallY + 24);                       // weapon racks
-    put(4, C + s * 100, wallY + 24);                      // spear baskets
-    put(3, C + s * 128, wallY + 24);                      // armour stands
-    put(45, C + s * 166, wallY + 34);                     // tall plants in the back corners
-    put(45, C + s * 166, (H - 1) * T - 2);                // ... and the front ones
-    for (const y of [7, 11, 15]) put(38, C + s * 170, y * T + 10);   // lantern stands down the sides
-  }
-  // hung on the wall (not solid): shields and swords
-  for (const [fi, dx] of [[9, -150], [6, -112], [0, -40], [0, 40], [6, 112], [9, 150]]) {
-    const r = objRec('100', fi); if (r) M.objB.push([100, fi, Math.round(C + dx - r[4] - r[2] / 2), Math.round(30 - r[5] - r[3] / 2), 0]);
-  }
-  const entry = [C, (H - 1) * T + 8];
-  Object.assign(M, { name: 'Dojo', entry, spawn: entry, ring: [C, ((my0 + my1 + 1) / 2) * T] });
-  floodReach(M, Math.floor(entry[0] / T), Math.floor(entry[1] / T));
-  return M;
-}
-MAPS.dojo_hall = buildDojoHall();
-// walking in: the Dojo is its own instance — a sparring ring in the middle of the hall, the master waiting in it
-// (facing the door), and you can fight here (main.js: the Dojo is not a safe house)
-function setupDojoRoom(game, w, master) {
-  const M = MAPS[w.door.key], cx = M.w * T / 2, cy = M.h * T / 2;
-  let at = M.ring ? { x: M.ring[0], y: M.ring[1] } : { x: cx, y: cy }, bd = M.ring ? 0 : 1e9;   // the ring's spot, or the reachable floor tile nearest the hall's middle
-  for (let i = 0; i < M.w * M.h && bd > 0; i++) {
-    if (!M.reach[i]) continue;
-    const x = (i % M.w) * T + 8, y = Math.floor(i / M.w) * T + 12, d = Math.hypot(x - cx, y - cy);
-    if (d < bd) { bd = d; at = { x, y }; }
-  }
-  w.dojoRoom = true; w.name = 'Dojo'; w.dojoRing = at;
-  Object.assign(master, { x: at.x, y: at.y, dir: 2, home: { ...at }, marker: '#ffd27a' });
-  w.spellName = { str: `${w.door.place.toUpperCase()} — THE MASTER AWAITS`, keep: true, col: '#ffd27a', t: 2200, team: 0, big: true };
-  const Dj = dojoOf(w), I = DOJOS.indexOf(Dj); master.line = Dj.say || master.line;
-  game.toast(I === 0 ? (game.profile.dojoWon ? 'The Dojo Master waits in the ring — spar again for gold (Enter to challenge)' : 'The Dojo Master waits in the ring — beat him to learn the SPIRIT CANNON (Enter to challenge)') : `${Dj.label} waits in the ring (Enter to challenge)`, '#ffd27a');
-}
-// the sparring ring on the floor: a gold circle with a taijitu-style split, brighter while you fight
-function drawDojoRing(w, now) {
-  if (!w.dojoRoom || !w.dojoRing) return;
-  drawBossFx(w, now);   // a master's hazards
-  const { x, y } = w.dojoRing, R = DOJO.ring, on = !!w.dojo, pulse = 0.6 + 0.4 * Math.sin(now / 400);
-  ctx.save();
-  ctx.fillStyle = on ? 'rgba(255,120,60,0.10)' : 'rgba(255,210,120,0.08)'; ctx.beginPath(); ctx.ellipse(x, y, R, R * 0.5, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = on ? `rgba(255,140,80,${0.5 + 0.4 * pulse})` : 'rgba(255,210,120,0.65)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.ellipse(x, y, R, R * 0.5, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(x, y, R - 6, R * 0.5 - 3, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(x - R + 6, y); ctx.bezierCurveTo(x - R / 3, y - R * 0.3, x + R / 3, y + R * 0.3, x + R - 6, y); ctx.stroke();
-  ctx.restore();
-}
-function startDojoFight(game) {
-  const w = game.world; if (!w || !w.interior || w.dojo) return;
-  const p = w.player, pr = game.profile, keeper = w.actors.find(a => a.role === 'dojo'), Dj = dojoOf(w), I = DOJOS.indexOf(Dj);
-  if (I > 0 && !dojoBeaten(pr, I - 1)) { game.openDialog(Dj.label, `Not yet. The master in ${DOJOS[I - 1].town} has not sent you. Beat that dojo first.`, null); return; }
-  if ((pr.lv || 1) < Dj.lv) { game.openDialog(Dj.label, `You are not ready. Come back at level ${Dj.lv}.`, null); return; }
-  const at = keeper ? { x: keeper.x, y: keeper.y } : { x: p.x, y: p.y - 60 };
-  if (keeper) keeper.remove = true;
-  const lv = pr.lv || 1, tier = Math.min(9, Math.floor(lv / 10));
-  const m = baseActor('monster', 1, at.x, at.y);
-  Object.assign(m, {
-    sp: 'n' + Dj.npc, npcBody: true, dojoMaster: true, tier, plist: [], passives: {}, smart: true, label: Dj.label,
-    // scaled to the hero in front of them: enough HP to take a real fight's worth of your blows, and each landed hit a
-    // set share of your health, however strong you have grown
-    maxHp: Math.round(Math.max((p.maxHp || 150) * Dj.hp, (p.atk || 10) * (45 + I * 30), Dj.minHp)), atk: Math.max((p.atk || 10) * Dj.atk + lv * 0.5, Dj.minAtk, (p.maxHp || 150) * (0.05 + I * 0.015) * (1 + (p.def || 0) * 0.04)), def: (p.def || 0) * Dj.def + lv * 0.4, crit: 10,
-    spd: 96 + I * 8, h: 26, heavy: true, boss: true, pal: 0, scale: 1.2,
-    ai: { t: 500, cast: 3000, chain: 0, bow: DOJO_AI.bowMs },
-    spell: cardSpell({ sp: DOJO.card, tier }), home: { x: at.x, y: at.y },
-  });
-  m.hp = m.maxHp;
-  if (Dj.kit) { giveKit(m, Dj.kit); m.label = Dj.label; }
-  w.actors.push(m); w.peaceful = false; w.dojo = { master: m, at, stats: {} };
-  p.dojoGuard = true;   // a sparring match: you are never taken below 1 HP here
-  w.spellName = { str: `${Dj.label.toUpperCase()} — FIGHT!`, keep: true, col: '#ffd27a', t: 1800, team: 0, big: true };
-  game.toast(`${Dj.label} bows… then attacks! Watch for the Spirit Cannon — block or parry it`, '#ffd27a');
-}
-function endDojoFight(game, w, won) {
-  const pr = game.profile, p = w.player, D2 = w.dojo, Dj = dojoOf(w), I = DOJOS.indexOf(Dj); if (!D2) return;
-  const m = D2.master; m.remove = true; m.hazards = [];
-  for (const a of w.actors) if (a.kitAdd === m.id) a.remove = true;   // his saplings go with him
-  w.dojo = null; w.peaceful = true; p.dojoGuard = false;
-  const k = baseActor('npc', 2, D2.at.x, D2.at.y);   // he stands back up, ready to talk
-  Object.assign(k, { npc: Dj.npc, label: Dj.label, role: 'dojo', line: Dj.say, h: 26, home: { ...D2.at }, ai: { t: 0, still: true } });
-  w.actors.push(k);
-  if (!won) {
-    p.hp = Math.max(p.hp, p.maxHp * 0.3); p.state = 'free';
-    const S = D2.stats || {}, top = ['counter', 'cannon', 'rush'].filter(k => S[k]).sort((a, b) => S[b] - S[a])[0];
-    const dm = dialogMenu(Dj.label, 'Hm. A good try. Rest, eat well, and come back when you are ready.', null);
-    if (top) dm.pages = [DOJO_HINTS[top]];
-    game.openMenu(dm);
-    return;
-  }
-  w.rings.push({ x: m.x, y: m.y, r: 50, t: 0, col: '#9fe8ff' }, { x: m.x, y: m.y, r: 30, t: -120, col: '#ffffff' });
-  if (I > 0) {
-    const first = !dojoBeaten(pr, I), gold = first ? Dj.gold : Math.round(Dj.gold * 0.15); (pr.dojos = pr.dojos || {})[I] = true;
-    pr.gold = (pr.gold || 0) + gold;
-    if (first) game.pickup({ kind: 'card', item: rwCard(ZONES[I - 1].mobs.filter(id => D.monsters[id]), Math.min(9, ZONES[I - 1].ranks[1] + 1)) });
-    if (first && I === DOJO_KI) {
-      chiUnlock(game);
-      const dm = dialogMenu(Dj.label, 'Every master before me taught your hands. I will teach what moves them.', null);
-      dm.pages = ['This is KI. Land your blows and it gathers in you. A perfect parry gathers it faster.', 'When the gauge passes the mark, press X. Everything you gathered leaves you at once, and your hits stay heavy for a while after.', 'There is nothing more I can teach. Go.'];
-      game.openMenu(dm);
-    } else game.openDialog(Dj.label, first ? `Well fought. ${gold} G, and a card from my own deck. The next dojo is yours to try.` : `Again! ${gold} G for the lesson.`, null);
-  } else if (!pr.dojoWon) {
-    pr.dojoWon = true;
-    const c = makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10))));
-    game.pickup({ kind: 'card', item: c, force: true });
-    game.openDialog(DOJO.label, 'Ha! You beat me fair and square. Take my SPIRIT CANNON: gather your spirit, then let it all go at once. Nobody else will ever teach you this.', null);
-  } else if (!(typeof dojoCannon === 'function' ? dojoCannon(pr) : pr.cards.some(c => c.sp === DOJO.card))) {
-    // (2026-12-19, tester: "I sold/lost the Spirit Cannon and can't get it back") a rematch won without the cannon in your cards
-    // or Storage: the Dojo Master teaches it again (same rank rule as the first win), instead of the rematch gold
-    const c = makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10))));
-    game.pickup({ kind: 'card', item: c, force: true });
-    game.openDialog(DOJO.label, 'Again you win! But where is my cannon? Lost it on the road? Hm. Watch closely, then: gather your spirit, and let it all go at once. SPIRIT CANNON is yours again.', null);
-  } else {
-    pr.gold = (pr.gold || 0) + DOJO.rematchGold;
-    game.openDialog(DOJO.label, `Again you win! Here, ${DOJO.rematchGold} G for the lesson. My cannon you already have.`, null);
-  }
-  if (typeof bumpStat === 'function') bumpStat('dojoWins');
-  game.save();
-}
-// HOW A MASTER FIGHTS: never idle. They always know where you are, close the distance in a burst when you back off,
-// strike in three-hit chains, and call the Spirit Cannon. Stand and hit them for too long and they COUNTER: they vanish
-// from your blows, reappear behind you and knock you away. Faster and shorter pauses at each dojo.
-const DOJO_AI = { rushFrom: 70, rushCd: 2200, rushSpd: 3.2, rushMs: 320, chain: 3, chainGap: 300, rest: 550, counterHits: 4, counterCd: 5000, cast: [5500, 7500], tellMs: 420, rushTellMs: 260, bowMs: 1100 };
-// after a lost match, the master tells you what beat you most (stats kept in dojoAI)
-const DOJO_HINTS = {
-  counter: 'You kept swinging into my counter. After three hits, watch for the gold "!": raise your guard (hold L) or step aside.',
-  cannon: 'My Spirit Cannon found you again and again. When I gather it, hold L to block, or dash through it at the last moment.',
-  rush: 'You backed away, and I closed the gap every time. Stay close, or dash aside when you see me crouch and kick up dust.',
-};
-function dojoAI(world, m, dt) {
-  const ai = m.ai, p = world.player, I = DOJOS.indexOf(dojoOf(world)); if (!p || p.dead) return;
-  const quick = 1 - I * 0.08;   // each dojo's master rests less
-  if (ai.bow > 0) {   // the opening bow: a calm beat before the match, facing you
-    if (!ai.bowed) { ai.bowed = true; floatText(world, m.x, m.y - 40, 'bows', '#e8dcc0', 8); }
-    ai.bow -= dt; m.vx = m.vy = 0; m.dir = dirTo(p.x - m.x, p.y - m.y); setAnim(m, 'idle', true); return;
-  }
-  ai.t -= dt; ai.cast -= dt; ai.rush = (ai.rush || 0) - dt; ai.counter = (ai.counter || 0) - dt; ai.hitT = (ai.hitT || 0) - dt;
-  if (ai.hp != null && m.hp < ai.hp) { ai.hits = (ai.hits || 0) + 1; ai.hitT = 1500; } ai.hp = m.hp; if (ai.hitT <= 0) ai.hits = 0;
-  const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy) || 1; m.dir = dirTo(dx, dy);
-  if (m.windup) { m.windup.t -= dt; m.vx = m.vy = 0; setAnim(m, 'idle', true); if (m.windup.t <= 0) { const sp = m.windup.sp; m.windup = null; m.parryEaseT = 1500; castSpell(world, m, sp, 0); } return; }
-  const St = (world.dojo && world.dojo.stats) || {};   // (what the master did to you, for the hint after a loss)
-  if (ai.tell > 0) {   // the counter's warning: the master stops, a gold "!" over them, gold motes rising; then gone and behind you
-    ai.tell -= dt; m.vx = m.vy = 0; setAnim(m, 'idle', true);
-    if (Math.random() < 0.4) world.particles.push({ x: m.x + rand(-8, 8), y: m.y - rand(6, 30), vx: 0, vy: -20, t: 0, life: 260, col: '#ffd27a', size: 1.5 });
-    if (ai.tell > 0) return;
-    const n = DV[p.dir] || [1, 0], at = findOpen(world, p.x - n[0] * 26, p.y - n[1] * 18); world.rings.push({ x: m.x, y: m.y, r: 26, t: 0, col: '#ffd27a' });
-    m.x = at.x; m.y = at.y; floatText(world, m.x, m.y - 40, 'COUNTER!', '#ffd27a', 10); world.shake = Math.max(world.shake || 0, 1.5);
-    St.counter = (St.counter || 0) + 1; dealDamage(world, m, p, { base: m.atk * 1.3, push: 170 }); ai.t = 260; return;
-  }
-  if ((ai.hits || 0) >= DOJO_AI.counterHits && ai.counter <= 0) {   // the counter: a fair warning first (block, or step aside)
-    ai.counter = DOJO_AI.counterCd * quick; ai.hits = 0; ai.tell = DOJO_AI.tellMs; m.invuln = DOJO_AI.tellMs + 500;
-    floatText(world, m.x, m.y - 40, '!', '#ffd27a', 12); world.rings.push({ x: m.x, y: m.y, r: 30, t: 0, col: '#ffd27a' }); return;
-  }
-  if (ai.rushTell > 0) {   // the rush's warning: a crouch and a puff of dust at their feet
-    ai.rushTell -= dt; m.vx = m.vy = 0; setAnim(m, 'idle', true);
-    if (Math.random() < 0.5) world.particles.push({ x: m.x + rand(-6, 6), y: m.y - 2, vx: rand(-25, 25), vy: rand(-12, -4), t: 0, life: 300, col: '#d8c8a0', size: 1.5 });
-    if (ai.rushTell <= 0) { ai.dash = DOJO_AI.rushMs; St.rush = (St.rush || 0) + 1; }
-    return;
-  }
-  if (ai.dash > 0) {   // the rush
-    ai.dash -= dt; const sp = speedOf(m) * DOJO_AI.rushSpd * dt / 1000; moveBy(world, m, dx / d * sp, dy / d * sp); setAnim(m, 'walk', true);
-    if (Math.random() < 0.5) world.particles.push({ x: m.x, y: m.y - 12, vx: 0, vy: 0, t: 0, life: 220, col: '#ffd27a', size: 2 });
-    if (d < 26) ai.dash = 0; return;
-  }
-  if (m.spell && ai.cast <= 0 && d > 40) { ai.cast = rand(...DOJO_AI.cast) * quick; St.cannon = (St.cannon || 0) + 1; monsterCast(world, m, m.spell); return; }
-  if (d > DOJO_AI.rushFrom && ai.rush <= 0) { ai.rush = DOJO_AI.rushCd * quick; ai.rushTell = DOJO_AI.rushTellMs; return; }
-  if (d < 30 && Math.abs(dy) < 20) {   // in reach: a chain of blows, then a short breath
-    if (ai.t <= 0) { m.state = 'attack'; setAnim(m, 'attack'); ai.chain = (ai.chain || 0) + 1; if (ai.chain >= DOJO_AI.chain) { ai.chain = 0; ai.t = DOJO_AI.rest * quick; } else ai.t = DOJO_AI.chainGap; }
-    else {   // between chains they circle you, looking for the next opening
-      ai.sideT = (ai.sideT || 0) - dt; if (ai.sideT <= 0) { ai.sideT = rand(500, 1000); ai.side = Math.random() < 0.5 ? 1 : -1; }
-      const sp = speedOf(m) * 0.7 * dt / 1000; moveBy(world, m, -dy / d * sp * ai.side, dx / d * sp * ai.side); setAnim(m, 'walk', true);
-    }
-    return;
-  }
-  const sp = speedOf(m) * dt / 1000; moveBy(world, m, dx / d * sp, dy / d * sp); setAnim(m, 'walk', true);
-}
-// every frame inside the dojo while a match is on
-function dojoTick(game, w, dt) {
-  if (w.actors.some(a => a.remove)) w.actors = w.actors.filter(a => !a.remove);   // (interiors have no clean-up of their own: the
-  const D2 = w.dojo; if (!D2) return;                                              //  waiting master and the beaten fighter must go)
-  const p = w.player, m = D2.master;
-  if (m.dead || m.hp <= 0) { endDojoFight(game, w, true); return; }
-  if (p.hp <= 1.5 || p.dead) { p.dead = false; endDojoFight(game, w, false); }
-}
-
-// heroes who won the Spirit Cannon while their collection was full never got it (the card was dropped): give it back, once
-function dojoCannonRepair(game) {
-  const pr = game.profile; if (!pr.dojoWon || pr.cannonOk) return; pr.cannonOk = 1;
-  const has = c => c.sp === DOJO.card; if (pr.cards.some(has) || ((pr.storage || {}).cards || []).some(has)) return;
-  game.pickup({ kind: 'card', item: makeCard(DOJO.card, Math.min(9, Math.max(2, Math.floor((pr.lv || 1) / 10)))), force: true });
-  game.toast('The Dojo Master kept his word: SPIRIT CANNON added to your cards!', '#ffd27a'); game.save();
-}
-// the counter's warning: a steady gold "!" bubble just above the master's name plate (drawn with the plate, over everything)
-{
-  const dn = drawNameplate;
-  drawNameplate = (a, y, now) => {
-    const r = dn(a, y, now);
-    if (!a.dojoMaster || !a.ai || !(a.ai.tell > 0)) return r;
-    const B = a.plateBox, bx = Math.round(a.x), by = Math.round((B ? B.top - 14 : a.y - 60) - Math.sin(now / 80));
-    ctx.save(); ctx.fillStyle = 'rgba(40,24,8,0.88)'; ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 1.2; ctx.stroke(); text('!', bx, by + 0.5, '#ffe9a8', 10); ctx.restore();
-    return r;
-  };
-}
-
-;
-// ==== js/towns.js ====
-'use strict';
-// THE OUTPOST TOWNS (worldgen.js OUTPOST_TOWNS / buildOutpostMap, world.js OUTPOSTS): a village at the far end of
-// every zone. Each has a house for sale: buy it (pr.homes[i]) and its door leads into your home (the same home as in
-// Hearthvale: your chest, kitchen, wardrobe and Relic Hall), and its farm plots are yours to till. The waystone in
-// front of the house works from the start: touch it once (pr.townStones[i]) and the town is a TRAVEL destination.
-
-const ownsTownHome = (pr, i) => !!(pr && pr.homes && pr.homes[i]);
-const fmtG = n => n.toLocaleString('en-US') + ' G';
-
-// ---- buying a house
-function buyHomeMenu(i) { return { type: 'buyhome', town: i, cur: 0, scroll: 0 }; }
-function buyHomeRows(game, m) {
-  const O = OUTPOSTS[m.town], gold = game.profile.gold || 0, can = gold >= O.price;
-  return [
-    { draw: HOUSE_ROW, name: `Buy the house · ${fmtG(O.price)}`, sub: can ? 'Your home, your storage and the farm beside it — and a waystone at the door' : `You have ${fmtG(gold)} — not enough yet`, right: can ? 'BUY' : '—', rightCol: can ? '#8fffb0' : '#7a7468', dim: !can },
-    { name: 'Not now', sub: 'Leave the house for another day', right: '', rightCol: '#c9c1a8' },
-  ];
-}
-function updateBuyHome(game, m) {
-  const nav = panelNav(m, 2, 0);
-  if (nav.back) { game.closeMenu(); return; }
-  if (!nav.ok) return;
-  if (m.cur === 1) { game.closeMenu(); return; }
-  const pr = game.profile, O = OUTPOSTS[m.town];
-  if ((pr.gold || 0) < O.price) { game.toast(`The house costs ${fmtG(O.price)} — you have ${fmtG(pr.gold || 0)}`, '#ff9a7a'); return; }
-  pr.gold -= O.price; pr.homes = pr.homes || {}; pr.homes[m.town] = true; pr.townStones = pr.townStones || {}; pr.townStones[m.town] = true;
-  game.save(); game.closeMenu();
-  const w = game.world; if (w && w.rings) w.rings.push({ x: O.door.x, y: O.door.y + 8, r: 40, t: 0, col: '#ffd27a' }, { x: O.door.x, y: O.door.y + 8, r: 24, t: -120, col: '#ffffff' });
-  game.toast(`The house in ${O.name} is yours! Walk in any time, farm the field beside it, and travel here from any waystone`, '#ffd27a');
-}
-function drawBuyHome(game, m, now) {
-  const O = OUTPOSTS[m.town];
-  panelMenu(m, { title: `HOUSE FOR SALE · ${O.name.toUpperCase()}`, rows: buyHomeRows(game, m), info: O.sub, keys: '↑↓ choose · Enter · Esc: close' }, now);
-}
-
-// ---- the home point: the house you wake in and teleport to (pr.homePoint = an outpost's index; none = Hearthvale)
-const homePointOf = pr => (pr && pr.homePoint != null && ownsTownHome(pr, pr.homePoint) && OUTPOSTS[pr.homePoint] ? pr.homePoint : null);
-const homePlace = pr => { const i = homePointOf(pr); return i == null ? 'Hearthvale' : OUTPOSTS[i].name; };
-// the door enterHome takes for the home point (null: the house in Hearthvale)
-function homePointDoor(pr) { const i = homePointOf(pr); if (i == null) return null; const O = OUTPOSTS[i]; return { key: 'home', town: i, x: O.door.x, y: O.door.y, place: O.name }; }
-// where you stand outside it (a fall sends you here)
-function homePointSpot(w, pr) { const D = homePointDoor(pr); if (!D) return null; return findOpen(w, D.x, D.y + 18); }
-// the HOME menu (T): teleport there, or pick which house is home
-function homeMenu() { return { type: 'homepoint', cur: 0, scroll: 0 }; }
-function homeMenuRows(game) {
-  const pr = game.profile, cur = homePointOf(pr), rows = [{ go: true, draw: HOUSE_ROW, name: `Teleport home · ${homePlace(pr)}`, sub: 'Into your home point', right: 'GO', rightCol: '#9fe8ff' }];
-  rows.push({ point: null, draw: HOUSE_ROW, name: 'Hearthvale house', sub: cur == null ? 'Your home point' : 'Make this your home point', right: cur == null ? '★ HOME' : 'SET', rightCol: cur == null ? '#ffd23f' : '#8fffb0' });
-  OUTPOSTS.forEach((O, i) => { if (ownsTownHome(pr, i)) rows.push({ point: i, draw: HOUSE_ROW, name: `${O.name} house`, sub: cur === i ? 'Your home point' : 'Make this your home point', right: cur === i ? '★ HOME' : 'SET', rightCol: cur === i ? '#ffd23f' : '#8fffb0' }); });
-  if (rows.length === 2) rows.push({ none: true, name: 'Buy a house in an outpost town', sub: 'Each zone\'s far town sells one: then it can be your home point', right: '', rightCol: '#c9c1a8' });
-  // your car: which house it waits by (vehicles.js vehHouse), once you have a car and more than one house
-  const G = typeof garageOf === 'function' && garageOf(pr), V = G && G.cur && G.owned[G.cur] && vehModel(G.cur);
-  if (V && OUTPOSTS.some(O => ownsTownHome(pr, O.i))) {
-    const here = vehHouse(pr), car = (i, place) => ({ car: i == null ? 'hv' : i, name: `${V.name} · ${place}`, sub: here === i ? 'Your car waits by this house' : 'Send your car to this house', right: here === i ? 'HERE' : 'SEND', rightCol: here === i ? '#8fd8ff' : '#8fffb0' });
-    rows.push(car(null, 'Hearthvale'));
-    OUTPOSTS.forEach((O, i) => { if (ownsTownHome(pr, i)) rows.push(car(i, `${O.name} house`)); });
-  }
-  return rows;
-}
-function updateHomePoint(game, m) {
-  const rows = homeMenuRows(game), nav = panelNav(m, rows.length, 0); if (nav.back) { game.closeMenu(); return; } if (!nav.ok) return;
-  const r = rows[m.cur]; if (!r || r.none) return;
-  if (r.go) { teleportHome(game); return; }
-  const pr = game.profile;
-  if (r.car != null) {   // send the car to that house: it leaves wherever it was parked and waits by that door
-    const G = garageOf(pr); G.at = r.car; game.vehPark = null; if (game.world) game.world._vehHome = null;
-    const p = game.world && game.world.player; if (p && p.driving) { p.driving = game.vehOn = null; }   // (if you were at the wheel, you step out: it drives itself there)
-    game.toast(`Your ${vehModel(G.cur).name} is waiting by your ${r.car === 'hv' ? 'Hearthvale' : OUTPOSTS[r.car].name} house`, '#8fd8ff'); game.save(); return;
-  } if (r.point == null) delete pr.homePoint; else pr.homePoint = r.point;
-  game.toast(`Home point: ${homePlace(pr)}. You wake and teleport here from now on`, '#ffd27a'); game.save();
-}
-function drawHomePoint(game, m, now) {
-  // (2026-12-21: the home point explained, and the key hint on a dark pill: it sat bare under the window, over the skill bar)
-  panelMenu(m, { title: 'HOME', rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}. You wake there, and GO HOME takes you there`, keys: ' ' }, now);
-  keyHints('↑↓: choose · Enter: go or set · Esc: close', PM.y + PM.h + 10);
-}
-
-;
-// ==== js/mimic.js ====
-'use strict';
-// MIMICS: some treasure chests in the Wilds are monsters. A mimic chest looks almost like the real thing — but now
-// and then its lid twitches and two red eyes glint in the gap, and a faint purple shadow lies under it. Hit or open
-// it and it wakes: a chest with teeth that bounds after you. Each bite comes after a short, sharp wind-up
-// (it shakes and gapes, red light in its mouth) and takes 30% OF YOUR MAX HP — block, parry or dash away. Beat it for
-// the chest's treasure and more.
-
-// (2026-12-01, the user: "Mimics attack really slow, should be fast": windup 600 -> 380 ms, rest 400 -> 180, waking 600 -> 300,
-// hops 62 -> 110 px/s on a quicker 170 ms beat (was 260), and it starts its bite from further off (reach + 24, was + 14))
-const MIMIC = { chance: 0.18, hp: 70, windup: 380, rest: 180, wake: 300, bite: 0.3, reach: 30, lunge: 96, hop: 110, beat: 170, sight: 240, scale: 1.6, near: 24 };
-
-// a chest placed in the Wilds may be a mimic
-function maybeMimic(o) { if (o && o.chest && Math.random() < MIMIC.chance) o.mimic = true; return o; }
-
-// the tells on a sleeping mimic (drawn over the chest): a purple shadow; every few seconds a twitch and red eyes
-function drawMimicTell(o, rec, now) {
-  const x = Math.round(o.x + rec[4]), y = Math.round(o.y + rec[5]), k = (now + (o.x * 7) % 2600) % 2600;
-  ctx.save(); ctx.globalAlpha = 0.28; ctx.fillStyle = '#5a1a6a';
-  ctx.beginPath(); ctx.ellipse(o.x, o.bottom + 1, rec[2] * 0.6, 3, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  if (k < 380) {   // the twitch: the lid lifts a pixel, eyes in the gap
-    ctx.fillStyle = '#100810'; ctx.fillRect(x + 2, y + 6, rec[2] - 4, 2);
-    ctx.fillStyle = '#ff3a3a'; ctx.fillRect(x + 4, y + 6, 2, 1); ctx.fillRect(x + rec[2] - 6, y + 6, 2, 1);
-  }
-}
-
-// opened or struck: the chest becomes a monster
-function wakeMimic(world, o) {
-  o.remove = true; o.box = null;
-  const R = o.mzone != null ? { zone: o.mzone } : regionAt(o.x), z = R && R.zone >= 0 ? R.zone : 0, Z = ZONES[z], tier = Math.min(9, Z.ranks[1]);
-  const sp = Z.mobs.find(id => D.monsters[id]) || Object.keys(D.monsters)[0];   // (any monster's frames for the shared code; it draws itself)
-  const m = baseActor('monster', 1, o.x, o.bottom - 2);
-  Object.assign(m, {
-    sp, tier, mimic: true, label: 'Mimic', plist: [], passives: {}, heavy: true, h: 22, pal: 0, scale: 1,
-    maxHp: Math.round(MIMIC.hp * HP_MULT[tier] * MOB_BASE.hp), atk: 1, def: tier * 2, crit: 0, spd: MIMIC.hop, region: z,
-    mm: { st: 'wake', t: MIMIC.wake }, ai: { mode: 'hunt', t: 0, tx: o.x, ty: o.bottom, cast: 1e9 }, spell: null, home: { x: o.x, y: o.bottom },
-  });
-  m.hp = m.maxHp;
-  // (2026-12-20) a food cave's mimic (rockcaves.js RC_FOOD): mfast times as quick on its feet and with its bite, and that much
-  // harder a bite; mfood: it drops food and seeds (rcFoodLoot)
-  if (o.mfast) { m.mfast = o.mfast; m.mfood = !!o.mfood; m.spd = MIMIC.hop * o.mfast; m.mm.t = MIMIC.wake / o.mfast; }
-  world.actors.push(m);
-  world.shake = Math.max(world.shake, 4);
-  world.rings.push({ x: o.x, y: o.bottom - 6, r: 26, t: 0, col: '#c04aff' }, { x: o.x, y: o.bottom - 6, r: 14, t: -100, col: '#ff3a3a' });
-  floatText(world, o.x, o.bottom - 34, 'IT\'S A MIMIC!', '#ff6a8a', 11);
-  if (typeof SFX !== 'undefined') SFX.hit({ big: true });
-}
-
-// quick hops toward you, a short wind-up, one lunging bite, a brief rest; repeat
-function mimicAI(world, m, dt) {
-  const p = world.player, S = m.mm; if (!p) return;
-  const K = m.mfast || 1, WU = MIMIC.windup / K, HOP = MIMIC.hop * K, BEAT = MIMIC.beat / K, BITE = 220 / K;
-  const dx = p.x - m.x, dy = p.y - m.y, d = Math.hypot(dx, dy);
-  S.t -= dt; m.vx = m.vy = 0;
-  if (Math.abs(dx) > 2) m.dir = dx > 0 ? 1 : 3;
-  if (S.st === 'wake') { if (S.t <= 0) { S.st = 'chase'; S.t = 0; } return; }
-  if (S.st === 'chase') {
-    if (p.dead || d > MIMIC.sight) return;
-    if (d < MIMIC.reach + MIMIC.near) { S.st = 'windup'; S.t = WU; m.windupT = WU; return; }
-    const hop = (performance.now() / BEAT) % 1 < 0.5;   // it moves in hops
-    if (hop) moveBy(world, m, dx / d * HOP * dt / 1000 * 2, dy / d * HOP * dt / 1000 * 2);
-    return;
-  }
-  if (S.st === 'windup') {
-    m.windupT = S.t;
-    if (S.t <= 0) { S.st = 'bite'; S.t = BITE; S.dx = dx / (d || 1); S.dy = dy / (d || 1); S.hit = false; }
-    return;
-  }
-  if (S.st === 'bite') {   // the lunge: it covers ground fast and snaps once
-    moveBy(world, m, S.dx * MIMIC.lunge * dt / BITE, S.dy * MIMIC.lunge * dt / BITE);
-    if (!S.hit && Math.hypot(p.x - m.x, p.y - m.y) < MIMIC.reach && !p.dead) {
-      S.hit = true;
-      dealDamage(world, m, p, { base: p.maxHp * MIMIC.bite * K, pctMax: MIMIC.bite * K, melee: true, push: 70, launch: 0, pop: 0 });
-      world.shake = Math.max(world.shake, 5);
-      if (p === world.player && !p.dead) mimicCurse(world, p);
-    }
-    if (S.t <= 0) { S.st = 'rest'; S.t = MIMIC.rest / K; }
-    return;
-  }
-  if (S.st === 'rest' && S.t <= 0) { S.st = 'chase'; S.t = 0; }
-}
-
-// the awake mimic: the chest, bigger, its lid flapping as it hops; gaping with a red glow while it winds up;
-// teeth and a tongue when it bites
-function drawMimic(a, y, now) {
-  const S = a.mm || {}, k = MIMIC.scale, K = a.mfast || 1, WU = MIMIC.windup / K;
-  const fi = S.st === 'bite' ? 4 : S.st === 'windup' ? (S.t < WU * 0.5 ? 3 : 2) : S.st === 'wake' ? 1 : ((now / (MIMIC.beat / K)) % 1 < 0.5 ? 1 : 0);
-  const rec = objRec('003', fi); if (!rec) return;
-  const shake = S.st === 'windup' ? Math.sin(now / 25) * 1.2 : 0;
-  const hopY = S.st === 'chase' && (now / 260) % 1 < 0.5 ? -Math.sin(((now / 260) % 0.5) * 2 * Math.PI) * 4 : 0;
-  const w = rec[2] * k, h = rec[3] * k, x = a.x - w / 2 + shake, top = y - h + hopY;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(a.x, y, w * 0.45, 3, 0, 0, Math.PI * 2); ctx.fill();
-  if (a.flashT > 0) ctx.filter = 'brightness(2.2)';
-  else if (S.st === 'windup') ctx.filter = `drop-shadow(0 0 ${2 + (1 - S.t / WU) * 4}px #ff2a2a)`;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img(D.objects.img), rec[0], rec[1], rec[2], rec[3], Math.round(x), Math.round(top), w, h);
-  ctx.filter = 'none';
-  // inside the mouth: red glow, eyes, teeth, a tongue on the bite
-  if (fi >= 2) {
-    const mx = x + 3 * k, my = top + (fi === 4 ? 4 : 6) * k, mw = w - 6 * k, mh = (fi === 4 ? 7 : 4) * k;
-    ctx.fillStyle = S.st === 'windup' ? `rgba(255,40,40,${0.35 + 0.3 * Math.sin(now / 60)})` : 'rgba(120,10,20,0.6)'; ctx.fillRect(mx, my, mw, mh);
-    ctx.fillStyle = '#ffffff';
-    for (let i = 0; i < 4; i++) { ctx.fillRect(mx + 1 + i * mw / 4, my, 2, 2 + (fi === 4 ? 1 : 0)); ctx.fillRect(mx + 2 + i * mw / 4, my + mh - 2, 2, 2); }
-    if (fi === 4) { ctx.fillStyle = '#e0406a'; ctx.fillRect(a.x - 3 + shake, my + mh - 3, 6, 4); }
-  }
-  ctx.fillStyle = '#ff3a3a';   // the eyes, always watching
-  ctx.fillRect(Math.round(x + 4 * k), Math.round(top + 5 * k), 2, 2); ctx.fillRect(Math.round(x + w - 4 * k - 2), Math.round(top + 5 * k), 2, 2);
-  ctx.restore();
-  if (S.st === 'windup') text('!', a.x, top - 8 + Math.sin(now / 90) * 1.5, '#ff4a4a', 12);
-}
-
-// beaten: the treasure it was guarding, and then some
-function mimicLoot(game, w, m) {
-  if (m.mfood && typeof rcFoodLoot === 'function') return rcFoodLoot(game, w, m);   // a food cave's mimic (rockcaves.js)
-  propDrop(w, m.x, m.y + 6, true);
-  w.drops.push({ kind: 'coin', item: { tier: 9 }, x: m.x + 10, y: m.y + 4 });
-  const g = 40 + m.tier * 60; game.profile.gold = (game.profile.gold || 0) + g;
-  floatText(w, m.x, m.y - 40, `+${g} G`, '#ffd23f', 10);
-}
-
-// MIMIC'S CURSE (2026-12-01, the user: a mimic "gives a debuff only a goddess can fix or a heal card of any kind but must heal").
-// A bite curses you: you deal 25% less damage. It has no clock and outlasts a trip to the hub or a reload (pr.mimicCurse). It lifts
-// only near a goddess (her sanctuary, a goddess's daily blessing, the shore shrine's prayer) or when a card you cast really heals
-// you (HP below full before the cast, higher after).
-const MCURSE = { dmg: 0.75, col: '#c04aff' };
-const mcursePr = () => window.GAME && GAME.profile;
-const mcursed = a => { const pr = mcursePr(); return !!(pr && pr.mimicCurse && a && GAME.world && a === GAME.world.player); };
-function mimicCurse(world, p) {
-  const pr = mcursePr(); if (!pr || pr.mimicCurse) return;
-  pr.mimicCurse = true;
-  floatText(world, p.x, p.y - 58, "MIMIC'S CURSE", MCURSE.col, 9);
-  if (typeof GAME.toast === 'function') GAME.toast("Mimic's Curse: -25% damage until a goddess or a healing card lifts it", MCURSE.col);
-}
-function mimicCurseLift(world, p, why) {
-  const pr = mcursePr(); if (!pr || !pr.mimicCurse) return;
-  delete pr.mimicCurse;
-  if (world && p) { floatText(world, p.x, p.y - 58, 'CURSE LIFTED', '#ffe9a8', 9); world.rings.push({ x: p.x, y: p.y - 10, r: 24, t: 0, col: '#ffe9a8' }); }
-  if (typeof GAME.toast === 'function') GAME.toast("Mimic's Curse lifted" + (why ? ' · ' + why : ''), '#ffe9a8');
-}
-// its bite on your blows
-{
-  const dd = dealDamage;
-  dealDamage = function (world, att, def, opts) {
-    if (opts && opts.base > 0 && att !== def && mcursed(att)) opts = Object.assign({}, opts, { base: opts.base * MCURSE.dmg });
-    return dd.call(this, world, att, def, opts);
-  };
-}
-// a card that really heals you lifts it (any card cast: a support card, a spell, a Layer or a Fusion)
-let mcurseCasting = 0;
-{
-  const hl = heal;
-  heal = function (world, a, amt, quiet) {
-    const before = a && a.hp;
-    const r = hl.call(this, world, a, amt, quiet);
-    if (mcurseCasting && a && a.hp > before && before < a.maxHp && mcursed(a)) mimicCurseLift(world, a, 'healed by a card');
-    return r;
-  };
-  for (const n of ['supportCast', 'castSpell', 'castLayered', 'castFusion']) {
-    if (typeof window[n] !== 'function') continue;
-    const f = window[n];
-    window[n] = function (...A) { mcurseCasting++; try { return f.apply(this, A); } finally { mcurseCasting--; } };
-  }
-}
-// near a goddess: her sanctuary, her daily blessing and the shore shrine (goddess.js, goddessvisit.js and beachstart.js load later,
-// so this looks for them at the first frame)
-{
-  let hooked = false;
-  const ua = updateActor;
-  updateActor = function (world, a, dt, input) {
-    if (!hooked) {
-      hooked = true;
-      if (typeof bsPray === 'function') { const bp = bsPray; bsPray = function (game) { const r = bp.apply(this, arguments); const w = game && game.world; mimicCurseLift(w, w && w.player, 'the goddess heard your prayer'); return r; }; }
-    }
-    // (2026-12-24, lag report 7AZR6D: only outdoors, where the goddesses are. A black hole's world has no map, so looking for them
-    // there threw on every frame and the picture stood still for as long as the hero was cursed)
-    if (a && a.kind === 'player' && world.overworld && mcursed(a) && !a.dead && typeof midStones === 'function' && typeof SANCT === 'object') {
-      for (const S of midStones(world)) if (Math.abs(S.gx - a.x) <= SANCT.r && Math.hypot(S.gx - a.x, S.gy - a.y) <= SANCT.r) { mimicCurseLift(world, a, 'the goddess lifted it'); break; }
-    }
-    return ua.apply(this, arguments);
-  };
-}
-
-;
-// ==== js/sideareas.js ====
-'use strict';
-// WHY GO OFF THE ROAD: every road area has at least one side area (worldgen.js SIDE), and every side area holds a
-// TREASURE CACHE — a chest under a pillar of light, refilled every in-game day (pr.sideCache[key] = the day it was
-// last opened) — plus one feature of its own, picked at random for each side area (the same every visit):
-//   THE HEIGHTS (above the road, gentler monsters): a supply cache (food, seeds, a potion, gold, gear), and either
-//     FORAGE — wild crops and seeds growing about (once a day, pr.sideForage) — or a SHRINE: touch it once a day
-//     (pr.sideShrine) to be healed in full and blessed with +25% attack for 3 minutes.
-//   THE DEPTHS (below, deadlier monsters): a rich cache (a card a rank above, strong gear, often a relic, lots of
-//     gold) that will not open while its guard lives — either a DEPTHS WARDEN (one big elite) or a MONSTER DEN (a
-//     pack of four elites).
-// ALPHAS: on some days a side area, Heights or Depths, holds an Alpha: a rank up, big, with ×4 defence and ×2 damage. It pays far
-// better than anything else out there, and it stays dead until the next in-game day (pr.sideAlpha[key] = the day it fell).
-
-const SIDE_LOOT = { forage: [4, 7], wardenHp: 3, den: 4, denHp: 1.6, relic: 0.35, blessMs: 180000 };
-const ALPHA = { chance: 0.35, guard: 4, hit: 2, hp: 2, scale: 1.6, rank: 1, gold: 8, exp: 8, coins: 15, col: '#ff3a3a' };
-const sideKey = (R, u) => R.key + (u.below ? ':D' : ':U');
-const sideToday = pr => pr.day || 0;
-const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
-// the side area's feature: heights 'forage' or 'shrine', depths 'warden' or 'den'
-const sideFeature = (R, u) => (u.below ? ['warden', 'den'] : ['forage', 'shrine'])[(hashStr(sideKey(R, u)) >>> 3) % 2];
-
-// a spot in the side area: open ground, as far from the boardwalk as can be found (`near`: close to the middle
-// instead) — the same every visit
-function sideSpot(w, R, u, near = false) {
-  w.sideSpots = w.sideSpots || {};
-  const key = sideKey(R, u) + (near ? ':m' : ''); if (w.sideSpots[key]) return w.sideSpots[key];
-  const r = rng(hashStr(key)), [ex, ey] = near ? [u.ox + u.w / 2, u.oy + u.h / 2] : u.path && u.path.length ? u.path[u.below ? u.path.length - 1 : 0] : [u.ox + u.w / 2, u.oy + u.h / 2];
-  let best = null, bd = near ? 1e9 : -1;
-  for (let k = 0; k < 160; k++) {
-    const x = (u.ox + 3 + r() * (u.w - 6)) * T, y = (u.oy + 3 + r() * (u.h - 6)) * T;
-    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 12) || w.blocked(x + 12, y) || w.blocked(x - 12, y)) continue;
-    const d = Math.hypot(x - ex * T, y - ey * T); if (near ? d < bd : d > bd) { bd = d; best = { x, y }; }
-  }
-  return (w.sideSpots[key] = best || findOpen(w, (u.ox + u.w / 2) * T, (u.oy + u.h / 2) * T));
-}
-// the side area's rank: the road area's own (it climbs the further into the zone you are, journey.js areaRank),
-// shifted down above the road and up below it
-function sideAreaRank(R, u) {
-  const [a, b] = ZONES[R.zone].ranks, st = areaStage(R), f = st.n > 1 ? (st.i - 1) / (st.n - 1) : 0, base = a + Math.round(f * (b - a) * 0.7);
-  return Math.max(0, Math.min(9, base + (u.below ? SIDE.rankDown : SIDE.rankUp)));
-}
-
-// stock the side areas of the area you are in: the cache (if not opened today) and its guards, the forage, the
-// shrine's blessing (and take it when you touch the shrine)
-function sideTick(game, w, dt) {
-  if (!w.overworld || w.interior) return;
-  const pr = game.profile, p = w.player, R = REGIONS[w.region]; if (!R || !R.subs || !R.subs.length) return;
-  if (typeof isGoddessTown === 'function' && isGoddessTown(R)) return;   // (a goddess town's side areas are part of her sanctuary: no Alpha, no guards, 2026-11-19)
-  pr.sideCache = pr.sideCache || {}; pr.sideForage = pr.sideForage || {}; pr.sideShrine = pr.sideShrine || {};
-  for (const u of R.subs) {
-    const key = sideKey(R, u), day = sideToday(pr), F = sideFeature(R, u);
-    if (Math.abs(p.x - (u.ox + u.w / 2) * T) > u.w * T) continue;
-    if (pr.sideCache[key] !== day && !objSpecial(w).some(o => o.sideCache && o.sideCache.key === key)) {
-      const s = sideSpot(w, R, u), o = makeMapObject([3, 0, Math.round(s.x), Math.round(s.y)]);
-      if (o) { o.sideCache = { key, below: u.below, zone: R.zone, rank: sideAreaRank(R, u), feat: F }; w.objects.push(o); }
-      if (u.below && !guardsLeft(w, key)) spawnGuards(w, R, u, s, key, F);
-    }
-    if (alphaDue(R, u, day) && (pr.sideAlpha || {})[key] !== day && !w.actors.some(a => a.alphaKey === key && !a.dead)) spawnAlpha(game, w, R, u, key);
-    if (F === 'forage' && pr.sideForage[key] !== day) {
-      pr.sideForage[key] = day;
-      const r = rng(hashStr(key + day)), n = SIDE_LOOT.forage[0] + Math.floor(r() * (SIDE_LOOT.forage[1] - SIDE_LOOT.forage[0] + 1));
-      for (let k = 0, tries = 0; k < n && tries < 200; tries++) {
-        const x = (u.ox + 2 + r() * (u.w - 4)) * T, y = (u.oy + 2 + r() * (u.h - 4)) * T;
-        if (!mapReach(w.map, x, y) || w.blocked(x, y)) continue;
-        const id = r() < 0.35 ? dropSeed(sideAreaRank(R, u)) : ['berry', 'carrot', 'wheat', 'tomato', 'berry'][Math.floor(r() * 5)];
-        w.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, x, y, forage: true }); k++;
-      }
-    }
-    if (F === 'shrine' && pr.sideShrine[key] !== day && !p.dead) {
-      const s = sideSpot(w, R, u, true);
-      if (Math.hypot(p.x - s.x, p.y - s.y) < 22) {
-        pr.sideShrine[key] = day;
-        p.hp = p.maxHp; if (p.maxMp) p.mp = p.maxMp; p.buffAtk = Math.max(p.buffAtk || 0, SIDE_LOOT.blessMs);
-        w.rings.push({ x: s.x, y: s.y, r: 50, t: 0, col: '#9fffd0' }, { x: s.x, y: s.y, r: 30, t: -120, col: '#ffffff' });
-        floatText(w, p.x, p.y - 44, 'BLESSED', '#9fffd0', 11);
-        game.toast('SHRINE BLESSING — healed in full, +25% attack for 3 minutes (the shrine wakes again tomorrow)', '#9fffd0');
-        game.save();
-      }
-    }
-  }
-}
-const alphaDue = (R, u, day) => hashStr(`${sideKey(R, u)}:alpha${day}`) % 100 < ALPHA.chance * 100;
-function spawnAlpha(game, w, R, u, key) {
-  const Z = ZONES[R.zone], s = sideSpot(w, R, u, true), at = findOpen(w, s.x + 44, s.y + 10), sp = pick(Z.mobs.filter(id => D.monsters[id])), m = makeMonster(sp, Math.min(9, sideAreaRank(R, u) + ALPHA.rank), at.x, at.y);
-  m.maxHp = m.hp = Math.round(m.maxHp * ALPHA.hp); m.scale *= ALPHA.scale; m.smart = true;
-  Object.assign(m, { alphaKey: key, label: `Alpha ${SPECIES[sp].name}`, boss: true, heavy: true, home: { x: at.x, y: at.y }, region: R.zone, area: R.key }); giveWildKit(m);
-  w.actors.push(m); game.toast(`An ALPHA prowls the ${u.below ? 'Depths' : 'Heights'}! ×${ALPHA.guard} defence, ×${ALPHA.hit} damage, great rewards`, ALPHA.col);
-  return m;
-}
-function alphaLoot(game, w, m) {
-  const pr = game.profile, Z = ALPHA; pr.sideAlpha = pr.sideAlpha || {}; pr.sideAlpha[m.alphaKey] = sideToday(pr);
-  w.drops.push({ kind: 'card', item: makeCard(typeof variantCardOf === 'function' ? variantCardOf(m.sp, 'giant') : m.sp, m.tier), x: m.x - 14, y: m.y }, { kind: 'gear', item: makeGear(pick(GEAR_SLOTS), m.tier, pr.cls), x: m.x + 14, y: m.y }, { kind: 'relic', item: makeRelic(m.sp, m.tier, 'mini'), x: m.x, y: m.y - 10 }, { kind: 'goods', item: makeGoods(m.tier), x: m.x, y: m.y + 10 });
-  gainGold(game, w, m, Z.gold); game.gainExp(killExp(m.tier) * Z.exp); pr.coins = (pr.coins || 0) + Z.coins;
-  floatText(w, m.x, m.y - 40, `+${Z.coins} coins`, '#ffd23f', 10); w.rings.push({ x: m.x, y: m.y, r: 44, t: 0, col: Z.col }, { x: m.x, y: m.y, r: 26, t: -120, col: '#ffffff' });
-  game.toast(`ALPHA DEFEATED — ${SPECIES[m.sp].name}! A card, gear, a relic, gold and coins`, Z.col); game.save();
-}
-// the Depths' guard: one Warden (the zone's toughest species, a rank up, ×3 HP, big) or a den of four elites
-function spawnGuards(w, R, u, s, key, F) {
-  const Z = ZONES[R.zone], mobs = Z.mobs.filter(id => D.monsters[id]), rank = sideAreaRank(R, u);
-  const add = (sp, tier, hpMul, scale, label, dx, dy) => {
-    const at = findOpen(w, s.x + dx, s.y + dy), m = makeMonster(sp, Math.min(9, tier), at.x, at.y);
-    m.maxHp = m.hp = Math.round(m.maxHp * hpMul); m.scale *= scale; m.smart = true;
-    Object.assign(m, { sideWarden: key, label, home: { x: at.x, y: at.y }, region: R.zone, area: R.key, boss: false });
-    w.actors.push(m);
-  };
-  if (F === 'den') for (let k = 0; k < SIDE_LOOT.den; k++) { const an = k / SIDE_LOOT.den * Math.PI * 2; add(pick(mobs), rank, SIDE_LOOT.denHp, 1.1, 'Den Brute', Math.cos(an) * 34, Math.sin(an) * 22); }
-  else add(mobs.slice().sort((a, b) => SPECIES[b].hp - SPECIES[a].hp)[0], rank + 1, SIDE_LOOT.wardenHp, 1.3, 'Depths Warden', 26, 6);
-}
-const guardsLeft = (w, key) => w.actors.filter(a => a.sideWarden === key && !a.dead).length;
-
-// opening a cache (props.js openChest): the Depths' stays shut while any of its guards lives
-function sideCacheBlocked(world, o) {
-  const n = o.sideCache && o.sideCache.below ? guardsLeft(world, o.sideCache.key) : 0; if (!n) return false;
-  if (!o.toldT || performance.now() - o.toldT > 2000) { o.toldT = performance.now(); floatText(world, o.x, o.bottom - 30, o.sideCache.feat === 'den' ? `THE DEN GUARDS IT · ${n} LEFT` : 'THE WARDEN GUARDS IT', '#ff6a5a', 9); }
-  return true;
-}
-function sideCacheLoot(world, o) {
-  const game = window.GAME, pr = game.profile, C = o.sideCache, x = o.x, y = o.bottom + 6, Z = ZONES[C.zone];
-  pr.sideCache = pr.sideCache || {}; pr.sideCache[C.key] = sideToday(pr);
-  if (C.below) {
-    world.drops.push({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), rareGate(Math.min(9, C.rank + 1))), x: x - 14, y });
-    world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, C.rank + 1)), pr.cls), x: x + 14, y });
-    if (Math.random() < SIDE_LOOT.relic) world.drops.push({ kind: 'relic', item: makeRelic(pick(Z.mobs.filter(id => D.monsters[id])), C.rank, 'mini'), x, y: y + 10 });
-  } else {
-    for (const id of ['bread', 'berry', dropSeed(C.rank)]) world.drops.push({ kind: 'item', item: { id, tier: 0, icon: itemIcon(id) }, x: x + rand(-14, 14), y: y + rand(0, 10) });
-    world.drops.push({ kind: 'potion', item: { tier: 0 }, x: x + 16, y });
-  }
-  const g = (C.below ? 300 + C.rank * 120 : 100 + C.rank * 50); pr.gold = (pr.gold || 0) + g;
-  floatText(world, x, o.bottom - 40, `+${g} G`, '#ffd23f', 10);
-  game.toast(C.below ? 'DEPTHS CACHE opened — a rare card, strong gear and gold! (refills tomorrow)' : 'Supply cache opened — food, seeds, a potion and gold (refills tomorrow)', C.below ? '#ff9a7a' : '#ffd27a');
-  game.save();
-}
-// the shrines, drawn with everyone (depth-sorted): bright while today's blessing waits, dim once taken
-function drawSideShrines(w, now, items) {
-  if (!w.overworld || w.interior) return;
-  const pr = window.GAME && GAME.profile, R = REGIONS[w.region], p = w.player; if (!pr || !R || !R.subs) return;
-  for (const u of R.subs) {
-    if (sideFeature(R, u) !== 'shrine') continue;
-    const s = sideSpot(w, R, u, true); if (Math.abs(s.x - p.x) > 420 || Math.abs(s.y - p.y) > 300) continue;
-    const lit = (pr.sideShrine || {})[sideKey(R, u)] !== sideToday(pr);
-    items.push({ y: s.y, draw: () => drawWaystone(s.x, s.y, '#9fffd0', lit, now, 'SHRINE', lit ? 'touch: heal + blessing' : 'wakes again tomorrow') });
-  }
-}
-// the banner's second line for a side area
-function sideBannerSub(game, R, u) {
-  const pr = game.profile, F = sideFeature(R, u), done = pr.sideCache && pr.sideCache[sideKey(R, u)] === sideToday(pr);
-  const cache = done ? 'its cache is empty until tomorrow' : u.below ? (F === 'den' ? 'a monster den guards a rich cache' : 'a Warden guards a rich cache') : 'a supply cache';
-  const extra = F === 'forage' ? ' · wild crops to forage' : F === 'shrine' ? ' · a blessing shrine' : '';
-  return `${u.below ? 'deadlier' : 'gentler'} monsters · ${cache}${extra}`;
-}
-
-;
-// ==== js/ki.js ====
-'use strict';
-// KI: a card class of its own (the Spirit Cannon). A Ki card is never fused into a new card: at the Fusion Altar it
-// is ENHANCED instead — put the Ki card with one or two other cards in the MERGE slots and it absorbs them as Ki.
-// Each card fed gives (its rank + 1) × 10 Ki (×2 for a fused card); a full Ki bar (20 × (rank + 1) × (rank + 2), so each rank costs far more than the last) raises the Ki
-// card one rank, up to SSS+. Enhancing never fails and the Ki card keeps its place in your deck and spell slots.
-// Saved on the card as c.kiXp.
-
-const KI = { gain: c => (c.tier + 1) * 10 * (c.fusion ? 2 : 1), need: t => 20 * (t + 1) * (t + 2), col: '#9fe8ff' };
-const isKi = c => !!(c && !c.fusion && SPECIES[c.sp] && SPECIES[c.sp].ki);
-// what feeding these cards would do: the Ki card, how much Ki, its rank and Ki after
-function kiPlan(cards) {
-  const kis = cards.filter(isKi); if (!kis.length) return null;
-  if (kis.length > 1) return { error: 'Only one Ki card at a time — the others would be fed to it' };
-  const base = kis[0], feed = cards.filter(c => c !== base);
-  if (base.tier >= 9) return { base, feed, error: 'Already SSS+: nothing left to feed' };
-  if (!feed.length) return { base, feed, error: 'Add cards to feed its Ki, or PICK MANY to feed lots at once' };
-  let gain = feed.reduce((s, c) => s + KI.gain(c), 0), tier = base.tier, xp = (base.kiXp || 0) + gain;
-  while (tier < 9 && xp >= KI.need(tier)) { xp -= KI.need(tier); tier++; }
-  if (tier >= 9) xp = Math.min(xp, KI.need(9));
-  return { base, feed, gain, tier, xp, up: tier - base.tier };
-}
-function kiEnhance(game, m, plan) {
-  const pr = game.profile, eat = new Set(plan.feed.map(c => c.uid));
-  pr.cards = pr.cards.filter(c => !eat.has(c.uid));
-  pr.deck = pr.deck.filter(u => !eat.has(u));
-  pr.spells = pr.spells.map(u => eat.has(u) ? null : u);
-  if (eat.has(pr.fusion)) pr.fusion = null;
-  plan.base.tier = plan.tier; plan.base.kiXp = plan.xp;
-  m.fromCards = [plan.base, ...plan.feed];
-  m.sel = []; m.confirm = false; m.result = plan.base; m.kiResult = plan; m.anim = 1500; m.animStart = performance.now();
-  game.toast(plan.up ? `KI SURGES! ${cardName(plan.base)} rises to RANK ${RANKS[plan.tier]} (+${plan.gain} Ki)` : `${cardName(plan.base)} absorbs +${plan.gain} Ki (${Math.floor(plan.xp)}/${KI.need(plan.tier)})`, KI.col);
-  game.save(); if (game.refreshPlayer) game.refreshPlayer();
-}
-// the altar's lines while a Ki card is in the slots
-function drawKiPlan(plan, now) {
-  if (plan.error) { text(plan.error, 300, 236, '#ffd27a', 8); return; }
-  text(`KI ENHANCE · ${cardName(plan.base)}  ·  +${plan.gain} Ki  ·  ${plan.up ? `RANK ${RANKS[plan.base.tier]} → ${RANKS[plan.tier]}` : `RANK ${RANKS[plan.tier]}`}`, 300, 236, KI.col, 8);
-  // the Ki bar after feeding
-  const k = Math.min(1, plan.xp / KI.need(plan.tier)), x = 122, y = 244, w = 120;
-  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rrect(ctx, x, y - 3, w, 6, 3); ctx.fill();
-  ctx.fillStyle = KI.col; if (k > 0) { rrect(ctx, x, y - 3, Math.max(6, w * k), 6, 3); ctx.fill(); }
-  text(plan.tier >= 9 ? 'MAX RANK · never fails' : `Ki ${Math.floor(plan.xp)} / ${KI.need(plan.tier)} · never fails`, x + w / 2, y + 7.5, '#bfefff', 5.5);
-}
-
-;
-// ==== js/houses.js ====
-'use strict';
-// Doors. In Hearthvale the merchants trade from their doorsteps, so the only door you walk through is your own home
-// (home.js). The interior helpers below (enterHouse / exitHouse / updateInterior) also serve the home.
-
-const SHOPS = {
-  '13:0':  { key: 'int_inn',    role: 'inn',   npc: '107', label: 'Innkeeper',    place: 'The Wanderer\'s Inn', sym: 'INN' },
-  '13:10': { key: 'int_forge',  role: 'gear',  npc: '104', label: 'Smith',        place: 'Forge',               sym: '⚒' },
-  '13:9':  { key: 'int_battle', role: 'arena', npc: '119', label: 'Arena Master', place: 'Battle Hall',         sym: '⚔' },
-  '13:14': { key: 'int_apoth',  role: 'heal',  npc: '116', label: 'Apothecary',   place: 'Apothecary',          sym: '⚗' },
-  '7:0':   { key: 'int_card',   role: 'cards', npc: '113', label: 'Card Master',  place: 'Card Hall',           sym: '🂠' },
-};
-const HOMES = ['int_home1', 'int_home2', 'int_home3', 'int_home4', 'int_home5', 'int_home6'];
-const HOME_FOLK = [
-  { npc: '122', label: 'Stylist', role: 'style' },
-  { npc: '100', label: 'Old Man', role: 'home', line: 'In my day the monsters out west were F rank at worst. Now look at them!' },
-  { npc: '109', label: 'Mother', role: 'home', line: 'Bring your cards to the fountain — fusing three gives you a stronger rank.' },
-  { npc: '102', label: 'Farmer', role: 'home', line: 'Skyreach Isles? Only fools and SS-rank hunters go that far west.' },
-  { npc: '110', label: 'Scholar', role: 'home', line: 'Cast a spell right after a hit lands — a COMBO LINK makes it far stronger.' },
-  { npc: '115', label: 'Child', role: 'home', line: 'I saw a rainbow card once! The man said it was SSS+ and it had shards flying off it!' },
-  { npc: '106', label: 'Retired Hunter', role: 'home', line: 'Dash through an attack — for a heartbeat nothing can touch you. Saved my life a hundred times.' },
-  { npc: '108', label: 'Merchant', role: 'home', line: 'Gear with a green arrow beats what you wear. The good stuff equips itself, too.' },
-  { npc: '117', label: 'Bard', role: 'home', line: 'They sing of a Summoner whose familiars came from her own deck… choose your first two cards well!' },
-];
-const HOUSE_LINES = {
-  inn: 'Rest a while, traveller. Your strength returns and your journey is recorded.',
-  heal: 'A tonic for the road? Drink up — wounds close and your blade bites harder for a while.',
-};
-
-// Doors of the town, in overworld coordinates
-let DOORS = null;
-function townDoors() {
-  if (DOORS) return DOORS;
-  // Hearthvale: the merchants trade from their doorsteps; the only door you walk through is your own
-  DOORS = [{ key: 'home', role: 'home', place: 'Your Home', sym: '⌂', x: HOME_DOOR.x + TOWN_OX, y: HOME_DOOR.y + TOWN_OY },
-    { key: MAPS.dojo_hall ? 'dojo_hall' : 'int_battle', role: 'dojo', dojoI: 0, npc: DOJO.npc, label: DOJO.label, place: 'Dojo', sym: '☯', x: VILLAGE.dojo.bx * T + 8 + TOWN_OX, y: VILLAGE.dojo.by * T + TOWN_OY },
-    ...OUTPOSTS.map(O => ({ key: 'home', role: 'home', town: O.i, place: O.name, sym: '⌂', x: O.door.x, y: O.door.y })),
-    ...OUTPOSTS.filter(O => DOJOS[O.i + 1]).map(O => ({ key: 'dojo_hall', role: 'dojo', dojoI: O.i + 1, npc: DOJOS[O.i + 1].npc, label: DOJOS[O.i + 1].label, place: `${O.name} Dojo`, sym: '☯', x: O.dojo.x, y: O.dojo.y })), ...eastDoors(), ...outpostDoors()];   // the outpost houses (towns.js), the East End (folkday.js)
-  return DOORS;
-}
-function doorNear(p) {
-  for (const d of townDoors()) if (Math.abs(p.x - d.x) < 13 && p.y - d.y > -6 && p.y - d.y < 24) return d;
   return null;
 }
-
-function enterHouse(game, door) {
-  const outside = game.world, p = outside.player;
-  const w = mapWorld(door.key);
-  w.interior = true; w.peaceful = true; w.name = door.place;
-  const M = MAPS[door.key];
-  // keeper stands in the open room ~5 tiles in front of the entrance, on a reachable floor tile
-  const [ex0, ey0] = M.entry;
-  let at = { x: ex0, y: ey0 - 5 * T }, bd = 1e9;
-  for (let i = 0; i < M.w * M.h; i++) {
-    if (!M.reach[i]) continue;
-    const x = (i % M.w) * T + 8, y = Math.floor(i / M.w) * T + 12;
-    if (y > ey0 - 2 * T) continue;
-    const d = Math.hypot(x - ex0, (y - (ey0 - 5 * T)) * 1.2);
-    if (d < bd) { bd = d; at = { x, y }; }
+// in the green lands, is the ground under (x, y) brown cliff or dirt rather than grass? (judged by the colour of the
+// map's own painted tile: a dark, warm brown)
+const GROUND_PX = {};
+function cliffGround(R, x, y) {
+  if (!(R.tileset === 1 || R.tileset === 201) || !waterRef()) return false;   // (only once the map art is ready)
+  let G = GROUND_PX[R.map];
+  if (!G) { const c = mapBg(R.map); try { G = GROUND_PX[R.map] = { d: c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }; } catch (e) { return false; } }
+  const lx = Math.round(x - R.ox * T), ly = Math.round(y - R.oy * T); let r = 0, gg = 0, b = 0, n = 0;
+  for (let dy = -6; dy <= 2; dy += 2) for (let dx = -6; dx <= 6; dx += 2) {
+    const px = lx + dx, py = ly + dy; if (px < 0 || py < 0 || px >= G.w || py >= G.h) continue;
+    const i = (py * G.w + px) * 4; r += G.d[i]; gg += G.d[i + 1]; b += G.d[i + 2]; n++;
   }
-  const k = baseActor('npc', 2, at.x, at.y);
-  Object.assign(k, { npc: door.npc, label: door.label, role: door.role, line: door.line, favour: door.favour, town: door.folkTown, h: 26, home: { x: at.x, y: at.y }, ai: { t: 0, still: true } });
-  w.actors.push(k);
-  if (door.guest) { const G = door.guest, q = findOpen(w, at.x + 34, at.y), a = baseActor('npc', 2, q.x, q.y); Object.assign(a, { npc: G.npc, label: G.label, role: 'folk', line: G.line, favour: true, town: door.folkTown, h: 26, home: { x: q.x, y: q.y }, ai: { t: 0, still: true } }); w.actors.push(a); }   // someone else home today
-  // move the hero (and familiars) inside
-  const party = outside.actors.filter(a => a === p || (a.ally && a.owner === p));
-  outside.actors = outside.actors.filter(a => !party.includes(a));
-  const [ex, ey] = M.entry;
-  for (const a of party) {
-    a.x = ex + (a === p ? 0 : rand(-14, 14)); a.y = ey - (a === p ? 2 : 10); a.vx = a.vy = 0; a.dir = 0;
-    a.state = 'free'; setAnim(a, 'idle', true);
-    w.actors.push(a);
-  }
-  w.player = p; w.entry = { x: ex, y: ey }; w.door = door;
-  game.outside = outside; game.world = w;
-  if (door.role === 'dojo') { setupDojoRoom(game, w, k); return; }   // its own fighting instance (dojo.js)
-  game.toast(door.place, '#ffe9a8');
+  if (!n) return false; r /= n; gg /= n; b /= n;
+  return r > gg && gg > b && r - b > 35 && r * 0.3 + gg * 0.59 + b * 0.11 < 150;
 }
-function exitHouse(game) {
-  const w = game.world, out = game.outside, d = w.door, p = w.player;
-  const party = w.actors.filter(a => a === p || (a.ally && a.owner === p));
-  for (const a of party) {
-    a.x = d.x + (a === p ? 0 : rand(-14, 14)); a.y = d.y + (a === p ? 16 : 26); a.dir = 2; a.vx = a.vy = 0;
-    a.state = 'free'; setAnim(a, 'idle', true);
-    out.actors.push(a);
+// (2026-12-03, lag report HF5FUT: propBoxes went through all ~36,000 objects for each of ~90 areas, ~56 ms of every makeOverworld on
+// a PC. Now one pass hands each object to the areas whose stretch it stands in (columns of PROP_BIN px); each area's list then takes
+// the crates the areas before it put in, so it holds the same boxes in the same order as propBoxes(w, R) at that moment)
+const PROP_BIN = 1024;
+function scatterProps(w) {
+  const regs = REGIONS.filter(R => R.zone >= 0 && !isGoddessTown(R)), span = R => [R.ox * T - 64, (R.ox + R.w) * T + 64];
+  const n0 = w.objects.length, bins = new Map(), lists = regs.map(() => []);
+  regs.forEach((R, k) => { const [x0, x1] = span(R); for (let b = Math.floor(x0 / PROP_BIN); b <= Math.floor(x1 / PROP_BIN); b++) { if (!bins.has(b)) bins.set(b, []); bins.get(b).push(k); } });
+  for (let i = 0; i < n0; i++) {
+    const o = w.objects[i], ks = bins.get(Math.floor(o.x / PROP_BIN)); if (!ks) continue;
+    for (const k of ks) { const [x0, x1] = span(regs[k]), b = propBox(o, x0, x1); if (b) lists[k].push(b); }
   }
-  out.player = p;
-  game.world = out; game.outside = null;
+  regs.forEach((R, k) => {
+    const [x0, x1] = span(R), boxes = lists[k];
+    for (let i = n0; i < w.objects.length; i++) { const b = propBox(w.objects[i], x0, x1); if (b) boxes.push(b); }
+    for (let i = 0; i < CRATES_PER_REGION; i++) placeProp(w, R, 17, undefined, boxes);
+  });
+}
+// LAG REPORT YUF3UZ (2026-11-30): this went through every object of the Wilds (~37,000) once per area (~98 areas), and again for
+// each area short of crates (propBoxes): ~88 ms on this PC every 12-22 s, many times that on the user's phone. Now the crates
+// are counted in one pass, and each area's boxes of things to keep clear of are worked out once per world and kept
+// (w.crateBoxes; placeProp adds each new crate's box to the list, as scatterProps does). Same rules for where a crate may go.
+const CRATE_RESPAWN_MAX = 4;
+function respawnCrates(w, dt) {
+  w.crateT = (w.crateT == null ? 15000 : w.crateT) - dt;
+  if (w.crateT > 0) return;
+  w.crateT = rand(12000, 22000);
+  const have = new Map();
+  for (const o of w.objects) if (o.region && o.breakable && o.breaking == null) have.set(o.region, (have.get(o.region) || 0) + 1);
+  if (!w.crateBoxes) w.crateBoxes = new Map();
+  // (at most CRATE_RESPAWN_MAX areas a time, the nearest first, so one call stays small; the rest wait for the next one)
+  const px = w.player ? w.player.x : 0, short = [];
+  for (const R of REGIONS) if (R.zone >= 0 && !isGoddessTown(R) && (have.get(R) || 0) < CRATES_PER_REGION) short.push(R);
+  short.sort((a, b) => Math.abs((a.ox + a.w / 2) * T - px) - Math.abs((b.ox + b.w / 2) * T - px));
+  for (const R of short.slice(0, CRATE_RESPAWN_MAX)) {
+    let boxes = w.crateBoxes.get(R);
+    if (!boxes) w.crateBoxes.set(R, boxes = propBoxes(w, R));
+    placeProp(w, R, 17, w.player, boxes);   // out of sight of the hero
+  }
 }
 
-// Interior frame: talk, leave by walking back down onto the entrance carpet
-function updateInterior(game, w, dt, inp) {
-  const p = w.player;
-  // on the carpet or anywhere below it (a fast walker, or double speed, used to slip past the carpet to the wall and
-  // could never leave)
-  if (Math.abs(p.x - w.entry.x) < 16 && p.y > w.entry.y - 12 && inp.my > 0) {
-    w.leaveHold = (w.leaveHold || 0) + dt;
-    if (w.leaveHold > 120) { if (w.hall) leaveHall(game); else exitHouse(game); return; }
-  } else w.leaveHold = 0;
-}
+const boxHit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-// Overworld: walk up into a door to enter
-function checkDoors(game, w, dt, inp) {
-  const p = w.player, d = doorNear(p);
-  if (d && inp.my < 0) {
-    w.enterHold = (w.enterHold || 0) + dt;
-    if (w.enterHold > 120) {
-      w.enterHold = 0;
-      if (d.empty) { game.toast('Locked. Everyone is out today', '#c9c1a8'); return false; }
-      if (d.key === 'home' && d.town != null && !ownsTownHome(game.profile, d.town)) { game.openMenu(buyHomeMenu(d.town)); return true; }   // for sale
-      if (d.key === 'home') enterHome(game, d); else enterHouse(game, d); return true;
+// Pushing: walking into a stone slides it (at half speed) if the space behind it is free.
+function tryPush(world, a, dx, dy) {
+  const px = a.x + dx, py = a.y + dy;
+  for (const o of objGrid(world).get(Math.floor(px / 128)) || []) {   // (only what has a footprint in this column: world.js objGrid)
+    if (!o.push) continue;
+    const b = o.box;
+    if (!(px > b.x - 3 && px < b.x + b.w + 3 && py > b.y && py < b.y + b.h + 2)) continue;
+    const mx = dx * 0.5, my = dy * 0.5;
+    const nb = { x: b.x + mx, y: b.y + my, w: b.w, h: b.h };
+    const solidAt = (x, y) => world.tileSolid ? world.tileSolid(x, y) : mapSolidAt(world.map, x, y);
+    // the stone's footprint (lower half) must stay on open ground
+    const fy1 = nb.y + nb.h * 0.5, fy2 = nb.y + nb.h - 1;
+    if (solidAt(nb.x + 1, fy1) || solidAt(nb.x + nb.w - 1, fy1) || solidAt(nb.x + 1, fy2) || solidAt(nb.x + nb.w - 1, fy2)) return dx || dy;
+    if (world.objects.some(q => q !== o && q.box && boxHit(nb, q.box))) return dx || dy;
+    if (world.actors.some(q => q !== a && !q.dead && q.kind !== 'npc' && Math.abs(q.x - (nb.x + nb.w / 2)) < nb.w / 2 + 4 && q.y > nb.y && q.y < nb.y + nb.h + 6)) return dx || dy;
+    o.x += mx; o.y += my; o.bottom += my; o.box = nb;
+    o.dustT = (o.dustT || 0) - 16;
+    if (o.dustT <= 0) {
+      o.dustT = 90;
+      world.particles.push({ x: nb.x + nb.w / 2 - Math.sign(dx) * nb.w / 2, y: nb.y + nb.h, vx: -mx * 20 + rand(-8, 8), vy: rand(-10, -3), t: 0, life: 320, col: '#c8b898', size: 2.4, puff: true });
     }
-  } else w.enterHold = 0;
+    return dx ? mx : my;
+  }
+  return dx || dy;
+}
+
+// Hitting props with attacks or spells: crates shatter, chests open. Anything that touches the prop's picture (plus a
+// small margin) counts, not just its footprint, so a swing at the crate you see always lands.
+function propHitArea(o) {
+  const r = objRec(o.bank, o.fi), m = 4;
+  if (!r) return { x: o.box.x - m, y: o.box.y - 14, w: o.box.w + m * 2, h: o.box.h + 14 + m };
+  return { x: o.x + r[4] - m, y: o.y + r[5] - m, w: r[2] + m * 2, h: r[3] + m * 2 };
+}
+function hitProps(world, rect, att) {
+  if (!att || att.kind !== 'player') return;
+  for (const o of objsBetween(world, rect.x - 200, rect.x + rect.w + 200)) {   // (the objects near the swing: world.js objsBetween)
+    if (o.hoard && !o.taken && boxHit(rect, propHitArea(o))) { takeHoard(world, o); continue; }
+    if (!(o.breakable || (o.chest && !o.opened)) || o.breaking || !o.box) continue;
+    if (!boxHit(rect, propHitArea(o))) continue;
+    if (o.breakable) breakCrate(world, o);
+    else openChest(world, o);
+  }
+}
+// A HEAP OF GOLD (the Sun Temple's treasure piles, object 253:1): it looked like loot and could not be taken. Now a
+// blow scatters it: gold coins, and a chest's worth of loot. Each heap refills every in-game day (pr.hoards[key] =
+// the day it was taken); a taken heap is gone until then.
+const HOARD = { gold: [60, 140] };
+const hoardKey = o => `${Math.round(o.x)},${Math.round(o.y)}`;
+function makeHoard(game, o) {
+  const pr = game.profile; if (!pr) return true;
+  if ((pr.hoards || {})[hoardKey(o)] === (pr.day || 0)) return false;   // already taken today
+  const rec = objRec(o.bank, o.fi); o.hoard = true;
+  o.box = { x: o.x + rec[4] + 8, y: o.bottom - 10, w: rec[2] - 16, h: 9 };
+  return true;
+}
+// THE SUN TEMPLE'S CHEST (2026-11-20, the user: "chest is below pillar and cant open or use"): the temple map's chest picture
+// becomes a real chest, moved off the pillar's base into the open aisle beside it; once opened it is gone until the next day
+function templeChest(game, o) {
+  const pr = game.profile, key = 'chest:' + hoardKey(o); if (!pr || (pr.hoards || {})[key] === (pr.day || 0)) return null;
+  const c = makeMapObject([3, 0, Math.round(o.x + 25), Math.round(o.y + 20)]); if (!c) return null;
+  c.templeChest = key; return c;
+}
+function takeHoard(world, o) {
+  const game = window.GAME, pr = game.profile;
+  o.taken = true; o.hoard = false; o.box = null; world.objects.splice(world.objects.indexOf(o), 1); world._grid = null;
+  (pr.hoards = pr.hoards || {})[hoardKey(o)] = pr.day || 0;
+  const rank = REGIONS[regionIndexAt(o.x)].zone + 1, gold = Math.round(rand(HOARD.gold[0], HOARD.gold[1]) * rank);
+  pr.gold = (pr.gold || 0) + gold;
+  floatText(world, o.x, o.bottom - 40, `+${gold} G`, '#ffd23f', 10);
+  world.rings.push({ x: o.x, y: o.bottom - 6, r: 26, t: 0, col: '#ffd23f' });
+  for (let i = 0; i < 26; i++) {
+    const a = rand(-Math.PI, 0), sp = rand(60, 180);
+    world.particles.push({ x: o.x + rand(-12, 12), y: o.bottom - 10, vx: Math.cos(a) * sp * 0.6, vy: Math.sin(a) * sp, t: 0, life: rand(400, 800), col: i % 3 ? '#ffd23f' : '#fff6c8', size: rand(1.5, 2.6), drag: 0.93 });
+  }
+  propDrop(world, o.x, o.bottom + 6, true);
+  if (typeof SFX !== 'undefined' && SFX.coin) SFX.coin();
+  game.toast(`A heap of gold! +${gold} G`, '#ffd23f'); game.save();
+}
+function breakCrate(world, o) {
+  o.breaking = 0; o.box = null;
+  const cx = o.x, cy = o.bottom - 8;
+  for (let i = 0; i < 14; i++) {
+    const a = rand(0, Math.PI * 2), sp = rand(40, 130);
+    world.particles.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, t: 0, life: rand(250, 450), col: i % 3 ? '#b8743a' : '#6a3a14', size: rand(1.5, 3), drag: 0.9 });
+  }
+  world.shake = Math.max(world.shake, 2);
+  propDrop(world, cx, o.bottom - 2, false);
+}
+function openChest(world, o) {
+  if (o.mimic) { wakeMimic(world, o); return; }   // it was never a chest (mimic.js)
+  if (o.sideCache && sideCacheBlocked(world, o)) return;   // a side area's cache (sideareas.js)
+  o.opened = true; o.openT = 0;
+  if (window.GAME && typeof netPqEvent === 'function') netPqEvent(GAME, 'chest');   // (online co-op: a party contract, netquest.js)
+  world.rings.push({ x: o.x, y: o.bottom - 6, r: 22, t: 0, col: '#ffd23f' });
+  for (let i = 0; i < 18; i++) {
+    const a = rand(-Math.PI, 0), sp = rand(60, 160);
+    world.particles.push({ x: o.x, y: o.bottom - 10, vx: Math.cos(a) * sp * 0.5, vy: Math.sin(a) * sp, t: 0, life: rand(400, 700), col: i % 2 ? '#ffd23f' : '#fff6c8', size: 2, drag: 0.94 });
+  }
+  propDrop(world, o.x, o.bottom + 6, true);
+  if (o.sideCache) sideCacheLoot(world, o);
+  if (typeof chestOpened === 'function') chestOpened(world, o);
+  if (o.platChest && typeof platChestOpened === 'function') platChestOpened(world, o);   // a plateau's treasure (plateaus.js)
+  questEvent(window.GAME, 'chest');}
+// Random loot: chests always give a card (one rank above the region's best roll) plus gear
+function propDrop(world, x, y, rich) {
+  const ri = regionIndexAt(x), R = REGIONS[ri], game = window.GAME;
+  if (R.zone < 0) { world.drops.push({ kind: 'potion', item: { tier: 0 }, x, y }); return; }
+  const Z = ZONES[R.zone], roll = Math.random();
+  const card = () => { const r = Math.random(), tier = rareGate(Math.min(9, rollRank(Z) + (rich ? 1 : 0))), own = rich && r < 0.35 ? ARCANA_CARDS : r > 0.9 ? NPC_CARD_IDS : r > 0.78 ? SUPPORT_CARDS : null; return own ? makeCard(pick(own), tier) : rwCard(Z.mobs.filter(id => D.monsters[id]), tier); };   // chests: often an Arcana card, now and then a villager
+  if (rich) {
+    world.drops.push({ kind: 'card', item: card(), x: x - 8, y });
+    world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(Math.min(9, Z.ranks[1])), game.profile.cls), x: x + 8, y });
+    world.drops.push({ kind: 'goods', item: makeGoods(Math.min(9, Z.ranks[1] + 1)), x, y: y + 6 });
+  } else if (roll < 0.35) world.drops.push({ kind: 'card', item: card(), x, y });
+  else if (roll < 0.55) world.drops.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), rareGate(rollRank(Z)), game.profile.cls), x, y });
+  else if (roll < 0.75) world.drops.push({ kind: 'goods', item: makeGoods(rollRank(Z)), x, y });
+  else world.drops.push({ kind: 'potion', item: { tier: 0 }, x, y });
+}
+// Per-frame: crate shatter frames and chest lid animation
+function updateProps(world, dt) {
+  let gone = false;
+  for (const o of objProps(world)) {   // (only crates and chests animate: world.js objCols)
+    if (o.breaking != null) { o.breaking += dt; o.fi = Math.min(4, 1 + Math.floor(o.breaking / 70)); if (o.breaking > 330) o.remove = gone = true; }
+    if (o.chest && o.opened) {   // lid opens, loot pops out, then the chest vanishes in a puff
+      o.openT += dt; o.fi = Math.min(4, Math.floor(o.openT / 90));
+      if (o.openT > 1100) { o.alpha = 1 - (o.openT - 1100) / 350; o.box = null; }
+      if (o.openT > 1450) {
+        o.remove = gone = true;
+        for (let i = 0; i < 10; i++) world.particles.push({ x: o.x + rand(-6, 6), y: o.bottom - 6, vx: rand(-30, 30), vy: rand(-40, -8), t: 0, life: rand(300, 500), col: i % 2 ? '#ffffff' : '#ffe9a8', size: rand(2, 3.5), puff: true });
+      }
+    }
+  }
+  // anything else flagged for removal (a random chest timing out, a quest object) is swept up a few times a second
+  if (gone || (world._rmT = (world._rmT || 0) - dt) <= 0) { world._rmT = 200; if (world.objects.some(o => o.remove)) world.objects = world.objects.filter(o => !o.remove); }
+}
+
+;
+// ==== js/caves.js ====
+'use strict';
+// Dimensional Caves are BLACK HOLES: one tears open somewhere random in each zone (lasts 3 minutes, reappears
+// elsewhere 1–2 minutes later). It drags nearby monsters in on a spiral and swallows them, and feeding raises the
+// hole a grade — each grade hungrier than the last (holeNeed: 2 monsters, then 3, 4…). Its rank (shown above it)
+// is the zone's lowest rank + its grade, up to SSS+.
+// Step into the core to fall inside: one huge boss of that rank waits there, guarding a hoard to match.
+
+const CAVE = { life: 180000, gapMin: 60000, gapMax: 120000, pull: 170, lure: 2.6, horizon: 12, eat: 420 };
+const caveRank = c => Math.min(9, ZONES[c.zi].ranks[0] + (c.grade || 0));
+const holeNeed = c => 2 + (c.grade || 0);   // monsters it must swallow to rise from its grade to the next
+const holeLift = c => 30 * (1 + caveRank(c) * 0.05);   // how high the core floats
+// the way in: the core floats holeLift above its crater, so walking anywhere from the crater up to the core counts
+// (it was only the crater's centre, which hid under the disk once the hole had grown)
+function inHoleCore(p, c) {
+  const top = c.y - holeLift(c) - 12, bottom = c.y + 12, half = 16 + caveRank(c);
+  return Math.abs(p.x - c.x) < half && p.y > top && p.y < bottom;
+}
+
+function initCaves(w) {
+  w.caves = ZONES.map((Z, zi) => ({ zi, t: rand(2000, 15000), open: false }));
+}
+// (2026-11-30, a player: holes in the safe places never grew. A goddess's sanctuary (her towns and shrine areas, goddess.js sanctAt)
+// lets no monster in, not even the hole's own guards, so a hole there could never eat and stayed at its lowest grade. Holes now
+// open only where monsters live: never in a goddess town or a sanctuary, nor inside a safe point's ring (safepoints.js).)
+function holeSpotSafe(w, x, y) {
+  if (typeof sanctAt === 'function' && (sanctAt(x, y) || sanctAt(x, y - 40))) return true;
+  if (typeof safePoints === 'function' && typeof SAFE === 'object') for (const S of safePoints(w)) if (S && Math.hypot(S.x - x, S.y - y) < SAFE.r + CAVE.pull) return true;
   return false;
 }
-
-// Enter at a house for sale opens the sale too (2026-11-20, the user: "cant buy house": the sign says Enter, and only walking up into
-// the door worked). Only the for-sale door: at other doors Enter still talks to whoever stands there.
-function saleDoorEnter(game, w) {
-  const d = doorNear(w.player); if (!d || d.key !== 'home' || d.town == null || ownsTownHome(game.profile, d.town)) return false;
-  game.openMenu(buyHomeMenu(d.town)); return true;
+function openCave(w, c) {
+  const all = zoneRegions(c.zi), wild = all.filter(R => !(typeof isGoddessTown === 'function' && isGoddessTown(R))), regs = wild.length ? wild : all;
+  for (let k = 0; k < 200; k++) {
+    const R = pick(regs);
+    const x = (R.ox + rand(2, R.w - 2)) * T, y = (R.oy + rand(3, R.h - 2)) * T;
+    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 14) || holeSpotSafe(w, x, y)) continue;
+    Object.assign(c, { open: true, x, y, t: CAVE.life, grade: 0, eaten: 0, fed: 0, coreK: 1, announced: false, guarded: false });
+    if (Math.abs(x - w.player.x) < 1200) window.GAME.toast(`A black hole has torn open in ${ZONES[c.zi].name}!`, '#c88aff');
+    return;
+  }
 }
-// Floating sign over shop doors near the player; "↑ Enter" hint at the closest
-function drawDoorHints(w, now) {
-  const p = w.player;
-  for (const d of townDoors()) {
-    const dist = Math.hypot(p.x - d.x, p.y - d.y);
-    if (dist > 90) continue;
-    const a = Math.min(1, (90 - dist) / 40);
-    const y = d.y - 8 + Math.sin(now / 300 + d.x) * 1.5;
-    ctx.save(); ctx.globalAlpha = a;
-    const forSale = d.town != null && !ownsTownHome(GAME.profile, d.town);
-    if (d.role !== 'home' || forSale) {
-      const label = forSale ? `⌂  For sale · ${fmtG(OUTPOSTS[d.town].price)}` : `${d.sym ? d.sym + '  ' : ''}${d.place}`;
-      const tw = textW(label, 8) + 12;
-      ctx.fillStyle = 'rgba(20,12,6,0.8)'; ctx.fillRect(d.x - tw / 2, y - 7, tw, 13);
-      ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 0.8; ctx.strokeRect(d.x - tw / 2 + 0.5, y - 6.5, tw - 1, 12);
-      text(label, d.x, y, '#ffe9a8', 8);
-      if (favourMark(GAME.profile, d)) drawQuestMark(d.x, y - 16, now);   // someone inside wants a favour
+// gravity: monsters in range slide in on a spiral (faster the closer they get), helpless near the core, and are
+// swallowed at the event horizon (shrinking, spinning, fading), which grades the hole up. Further out, inside the
+// lure ring, wandering monsters drift slowly toward it. Its own guards resist (half the pull) but fall in all the
+// same if you leave them: kill them first or the hole feeds on them.
+// one more bite: the hole's count goes up, and once it has eaten holeNeed it climbs a grade (also fed by your kills near it: below)
+function holeFeed(w, c) {
+  const cx = c.x, cy = c.y;
+  c.eaten++; c.fed = (c.fed || 0) + 1;
+  const top = c.grade >= 9 - ZONES[c.zi].ranks[0];
+  if (!top && c.fed < holeNeed(c)) holeText(w, c, 'devour');   // still hungry
+  else if (!top) {
+    c.grade++; c.fed = 0;
+    // fed its way into a greater tier with the hero nearby: announced again, grander
+    if (c.announced && holeTier(caveRank(c)) > (c.tier || 0) && Math.hypot(w.player.x - cx, w.player.y - cy) < 900 && window.GAME && !window.GAME.holeBanner) holeAnnounce(window.GAME, w, c, true);
+    holeText(w, c, 'rank');
+  } else holeText(w, c, 'devour');
+  w.rings.push({ x: cx, y: cy, r: 34, t: 0, col: '#c890ff' });
+  if (Math.hypot(w.player.x - cx, w.player.y - cy) < 260) { w.shake = Math.max(w.shake || 0, 2); if (typeof SFX !== 'undefined') SFX.smite(); }
+}
+// (the story's bosses are not food, by pull or by kill)
+const holeFood = m => m.kind === 'monster' && !m.ally && !(m.guardian != null || m.miniBoss || m.alphaKey || m.wellGuard || m.storyKeeper || m.storyFinal || m.trialSovereign || m.weeklyLord || m.wellBoss || m.sqBoss);
+function pullIntoHole(w, c, dt) {
+  const cx = c.x, cy = c.y, R = CAVE.pull * (1 + caveRank(c) * 0.04);
+  for (const m of w.actors) {
+    if (m.dead || m.remove || !holeFood(m)) continue;
+    if (m.sucked) {
+      const S = m.sucked; S.t += dt;
+      const k = Math.min(1, S.t / CAVE.eat);
+      S.a += dt / 1000 * (6 + 14 * k);
+      const r = S.r0 * (1 - k);
+      m.x = cx + Math.cos(S.a) * r; m.y = cy + Math.sin(S.a) * r * 0.4; m.z = holeLift(c) * Math.min(1, k * 1.6) - 6; m.vx = m.vy = 0;
+      m.state = 'hurt'; m.stun = 99999;
+      m.scale = S.s0 * (1 - 0.85 * k); m.alpha = 1 - k * 0.9;
+      if (k >= 1) {
+        m.remove = true; m.dead = true;
+        holeFeed(w, c);
+      }
+      continue;
     }
-    if (doorNear(p) === d) text('▲ Enter', d.x, y + 14, `rgba(255,255,255,${0.6 + 0.4 * Math.sin(now / 200)})`, 7);
+    const dx = cx - m.x, dy = cy - m.y, d = Math.hypot(dx, dy);
+    if (d > R) {   // the lure: a slow drift toward the hole while it wanders
+      if (d < R * CAVE.lure && !m.holeGuard && m.state === 'free') {   // (its home drifts too, or it would wander back)
+        const sp = 24 * dt / 1000, ux = dx / d * sp, uy = dy / d * sp;
+        if (!w.blocked(m.x + ux, m.y + uy, m)) { m.x += ux; m.y += uy; if (m.home) { m.home.x += ux; m.home.y += uy; } }
+      }
+      continue;
+    }
+    if (d < CAVE.horizon + 8) {
+      m.sucked = { t: 0, a: Math.atan2(-dy, -dx), r0: Math.max(d, 6), s0: m.scale || 1 };
+      m.state = 'hurt'; m.stun = 99999; setAnim(m, 'hurt'); continue;
+    }
+    const k = 1 - d / R, sp = (22 + 170 * k * k) * (m.heavy ? 0.65 : 1) * (m.holeGuard ? 0.5 : 1) * dt / 1000;
+    const nx = dx / d, ny = dy / d;
+    const tx = m.x + (nx - ny * 0.55) * sp, ty = m.y + (ny + nx * 0.55) * sp;   // inward + a swirl
+    if (!w.blocked(tx, ty) || k > 0.6) { m.x = tx; m.y = ty; }
+    else { m.x += nx * sp; m.y += ny * sp; }
+    if (k > 0.4) { if (m.state !== 'hurt') setAnim(m, 'hurt'); m.state = 'hurt'; m.stun = Math.max(m.stun || 0, 250); }
+  }
+}
+// Coming up on an open black hole: the big announcement, and ten low-rank creatures crawl out to guard it (they stay
+// near the rift; the hole does not swallow them). Both happen once per opening, when you are close enough to see it.
+function holeArrival(game, w, c) {
+  const p = w.player, d = Math.hypot(c.x - p.x, c.y - p.y);
+  if (!c.announced && d < 900) {
+    c.announced = true; holeAnnounce(game, w, c, false);
+  }
+  if (!c.guarded && d < 700) {
+    c.guarded = true; const R0 = regionAt(c.x);
+    const pool = ZONES[c.zi].mobs.concat(ZONES[c.zi].mobs2 || []).filter(id => D.monsters[id]);
+    for (let n = 0, tries = 0; n < 10 && tries < 160; tries++) {
+      const a = Math.random() * Math.PI * 2, r = rand(150, 230), mx = c.x + Math.cos(a) * r, my = c.y + Math.sin(a) * r * 0.7;
+      if (!mapReach(w.map, mx, my) || w.blocked(mx, my) || Math.hypot(mx - p.x, my - p.y) < 90) continue;
+      const m = makeMonster(pick(pool), ZONES[c.zi].ranks[0], mx, my);
+      Object.assign(m, { home: { x: mx, y: my }, dir: randi(0, 3), region: c.zi, area: R0 ? R0.key : null, holeGuard: true, smart: true });
+      m.spell = m.spell || cardSpell({ sp: m.sp, tier: m.tier });   // smart: it combos you with its spell
+      w.actors.push(m); n++;
+      w.rings.push({ x: mx, y: my, r: 16, t: -n * 60, col: '#b06bff' });
+    }
+  }
+}
+function updateCaves(game, w, dt) {
+  if (!w.caves) initCaves(w);
+  const p = w.player;
+  for (const c of w.caves) {
+    if (c.open) holeArrival(game, w, c);
+    c.t -= c.open ? dt : dt * nightMul(NIGHT.holes);   // night: black holes tear open twice as often
+    if (!c.open && c.t <= 0) openCave(w, c);
+    else if (c.open && c.t <= 0) { c.open = false; c.t = rand(CAVE.gapMin, CAVE.gapMax); }
+    if (!c.open) continue;
+    if (Math.abs(c.x - p.x) < 900 && Math.abs(c.y - p.y) < 700) pullIntoHole(w, c, dt);
+    if (!p.dead && inHoleCore(p, c)) { enterCave(game, c); return true; }
+  }
+  return false;
+}
+// The black hole hangs over a dark crater: a violet lensing halo, the far half of a tilted white-hot accretion
+// disk, the pitch-black core in its photon ring with the disk's far side lensed up over it, then the near half of
+// the disk sweeping across. Streaks of light spiral in. It swells a little with every rank; the rank sits above it.
+// ---------------------------------------------------------------- what a black hole does to the world round it
+// THE SCAR: the land under a hole dies as it feeds. A ring of dead, greyed grass round a crater of cracked dark
+// earth, its edge ragged (the same for a hole each time, seeded from where it opened), and fissures running out
+// from its heart with a faint violet glow in them. It starts small and stays still; each time the hole climbs a
+// rank, the ground breaks open in a jolt to its new size (holeCrackBurst).
+const HOLE_WORLD = { scar0: 22, scarPer: 7, debris0: 18, debrisPer: 5, lens: 1.5 };
+// THE PAINTED SCAR (from the user's artwork, turned into the game's pixel art: hard edges, five shades of each
+// zone's own ground and a three-step violet for the fissures — assets/hole_scar_z<zone>_<stage>.png): five stages of
+// the same crater, small to devastated. The scar's size picks its stage, cross-fading into the next as it spreads.
+const HOLE_SCAR_ART = [0, 1, 2, 3].map(z => [1, 2, 3, 4, 5].map(i => `assets/hole_scar_z${z}_${i}.png`));
+// C9 (2026-11-27): drawHoleScarArt() removed here, it was never called.
+// the ground breaking open as the scar spreads: clods and chips of earth thrown out from its new edge, a cloud of
+// dust, and a jolt underfoot when the hero is near
+// C9 (2026-11-27): holeCrackBurst() removed here, it was never called.
+// C9 (2026-11-27): drawHoleScar() removed here, it was never called.
+// THE DEBRIS: the land torn up and drawn in. Tufts of grass, pebbles, leaves and clods of earth lift from all
+// round the hole, spiral in on its pull (faster as they near), rise toward the floating core, and stretch into
+// streaks as they cross its edge before vanishing — each piece reborn somewhere new each time round. More of it
+// the higher the rank.
+const DEBRIS_KIND = [['#5a8a3a', '#3e6a28', 2, 1], ['#8a8a86', '#5a5a58', 1, 1], ['#7ab040', '#c8b040', 2, 1], ['#6a4a2a', '#4a3018', 2, 2]];   // grass, pebble, leaf, clod
+// C9 (2026-11-27): drawHoleDebris() removed here, it was never called.
+// THE LENS: light bending round the core. What lies behind it — already drawn — is copied from round the core and
+// laid back over a ring about it, magnified and turning very slowly, so the world seems to warp and swirl at its
+// edge; then a thin, flickering photon ring of white light right at the edge of the dark.
+// (2026-12-06, the user's lag report VPN34F: on the phone, Cirrus Hollow with a hole open ran at ~20 fps, 20 ms of game work a
+// frame. Copying the screen under the hole every frame was the hole's biggest cost: the copy makes the browser finish all the
+// drawing so far before it can go on. The copy is now taken again only every HOLE_LENS.ms (and at once if the hole, the zoom, the
+// canvas or the size changes). The copy is of the ground round the hole's own spot in the world, so it stays lined up as the camera
+// moves; only a monster walking past shows in the faint bent ring up to 70 ms late.)
+// (2026-12-22, lag report ERFDP8: on a touch screen the copy is made every HOLE_LENS.touchMs instead; each copy makes a phone's
+// graphics chip finish the half-drawn frame before it can go on)
+let LENS_BUF = null;
+const HOLE_LENS = { ms: 70, touchMs: 200, at: -1e9, key: '' };
+// HOLE PICTURES (2026-12-22, lag report ERFDP8: the rank plate drew its big picture shrunk with high-quality smoothing under a
+// blur, and its rank letter under another blur, every frame; a blur is among the costliest things for a phone's graphics chip.
+// The galaxy's star specks were tried as a picture too and measured slower, since they move each frame.) holePic(key, bx,
+// by, bw, bh, pad, op, draw, ms, now) draws draw() once into a kept picture and puts that picture down, with composite op, each
+// frame after. bx..bh: the box in the current drawing units that holds all draw() paints, pad: screen pixels more round it (a
+// blur's reach). draw() paints at its usual place through ctx (the kept picture's context while it runs) under the same scale
+// and the same fraction of a screen pixel, so the picture's pixels are the ones it would have drawn; the camera moves in whole
+// screen pixels (wSnap), so one picture serves while the view scrolls. key must name everything else draw() depends on (whether
+// blurs are on, PERFORMANCE = Fast in the world, perfmemo.js B1, is added here). ms: drawn again when it is that old (Infinity:
+// kept). False when the drawing is turned, squashed or filtered (the caller draws as before).
+// draw() must not set its own whole transform (no setTransform).
+const HOLE_PIC = { m: new Map(), max: 40 };
+function holePic(key, bx, by, bw, bh, pad, op, draw, ms = Infinity, now = 0) {
+  const m = ctx.getTransform(); if (m.b || m.c || !(m.a > 0) || !(m.d > 0) || (ctx.filter && ctx.filter !== 'none')) return false;
+  const X0 = Math.floor(m.a * bx + m.e) - pad, Y0 = Math.floor(m.d * by + m.f) - pad, W = Math.ceil(m.a * bw) + 2 * pad + 2, H = Math.ceil(m.d * bh) + 2 * pad + 2;
+  const sb = ctx.shadowBlur; ctx.shadowBlur = 1; const blurOn = ctx.shadowBlur === 1; ctx.shadowBlur = sb;
+  const ex = m.e - X0, ey = m.f - Y0, k = `${key}|${blurOn}|${m.a}|${m.d}|${ex.toFixed(3)}|${ey.toFixed(3)}|${W}x${H}|${ctx.imageSmoothingEnabled}${ctx.imageSmoothingQuality}`;
+  let E = HOLE_PIC.m.get(k);
+  if (!E || now - E.at >= ms || now < E.at) {
+    if (!E) {
+      if (HOLE_PIC.m.size >= HOLE_PIC.max) HOLE_PIC.m.delete(HOLE_PIC.m.keys().next().value);
+      E = { c: document.createElement('canvas'), at: 0 }; E.c.width = W; E.c.height = H; HOLE_PIC.m.set(k, E);
+    }
+    const g = E.c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, W, H); g.setTransform(m.a, 0, 0, m.d, ex, ey);
+    g.imageSmoothingEnabled = ctx.imageSmoothingEnabled; g.imageSmoothingQuality = ctx.imageSmoothingQuality;   // (as the canvas it stands in for)
+    const main = ctx; ctx = g;
+    try { draw(); } finally { ctx = main; }
+    E.at = now;
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = op; ctx.drawImage(E.c, X0, Y0); ctx.restore();
+  return true;
+}
+function drawHoleLens(cx, cy, R, now) {
+  const m = ctx.getTransform(), dx = m.a * cx + m.e, dy = m.d * cy + m.f, r = R * m.a * HOLE_WORLD.lens, S = Math.ceil(r * 2.6);
+  if (S < 8 || dx < -S || dy < -S || dx > ctx.canvas.width + S || dy > ctx.canvas.height + S) return;
+  const B = LENS_BUF || (LENS_BUF = document.createElement('canvas')), L = HOLE_LENS, key = `${cx}|${cy}|${S}|${m.a}|${ctx.canvas.width}x${ctx.canvas.height}`;
+  if (key !== L.key || now - L.at >= (typeof TOUCH !== 'undefined' && TOUCH.on ? L.touchMs : L.ms) || now < L.at || ctx.canvas !== L.cv) {
+    if (B.width < S || B.height < S) { B.width = B.height = Math.max(S, 256); }
+    const g = B.getContext('2d'); g.clearRect(0, 0, S, S); g.drawImage(ctx.canvas, dx - S / 2, dy - S / 2, S, S, 0, 0, S, S);
+    L.key = key; L.at = now; L.cv = ctx.canvas;
+  }
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.beginPath(); ctx.ellipse(dx, dy, r * 0.8, r * 0.62, 0, 0, Math.PI * 2); ctx.ellipse(dx, dy, r * 0.42, r * 0.32, 0, 0, Math.PI * 2); ctx.clip('evenodd');   // a tight ring round the core only
+  ctx.translate(dx, dy); ctx.scale(1.1, 1.08); ctx.globalAlpha = 0.3; ctx.drawImage(B, 0, 0, S, S, -S / 2, -S / 2, S, S);   // still: bent light, not a swaying copy of the ground
+  ctx.restore();
+}
+function drawPhotonRing(cx, cy, R, rank, now, coreR = 0) {
+  const f = 0.75 + 0.25 * Math.sin(now / 90) * Math.sin(now / 37);
+  const gap = HOLE_GROW.gap, rx = Math.max(R * 0.34, coreR + gap), ry = Math.max(R * 0.34 * 0.92, coreR + gap);   // (once the core has grown past it, a true circle hugging the core)
+  const glow = rank >= 6 ? '#ff6a4a' : '#c8a8ff';
+  // (2026-12-06, VPN34F: the glowing ring is drawn once into a small picture and that picture is put down each frame, at the
+  // flicker's strength; a blurred glow drawn fresh every frame is slow on phones. Same maths: the ring and its glow add up the same.)
+  if (holeSprite('ring', cx, cy, rx, ry, 0.8, glow, 4 * RES, `rgba(255,250,235,0.55)`, f, 'lighter')) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(255,250,235,${0.55 * f})`; ctx.lineWidth = 0.8; ctx.shadowColor = glow; ctx.shadowBlur = 4 * RES;
+  ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+}
+// HOLE SPRITES (2026-12-06, VPN34F): the black hole's two glows (the photon ring and the core's halo) drawn once into a small
+// picture at the screen's own pixel size, kept (a few at a time) and put down each frame. kind 'ring' strokes an ellipse (rx, ry,
+// line width lw), 'disc' fills a circle of radius rx; both with a shadow glow of colour glow and blur blur (screen pixels, as the
+// canvas's own shadow). a: the strength (globalAlpha for 'disc', times the current alpha for 'ring'). Returns false (and draws
+// nothing) when the canvas is turned or squashed, so the caller draws it as before.
+const HOLE_SPR = new Map();
+function holeSprite(kind, cx, cy, rx, ry, lw, glow, blur, col, a, op) {
+  const m = ctx.getTransform(); if (m.b || m.c || Math.abs(m.a - m.d) > 1e-6 || !(m.a > 0)) return false;
+  // (sizes are kept in steps of 2 screen pixels and the picture is stretched the last little bit, so a core that grows a
+  // little every frame while the hole feeds reuses the same picture instead of making a new one each frame)
+  const st = v => v > 16 ? Math.max(2, Math.round(v / 2) * 2) : Math.max(0.25, Math.round(v * 4) / 4);
+  const rx1 = rx * m.a, ry1 = kind === 'disc' ? rx1 : ry * m.a, RX = st(rx1), RY = kind === 'disc' ? RX : st(ry1), sx = rx1 / RX, sy = ry1 / RY;
+  const LW = Math.round(lw * m.a * 100) / 100;
+  const pad = Math.ceil(blur * 1.6 + LW + 3), hw = Math.ceil(RX + pad), hh = Math.ceil(RY + pad);
+  const key = `${kind}|${RX}|${RY}|${LW}|${glow}|${blur}|${col}|${op}`;
+  let C = HOLE_SPR.get(key);
+  if (!C) {
+    C = document.createElement('canvas'); C.width = hw * 2; C.height = hh * 2;
+    const g = C.getContext('2d'); g.globalCompositeOperation = op; g.shadowColor = glow; g.shadowBlur = blur; g.beginPath();
+    if (kind === 'ring') { g.strokeStyle = col; g.lineWidth = LW; g.ellipse(hw, hh, RX, RY, 0, 0, Math.PI * 2); g.stroke(); }
+    else { g.fillStyle = col; g.arc(hw, hh, RX, 0, Math.PI * 2); g.fill(); }
+    if (HOLE_SPR.size > 24) HOLE_SPR.delete(HOLE_SPR.keys().next().value);
+    HOLE_SPR.set(key, C);
+  }
+  const dx = m.a * cx + m.e, dy = m.d * cy + m.f;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.globalCompositeOperation = op;
+  ctx.globalAlpha = kind === 'ring' ? ctx.globalAlpha * a : a;
+  ctx.drawImage(C, dx - hw * sx, dy - hh * sy, C.width * sx, C.height * sy);
+  ctx.restore();
+  return true;
+}
+
+// (how many black holes the last frame drew: the lag recorder reads it, lagreport.js)
+const CAVE_DRAWN = { n: 0 };
+function drawCaves(w, now, items) {
+  if (w.holeTexts && w.holeTexts.length) (w.lateDraw = w.lateDraw || []).push(() => drawHoleTexts(w, now));   // what the hole says as it feeds
+  if (!w.caves) return;
+  // (2026-12-02, the user's lag report HF5FUT: every open black hole in the world was drawn every frame, even thousands of tiles off
+  // screen, each a galaxy of ~350 glowing fills; on a computer they took more than the rest of the outdoor picture together. Now a
+  // hole is drawn only when its picture (its pull ring, CAVE.pull 170 px growing with its rank, and the galaxy above it) can reach the screen)
+  const cam = w.cam, Z = w.zoom || ZOOM, vw = VW / Z, vh = VH / Z, M = 260; CAVE_DRAWN.n = 0;
+  for (const c of w.caves) {
+    if (!c.open) continue;
+    if (cam && (c.x < cam.x - M || c.x > cam.x + vw + M || c.y < cam.y - M || c.y > cam.y + vh + M)) continue;
+    CAVE_DRAWN.n++;
+    const { x, y } = c, rank = caveRank(c), sc = 1 + rank * 0.05;   // (no dark pit on the ground under it any more)
+    // the reach of its pull, marked on the ground
+    const R = CAVE.pull * (1 + rank * 0.04);
+    ctx.save(); ctx.strokeStyle = 'rgba(190,120,255,0.3)'; ctx.lineWidth = 1; ctx.setLineDash([3, 6]); ctx.lineDashOffset = -now / 40;
+    ctx.beginPath(); ctx.ellipse(x, y, R, R * 0.55, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    const draw = () => drawBlackHole(c, x, y - holeLift(c), sc, rank, now);
+    if (items) items.push({ y: y - 30, draw }); else draw();   // anything being swallowed draws over it
+  }
+}
+// A ringed galaxy: a violet-blue nebula, three spiral arms of stars turning round a golden core with the black hole
+// at its heart, and two tilted rings (like a planet's) that pass behind the core and in front of it.
+function drawGalaxy(cx, cy, R, now, alpha = 1, backdrop = true, coreK = 1) {
+  const tilt = 0.42, rot = now / 2600;
+  if (backdrop) drawSpaceWindow(cx, cy, R, now, alpha);
+  drawGalaxyLight(cx, cy, R, now, alpha, tilt, rot, false, backdrop, coreK);
+}
+// a window of deep space torn into the world, so the galaxy glows against the night whatever the ground (in the world
+// this lies with the ground, under trees and people, so nothing standing beside the hole is cut off by it)
+function drawSpaceWindow(cx, cy, R, now, alpha = 1) {
+  ctx.save(); ctx.globalAlpha = alpha;
+  const sp = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.75);
+  sp.addColorStop(0, 'rgba(10,6,34,0.97)'); sp.addColorStop(0.6, 'rgba(14,8,44,0.88)'); sp.addColorStop(0.85, 'rgba(30,14,70,0.45)'); sp.addColorStop(1, 'rgba(30,14,70,0)');
+  ctx.fillStyle = sp; ctx.beginPath(); ctx.ellipse(cx, cy, R * 1.75, R * 1.75 * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 26; i++) { const an = i * 2.39996, rr = R * 1.6 * Math.sqrt((i * 0.618) % 1); ctx.globalAlpha = alpha * (0.35 + 0.5 * Math.abs(Math.sin(now / 500 + i)));
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(cx + Math.cos(an) * rr, cy + Math.sin(an) * rr * 0.7, 1, 1); }   // distant stars
+  ctx.restore();
+}
+// THE GALAXY'S TINT AS COLOURS (2026-11-28, phone lag fix). The black hole's banner tinted the galaxy with ctx.filter, run on each
+// of its ~200 stars, rings and glows every frame for 3-4 s: on a phone each filtered draw is a pass of its own, the big hitch when
+// a black hole appeared. The banner's filters are colour matrices (greyscale, sepia, saturate, hue-rotate, brightness), so each of
+// the galaxy's colours is put through the same maths once (the spec's matrices, clamped after each step as the browser does: it
+// matched the browser's own filter within 1 of 255) and the galaxy is drawn in those colours with no filter. galTint(f) returns
+// that colour map for filter f, or null when f has anything else (then the banner keeps ctx.filter).
+let GAL_TINT = null;
+const galC = s => (GAL_TINT ? GAL_TINT(s) : s);
+const GAL_MAPS = new Map();
+function galMats(f) {
+  const out = [], re = /([a-z-]+)\(\s*(-?[\d.]+)(deg|%)?\s*\)/g;
+  if (f.replace(re, '').trim()) return null;
+  let m;
+  while ((m = re.exec(f))) {
+    const fn = m[1]; let v = parseFloat(m[2]); if (m[3] === '%') v /= 100;
+    if (fn === 'grayscale') { const a = 1 - Math.min(1, v); out.push([0.2126 + 0.7874 * a, 0.7152 - 0.7152 * a, 0.0722 - 0.0722 * a, 0.2126 - 0.2126 * a, 0.7152 + 0.2848 * a, 0.0722 - 0.0722 * a, 0.2126 - 0.2126 * a, 0.7152 - 0.7152 * a, 0.0722 + 0.9278 * a]); }
+    else if (fn === 'sepia') { const a = 1 - Math.min(1, v); out.push([0.393 + 0.607 * a, 0.769 - 0.769 * a, 0.189 - 0.189 * a, 0.349 - 0.349 * a, 0.686 + 0.314 * a, 0.168 - 0.168 * a, 0.272 - 0.272 * a, 0.534 - 0.534 * a, 0.131 + 0.869 * a]); }
+    else if (fn === 'saturate') out.push([0.213 + 0.787 * v, 0.715 - 0.715 * v, 0.072 - 0.072 * v, 0.213 - 0.213 * v, 0.715 + 0.285 * v, 0.072 - 0.072 * v, 0.213 - 0.213 * v, 0.715 - 0.715 * v, 0.072 + 0.928 * v]);
+    else if (fn === 'hue-rotate') { const r = v * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); out.push([0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072]); }
+    else if (fn === 'brightness') out.push([v, 0, 0, 0, v, 0, 0, 0, v]);
+    else return null;
+  }
+  return out;
+}
+function galTint(f) {
+  let F = GAL_MAPS.get(f); if (F !== undefined) return F;
+  const Ms = galMats(f), memo = new Map();
+  F = !Ms ? null : s => {
+    let o = memo.get(s); if (o) return o;
+    const q = cssRgba(s); let r = q[0] / 255, g = q[1] / 255, b = q[2] / 255;
+    for (const m of Ms) { const R = m[0] * r + m[1] * g + m[2] * b, G = m[3] * r + m[4] * g + m[5] * b, B = m[6] * r + m[7] * g + m[8] * b; r = Math.min(1, Math.max(0, R)); g = Math.min(1, Math.max(0, G)); b = Math.min(1, Math.max(0, B)); }
+    o = `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${q[3]})`; memo.set(s, o); return o;
+  };
+  // (the SSS+ banner's hue turns every frame: only the last few maps are kept)
+  if (GAL_MAPS.size > 24) GAL_MAPS.delete(GAL_MAPS.keys().next().value);
+  GAL_MAPS.set(f, F); return F;
+}
+function drawGalaxyLight(cx, cy, R, now, alpha, tilt, rot, bare, backdropStars = true, coreK = 1) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = 'lighter';
+  if (!bare) {
+  const neb = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 1.5);   // the nebula glow
+  neb.addColorStop(0, galC('rgba(255,220,180,0.55)')); neb.addColorStop(0.25, galC('rgba(170,110,255,0.35)')); neb.addColorStop(0.6, galC('rgba(70,90,220,0.18)')); neb.addColorStop(1, galC('rgba(30,20,90,0)'));
+  ctx.fillStyle = neb; ctx.beginPath(); ctx.ellipse(cx, cy, R * 1.5, R * 1.5 * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+  }   // (bare: the banner wants the galaxy alone, with no glow round it)
+  // spiral arms of stars, flattened to the galaxy's tilt
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(1, tilt + 0.15);
+  for (let arm = 0; arm < 3; arm++) for (let i = 0; i < 46; i++) {
+    const k = i / 46, r = R * (0.12 + k * 0.95), ang = rot + arm * Math.PI * 2 / 3 + k * 4.2 + Math.sin(i * 12.9 + arm) * 0.12;
+    const x = Math.cos(ang) * r + Math.sin(i * 7.7) * 2.5, y = Math.sin(ang) * r + Math.cos(i * 5.3) * 2.5;
+    const tw = 0.6 + 0.4 * Math.sin(now / 240 + i * 3 + arm);
+    ctx.globalAlpha = alpha * (1 - k * 0.75) * tw; ctx.fillStyle = i % 5 === 0 ? galC('#ffffff') : k < 0.35 ? galC('#ffe0b0') : arm === 1 ? galC('#a8c0ff') : galC('#d8b0ff');
+    const sz = i % 7 === 0 ? 2 : 1.2; ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+  }
+  ctx.restore();
+  ctx.restore();
+  // the rings: back halves first
+  const ring = (rr, w0, cols, front) => {
+    ctx.save(); ctx.globalAlpha = alpha * (front ? 0.9 : 0.6); ctx.translate(cx, cy); ctx.rotate(-0.22); ctx.scale(1, 0.26);
+    ctx.beginPath(); ctx.rect(-rr * 1.3, front ? 0 : -rr * 1.3, rr * 2.6, rr * 1.3); ctx.clip();
+    const g = ctx.createRadialGradient(0, 0, rr - w0, 0, 0, rr + w0);
+    g.addColorStop(0, galC('rgba(0,0,0,0)')); g.addColorStop(0.3, cols[0]); g.addColorStop(0.55, cols[1]); g.addColorStop(0.8, cols[2]); g.addColorStop(1, galC('rgba(0,0,0,0)'));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rr + w0, 0, Math.PI * 2); ctx.arc(0, 0, rr - w0, 0, Math.PI * 2, true); ctx.fill();
+    ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = galC('#ffffff'); ctx.lineWidth = 1.4;
+    for (let i = 0; i < 6; i++) { const an = now / (900 + i * 120) + i; ctx.globalAlpha = alpha * 0.5; ctx.beginPath(); ctx.arc(0, 0, rr + (i % 3 - 1) * w0 * 0.4, an, an + 0.4); ctx.stroke(); }   // glints racing round
+    ctx.restore();
+  };
+  const rings = [[R * 1.05, R * 0.16, [galC('rgba(255,214,150,0.85)'), galC('rgba(255,170,110,0.7)'), galC('rgba(200,120,255,0.6)')]],
+    [R * 1.38, R * 0.09, [galC('rgba(160,190,255,0.7)'), galC('rgba(220,200,255,0.65)'), galC('rgba(140,110,255,0.5)')]]];
+  // the golden core first, so even the rings' back halves pass in front of its glow; then the black hole
+  ctx.save(); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = 'lighter';
+  const core = ctx.createRadialGradient(cx, cy, 1, cx, cy, R * 0.34); core.addColorStop(0, galC('rgba(255,255,240,1)')); core.addColorStop(0.4, galC('rgba(255,210,140,0.85)')); core.addColorStop(1, galC('rgba(255,150,80,0)'));
+  ctx.fillStyle = core; ctx.beginPath(); ctx.arc(cx, cy, R * 0.34, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  for (const [rr, w0, cols] of rings) ring(rr, w0, cols, false);
+  // (2026-12-06, VPN34F: the dark core and its warm halo from a kept picture, holeSprite above; drawn fresh if it can't be)
+  if (!holeSprite('disc', cx, cy, R * 0.13 * coreK, 0, 0, galC('#ffd8a0'), 8 * RES, galC('#000000'), alpha, ctx.globalCompositeOperation)) {
+  ctx.save(); ctx.globalAlpha = alpha; ctx.shadowColor = galC('#ffd8a0'); ctx.shadowBlur = 8 * RES; ctx.fillStyle = galC('#000000');
+  ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+  }
+  ctx.save(); ctx.globalAlpha = alpha; ctx.strokeStyle = galC('rgba(255,240,210,0.95)'); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, R * 0.13 * coreK + 0.8, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  for (const [rr, w0, cols] of rings) ring(rr, w0, cols, true);
+  if (backdropStars) {   // stars twinkling round it (the banner's galaxy; in the world the hole stands alone)
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 14; i++) { const an = i * 2.4 + now / 8000, rr = R * (1.5 + (i % 4) * 0.15), x = cx + Math.cos(an) * rr, y = cy + Math.sin(an) * rr * 0.6, tw = Math.max(0, Math.sin(now / 300 + i * 1.7));
+      ctx.globalAlpha = alpha * tw; ctx.fillStyle = galC('#ffffff'); ctx.fillRect(x - 0.5, y - 2, 1, 4); ctx.fillRect(x - 2, y - 0.5, 4, 1); }
     ctx.restore();
   }
 }
-
-;
-// ==== js/ui.js ====
-'use strict';
-// HUD and menus (inventory/loadout, fusion altar, zone select, arena setup, dialogs, title, class select).
-
-const KEYS_OK = ['Enter', 'KeyJ', 'KeyF', 'NumpadEnter'];
-const KEYS_BACK = ['Escape', 'Backspace'];
-const navInput = () => ({
-  l: hit('ArrowLeft', 'KeyA'), r: hit('ArrowRight', 'KeyD'), u: hit('ArrowUp', 'KeyW'), d: hit('ArrowDown', 'KeyS'),
-  ok: hit(...KEYS_OK), back: hit(...KEYS_BACK),
-});
-
-// ---------------------------------------------------------------- shared drawing
-function monsterPreview(sp, x, y, maxW, maxH, tier = 0, now = 0, anim = 'idle', maxScale = 1.5) {
-  if (SPECIES[sp] && SPECIES[sp].chef) return skillArt(sp, x, y, maxW, maxH);
-  if (SPECIES[sp] && SPECIES[sp].arcana) return arcanaArt(sp, x, y, maxW, maxH);
-  const bank = sp.frames ? sp : charBank(sp);   // a monster, or a villager (NPC cards), or a bank handed in
-  if (!bank) return;
-  const seq = bank.anims[anim] ? bank.anims[anim][2] : bank.anims.idle[2];
-  const e = seqFrame(seq, now, true);
-  const rec = e && bank.frames[e[0]];
-  if (!rec) return;
-  const s = Math.min(maxScale, maxW / rec[2], maxH / rec[3]);
-  // centre the frame inside the box
-  const cx = x + maxW / 2 - (rec[4] + rec[2] / 2) * s, cy = y + maxH / 2 - (rec[5] + rec[3] / 2) * s;
-  drawRec(img(bank.imgs[Math.min(bank.imgs.length - 1, tier >= 8 ? 3 : tier >= 6 ? 2 : tier >= 4 ? 1 : 0)]), rec, cx, cy, false, s);
+const HOLE_GROW = { per: 0.25, max: 4, ease: 0.06, gap: 1.6 };
+function drawBlackHole(c, cx, cy, sc, rank, now) {
+  const diskR = 42 * sc;
+  drawHoleLens(cx, cy, 30 * sc, now);   // the world behind it bent round the core
+  const G = HOLE_GROW, want = Math.min(G.max, 1 + (c.eaten || 0) * G.per); c.coreK = (c.coreK || 1) + (want - (c.coreK || 1)) * G.ease;   // the more it has swallowed, the bigger the dark
+  drawGalaxy(cx, cy, 30 * sc, now, 1, false, c.coreK);
+  drawPhotonRing(cx, cy, 30 * sc, rank, now, 30 * sc * 0.13 * c.coreK);
+  const W = window.GAME && GAME.world, py = cy - diskR * 0.55 - 20, secs = Math.ceil(c.t / 1000), left = c.t / CAVE.life;
+  if (W) (W.lateDraw = W.lateDraw || []).push(() => drawHolePlate(cx, py, rank, secs, now, left)); else drawHolePlate(cx, py, rank, secs, now, left);   // over the night's tint
 }
-function drawCardTile(c, x, y, w, h, now, opt = {}) {
-  now = CARD_STILL;   // every card is a still image: glow, sheen, sprite and rainbow rank held at one moment
-  const col = rankColor(c.tier, now);
-  ctx.fillStyle = c.fusion ? '#402a1b' : '#302014'; ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,0.04)'; ctx.fillRect(x + 2, y + 2, w - 4, h * 0.55);
-  ctx.strokeStyle = col; ctx.lineWidth = opt.sel ? 2 : 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
-  if (c.fusion) { ctx.strokeStyle = '#ffd23f'; ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5); }
-  if (c.fusion) {
-    const parts = c.fusion.slice(0, 3);
-    parts.forEach((p, i) => monsterPreview(cardIconSpecies(p), x + 2 + i * (w - 4) / parts.length - 2, y + 9, (w - 4) / parts.length + 4, h - 20, p.tier, now));
-  } else monsterPreview(c.sp, x + 3, y + 9, w - 6, h - 20, c.tier, now);
-  text(rankStr(c), x + 3, y + 6, col, 8, 'left');
-  if (opt.badge) text(opt.badge, x + w - 3, y + 6, '#ffd23f', 8, 'right');
-  if (opt.label) text(opt.label, x + w / 2, y + h - 6, '#e8e2cf', 7);
-  if (opt.dim) { ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x, y, w, h); }
+// THE RANK PLATE over a black hole: a window onto the void, the rank gem on the left, the hole's name, the seconds
+// it has left over a draining bar. The higher the rank, the graver it looks (HOLE_DREAD) — by restraint, not by
+// decoration: the warm gold rounded plate of a common BLACK HOLE (F–C) hardens into bronze with cut corners (DEEP RIFT,
+// B–A), then dark iron with a crimson hairline and a slow pulse (VOID MAW, S–SS), and at the top a sharp-ended
+// obsidian blade (WORLD-EATER, SSS–SSS+): near-black, a single thin rift of red light across it, an obsidian shard
+// for a gem with a red core, its name in pale bone letters set wide apart, and almost no movement but a deep, slow
+// breath of light. Drawn after the night's tint (world.lateDraw).
+const HOLE_DREAD = [
+  { name: 'BLACK HOLE',  cut: 0, frame: ['#fff0b0', '#e0a63a', '#a8661c', '#ffd77a'], neb: [120, 70, 200], title: ['#fff6c8', '#ffd25a', '#d08a20'], edge: '#2a1206', glow: null,      w: 120 },
+  { name: 'DEEP RIFT',   cut: 4, frame: ['#e8c8a0', '#a8743a', '#4a2a14', '#c89a6a'], neb: [110, 50, 130], title: ['#ffe8d0', '#e8a868', '#8a4a20'], edge: '#1e0c04', glow: '#c86a3a', w: 120 },
+  { name: 'VOID MAW',    cut: 7, frame: ['#8a8a96', '#3a3a46', '#121218', '#5a5a66'], neb: [70, 10, 30],   title: ['#f0e0d8', '#d8b8b0', '#8a5a58'], edge: '#0a0000', glow: '#a01010', w: 124 },
+  { name: 'WORLD-EATER', cut: -1, frame: ['#3a3a42', '#16161c', '#050508', '#2a2a32'], neb: [40, 0, 6],   title: ['#f4ece0', '#e0d4c4', '#a8988a'], edge: '#000000', glow: '#8a0000', w: 150 },
+];
+const dreadOf = rank => HOLE_DREAD[rank >= 8 ? 3 : rank >= 6 ? 2 : rank >= 4 ? 1 : 0];
+// the plate's outline: rounded (cut 0), cut corners (cut > 0), or a blade pointed at both ends (cut -1)
+function platePath(x, y, w, h, cut) {
+  ctx.beginPath();
+  if (cut === 0) { rrect(ctx, x, y, w, h, 7); return; }
+  if (cut < 0) { const t = h / 2; ctx.moveTo(x, y + t); ctx.lineTo(x + t, y); ctx.lineTo(x + w - t, y); ctx.lineTo(x + w, y + t); ctx.lineTo(x + w - t, y + h); ctx.lineTo(x + t, y + h); ctx.closePath(); return; }
+  ctx.moveTo(x + cut, y); ctx.lineTo(x + w - cut, y); ctx.lineTo(x + w, y + cut); ctx.lineTo(x + w, y + h - cut); ctx.lineTo(x + w - cut, y + h); ctx.lineTo(x + cut, y + h); ctx.lineTo(x, y + h - cut); ctx.lineTo(x, y + cut); ctx.closePath();
 }
-// C9 (2026-11-27): drawGearTile() removed here, it was never called.
-// C9 (2026-11-27): detailLines() removed here, it was never called.
-// C9 (2026-11-27): cardDetail() removed here, it was never called.
-
-// ---------------------------------------------------------------- HUD
-function drawHUD(a, side, now, label) {
-  const left = side === 0;
-  const x = left ? 8 : VW - 8 - 170;
-  panel(x - 4, 4, 178, 54, 'rgba(201,168,90,0.6)', 'rgba(22,15,9,0.7)');
-  text(label, left ? x : x + 170, 12, left ? '#ff8a7a' : '#7fc0ff', 9, left ? 'left' : 'right');
-  bar(x, 20, 170, 7, a.hp / a.maxHp, a.hp / a.maxHp > 0.3 ? '#5bd86b' : '#ff5a4e');
-  text(`${Math.ceil(a.hp)}/${a.maxHp}`, x + 85, 23.5, '#fff', 7);
-  if (a.shield > 0) bar(x, 28, Math.min(170, 170 * a.shield / a.maxHp), 2, 1, '#9fd3ff');
-  bar(x, 32, 170, 4, a.mp / a.maxMp, '#4ea8ff');
-  const ready = a.fusion && a.fgauge >= 100;
-  bar(x, 40, 170, 4, (a.fgauge || 0) / 100, ready ? `hsl(${(now / 4) % 360},90%,60%)` : '#c9a85a');
-  text(a.fusion ? (ready ? 'FUSION READY' : 'Fusion') + ` · ${a.fusion.name}` : 'No fusion card equipped', left ? x : x + 170, 51, ready ? '#ffd23f' : '#9a917c', 7, left ? 'left' : 'right');
+// letters set apart (the grave names), centred or left-aligned at x
+function spacedPix(str, x, y, size, cols, edge, gap, align = 'left') {
+  const im = [...str].map(ch => pixText(ch, fontPx(size), 700, cols, edge)), wd = [...str].map(ch => textW(ch, size));
+  let tw = wd.reduce((a, b) => a + b, 0) + gap * (str.length - 1), cx = align === 'center' ? x - tw / 2 : x;
+  im.forEach((I, i) => { drawPix(I, cx + wd[i] / 2, y, 'center'); cx += wd[i] + gap; });
+  return tw;
 }
-function drawSpellBar(a, keysLbl, x, y, now) {
-  for (let i = 0; i < 3; i++) {
-    const sp = a.spells[i], bx = x + i * 30;
-    ctx.fillStyle = 'rgba(22,15,9,0.8)'; ctx.fillRect(bx, y, 26, 26);
-    ctx.strokeStyle = sp ? rankColor(sp.tier, now) : '#555'; ctx.strokeRect(bx + 0.5, y + 0.5, 25, 25);
-    if (sp) {
-      icon('skills', sp.icon, bx + 1, y + 1);
-      if (a.cds[i] > 0) { ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(bx + 1, y + 1, 24, 24 * a.cds[i] / sp.cd); }
-      if (a.mp < sp.mp) { ctx.fillStyle = 'rgba(20,40,120,0.45)'; ctx.fillRect(bx + 1, y + 1, 24, 24); }
+// THE EVIL AURA round a plate, after the classic power-up aura (a hero lit up by his own energy): a darkness
+// gathers round the plate so the light reads; a flame-shaped ENVELOPE of energy hugs it, its crown rising in
+// flickering peaks and its sides flaring, in three nested layers that brighten toward the plate (a wide dark-crimson
+// veil, a red body, a hot inner sheath); the plate's own edge burns with a thin white-hot RIM LIGHT; the whole
+// aura FLICKERS like a living flame, and sparks lift off it. In the hole's colours: crimson and violet, not gold.
+// It wakes with the rank (a faint shimmer on DEEP RIFT, full on VOID MAW, a storm round WORLD-EATER, with red
+// lightning forking through it) and swells as time runs out. The front=true call draws the rim light over the plate.
+const auraHash = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+// C9 (2026-11-27): auraEnvelope() removed here, it was never called.
+// C9 (2026-11-27): drawHoleAura() removed here, it was never called.
+// WHAT THE HOLE SAYS when it feeds, in its own voice rather than a plain floating word:
+//   DEVOURED — slams in oversized and shaking, split into a blood-red ghost that snaps back into the letters, pale
+//   bone lettering set wide over a smear of darkness and a crimson rift that tears open beneath it; under it the
+//   hole's hunger as a row of diamonds (the meal just eaten flashes white). Then it rises and crumbles into ash.
+//   ASCENDS — when it ranks up: the new rank huge in its colour over a burst of darkness, ASCENDS beneath, a
+//   shock of red light, and the same crumbling end. Drawn after the night's tint (world.lateDraw).
+const HOLE_TEXT = { life: 1700, slam: 160 };
+function holeText(w, c, kind) {
+  (w.holeTexts = w.holeTexts || []).push({ x: c.x, y: c.y - holeLift(c) - 70, cx: c.x, cy: c.y - holeLift(c), t0: performance.now(), kind, fed: c.fed || 0, need: holeNeed(c), rank: caveRank(c), top: c.grade >= 9 - ZONES[c.zi].ranks[0] });
+  w.holeTexts = w.holeTexts.filter(h => performance.now() - h.t0 < HOLE_TEXT.life).slice(-4);
+}
+// DEVOURED, eaten: the word slams in (pale bone, a red ghost snapping into it), hangs a moment while the hole tugs
+// at it (each letter leaning and trembling toward the core), then the hole swallows it letter by letter, the nearest
+// first: each one spirals in, stretching into a streak along its fall, spinning, shrinking and reddening, a fading
+// trail behind it, and is gone into the dark. The hunger diamonds under it are pulled in after the letters.
+const DEVOUR = { hold: 520, eat: 1050 };
+function drawDevoured(h, now, idx) {
+  const age = now - h.t0, slam = Math.max(0, 1 - age / HOLE_TEXT.slam), word = 'DEVOURED', sz = 7.5 * (1 + slam * 0.6), gap = 2;
+  const x = Math.round(h.x + slam * 3 * Math.sin(age * 0.9)), y = Math.round(h.y - idx * 4 - 4 * (1 - Math.min(1, age / 200)));
+  const ws = [...word].map(ch => ctw(ch, sz)), tot = ws.reduce((a, b) => a + b, 0) + gap * (word.length - 1);
+  const bone = ['#f6eee2', '#e2cfc0', '#9a6a60'];
+  // the order it eats them: nearest the core first
+  const pos = []; let px = x - tot / 2; ws.forEach((wd, i) => { pos.push([px + wd / 2, y]); px += wd + gap; });
+  const order = pos.map((p, i) => [Math.hypot(p[0] - h.cx, p[1] - h.cy), i]).sort((a, b) => a[0] - b[0]).map(e => e[1]);
+  const glyph = (ch, cols, edge) => pixText(ch, fontPx(sz), 700, cols, edge);
+  ctx.save();
+  pos.forEach(([lx, ly], i) => {
+    const start = DEVOUR.hold + order.indexOf(i) * 70, q = Math.max(0, Math.min(1, (age - start) / (DEVOUR.eat - DEVOUR.hold - 300)));
+    if (q >= 1) return;
+    const dx = h.cx - lx, dy = h.cy - ly, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    // before it falls: a lean and a tremble toward the hole, growing as its turn nears
+    const tug = Math.min(1, Math.max(0, (age - 180) / Math.max(1, start - 180))), tr = tug * 1.2 * Math.sin(now / 23 + i * 2);
+    let gx = lx + ux * tug * 2 + tr * -uy, gy = ly + uy * tug * 2 + tr * ux, rot = 0, sx = 1, sy = 1, a = 1;
+    if (q > 0) {   // falling in: a spiral, accelerating
+      const e = q * q, ang = Math.atan2(-dy, -dx) + e * 1.8 * (i % 2 ? 1 : -1), r = d * (1 - e);   // starts right where the letter sits, curls in
+      gx = h.cx + Math.cos(ang) * r; gy = h.cy + Math.sin(ang) * r * (1 - 0.3 * e);
+      rot = e * 6 * (i % 2 ? 1 : -1); sx = Math.max(0.05, 1 - e * 0.95) * (1 + e * 2.2); sy = Math.max(0.05, 1 - e); a = 1 - e * 0.6;
+      // the streak it leaves
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.45 * (1 - e);
+      const tg = ctx.createLinearGradient(lx, ly, gx, gy); tg.addColorStop(0, 'rgba(160,20,40,0)'); tg.addColorStop(1, 'rgba(255,90,70,0.9)');
+      ctx.strokeStyle = tg; ctx.lineWidth = 1.4 * (1 - e) + 0.4; ctx.beginPath(); ctx.moveTo(lx + (gx - lx) * 0.4, ly + (gy - ly) * 0.4); ctx.lineTo(gx, gy); ctx.stroke(); ctx.restore();
     }
-    text(keysLbl[i], bx + 3, y + 4, '#fff', 7, 'left');
-  }
-  const fx = x + 92;
-  ctx.fillStyle = 'rgba(22,15,9,0.8)'; ctx.fillRect(fx, y, 26, 26);
-  ctx.strokeStyle = a.fusion && a.fgauge >= 100 ? `hsl(${(now / 4) % 360},90%,60%)` : '#7a6a3a'; ctx.strokeRect(fx + 0.5, y + 0.5, 25, 25);
-  if (a.fusion) monsterPreview(cardIconSpecies(a.fusion), fx + 2, y + 2, 22, 22, a.fusion.tier, now);
-  text(keysLbl[3], fx + 3, y + 4, '#fff', 7, 'left');
-  // dash cooldown
-  const dx = fx + 30, cd = (a.dashCd || 0) / 1000;
-  ctx.fillStyle = 'rgba(22,15,9,0.8)'; ctx.fillRect(dx, y, 26, 26);
-  ctx.strokeStyle = cd > 0 ? '#3a5a6a' : '#9fe8ff'; ctx.strokeRect(dx + 0.5, y + 0.5, 25, 25);
-  text('»', dx + 13, y + 14, cd > 0 ? '#4a6a7a' : '#9fe8ff', 14);
-  if (cd > 0) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(dx + 1, y + 1, 24, 24 * cd); }
-  text(keysLbl[4] || 'Dash', dx + 13, y + 31, '#c9c1a8', 6);
-}
-
-// ---------------------------------------------------------------- generic list grid
-function gridNav(st, n, cols) {
-  const k = navInput();
-  if (k.l) st.cur = Math.max(0, st.cur - 1);
-  if (k.r) st.cur = Math.min(n - 1, st.cur + 1);
-  if (k.u) st.cur = Math.max(0, st.cur - cols);
-  if (k.d) st.cur = Math.min(n - 1, st.cur + cols);
-  st.cur = clamp(st.cur, 0, Math.max(0, n - 1));
-  return k;
-}
-
-// ---------------------------------------------------------------- zone select / arena / dialog
-function arenaMenu() { return { type: 'arena', cur: 0, rank: 3 }; }
-const ARENA_OPTS = ['Vs CPU champion', '2 Players — P2 gets a random build', '2 Players — P2 mirrors your build'];
-function updateArena(game, m) {
-  const k = navInput();
-  if (k.u) m.cur = (m.cur + 2) % 3;
-  if (k.d) m.cur = (m.cur + 1) % 3;
-  if (m.cur !== 2) { if (k.l) m.rank = Math.max(0, m.rank - 1); if (k.r) m.rank = Math.min(9, m.rank + 1); }
-  ARENA_OPTS.forEach((o, i) => { if (clicked(120, 100 + i * 50, 400, 40)) { k.ok = true; m.cur = i; } });
-  if (k.back) { game.closeMenu(); return; }
-  if (k.ok) {
-    const pr = game.profile;
-    const p2 = m.cur === 2 ? JSON.parse(JSON.stringify(pr)) : randomProfile(CLASS_PICKS()[randi(0, CLASS_PICKS().length - 1)], m.rank);
-    game.closeMenu(); game.goArena(p2, m.cur === 0);
-  }
-}
-function drawArenaMenu(game, m, now) {
-  ctx.fillStyle = 'rgba(8,8,16,0.85)'; ctx.fillRect(0, 0, VW, VH);
-  goldText('VERSUS', VW / 2, 40, 18, { spacing: 3, glow: 'rgba(255,200,80,0.6)' });
-  text('Your deck, spells, fusion card and gear come with you. Best of 3 rounds.', VW / 2, 64, '#c9c1a8', 9);
-  ARENA_OPTS.forEach((o, i) => {
-    const y = 100 + i * 50, on = i === m.cur;
-    panel(120, y, 400, 40, on ? '#ffd23f' : '#5a5040', on ? 'rgba(50,40,20,0.95)' : 'rgba(30,20,13,0.92)');
-    text(o, 140, y + 14, on ? '#ffd23f' : '#e8e2cf', 11, 'left');
-    if (i !== 2) text(`Opponent rank: ◀ ${RANKS[m.rank]} ▶`, 140, y + 29, rankColor(m.rank, now), 9, 'left');
-    else text('Same cards, gear and fusion as you', 140, y + 29, '#9a917c', 9, 'left');
+    ctx.save(); ctx.translate(gx, gy); ctx.rotate(rot + (q > 0 ? Math.atan2(uy, ux) * 0 : 0)); ctx.scale(sx, sy); ctx.globalAlpha = a;
+    if (slam > 0) drawPix(glyph(word[i], ['#ff3a2a', '#b01010', '#500000'], null), 3 * slam, slam, 'center');   // the red ghost snapping in
+    drawPix(glyph(word[i], q > 0.3 ? ['#ffb0a0', '#e04030', '#601010'] : bone, '#000000'), 0, 0, 'center');
+    ctx.restore();
   });
-  text('P1: WASD · F attack · Q/E/R spells · G fusion · L-Shift dash      P2: Arrows · K attack · I/O/P spells · L fusion · R-Shift dash', VW / 2, 290, '#e8e2cf', 7);
-  text('↑↓ choose · ←→ rank · Enter fight · Esc back', VW / 2, 320, '#c9c1a8', 9);
+  // the hunger diamonds, pulled in last
+  if (!h.top) {
+    const n = h.need, gp = 7, x0 = x - (n - 1) * gp / 2;
+    for (let i = 0; i < n; i++) {
+      const start = DEVOUR.hold + word.length * 70 + i * 40, q = Math.max(0, Math.min(1, (age - start) / 420)); if (q >= 1) continue;
+      const bx = x0 + i * gp, by = y + 12, e = q * q, dx2 = bx + (h.cx - bx) * e, dy2 = by + (h.cy - by) * e, s2 = 1 - e;
+      const full = i < h.fed, fresh = i === h.fed - 1 && age < 400;
+      ctx.fillStyle = full ? (fresh ? '#ffffff' : '#d01818') : 'rgba(30,10,14,0.8)';
+      ctx.beginPath(); ctx.moveTo(dx2, dy2 - 3 * s2); ctx.lineTo(dx2 + 2.5 * s2, dy2); ctx.lineTo(dx2, dy2 + 3 * s2); ctx.lineTo(dx2 - 2.5 * s2, dy2); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = full ? '#ff6a4a' : 'rgba(180,40,40,0.7)'; ctx.lineWidth = 0.6; ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawHoleTexts(w, now) {
+  const L = (w.holeTexts || []).filter(h => now - h.t0 < HOLE_TEXT.life); w.holeTexts = L;
+  L.forEach((h, idx) => {
+    const age = now - h.t0, k = age / HOLE_TEXT.life, slam = Math.max(0, 1 - age / HOLE_TEXT.slam);
+    const fade = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4, rise = k < 0.55 ? 0 : (k - 0.55) * 26, shake = slam * 3 * Math.sin(age * 0.9);
+    const x = Math.round(h.x + shake), y = Math.round(h.y - rise - idx * 4 - 4 * (1 - Math.min(1, age / 200)));
+    ctx.save(); ctx.globalAlpha = fade;
+    if (h.kind !== 'rank') { drawDevoured(h, now, idx); ctx.restore(); return; }   // eaten by the hole, letter by letter
+    // a crimson rift tearing open beneath the words
+    const tear = Math.min(1, age / 260) * 38, ry = y + (h.kind === 'rank' ? 9 : 6);
+    const rg = ctx.createLinearGradient(x - tear, 0, x + tear, 0); rg.addColorStop(0, 'rgba(255,30,20,0)'); rg.addColorStop(0.5, 'rgba(255,60,40,0.95)'); rg.addColorStop(1, 'rgba(255,30,20,0)');
+    ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = rg; ctx.fillRect(x - tear, ry, tear * 2, 1);
+    ctx.fillStyle = 'rgba(255,40,20,0.25)'; ctx.fillRect(x - tear * 0.7, ry - 1, tear * 1.4, 3);
+    ctx.globalCompositeOperation = 'source-over';
+    const sz = (h.kind === 'rank' ? 7 : 7.5) * (1 + slam * 0.6), bone = ['#f6eee2', '#e2cfc0', '#9a6a60'];
+    if (h.kind === 'rank') {
+      // the new rank, huge in its colour, over a burst of darkness and a shock of red
+      const col = rankColor(h.rank, now), solid = col[0] === '#' ? col : rankSolid(h.rank), big = 16 * (1 + slam * 0.8);
+      ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = `rgba(255,40,30,${(1 - Math.min(1, age / 500)) * 0.8})`; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(x, y - 10, 10 + age * 0.08, 5 + age * 0.03, 0, 0, Math.PI * 2); ctx.stroke(); ctx.globalCompositeOperation = 'source-over';
+      if (slam > 0) drawPix(pixText(RANKS[h.rank], fontPx(big), 700, ['#ff2a1a', '#a00a0a', '#400000'], null), x + 3 * slam, y - 10, 'center');   // the red ghost
+      drawPix(pixText(RANKS[h.rank], fontPx(big), 700, ['#ffffff', solid, mixCol(solid, '#000000', 0.5)], '#000000'), x, y - 10, 'center');
+      spacedPix('ASCENDS', x, y + 3, sz, bone, '#000000', 2.5, 'center');
+    } else {
+      if (slam > 0) spacedPix('DEVOURED', x + 3 * slam, y + 1 * slam, sz, ['#ff3a2a', '#b01010', '#500000'], null, 2, 'center');   // the red ghost snapping back in
+      spacedPix('DEVOURED', x, y, sz, bone, '#000000', 2, 'center');
+      if (!h.top) {   // its hunger: a diamond per meal it needs, filled as it feeds, the newest flashing white
+        const n = h.need, gap = 7, x0 = x - (n - 1) * gap / 2;
+        for (let i = 0; i < n; i++) {
+          const dx = Math.round(x0 + i * gap), dy = y + 12, full = i < h.fed, fresh = i === h.fed - 1 && age < 400;
+          ctx.fillStyle = full ? (fresh ? '#ffffff' : '#d01818') : 'rgba(0,0,0,0.6)';
+          ctx.beginPath(); ctx.moveTo(dx, dy - 3); ctx.lineTo(dx + 2.5, dy); ctx.lineTo(dx, dy + 3); ctx.lineTo(dx - 2.5, dy); ctx.closePath(); ctx.fill();
+          ctx.strokeStyle = full ? '#ff6a4a' : 'rgba(180,40,40,0.6)'; ctx.lineWidth = 0.6; ctx.stroke();
+        }
+      }
+    }
+    // the end: the words crumble into ash, flakes peeling up off them
+    if (k > 0.55) {
+      const q = (k - 0.55) / 0.45;
+      for (let i = 0; i < 18; i++) {
+        const fx = x - 30 + (i * 37) % 60 + Math.sin(i * 2 + age / 200) * 3, fy = y - q * (10 + (i % 5) * 4) - (i % 3);
+        ctx.globalAlpha = fade * (0.4 + 0.6 * ((i * 7) % 3) / 2); ctx.fillStyle = i % 4 ? '#3a2a28' : '#c02010'; ctx.fillRect(Math.round(fx), Math.round(fy), 1, 1);
+      }
+    }
+    ctx.restore();
+  });
 }
 
-function dialogMenu(name, line, role) { return { type: 'dialog', name, line, role, t: 0, who: dialogSpeaker(name, role) }; }
-// the townsfolk you are talking to (the nearest one with that name or role), for the talk box's portrait
-function dialogSpeaker(name, role) {
-  const w = window.GAME && GAME.world, p = w && w.player; if (!w || !p) return null;
-  let best = null, bd = 90;
-  for (const a of w.actors) if (a.npc != null && D.npcs[a.npc] && (a.label === name || (role && a.role === role))) { const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; best = a; } }
+// THE DREAD: a black hole of S rank or higher is felt before it is seen. Within range of one (and more the
+// closer you stand, the higher its rank, the less time it has left), the world reacts: the colour drains out of
+// everything and it darkens toward a bruised red; darkness seeps in unevenly from the screen's edges, swelling and
+// receding.
+// The plate over the hole is drawn after all this, so it alone stays clean and bright. (holeDread → dread 0..1)
+const DREAD = { range: 620, min: 6 };
+let DREAD_BUF = null;
+function holeDread(w) {
+  if (!w || !w.caves || !w.player || w.cave) return { d: 0 };
+  let best = { d: 0 };
+  for (const c of w.caves) {
+    if (!c.open) continue;
+    const rank = caveRank(c); if (rank < DREAD.min) continue;
+    const dist = Math.hypot(c.x - w.player.x, c.y - w.player.y); if (dist > DREAD.range) continue;
+    const near = 1 - dist / DREAD.range, tier = rank >= 8 ? 1 : 0.65, urg = 1 - c.t / CAVE.life;
+    const d = Math.min(1, Math.pow(near, 0.7) * tier * (0.85 + 0.3 * urg));
+    if (d > best.d) best = { d, urg, c };
+  }
   return best;
 }
-// TALK PORTRAIT: the speaker in a little framed window at the left of the talk box, facing you, idling, softly lit
-function drawDialogPortrait(a, x, y, s, now) {
-  const g = ctx.createLinearGradient(0, y, 0, y + s); g.addColorStop(0, '#402a1b'); g.addColorStop(1, '#1a110b');
-  ctx.fillStyle = g; rrect(ctx, x, y, s, s, 5); ctx.fill();
-  const rg = ctx.createRadialGradient(x + s / 2, y + s * 0.55, 2, x + s / 2, y + s * 0.55, s * 0.6); rg.addColorStop(0, 'rgba(255,226,160,0.28)'); rg.addColorStop(1, 'rgba(255,226,160,0)');
-  ctx.fillStyle = rg; ctx.fillRect(x, y, s, s);
-  ctx.save(); rrect(ctx, x + 1, y + 1, s - 2, s - 2, 4); ctx.clip();
-  try {
-    const f = Object.assign(Object.create(Object.getPrototypeOf(a)), a, { dir: 2, anim: 'idle' }), seq = animSeq(f, 'idle'), e = seqFrame(seq, now, true, 1);
-    const k = 2.2; ctx.translate(Math.round(x + s / 2), Math.round(y + s - 6)); ctx.scale(k, k); ctx.imageSmoothingEnabled = false;
-    ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(0, 0, 8, 2.5, 0, 0, Math.PI * 2); ctx.fill();
-    drawBankFrame(D.npcs[a.npc], e, 0, 0);
-  } catch (err) {}
-  ctx.restore();
-  ctx.strokeStyle = '#e0b860'; ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, s - 1, s - 1, 5); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,240,200,0.25)'; ctx.lineWidth = 0.6; rrect(ctx, x + 2.5, y + 2.5, s - 5, s - 5, 4); ctx.stroke();
-}
-// THE WORDS ARRIVE GENTLY: a talk line appears letter by letter (DIALOG_CPS a second); the first Enter shows the rest at once
-const DIALOG_CPS = 55, dialogShown = m => Math.floor(m.t * DIALOG_CPS / 1000);
-function updateDialog(game, m, dt) {
-  m.t += dt;
-  if (dialogShown(m) < (m.line || '').length && m.t > 120 && hit(...KEYS_OK, 'Space')) { m.t = ((m.line || '').length + 1) * 1000 / DIALOG_CPS + 160; return; }   // (finish the line first)
-  if (m.t > 150 && hit(...KEYS_OK, 'Space')) {
-    if (m.pages && m.pages.length) { m.line = m.pages.shift(); m.t = 0; return; }   // more to say
-    game.closeMenu();
-    if (m.onDone) { m.onDone(); return; }
-    if (m.role === 'shop_gear' || m.role === 'shop_item' || m.role === 'shop_weapon' || m.role === 'shop_armor') game.openMenu(shopMenu(m.role));
-    else if (m.role === 'cards' || m.role === 'gear') { game.openMenu(inventoryMenu(game)); game.menu.tab = m.role === 'gear' ? 'bag' : 'cards'; }
-    else if (m.role === 'altar') game.openMenu(mergeMenu());
-    else if (m.role === 'arena') game.openMenu(arenaMenu());
-    else if (m.role === 'dojo') startDojoFight(game);
-    else if (m.role === 'style') game.openMenu(customMenu(game.profile.cls, game.profile));
-    else if (m.role === 'gacha') game.openMenu(gachaMenu());
-    else if (m.role === 'quest') game.openMenu(questMenu());
-    else if (m.role === 'inn' || m.role === 'heal') {
-      const p = game.world.player;
-      p.hp = p.maxHp; p.mp = p.maxMp; p.status = {}; const fed = healFeeds(game, 1);
-      if (m.role === 'heal') { p.buffAtk = 60000; game.toast(`Healed! +25% attack for 60 s${fedNote(fed)}`, '#8fffd0'); }
-      else { game.save(); game.toast(`Fully rested${fedNote(fed)} — progress saved`, '#ffe9a8'); }
-      game.world.rings.push({ x: p.x, y: p.y, r: 30, t: 0, col: m.role === 'heal' ? '#8fffd0' : '#ffe9a8' });
-    }
-  }
-  if (hit('Escape')) game.closeMenu();
-}
-// Zenonia 2's message window (assets/ui_dialog.png: stone panel, silver frame, filigree corners) drawn as a 9-slice
-const UI_DIALOG = img('assets/ui_dialog.png'), UI_TAB = img('assets/ui_tab.png');
-function nineSlice(im, sc, x, y, w, h, dst) {   // sc = source corner px, dst = corner size on screen
-  if (!im || !im.complete || !im.naturalWidth) { ctx.fillStyle = 'rgba(20,20,24,0.95)'; ctx.fillRect(x, y, w, h); return; }
-  const W = im.naturalWidth, H = im.naturalHeight, mw = W - 2 * sc, mh = H - 2 * sc;
-  const sx = [0, sc, W - sc], sw = [sc, mw, sc], dx = [x, x + dst, x + w - dst], dw = [dst, w - 2 * dst, dst];
-  const sy = [0, sc, H - sc], sh = [sc, mh, sc], dy = [y, y + dst, y + h - dst], dh = [dst, h - 2 * dst, dst];
-  ctx.save(); ctx.imageSmoothingEnabled = true;
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) ctx.drawImage(im, sx[c], sy[r], sw[c], sh[r], dx[c], dy[r], dw[c], dh[r]);
-  ctx.restore();
-}
-// KENNEY'S FANTASY BORDERS (CC0): a white 48x48 frame cut 3x3 (16px cells) and tinted per screen, its fine blocky lines
-// drawn at a whole-pixel scale so they sit on the game's pixel grid. opt: { top, bot } the tint, fill the window's colour.
-const KFRAME = { src: 'assets/ui_border_006.png', div: 'assets/ui_divider.png', cell: 16, scale: 1.5 }, KTINT = {};
-function kTint(src, top, bot) {
-  const key = `${src}|${top}|${bot}`; if (KTINT[key]) return KTINT[key];
-  const im = img(src); if (!im || !im.complete || !im.naturalWidth) return null;
-  const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; const g = c.getContext('2d');
-  g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-in'; const G = g.createLinearGradient(0, 0, 0, c.height); G.addColorStop(0, top); G.addColorStop(1, bot); g.fillStyle = G; g.fillRect(0, 0, c.width, c.height);
-  return (KTINT[key] = c);
-}
-// the inside of every game window (a screen can still ask for its own fill)
-let WIN_FILL = '#22160f';   // dark cocoa (the user's pick, 2026-11-06; it was purple-navy #141020)
-function kFrame(x, y, w, h, opt = {}) {
-  const top = opt.top || '#fff0b0', bot = opt.bot || '#c08a30', im = kTint(KFRAME.src, top, bot), dark = kTint(KFRAME.src, '#0a0810', '#0a0810');
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 8 * RES; ctx.shadowOffsetY = 2 * RES; ctx.fillStyle = opt.fill || WIN_FILL; ctx.fillRect(x + 4, y + 4, w - 8, h - 8); ctx.restore();
-  if (!im) return; const C = KFRAME.cell, D = C * KFRAME.scale, midW = w - D * 2, midH = h - D * 2;
-  const piece = (I, ox, oy) => {
-    const X = [x + ox, x + D + ox, x + w - D + ox], Y = [y + oy, y + D + oy, y + h - D + oy], DW = [D, midW, D], DH = [D, midH, D];
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) if (r !== 1 || c !== 1) ctx.drawImage(I, c * C, r * C, C, C, X[c], Y[r], DW[c], DH[r]);
+function drawDread(w, now) {
+  const D = holeDread(w); w.dread = D.d;
+  if (D.d <= 0.01) return;
+  const d = D.d, t = now / 1000;
+  ctx.save();
+  // the colour drains out of the world, and it darkens toward a bruised red — everywhere but the hole itself, which
+  // keeps its colour: a clear zone round it, the drain fading in over a few soft bands out from its edge
+  const drain = a => {
+    ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = `rgba(128,128,128,${0.75 * d * a})`; ctx.fillRect(0, 0, VW, VH);
+    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = `rgba(${Math.round(150 - 40 * d)},${Math.round(110 - 70 * d)},${Math.round(115 - 70 * d)},${0.55 * d * a})`; ctx.fillRect(0, 0, VW, VH);
+    ctx.globalCompositeOperation = 'source-over';
   };
-  ctx.save(); ctx.imageSmoothingEnabled = false; piece(dark, 1, 1); piece(im, 0, 0); ctx.restore();
-}
-function kDivider(cx, y, half, top, bot) {   // a pair of fading ornaments reaching out from a title
-  const im = kTint(KFRAME.div, top, bot); if (!im) return; const H = im.height * 1.5, W = im.width * 1.5 * 0.6;
-  ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, cx - half - W, y - H / 2, W, H); ctx.translate(cx + half + W, 0); ctx.scale(-1, 1); ctx.drawImage(im, 0, y - H / 2, W, H); ctx.restore();
-}
-// every game window: the Kenney frame, gold unless a screen asks for its own colours
-function zWindow(x, y, w, h, opt) { kFrame(x, y, w, h, opt); }
-// the HUD's art: 'Tiny RPG - Mana Soul GUI' by tiopalada (CC0). hudNine: a 96x96 sheet cut 3x3 at scale k; hudBar: a bar
-// frame stretched sideways, its ends kept whole.
-function hudNine(src, x, y, w, h, k) {
-  const im = img(src); if (!im || !im.complete || !im.naturalWidth) return false;
-  const C = 32, D = C * k, X = [x, x + D, x + w - D], Y = [y, y + D, y + h - D], W = [D, w - D * 2, D], H = [D, h - D * 2, D];
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) ctx.drawImage(im, c * C, r * C, C, C, X[c], Y[r], W[c], H[r]);
-  ctx.restore(); return true;
-}
-function hudBar(src, x, y, w, edge = 14) {
-  const im = img(src); if (!im || !im.complete || !im.naturalWidth) return;
-  const iw = im.naturalWidth, ih = im.naturalHeight;
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(im, 0, 0, edge, ih, x, y, edge, ih); ctx.drawImage(im, edge, 0, iw - edge * 2, ih, x + edge, y, w - edge * 2, ih); ctx.drawImage(im, iw - edge, 0, edge, ih, x + w - edge, y, edge, ih);
-  ctx.restore();
-}
-function zTab(x, y, w, h) { nineSlice(UI_TAB, 24, x, y, w, h, 12); }
-function drawDialog(game, m, now) {
-  zWindow(48, 250, 544, 96);
-  zTab(62, 238, Math.max(90, textW(m.name, 10) + 30), 22);
-  text(m.name, 77, 249.5, '#e8eef8', 10, 'left');
-  const pic = m.who && !m.who.away ? 72 : 0;   // (with the speaker's portrait, the words move over to make room)
-  if (pic) drawDialogPortrait(m.who, 62, 264, pic, now);
-  let left = dialogShown(m);   // (the lines are laid out whole, so words never jump from one row to the next as they appear)
-  wrap(m.line, 500 - pic, 10).forEach((ln, i) => { if (left <= 0) return; text(ln.slice(0, left), 70 + pic, 280 + i * 15, '#f0ece2', 10, 'left', false); left -= ln.length + 1; });
-  if (dialogShown(m) >= (m.line || '').length) text('▼', 572, 332 + Math.sin(now / 150) * 1.5, '#d8e0ee', 9);
-}
-
-// ---------------------------------------------------------------- title & class select
-function updateTitle(game, m) {
-  if (typeof netGuestBoot === 'function' && netGuestBoot(game)) return;   // reloaded into a host's world to join (net.js)
-  const k = navInput();
-  const has = !!game.saved;
-  // J4: the choices in order: NEW GAME, CONTINUE (with a hero), and the HEROES pill (2: the save slots, saveslots.js)
-  // (the great magic circle, titlecircle.js: SETTINGS, GUIDE and RANKING are 10, 11 and 12 in the list, and the buttons sit in new places)
-  const TCB = typeof TC === 'object' ? TC : null;
-  const L = [0].concat(has ? [1] : [], typeof slotsOpen === 'function' ? [2] : [], TCB ? [10, 11, 12] : []);
-  if (k.u || k.d) { const i = Math.max(0, L.indexOf(m.cur)); m.cur = L[(i + (k.d ? 1 : L.length - 1)) % L.length]; }
-  if (TCB && (k.l || k.r) && m.cur >= 10) m.cur = 10 + (m.cur - 10 + (k.r ? 1 : 2)) % 3;
-  else if (TCB && (k.l || k.r) && has && m.cur < 2) m.cur = 1 - m.cur;
-  if (!L.includes(m.cur)) m.cur = 0;
-  if (TCB) {
-    const B0 = tcBtnRect(game, 0); if (clicked(B0.x, B0.y, B0.w, B0.h)) { m.cur = 0; k.ok = true; }
-    if (has && clicked(TCB.btn[1].x, TCB.btn[1].y, TCB.btn[1].w, TCB.btn[1].h)) { m.cur = 1; k.ok = true; }
-    TCB.small.forEach((B, i) => { if (clicked(B.x, B.y, B.w, B.h)) { m.cur = 10 + i; k.ok = true; } });
-  } else {
-    if (clicked(240, 214, 160, 24)) { m.cur = 0; k.ok = true; }
-    if (has && clicked(240, 246, 160, 24)) { m.cur = 1; k.ok = true; }
+  const c = D.c, Z = w.zoom || ZOOM, cam = w.cam || { x: 0, y: 0 }, sc = 1 + caveRank(c) * 0.05;
+  const hx = (c.x - cam.x) * Z, hy = (c.y - holeLift(c) - cam.y) * Z, rx = 56 * sc * Z, ry = rx * 0.62, BANDS = 6, step = 0.16;
+  const ell = (k) => { ctx.moveTo(hx + rx * k, hy); ctx.ellipse(hx, hy, rx * k, ry * k, 0, 0, Math.PI * 2); };
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, VW, VH); ell(1 + BANDS * step); ctx.clip('evenodd'); drain(1); ctx.restore();   // outside the zone: the full drain
+  for (let i = 0; i < BANDS; i++) {   // the soft edge: bands from the hole outward, each draining a little more
+    ctx.save(); ctx.beginPath(); ell(1 + (i + 1) * step); ell(1 + i * step); ctx.clip('evenodd'); drain((i + 1) / (BANDS + 1)); ctx.restore();
   }
-  if (k.ok && m.cur >= 10 && TCB) { tcSmall(game, m.cur - 10); return; }
-  if (k.ok) {
-    if (m.cur === 2) { slotsOpen(game, m); return; }
-    // LIST2 item 11: CONTINUE takes a hero under a week old straight into the world (main.js goContinue), everyone else to the lobby
-    if (m.cur === 1 && has) { game.profile = game.saved; game.closeMenu(); if (typeof game.goContinue === 'function') game.goContinue(); else game.goHub(); }
-    else game.menu = { type: 'class', cur: 0 };
-  }
-}
-const TITLE_LOGO = { src: 'assets/title_logo.png', w: 336, h: 183, y: 4 };
-const TITLE_FAN = { x: 352, y: 332, r: 200, w: 64, h: 92, tilt: 0.29, n: 5 };   // one fan, all cards turning about the same point below the name (in the logo image's pixels), each laid over the one to its left
-// The title: the town behind a dusky vignette, slow light rays from above, a fan of cards behind a gold logo that
-// catches a sweep of light, motes drifting up, the saved hero on a glowing stone, and ornate buttons.
-function drawTitle(game, m, now) {
-  // (the great magic circle, js/titlecircle.js, 2026-11-27: when it's loaded it draws the whole title screen; below is the old one)
-  if (typeof tcDraw === 'function') return tcDraw(game, m, now);
-  // vignette and a deep blue-violet wash, darker at the edges and the foot
-  const vg = ctx.createRadialGradient(VW / 2, VH * 0.42, 60, VW / 2, VH * 0.45, VW * 0.7);
-  vg.addColorStop(0, 'rgba(30,20,13,0.5)'); vg.addColorStop(1, 'rgba(4,2,12,0.92)');
-  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH); ctx.fillStyle = 'rgba(6,3,14,0.82)'; ctx.fillRect(0, 0, VW, VH);   // nearly black, so the logo stands out as in its design
-  const fg = ctx.createLinearGradient(0, VH * 0.55, 0, VH); fg.addColorStop(0, 'rgba(4,2,12,0)'); fg.addColorStop(1, 'rgba(4,2,12,0.8)');
-  ctx.fillStyle = fg; ctx.fillRect(0, VH * 0.55, VW, VH * 0.45);
-  // light rays from above
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 7; i++) {
-    const x = VW * (0.12 + i * 0.13) + Math.sin(now / 3000 + i) * 18, w = 26 + 14 * Math.sin(now / 1700 + i * 2);
-    const g = ctx.createLinearGradient(0, 0, 0, VH * 0.8); g.addColorStop(0, `rgba(255,220,150,${0.12 + 0.05 * Math.sin(now / 900 + i)})`); g.addColorStop(1, 'rgba(255,220,150,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - w / 2, 0); ctx.lineTo(x + w / 2, 0); ctx.lineTo(x + w * 1.6 + 30, VH * 0.8); ctx.lineTo(x - w * 0.4 + 30, VH * 0.8); ctx.fill();
-  }
-  // motes drifting up
-  for (let i = 0; i < 46; i++) { const k = ((now / (5000 + (i % 7) * 900)) + i * 0.137) % 1, x = (i * 131.7 + Math.sin(now / 1400 + i) * 14) % VW, y = VH - k * (VH + 20);
-    ctx.globalAlpha = Math.sin(k * Math.PI) * 0.8; ctx.fillStyle = i % 4 ? '#ffe9a8' : '#bfe0ff'; ctx.fillRect(x, y, i % 5 ? 1.5 : 2.5, i % 5 ? 1.5 : 2.5); }
-  ctx.restore();
-  // the logo (assets/title_logo.png, the player's own Gemini design): golden wings and a fan of cards behind ZENONIA in gold, ゼノニア slashed across it in red,
-  // CARD HUNTERS beneath; a warm glow breathing behind it and a light sweeping over it now and then
-  const cx = VW / 2, LG = TITLE_LOGO, li = img(LG.src);
-  ctx.save(); ctx.globalCompositeOperation = 'lighter'; const lg = ctx.createRadialGradient(cx, LG.y + LG.h * 0.55, 10, cx, LG.y + LG.h * 0.55, 190); lg.addColorStop(0, `rgba(255,190,90,${0.22 + 0.06 * Math.sin(now / 700)})`); lg.addColorStop(1, 'rgba(255,120,40,0)'); ctx.fillStyle = lg; ctx.fillRect(cx - 200, LG.y, 400, LG.h); ctx.restore();
-  // the fan of cards behind the name: the game's own card backs, the Z card, where the design drew its cards
-  LG.cards = () => { if (typeof drawCardBack === 'function') { const F = TITLE_FAN, k = LG.w / 707, w = F.w * k, h = F.h * k; for (let i = 0; i < F.n; i++) { const t = (i - (F.n - 1) / 2) * F.tilt; ctx.save(); ctx.translate(cx - LG.w / 2 + F.x * k, LG.y + F.y * k); ctx.rotate(t); ctx.translate(0, -F.r * k); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 5 * RES; drawCardBack(-w / 2, -h / 2, w, h, now); ctx.restore(); } } };
-  if (li && li.complete && li.naturalWidth) {
-    ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; LG.cards(); ctx.drawImage(li, cx - LG.w / 2, LG.y, LG.w, LG.h);   // the cards first, so the wings and the name lie over them
-    const k2 = (now % 5200) / 1600; if (k2 < 1) {   // the sweep of light, masked to the logo's own shape (filled as a plain rectangle it showed as a glowing box)
-      const S = 2, oc = TITLE_LOGO.sweep || (TITLE_LOGO.sweep = document.createElement('canvas')), g = oc.getContext('2d'); oc.width = LG.w * S; oc.height = LG.h * S;
-      const bx = (k2 * 1.5 - 0.25) * LG.w * S, band = g.createLinearGradient(bx - 40 * S, 0, bx + 40 * S, 0);
-      band.addColorStop(0, 'rgba(255,240,200,0)'); band.addColorStop(0.5, 'rgba(255,240,200,0.3)'); band.addColorStop(1, 'rgba(255,240,200,0)');
-      g.fillStyle = band; g.fillRect(0, 0, oc.width, oc.height); g.globalCompositeOperation = 'destination-in'; g.drawImage(li, 0, 0, oc.width, oc.height);
-      ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(oc, cx - LG.w / 2, LG.y, LG.w, LG.h);
-    }
-    ctx.restore();
-  }
-  // the saved hero, on a glowing stone at the left
-  if (game.saved) {
-    const hx = 112, hy = 268;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; const hg = ctx.createRadialGradient(hx, hy, 2, hx, hy, 46); hg.addColorStop(0, 'rgba(255,214,120,0.5)'); hg.addColorStop(1, 'rgba(255,180,80,0)');
-    ctx.fillStyle = hg; ctx.beginPath(); ctx.ellipse(hx, hy, 46, 16, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-    ctx.fillStyle = '#48301e'; ctx.beginPath(); ctx.ellipse(hx, hy + 2, 26, 8, 0, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#7a7490'; ctx.beginPath(); ctx.ellipse(hx, hy, 24, 6.5, 0, 0, Math.PI * 2); ctx.fill();
-    try { drawPlayerPreview(game.saved.cls, game.saved.look || {}, 3, 'idle', 2, hx, hy, 2.4, now); } catch (e) {}
-    text(`${(game.saved.look && game.saved.look.name) || 'Hero'}${game.saved.look && game.saved.look.title ? ' ' + game.saved.look.title : ''}`, hx, hy + 18, '#fff4e0', 8);
-    text(`Lv ${game.saved.lv || 1} ${className(game.saved.cls)}`, hx, hy + 29, '#e8be64', 7);
-  }
-  // ornate buttons
-  const opts = game.saved ? ['New Game', 'Continue'] : ['New Game'];
-  opts.forEach((o, i) => {
-    const on = m.cur === i, bx = cx - 80, by = 214 + i * 32, bw = 160, bh = 24;
-    ctx.save(); ctx.shadowColor = on ? '#ffd25a' : 'rgba(0,0,0,0.7)'; ctx.shadowBlur = (on ? 10 : 4) * RES;
-    const g = ctx.createLinearGradient(0, by, 0, by + bh); g.addColorStop(0, on ? '#6a4a1a' : '#402a1b'); g.addColorStop(0.55, on ? '#3a2408' : '#281a11'); g.addColorStop(1, '#0c0814');
-    ctx.fillStyle = g; rrect(ctx, bx, by, bw, bh, 6); ctx.fill(); ctx.restore();
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(bx + 6, by + 1.8); ctx.lineTo(bx + bw - 6, by + 1.8); ctx.stroke();
-    ctx.strokeStyle = goldFrameGrad(by, bh); ctx.lineWidth = 1.3; rrect(ctx, bx + 0.6, by + 0.6, bw - 1.2, bh - 1.2, 6); ctx.stroke();
-    if (on) for (const dx of [-12, bw + 12]) { ctx.fillStyle = '#ffd25a'; const ax = bx + dx, ay = by + bh / 2, s = dx < 0 ? 1 : -1; ctx.beginPath(); ctx.moveTo(ax, ay - 4); ctx.lineTo(ax + 6 * s, ay); ctx.lineTo(ax, ay + 4); ctx.fill(); }
-    text(o.toUpperCase(), cx, by + bh / 2 + 0.4, on ? '#ffe9a8' : '#d8d0c0', 10);
-  });
-  if (game.saved) text(`${game.saved.cards.length} cards · ${game.saved.stats.kills} kills`, cx, 286, '#9a917c', 7.5);
-  text('Built from the original Zenonia sprites (Gamevil, 2009) — fan project, not for distribution', VW / 2, 346, '#6a6352', 7);
-  if (typeof GAME_VERSION !== 'undefined') text(`v${GAME_VERSION}`, VW - 8, 346, '#8a7a5a', 7, 'right');   // (credits.js)
-}
-// Draw a player preview (body + glowing weapon + fx) for class/look at (x, y) feet position.
-function drawPlayerPreview(cls, look, wlook, anim, dir, x, y, scale, now, center = false) {
-  const B = playerBanks(cls, look, wlook);
-  const seq = (B.anims[anim] || B.anims.idle)[dir];
-  const e = seqFrame(seq, now, true); if (B.body && B.body.den) { scale = denFit(B.body, scale); DENS.crisp = true; }   // (a finely drawn hero keeps his pixels sharp: core.js)
-  if (center && e) { const r = B.body.frames[e[0]]; if (r) x -= (e[2] + r[4] + r[2] / 2) * scale; }   // centre the body (not its weapon) on x
-  ctx.save(); ctx.translate(x, y); ctx.scale(scale, scale);
-  if (B.aura) drawAura(0, 0, B.aura, now);
-  if (B.focus && dir === 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // (facing away: behind him)
-  const order = (weaponBehind(cls, dir, anim, e && e[0]) ? [B.weapon, B.body, B.fx] : [B.body, B.weapon, B.fx]).filter(Boolean);
-  for (const b of order) {
-    if (b === B.weapon && B.glow) { ctx.save(); ctx.filter = B.glow; drawBankFrame(b, e, 0, 0); ctx.restore(); }
-    else drawBankFrame(b, b === B.fx ? fxEntry(e) : e, 0, 0);
-  }
-  if (B.focus && dir !== 0) { const [fx, fy] = focusHand(dir); drawHeldFocus(B, fx, fy, false, now); }   // the orb / tome held in the hand
-  ctx.restore(); DENS.crisp = false;
-}
-
-// Choose your hero: the chosen hero stands large in a spotlight on the left (turning through its facings, on a
-// glowing stone, with its name in gold, its blurb and stat bars), the roster of portrait cards on the right.
-const CLS_COLS = 4, CLS_CW = 76, CLS_CH = 68, CLS_X0 = 316, CLS_Y0 = 52;   // (four rows of four fit above the hint line)
-const clsCell = i => ({ x: CLS_X0 + (i % CLS_COLS) * (CLS_CW + 4), y: CLS_Y0 + Math.floor(i / CLS_COLS) * (CLS_CH + 4), w: CLS_CW, h: CLS_CH });
-function updateClass(game, m) {
-  // (the roster lists only the heroes still offered, CLASS_PICKS; m.cur stays a class index)
-  const k = navInput(), L = CLASS_PICKS(), n = L.length; let pos = Math.max(0, L.indexOf(m.cur));
-  if (k.l) pos = (pos + n - 1) % n;
-  if (k.r) pos = (pos + 1) % n;
-  if (k.u) pos = (pos + n - CLS_COLS) % n;
-  if (k.d) pos = (pos + CLS_COLS) % n;
-  m.cur = L[pos];
-  for (let j = 0; j < n; j++) { const C = clsCell(j); if (clicked(C.x, C.y, C.w, C.h)) { if (m.cur === L[j]) k.ok = true; m.cur = L[j]; } }
-  if (clicked(70, 300, 160, 24)) k.ok = true;
-  if (k.back) game.menu = { type: 'title', cur: game.saved ? 1 : 0 };   // (back to the title with CONTINUE picked)
-  if (k.ok) {
-    if (game.saved && !m.sure) { m.sure = true; return; }   // (the warning box in drawClass asks first)
-    // ONBOARDING 5: a short name-and-START step first (firstday.js); "Customize look" there opens this full editor
-    // (2026-12-26, the 30 minute list R3: play before naming. The partners come at once; NAME & LOOK there opens that step)
-    if (typeof fdQuickMenu === 'function' && typeof nameTick === 'function') { const q = fdQuickMenu(game, m.cur); q.random = true; q.fdCur = 1; game.menu = fdStarterMenu(q); } else game.menu = typeof fdQuickMenu === 'function' ? fdQuickMenu(game, m.cur) : customMenu(m.cur, null);
-  }
-}
-function drawClass(game, m, now) {
-  // backdrop: dark wash, slow light rays, motes
-  const vg = ctx.createRadialGradient(VW * 0.25, VH * 0.55, 30, VW / 2, VH / 2, VW * 0.75);
-  vg.addColorStop(0, 'rgba(48,32,20,0.78)'); vg.addColorStop(1, 'rgba(4,2,12,0.96)');
+  // a vignette closing in
+  const r0 = VH * (0.62 - 0.22 * d), vg = ctx.createRadialGradient(VW / 2, VH / 2, r0, VW / 2, VH / 2, VW * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, `rgba(0,0,0,${0.85 * d})`);
   ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 4; i++) { const x = 60 + i * 50 + Math.sin(now / 2500 + i) * 10, g = ctx.createLinearGradient(0, 0, 0, VH);
-    g.addColorStop(0, `rgba(255,214,140,${0.1 + 0.04 * Math.sin(now / 800 + i)})`); g.addColorStop(1, 'rgba(255,214,140,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + 26, 0); ctx.lineTo(x + 70, VH); ctx.lineTo(x + 30, VH); ctx.fill(); }
-  for (let i = 0; i < 30; i++) { const k = ((now / (6000 + (i % 5) * 900)) + i * 0.21) % 1; ctx.globalAlpha = Math.sin(k * Math.PI) * 0.7; ctx.fillStyle = '#ffe9a8'; ctx.fillRect((i * 97) % VW, VH - k * VH, 1.5, 1.5); }
+  // darkness seeping in unevenly from the edges: soft black pools that swell and recede on slow, separate rhythms,
+  // painted small and stretched smooth over the screen, so it has no shapes, only a creeping, breathing edge
+  const B = DREAD_BUF || (DREAD_BUF = document.createElement('canvas')); B.width = 96; B.height = 54;
+  const g = B.getContext('2d'); g.clearRect(0, 0, 96, 54);
+  const n = 16;
+  for (let i = 0; i < n; i++) {
+    const u = (i + 0.5) / n, per = i % 4, slow = Math.sin(t * (0.23 + (i % 5) * 0.07) + i * 2.7), slow2 = Math.sin(t * 0.13 + i * 1.3);
+    const pos = per === 0 ? [u * 96, 0] : per === 1 ? [96, u * 54] : per === 2 ? [u * 96, 54] : [0, u * 54];
+    const r = (6 + 20 * d) * (0.3 + 0.7 * (slow + 1) / 2) * (i % 3 === 0 ? 1.45 : i % 3 === 1 ? 0.75 : 1);   // very uneven: some pools reach far in, some barely show
+    const inward = (i % 3 === 0 ? 4 : -3) * (0.5 + 0.5 * slow2), x = pos[0] + slow2 * 8 * (per % 2 ? 0 : 1) + (per === 1 ? -inward : per === 3 ? inward : 0), y = pos[1] + slow2 * 5 * (per % 2 ? 1 : 0) + (per === 0 ? inward : per === 2 ? -inward : 0);
+    const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(0,0,0,${0.9 * d})`); gr.addColorStop(0.55, `rgba(4,0,3,${0.55 * d})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(B, 0, 0, 96, 54, 0, 0, VW, VH);
   ctx.restore();
-  goldTitle('CHOOSE YOUR HERO', VW / 2, 24, 16, now);
-  const C = CLASSES[m.cur], cx = 150, cy = 214;
-  // the spotlight
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  const sg = ctx.createRadialGradient(cx, cy - 40, 10, cx, cy, 120); sg.addColorStop(0, 'rgba(255,220,150,0.28)'); sg.addColorStop(1, 'rgba(255,200,120,0)');
-  ctx.fillStyle = sg; ctx.fillRect(cx - 130, cy - 160, 260, 200);
-  const pg = ctx.createRadialGradient(cx, cy, 2, cx, cy, 60); pg.addColorStop(0, C.z2 ? 'rgba(140,200,255,0.55)' : 'rgba(255,214,120,0.55)'); pg.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = pg; ctx.beginPath(); ctx.ellipse(cx, cy, 60, 18, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
-  ctx.fillStyle = '#382518'; ctx.beginPath(); ctx.ellipse(cx, cy + 3, 40, 11, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#6a6488'; ctx.beginPath(); ctx.ellipse(cx, cy, 38, 9, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#d8a850'; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(cx, cy, 38, 9, 0, 0, Math.PI * 2); ctx.stroke();
-  const dir = [2, 1, 0, 3][Math.floor(now / 1500) % 4];
-  drawPlayerPreview(m.cur, null, 3, 'idle', dir, cx, cy, 4.2, now, true);
-  goldTitle(C.name.toUpperCase(), cx, 52, 15, now);
-  text(C.title || ({ melee: 'Warrior', mage: 'Caster', summoner: 'Summoner', fist: 'Brawler' }[C.style] || ''), cx, 68, '#8fd0ff', 8);
-  // blurb and stat bars under the stone
-  wrap(C.blurb, 230, 7).slice(0, 2).forEach((ln, j) => text(ln, cx, 236 + j * 10, '#d8d0c0', 7, 'center', false));
-  // living stat bars: they slide to the new hero's values (numbers counting along), a light runs along them, and the
-  // part a switch gained flashes green, the part it lost red
-  const bars = [['hp', 'HP', C.hp, 170, '#ff6a6a'], ['mp', 'MP', C.mp, 170, '#6aa8ff'], ['atk', 'ATK', C.atk, 12, '#ffb84a'], ['spd', 'SPD', C.spd, 90, '#8fff8a']];
-  m.bv = m.bv || {}; m.bprev = m.bprev || {};
-  if (m.lastCur !== m.cur) { for (const [k] of bars) m.bprev[k] = m.bv[k] != null ? m.bv[k] : 0; m.lastCur = m.cur; m.bt = now; }
-  bars.forEach(([k, lbl, v, mx, col], j) => { const y = 262 + j * 9, bx = 66, W2 = 140;
-    const cur = m.bv[k] = m.bv[k] == null ? 0 : m.bv[k] + (v - m.bv[k]) * 0.14, f = Math.min(1, cur / mx), from = Math.min(1, (m.bprev[k] || 0) / mx), tgt = Math.min(1, v / mx);
-    text(lbl, bx, y, '#c9c1a8', 6.5, 'left');
-    ctx.fillStyle = 'rgba(0,0,0,0.55)'; rrect(ctx, bx + 26, y - 3.5, W2, 7, 3); ctx.fill();
-    const flashK = Math.max(0, 1 - (now - (m.bt || 0)) / 900);
-    if (flashK > 0 && Math.abs(tgt - from) > 0.01) { ctx.fillStyle = tgt > from ? `rgba(120,255,140,${0.6 * flashK})` : `rgba(255,90,90,${0.6 * flashK})`; ctx.fillRect(bx + 26 + W2 * Math.min(from, tgt), y - 3.5, W2 * Math.abs(tgt - from), 7); }
-    const g = ctx.createLinearGradient(bx + 26, 0, bx + 26 + W2, 0); g.addColorStop(0, col); g.addColorStop(1, '#ffffff');
-    ctx.fillStyle = g; rrect(ctx, bx + 26, y - 3.5, Math.max(2, W2 * f), 7, 3); ctx.fill();
-    ctx.save(); ctx.beginPath(); rrect(ctx, bx + 26, y - 3.5, Math.max(2, W2 * f), 7, 3); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
-    const sx = bx + 26 + ((now / 1400 + j * 0.2) % 1.3) * W2 - 20, sh = ctx.createLinearGradient(sx, 0, sx + 20, 0);
-    sh.addColorStop(0, 'rgba(255,255,255,0)'); sh.addColorStop(0.5, 'rgba(255,255,255,0.55)'); sh.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = sh; ctx.fillRect(sx, y - 3.5, 20, 7); ctx.restore();
-    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(bx + 28, y - 3, Math.max(0, W2 * f - 4), 1);
-    text(String(Math.round(cur)), bx + 174, y, '#fff4e0', 6.5, 'left'); });
-  // the pick button
-  const B = { x: 70, y: 300, w: 160, h: 24 };
-  ctx.save(); ctx.shadowColor = '#ffd25a'; ctx.shadowBlur = (6 + 3 * Math.sin(now / 300)) * RES;
-  const bg = ctx.createLinearGradient(0, B.y, 0, B.y + B.h); bg.addColorStop(0, '#6a4a1a'); bg.addColorStop(0.55, '#3a2408'); bg.addColorStop(1, '#0c0814');
-  ctx.fillStyle = bg; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = goldFrameGrad(B.y, B.h); ctx.lineWidth = 1.3; rrect(ctx, B.x + 0.6, B.y + 0.6, B.w - 1.2, B.h - 1.2, 6); ctx.stroke();
-  text(m.sure ? 'OVERWRITE SAVE? (Enter)' : 'CHOOSE  ▸', B.x + B.w / 2, B.y + B.h / 2 + 0.4, m.sure ? '#ff9a8a' : '#ffe9a8', 9);
-  // the roster
-  CLASS_PICKS().forEach((i, j) => {
-    const K = CLASSES[i], R = clsCell(j), on = m.cur === i, hx = R.x + R.w / 2;
-    ctx.save(); ctx.shadowColor = on ? '#ffd25a' : 'rgba(0,0,0,0.6)'; ctx.shadowBlur = (on ? 9 : 3) * RES;
-    const g = ctx.createLinearGradient(0, R.y, 0, R.y + R.h); g.addColorStop(0, on ? '#4a3418' : K.z2 ? '#3c2819' : '#382518'); g.addColorStop(1, '#0c0814');
-    ctx.fillStyle = g; rrect(ctx, R.x, R.y, R.w, R.h, 6); ctx.fill(); ctx.restore();
-    ctx.strokeStyle = on ? goldFrameGrad(R.y, R.h) : K.z2 ? '#4a6a8a' : '#5a5040'; ctx.lineWidth = on ? 1.6 : 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 6); ctx.stroke();
-    ctx.save(); ctx.beginPath(); rrect(ctx, R.x + 2, R.y + 2, R.w - 4, R.h - 22, 5); ctx.clip();
-    drawPlayerPreview(i, null, on ? 3 : 0, 'idle', 2, hx, R.y + R.h - 24, 1.5, on ? now : 0);
+}
+// THE PAINTED PLATES (assets/hole_plate_*.png, cut from the user's artwork): one frame per tier of dread, each with
+// its gem socket (centre found from the socket's dark interior), title window and timer groove measured in the
+// art's own pixels; the game lays the rank gem, the
+// name, the seconds and the draining bar into them. Until the art has loaded, the drawn plate below stands in.
+const HOLE_PLATE_ART = [
+  { src: 'assets/hole_plate_black.png',      gem: [91, 82, 50],  title: [255, 19, 544, 52],  bar: [262, 122, 537, 137] },
+  { src: 'assets/hole_plate_rift.png',       gem: [89, 82, 50],  title: [255, 17, 540, 49],  bar: [260, 124, 535, 139] },
+  { src: 'assets/hole_plate_maw.png',        gem: [94, 97, 52],  title: [257, 31, 548, 62],  bar: [245, 136, 547, 153] },
+  { src: 'assets/hole_plate_worldeater.png', gem: [147, 90, 50], title: [305, 24, 600, 63],  bar: [312, 125, 598, 142] },
+];
+const HOLE_PLATE_SCALE = 0.15;   // art pixels → world pixels (about the width of the hole's disk)
+function drawHolePlateArt(cx, ty, rank, secs, now, left) {
+  const D = dreadOf(rank), lvl = HOLE_DREAD.indexOf(D), A = HOLE_PLATE_ART[lvl], im = img(A.src);
+  if (!im || !im.complete || !im.naturalWidth) return false;
+  const S = HOLE_PLATE_SCALE, w = im.naturalWidth * S, h = im.naturalHeight * S, x0 = Math.round(cx - w / 2), y0 = Math.round(ty - h / 2);
+  const col = rankColor(rank, now), solid = col[0] === '#' ? col : rankSolid(rank), k = Math.max(0, Math.min(1, left)), glow = D.glow || solid;
+  const breath = lvl >= 2 ? 0.5 + 0.5 * Math.sin(now / (lvl >= 3 ? 1500 : 900)) : 0.5 + 0.5 * Math.sin(now / 420);
+  const R = (r4) => [x0 + r4[0] * S, y0 + r4[1] * S, (r4[2] - r4[0]) * S, (r4[3] - r4[1]) * S];
+  ctx.save();
+  // its shadow on the ground below, and a glow of its tier round it
+  // (2026-12-22, ERFDP8: the plate's picture with its shadow or glow is a kept picture, holePic; the grave plates' breathing glow
+  // in steps of 1/16, so it is made at most 17 times. It was a blur and a high-quality shrink of the big art every frame.)
+  const shC = lvl ? glow : 'rgba(0,0,0,0.7)', shB = (lvl >= 2 ? 4 + 8 * Math.round(breath * 16) / 16 : 5) * RES, shY = lvl ? 0 : 2 * RES;
+  const plate = () => { ctx.shadowColor = shC; ctx.shadowBlur = shB; ctx.shadowOffsetY = shY; ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(im, x0, y0, w, h); };
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';   // (left on for the plate's lettering after it, as before)
+  if (!holePic(`plate|${A.src}|${shC}|${shB}|${shY}|${x0}|${y0}|${w}|${h}`, x0, y0, w, h, Math.ceil(shB * 1.5 + shY + 2), ctx.globalCompositeOperation, plate)) plate();
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+  // a glint travelling along the frame
+  { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const gx = x0 + w * (0.15 + 0.7 * ((now / 4200) % 1)), sg = ctx.createLinearGradient(gx - 10, 0, gx + 10, 0);
+    sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, `rgba(255,240,220,${lvl >= 2 ? 0.25 : 0.4})`); sg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sg; ctx.fillRect(gx - 10, y0 + 2, 20, 1.5); ctx.restore(); }
+  // the title window: the name, and the seconds left
+  const [tx, tyy, tw, th] = R(A.title), mid = tyy + th / 2 + 0.5;
+  if (lvl >= 2) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(160,10,10,${0.08 + 0.12 * breath})`; ctx.fillRect(tx + 2, tyy + 1, tw - 4, th - 2); ctx.restore(); }   // the window smoulders
+  // the name, centred in the window and set as large (and as wide apart) as fits
+  const ts = S / 0.24;   // text scales with the plate
+  let fs = 7.2 * ts, gap = (lvl >= 2 ? (lvl >= 3 ? 1.6 : 1) : 0.4) * ts; const fitW = (f, g) => [...D.name].reduce((a2, ch) => a2 + textW(ch, f), 0) + g * (D.name.length - 1);
+  while (fs > 4 && fitW(fs, gap) > tw - 5 * ts) { if (gap > 0.3) gap -= 0.2; else fs -= 0.2; }
+  spacedPix(D.name, tx + tw / 2, mid + 1, fs, ['#000000', '#000000', '#000000'], null, gap, 'center'); spacedPix(D.name, tx + tw / 2, mid, fs, D.title, D.edge, gap, 'center');
+  // the seconds left, in the open band on the right of the plate (between the window and the groove)
+  const [bx0, by0, bw0] = R(A.bar), sy = (mid + by0) / 2 + 1, sxR = Math.min(x0 + w - 10 * ts - (lvl >= 3 ? 26 * ts : 0), bx0 + bw0 + 22 * ts);
+  text(`${secs}s`, sxR, sy, secs <= 15 ? '#ff6a5a' : lvl >= 2 ? '#e0d0c8' : '#f4ecf8', Math.max(4.6, 7 * ts), 'right');
+  // the timer groove: the bar draining, glossy, a spark at its end on the calmer ones
+  const [bx, by, bw, bh] = R(A.bar), barCol = lvl >= 2 ? (lvl >= 3 ? '#b01408' : '#d02a1a') : solid;
+  if (k > 0) {
+    ctx.save(); rrect(ctx, bx + 1, by + 0.8, (bw - 2) * k, bh - 1.6, (bh - 1.6) / 2); ctx.clip();
+    const bar = ctx.createLinearGradient(0, by, 0, by + bh); bar.addColorStop(0, mixCol(barCol, '#ffffff', 0.45)); bar.addColorStop(0.5, barCol); bar.addColorStop(1, mixCol(barCol, '#000000', 0.4));
+    ctx.fillStyle = bar; ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(bx, by + 1, bw, Math.max(0.8, bh * 0.25));
     ctx.restore();
-    text(K.name, hx, R.y + R.h - 14, on ? '#ffe9a8' : '#e8e2cf', 7.5);
-    if (K.title) text(K.title, hx, R.y + R.h - 5, K.z2 ? '#8fd0ff' : '#c9b89a', 5.8);
-  });
-  text('Zenonia heroes, the Zenonia 2 heroes (blue) and more · ←→↑↓ choose · Enter pick · Esc back', VW / 2, 346, '#9a917c', 7);
-  if (m.sure && game.saved) {   // a new hero REPLACES the saved one: say so plainly, not just in a passing toast
-    const S = game.saved, who = (S.look && S.look.name) || 'your hero', x = VW / 2 - 170, y = 132;
-    ctx.fillStyle = 'rgba(40,8,10,0.95)'; rrect(ctx, x, y, 340, 70, 8); ctx.fill(); ctx.strokeStyle = '#ff6a5a'; ctx.lineWidth = 1.5; rrect(ctx, x + 0.75, y + 0.75, 338.5, 68.5, 8); ctx.stroke();
-    text('START A NEW GAME?', VW / 2, y + 14, '#ffb0a0', 11);
-    text(`This REPLACES ${who} (Lv ${S.lv || 1}, ${(S.gold || 0).toLocaleString()} G) for good.`, VW / 2, y + 34, '#ffe9a8', 8);
-    text('Enter: yes, replace them  ·  Esc: no, go back', VW / 2, y + 52, '#ff9a8a', 8);
+    if (lvl < 2) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.shadowColor = barCol; ctx.shadowBlur = 5 * RES; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(bx + 1 + (bw - 2) * k, by + bh / 2, 1.3 + breath * 0.8, 0, Math.PI * 2); ctx.fill(); ctx.restore(); }
   }
-}
-
-// ---------------------------------------------------------------- customization (new game, or the town Stylist)
-// Name and title, who you look like (charmake.js), hair / outfit / skin colour or that character's head and colours, a weapon glow and
-// an aura; Randomize rolls a whole new look.
-function customMenu(cls, profile) {
-  const C = CLASSES[cls], lk = profile && profile.look || {};
-  const ch = lk.char || {}, out = { type: 'custom', cls, edit: !!profile, row: 0, dirT: 0, char: ch.id || null, head: ch.head || null,
-    name: lk.name || (C.chef ? 'Chef Daddy' : 'Hero'), title: lk.title || '', hair: lk.hair || C.hair, outfit: lk.outfit || C.outfit,
-    skin: lk.skin || 'orig', wglow: lk.wglow || 'none', aura: lk.aura || 'none', wart: lk.wart != null ? lk.wart : null };
-  charBins(out).forEach((b, i) => { out['c' + i] = (ch.paint || {})[b.bin] || 'orig'; });
-  // part colours (heroparts.js): saved ones, or for a look made before parts, its old hair / outfit / skin carried over
-  const P = ch.parts || (ch.id || C.sheet ? {} : { hair: lk.hair || C.hair, pants: lk.outfit || C.outfit, outfit: lk.outfit || C.outfit, skin: lk.skin });   // (Chef Daddy's own sheet never took those colours)
-  for (const p in HERO_PART_NAMES) out['p_' + p] = P[p] && heroPartSet(p)[P[p]] ? P[p] : 'orig';
-  out.startKey = customLookKey(lookOf(out));   // (the Now figure: what you wore when the Stylist opened)
-  return out;
-}
-// the colour rows: a hero body's parts (heroparts.js: its own and its head's), else the older rows (colours by hue for a
-// villager or monster costume, hair / outfit / skin for a class with no part table)
-const customBodyId = m => m.char || classBodyId(m.cls);
-function customPartRows(m) { const have = new Set([...heroPartsOf(customBodyId(m)), ...heroPartsOf(m.head)]); return Object.keys(HERO_PART_NAMES).filter(p => have.has(p)).map(p => 'p_' + p); }
-const customColourRows = m => { const P = customPartRows(m); return P.length ? P : m.char ? charBins(m).map((_, i) => 'c' + i) : ['hair', 'outfit', 'skin']; };
-// (2026-11-20, the user: "remove head and body from character create menu") a new hero wears the class's own body and head;
-// the Body and Head rows stay only at the Stylist (m.edit), so a saved hero keeps and can still change theirs
-const customRows = m => ['name', 'title', ...(m.edit ? ['char', 'head'] : []), ...customColourRows(m), 'wglow', 'aura', ...(m.edit && typeof weaponLookOk === 'function' && weaponLookOk(m.cls) ? ['wart'] : []), ...(m.edit ? ['wardrobe'] : []), 'done'];   // (Wardrobe: the Stylist only, three saved looks) (hero parts creator, charmake.js: a body and a head from the full heroes, then that body's own colours; the class look keeps hair / outfit / skin)
-const CUSTOM_LABEL = { wart: 'Weapon look', wardrobe: 'Wardrobe', name: 'Name', title: 'Title', char: 'Body', head: 'Head', hair: 'Hair', outfit: 'Outfit', skin: 'Skin', wglow: 'Weapon glow', aura: 'Aura' };
-const CUSTOM_SETS = m => ({ ...Object.fromEntries(charBins(m).map((_, i) => ['c' + i, [STYLE_IDS, STYLE_COLORS]])), ...Object.fromEntries(Object.keys(HERO_PART_NAMES).map(p => ['p_' + p, p === 'skin' ? [Object.keys(SKIN_TONES), SKIN_TONES] : [STYLE_IDS, STYLE_COLORS]])), hair: [STYLE_IDS, STYLE_COLORS], outfit: [STYLE_IDS, STYLE_COLORS], skin: [Object.keys(SKIN_TONES), SKIN_TONES],
-  wglow: [Object.keys(WEAPON_GLOWS), WEAPON_GLOWS], aura: [Object.keys(AURAS), AURAS] });
-// the glint: a hidden near-white colour (not one of the swatches) shown for CUSTOM_GLINT.ms out of every .every ms
-const CUSTOM_GLINT = { ms: 380, every: 1400 };
-STYLE_COLORS.glint = { name: 'Glint', swatch: null, hidden: true, h: 48, s: 0.3, l: 1.5 };
-// the preview: click a move label to hold it (again to let the moves cycle), click the hero or press Q / E (not while typing the name) to turn
-const CUSTOM_FACES = [2, 1, 0, 3];   // front, right, back, left: the order it turns through
-function customPreviewInput(m, row) {
-  CUSTOM_MOVES.list.forEach((_, i) => { if (clicked(160 + (i - 1.5) * 46 - 20, 65, 40, 14)) m.move = m.move === i ? null : i; });
-  const turn = k => { const cur = m.face != null ? m.face : CUSTOM_FACES[Math.floor(m.dirT / (CUSTOM_MOVES.ms * CUSTOM_MOVES.list.length)) % 4]; m.face = CUSTOM_FACES[(CUSTOM_FACES.indexOf(cur) + k + 4) % 4]; };
-  if (clicked(60, 110, 200, 150)) turn(1);
-  if (row !== 'name') { if (hit('KeyQ')) turn(-1); if (hit('KeyE')) turn(1); }
-}
-// the name dice (click the 🎲 at the end of the Name row): soft fantasy names, never the one you already have
-const HERO_NAMES = ['Aria', 'Bram', 'Cael', 'Dawn', 'Elio', 'Fern', 'Gale', 'Hazel', 'Ione', 'Juniper', 'Kai', 'Lumi', 'Mira', 'Nell', 'Orin', 'Pip',
-  'Quill', 'Rowan', 'Sable', 'Tamsin', 'Ulla', 'Vale', 'Wren', 'Yuki', 'Zephyr', 'Ash', 'Briar', 'Clove', 'Dusk', 'Ember', 'Finch', 'Ivy', 'Lark',
-  'Moss', 'Noa', 'Opal', 'Pell', 'Rune', 'Sage', 'Teo', 'Willow', 'Hollis', 'Marlo', 'Sorrel', 'Linden', 'Poppy', 'Cobalt', 'Nimbus'];
-function randomHeroName(cur) { const L = HERO_NAMES.filter(n => n !== cur); return L[Math.floor(Math.random() * L.length)]; }
-const customLookKey = L => JSON.stringify({ ...L, name: 0, title: 0 });
-const CUSTOM_MOVES = { ms: 1500, list: [['idle', 'Idle'], ['walk', 'Walk'], ['atk1', 'Attack'], ['cast', 'Cast']] };
-const CUS = { x: 316, lx: 316, sx: 388, sw: 19, y0: 54, dy: 20, done: { x: 330, y: 294, w: 130, h: 24 }, rnd: { x: 470, y: 294, w: 110, h: 24 } };
-const cusY = r => CUS.y0 + r * CUS.dy;
-// WARDROBE (the Stylist): three saved looks, pr.wardrobe = [look | null] x3. On its row ←→ picks a slot; Enter or a click wears a
-// saved look (name and title stay) or saves into an empty slot; V saves the current look into the chosen slot, over what is there.
-const WARDROBE = { n: 3, w: 62, gap: 4 };
-const wardSlot = (i, y) => ({ x: CUS.sx + i * (WARDROBE.w + WARDROBE.gap), y: y - 2, w: WARDROBE.w, h: 18 });
-function wardrobeOf(game) { const pr = game.profile; if (!pr) return null; pr.wardrobe = pr.wardrobe || []; while (pr.wardrobe.length < WARDROBE.n) pr.wardrobe.push(null); return pr.wardrobe; }
-function wardrobeWear(m, L) {
-  for (const k of ['hair', 'outfit', 'skin', 'wglow', 'aura']) if (L[k]) m[k] = L[k];
-  m.wart = L.wart != null && (typeof weaponLookMax !== 'function' || L.wart <= weaponLookMax(GAME.profile)) ? L.wart : null;
-  m.char = L.char ? L.char.id : null; m.head = L.char ? L.char.head || null : null;
-  const paint = (L.char && L.char.paint) || {}; for (let i = 0; i < CHAR_COLOURS; i++) m['c' + i] = 'orig';
-  charBins(m).forEach((b, i) => { m['c' + i] = paint[b.bin] || 'orig'; });
-}
-function wardrobeInput(game, m, onRow, d) {
-  const W = wardrobeOf(game); if (!W) return; m.wslot = m.wslot || 0;
-  if (onRow && d) m.wslot = (m.wslot + d + WARDROBE.n) % WARDROBE.n;
-  // (ppaint: the partner's colours go with the look)
-  const save = i => { const P = typeof partnerOf === 'function' && partnerOf(game.profile); W[i] = JSON.parse(JSON.stringify({ ...lookOf(m), name: undefined, title: undefined, ppaint: P && !P.dead ? P.paint || {} : undefined })); game.save(); game.toast(`Look saved to wardrobe slot ${i + 1}`, '#ffe9a8'); };
-  const use = i => { if (W[i]) { wardrobeWear(m, W[i]); m.ppaint = W[i].ppaint ? JSON.parse(JSON.stringify(W[i].ppaint)) : null; m.row = customRows(m).indexOf('wardrobe'); game.toast(`Wearing wardrobe look ${i + 1} · SAVE LOOK to keep it`, '#c9c1a8'); } else save(i); };
-  if (onRow && hit('KeyV')) { consume('KeyV'); save(m.wslot); }
-  if (onRow && hit('Enter')) { consume('Enter'); use(m.wslot); }
-  const y = cusY(customRows(m).indexOf('wardrobe'));
-  for (let i = 0; i < WARDROBE.n; i++) { const S = wardSlot(i, y); if (clicked(S.x, S.y, S.w, S.h)) { m.row = customRows(m).indexOf('wardrobe'); m.wslot = i; use(i); } }
-}
-function drawWardrobeRow(game, m, y, on) {
-  const W = wardrobeOf(game) || [];
-  for (let i = 0; i < WARDROBE.n; i++) {
-    const S = wardSlot(i, y), L = W[i], sel = on && (m.wslot || 0) === i;
-    panel(S.x, S.y, S.w, S.h, sel ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-    if (L && L.char) { ctx.save(); ctx.imageSmoothingEnabled = false; drawCharThumb(L.char.head || L.char.id, S.x + 10, S.y + S.h - 1, 12, 15, 0.6); ctx.restore(); }
-    text(L ? `Look ${i + 1}` : `${i + 1} · empty`, S.x + (L && L.char ? 36 : S.w / 2), S.y + S.h / 2, L ? '#ffffff' : '#a8a090', 7);
-  }
-}
-function lookOf(m) {
-  const parts = {}; for (const r of customPartRows(m)) if (m[r] && m[r] !== 'orig') parts[r.slice(2)] = m[r];   // (a part only this body has, or none: nothing saved)
-  const id = m.char || (Object.keys(parts).length ? classBodyId(m.cls) : null);   // (coloured parts need the body drawn by the character maker: the class's own)
-  return { name: m.name.trim() || 'Hero', title: m.title, hair: m.hair, outfit: m.outfit, skin: m.skin, wglow: m.wglow, aura: m.aura, wart: m.wart != null ? m.wart : null,
-    char: id ? { id, head: m.head || null, paint: customPartRows(m).length ? {} : charPaintOf(m), ...(Object.keys(parts).length ? { parts } : {}) } : null };   // (a hero body is coloured by its parts: an older by-hue paint, with no row left to show it, is dropped)
-}
-const cusFit = m => { CUS.dy = Math.min(20, Math.floor(218 / Math.max(1, customRows(m).length - 2))); };   // (a body with many parts: the rows close up to stay above Done)
-function updateCustom(game, m, dt) {
-  // ONBOARDING 5: the short name step is this same menu (firstday.js), until "Customize look" opens the rows
-  if (m.fdQuick && typeof fdQuickUpdate === 'function') { fdQuickUpdate(game, m, dt); return; }
-  m.dirT += dt; cusFit(m);
-  const up = hit('ArrowUp'), down = hit('ArrowDown'), left = hit('ArrowLeft'), right = hit('ArrowRight');
-  const Rows = customRows(m); m.row = Math.min(m.row, Rows.length - 1);
-  const row = Rows[m.row], SETS = CUSTOM_SETS(m);
-  const step = (field, d) => {   // ◀▶ steps through the full hero bodies (Enter opens the picker, with the costumes too)
-    const L = [null, ...charList('b').map(c => c.id)], i = L.indexOf(m[field] || null);
-    m[field] = L[((i < 0 ? 0 : i) + d + L.length) % L.length];
-    if (field === 'head' && m.head && !m.char) m.char = classBodyId(m.cls) || m.head;
-    if (!m.char) m.head = null;
-    for (let k = 0; k < CHAR_COLOURS; k++) m['c' + k] = 'orig';
-  };
-  // the name row takes typed letters, so only arrows/Enter navigate there
-  if (row === 'name') {
-    for (const ch of typed) if (/^[\w \-']$/.test(ch) && m.name.length < 12) m.name += ch;
-    if (hit('Backspace')) m.name = m.name.slice(0, -1);
+  // the rank gem in its socket: a cut stone for the common ones, an obsidian shard with a red core for the grave ones
+  const gx = x0 + A.gem[0] * S, gy = y0 + A.gem[1] * S, gr = A.gem[2] * S * 0.78;
+  if (lvl >= 2) {
+    const ob = ctx.createLinearGradient(gx - gr, gy - gr, gx + gr, gy + gr); ob.addColorStop(0, '#2a2a34'); ob.addColorStop(0.5, '#08080c'); ob.addColorStop(1, '#16161e');
+    ctx.fillStyle = ob; ctx.beginPath(); ctx.moveTo(gx, gy - gr); ctx.lineTo(gx + gr, gy); ctx.lineTo(gx, gy + gr); ctx.lineTo(gx - gr, gy); ctx.closePath(); ctx.fill();
+    const core = ctx.createRadialGradient(gx, gy + 1, 0, gx, gy + 1, gr * 0.8); core.addColorStop(0, `rgba(255,70,30,${0.55 + 0.35 * breath})`); core.addColorStop(1, 'rgba(120,0,0,0)');
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(gx, gy + 1, gr * 0.8, 0, Math.PI * 2); ctx.fill();
   } else {
-    if (hit('KeyW')) m.row = Math.max(0, m.row - 1);
-    if (hit('KeyS')) m.row = Math.min(Rows.length - 1, m.row + 1);
+    const gem = ctx.createRadialGradient(gx - gr * 0.35, gy - gr * 0.4, 1, gx, gy, gr); gem.addColorStop(0, '#ffffff'); gem.addColorStop(0.3, solid); gem.addColorStop(1, mixCol(solid, '#000000', 0.65));
+    ctx.fillStyle = gem; ctx.beginPath(); ctx.moveTo(gx, gy - gr); ctx.lineTo(gx + gr, gy); ctx.lineTo(gx, gy + gr); ctx.lineTo(gx - gr, gy); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.moveTo(gx - gr * 0.5, gy - gr * 0.1); ctx.lineTo(gx, gy - gr * 0.6); ctx.lineTo(gx + gr * 0.1, gy - gr * 0.45); ctx.lineTo(gx - gr * 0.35, gy); ctx.closePath(); ctx.fill();
   }
-  if (up) m.row = Math.max(0, m.row - 1);
-  if (down || (row === 'name' && hit('Enter', 'Tab'))) { m.row = Math.min(Rows.length - 1, m.row + 1); consume('Enter'); }
-  const d = left || (row !== 'name' && hit('KeyA')) ? -1 : right || (row !== 'name' && hit('KeyD')) ? 1 : 0;
-  if (d && row === 'title') m.title = TITLES[(TITLES.indexOf(m.title) + d + TITLES.length) % TITLES.length];
-  if (d && (row === 'char' || row === 'head')) step(row, d);
-  if (d && row === 'wart') weaponLookStep(game, m, d);
-  if ((row === 'char' || row === 'head') && hit('Enter')) { consume('Enter'); game.menu = charPick(m, row); return; }
-  if (d && SETS[row]) { const ids = SETS[row][0], i = ids.indexOf(m[row]); m[row] = ids[(i + d + ids.length) % ids.length]; }
-  // mouse: rows, swatches, title arrows and buttons
-  Rows.slice(0, -1).forEach((key, r) => {
-    const y = cusY(r);
-    if (key === 'char' || key === 'head') { if (clicked(CUS.sx, y - 2, 18, 20)) { m.row = r; step(key, -1); } else if (clicked(CUS.sx + 182, y - 2, 18, 20)) { m.row = r; step(key, 1); } else if (clicked(CUS.sx, y - 2, 200, 20)) { game.menu = charPick(m, key); return; } }
-    if (clicked(CUS.lx, y - 4, 70, 22)) m.row = r;
-    if (key === 'name' && clicked(CUS.sx + 204, y - 2, 20, 20)) { m.row = r; m.name = randomHeroName(m.name); }   // the dice: a name to start from
-    else if (key === 'name' && clicked(CUS.sx, y - 2, 200, 20)) m.row = r;
-    if (key === 'title') { if (clicked(CUS.sx, y - 2, 18, 20)) { m.row = r; m.title = TITLES[(TITLES.indexOf(m.title) + TITLES.length - 1) % TITLES.length]; }
-      if (clicked(CUS.sx + 182, y - 2, 18, 20)) { m.row = r; m.title = TITLES[(TITLES.indexOf(m.title) + 1) % TITLES.length]; } }
-    if (SETS[key]) SETS[key][0].forEach((id, i) => { if (clicked(CUS.sx + i * CUS.sw, y - 1, CUS.sw - 3, 18)) { m[key] = id; m.row = r; } });
-  });
-  if (hit('KeyR') && row !== 'name' || clicked(CUS.rnd.x, CUS.rnd.y, CUS.rnd.w, CUS.rnd.h)) {   // a whole new look at random
-    const ids = charList('b').map(c => c.id);   // a body and head from the full heroes (or the class look), then colours for that body
-    m.char = !m.edit || Math.random() < 0.25 ? null : pick(ids); m.head = m.char && Math.random() < 0.5 ? pick(ids) : null;   // (a new hero: the class's own body and head)
-    const S2 = CUSTOM_SETS(m); for (const k in S2) m[k] = pick(S2[k][0]);
-    m.title = pick(TITLES);
-  }
-  customPreviewInput(m, row);
-  if (m.edit) wardrobeInput(game, m, row === 'wardrobe', d);
-  if (game.menu !== m) return;
-  const go = (row === 'done' && hit('Enter', 'KeyJ', 'KeyF', 'Space')) || clicked(CUS.done.x, CUS.done.y, CUS.done.w, CUS.done.h);
-  // (ONBOARDING 5: opened from the name step, Esc goes back to it)
-  if (hit('Escape')) { if (m.fdFrom && !m.edit) { m.fdQuick = true; m.fdCur = 2; return; } game.menu = m.edit ? null : { type: 'class', cur: m.cls, sure: true }; return; }
-  if (go) customDone(game, m);
-}
-// a Regret who types the hidden hero's code when Grandpa asks for the name becomes him, with everything found so far; his Hood's Veil makes room for the new hero's own card
-function secretLater(game, m, look) {
-  const pr = game.profile, S = secretFind(pr.cls, look.name), sec = S && S.as ? secretHero(pr.cls, look.name) : -1; if (sec < 0) return;
-  const gone = new Set(typeof VEIL !== 'undefined' ? pr.cards.filter(c => c.sp === VEIL.sp).map(c => c.uid) : []);
-  pr.cards = pr.cards.filter(c => !gone.has(c.uid)); pr.deck = (pr.deck || []).filter(u => !gone.has(u)); pr.spells = (pr.spells || [null, null, null]).map(u => (gone.has(u) ? null : u));
-  pr.cls = m.cls = sec; Object.assign(look, { name: S.as, char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); secretToast(game);
-}
-function customDone(game, m) {
-  const look = lookOf(m);
-  if (m.edit && m.later) secretLater(game, m, look);   // (named at home, after the first steps: the code works there too)
-  if (m.edit) { game.profile.look = look; game.save(); game.closeMenu(); game.refreshPlayer(); game.toast('Looking sharp!', '#ffe9a8'); return; }
-  // the hero is made: who stands beside them. ONBOARDING 3/4: six starters first (firstday.js), no warning; else the old way (heropartner.js)
-  if (!m.partner) { game.menu = typeof fdStarterMenu === 'function' ? fdStarterMenu(m) : partnerWarn(m); return; }
-  // the secret hero: an Assassin named OmegaKingX becomes OmegaKingX, in his own body and colours (the name, title and glow stay)
-  const sec = typeof secretHero === 'function' ? secretHero(m.cls, look.name) : -1;
-  if (sec >= 0) { const S = secretFind(m.cls, look.name); if (S.as) look.name = S.as; m.cls = sec; Object.assign(look, { char: null, hair: CLASSES[sec].hair, outfit: CLASSES[sec].outfit, skin: 'orig' }); }
-  game.profile = newProfile(m.cls); game.profile.look = look; game.profile.partner = partnerNew(m.partner);
-  if (typeof fdNewHero === 'function') { fdNewHero(game.profile); if (m.random && game.profile.firstDay) game.profile.firstDay.random = true; }   // ONBOARDING 6: pr.firstDay, the first step outdoors with Grandpa
-  // ONBOARDING 1: in a slot with no hero yet the title's world was built from a spare seed nobody owns: the new hero takes that
-  // seed, so the next load builds this very world, and starts here with no reload. They go through the same save-and-load a
-  // reload gave them (a copy, migrateProfile), so they are exactly the hero the next load will read.
-  const here = typeof fdCanStartHere === 'function' && typeof fdStartHere === 'function' && fdCanStartHere(game);
-  if (here) { game.profile.worldSeed = WORLD_SEED; game.profile = migrateProfile(JSON.parse(JSON.stringify(game.profile))); }
-  game.save(); game.closeMenu();
-  if (here) { fdStartHere(game, { fresh: true, secret: sec >= 0 }); return; }
-  // replacing a saved hero: a new world, and the Wilds are generated at load, so reload once and carry on (main.js: into the world)
-  if (game.profile.worldSeed !== WORLD_SEED) { try { sessionStorage.setItem('zch_autostart', '1'); if (sec >= 0) sessionStorage.setItem('zch_secret', '1'); } catch (e) {} location.reload(); return; }
-  if (typeof fdStartHere === 'function') { fdStartHere(game, { secret: sec >= 0 }); return; }   // ONBOARDING 2: no lobby for a new hero
-  game.goHub();
-  if (sec >= 0) secretToast(game);
-}
-function drawCustom(game, m, now) {
-  if (m.fdQuick && typeof fdQuickDraw === 'function') { fdQuickDraw(game, m, now); return; }   // ONBOARDING 5: the name step (firstday.js)
-  ctx.fillStyle = 'rgba(14,9,6,0.86)'; ctx.fillRect(0, 0, VW, VH); cusFit(m);
-  const C = CLASSES[m.cls], SETS = CUSTOM_SETS(m);
-  text(m.edit ? 'STYLIST' : 'CREATE YOUR HERO', VW / 2, 30, '#ffd23f', 16);
-  // preview: turns through the four facings
-  panel(30, 56, 260, 270, '#c9a85a');
-  const look = lookOf(m);
-  // it shows off its moves (idle, walk, attack, cast), then turns to the next facing
-  const MV = CUSTOM_MOVES, mi = m.move != null ? m.move : Math.floor(m.dirT / MV.ms) % MV.list.length, dir = m.face != null ? m.face : [2, 1, 0, 3][Math.floor(m.dirT / (MV.ms * MV.list.length)) % 4];   // (a picked move or facing holds: customPreviewInput)
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(160, 236, 38, 10, 0, 0, Math.PI * 2); ctx.fill();
-  ctx.save(); ctx.beginPath(); ctx.rect(32, 80, 256, 188); ctx.clip();   // (a lunge or a tall body stays inside the frame, clear of the name)
-  { const key = customRows(m)[m.row], bin = /^c\d$/.test(key) && charBins(m)[+key[1]];   // on a Colour row: what it paints glints softly now and then
-    const on = (now % CUSTOM_GLINT.every) < CUSTOM_GLINT.ms;
-    if (on && bin && look.char) look.char = { ...look.char, paint: { ...look.char.paint, [bin.bin]: 'glint' } };
-    if (on && !look.char && (key === 'hair' || key === 'outfit')) look[key] = 'glint';
-    if (on && /^p_/.test(key)) { const ch = look.char || { id: customBodyId(m), head: m.head || null, paint: {} }; if (ch.id) look.char = { ...ch, parts: { ...(ch.parts || {}), [key.slice(2)]: 'glint' } }; } }
-  drawPlayerPreview(m.cls, look, customWlook(game, m), MV.list[mi][0], dir, 160, 236, 5, now); ctx.restore();
-  { // NOW (the Stylist): once you change anything, the look you wear today stands small in the corner to compare with
-    const cur = customLookKey(lookOf(m));
-    if (m.edit && cur !== m.startKey && game.profile && game.profile.look) {
-      panel(226, 84, 56, 70, '#5a5040', 'rgba(20,13,8,0.9)');
-      ctx.save(); ctx.beginPath(); ctx.rect(227, 85, 54, 68); ctx.clip(); drawPlayerPreview(m.cls, game.profile.look, customWlook(game, { ...m, wart: game.profile.look.wart }), 'idle', dir, 254, 136, 1.8, now); ctx.restore();
-      text('Now', 254, 147, '#c9c1a8', 7);
-    }
-  }
-  MV.list.forEach(([, label], i) => { const on = i === mi, held = m.move === i, x = 160 + (i - 1.5) * 46;
-    if (held) { ctx.fillStyle = 'rgba(255,210,63,0.14)'; rrect(ctx, x - 20, 65, 40, 14, 3); ctx.fill(); }
-    text(label, x, 72, on ? '#ffd23f' : '#b8ae96', 7); });
-  text(m.move != null || m.face != null ? 'click the move again to let it play on · Q / E or click: turn' : 'click a move to hold it · Q / E or click the hero: turn', 160, 270, '#b8ae96', 7);
-  text(m.name || ' ', 160, 284, '#fff', 13);
-  if (m.title) text(m.title, 160, 298, '#e8be64', 9);
-  text(className(m.cls), 160, 312, '#c9c1a8', 8);
-  // options: a label column, then the control
-  const rowCol = r => (m.row === r ? '#ffd23f' : '#e8e2cf');
-  customRows(m).slice(0, -1).forEach((key, r) => {
-    const y = cusY(r), on = m.row === r;
-    if (on) { ctx.fillStyle = 'rgba(255,210,63,0.08)'; rrect(ctx, CUS.lx - 6, y - 4, VW - CUS.lx - 4, Math.min(22, CUS.dy + 2), 4); ctx.fill(); }
-    text(CUSTOM_LABEL[key] || `Colour ${+key[1] + 1}`, CUS.lx, y + 7, rowCol(r), 9, 'left');
-    if (!CUSTOM_LABEL[key]) { ctx.fillStyle = charBins(m)[+key[1]].col; rrect(ctx, CUS.sx - 14, y + 2, 10, 10, 2); ctx.fill(); }   // the colour this row changes
-    if (key === 'name') {
-      panel(CUS.sx, y - 2, 200, 20, on ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-      text(m.name + (on && Math.floor(now / 450) % 2 ? '|' : ''), CUS.sx + 8, y + 8, '#fff', 10, 'left');
-      panel(CUS.sx + 204, y - 2, 20, 20, '#8a6ad0', 'rgba(50,33,21,0.92)'); text('🎲', CUS.sx + 214, y + 8, '#d8c8ff', 9);
-    } else if (key === 'char' || key === 'head') {
-      panel(CUS.sx, y - 2, 200, 20, on ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-      text('◀', CUS.sx + 9, y + 8, '#ffd23f', 8); text('▶', CUS.sx + 191, y + 8, '#ffd23f', 8);
-      text(m[key] ? charName(m[key]) : key === 'head' ? '(own head)' : '(class look)', CUS.sx + 100, y + 8, m[key] ? '#ffffff' : '#7a7468', 9);
-      if (m[key] && m[key][0] !== 'h') text('costume', CUS.sx + 204, y + 8, '#c8b8ff', 7, 'left');
-      if (m[key]) { ctx.save(); ctx.imageSmoothingEnabled = false; drawCharThumb(m[key], CUS.sx + 30, y + 16, 14, 17, 0.7); ctx.restore(); }   // (a tiny picture of who it is)
-    } else if (key === 'wart') { drawWeaponLookRow(game, m, y, on);
-    } else if (key === 'wardrobe') { drawWardrobeRow(game, m, y, on);
-    } else if (key === 'title') {
-      panel(CUS.sx, y - 2, 200, 20, on ? '#ffd23f' : '#5a5040', 'rgba(20,13,8,0.95)');
-      text('◀', CUS.sx + 9, y + 8, '#ffd23f', 8); text('▶', CUS.sx + 191, y + 8, '#ffd23f', 8);
-      text(m.title || '(no title)', CUS.sx + 100, y + 8, m.title ? '#e8be64' : '#7a7468', 9);
-    } else {
-      const [ids, T2] = SETS[key];
-      ids.forEach((id, i) => {
-        const sx = CUS.sx + i * CUS.sw, S = T2[id], sel = (m[key] || 'orig') === id;
-        const sh = Math.min(18, CUS.dy - 3);   // (shorter swatches when the rows close up)
-        ctx.fillStyle = S.swatch || '#261910'; rrect(ctx, sx, y - 1, CUS.sw - 3, sh, 3); ctx.fill();
-        if (!S.swatch) text(key === 'hair' || key === 'outfit' || key === 'skin' || /^p_/.test(key) || !CUSTOM_LABEL[key] ? '◇' : '—', sx + (CUS.sw - 3) / 2, y - 1 + sh / 2, '#c9c1a8', 8);
-        if (key === 'aura' && S.swatch) { ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(sx + 5, y + 4, 2, 2); ctx.fillRect(sx + 11, y + 9, 2, 2); }
-        if (sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; rrect(ctx, sx - 1.5, y - 2.5, CUS.sw, sh + 3, 4); ctx.stroke(); ctx.lineWidth = 1; }
-      });
-      text(T2[m[key] || 'orig'].name, CUS.sx + ids.length * CUS.sw + 4, y + 8, '#c9c1a8', 7.5, 'left');
-    }
-  });
-  const D = CUS.done, R = CUS.rnd, onD = customRows(m)[m.row] === 'done';
-  panel(D.x, D.y, D.w, D.h, onD ? '#ffd23f' : '#5a5040', onD ? 'rgba(70,55,20,0.95)' : 'rgba(30,20,13,0.92)');
-  text(m.edit ? 'SAVE LOOK' : 'START ADVENTURE', D.x + D.w / 2, D.y + D.h / 2, onD ? '#ffd23f' : '#e8e2cf', 9);
-  panel(R.x, R.y, R.w, R.h, '#8a6ad0', 'rgba(50,33,21,0.92)');
-  text('🎲 RANDOMIZE (R)', R.x + R.w / 2, R.y + R.h / 2, '#d8c8ff', 8);
-  text(customRows(m)[m.row] === 'wardrobe' ? '←→ choose a slot · Enter or click: wear that look, or save into an empty slot · V: save over this slot · Esc back'
-    : m.edit ? '↑↓ choose row · ←→ change · Enter on Body or Head: pick a hero · type your name · R randomize · Esc back' : '↑↓ choose row · ←→ change · type your name · R randomize · Esc back', VW / 2, 340, '#c9c1a8', 8);
-}
-
-// art for skill cards that have no monster (Chef Daddy's kitchen): a 32x32 pixel icon from assets/chef_icons.png,
-// scaled up crisp on a soft spotlight; Gourmet Meal also wears its five stars
-const CHEF_ICONS = 'assets/chef_icons.png';
-// Arcana card art: a soft glow in the element's colour, a faint rune circle, and the spell's effect at its peak
-function arcanaArt(sp, x, y, w, h) {
-  const S = SPECIES[sp], s = Math.min(w, h) * 1.05, cx = x + w / 2, cy = y + h / 2, col = ELEMENTS[S.spell.el].col;
-  ctx.save();
-  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, s * 0.6); g.addColorStop(0, col + 'aa'); g.addColorStop(1, col + '00');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, s * 0.6, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = col + '66'; ctx.lineWidth = Math.max(0.5, s * 0.015); ctx.beginPath(); ctx.arc(cx, cy, s * 0.4, 0, Math.PI * 2); ctx.stroke();
-  if (S.spell.sheet) { const im = img(KIB.sheet), q = s * 1.2; ctx.imageSmoothingEnabled = false; ctx.drawImage(im, 0, KIB.cellH, KIB.cell, KIB.cellH, cx - q / 2, cy - q * KIB.cellH / KIB.cell / 2, q, q * KIB.cellH / KIB.cell); ctx.restore(); return; }   // the swirling sphere itself
-  const key = S.spell.art || S.spell.vfx, M = window.SPELL_FX[key] || {};
-  if (M.atlas) drawSpellFxFrame(key, M.peak, cx, cy, s * 0.95 / (Math.max(M.w, M.h) * M.k), true);   // Spellcraft art fills the card
-  else drawSpellFxFrame(key, M.peak || 0, cx, cy, s / 64);
   ctx.restore();
-}
-function skillArt(sp, x, y, w, h) {
-  const S = SPECIES[sp], im = img(CHEF_ICONS), s = Math.min(w, h) * 0.9, cx = x + w / 2, cy = y + h / 2;
+  // the rank, in the plate's own lettering (the same metal as its name), sized to fill the socket; the rank's colour
+  // only as a glow behind it, and a "+" as a small raised mark so SSS+ still fits
+  const R2 = RANKS[rank], plus = R2.endsWith('+'), core2 = plus ? R2.slice(0, -1) : R2;
+  let rs = 11; while (rs > 3.8 && textW(core2, rs) > gr * 1.55) rs -= 0.3;
+  // (2026-12-22, ERFDP8: the rank's glow is a kept picture too, holePic, its breathing in steps of 1/16; SSS+, whose glow turns
+  // through the colours, is drawn as before)
+  const rP = pixText(core2, fontPx(rs), 700, D.title, D.edge), rX = gx - (plus ? 1.5 : 0), rB = (3 + 3 * (rank >= 9 ? breath : Math.round(breath * 16) / 16)) * RES;
+  const rGlow = () => { ctx.shadowColor = rank >= 9 ? `hsl(${(now / 6) % 360},90%,60%)` : solid; ctx.shadowBlur = rB; drawPix(rP, rX, gy + 1, 'center'); };
   ctx.save();
-  const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, s * 0.6); g.addColorStop(0, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, s * 0.6, 0, Math.PI * 2); ctx.fill();
-  if (im && im.complete) { ctx.imageSmoothingEnabled = false; ctx.drawImage(im, S.ico * 32, 0, 32, 32, cx - s / 2, cy - s / 2, s, s); }
-  if (S.gourmet) { ctx.font = `700 ${Math.max(4, s * 0.18)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffd23f'; ctx.strokeStyle = '#452e1d'; ctx.lineWidth = Math.max(0.6, s * 0.04); ctx.strokeText('★★★★★', cx, y + h - s * 0.04); ctx.fillText('★★★★★', cx, y + h - s * 0.04); }
+  if (rank >= 9 || !holePic(`rank|${core2}|${rs}|${D.title}|${D.edge}|${solid}|${rB}|${rX}|${gy}`, rX - rP.w / 2 - rP.pad - 1, gy + 1 - rP.h / 2 - 1, rP.c.width / TEXT_RES + 2, rP.c.height / TEXT_RES + 2, Math.ceil(rB * 1.5 + 2), ctx.globalCompositeOperation, rGlow)) rGlow();
+  ctx.restore();
+  drawPix(pixText(core2, fontPx(rs), 700, D.title, D.edge), gx - (plus ? 1.5 : 0), gy + 1, 'center');   // crisp over its glow
+  if (plus) drawPix(pixText('+', fontPx(rs * 0.7), 700, D.title, D.edge), gx + textW(core2, rs) / 2 + 0.5, gy - rs * 0.32, 'center');
+  return true;
+}
+function drawHolePlate(cx, ty, rank, secs, now, left = 1) {
+  if (drawHolePlateArt(cx, ty, rank, secs, now, left)) return;   // the painted frames (preloaded at startup)
+  return;   // not loaded yet: show nothing rather than flash the old drawn plate (kept below)
+  const D = dreadOf(rank), lvl = HOLE_DREAD.indexOf(D), col = rankColor(rank, now), solid = col[0] === '#' ? col : rankSolid(rank);
+  const k = Math.max(0, Math.min(1, left));
+  const breath = lvl >= 2 ? 0.5 + 0.5 * Math.sin(now / (lvl >= 3 ? 1500 : 900)) : 0.5 + 0.5 * Math.sin(now / 420);   // slower the graver
+  const w = D.w, h = 30, x0 = Math.round(cx - w / 2 + 8), y0 = Math.round(ty - 15), cut = D.cut;
+  const metal = (y, hh) => { const g = ctx.createLinearGradient(0, y, 0, y + hh); D.frame.forEach((c, i) => g.addColorStop(i / 3, c)); return g; };
+  const glow = D.glow || solid;
+  ctx.save();
+  // its shadow on the ground below, so it floats
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.ellipse(cx + 8, y0 + h + 20, w * 0.42, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = 6 * RES; ctx.shadowOffsetY = 3 * RES;
+  ctx.fillStyle = '#000'; platePath(x0, y0 + 1, w, h, cut); ctx.fill(); ctx.restore();
+  // the plate and its glow
+  ctx.shadowColor = glow; ctx.shadowBlur = (lvl >= 2 ? 4 + 8 * breath : 5 + 5 * breath) * RES;
+  ctx.fillStyle = lvl >= 2 ? '#040306' : '#0a0616'; platePath(x0, y0, w, h, cut); ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.save(); platePath(x0, y0, w, h, cut); ctx.clip();
+  const [nr, ng, nb] = D.neb, neb = ctx.createRadialGradient(x0 + w * 0.6, y0 + h * 0.5, 2, x0 + w * 0.6, y0 + h * 0.5, w * 0.6);
+  neb.addColorStop(0, `rgba(${nr},${ng},${nb},${lvl >= 2 ? 0.55 + 0.25 * breath : 0.7})`); neb.addColorStop(1, 'rgba(4,2,6,0)');
+  ctx.fillStyle = neb; ctx.fillRect(x0, y0, w, h);
+  if (lvl < 2) {   // stars drifting through the calmer windows
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 18; i++) {
+      const sx = x0 + ((i * 53.7 - now / 90 * (0.4 + (i % 3) * 0.3)) % w + w) % w, sy = y0 + 3 + (i * 37.3) % (h - 6);
+      ctx.globalAlpha = 0.3 + 0.5 * Math.abs(Math.sin(now / 600 + i)); ctx.fillStyle = i % 5 ? '#ffffff' : solid; ctx.fillRect(sx, sy, 1, 1);
+    }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
+  if (lvl >= 3) {   // the world-eater: one thin rift of red light across the dark, breathing
+    const ry = y0 + h * 0.62, rg = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+    rg.addColorStop(0, 'rgba(255,40,20,0)'); rg.addColorStop(0.35, `rgba(255,60,30,${0.35 + 0.4 * breath})`); rg.addColorStop(0.65, `rgba(255,90,40,${0.45 + 0.4 * breath})`); rg.addColorStop(1, 'rgba(255,40,20,0)');
+    ctx.strokeStyle = rg; ctx.lineWidth = 0.9; ctx.beginPath(); ctx.moveTo(x0 + 10, ry + 1); ctx.lineTo(x0 + w * 0.42, ry - 1.5); ctx.lineTo(x0 + w * 0.55, ry + 0.5); ctx.lineTo(x0 + w - 10, ry - 1); ctx.stroke();
+    ctx.fillStyle = `rgba(160,10,0,${0.06 + 0.06 * breath})`; ctx.fillRect(x0, ry - 6, w, 12);
+  }
+  const ins = ctx.createLinearGradient(0, y0, 0, y0 + h); ins.addColorStop(0, 'rgba(0,0,0,0.65)'); ins.addColorStop(0.28, 'rgba(0,0,0,0)'); ins.addColorStop(0.85, 'rgba(0,0,0,0)'); ins.addColorStop(1, 'rgba(255,255,255,0.10)');
+  ctx.fillStyle = ins; ctx.fillRect(x0, y0, w, h);   // recessed: the frame's shadow falls on the top of the window
+  const insX = ctx.createLinearGradient(x0, 0, x0 + w, 0); insX.addColorStop(0, 'rgba(0,0,0,0.45)'); insX.addColorStop(0.08, 'rgba(0,0,0,0)'); insX.addColorStop(0.92, 'rgba(0,0,0,0)'); insX.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.fillStyle = insX; ctx.fillRect(x0, y0, w, h);
+  const glass = ctx.createLinearGradient(0, y0, 0, y0 + h * 0.5); glass.addColorStop(0, `rgba(255,255,255,${lvl >= 2 ? 0.07 : 0.13})`); glass.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = glass; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x0 + w, y0); ctx.lineTo(x0 + w, y0 + h * 0.32); ctx.quadraticCurveTo(x0 + w / 2, y0 + h * 0.5, x0, y0 + h * 0.38); ctx.closePath(); ctx.fill();   // a curved glass reflection
+  ctx.restore();
+  // the frame: its metal, a dark inner line, and for the graver ones a crimson hairline
+  platePath(x0 + 1.2, y0 + 1.2, w - 2.4, h - 2.4, cut > 0 ? cut - 0.5 : cut); ctx.strokeStyle = metal(y0, h); ctx.lineWidth = lvl >= 3 ? 2.2 : 2.8; ctx.stroke();
+  ctx.save(); platePath(x0, y0, w, h, cut); ctx.clip();
+  const lit = ctx.createLinearGradient(x0, y0, x0 + w * 0.5, y0 + h); lit.addColorStop(0, 'rgba(255,255,255,0.75)'); lit.addColorStop(0.5, 'rgba(255,255,255,0)');
+  platePath(x0 + 0.4, y0 + 0.4, w - 0.8, h - 0.8, cut > 0 ? cut : cut); ctx.strokeStyle = lit; ctx.lineWidth = 0.8; ctx.stroke();   // lit outer edge, top left
+  const drk = ctx.createLinearGradient(x0 + w * 0.5, y0, x0 + w, y0 + h); drk.addColorStop(0, 'rgba(0,0,0,0)'); drk.addColorStop(1, 'rgba(0,0,0,0.8)');
+  platePath(x0 + 0.4, y0 + 0.4, w - 0.8, h - 0.8, cut > 0 ? cut : cut); ctx.strokeStyle = drk; ctx.lineWidth = 0.8; ctx.stroke();   // shadowed outer edge, bottom right
+  ctx.restore();
+  { const gxs = x0 + w * (0.22 + 0.5 * ((now / 3800) % 1)), sg = ctx.createLinearGradient(gxs - 14, 0, gxs + 14, 0);   // a glint travelling along the top of the frame
+    sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, `rgba(255,255,255,${lvl >= 2 ? 0.35 : 0.7})`); sg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sg; ctx.fillRect(gxs - 14, y0 + 0.6, 28, 1.4); }
+  platePath(x0 + 3, y0 + 3, w - 6, h - 6, cut > 0 ? cut - 2 : cut); ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.lineWidth = 0.8; ctx.stroke();
+  if (lvl >= 2) { platePath(x0 + 4, y0 + 4, w - 8, h - 8, cut > 0 ? cut - 3 : cut); ctx.strokeStyle = `rgba(200,20,10,${0.35 + 0.35 * breath})`; ctx.lineWidth = 0.6; ctx.stroke(); }
+  else { platePath(x0 + 4, y0 + 4, w - 8, h - 8, cut > 0 ? cut - 3 : cut); ctx.strokeStyle = hexA(solid, 0.3 + 0.3 * breath); ctx.lineWidth = 0.7; ctx.stroke(); }
+  // the pointer down to the hole
+  ctx.fillStyle = metal(y0 + h - 2, 8); ctx.beginPath(); ctx.moveTo(cx - 5, y0 + h - 1); ctx.lineTo(cx + 5, y0 + h - 1); ctx.lineTo(cx, y0 + h + 6); ctx.closePath(); ctx.fill();
+  // the gem: a cut stone in a bezel for the common ones; an obsidian shard with a red core for the grave ones
+  const gx = x0 + (lvl >= 3 ? 4 : -2), gy = y0 + h / 2, gr = 12;
+  if (lvl >= 2) {
+    ctx.shadowColor = glow; ctx.shadowBlur = (3 + 6 * breath) * RES;
+    ctx.fillStyle = metal(gy - gr - 3, gr * 2 + 6); ctx.beginPath(); ctx.moveTo(gx, gy - gr - 4); ctx.lineTo(gx + gr + 2, gy); ctx.lineTo(gx, gy + gr + 4); ctx.lineTo(gx - gr - 2, gy); ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+    const ob = ctx.createLinearGradient(gx - gr, gy - gr, gx + gr, gy + gr); ob.addColorStop(0, '#2a2a34'); ob.addColorStop(0.5, '#08080c'); ob.addColorStop(1, '#16161e');
+    ctx.fillStyle = ob; ctx.beginPath(); ctx.moveTo(gx, gy - gr - 1.5); ctx.lineTo(gx + gr - 0.5, gy); ctx.lineTo(gx, gy + gr + 1.5); ctx.lineTo(gx - gr + 0.5, gy); ctx.closePath(); ctx.fill();
+    const core = ctx.createRadialGradient(gx, gy + 1, 0, gx, gy + 1, gr * 0.75); core.addColorStop(0, `rgba(255,70,30,${0.55 + 0.35 * breath})`); core.addColorStop(1, 'rgba(120,0,0,0)');
+    ctx.fillStyle = core; ctx.beginPath(); ctx.arc(gx, gy + 1, gr * 0.75, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(gx - gr * 0.5, gy - 2); ctx.lineTo(gx, gy - gr * 0.85); ctx.lineTo(gx + gr * 0.5, gy - 2); ctx.stroke();
+  } else {
+    ctx.shadowColor = glow; ctx.shadowBlur = (4 + 4 * breath) * RES;
+    ctx.fillStyle = metal(gy - gr - 3, gr * 2 + 6); ctx.beginPath(); ctx.arc(gx, gy, gr + 3, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(20,8,4,0.9)'; ctx.beginPath(); ctx.arc(gx, gy, gr + 0.8, 0, Math.PI * 2); ctx.fill();
+    const gem = ctx.createRadialGradient(gx - 4, gy - 5, 1, gx, gy, gr); gem.addColorStop(0, '#ffffff'); gem.addColorStop(0.28, solid); gem.addColorStop(1, mixCol(solid, '#000000', 0.7));
+    ctx.fillStyle = gem; ctx.beginPath(); ctx.arc(gx, gy, gr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.beginPath(); ctx.ellipse(gx - 4, gy - 5, 3, 1.7, -0.6, 0, Math.PI * 2); ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 7; i++) { const an = now / 700 + i / 7 * Math.PI * 2; ctx.globalAlpha = Math.sin(an) > 0 ? 0.9 : 0.3; ctx.fillStyle = i % 2 ? '#ffffff' : solid; ctx.fillRect(gx + Math.cos(an) * (gr + 7) - 1, gy + Math.sin(an) * (gr + 7) * 0.35 - 1, 2, 2); }
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+  const R2 = RANKS[rank];
+  drawPix(pixText(R2, fontPx(R2.length > 2 ? (lvl >= 2 ? (R2.length > 3 ? 4.8 : 5.6) : 6.6) : lvl >= 2 ? 8 : 9), 700, lvl >= 2 ? ['#f4ece0', '#e8dccc', '#b8a898'] : ['#ffffff', '#ffffff', mixCol(solid, '#ffffff', 0.5)], 'rgba(0,0,0,0.9)'), gx, gy + 1, 'center');
+  // the name (set wide apart on the graver ones), the time, the bar
+  const tx = gx + gr + (lvl >= 3 ? 8 : 8), tw = x0 + w - (lvl >= 3 ? 16 : 9) - tx;
+  if (lvl >= 2) { spacedPix(D.name, tx, y0 + 11, 7, ['#000000', '#000000', '#000000'], null, lvl >= 3 ? 2 : 1); spacedPix(D.name, tx, y0 + 10, 7, D.title, D.edge, lvl >= 3 ? 2 : 1); }   // embossed: a dark drop under the letters
+  else { drawPix(pixText(D.name, fontPx(7.5), 700, ['#000000', '#000000', '#000000'], null), tx, y0 + 11, 'left'); drawPix(pixText(D.name, fontPx(7.5), 700, D.title, D.edge), tx, y0 + 10, 'left'); }
+  text(`${secs}s`, x0 + w - (lvl >= 3 ? 16 : 9), y0 + 10, lvl >= 2 ? (secs <= 15 ? '#ff6a5a' : '#c8b8b0') : secs <= 15 ? '#ff8a8a' : '#e8eef8', 6.6, 'right');
+  ctx.save();
+  const by = y0 + 18, bh = lvl >= 2 ? 4 : 6, barCol = lvl >= 2 ? '#b01408' : solid;
+  ctx.fillStyle = 'rgba(0,0,0,0.75)'; rrect(ctx, tx, by, tw, bh, bh / 2); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(tx + 2, by, tw - 4, 1);   // sunk: a shadow along its top edge
+  ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(tx + 2, by + bh, tw - 4, 0.8);   // and a lip of light under it
+  ctx.strokeStyle = lvl >= 2 ? 'rgba(160,140,130,0.25)' : 'rgba(255,214,140,0.35)'; ctx.lineWidth = 0.6; rrect(ctx, tx + 0.3, by + 0.3, tw - 0.6, bh - 0.6, bh / 2); ctx.stroke();
+  if (k > 0) {
+    ctx.save(); rrect(ctx, tx + 1, by + 1, (tw - 2) * k, bh - 2, (bh - 2) / 2); ctx.clip();
+    const bar = ctx.createLinearGradient(0, by, 0, by + bh); bar.addColorStop(0, mixCol(barCol, '#ffffff', lvl >= 2 ? 0.3 : 0.5)); bar.addColorStop(1, mixCol(barCol, '#000000', 0.35));
+    ctx.fillStyle = bar; ctx.fillRect(tx, by, tw, bh);
+    ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(tx, by + 1, tw, Math.max(1, bh * 0.3));   // glossy top of the fill
+    if (lvl < 2) { ctx.fillStyle = 'rgba(0,0,0,0.35)'; for (let sx = tx + 8; sx < tx + tw; sx += 8) ctx.fillRect(sx, by, 1, bh); }
+    ctx.restore();
+    if (lvl < 2) { ctx.globalCompositeOperation = 'lighter'; ctx.shadowColor = barCol; ctx.shadowBlur = 5 * RES; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(tx + 1 + (tw - 2) * k, by + bh / 2, 1.6 + breath, 0, Math.PI * 2); ctx.fill(); }
+  }
   ctx.restore();
 }
 
-;
-// ==== js/heroparts.js ====
-'use strict';
-// HERO PARTS: the customization screen colours a hero body part by part (hair, skin, top, pants, boots, outfit, accent, trim,
-// hat). Every hero body's sprite uses a small fixed palette (about 17 to 45 colours over all its frames), so each colour that
-// belongs to a part is listed here once, per body, from the standing and walking frames. Colours not listed (the outline,
-// eye whites, weapons painted into the frames, spell sparkles, flames) keep their own colour.
-// A part is repainted as a shade ramp: its shades keep their light-to-dark steps around the chosen colour, so any part
-// can take any colour (dark hair can go blond). A head borrowed from another body is painted by its own body's table.
-// pr.look.char.parts = { hair: STYLE_COLORS id, skin: SKIN_TONES id, ... }; charmake.js charBake paints the sprites first.
-const HERO_PART_NAMES = { hair: 'Hair', skin: 'Skin', top: 'Top', pants: 'Pants', boots: 'Boots', outfit: 'Outfit', accent: 'Accent', trim: 'Trim', hat: 'Hat' };
-const HERO_PART_MAPS = {
-  // the three Zenonia heroes (Berserker, Paladin, Assassin, and the classes that share them) share one palette
-  sprite0: { hair: ['fffb00', 'efae39', 'bd7118', 'a57939', 'fffbff'], skin: ['ffdfbd', 'ceae84', 'f7db8c'], top: ['182021', '423c39'],
-             pants: ['52a6bd', '8ce7ef', '5a7194'], boots: ['e7e3e7', '949aa5'] },
-  // Lu: dark blue hair, a brown tunic and bow, gold ornaments and a green sash
-  sprite3: { hair: ['525173', '31385a', '101c39', '8475a5'], skin: ['efc784', 'ceae84', 'ffdfbd'],
-             outfit: ['291c08', '5a3c18', '6b4518', '734918', '392810', '733c18', 'b5794a', '733000', 'ad4908', '945d21', '522400', '312408', 'ad7531', '422c10', '6b4521', '4a3000'],
-             accent: ['bd8a29', '392000', '5a3408', '845118', '298639'] },
-  // Ecne: sandy hair, a blue dress, red trim (her sword keeps its steel)
-  sprite4: { hair: ['ffcf8c', 'de926b', 'c65939', '522418', '8c385a', '5a2439'], skin: ['ffebde', 'ffaebd'],
-             outfit: ['3934b5', '5251de', '8496f7', '5a1ca5'], accent: ['422429', 'ce757b', '731c21', '842031'] },
-  // Morpice: blue-grey hair, a red coat, a brown shield and belt
-  sprite5: { hair: ['a5c7ff', '8496f7', '52618c', 'deefff', '5a1ca5', 'cec7de'], skin: ['ceae84', 'ffdfbd'],
-             outfit: ['ff5542', 'c61018', '6b1c00', '733831', 'b55531', '733c21', '944129', 'a5696b', '730000', 'e75939', 'ff614a', '941c29', '842831', 'ce2c52'],
-             accent: ['6b3818', '733c18'] },
-  // Daza: brown hair, grey armour, a silver mask, blue and pink trim (his flame gauntlets keep their fire)
-  sprite6: { hair: ['a57963', '734931', '421c39', '5a2852', 'e7a2d6'], skin: ['d6aa94'], outfit: ['6b6973', '9c9ead', '949aa5'],
-             accent: ['292c39', 'a5c7ff', '001c52', '0038d6', 'ad6d9c', 'd69ec6'], trim: ['c6c7c6', '9c9a9c', 'f7f7f7', 'fffbff'] },
-  // Chef Daddy: a white hat, a white jacket, dark trousers, a red neckerchief
-  chef: { hat: ['ffffff', 'eef0f6', 'cfd2d7', 'b8c0d0', 'd8dde8'], skin: ['ffcb94', 'de9673', 'ffdfbd', 'f7db8c', 'ceae84'], hair: ['bd7118', '733c18', '4a2410', 'efae39'],
-          top: ['b8bdc5', '949aa5', 'f6f7f8', 'e0e2e6', 'd6d9de', 'e7e3e7', 'd1d4da', 'fffbff'], pants: ['423c39', '182021', '181818'], accent: ['d8342a'] },
-};
-// which table a body id uses ('h' + class index; villagers, monsters and the Archer have none)
-function heroPartKey(id) {
-  if (!id || id[0] !== 'h') return null; const C = CLASSES[+id.slice(1)]; if (!C || C.mon || C.bank) return null;
-  const k = C.sheet ? 'chef' : (C.sprite || 0) <= 2 ? 'sprite0' : 'sprite' + C.sprite; return HERO_PART_MAPS[k] ? k : null;   // (sprites 0-2 share one palette)
-}
-const heroPartsOf = id => { const k = heroPartKey(id); return k ? Object.keys(HERO_PART_MAPS[k]) : []; };
-const heroPartSet = p => p === 'skin' ? SKIN_TONES : STYLE_COLORS;
-// the colour a choice aims for, as HSL (its swatch, or for a hidden look like the Glint its own hue and lightness)
-function heroPartTarget(p, id) {
-  const S = heroPartSet(p)[id] || STYLE_COLORS[id]; if (!S || id === 'orig') return null;   // (the preview's Glint is a STYLE_COLORS entry, skin rows too)
-  if (S.swatch) { const n = parseInt(S.swatch.slice(1), 16); return rgb2hsl(n >> 16, (n >> 8) & 255, n & 255); }
-  return S.h != null ? [S.h, Math.min(1, S.s), Math.min(0.95, 0.5 * S.l)] : null;
-}
-// colour → new colour for a body's table and a set of choices
-function heroPartRemap(key, parts) {
-  const M = HERO_PART_MAPS[key], out = new Map(); if (!M || !parts) return out;
-  for (const [p, list] of Object.entries(M)) {
-    const T = heroPartTarget(p, parts[p]); if (!T) continue;
-    const hs = list.map(h => { const n = parseInt(h, 16); return [n, rgb2hsl(n >> 16, (n >> 8) & 255, n & 255)]; });
-    const mL = hs.reduce((a, [, c]) => a + c[2], 0) / hs.length, mS = hs.reduce((a, [, c]) => a + c[1], 0) / hs.length || 1;
-    for (const [n, [, s, l]] of hs) {
-      const L = Math.max(0.04, Math.min(0.97, T[2] + (l - mL) * 0.9)), S = Math.max(0, Math.min(1, T[1] * Math.max(0.6, Math.min(1.4, s / mS))));
-      out.set(n, hsl2rgb(T[0], S, L).map(Math.round));
+function enterCave(game, c) {
+  const outside = game.world, p = outside.player;
+  c.open = false; c.t = rand(CAVE.gapMin, CAVE.gapMax);
+  const Z = ZONES[c.zi];
+  const w = makeVoidWorld();
+  w.cave = true; w.name = `Black Hole · ${Z.name}`; w.zone = c.zi;
+  // party moves in
+  const party = outside.actors.filter(a => a === p || (a.ally && a.owner === p));
+  outside.actors = outside.actors.filter(a => !party.includes(a));
+  const sx = VOID_C.x, sy = VOID_C.y + VOID_C.ry - 44;
+  for (const a of party) { a.x = sx + (a === p ? 0 : rand(-14, 14)); a.y = sy + (a === p ? 0 : 10); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); w.actors.push(a); }
+  w.player = p; w.portals = []; w.from = { x: c.x, y: c.y + 12 };   // no way out but through the boss (or a fall)
+  // inside the black hole: no small fry, just one huge boss of the hole's rank at the far end of the platform
+  const rank = caveRank(c), bx = VOID_C.x, by = VOID_C.y - VOID_C.ry + 56;
+  const pool = Z.mobs.filter(id => D.monsters[id]);
+  const bossSp = pool.slice().sort((p1, p2) => SPECIES[p2].hp - SPECIES[p1].hp)[0];
+  const boss = makeMonster(bossSp, rank, bx, by);
+  Object.assign(boss, { boss: true, scale: 2.1, heavy: true, dir: 0, smart: true }); giveWildKit(boss);
+  boss.spell = boss.spell || cardSpell({ sp: bossSp, tier: rank });   // smart: it combos you with its spell
+  boss.maxHp = boss.hp = Math.round(boss.maxHp * (8 + rank)); boss.atk *= 1.8; boss.def += rank * 2;
+  boss.home = { x: bx, y: by };
+  w.actors.push(boss); w.boss = boss;
+  w.onKill = m => {
+    onMonsterKill(game, w, m);
+    if (m.boss) {
+      bumpStat('holeBosses');
+      questEvent(game, 'cave');
+      game.toast(`BLACK HOLE BOSS DEFEATED: rank ${RANKS[rank]} treasure!`, '#ffd23f');
+      const chest = makeMapObject([3, 0, Math.round(m.x), Math.round(m.y)]);
+      if (chest) w.objects.push(chest);
+      openChest(w, chest);
+      blackHoleLoot(game, w, m, rank);
+      game.gainExp(killExp(rank) * (10 + rank)); netShare(game, 'caveBoss', { rank });   // (online co-op: the hole's bonus for each friend too, net.js)
+      if (typeof holeQuestBossKill === 'function') holeQuestBossKill(game, w, rank, m);   // travellers' black hole quests
+      w.won = true; w.leaveT = HOLE_LEAVE_MS;   // the hole collapses: the hoard flies to you, then you are thrown back out
+      game.toast('The black hole collapses — gather the hoard, you are thrown back out in a moment…', '#e0b0ff');
     }
-  }
-  return out;
+  };
+  w.onPlayerDown = () => { game.toast('The black hole spits you out…', '#ff8a8a'); w.leaveT = 1800; };
+  game.outside = outside; game.world = w;
+  game.toast(`Inside the black hole: one rank ${RANKS[rank]} boss guards its hoard`, '#e0b0ff');
 }
-const HERO_PARTS_CACHE = new Map();
-// an image (or canvas) with a body's parts repainted; the same image back when nothing changes
-function heroPartsImage(image, key, parts) {
-  if (!image || !key || !parts || !Object.values(parts).some(v => v && v !== 'orig')) return image;
-  const ck = (image.src || image._hpId || (image._hpId = 'c' + Math.random())) + '|' + key + '|' + JSON.stringify(parts);
-  // (LIST2 small item, 2026-11-28: the cache keeps the 16 last used, so trying colours in the wardrobe can't pile up whole sheets)
-  if (HERO_PARTS_CACHE.has(ck)) { const v = HERO_PARTS_CACHE.get(ck); HERO_PARTS_CACHE.delete(ck); HERO_PARTS_CACHE.set(ck, v); return v; }
-  if (image.complete === false) return image;
-  const R = heroPartRemap(key, parts); if (!R.size) return image;
-  const c = document.createElement('canvas'); c.width = image.naturalWidth || image.width; c.height = image.naturalHeight || image.height;
-  const g = c.getContext('2d'); g.drawImage(image, 0, 0); let id;
-  try { id = g.getImageData(0, 0, c.width, c.height); } catch (e) { return image; }   // (pixels blocked, e.g. opened from file://)
-  const px = id.data;
-  for (let i = 0; i < px.length; i += 4) { if (!px[i + 3]) continue; const to = R.get((px[i] << 16) | (px[i + 1] << 8) | px[i + 2]); if (to) { px[i] = to[0]; px[i + 1] = to[1]; px[i + 2] = to[2]; } }
-  g.putImageData(id, 0, 0); HERO_PARTS_CACHE.set(ck, c);
-  while (HERO_PARTS_CACHE.size > HERO_PARTS_KEEP) HERO_PARTS_CACHE.delete(HERO_PARTS_CACHE.keys().next().value);
+function exitCave(game) {
+  const w = game.world, out = game.outside, p = w.player;
+  const party = w.actors.filter(a => a === p || (a.ally && a.owner === p));
+  for (const a of party) { a.x = w.from.x + (a === p ? 0 : rand(-14, 14)); a.y = w.from.y + (a === p ? 0 : 8); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); out.actors.push(a); }
+  const fell = p.dead;
+  if (p.dead || p.remove || p.alpha < 1) revivePlayer(out, p, p.dead ? 0.5 : p.hp / p.maxHp);
+  out.player = p; game.world = out; game.outside = null;
+  unstick(out, p);   // the spot where the hole was may have filled up (crates, rocks): step to the nearest open ground
+  if (fell) { sendHome(out, p); game.toast(`You wake at home in ${typeof homePlace === 'function' ? homePlace(game.profile) : 'Hearthvale'}`, '#ffe9a8'); if (typeof wakeHint === 'function') wakeHint(game); }   // no checkpoints: a defeat sends you home
+}
+// Is the hero boxed in (can't take a step in any direction)? Then move to the nearest open, reachable spot.
+function boxedIn(w, p) { return [[6, 0], [-6, 0], [0, 6], [0, -6]].every(([dx, dy]) => w.blocked(p.x + dx, p.y + dy, p)); }
+function unstick(w, p) {
+  if (!boxedIn(w, p) && !w.blocked(p.x, p.y, p)) return false;
+  const tx0 = Math.floor(p.x / T), ty0 = Math.floor(p.y / T);
+  for (let r = 1; r <= 12; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+    const x = (tx0 + dx) * T + 8, y = (ty0 + dy) * T + 10;
+    if (w.map && w.map.reach && !mapReach(w.map, x, y)) continue;
+    if (w.blocked(x, y, p) || boxedIn(w, { ...p, x, y })) continue;
+    p.x = x; p.y = y; p.vx = p.vy = 0; return true;
+  }
+  return false;
+}
+function updateCave(game, w, dt) {
+  const p = w.player;
+  w.caveTime = (w.caveTime || 0) + dt; if (!p.dead) w.minHpFrac = Math.min(w.minHpFrac ?? 1, p.hp / p.maxHp);   // for the SWIFT and UNSCATHED quests
+  w.actors = w.actors.filter(a => !a.remove);
+  collectDrops(game, w, dt);
+  updateProps(w, dt);
+  // nobody leaves the platform: anyone knocked or launched past its edge lands back on it (the edge only blocks
+  // walking, so a boss thrown through the air used to land out in space)
+  for (const a of w.actors) {
+    if (inVoidFloor(a.x, a.y, 12)) continue;
+    const rx = VOID_C.rx - 14, ry = VOID_C.ry - 14, dx = (a.x - VOID_C.x) / rx, dy = (a.y - VOID_C.y) / ry, r = Math.hypot(dx, dy) || 1;
+    a.x = VOID_C.x + dx / r * rx; a.y = VOID_C.y + dy / r * ry; a.vx = a.vy = 0;
+    if (a.home && !inVoidFloor(a.home.x, a.home.y, 12)) a.home = { x: a.x, y: a.y };
+  }
+  if (w.won) for (const d of w.drops) d.pulled = true;   // the hoard flies to you
+  if (w.leaveT != null) { w.leaveT -= dt; if (w.leaveT <= 0) exitCave(game); }
+}
+function tintCanvas(src, col) {
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d'); g.drawImage(src, 0, 0);
+  g.globalCompositeOperation = 'multiply'; g.globalAlpha = 0.5; g.fillStyle = col; g.fillRect(0, 0, c.width, c.height);
   return c;
 }
-const HERO_PARTS_KEEP = 16;
 
-// the customization screen's labels for the part rows (ui.js customRows: 'p_hair' and so on)
-Object.assign(CUSTOM_LABEL, Object.fromEntries(Object.entries(HERO_PART_NAMES).map(([p, n]) => ['p_' + p, n])));
+// the black hole boss's hoard: worth the fight, and richer the higher the hole's rank
+function blackHoleLoot(game, w, m, rank) {
+  const pr = game.profile, mobs = ZONES[w.zone].mobs.filter(id => D.monsters[id]), up = () => Math.min(9, rank + 1);
+  const loot = [];
+  for (let i = 0; i < 2 + Math.floor(rank / 3); i++) loot.push({ kind: 'card', item: i === 0 ? makeCard(m.sp, up()) : rwCard(mobs, Math.random() < 0.25 ? up() : rank) });
+  loot.push({ kind: 'card', item: makeCard(pick(ARCANA_CARDS), rank) });   // every hoard holds an Arcana spell card
+  for (let i = 0; i < 1 + Math.floor(rank / 4); i++) loot.push({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.random() < 0.3 ? up() : rank, pr.cls) });
+  for (let i = 0; i < 3; i++) loot.push({ kind: 'goods', item: makeGoods(up()) });
+  for (let i = 0; i < 3 + Math.floor(rank / 2); i++) loot.push({ kind: 'coin', item: { tier: 9 } });
+  loot.forEach((d, i) => { const a = i / loot.length * Math.PI * 2; w.drops.push({ ...d, x: m.x + Math.cos(a) * 22, y: m.y + Math.sin(a) * 11 }); });
+  w.rings.push({ x: m.x, y: m.y, r: 60, t: 0, col: '#ffd23f' }, { x: m.x, y: m.y, r: 34, t: -150, col: '#c890ff' });
+  w.drops.push({ kind: 'relic', item: makeRelic(m.sp, rank, 'hole'), x: m.x, y: m.y - 14 });
+  w.flash = { t: 0, dur: 400, col: '#ffe8a0' };
+}
+
+// Inside the black hole: an obsidian arena floating in deep space. The singularity itself looms in the sky
+// beyond the far edge: a pitch-black core, its lensed photon ring arching over and under it, and a white-hot
+// accretion disk slicing across, all turning. The floor is polished black tiles with faintly glowing violet seams,
+// a gold inlay ring and spokes, the hole's light reflected on the far side and a slowly turning rune circle at the
+// centre. The platform's broken underside glows with crystal veins; debris and streaks of light spiral past.
+const VOID_W = 760, VOID_H = 440, VOID_C = { x: 380, y: 300, rx: 250, ry: 105 }, VOID_HOLE = { x: 380, y: 152, r: 48 };   // short enough that the hole stays in view
+const VOID_S = 2;
+const HOLE_LEAVE_MS = 4500;   // after the boss falls: time for the chest and the hoard before you are thrown out   // backdrop canvases are drawn at 2× so edges stay crisp
+const inVoidFloor = (x, y, pad = 0) => ((x - VOID_C.x) / (VOID_C.rx - pad)) ** 2 + ((y - VOID_C.y) / (VOID_C.ry - pad)) ** 2 < 1;
+let VOID_BG = null, VOID_FLOOR = null;
+function makeVoidWorld() {
+  const w = newWorld({ x0: 0, y0: 0, x1: VOID_W, y1: VOID_H });
+  w.zoom = 1.1;
+  VOID_BG = VOID_BG || renderVoidSky(); VOID_FLOOR = VOID_FLOOR || renderVoidFloor();
+  w.bg = document.createElement('canvas'); w.bg.width = w.bg.height = 1;   // the sky is drawn crisp, at 2×, in decorBehind
+  w.bgX = 0; w.bgY = 0;
+  w.objects = [];
+  w.blocked = (x, y, a) => !(a && a.state === 'air') && !inVoidFloor(x, y, 10);
+  w.decorBehind = drawVoidBehind;
+  w.decor = drawVoidFront;
+  return w;
+}
+function voidCanvas() {
+  const c = document.createElement('canvas'); c.width = VOID_W * VOID_S; c.height = VOID_H * VOID_S;
+  const g = c.getContext('2d'); g.scale(VOID_S, VOID_S);
+  return [c, g];
+}
+// static sky: deep space, nebula clouds and stars
+function renderVoidSky() {
+  const [c, g] = voidCanvas(), r = rng(404);
+  const sky = g.createLinearGradient(0, 0, 0, VOID_H);
+  sky.addColorStop(0, '#07030f'); sky.addColorStop(0.5, '#0b0518'); sky.addColorStop(1, '#030108');
+  g.fillStyle = sky; g.fillRect(0, 0, VOID_W, VOID_H);
+  for (const [x, y, rad, col] of [[150, 140, 220, 'rgba(110,40,170,0.22)'], [640, 210, 240, 'rgba(40,60,170,0.2)'], [380, 120, 300, 'rgba(160,60,140,0.16)'], [120, 470, 200, 'rgba(70,20,120,0.2)'], [660, 500, 180, 'rgba(30,80,150,0.16)']]) {
+    const n = g.createRadialGradient(x, y, 0, x, y, rad);
+    n.addColorStop(0, col); n.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = n; g.fillRect(0, 0, VOID_W, VOID_H);
+  }
+  for (let i = 0; i < 700; i++) {
+    const b = r(), x = r() * VOID_W, y = r() * VOID_H, s = b > 0.985 ? 1.6 : b > 0.9 ? 1 : 0.6;
+    g.fillStyle = b > 0.97 ? '#ffe2b8' : b > 0.6 ? 'rgba(220,215,255,0.9)' : 'rgba(170,160,230,0.55)';
+    g.fillRect(x, y, s, s);
+    if (b > 0.993) {   // a few bright stars with a cross glint
+      g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(x - 3, y + 0.5, 7.6, 0.5); g.fillRect(x + 0.5, y - 3, 0.5, 7.6);
+    }
+  }
+  return c;
+}
+function renderVoidFloor() {
+  const [c, g] = voidCanvas(), r = rng(909), { x: cx, y: cy, rx, ry } = VOID_C;
+  // broken underside: a thick slab of dark rock with strata and glowing crystal veins, hanging spurs below
+  const depth = 46;
+  g.save();
+  g.beginPath(); g.ellipse(cx, cy + depth, rx - 4, ry - 2, 0, 0, Math.PI); g.lineTo(cx - rx, cy); g.ellipse(cx, cy, rx, ry, 0, Math.PI, 0, true); g.closePath();
+  const ug = g.createLinearGradient(0, cy, 0, cy + ry + depth);
+  ug.addColorStop(0, '#2c2440'); ug.addColorStop(0.6, '#191326'); ug.addColorStop(1, '#0a0712');
+  g.fillStyle = ug; g.fill(); g.clip();
+  for (let k = 1; k < 5; k++) {   // strata
+    g.strokeStyle = `rgba(0,0,0,${0.25 + k * 0.05})`; g.lineWidth = 1;
+    g.beginPath(); g.ellipse(cx, cy + k * depth / 5 + 4, rx - 2, ry, 0, 0.05, Math.PI - 0.05); g.stroke();
+  }
+  for (let i = 0; i < 16; i++) {   // crystal veins
+    const a = Math.PI * (0.08 + 0.84 * r()), x0 = cx + Math.cos(a) * rx * 0.98, y0 = cy + Math.sin(a) * ry + 6;
+    g.strokeStyle = 'rgba(190,120,255,0.75)'; g.lineWidth = 1; g.shadowColor = '#c080ff'; g.shadowBlur = 6;
+    g.beginPath(); g.moveTo(x0, y0);
+    let x = x0, y = y0;
+    for (let s = 0; s < 4; s++) { x += (r() - 0.5) * 10; y += 5 + r() * 7; g.lineTo(x, y); }
+    g.stroke();
+  }
+  g.restore();
+  for (let i = 0; i < 30; i++) {   // spurs hanging below
+    const a = Math.PI * (0.04 + 0.92 * i / 29), x = cx + Math.cos(a) * (rx - 14), y = cy + depth - 4 + Math.sin(a) * (ry - 2);
+    const h = 10 + r() * 26, wd = 6 + r() * 8;
+    const sg = g.createLinearGradient(0, y, 0, y + h); sg.addColorStop(0, '#1a1426'); sg.addColorStop(1, '#07050c');
+    g.fillStyle = sg; g.beginPath(); g.moveTo(x - wd, y); g.lineTo(x + wd, y); g.lineTo(x + (r() - 0.5) * 5, y + h); g.closePath(); g.fill();
+    if (r() < 0.35) { g.fillStyle = 'rgba(200,140,255,0.9)'; g.beginPath(); g.moveTo(x - 2, y + h * 0.4); g.lineTo(x + 2, y + h * 0.4); g.lineTo(x, y + h * 0.75); g.closePath(); g.fill(); }
+  }
+  // the floor: polished obsidian tiles, glowing seams
+  g.save();
+  g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.clip();
+  const TS = 24;
+  for (let ty = cy - ry - TS; ty < cy + ry + TS; ty += TS) for (let tx = cx - rx - TS / 2; tx < cx + rx + TS; tx += TS) {
+    const v = Math.floor(r() * 8);
+    const tg = g.createLinearGradient(tx, ty, tx + TS, ty + TS);
+    tg.addColorStop(0, `rgb(${34 + v},${28 + v},${52 + v})`); tg.addColorStop(1, `rgb(${18 + v},${14 + v},${30 + v})`);
+    g.fillStyle = tg; g.fillRect(tx, ty, TS, TS);
+    g.fillStyle = 'rgba(255,255,255,0.06)'; g.fillRect(tx + 1, ty + 1, TS - 2, 0.6);
+    if (r() < 0.25) { g.fillStyle = 'rgba(255,255,255,0.08)'; g.beginPath(); g.moveTo(tx + 3, ty + TS - 3); g.lineTo(tx + TS - 3, ty + 3); g.lineTo(tx + TS - 6, ty + 3); g.lineTo(tx + 3, ty + TS - 6); g.fill(); }   // glossy glint
+  }
+  g.strokeStyle = 'rgba(160,100,255,0.28)'; g.lineWidth = 0.7;   // seams
+  g.beginPath();
+  for (let ty = cy - ry - TS; ty < cy + ry + TS; ty += TS) { g.moveTo(cx - rx, ty); g.lineTo(cx + rx, ty); }
+  for (let tx = cx - rx - TS / 2; tx < cx + rx + TS; tx += TS) { g.moveTo(tx, cy - ry); g.lineTo(tx, cy + ry); }
+  g.stroke();
+  // the hole's light reflected on the far side, darker toward the near edge
+  const rf = g.createRadialGradient(cx, cy - ry, 10, cx, cy - ry, rx * 0.95);
+  rf.addColorStop(0, 'rgba(255,190,120,0.32)'); rf.addColorStop(0.4, 'rgba(200,110,220,0.14)'); rf.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = rf; g.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
+  const vg = g.createRadialGradient(cx, cy, rx * 0.4, cx, cy, rx * 1.05);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.45)');
+  g.fillStyle = vg; g.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
+  // gold inlay: an inner ring, eight spokes to the edge, a medallion at the centre
+  const gold = (lw, a) => { g.strokeStyle = `rgba(232,190,100,${a})`; g.lineWidth = lw; };
+  gold(1.6, 0.8); g.beginPath(); g.ellipse(cx, cy, rx * 0.56, ry * 0.56, 0, 0, Math.PI * 2); g.stroke();
+  gold(0.6, 0.6); g.beginPath(); g.ellipse(cx, cy, rx * 0.56 - 4, ry * 0.56 - 2.4, 0, 0, Math.PI * 2); g.stroke();
+  g.beginPath(); g.ellipse(cx, cy, rx * 0.86, ry * 0.86, 0, 0, Math.PI * 2); g.stroke();
+  gold(1, 0.55);
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + Math.PI / 8;
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * rx * 0.56, cy + Math.sin(a) * ry * 0.56); g.lineTo(cx + Math.cos(a) * rx, cy + Math.sin(a) * ry); g.stroke();
+  }
+  gold(1.2, 0.7); g.beginPath(); g.ellipse(cx, cy, 22, 12, 0, 0, Math.PI * 2); g.stroke();
+  g.restore();
+  // rim: a gold band, a dark lip and a violet glow line
+  g.strokeStyle = '#0a0612'; g.lineWidth = 5; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.stroke();
+  const bg = g.createLinearGradient(0, cy - ry, 0, cy + ry);
+  bg.addColorStop(0, '#fff0b8'); bg.addColorStop(0.5, '#c8963c'); bg.addColorStop(1, '#7a5420');
+  g.strokeStyle = bg; g.lineWidth = 2.2; g.beginPath(); g.ellipse(cx, cy, rx - 1.5, ry - 1.5, 0, 0, Math.PI * 2); g.stroke();
+  g.save(); g.shadowColor = '#c080ff'; g.shadowBlur = 8;
+  g.strokeStyle = 'rgba(210,160,255,0.9)'; g.lineWidth = 0.8; g.beginPath(); g.ellipse(cx, cy, rx + 2, ry + 2, 0, 0, Math.PI * 2); g.stroke();
+  g.restore();
+  return c;
+}
+// the singularity in the sky, drawn behind the platform
+function drawVoidHole(now) {
+  const { x: cx, y: cy, r: core } = VOID_HOLE, diskR = core * 3.6, rot = now / 1400;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const halo = ctx.createRadialGradient(cx, cy, core, cx, cy, diskR * 1.3);
+  halo.addColorStop(0, 'rgba(255,180,120,0.45)'); halo.addColorStop(0.25, 'rgba(200,90,200,0.22)'); halo.addColorStop(1, 'rgba(40,10,90,0)');
+  ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(cx, cy, diskR * 1.3, 0, Math.PI * 2); ctx.fill();
+  // matter streaming in from all around
+  for (let i = 0; i < 40; i++) {
+    const k = ((now / 2600) + i / 40) % 1, a = i * 2.39 - k * 2.6, rr = diskR * 1.6 * (1 - k) + core * 1.2;
+    ctx.globalAlpha = Math.sin(k * Math.PI) * 0.7; ctx.strokeStyle = i % 4 ? '#e0c0ff' : '#ffd8a8'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.ellipse(cx, cy, rr, rr * 0.55, 0, a, a + 0.3); ctx.stroke();
+  }
+  ctx.restore();
+  const disk = front => {   // thin tilted disk, Doppler-bright on the left
+    ctx.save(); ctx.translate(cx, cy); ctx.scale(1, 0.16);
+    ctx.beginPath(); ctx.rect(-diskR * 1.1, front ? 0 : -diskR * 1.1, diskR * 2.2, diskR * 1.1); ctx.clip();
+    const g = ctx.createRadialGradient(0, 0, core * 1.15, 0, 0, diskR);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.15, '#fff0c8'); g.addColorStop(0.4, '#ffb060'); g.addColorStop(0.7, 'rgba(210,80,170,0.8)'); g.addColorStop(1, 'rgba(80,20,140,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, diskR, 0, Math.PI * 2); ctx.arc(0, 0, core * 1.15, 0, Math.PI * 2, true); ctx.fill('evenodd');
+    const dop = ctx.createLinearGradient(-diskR, 0, diskR, 0);
+    dop.addColorStop(0, 'rgba(255,255,255,0.35)'); dop.addColorStop(0.5, 'rgba(0,0,0,0)'); dop.addColorStop(1, 'rgba(0,0,0,0.35)');
+    ctx.fillStyle = dop; ctx.fill('evenodd');
+    ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5;
+    for (let i = 0; i < 18; i++) {
+      const a = rot * (1 + (i % 4) * 0.3) + i * 0.71, rr = core * 1.3 + (i % 6) * (diskR - core * 1.3) / 6;
+      ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(0, 0, rr, a, a + 0.4); ctx.stroke();
+    }
+    ctx.restore();
+  };
+  disk(false);
+  // lensed photon ring: the far side of the disk bent over the top and under the bottom of the core
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const [lw, col] of [[9, 'rgba(255,140,80,0.25)'], [5, 'rgba(255,190,120,0.55)'], [2, 'rgba(255,245,225,0.95)']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.ellipse(cx, cy, core * 1.42, core * 1.3, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = '#000000'; ctx.beginPath(); ctx.arc(cx, cy, core, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,250,240,0.9)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, core + 0.6, 0, Math.PI * 2); ctx.stroke();
+  disk(true);
+}
+function drawVoidBehind(w, now) {
+  const { x: cx, y: cy, rx, ry } = VOID_C;
+  ctx.drawImage(VOID_BG, 0, 0, VOID_W, VOID_H);
+  drawVoidHole(now);
+  // drifting rocks far behind the platform
+  for (let i = 0; i < 9; i++) {
+    const a = now / (14000 + i * 900) + i * 0.7, d = 1.25 + (i % 3) * 0.12;
+    const x = cx + Math.cos(a) * rx * d, y = cy - 30 + Math.sin(a) * ry * d * 0.9;
+    if (Math.sin(a) > 0.2) continue;   // the near ones are drawn in front
+    drawVoidRock(x, y, 3 + (i % 4) * 1.5, now / 900 + i, 0.75);
+  }
+  ctx.drawImage(VOID_FLOOR, 0, 0, VOID_W, VOID_H);
+  // the rune circle at the centre turns, and a spark runs round the gold ring
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(1, ry / rx); ctx.globalCompositeOperation = 'lighter';
+  const pulse = 0.5 + 0.5 * Math.sin(now / 500);
+  for (const [R, dir, n, col] of [[rx * 0.42, 1, 24, 'rgba(190,130,255,'], [rx * 0.3, -1, 16, 'rgba(255,200,120,']]) {
+    ctx.strokeStyle = col + (0.35 + 0.25 * pulse) + ')'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R - 6, 0, Math.PI * 2); ctx.stroke();
+    const rot = dir * now / 4000;
+    for (let i = 0; i < n; i++) {   // runes between the two rings
+      const a = rot + i / n * Math.PI * 2, x = Math.cos(a) * (R - 3), y = Math.sin(a) * (R - 3);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a + Math.PI / 2);
+      ctx.beginPath(); ctx.moveTo(-1.5, -1.6); ctx.lineTo(1.5, -1.6); ctx.moveTo(0, -1.6); ctx.lineTo(0, 1.6);
+      if (i % 2) { ctx.moveTo(-1.5, 1.6); ctx.lineTo(1.5, 0); }
+      ctx.stroke(); ctx.restore();
+    }
+  }
+  ctx.strokeStyle = `rgba(200,150,255,${0.25 + 0.2 * pulse})`; ctx.lineWidth = 1;   // star inside
+  ctx.beginPath();
+  for (let i = 0; i <= 6; i++) { const a = now / 6000 + i * Math.PI * 4 / 6, R = rx * 0.24; i ? ctx.lineTo(Math.cos(a) * R, Math.sin(a) * R) : ctx.moveTo(Math.cos(a) * R, Math.sin(a) * R); }
+  ctx.stroke();
+  for (let s = 0; s < 2; s++) {   // sparks racing round the gold inlay
+    const a = now / 1500 + s * Math.PI, x = Math.cos(a) * rx * 0.56, y = Math.sin(a) * rx * 0.56;
+    const sg = ctx.createRadialGradient(x, y, 0, x, y, 14);
+    sg.addColorStop(0, 'rgba(255,240,190,0.9)'); sg.addColorStop(1, 'rgba(255,200,100,0)');
+    ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // motes rising off the rim
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 36; i++) {
+    const k = (now / 3000 + i * 0.137) % 1, a = i * 2.13, x = cx + Math.cos(a) * rx * 0.98, y = cy + Math.sin(a) * ry * 0.98 - k * 40;
+    ctx.globalAlpha = Math.sin(k * Math.PI) * 0.8; ctx.fillStyle = i % 3 ? '#c8a0ff' : '#ffe0b0';
+    ctx.fillRect(x, y, 1.3, 1.3);
+  }
+  ctx.restore();
+}
+function drawVoidFront(w, now) {
+  const { x: cx, y: cy, rx, ry } = VOID_C;
+  for (let i = 0; i < 9; i++) {
+    const a = now / (14000 + i * 900) + i * 0.7, d = 1.25 + (i % 3) * 0.12;
+    if (Math.sin(a) <= 0.2) continue;
+    drawVoidRock(cx + Math.cos(a) * rx * d, cy - 30 + Math.sin(a) * ry * d * 0.9, 4 + (i % 4) * 2, now / 900 + i, 1);
+  }
+}
+function drawVoidRock(x, y, s, spin, lit) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(spin * 0.3);
+  ctx.fillStyle = `rgba(${Math.round(40 * lit)},${Math.round(32 * lit)},${Math.round(58 * lit)},1)`;
+  ctx.beginPath(); ctx.moveTo(0, -s); ctx.lineTo(s * 0.9, -s * 0.2); ctx.lineTo(s * 0.5, s * 0.8); ctx.lineTo(-s * 0.7, s * 0.6); ctx.lineTo(-s, -s * 0.3); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(210,160,255,0.7)'; ctx.lineWidth = 0.7; ctx.beginPath(); ctx.moveTo(-s, -s * 0.3); ctx.lineTo(0, -s); ctx.lineTo(s * 0.9, -s * 0.2); ctx.stroke();
+  ctx.restore();
+}
+// YOUR KILLS FEED IT (2026-11-30, a player: a hole where few monsters wander never climbed). A monster you defeat inside a hole's
+// pull leaves a little violet shade that drifts into the core a moment later and counts as one bite (holeFeed), so a hunter
+// can grade a hole up by fighting beside it. The story's bosses are not food (holeFood); a monster already being swallowed is not counted twice.
+{
+  const base = onMonsterKill;
+  onMonsterKill = (game, w, m) => {
+    const r = base(game, w, m);
+    try {
+      if (w && w.overworld && !w.interior && w.caves && m && !m.sucked && holeFood(m)) {
+        const c = w.caves.find(h => h.open && Math.hypot(h.x - m.x, (h.y - m.y) / 0.7) < CAVE.pull * (1 + caveRank(h) * 0.04));
+        if (c) {
+          const sx = m.x, sy = m.y - 10, ty = c.y - holeLift(c), ms = 600;
+          for (let i = 0; i < 6; i++) w.particles.push({ x: sx + rand(-4, 4), y: sy + rand(-4, 4), vx: (c.x - sx) / (ms / 1000), vy: (ty - sy) / (ms / 1000), t: i * 30, life: ms, col: i % 2 ? '#c890ff' : '#e8d8ff', size: 2, puff: true });
+          w.timers.push({ t: ms, fn: () => { if (c.open && game.world === w) holeFeed(w, c); } });
+        }
+      }
+    } catch (e) {}
+    return r;
+  };
+}
 
 ;
-// ==== js/charmake.js ====
+// ==== js/rifts.js ====
 'use strict';
-// CHARACTER MAKER: after you choose a class (and at the Stylist) you choose who your hero looks like, from every villager, hero and
-// monster in the game, then edit them in the customization screen: another character's head on that body, and a new colour for each of
-// the sprite's own colours. The class keeps its stats, weapon and timing. pr.look.char = { id: 'nz044', head: 'm012' | null, paint: { hueBin: STYLE_COLORS id } }.
-// How it draws: a hero's animations number their frames, and the weapon layers share those numbers, so the chosen sprite is laid over
-// them. Every class frame takes a frame of the chosen character facing the same way (charBody): their own attack, hurt and cast art where they have it, otherwise their walk for walking and idle for the rest,
-// moved to suit what the hero is doing (charPose): a lunge on attacks, a rise on casts, a flinch when hit, lying down when knocked flat.
-const CHAR_TABS = [['n', 'Villagers'], ['h', 'Heroes'], ['m', 'Monsters']];
-const CHAR_PICK = { cols: 12, rows: 4, cw: 49, ch: 58, x: 26, y: 76 };
-const CHAR_HEAD = { cut: 0.52, neck: 2 };   // the share of a sprite that is its head, and how far a new head sits over the neck
-const CHAR_BIN = 30, CHAR_COLOURS = 4;      // a sprite's colours: one per 30° of hue, its four biggest
-function charSrc(id) {
-  if (!id) return null;
-  const t = id[0], k = id.slice(1), bank = B => B && { frames: B.frames, anims: B.anims, image: B.canvas || img(B.imgs ? B.imgs[0] : B.img) };
-  if (t === 'n') return bank(D.npcs[k]);
-  if (t === 'm') return bank(D.monsters[k]);
-  const C = CLASSES[+k]; if (!C || C.mon) return null;
-  const own = C.bank && window[C.bank], S = D.classes[C.sprite];
-  if (own) return bank(own);
-  if (C.sheet && window.CHEF_BODY) return { ...bank(CHEF_BODY), anims: S.anims };
-  return { frames: S.body.frames, anims: S.anims, image: img(C.bodySheet || S.body.img || S.body.imgs[0]) };
+// Random treasure chests and the Survival Rift.
+// Every 40–80 s a treasure chest appears at a random spot in a zone (at most 2 waiting per zone; they vanish
+// after 4 minutes). Opening one gives the usual chest loot, but 20% of the time it is a trap: a crimson rift
+// drags the hero into a copy of the zone where monsters pour in non-stop. Survive 30 seconds and you are sent
+// back with a big reward; fall and you are thrown out empty-handed.
+
+const CHESTS = { first: [6000, 15000], gap: [25000, 50000], perZone: 2, life: 240000, riftChance: 0.2 };
+// (2026-12-24, the user: "it feels lack luster enemies just walk away and never chase the player"): three waves of 10 s now, each
+// thicker than the last and a rank stronger, everything runs straight at you (calmfoes.js, CHASE in combat.js), and the last wave has
+// a leader. The more you beat, the better the reward (RIFT.more, RIFT.most kills).
+const RIFT = { dur: 30000, every: 550, burst: 2, maxMon: 24, more: 15, most: 30,
+  waves: [{ max: 12, up: 0, s: 'THEY ARE COMING!' }, { max: 18, up: 1, s: 'WAVE 2 · STRONGER' }, { max: 24, up: 1, s: 'LAST WAVE · THEIR LEADER' }] };
+const riftWave = Rf => clamp(Math.floor((RIFT.dur - Rf.t) / (RIFT.dur / RIFT.waves.length)), 0, RIFT.waves.length - 1);
+
+function regionOfX(x) { return REGIONS.find(r => x >= r.ox * T && x < (r.ox + r.w) * T) || null; }
+
+function updateRandomChests(game, w, dt) {
+  respawnCrates(w, dt);
+  if (w.chestT == null) w.chestT = rand(...CHESTS.first);
+  w.chestT -= dt;
+  if (w.chestT <= 0) { w.chestT = rand(...CHESTS.gap); spawnRandomChest(game, w); }
+  for (const o of objSpecial(w)) if (o.randChest && !o.opened && (o.life -= dt) <= 0) o.remove = true;   // (world.js objCols)
 }
-const charRec = (S, fi) => { const r = S.frames[fi]; return Array.isArray(r) && r[2] > 0 ? r : null; };
-function charSeq(S, name, d) {
-  const L = S.anims[name] || S.anims.idle || S.anims.walk; if (!L) return null;
-  const seq = L[d] && L[d].length ? L[d] : L.find(q => q && q.length); return seq ? seq.filter(e => charRec(S, e[0])) : null;
+function spawnRandomChest(game, w) {
+  const p = w.player, wild = REGIONS.filter(r => r.zone >= 0);
+  const here = regionOfX(p.x);
+  const R = here && here.zone >= 0 && Math.random() < 0.65 ? here : pick(wild);
+  if (w.objects.filter(o => o.randChest && !o.opened && regionOfX(o.x) === R).length >= CHESTS.perZone) return;
+  for (let k = 0; k < 300; k++) {
+    const x = (R.ox + 2 + Math.random() * (R.w - 4)) * T, y = (R.oy + 3 + Math.random() * (R.h - 5)) * T;
+    if (!mapReach(w.map, x, y) || w.blocked(x, y) || w.blocked(x, y - 12) || w.blocked(x + 10, y) || w.blocked(x - 10, y)) continue;
+    if (Math.hypot(x - p.x, y - p.y) < 80) continue;
+    if (w.objects.some(q => { if (Math.abs(q.x - x) > 90 || q.ground || q.draw || !q.bank) return false; const r = objRec(q.bank, q.fi); return r && x - 12 < q.x + r[4] + r[2] && x + 12 > q.x + r[4] && y - 20 < q.y + r[5] + r[3] && y + 2 > q.y + r[5]; })) continue;   // (never on top of a lamp, brazier or statue: props.js placeProp)
+    const o = makeMapObject([3, 0, Math.round(x), Math.round(y)]);
+    if (!o) return;
+    Object.assign(o, { randChest: true, life: CHESTS.life }); maybeMimic(o);
+    w.objects.push(o);
+    if (R === here) game.toast(`A treasure chest appeared in ${ZONES[R.zone].name}!`, '#ffd23f');
+    return;
+  }
 }
-const CHAR_LISTS = {};
-function charList(tab) {
-  if (CHAR_LISTS[tab]) return CHAR_LISTS[tab];
-  const all = tab === 'n' ? Object.keys(D.npcs).map(k => ({ id: 'n' + k, name: (NPC_CARDS['n' + k] || [])[1] || 'Villager' }))
-    : tab === 'h' ? CLASSES.map((C, i) => ({ id: 'h' + i, name: C.name, mon: C.mon })).filter(c => !c.mon)
-    : Object.keys(D.monsters).map(k => ({ id: 'm' + k, name: (SPECIES[k] || {}).name || 'Monster' }));
-  if (tab === 'b' || tab === 'c') return (CHAR_LISTS[tab] = tab === 'b' ? heroBodies() : costumeList());
-  return (CHAR_LISTS[tab] = all.filter(c => charUsable(c.id)));
+// called by openChest(): random chests may be rift traps
+function chestOpened(world, o) {
+  const game = window.GAME; siteChestOpened(game, o);
+  if (o.templeChest && game.profile) { const pr = game.profile; (pr.hoards = pr.hoards || {})[o.templeChest] = pr.day || 0; }   // (the Sun Temple's chest: props.js templeChest)
+  if (!o.randChest || world.rift || Math.random() >= CHESTS.riftChance) return;
+  game.toast('It was a trap! A dimensional rift drags you in…', '#ff6a6a');
+  world.flash = { t: 0, dur: 900, col: '#ff2a4a' };
+  for (let k = 0; k < 3; k++) world.rings.push({ x: o.x, y: o.bottom - 6, r: 30 + k * 18, t: -k * 120, col: '#ff3a5a' });
+  world.player.invuln = Math.max(world.player.invuln || 0, 1400);
+  world.timers.push({ t: 1000, fn: () => { if (game.world === world && !world.player.dead) enterRift(game, o); } });
 }
-// HERO PARTS CREATOR: a hero's look is built from the game's own hero bodies, which have every move (idle, walk, three attacks, cast,
-// hurt, knock-down, win), so any body + head + colours animates properly. One entry per distinct sprite (the Assassin, Mage and
-// Martial Artist share one), leaving out the Archer, whose bow is painted into his frames. COSTUMES are the villagers and monsters
-// that also work as a hero: their own walk in four directions and their own attack art (the rest only ever slid about).
-// The partner picker keeps the old Villagers / Heroes / Monsters lists (a partner needn't swing a sword).
-const LOOK_TABS = [['b', 'Heroes']];   // (the villager and monster costumes left the hero picker: heroes only, coloured part by part. A look already wearing one keeps it.)
-const PARTNER_TABS = CHAR_TABS.filter(t => t[0] !== 'h');   // (partners come from the villagers and monsters: the heroes are for your own look. A partner already chosen from them stays.)
-const pickTabs = m => m.field === 'partner' ? PARTNER_TABS : LOOK_TABS;
-function heroBodies() {
-  const seen = new Set(), out = [];
-  CLASSES.forEach((C, i) => {
-    if (C.mon || C.bank) return;
-    const key = C.bodySheet || (C.sheet ? 'chef' : 'sprite' + C.sprite); if (seen.has(key)) return; seen.add(key);
-    if (charUsable('h' + i) && !out.some(b => charLooksSame(b.id, 'h' + i))) out.push({ id: 'h' + i, name: C.name, key });   // (OmegaKingX stands just like the Berserker: one entry)
+// gold light beam + sparkles so random chests are easy to spot
+function drawChestBeacons(w, now) {
+  for (const o of objSpecial(w)) {
+    if (!(o.randChest || o.sideCache || o.campChest) || o.opened || o.remove) continue;
+    ctx.save(); ctx.globalCompositeOperation = o.sideCache && o.sideCache.below ? 'source-over' : 'lighter';   // (a red glow added onto green ground turned yellow)
+    const tall = o.sideCache ? 110 : 70, pg = ctx.createLinearGradient(0, o.bottom, 0, o.bottom - tall), rgb = o.sideCache && o.sideCache.below ? '255,90,70' : '255,210,80';
+    pg.addColorStop(0, `rgba(${rgb},0.55)`); pg.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.globalAlpha = 0.8 + 0.2 * Math.sin(now / 300 + o.x);
+    ctx.fillStyle = pg; ctx.fillRect(o.x - 6, o.bottom - tall, 12, tall);
+    for (let i = 0; i < 6; i++) {
+      const k = (now / 1300 + i / 6) % 1;
+      ctx.globalAlpha = Math.sin(k * Math.PI);
+      gleam(o.x + Math.sin(i * 2.3) * 9, o.bottom - 6 - k * 40, 2, '#fff2b0', 1);
+    }
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------- the Survival Rift
+function enterRift(game, chest) {
+  const outside = game.world, p = outside.player;
+  const R = regionOfX(chest.x) || REGIONS.find(r => r.zone >= 0), Z = ZONES[R.zone], M = regMap(R);
+  const w = mapWorld(R.map);
+  w.rift = { t: RIFT.dur, spawnT: 600, kills: 0, zone: R.zone };
+  w.name = `Survival Rift · ${Z.name}`;
+  w.bg = tintCanvas(w.bg, '#b03048');   // crimson dusk on the ground only; monsters keep their colours
+  const party = outside.actors.filter(a => a === p || (a.ally && a.owner === p));
+  outside.actors = outside.actors.filter(a => !party.includes(a));
+  const [sx, sy] = M.spawn;
+  for (const a of party) { a.x = sx + (a === p ? 0 : rand(-14, 14)); a.y = sy + (a === p ? 0 : 10); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); w.actors.push(a); }
+  w.player = p; w.portals = []; w.from = { x: chest.x, y: chest.bottom + 14 };
+  w.onKill = m => { onMonsterKill(game, w, m); w.rift.kills++; };
+  w.onPlayerDown = () => { game.toast('The rift spits you out… no reward.', '#ff8a8a'); w.leaveT = 1600; w.rift.failed = true; };
+  game.outside = outside; game.world = w;
+  game.toast(`SURVIVAL RIFT — survive ${RIFT.dur / 1000} seconds!`, '#ff6a6a');
+}
+function riftSpawn(w) {
+  const p = w.player, Rf = w.rift, Z = ZONES[Rf.zone], M = w.map, V = RIFT.waves[riftWave(Rf)], lead = V === RIFT.waves[2] && !Rf.leadOut, slot = Rf.slot = (Rf.slot || 0) + 1;
+  for (let k = 0; k < 40; k++) {
+    const a = k < 6 ? slot * 2.4 + k * 0.3 : Math.random() * Math.PI * 2, d = rand(90, 160);   // (from every side in turn)
+    const x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7;
+    if (x < T || y < T * 2 || x > (M.w - 1) * T || y > (M.h - 1) * T || !mapReach(M, x, y) || w.blocked(x, y)) continue;
+    const m = makeMonster(pick(Z.mobs.filter(id => D.monsters[id])), Math.min(9, rollRank(Z) + V.up + (Math.random() < 0.25 ? 1 : 0)), x, y);
+    if (lead) { Rf.leadOut = true; m.maxHp = m.hp = Math.round(m.maxHp * 3.5); m.atk *= 1.35; Object.assign(m, { heavy: true, shiny: true, scale: (m.scale || 1) * 1.45, riftLead: true, label: `${(SPECIES[m.sp] || {}).name || 'Rift'} Leader` }); }
+    m.home = { x, y }; m.dir = dirTo(p.x - x, p.y - y); m.aggro = true;
+    w.actors.push(m);
+    for (let i = 0; i < 8; i++) w.particles.push({ x, y: y - 10, vx: rand(-40, 40), vy: rand(-60, -10), t: 0, life: 380, col: i % 2 ? '#ff3a5a' : '#2a0010', size: 2, puff: true });
+    return;
+  }
+}
+function updateRift(game, w, dt) {
+  const p = w.player, Rf = w.rift;
+  w.actors = w.actors.filter(a => !a.remove);
+  if (Rf.tower) updateTower(game, w, dt);
+  else if (Rf.evil) evilTick(game, w, dt);   // the Dark Court (evilgate.js)
+  else if (Rf.raid) raidTick(game, w, dt);   // a raid (raids.js)
+  else if (!Rf.failed) {
+    Rf.t -= dt;
+    Rf.spawnT -= dt;
+    const alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length;
+    const wv = riftWave(Rf), V = RIFT.waves[wv];
+    if (Rf.wv !== wv) { Rf.wv = wv; floatText(w, p.x, p.y - 58, V.s, '#ff8a9a', 11); w.rings.push({ x: p.x, y: p.y, r: 100, t: 0, col: '#ff3a5a' }); w.shake = Math.max(w.shake || 0, 2); }
+    if (Rf.spawnT <= 0) { Rf.spawnT = RIFT.every; for (let i = 0; i < RIFT.burst && alive + i < Math.min(V.max, RIFT.maxMon); i++) riftSpawn(w); }
+    if (Rf.t <= 0) { riftReward(game, w); exitRift(game); return; }
+  }
+  collectDrops(game, w, dt);
+  updateProps(w, dt);
+  if (w.leaveT != null) { w.leaveT -= dt; if (w.leaveT <= 0) exitRift(game); }
+}
+function riftReward(game, w) {
+  const Z = ZONES[w.rift.zone], pr = game.profile;
+  for (const d of w.drops) if (d.kind === 'card' || d.kind === 'gear' || d.kind === 'goods') game.pickup(d);   // nothing left behind
+  w.drops = [];
+  const card = rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1] + 1));
+  game.pickup({ kind: 'card', item: card });
+  game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), Math.min(9, Z.ranks[1] + 1), pr.cls) });
+  if (Math.random() < 0.3) pickCoin(game);
+  // (2026-12-24: fighting back pays: a second card past RIFT.more kills, two summon coins past RIFT.most)
+  const nk = w.rift.kills; if (nk >= RIFT.more) game.pickup({ kind: 'card', item: rwCard(Z.mobs.filter(id => D.monsters[id]), Math.min(9, Z.ranks[1])) });
+  if (nk >= RIFT.most) { pickCoin(game); pickCoin(game); }
+  game.gainExp(killExp(Z.ranks[1]) * (10 + w.rift.kills));
+  questEvent(game, 'rift');
+  game.toast(`RIFT SURVIVED! ${w.rift.kills} kills · ${nk >= RIFT.most ? 'two cards, gear and 2 summon coins' : nk >= RIFT.more ? 'two cards and gear' : `a rare card and gear (${RIFT.more} kills: one more card)`}`, '#ffd23f');
+}
+function exitRift(game) {
+  const w = game.world, out = game.outside, p = w.player;
+  const party = w.actors.filter(a => a === p || (a.ally && a.owner === p));
+  for (const a of party) { a.x = w.from.x + (a === p ? 0 : rand(-14, 14)); a.y = w.from.y + (a === p ? 0 : 8); a.vx = a.vy = 0; a.state = 'free'; setAnim(a, 'idle', true); out.actors.push(a); }
+  const fell = p.dead;
+  if (p.dead || p.remove || p.alpha < 1) revivePlayer(out, p, p.dead ? 0.5 : p.hp / p.maxHp);
+  p.invuln = 1500;
+  out.player = p; game.world = out; game.outside = null;
+  // (2026-11-30) never back out into water or a wall: a spot that can't be reached sends you to your door, one boxed in steps to open ground
+  if (!fell && out.map && out.map.reach && typeof mapReach === 'function' && !mapReach(out.map, p.x, p.y)) { sendHome(out, p); game.toast(`The way back was lost: you step out at home in ${typeof homePlace === 'function' ? homePlace(game.profile) : 'Hearthvale'}`, '#ffe9a8'); }
+  else if (!fell && typeof unstick === 'function') unstick(out, p);
+  if (fell) { sendHome(out, p); game.toast(`You wake at home in ${typeof homePlace === 'function' ? homePlace(game.profile) : 'Hearthvale'}`, '#ffe9a8'); if (typeof wakeHint === 'function') wakeHint(game); }   // no checkpoints: a defeat sends you home
+  out.flash = { t: 0, dur: 600, col: '#ffffff' };
+}
+// big countdown + kill counter at the top of the screen
+function drawRiftOverlay(w, now) {
+  const Rf = w.rift, secs = Math.max(0, Rf.t / 1000), low = secs < 5;
+  const pulse = low ? 1 + 0.12 * Math.abs(Math.sin(now / 120)) : 1;
+  ctx.save();
+  ctx.fillStyle = 'rgba(30,0,8,0.7)'; rrect(ctx, VW / 2 - 70, 8, 140, 34, 8); ctx.fill();
+  ctx.strokeStyle = '#ff3a5a'; ctx.lineWidth = 1; rrect(ctx, VW / 2 - 69.5, 8.5, 139, 33, 8); ctx.stroke();
+  ctx.restore();
+  text(Rf.failed ? 'SURVIVE' : `SURVIVE · WAVE ${riftWave(Rf) + 1} OF ${RIFT.waves.length}`, VW / 2, 16, '#ffb0b8', 7);
+  text(Rf.failed ? '—' : secs.toFixed(1), VW / 2, 30, low ? '#ffffff' : '#ff5a6a', Math.round(15 * pulse));
+  text(`${Rf.kills} kills`, VW / 2 + 62, 30, '#ffd0d4', 7, 'right');
+  // red vignette that tightens as time runs out
+  const k = 0.25 + 0.25 * (1 - secs / (RIFT.dur / 1000));
+  const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.35, VW / 2, VH / 2, VH * 0.85);
+  vg.addColorStop(0, 'rgba(120,0,20,0)'); vg.addColorStop(1, `rgba(120,0,20,${k})`);
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+}
+
+;
+// ==== js/journey.js ====
+'use strict';
+// The journey: the Wilds run west from Castle Town through four zones, each a chain of named areas.
+// Monsters grow stronger the further an area lies from town. At the far end of every zone a Guardian boss stands
+// before a magical seal on the bridge into the next zone; defeating it breaks the seal for good. The Frozen Abyss
+// ends in the Ruined Citadel, where the final Guardian waits at the very end of the world.
+
+const AREAS = {
+  z0: 'Meadow Road', z0b: 'Old Orchard', z0c: 'Stream Hollow', z0d: "Hunter's Clearing", z0e: 'Wild Edge',
+  z1: 'Greenwood Rise', z1b: 'Lantern Thicket', z1c: 'Fallen Shrine', z1d: 'Sunscorched Dunes', z1e: 'Dune Sea',
+  z2: 'Cloud Road', z2b: 'Windmill Rise', z2c: 'Sky Steps', z2d: 'Rainbow Gorge', z2e: 'Mist Pass', z2f: 'Shadow Caverns', z2g: 'Hollow Deep',
+  z3: 'Frost Gate', z3b: 'Glacier Path', z3c: 'Rime Woods', z3d: 'Ice Halls', z3e: 'Frozen Lake', z3f: 'Whiteout Pass',
+  z3g: 'Crystal Grotto', z3h: 'Ruined Citadel', z3i: 'Throne of Winter',
+  // lands from Zenonia 2
+  z0f: 'Riverbend Glade', z0g: 'Waterfall Terraces', z0h: 'Old Forest Crossing',
+  z1f: 'Sandstone Ruins', z1g: 'Bone Canyon',
+  z2h: 'Lava Fields', z2i: 'Magma Lake', z2j: 'The Steam Works',
+  z3j: 'Crystal Caves', z3k: 'Prism Hollow', z3l: 'Snowbell Village', z3m: 'Sun Temple',
+};
+const CHAPTER = ['I', 'II', 'III', 'IV'];
+// an area's name: its map's name, numbered when the same land turns up again further along the road
+const areaName = R => R.zone < 0 ? (R.town ? OUTPOST_TOWNS[R.town - 1].name : R.key === 'beach' ? 'Driftwood Shore' : 'Hearthvale') : (AREAS[R.map] || AREAS[String(R.map).split('@')[0]] || (WG_MAPS[R.map] && WG_MAPS[R.map].name) || 'Wilds') + (ROMAN[(R.occ || 1) - 1] || '');
+const VARIANT_INFO = Object.fromEntries(AREA_VARIANTS.map(v => [v.id, v]));
+const ZONE_TAG = ['Where every hunter takes their first steps — and the first seal waits.', 'The light goes out of these woods a little more each night.', 'Islands of cloud, torn loose by whatever the seals were built to hold.', 'Ice to the horizon, and the temple where something sleeps.'];
+const GUARDIAN_RESPAWN = 180000;
+
+// areas of a zone, nearest town first (REGIONS run west → east)
+const zoneAreas = zi => REGIONS.filter(r => r.zone === zi).reverse();
+function areaStage(R) { const L = zoneAreas(R.zone); return { i: L.indexOf(R) + 1, n: L.length }; }
+function areaLabel(R) {
+  if (R.zone < 0) return R.town ? OUTPOST_TOWNS[R.town - 1].name : R.key === 'beach' ? 'Driftwood Shore' : 'Hearthvale';
+  const s = areaStage(R);
+  return `${ZONES[R.zone].name} · ${areaName(R)} (${s.i}/${s.n})`;
+}
+// rank for a monster in an area: the zone's low ranks near town, its top ranks at the far end
+function areaRank(R) {
+  const Z = ZONES[R.zone], [a, b] = Z.ranks, s = areaStage(R), f = s.n > 1 ? (s.i - 1) / (s.n - 1) : 0;
+  const lo = a + Math.floor(f * (b - a) * 0.7), hi = Math.min(b, lo + 1 + Math.round(f));
+  let t = lo;
+  while (t < hi && Math.random() < 0.4) t++;
+  return t;
+}
+
+// ---------------------------------------------------------------- guardians and seals
+function initJourney(game, w) {
+  const pr = game.profile;
+  pr.cleared = pr.cleared || {};
+  // A ZONE IS CLEARED ONLY BY BEATING ITS GUARDIAN (2026-11-08). An old rule counted every zone a hero had out-levelled
+  // (Lv 23+ for zone 1) as cleared, so a seal could vanish with its quest never done (the user saw it). That rule is gone, and
+  // a zone marked cleared without its Guardian win (no milestone) while the story hasn't passed that chapter is sealed again.
+  for (let z = 0; z < ZONES.length; z++) {
+    if (!pr.cleared[z] || (pr.milestones && pr.milestones[z])) continue;
+    const ci = typeof CHAPTERS !== 'undefined' ? CHAPTERS.findIndex(C => C.zone === z) : -1, S = typeof storyState === 'function' ? storyState(pr) : null;
+    const storyPast = ci < 0 || !S || S.ch > ci || S.step === -2;
+    if (!storyPast) delete pr.cleared[z];
+  }
+  w.guardians = ZONES.map((Z, zi) => {
+    const L = zoneAreas(zi), last = L[L.length - 1], ri = REGIONS.indexOf(last);
+    const bd = ri > 0 ? WILDS.bridges[ri - 1] : null;   // the bridge out of the zone (none for the last zone)
+    let at;
+    if (bd) at = { x: (bd.x1 + 3) * T, y: (bd.y + bridgeRows(bd) / 2) * T };
+    else {   // the far west end of the world: the westmost reachable tile of the last area
+      for (let tx = last.ox; tx < last.ox + last.w && !at; tx++)
+        for (let ty = last.oy; ty < last.oy + last.h; ty++) if (WILDS.reach[ty * WILDS.w + tx]) { at = { x: (tx + 3) * T, y: ty * T + 8 }; break; }
+    }
+    const west = ri > 0 ? REGIONS[ri - 1] : null;   // first area of the next zone, across the river
+    return { zi, bd, at, m: null, t: 0, rx0: west ? (west.ox + west.w) * T : 0, rx1: last.ox * T };
   });
-  return out;
+  const base = w.blocked;
+  w.blocked = (x, y, a) => {
+    for (const G of w.guardians) {
+      if (!ZONE_SEALS || !G.bd || pr.cleared[G.zi]) continue;
+      if (x > G.rx0 - 4 && x < G.rx1 + 4 && y > G.bd.y * T - 20 && y < (G.bd.y + bridgeRows(G.bd)) * T + 20) return true;   // the seal across the bridge
+    }
+    return base(x, y, a);
+  };
 }
-// two sprites whose front and side idle frames are the same pixels
-// (each body's picture signature is worked out once and kept: making it reads pixels, and the hero picker asks many times a frame)
-const CHAR_SIGS = new Map();
-function charLooksSame(a, b) {
-  const sig = id => { if (CHAR_SIGS.has(id)) return CHAR_SIGS.get(id); const S = charSrc(id); if (!S || S.image.complete === false) return null; const v = [2, 1].map(d => { const q = charSeq(S, 'idle', d), r = q && q.length && charRec(S, q[0][0]); if (!r) return ''; const c = document.createElement('canvas'); c.width = r[2]; c.height = r[3]; const g = c.getContext('2d'); g.drawImage(S.image, r[0], r[1], r[2], r[3], 0, 0, r[2], r[3]); const px = g.getImageData(0, 0, r[2], r[3]).data; let h = 0; for (let i = 0; i < px.length; i++) h = (h * 31 + px[i]) | 0; return r[2] + 'x' + r[3] + ':' + h; }).join(); CHAR_SIGS.set(id, v); return v; };
-  const A = sig(a), B = sig(b); return !!A && A === B;
+// THE SEALS (the week-long journey): each zone's bridge out stays sealed until its Guardian falls, and a Guardian is
+// warded, taking no harm, until you reach its level. Each zone is a chapter, with the next town beyond the seal.
+const ZONE_SEALS = true;
+const GUARDIAN_LV = [12, 24, 36, 48];   // (were 15/30/45/60: Lv 12 -> 30 alone was ~68,000 EXP, ~1,300 kills; level by itself moves a Guardian fight only a few per cent)
+const GUARDIAN_LV_OLD = [15, 30, 45, 60];   // (the levels older saves were made under: only for the outgrown-zone rule below)
+function spawnGuardian(w, G) {
+  const Z = ZONES[G.zi], mobs = Z.mobs.filter(id => D.monsters[id]);
+  const sp = mobs.slice().sort((a, b) => SPECIES[b].hp - SPECIES[a].hp)[0];   // the zone's toughest species
+  const at = findOpen(w, G.at.x, G.at.y);
+  const T = trialTier(window.GAME && GAME.profile);   // after the ending, every Guardian is a Trial boss (trials.js)
+  const m = makeMonster(sp, T ? 9 : Math.min(9, Z.ranks[1] + 1), at.x, at.y);
+  Object.assign(m, { boss: true, guardian: G.zi, scale: 1.8, heavy: true, region: G.zi });
+  m.maxHp = m.hp = Math.round(m.maxHp * 8); m.atk *= 1.6;
+  m.home = { x: at.x, y: at.y }; m.dir = 1;
+  giveKit(m, GUARDIAN_KITS[G.zi]);   // its own way of fighting (bosses.js)
+  if (T) trialStats(m, T);
+  w.actors.push(m); G.m = m;
 }
-// the body a class wears by itself, as a hero body id (so a new head can go straight onto the class's own look)
-function classBodyId(cls) {
-  const C = CLASSES[cls]; if (!C || C.mon || C.bank) return null;
-  const key = C.bodySheet || (C.sheet ? 'chef' : 'sprite' + C.sprite), B = charList('b').find(b => b.key === key);   // (the kept list: heroBodies() builds it afresh, which is slow)
-  return B ? B.id : charUsable('h' + cls) ? 'h' + cls : null;   // (OmegaKingX is not in the list, but still wears his own body under a new head)
-}
-function costumeList() {
-  const ok = id => { const S = charSrc(id); if (!S || !(S.anims.attack || S.anims.atk1)) return false; const W = [0, 1, 2, 3].map(d => (charSeq(S, 'walk', d) || []).map(e => e[0]).join()); return new Set(W).size === 4; };
-  return [...charList('n'), ...charList('m')].filter(c => ok(c.id));
-}
-// who can stand in for a hero: someone who walks in at least three directions at a person's size. Sitters, animals, blobs and bosses too big to play as are left out;
-// a monster must also have attack art. (A hero already wearing one keeps it.)
-const CHAR_SIZE = { minH: 16, maxH: 56, maxW: 46 };
-const charAnimals = () => new Set(['n100', ...[...FOLK.hearthvale, ...FOLK.outposts.flat()].filter(F => F[4].includes('(')).map(F => 'n' + F[0])]);
-function charUsable(id) {
-  const S = charSrc(id), q = S && charSeq(S, 'idle', 2); if (!q || !q.length) return false; if (id[0] === 'h') return true;
-  if (charAnimals().has(id) || (id[0] === 'm' && !S.anims.attack)) return false;
-  const walks = [0, 1, 2, 3].map(d => charSeq(S, 'walk', d) || []), r = charRec(S, q[0][0]);
-  return !!S.anims.walk && new Set(walks.map(w => w.map(e => e[0]).join())).size >= 3 && walks.some(w => new Set(w.map(e => e[0])).size > 1) && r[3] >= CHAR_SIZE.minH && r[3] <= CHAR_SIZE.maxH && r[2] <= CHAR_SIZE.maxW;
-}
-// the chosen character's own animation for one of the hero's moves, if they have it
-function charOwn(S, name) { const k = S.anims[name] ? name : /down|knock|die/.test(name) ? null : MON_MAP[name]; return k && k !== 'idle' && S.anims[k] && S.anims[k].some(q => q && q.length) ? k : null;
-}
-function charName(id) { for (const [t] of [...LOOK_TABS, ...CHAR_TABS]) { const c = charList(t).find(q => q.id === id); if (c) return c.name; } return (id[0] === 'n' && (NPC_CARDS[id] || [])[1]) || (id[0] === 'm' && (SPECIES[id.slice(1)] || {}).name) || 'Villager'; }
-// the chosen sprite, with any new head, on a sheet of its own (one cell per frame), and the colours it is made of
-const CHAR_BAKED = {};
-function charBake(id, head, parts = null) {   // (parts: colours per body part, heroparts.js: each sprite is painted before it is cut and laid out)
-  const pk = parts && Object.values(parts).some(v => v && v !== 'orig') ? JSON.stringify(parts) : '';
-  // (LIST2 small item, 2026-11-28: the 16 last used bakes are kept, oldest out first, so new colour tries can't pile up sheets;
-  // a hero's body drawn from a dropped bake keeps its own copy, charBody)
-  const key = `${id}|${head || ''}${pk ? '|' + pk : ''}`; if (CHAR_BAKED[key]) { const v = CHAR_BAKED[key]; delete CHAR_BAKED[key]; CHAR_BAKED[key] = v; return v; }
-  const S0 = charSrc(id), H0 = head && charSrc(head); if (!S0 || S0.image.complete === false || (H0 && H0.image.complete === false)) return null;
-  const S = pk ? { ...S0, image: heroPartsImage(S0.image, heroPartKey(id), parts) } : S0, H = H0 && pk ? { ...H0, image: heroPartsImage(H0.image, heroPartKey(head), parts) } : H0;
-  const dirOf = new Map();
-  for (const name of ['idle', 'walk', ...Object.keys(S.anims)]) for (let d = 0; d < 4; d++) for (const e of charSeq(S, name, d) || []) if (!dirOf.has(e[0])) dirOf.set(e[0], d);
-  // THE ORIGINAL ATTACK FRAMES (2026-11-13, the user: "use original frame by frame attack animation from 1 and 2"): a new head was
-  // pasted on EVERY frame, centred on the frame's whole box and cut at a fixed share of its height. In an attack the box takes in the
-  // gun, sword or swing, so the head landed beside the body and part of the body was cut away. Now a head is only swapped on the
-  // standing and walking frames; attacks, skills and casts are Zenonia 1 / 2's own frames, untouched. A hero wearing their own head
-  // (the same sprite as the body) swaps nothing at all.
-  const HS = head && head !== id ? H : null, plain = new Set();
-  for (const name of ['idle', 'walk']) for (let d = 0; d < 4; d++) for (const e of charSeq(S, name, d) || []) plain.add(e[0]);
-  const cells = []; let W = 1, Ht = 1;
-  for (const [fi, d] of dirOf) {
-    const r = charRec(S, fi), hs = HS && plain.has(fi) && charSeq(HS, 'idle', d), hr = hs && hs.length && charRec(HS, hs[0][0]); let C;
-    if (hr) {
-      const cut = Math.round(r[3] * CHAR_HEAD.cut), hh = Math.round(hr[3] * CHAR_HEAD.cut), top = r[5] + cut, hx = Math.round(r[4] + r[2] / 2 - hr[2] / 2), hy = top - hh + CHAR_HEAD.neck;
-      const x0 = Math.min(r[4], hx), x1 = Math.max(r[4] + r[2], hx + hr[2]), y0 = Math.min(top, hy);
-      C = { fi, w: x1 - x0, h: r[5] + r[3] - y0, ox: x0, oy: y0, body: [r[0], r[1] + cut, r[2], r[3] - cut, r[4] - x0, top - y0], head: [hr[0], hr[1], hr[2], hh, hx - x0, hy - y0] };
-    } else C = { fi, w: r[2], h: r[3], ox: r[4], oy: r[5], body: [r[0], r[1], r[2], r[3], 0, 0] };
-    C.x = W; cells.push(C); W += C.w + 1; Ht = Math.max(Ht, C.h);
+function updateJourney(game, w, dt) {
+  if (!w.guardians) return;
+  for (const G of w.guardians) {
+    if (!G.at) continue;
+    if (G.m && !G.m.dead && inTown(G.m.x)) { G.m.x = G.m.home.x; G.m.y = G.m.home.y; G.m.hazards = []; }   // a Guardian never stays in a town
+    if (G.m && !G.m.dead) { const low = (game.profile.lv || 1) < GUARDIAN_LV[G.zi]; G.m.ward = low || !storyKeyOk(game.profile, G.zi); G.m.wardWhy = low ? `reach Lv ${GUARDIAN_LV[G.zi]}` : 'find its Seal Key'; if (G.m.wardT > 0) G.m.wardT -= dt; }   // too weak yet, or no seal key (chapters.js): no harm done to it
+    if (!G.m || G.m.remove || G.m.dead) {
+      if (G.m && G.m.dead && !G.t) G.t = game.profile.cleared[G.zi] ? GUARDIAN_RESPAWN : 1500;
+      if (!G.m) G.t = G.t || 1;
+      G.t -= dt;
+      if (G.t <= 0) { G.t = 0; spawnGuardian(w, G); }
+    }
   }
-  const lying = [0, 1, 2, 3].map(d => { const q = charSeq(S, 'idle', d), C = q && q.length && cells.find(e => e.fi === q[0][0]); if (!C) return null; const L = { d, C, x: W }; W += C.h + 1; Ht = Math.max(Ht, C.w); return L; });   // each facing, on its side
-  const c = document.createElement('canvas'); c.width = W; c.height = Ht + 2; const g = c.getContext('2d', { willReadFrequently: true }), frames = [];
-  for (const C of cells) {
-    const [bx, by, bw, bh, ax, ay] = C.body; g.drawImage(S.image, bx, by, bw, bh, C.x + ax, 1 + ay, bw, bh);
-    if (C.head) { const [hx, hy, hw, hh, tx, ty] = C.head; g.drawImage(H.image, hx, hy, hw, hh, C.x + tx, 1 + ty, hw, hh); }
-    frames[C.fi] = [C.x, 1, C.w, C.h, C.ox, C.oy];
+}
+function journeyKill(game, w, m) {
+  if (m.trial) { trialKill(game, w, m); return; }
+  if (m.guardian == null) return;
+  const pr = game.profile, zi = m.guardian, Z = ZONES[zi], first = !pr.cleared[zi];
+  const mobs = Z.mobs.filter(id => D.monsters[id]), tier = Math.min(9, Z.ranks[1] + 1);
+  game.pickup({ kind: 'card', item: rwCard(mobs, tier) });
+  game.pickup({ kind: 'relic', item: makeRelic(m.sp, tier, 'guardian') });
+  if (first) {
+    pr.cleared[zi] = true;
+    (pr.milestones = pr.milestones || {})[zi] = { ms: pr.playMs || 0, lv: pr.lv || 1 };   // how long the chapter took (the playtime clock)
+    game.pickup({ kind: 'gear', item: makeGear(pick(GEAR_SLOTS), tier, pr.cls) });
+    pr.coins = (pr.coins || 0) + 3;
+    game.gainExp(killExp(tier) * 15);
+    const next = ZONES[zi + 1];
+    game.toast(next ? `GUARDIAN DEFEATED — the seal breaks! The road to ${next.name} is open.` : 'THE FINAL GUARDIAN FALLS — you have reached the end of the world!', '#ffd23f');
+    w.flash = { t: 0, dur: 700, col: '#ffe9a8' };
+  } else { game.gainExp(killExp(tier) * 5); game.toast(`Guardian of ${Z.name} defeated again`, '#ffe9a8'); }
+  game.save();
+}
+// THE PLAYTIME CLOCK: time spent in the game (in the world or its menus, not the title screen), kept on the profile;
+// each Guardian's first fall records the clock and your level (pr.milestones), shown on the journey map (M)
+function playTick(game, dt) {
+  const pr = game.profile; if (!pr || game.scene === 'title' || game.scene === 'hub') return;
+  pr.playMs = (pr.playMs || 0) + dt;
+  // TODAY'S PLAY TIME (2026-11-07, the user asked to see it): resets on a new day (daily.js dayNo), shown in the pause menu and on the Journey map
+  const d = typeof dayNo === 'function' ? dayNo() : 0; if (!pr.playToday || pr.playToday.day !== d) { if (pr.playToday && pr.playToday.ms > 60000) pr.playPrev = { day: pr.playToday.day, ms: pr.playToday.ms }; pr.playToday = { day: d, ms: 0 }; }   // (the last day you played is kept for the welcome-back card)
+  pr.playToday.ms += dt;
+  const P = pr.playDays || (pr.playDays = {}); P[d] = Math.max(P[d] || 0, pr.playToday.ms);   // (per day, for THIS WEEK)
+  if (P._pruned !== d) { P._pruned = d; for (const k in P) if (k !== '_pruned' && +k < d - 13) delete P[k]; if (pr.playPrev && !P[pr.playPrev.day]) P[pr.playPrev.day] = pr.playPrev.ms; }
+}
+// the last day played before today (its play time), for the welcome-back card; works before or after the day rolls over
+const lastVisitMs = pr => { const d = typeof dayNo === 'function' ? dayNo() : 0, T = pr && pr.playToday; return T && T.day !== d && T.ms > 60000 ? T.ms : pr && pr.playPrev && pr.playPrev.day !== d ? pr.playPrev.ms : 0; };
+const playTodayMs = pr => (pr && pr.playToday && typeof dayNo === 'function' && pr.playToday.day === dayNo() ? pr.playToday.ms : 0);
+const fmtShort = ms => { const m = Math.floor(ms / 60000); return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+// THIS WEEK (2026-11-08): minutes played on each of the last 7 days, as a little cozy bar chart in the pause menu. pr.playDays
+// keeps { day: ms } for the last two weeks (playTick); today's bar glows gold.
+function drawWeekStrip(pr, x, y) {
+  if (!pr) return;
+  const d = typeof dayNo === 'function' ? dayNo() : 0, P = pr.playDays || {}, W = 150, H = 92, days = [];
+  for (let i = 6; i >= 0; i--) days.push({ day: d - i, ms: P[d - i] || (i === 0 ? playTodayMs(pr) : 0) });
+  const top = Math.max(30 * 60000, ...days.map(q => q.ms)), total = days.reduce((s, q) => s + q.ms, 0);
+  ctx.fillStyle = 'rgba(30,20,13,0.9)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,190,100,0.7)'; ctx.lineWidth = 0.8; rrect(ctx, x + 0.4, y + 0.4, W - 0.8, H - 0.8, 6); ctx.stroke();
+  text('THIS WEEK', x + 8, y + 9, '#ffd23f', 7, 'left'); text(fmtShort(total), x + W - 8, y + 9, '#e8d8b8', 7, 'right');
+  const bx = x + 10, bw = 14, gap = (W - 20 - 7 * bw) / 6, by = y + H - 16, bh = H - 36;
+  days.forEach((q, i) => {
+    const X = bx + i * (bw + gap), h = Math.round(bh * Math.min(1, q.ms / top)), today = i === 6;
+    ctx.fillStyle = 'rgba(0,0,0,0.3)'; rrect(ctx, X, by - bh, bw, bh, 3); ctx.fill();
+    if (h > 0) { ctx.fillStyle = today ? '#ffd23f' : '#c9864a'; rrect(ctx, X, by - h, bw, h, 3); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(X + 2, by - h + 1, bw - 4, 1); }
+    const wd = 'SMTWTFS'[new Date(q.day * 864e5).getUTCDay()];
+    text(wd, X + bw / 2, by + 7, today ? '#ffe9a8' : '#a8987c', 7);
+  });
+}
+const fmtPlay = ms => { const m = Math.floor(ms / 60000); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`; };
+// ---------------------------------------------------------------- the story written on the land
+// THE SEAL STONES: a pair of the game's own rune-carved pillars (object bank 212) flanks each zone's last bridge, one
+// on each side of the road. While the seal holds their gold runes are recoloured violet and pulse; once the Guardian
+// falls the runes are dead stone, the top is sheared off and lies at the pillar's foot, a wisp of smoke still rising.
+const SEAL_ART = {};
+// cut the pillar from the object sheet and split its rune pixels from its stone (kept once per frame)
+function sealArt(fi) {
+  if (SEAL_ART[fi]) return SEAL_ART[fi];
+  const r = objRec('212', fi), im = img(D.objects.img); if (!r || !im || !im.complete || !im.naturalWidth) return null;
+  const [sx, sy, W, H] = r, sheet = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
+  const stone = sheet(), rune = sheet(), g = stone.getContext('2d', { willReadFrequently: true }), g2 = rune.getContext('2d');
+  g.drawImage(im, sx, sy, W, H, 0, 0, W, H);
+  const d = g.getImageData(0, 0, W, H), e = g2.createImageData(W, H);
+  for (let i = 0; i < d.data.length; i += 4) {
+    const R = d.data[i], G = d.data[i + 1], B = d.data[i + 2]; if (!d.data[i + 3] || !(R > 240 && G > 190 && B < 160) || i / 4 / W < 9) continue;   // the gold of the runes (below the cap's own highlight)
+    const lum = R / 255; e.data[i] = 150 + 90 * lum; e.data[i + 1] = 90 + 110 * lum; e.data[i + 2] = 255; e.data[i + 3] = 255;
+    d.data[i] = 66; d.data[i + 1] = 48; d.data[i + 2] = 40;   // the carving itself, cut into the stone
   }
-  const lies = [];
-  for (const L of lying) { if (!L) continue; const { C, x, d } = L; g.save(); g.translate(x + C.h, 1); g.rotate(Math.PI / 2); g.drawImage(c, C.x, 1, C.w, C.h, 0, 0, C.w, C.h); g.restore(); lies[d] = [x, 1, C.h, C.w, -Math.round(C.h / 2), 1 - C.w]; }
-  const px = g.getImageData(0, 0, c.width, c.height).data, bins = {};
-  for (let i = 0; i < px.length; i += 4) {
-    if (!px[i + 3]) continue; const [h, s, l] = rgb2hsl(px[i], px[i + 1], px[i + 2]); if (s < 0.18 || l < 0.12 || l > 0.94) continue;
-    const b = Math.floor(h / CHAR_BIN), B = bins[b] || (bins[b] = { bin: b, n: 0, r: 0, g: 0, b: 0 }); B.n++; B.r += px[i]; B.g += px[i + 1]; B.b += px[i + 2];
+  g.putImageData(d, 0, 0); g2.putImageData(e, 0, 0);
+  return (SEAL_ART[fi] = { stone, rune, W, H });
+}
+function drawSealStones(w, now, pr) {
+  const cam = w.cam || { x: 0, y: 0 };
+  for (const G of w.guardians) {
+    if (!G.bd || G.rx1 < cam.x - 80 || G.rx1 > cam.x + VW / ZOOM + 80) continue;
+    const broken = pr && pr.cleared && pr.cleared[G.zi], x = Math.round(G.rx1 + 18), pulse = 0.5 + 0.5 * Math.sin(now / 500 + G.zi);
+    [G.bd.y * T - 10, (G.bd.y + bridgeRows(G.bd)) * T + 22].forEach((y, i) => drawSealStone(x, Math.round(y), i, broken, pulse, now + G.zi * 780));
   }
-  const pal = Object.values(bins).sort((a, b) => b.n - a.n).slice(0, CHAR_COLOURS).map(B => ({ bin: B.bin, col: `rgb(${Math.round(B.r / B.n)},${Math.round(B.g / B.n)},${Math.round(B.b / B.n)})` }));
-  CHAR_BAKED[key] = { canvas: c, frames, lies, pal, painted: {} };
-  for (const k of Object.keys(CHAR_BAKED)) { if (Object.keys(CHAR_BAKED).length <= CHAR_BAKED_KEEP) break; if (k !== key) delete CHAR_BAKED[k]; }
-  return CHAR_BAKED[key];
 }
-const CHAR_BAKED_KEEP = 16;
-const charBins = m => { const B = m.char && charBake(m.char, m.head); return B ? B.pal : []; };
-function charPaintOf(m) { const out = {}; charBins(m).forEach((b, i) => { const v = m['c' + i]; if (v && v !== 'orig') out[b.bin] = v; }); return out; }
-function charPainted(B, paint) {
-  const key = JSON.stringify(paint || {}); if (key === '{}') return B.canvas; if (B.painted[key]) return B.painted[key];
-  const c = document.createElement('canvas'); c.width = B.canvas.width; c.height = B.canvas.height; const g = c.getContext('2d'); g.drawImage(B.canvas, 0, 0);
-  const id = g.getImageData(0, 0, c.width, c.height), px = id.data;
-  for (let i = 0; i < px.length; i += 4) {
-    if (!px[i + 3]) continue; const [h, s, l] = rgb2hsl(px[i], px[i + 1], px[i + 2]); if (s < 0.18 || l < 0.12 || l > 0.94) continue;
-    const rgb = applyColor(h, s, l, STYLE_COLORS[paint[Math.floor(h / CHAR_BIN)]]); if (rgb) { px[i] = rgb[0]; px[i + 1] = rgb[1]; px[i + 2] = rgb[2]; }
+function drawSealStone(x, y, fi, broken, pulse, now) {
+  const A = sealArt(fi); if (!A) return;
+  const { stone, rune, W, H } = A, left = x - Math.floor(W / 2), top = y - H, CUT = 24;   // CUT: rows lost when it is sheared off
+  ctx.save(); ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = 'rgba(10,8,24,0.3)'; ctx.beginPath(); ctx.ellipse(x + 3, y, 13, 4, 0, 0, Math.PI * 2); ctx.fill();
+  if (broken) {
+    ctx.drawImage(stone, 0, CUT, W, H - CUT, left, top + CUT, W, H - CUT);
+    ctx.save(); ctx.translate(x + 24, y - 6); ctx.rotate(Math.PI / 2 - 0.12); ctx.drawImage(stone, 0, 0, W, CUT, -W / 2, -CUT / 2, W, CUT); ctx.restore();   // the top, fallen
+    const q = (now / 2600) % 1, sz = 2 + Math.floor(q * 3); ctx.globalAlpha = Math.sin(q * Math.PI) * 0.4; ctx.fillStyle = '#8a8a96';
+    ctx.fillRect(Math.round(x + Math.sin(q * 6) * 2), Math.round(top + CUT - 4 - q * 18), sz, sz);
+  } else {
+    ctx.drawImage(stone, left, top);
+    ctx.globalAlpha = 0.65 + 0.35 * pulse; ctx.shadowColor = '#b070ff'; ctx.shadowBlur = (2 + 3 * pulse) * RES; ctx.drawImage(rune, left, top);
   }
-  g.putImageData(id, 0, 0); return (B.painted[key] = c);
+  ctx.restore();
 }
-// a frame moved to fit what the hero is doing; these characters have no fighting art of their own
-function charPose(B, rec, P) {
-  if (!P || !rec) return rec;
-  const { name, d, t } = P, [vx, vy] = DV[d], arc = Math.sin(t * Math.PI), move = (dx, dy) => [rec[0], rec[1], rec[2], rec[3], rec[4] + Math.round(dx), rec[5] + Math.round(dy)];
-  if (name === 'down' || name === 'die') return B.lies[d] || rec;
-  if (name === 'knock') return t > 0.5 && B.lies[d] ? B.lies[d] : move(-vx * 3, -vy * 3 - arc * 4);
-  if (name === 'hurt') return move(-vx * 2, -vy * 2);
-  if (name === 'cast' || name === 'charge') return move(0, -arc * 2);
-  if (name === 'win') return move(0, -Math.abs(Math.sin(t * Math.PI * 2)) * 3);
-  if (/^atk|^attack|^skill/.test(name)) { const r = t < CHAR_LUNGE.wind ? CHAR_LUNGE.back : Math.sin((t - CHAR_LUNGE.wind) / (1 - CHAR_LUNGE.wind) * Math.PI) * CHAR_LUNGE.reach; return move(vx * r, vy * r * 0.7 - (r > 0 ? 1 : 0)); }
-  return rec;
+// THE TEMPLE BEACON: a column of light rising from the Sun Temple at the end of the world, seen from anywhere in
+// the Frozen Abyss — angry and red while the Sun Sovereign lives (brighter with every seal you break), a calm gold
+// once the story is won.
+function drawTempleBeacon(w, now, pr) {
+  const R = REGIONS.find(r => r.map === 'z3m'); if (!R) return;
+  const cam = w.cam || { x: 0, y: 0 }, x = (R.ox + R.w / 2) * T, top = cam.y - 40, bottom = (R.oy + R.h / 2) * T;
+  if (Math.abs(x - (cam.x + VW / ZOOM / 2)) > 2600) return;
+  const won = pr && pr.story && pr.story.won, broken = pr && pr.cleared ? Object.keys(pr.cleared).filter(k => pr.cleared[k]).length : 0;
+  const pulse = 0.65 + 0.35 * Math.sin(now / (won ? 1400 : 380)), a = (won ? 0.4 : 0.35 + broken * 0.1) * pulse, wd = won ? 14 : 12 + broken * 3;
+  const col = won ? '255,220,140' : '255,70,40';
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createLinearGradient(x - wd * 2, 0, x + wd * 2, 0); g.addColorStop(0, `rgba(${col},0)`); g.addColorStop(0.5, `rgba(${col},${a})`); g.addColorStop(1, `rgba(${col},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x - wd * 2, top, wd * 4, bottom - top);
+  ctx.fillStyle = `rgba(255,240,220,${Math.min(1, a * 1.6)})`; ctx.fillRect(x - 1.5, top, 3, bottom - top);   // its white-hot core
+  const fl = ctx.createRadialGradient(x, bottom, 2, x, bottom, wd * 5); fl.addColorStop(0, `rgba(${col},${a * 1.4})`); fl.addColorStop(1, `rgba(${col},0)`);
+  ctx.fillStyle = fl; ctx.beginPath(); ctx.ellipse(x, bottom, wd * 5, wd * 2, 0, 0, Math.PI * 2); ctx.fill();   // the flare where it rises from the ground
+  ctx.restore();
 }
-const CHAR_LUNGE = { wind: 0.2, back: -2, reach: 5 };
-// a body bank numbered like the class's frames, drawn with the chosen character
-const CHAR_BODIES = new WeakMap();
-function charBody(heroFrames, anims, ch) {
-  const S = charSrc(ch.id), B = S && charBake(ch.id, ch.head, ch.parts); if (!B) return null;
-  const key = JSON.stringify(ch), M = CHAR_BODIES.get(heroFrames) || new Map(); CHAR_BODIES.set(heroFrames, M); if (M.has(key)) return M.get(key);
-  const map = [], pose = [], lay = (name, from, real) => { for (let d = 0; d < 4; d++) { const seq = anims[name] && anims[name][d], s = charSeq(S, from, d); if (seq && s && s.length) seq.forEach((e, k) => { if (map[e[0]] == null) { map[e[0]] = s[Math.floor(k * s.length / seq.length)][0]; if (!real) pose[e[0]] = { name, d, t: seq.length > 1 ? k / (seq.length - 1) : 1 }; } }); } };
-  lay('idle', 'idle'); lay('walk', 'walk');
-  for (const name in anims) { const own = charOwn(S, name); lay(name, own || (/walk|run|dash/.test(name) ? 'walk' : 'idle'), !!own); }
-  const still = charSeq(S, 'idle', 2)[0][0], body = { img: `char:${key}`, canvas: charPainted(B, ch.paint), frames: heroFrames.map((_, i) => charPose(B, B.frames[map[i] ?? still] || B.frames[still], pose[i])) };
-  M.set(key, body); return body;
-}
-// ---------------------------------------------------------------- the list of everyone
-function charPick(back, field = 'char') {
-  const m = { type: 'charpick', back, field, tab: 0, cur: 0, scroll: 0 }, id = back[field];
-  if (id) { const T = pickTabs(m); m.tab = Math.max(0, T.findIndex(t => charList(t[0]).some(c => c.id === id))); m.cur = Math.max(0, charItems(m).findIndex(c => c.id === id)); charScroll(m); }
-  return m;
-}
-const charItems = m => m.field === 'partner' ? charList(pickTabs(m)[m.tab][0]) : [{ id: null, name: m.field === 'head' ? 'Own head' : 'Class look' }, ...charList(pickTabs(m)[m.tab][0])];
-function charScroll(m) { const P = CHAR_PICK, r = Math.floor(m.cur / P.cols); if (r < m.scroll) m.scroll = r; if (r >= m.scroll + P.rows) m.scroll = r - P.rows + 1; }
-function charChoose(game, m) {
-  if (m.field === 'partner') {
-    const id = charItems(m)[m.cur].id, B = m.back;
-    if (B.existing) { game.profile.partner = partnerNew(id); game.save(); game.menu = partnerMenu(); spawnPartner(game.world, game.world.player); return; }
-    B.partner = id; customDone(game, B); return;
+// the seals: a shimmering wall of runes across the bridge until the zone's guardian falls
+function drawJourney(w, now) {
+  drawBossFx(w, now);   // the bosses' hazards, on the ground (bosses.js)
+  if (!w.guardians) return;
+  const pr = window.GAME && GAME.profile;
+  drawSealStones(w, now, pr); (w.lateDraw = w.lateDraw || []).push(() => drawTempleBeacon(w, now, pr));   // the beacon shines over everything   // the story's landmarks (below)
+  for (const G of w.guardians) {
+    if (!ZONE_SEALS || !G.bd || !pr || (pr.cleared && pr.cleared[G.zi])) continue;
+    const x = (G.rx0 + G.rx1) / 2, y0 = G.bd.y * T - 18, h = bridgeRows(G.bd) * T + 36;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createLinearGradient(x - 10, 0, x + 10, 0);
+    g.addColorStop(0, 'rgba(160,90,255,0)'); g.addColorStop(0.5, `rgba(200,150,255,${0.55 + 0.15 * Math.sin(now / 300)})`); g.addColorStop(1, 'rgba(160,90,255,0)');
+    ctx.fillStyle = g; ctx.fillRect(x - 10, y0, 20, h);
+    for (let i = 0; i < 6; i++) {   // runes drifting up the wall
+      const k = (now / 2200 + i / 6) % 1;
+      ctx.globalAlpha = Math.sin(k * Math.PI); ctx.fillStyle = '#ffffff';
+      ctx.fillRect(Math.round(x - 2 + (i % 2) * 3), Math.round(y0 + h - k * h), 2, 3);
+    }
+    ctx.restore();
+    { const s = (G.m && G.m.ward) || w.actors.some(a => a.wardNeed && a.wardNeed[0] === G.zi) ? 'SEALED' : 'SEALED · defeat the Guardian', wv = textW(s, 7) + 10; ctx.fillStyle = 'rgba(18,12,30,0.8)'; rrect(ctx, x - wv / 2, y0 - 13, wv, 12, 4); ctx.fill(); text(s, x, y0 - 6.8, '#d8b8ff', 7); }
   }
-  const it = charItems(m)[m.cur], B = m.back; if (m.field === 'head' && it.id && !B.char) B.char = classBodyId(B.cls) || it.id;   // (a head needs a body: the class's own)
-  B[m.field] = it.id; if (!B.char) B.head = null;
-  for (let i = 0; i < CHAR_COLOURS; i++) B['c' + i] = 'orig';
-  B.row = customRows(B).indexOf(m.field); if (B.row < 0) B.row = Math.max(0, customRows(B).indexOf('char')); game.menu = B;
-}
-function updateCharPick(game, m) {
-  const k = navInput(), P = CHAR_PICK, n = charItems(m).length, tab = t => { const T = pickTabs(m); m.tab = (t + T.length) % T.length; m.cur = 0; m.scroll = 0; };
-  if (hit('Tab')) tab(m.tab + 1); if (hit('KeyQ')) tab(m.tab - 1); if (hit('KeyE')) tab(m.tab + 1);
-  pickTabs(m).forEach((t, i) => { if (clicked(P.x + i * 92, 46, 88, 20)) tab(i); });
-  if (k.l) m.cur = (m.cur + n - 1) % n; if (k.r) m.cur = (m.cur + 1) % n;
-  if (k.u) m.cur = Math.max(0, m.cur - P.cols); if (k.d) m.cur = Math.min(n - 1, m.cur + P.cols);
-  if (mouse.wheel) { m.scroll = clamp(m.scroll + mouse.wheel, 0, Math.max(0, Math.ceil(n / P.cols) - P.rows)); m.cur = clamp(m.cur, m.scroll * P.cols, Math.min(n - 1, (m.scroll + P.rows) * P.cols - 1)); mouse.wheel = 0; }
-  else charScroll(m);
-  for (let i = m.scroll * P.cols; i < Math.min(n, (m.scroll + P.rows) * P.cols); i++) { const c = charCell(m, i); if (clicked(c.x, c.y, P.cw - 3, P.ch - 3)) { if (m.cur === i) k.ok = true; m.cur = i; } }
-  // (ONBOARDING 4: opened by See all from the starter partners, Esc goes back to them, firstday.js)
-  if (k.back) { game.menu = m.fdBack || m.back; return; }
-  if (k.ok) charChoose(game, m);
-}
-const charCell = (m, i) => ({ x: CHAR_PICK.x + (i % CHAR_PICK.cols) * CHAR_PICK.cw, y: CHAR_PICK.y + (Math.floor(i / CHAR_PICK.cols) - m.scroll) * CHAR_PICK.ch });
-// the highlighted cell: the same size and spot as its still picture, but walking, a facing every CHAR_WALK ms (front, right, back, left)
-const CHAR_WALK = 1200;
-function drawCharWalking(id, cx, by, maxW, maxH, cap = 1.5, now = performance.now()) {
-  const S = charSrc(id), q = S && charSeq(S, 'idle', 2), ri = q && q.length && charRec(S, q[0][0]); if (!ri) return;
-  const d = [2, 1, 0, 3][Math.floor(now / CHAR_WALK) % 4], w = charSeq(S, 'walk', d), e = w && w.length && seqFrame(w, now, true), f = e && charRec(S, e[0]);
-  if (!f) { drawCharThumb(id, cx, by, maxW, maxH, cap); return; }
-  const s = Math.min(cap, maxW / ri[2], maxH / ri[3]), ax = cx - (ri[4] + ri[2] / 2) * s, fy = by - (ri[5] + ri[3]) * s;
-  ctx.drawImage(S.image, f[0], f[1], f[2], f[3], Math.round(ax + (f[4] + (e[2] || 0)) * s), Math.round(fy + (f[5] + (e[3] || 0)) * s), f[2] * s, f[3] * s);
-}
-function drawCharThumb(id, cx, by, maxW, maxH, cap = 1.5) {
-  const S = charSrc(id), q = S && charSeq(S, 'idle', 2), r = q && q.length && charRec(S, q[0][0]); if (!r) return;
-  const s = Math.min(cap, maxW / r[2], maxH / r[3]); ctx.drawImage(S.image, r[0], r[1], r[2], r[3], cx - r[2] * s / 2, by - r[3] * s, r[2] * s, r[3] * s);
-}
-function drawCharPick(game, m, now) {
-  const P = CHAR_PICK, L = charItems(m), n = L.length;
-  ctx.fillStyle = 'rgba(6,6,14,0.92)'; ctx.fillRect(0, 0, VW, VH);
-  goldTitle(m.field === 'head' ? 'CHOOSE A HEAD' : m.field === 'partner' ? 'CHOOSE YOUR PARTNER' : 'CHOOSE YOUR CHARACTER', VW / 2, 24, 14, now);
-  pickTabs(m).forEach((t, i) => { const on = m.tab === i, x = P.x + i * 92; panel(x, 46, 88, 20, on ? '#ffd23f' : '#5a5040', on ? 'rgba(70,55,20,0.95)' : 'rgba(30,20,13,0.92)'); text(`${t[1]} ${charList(t[0]).length}`, x + 44, 56, on ? '#ffd23f' : '#c9c1a8', 8); });
-  text(L[m.cur].name, VW - 28, 56, '#fff', 10, 'right');
-  ctx.imageSmoothingEnabled = false;
-  for (let i = m.scroll * P.cols; i < Math.min(n, (m.scroll + P.rows) * P.cols); i++) {
-    const c = charCell(m, i), on = i === m.cur, it = L[i];
-    panel(c.x, c.y, P.cw - 3, P.ch - 3, on ? '#ffd23f' : '#48301e', on ? 'rgba(70,55,20,0.9)' : 'rgba(30,20,13,0.92)');
-    const named = pickTabs(m)[m.tab][0] === 'b';   // (the heroes look alike at this size: each wears its name)
-    if (it.id) (on ? drawCharWalking : drawCharThumb)(it.id, c.x + (P.cw - 3) / 2, c.y + P.ch - (named ? 16 : 8), P.cw - 9, P.ch - (named ? 21 : 12), 1.5, now);   // (the one you point at walks, turning through its facings)
-    if (it.id && named) { let nm = it.name; while (nm.length > 3 && textW(nm, 7) > P.cw - 7) nm = nm.slice(0, -2) + '…';   // (7 px, cut to fit the square)
-      text(nm, c.x + (P.cw - 3) / 2, c.y + P.ch - 8.5, on ? '#ffd23f' : '#d8d0b8', 7); }
-    else if (!it.id) text(m.field === 'head' ? 'OWN' : 'CLASS', c.x + (P.cw - 3) / 2, c.y + 26, '#c9c1a8', 7);   // (only the empty first square: a partner tile is someone)
+  for (const G of w.guardians) {   // a warded Guardian's glow (what it waits for: the sign in guardsign.js)
+    const m = G.m; if (!m || m.dead || !m.ward) continue;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.strokeStyle = `rgba(200,150,255,${0.45 + 0.2 * Math.sin(now / 250)})`; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(m.x, m.y - 20, 30, 40, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
   }
-  const rows = Math.ceil(n / P.cols); if (rows > P.rows) { const h = P.rows * P.ch - 4, bh = h * P.rows / rows; ctx.fillStyle = 'rgba(255,255,255,0.12)'; rrect(ctx, VW - 16, P.y, 4, h, 2); ctx.fill(); ctx.fillStyle = '#ffd23f'; rrect(ctx, VW - 16, P.y + h * m.scroll / rows, 4, bh, 2); ctx.fill(); }
-  text('Arrows or click: choose · Enter or click again: pick · Tab: next list · wheel: scroll · Esc: back', VW / 2, 322, '#c9c1a8', 8);
-  // H7: a gentler, warm line about partners (LIST2 decision 2: until the first Guardian falls a fall is a short rest; after, a fallen partner does not come back)
-  text(m.field === 'partner' ? 'They walk beside you and grow with you. Until the first Guardian is beaten, a fall is just a rest; after that, it is goodbye.' : 'Every hero here has every move; colour their hair, skin and clothes part by part in the Stylist. Your class keeps its stats and weapon.', VW / 2, 336, m.field === 'partner' ? '#ffe0a8' : '#8fd0ff', 7.5);
+}
+
+// ================================================================ the adventure layer
+// Chapter title cards when you enter a zone, an area banner for each area, weather that fits the land
+// that become your respawn point, a discovery bonus for new areas, and the journey map (M).
+const WEATHER = {   // by tileset: kind of ambient particles
+  1: 'leaves', 201: 'leaves', 4: 'leaves', 3: 'sand', 204: 'sand', 8: 'embers', 208: 'embers', 207: 'steam',
+  6: 'snow', 206: 'crystal', 209: 'wisps', 7: 'snow', 205: 'gold', 2: 'spores', 202: 'spores', 203: 'snow',
+};
+function journeyEnter(game, w, R, prevR) {
+  const pr = game.profile;
+  pr.seen = pr.seen || {};
+  // (Driftwood Shore, the beach just west of Hearthvale: beachmap.js)
+  if (R.zone < 0) { const O = R.town && OUTPOST_TOWNS[R.town - 1], sh = R.key === 'beach'; game.banner = { kind: 'area', title: O ? O.name : sh ? 'Driftwood Shore' : 'Hearthvale', sub: O ? O.sub : sh ? 'sand, sea and the road home' : 'home, sweet home', t: 0, dur: 2600 }; return; }
+  const s = areaStage(R), Z = ZONES[R.zone];
+  if (s.i >= s.n - 1) tipEvent(game, 'guardian');
+  if (!prevR || prevR.zone !== R.zone) {
+    game.banner = { kind: 'chapter', ch: CHAPTER[R.zone], title: Z.name, sub: ZONE_TAG[R.zone] || Z.desc, ranks: `${RANKS[Z.ranks[0]]} – ${RANKS[Z.ranks[1]]}`, t: 0, dur: 4200 };
+  } else {
+    const V = VARIANT_INFO[R.variant];
+    game.banner = { kind: 'area', title: areaName(R), sub: `${Z.name} · stage ${s.i} of ${s.n}${s.i === s.n ? (R.zone < ZONES.length - 1 ? ' · the Guardian waits' : ' · the end of the world') : V && V.name ? ` · ${V.name}: ${V.tag}` : ''}`, t: 0, dur: 2800 };
+  }
+  if (!pr.seen[R.key]) {   // discovery bonus
+    pr.seen[R.key] = true;
+    game.gainExp(killExp(areaRank(R)) * 4);
+    game.banner.discovered = true;
+    game.save();
+  }
+}
+// LEVEL UP: a white flash and a pillar of light on the hero with rings bursting from his feet; golden wings unfold
+// round a gold octagon badge where the level number rolls over; LEVEL UP! drops in letter by letter in forged gold
+// on a ribbon, the gains pop in as coloured chips that count up, confetti bursts out, then FULLY RESTORED sweeps in.
+const LV_THEME = { metal: ['#fffbe8', '#ffe9a0', '#e8962a', '#fff2c0', '#7a3a06'], edge: '#240c00', acc: '#ffd040', acc2: '#ff9a3a' };
+const easeBack = k => { const c = 1.7; return 1 + (c + 1) * Math.pow(k - 1, 3) + c * Math.pow(k - 1, 2); };
+function drawLevelUp(game, w, cam, now) {
+  const L = game.levelFx; if (!L) return;
+  const dt = Math.max(0, Math.min(50, now - (L.last || now))); L.last = now; L.t += dt;
+  const D = 3000; if (L.t > D) { game.levelFx = null; return; }   // (cozy: a little shorter, 2026-11-06)
+  const t = L.t, p = w && w.player, Z = (w && w.zoom) || ZOOM;
+  if (p) {   // in the world: the pillar of light and rings bursting from the hero's feet
+    const x = (p.x - cam.x) * Z, y = (p.y - cam.y) * Z, k = Math.max(0, 1 - t / 1600), HL = heroLayer(p), G = HL.glow, RC = cssRgba(HL.bloom);   // (the light in your Layer's colour)
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    if (k > 0) {
+      const g = ctx.createLinearGradient(0, y - 240, 0, y); g.addColorStop(0, `rgba(${G},0)`); g.addColorStop(0.7, `rgba(${G},${0.28 * k})`); g.addColorStop(1, `rgba(255,255,255,${0.45 * k})`);
+      const bw = 22 + 10 * Math.sin(t / 60); ctx.fillStyle = g; ctx.fillRect(x - bw / 2, y - 240, bw, 240);
+      ctx.fillStyle = `rgba(255,255,255,${0.9 * k})`; ctx.fillRect(x - 2, y - 240, 4, 240);
+      for (let i = 0; i < 18; i++) { const an = i / 18 * Math.PI * 2 + t / 300, r = 10 + (t / 6 + i * 13) % 50; ctx.fillStyle = `rgba(${G},${k})`; ctx.fillRect(x + Math.cos(an) * r * 0.6, y - (t / 4 + i * 17) % 140, 2, 2); }
+    }
+    for (let i = 0; i < 3; i++) { const rk = (t - i * 220) / 900; if (rk <= 0 || rk >= 1) continue;
+      ctx.strokeStyle = `rgba(${RC[0]},${Math.min(255, RC[1] + i * 30)},${Math.min(255, RC[2] + i * 40)},${1 - rk})`; ctx.lineWidth = 3 * (1 - rk) + 0.5; ctx.beginPath(); ctx.ellipse(x, y, 12 + rk * 90, 5 + rk * 36, 0, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.restore();
+  }
+  const inK = Math.min(1, t / 220), outK = Math.min(1, (D - t) / 500), a = inK * outK, cx = VW / 2, cy = 126;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(24,12,0,0.18)'; ctx.fillRect(0, 0, VW, VH);
+  if (t < 260) { ctx.fillStyle = `rgba(255,250,230,${0.16 * (1 - t / 260)})`; ctx.fillRect(0, 0, VW, VH); }   // a soft warm glow (it was a bright flash)
+  // gold rays wheeling behind, and rings racing out
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(cx, cy - 30); ctx.rotate(t / 2600);
+  for (let i = 0; i < 20; i++) { ctx.rotate(Math.PI / 10); const l = i % 2 ? 150 : 210, g = ctx.createLinearGradient(0, 0, 0, -l); g.addColorStop(0, 'rgba(255,214,90,0.16)'); g.addColorStop(1, 'rgba(255,214,90,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(0, -l); ctx.lineTo(8, 0); ctx.fill(); }
+  ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const g0 = ctx.createRadialGradient(cx, cy - 30, 4, cx, cy - 30, 130); g0.addColorStop(0, 'rgba(255,230,150,0.25)'); g0.addColorStop(1, 'rgba(255,200,80,0)');
+  ctx.fillStyle = g0; ctx.fillRect(cx - 140, cy - 160, 280, 260);
+  for (let i = 0; i < 2; i++) { const rk = (t - 120 - i * 160) / 800; if (rk <= 0 || rk >= 1) continue;
+    ctx.strokeStyle = `rgba(255,${220 - i * 30},120,${0.6 * (1 - rk)})`; ctx.lineWidth = 2.5 * (1 - rk); ctx.beginPath(); ctx.ellipse(cx, cy - 30, 30 + rk * 300, 16 + rk * 150, 0, 0, Math.PI * 2); ctx.stroke(); }
+  // confetti bursting out from the badge, falling as it fades
+  for (let i = 0; i < 30; i++) { const ft = t - 150; if (ft < 0 || ft > 2200) break;
+    const an = i * 2.39996, sp = 70 + (i % 9) * 22, s = ft / 1000, fx = cx + Math.cos(an) * sp * s * 1.4, fy = cy - 40 + Math.sin(an) * sp * s * 0.9 + 60 * s * s;
+    ctx.globalAlpha = a * Math.max(0, 1 - ft / 2200); ctx.fillStyle = ['#ffe08a', '#ffffff', '#ffb040', '#ff8ad8', '#8affd8'][i % 5];
+    const sz = 1.5 + (i % 3); ctx.fillRect(fx, fy, sz, sz * (0.5 + 0.5 * Math.abs(Math.sin(t / 90 + i)))); }
+  ctx.restore(); ctx.globalAlpha = a;
+  // the golden wings unfold round the badge
+  const bk = Math.min(1, Math.max(0, (t - 80) / 450)), by = cy - 44 + Math.sin(now / 500) * 1.2;
+  if (bk > 0) drawWingPair(cx, by, 'gold', 64 * easeBack(bk), 22, now, easeBack(bk));
+  // the badge: a gold octagon medallion in a soft pulse of light, the level rolling over
+  if (bk > 0) {
+    const bs = easeBack(bk);
+    ctx.save(); ctx.translate(cx, by); ctx.scale(bs, bs);
+    // a soft pulse of light behind it (no spinning)
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const gp = ctx.createRadialGradient(0, 0, 8, 0, 0, 32); gp.addColorStop(0, `rgba(255,220,120,${0.5 + 0.2 * Math.sin(now / 260)})`); gp.addColorStop(1, 'rgba(255,200,80,0)');
+    ctx.fillStyle = gp; ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    const mg = ctx.createLinearGradient(0, -15, 0, 15); mg.addColorStop(0, '#fffbe8'); mg.addColorStop(0.45, '#ffd860'); mg.addColorStop(0.5, '#e8962a'); mg.addColorStop(0.56, '#fff2c0'); mg.addColorStop(1, '#7a3a06');
+    const oct = r => { ctx.beginPath(); for (let i = 0; i < 8; i++) { const an = Math.PI / 8 + i * Math.PI / 4; ctx[i ? 'lineTo' : 'moveTo'](Math.cos(an) * r, Math.sin(an) * r); } ctx.closePath(); };
+    oct(19); ctx.fillStyle = '#240c00'; ctx.fill();   // a gold octagon frame, like the black hole crests
+    oct(18); ctx.fillStyle = mg; ctx.fill();
+    oct(16.4); ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 0.6; ctx.stroke();
+    const og = ctx.createRadialGradient(-4, -5, 1, 0, 0, 12); og.addColorStop(0, '#fff6c8'); og.addColorStop(0.4, '#ff9a20'); og.addColorStop(1, '#5a1a00');
+    ctx.fillStyle = og; ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.ellipse(-4, -6, 4, 2, -0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+    const roll = t < 750, lvShown = roll ? Math.max(1, L.lv - (L.ups || 1)) : L.lv, ps = roll ? 1 : 1 + 0.5 * Math.max(0, 1 - (t - 750) / 250);
+    text('LV', cx, by - 7 * bs, '#fff6c8', 5);
+    ctx.save(); ctx.translate(cx, by + 3 * bs); ctx.scale(bs * ps, bs * ps); text(String(lvShown), 0, 0, '#ffffff', String(lvShown).length > 2 ? 9 : 12); ctx.restore();
+    if (!roll && t < 1100) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const sk = (t - 750) / 350; ctx.strokeStyle = `rgba(255,255,220,${1 - sk})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, by, 16 + sk * 26, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  }
+  // LEVEL UP! on a ribbon, the letters dropping in one by one
+  const str = 'LEVEL UP!', fsz = fontPx(24), parts = [...str].map(ch => ch === ' ' ? null : holeTitlePix(ch, fsz, LV_THEME, 3));
+  const sp = fsz * 0.42, widths = parts.map(P => P ? P.w : sp), tw = widths.reduce((s, v) => s + v + 1, 0), ty = cy + 2;
+  const rk = Math.min(1, Math.max(0, (t - 150) / 400));
+  drawTitleRibbon(cx, ty, tw + 80, fsz * 1.2 + 4, 2, LV_THEME, 1 - (1 - rk) * (1 - rk));
+  let lx = cx - tw / 2;
+  parts.forEach((P, i) => {
+    const wd = widths[i]; if (!P) { lx += wd + 1; return; }
+    const k = Math.min(1, Math.max(0, (t - 200 - i * 70) / 320)); if (k > 0) {
+      const drop = (1 - easeBack(k)) * -26, s = 1 + 0.5 * (1 - k);
+      ctx.save(); ctx.translate(lx + wd / 2, ty + drop + Math.sin(now / 180 + i * 0.7) * 0.8); ctx.scale(s, s);
+      ctx.drawImage(P.c, -P.w / 2 - P.pad, -P.y0, P.c.width / TEXT_RES, P.c.height / TEXT_RES); ctx.restore();
+    }
+    lx += wd + 1;
+  });
+  if (t > 900) {   // a sheen across the letters
+    const sw = ((t - 900) / 1300) % 1.6 - 0.3, x0 = cx - tw / 2 + sw * tw;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.beginPath(); ctx.rect(cx - tw / 2, ty - fsz * 0.55, tw, fsz * 1.1); ctx.clip();
+    const sg = ctx.createLinearGradient(x0 - 12, 0, x0 + 12, 0); sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, 'rgba(255,255,255,0.4)'); sg.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sg; ctx.fillRect(x0 - 12, ty - fsz * 0.55, 24, fsz * 1.1); ctx.restore();
+  }
+  // the gains pop in as chips and count up
+  const G = L.gains, chips = [['HP', G.hp, '#ff5a6a'], ['MP', G.mp, '#5aa8ff'], ['ATK', G.atk, '#ffa040'], ['STAT', G.pts, '#ffd040']];
+  const cw = 64, gap = 6, x0c = cx - (chips.length * cw + (chips.length - 1) * gap) / 2, chy = cy + 30;
+  chips.forEach(([lab, v, col], i) => {
+    const k = Math.min(1, Math.max(0, (t - 700 - i * 140) / 300)); if (k <= 0) return;
+    const s = easeBack(k), x = x0c + i * (cw + gap) + cw / 2, n = Math.round(v * Math.min(1, (t - 700 - i * 140) / 600));
+    ctx.save(); ctx.translate(x, chy); ctx.scale(s, s);
+    ctx.fillStyle = 'rgba(16,8,4,0.85)'; rrect(ctx, -cw / 2, -7, cw, 14, 5); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1; rrect(ctx, -cw / 2 + 0.5, -6.5, cw - 1, 13, 5); ctx.stroke();
+    ctx.fillStyle = col; rrect(ctx, -cw / 2 + 2, -5, 24, 10, 4); ctx.fill();
+    ctx.restore();
+    ctx.save(); ctx.globalAlpha = a * Math.min(1, k * 2);
+    text(lab, x - cw / 2 + 14 * s, chy, '#ffffff', 6.5); text(`+${n}`, x + 12 * s, chy, '#fff6d8', 8);
+    ctx.restore();
+  });
+  // FULLY RESTORED sweeps in, then the hint
+  if (t > 1300) {
+    const k = Math.min(1, (t - 1300) / 400), y = cy + 48;
+    ctx.save(); ctx.globalAlpha = a * k; ctx.beginPath(); ctx.rect(cx - 120 * k, y - 8, 240 * k, 16); ctx.clip();
+    text('✦ HP & MP FULLY RESTORED ✦', cx, y, `rgb(${170 + 60 * Math.sin(now / 200)},255,220)`, 8.5); ctx.restore();
+    if (t > 1700) { ctx.save(); ctx.globalAlpha = a * Math.min(1, (t - 1700) / 400); text('Tab → STATS to spend your points', cx, y + 13, '#e8d8b0', 6.5); ctx.restore(); }
+  }
+  // sparkles drifting up
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 46; i++) { const sx = (i * 97.3) % VW, sy = VH + 10 - ((t / 3 + i * 53) % (VH + 40)); ctx.globalAlpha = a * (0.3 + 0.7 * Math.abs(Math.sin(t / 200 + i)));
+    ctx.fillStyle = i % 3 ? '#ffe08a' : '#ffffff'; const s = 1 + (i % 2); ctx.fillRect(sx, sy - s, 1, s * 2 + 1); ctx.fillRect(sx - s, sy, s * 2 + 1, 1); }
+  ctx.restore();
+  ctx.restore();
+}
+// A black hole tears open. The announcement grows with the hole's rank, in five tiers:
+//   F–E  a rift          violet, a small vortex
+//   D–C  a maw           blue, letterbox bars, more arcs
+//   B–A  an abyss        crimson, god rays, a vignette
+//   S–SS a calamity      gold, a turning rune ring, a crown on the rank seal
+//   SSS  a world-eater   prismatic, split-colour title, the screen tearing, everything at once
+// Its name is the one its plate wears (dreadOf, caves.js); the zone's own words and the tier's still roll an
+// epithet for it (the molten maw, the glacial world-eater…), and it has a line of its own. A hole that feeds its way up into a new tier is announced again.
+const HOLE_TIERS = [
+  { cls: 'MINOR RIFT', nouns: ['RIFT', 'HOLLOW', 'TEAR'], shades: ['#ffffff', '#d8a8ff', '#7a3ad8'], metal: ['#ffffff', '#e6c8ff', '#8a4ad8', '#f0dcff', '#4a1290'], edge: '#14001e', acc: '#c890ff', acc2: '#7a5aff',
+    lines: ['A small tear in the sky', 'Space buckles and gives way', 'Something hungry stirs'], tip: 'It grows on every monster it swallows — enter its core to face the boss within' },
+  { cls: 'GREATER RIFT', nouns: ['MAW', 'VORTEX', 'WHIRLPOOL'], shades: ['#ffffff', '#a8c8ff', '#3a5ad8'], metal: ['#ffffff', '#cfe0ff', '#3a68d8', '#dce8ff', '#162e90'], edge: '#00081e', acc: '#8ab0ff', acc2: '#b08aff',
+    lines: ['The air howls into the dark', 'Light bends toward it', 'The ground trembles at its edge'], tip: 'Its pull is strong now — the boss within has fed well' },
+  { cls: 'ABYSSAL CLASS', nouns: ['ABYSS', 'DEVOURER', 'SINGULARITY'], shades: ['#fff0f4', '#ff7ab0', '#a01848'], metal: ['#fff0f4', '#ffb0cc', '#c82058', '#ffd0e0', '#600828'], edge: '#1e0010', acc: '#ff6a9a', acc2: '#c040ff',
+    lines: ['The sky darkens — the abyss is awake', 'Even the stars lean closer', 'It drinks the light around it'], tip: 'A dangerous rift — bring your best deck before entering' },
+  { cls: 'CALAMITY CLASS', nouns: ['CATACLYSM', 'ECLIPSE', 'STARFALL'], shades: ['#fffbe0', '#ffd25a', '#c0701a'], metal: ['#fffbe8', '#ffe9a0', '#c8801a', '#fff2c0', '#6a3006'], edge: '#240c00', acc: '#ffc040', acc2: '#ff6a3a',
+    lines: ['The heavens crack open', 'A calamity descends on {zone}', 'Stars fall into its throat'], tip: 'Only seasoned hunters return from its core' },
+  { cls: 'APOCALYPSE CLASS', nouns: ['WORLD-EATER', 'END OF STARS', 'GOD-DEVOURER'], shades: ['#ffffff', '#f4e0ff', '#ff8ad8'], metal: ['#ffffff', '#ffd8ff', '#7a5aff', '#d8ffff', '#2a1070'], edge: '#10001a', acc: '#ffffff', acc2: '#8affff',
+    lines: ['The world holds its breath', 'Reality itself is being eaten', 'Not even legends came back from this'], tip: 'The end of all things waits in its core. Enter if you dare' },
+];
+const HOLE_WORDS = [['VERDANT', 'THORNED', 'WILD'], ['UMBRAL', 'MOONLESS', 'DUSK'], ['GALE', 'ZEPHYR', 'TEMPEST'], ['GLACIAL', 'HOARFROST', 'FROZEN']];
+const holeTier = rank => Math.min(4, Math.floor(rank / 2));
+function holeAnnounce(game, w, c, grown) {
+  const rank = caveRank(c), T = holeTier(rank), H = HOLE_TIERS[T], R0 = regionAt(c.x), zone = ZONES[c.zi].name;
+  const adj = pick(HOLE_WORDS[c.zi] || HOLE_WORDS[0]), noun = pick(H.nouns);
+  c.tier = T;
+  game.holeBanner = { t: 0, dur: 3400 + T * 300, T, rank, zone, area: R0 ? areaName(R0) : '', grown,
+    name: dreadOf(rank).name,   // the same name its plate wears (BLACK HOLE · DEEP RIFT · VOID MAW · WORLD-EATER, caves.js)
+    line: grown ? `The ${adj.toLowerCase()} ${noun.toLowerCase()} has fed — now rank ${RANKS[rank]}` : `The ${adj.toLowerCase()} ${noun.toLowerCase()}: ${pick(H.lines).replace('{zone}', zone)}` };
+  w.shake = Math.max(w.shake || 0, 5 + T * 2.5);
+  if (!grown && typeof tipEvent === 'function') { tipEvent(game, 'holeguard'); tipEvent(game, 'hole'); }   // first black hole: what it is, then its guards (urgent tips go to the front, so queued in reverse)
+}
+// The black hole's title, forged: a soft glow in the tier's colour, letters extruded into depth, a thick dark edge with
+// a coloured rim, and a metal fill (light top, a dark band, a bright horizon line, a deep bottom). Cached per name.
+const HOLE_PIX = new Map();
+function holeTitlePix(str, px, H, T) {
+  const key = `${str}|${px}|${T}|${H.acc}`;
+  let P = HOLE_PIX.get(key); if (P) return P;
+  if (HOLE_PIX.size > 60) HOLE_PIX.clear();
+  const S = TEXT_RES, fp = px * S, c = document.createElement('canvas'), g = c.getContext('2d'), font = `900 ${fp}px ${FONT}`, sp = fp * 0.07;
+  g.font = font; if ('letterSpacing' in g) g.letterSpacing = `${sp}px`;
+  const tw = g.measureText(str).width, pad = Math.ceil(fp * 0.55), depth = Math.round((1.5 + T * 0.7) * S);
+  c.width = Math.ceil(tw) + pad * 2; c.height = Math.ceil(fp * 1.3) + pad * 2 + depth;
+  g.font = font; if ('letterSpacing' in g) g.letterSpacing = `${sp}px`; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  const y0 = pad + fp * 0.65, M = H.metal;
+  g.save(); g.shadowColor = H.acc; g.shadowBlur = fp * 0.55; g.fillStyle = H.acc; g.globalAlpha = 0.85; g.fillText(str, pad, y0); g.fillText(str, pad, y0); g.restore();
+  g.fillStyle = H.edge; g.strokeStyle = H.edge; g.lineWidth = fp / 4.2;
+  for (let d = depth; d >= 1; d--) { g.strokeText(str, pad, y0 + d); g.fillText(str, pad, y0 + d); }   // the extrusion
+  g.fillStyle = M[4]; g.globalAlpha = 0.55; g.fillText(str, pad, y0 + depth * 0.5); g.globalAlpha = 1;          // its lit side
+  g.strokeStyle = H.edge; g.lineWidth = fp / 4.2; g.strokeText(str, pad, y0);
+  g.strokeStyle = H.acc; g.lineWidth = fp / 10; g.strokeText(str, pad, y0);
+  const gr = g.createLinearGradient(0, y0 - fp * 0.42, 0, y0 + fp * 0.42);
+  gr.addColorStop(0, M[0]); gr.addColorStop(0.42, M[1]); gr.addColorStop(0.5, M[2]); gr.addColorStop(0.56, M[3]); gr.addColorStop(1, M[4]);
+  g.fillStyle = gr; g.fillText(str, pad, y0);
+  P = { c, w: tw / S, h: c.height / S, pad: pad / S, y0: y0 / S }; HOLE_PIX.set(key, P); return P;
+}
+// The rank crest, in pixel art: built once per rank at one canvas pixel per game pixel, edges snapped hard and ringed
+// with a white pixel outline, then drawn scaled up without smoothing: an octagon in the wings' metal with a faceted
+// band and four round studs holds a glass orb in the rank's colour with a rounded letter; a crown from rank B up.
+// The wings are the user's own wing sheet (assets/ui/wings.png, the background keyed out): nine pairs, one per rank
+// from the little cloud wings at F to the cosmic ones at SSS. Boxes are [x, y, w, h] in the sheet.
+// (2026-12-25, the user: "the floating cards still arnt showing up after use": it was a picture of its own, and the Android app leaves
+// loose pictures out (tools/build_apk.py), so nothing with these wings was drawn there. img() takes it from assets/pack.bin)
+const WING_IMG = img('assets/ui/wings.png');
+const WING_SPR = {
+  whitegold: { L: [41, 16, 149, 153], R: [190, 16, 149, 153] },
+  pink: { L: [376, 18, 154, 152], R: [530, 18, 154, 152] },
+  cloud: { L: [737, 43, 111, 105], R: [851, 43, 112, 104] },
+  gold: { L: [18, 158, 173, 182], R: [191, 159, 172, 181] },
+  cosmic: { L: [373, 177, 157, 167], R: [530, 177, 157, 170] },
+  mint: { L: [694, 168, 156, 176], R: [850, 168, 157, 175] },
+  lavender: { L: [14, 321, 179, 239], R: [193, 321, 179, 239] },
+  peach: { L: [405, 385, 127, 162], R: [532, 385, 127, 162] },
+  blueviolet: { L: [682, 346, 167, 193], R: [849, 345, 165, 194] },
+};
+const RANK_WINGS = ['cloud', 'peach', 'mint', 'whitegold', 'pink', 'blueviolet', 'gold', 'lavender', 'cosmic', 'cosmic'];
+// each pair's colours, so the whole announcement (title, ribbon, crest, rays, galaxy) matches the wings above it
+const WING_THEME = {
+  cloud:      { metal: ['#ffffff', '#d8f0ff', '#6ab0e8', '#e0f4ff', '#2a5a98'], edge: '#0a1a38', acc: '#9ad8ff', acc2: '#6aa8ff' },
+  peach:      { metal: ['#fffaf4', '#ffd8c8', '#f08a6a', '#ffe4d8', '#9a3a2a'], edge: '#2a0a06', acc: '#ffb09a', acc2: '#ff8a8a' },
+  mint:       { metal: ['#ffffff', '#c8ffe8', '#3ac8a0', '#d8fff0', '#0e6a50'], edge: '#021a14', acc: '#8affd0', acc2: '#4ae0c0' },
+  whitegold:  { metal: ['#ffffff', '#fff6dc', '#e8c060', '#fffbe8', '#9a6a1a'], edge: '#241404', acc: '#ffe8a8', acc2: '#ffd070' },
+  pink:       { metal: ['#fff4fc', '#ffc8ec', '#e070c8', '#ffe0f6', '#7a2a8a'], edge: '#1e0624', acc: '#ffa8e8', acc2: '#d088ff' },
+  blueviolet: { metal: ['#f4f4ff', '#b8c0ff', '#6a5ae8', '#d8dcff', '#2a1a90'], edge: '#0a0628', acc: '#9aa8ff', acc2: '#b080ff' },
+  gold:       { metal: ['#fffbe8', '#ffe9a0', '#e8962a', '#fff2c0', '#7a3a06'], edge: '#240c00', acc: '#ffc040', acc2: '#ff9a3a' },
+  lavender:   { metal: ['#ffffff', '#e0d8ff', '#8a78e8', '#efeaff', '#3a2a98'], edge: '#0e0830', acc: '#c8b8ff', acc2: '#9a8aff' },
+  cosmic:     { metal: ['#ffffff', '#d8c8ff', '#7a4ae0', '#e8dcff', '#2a1070'], edge: '#0a0420', acc: '#b890ff', acc2: '#e070ff' },
+};
+const rgbaOf = (col, a) => { const c = cssRgba(col); return `rgba(${c[0]},${c[1]},${c[2]},${a})`; };
+function hueOf(col) { const [r0, g0, b0] = cssRgba(col).map(v => v / 255), mx = Math.max(r0, g0, b0), mn = Math.min(r0, g0, b0), d = mx - mn; if (!d) return 0;
+  const h = mx === r0 ? ((g0 - b0) / d) % 6 : mx === g0 ? (b0 - r0) / d + 2 : (r0 - g0) / d + 4; return (h * 60 + 360) % 360; }
+const holeTheme = (rank, T) => ({ ...HOLE_TIERS[T], ...WING_THEME[RANK_WINGS[rank]] });
+function crestPal(rank) {
+  const W = WING_THEME[RANK_WINGS[rank]], M = W.metal;
+  return { line: W.edge, rimHi: M[0], rim: mixCol(M[1], M[2], 0.35), rimLo: M[4], band: [W.acc, W.acc2], glow: W.acc };
+}
+// a pair of wings from the sheet either side of x (R: half the gap between them); unfold opens them from the middle
+function drawWingPair(x, y, name, hw, R, now, unfold = 1, spin = false) {
+  if (!WING_IMG.naturalWidth) return;   // (complete can read false while it is already drawable)
+  const Sp = WING_SPR[name], flap = Math.sin(now / 450) * 0.06;
+  ctx.save(); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  if (spin) ctx.filter = `hue-rotate(${(now / 8) % 360}deg)`;
+  for (const [b, sd] of [[Sp.L, -1], [Sp.R, 1]]) {
+    const sc = hw / b[3], w = b[2] * sc;
+    ctx.save(); ctx.translate(x + sd * R * 0.55, y - R * 0.3); ctx.rotate(sd * flap); ctx.scale(Math.max(0.05, unfold), 1);
+    ctx.drawImage(WING_IMG, b[0], b[1], b[2], b[3], sd < 0 ? -w : 0, -hw * 0.55, w, hw);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function drawRankWings(x, y, rank, R, pop, now) {
+  drawWingPair(x, y, RANK_WINGS[rank], R * (2.4 + 0.13 * rank) * pop, R * pop, now, 1, rank >= 9);   // SSS+: the cosmic wings shift through every colour
+}
+const CREST = new Map();
+const crestR = T => 16 + T * 2;
+function mixCol(a, b, k) { const A = cssRgba(a), B = cssRgba(b); return `rgb(${A.slice(0, 3).map((v, i) => Math.round(v + (B[i] - v) * k)).join(',')})`; }
+function buildCrest(rank, T) {
+  const key = `${rank}|${T}`; let C = CREST.get(key); if (C) return C;
+  const P = crestPal(rank), R = crestR(T);
+  const W = Math.ceil(R * 18), Hh = Math.ceil(R * 9), ox = Math.round(W / 2), oy = Math.round(Hh * 0.6);   // roomy: cropped to the drawing at the end
+  // (phone lag fix 2026-11-28: its pixels are read back below, so both canvases are kept in memory, willReadFrequently, not on the
+  // graphics card, where reading them back stalled the frame; perfmemo.js PWARM also builds the crest ahead when a hole opens)
+  const c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d', { willReadFrequently: true });
+  g.translate(ox, oy);
+  // --- the frame: gold rim, faceted band, gold ring, orb
+  const octPt = (r, i) => { const an = Math.PI / 8 + i * Math.PI / 4; return [Math.cos(an) * r, Math.sin(an) * r]; };
+  const oct = r => { g.beginPath(); for (let i = 0; i < 8; i++) g[i ? 'lineTo' : 'moveTo'](...octPt(r, i)); g.closePath(); };
+  oct(R + 4); g.fillStyle = P.line; g.fill();
+  const rg = g.createLinearGradient(0, -R - 3, 0, R + 3); rg.addColorStop(0, P.rimHi); rg.addColorStop(0.45, P.rim); rg.addColorStop(1, P.rimLo);
+  oct(R + 3); g.fillStyle = rg; g.fill();
+  oct(R + 0.5); g.fillStyle = P.line; g.fill();
+  for (let i = 0; i < 8; i++) {   // eight facets, lit from above
+    const [ax, ay] = octPt(R - 0.5, i), [bx, by] = octPt(R - 0.5, i + 1), [cx2, cy2] = octPt(R * 0.76, i + 1), [dx, dy] = octPt(R * 0.76, i);
+    const up = -Math.sin(Math.PI / 8 + (i + 0.5) * Math.PI / 4);
+    g.fillStyle = mixCol(P.band[i % 2], up > 0 ? '#ffffff' : P.line, Math.abs(up) * 0.3);
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.lineTo(cx2, cy2); g.lineTo(dx, dy); g.closePath(); g.fill();
+  }
+  g.fillStyle = rg; g.beginPath(); g.arc(0, 0, R * 0.74, 0, Math.PI * 2); g.fill();
+  g.fillStyle = P.line; g.beginPath(); g.arc(0, 0, R * 0.66, 0, Math.PI * 2); g.fill();
+  const rc = T >= 4 ? '#c890ff' : rankSolid(rank), og = g.createRadialGradient(-R * 0.2, -R * 0.25, 1, 0, 0, R * 0.64);
+  og.addColorStop(0, mixCol(rc, '#ffffff', 0.55)); og.addColorStop(0.45, rc); og.addColorStop(1, mixCol(rc, '#140428', 0.6));
+  g.fillStyle = og; g.beginPath(); g.arc(0, 0, R * 0.62, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.85)'; g.beginPath(); g.ellipse(-R * 0.26, -R * 0.34, R * 0.17, R * 0.09, -0.6, 0, Math.PI * 2); g.fill();
+  g.fillRect(R * 0.3, R * 0.25, 1.5, 1.5);
+  // four round studs on the band
+  for (const [sx, sy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+    const px = sx * R * 0.89, py = sy * R * 0.89;
+    g.fillStyle = P.line; g.beginPath(); g.arc(px, py, 2.6, 0, Math.PI * 2); g.fill();
+    g.fillStyle = P.rim; g.beginPath(); g.arc(px, py, 2, 0, Math.PI * 2); g.fill();
+    g.fillStyle = mixCol(rc, P.line, 0.25); g.beginPath(); g.arc(px, py, 1.3, 0, Math.PI * 2); g.fill();
+    g.fillStyle = '#ffffff'; g.fillRect(Math.round(px - 1), Math.round(py - 1), 1, 1);
+  }
+  // a crown from rank B up, grander every tier
+  if (T >= 2) {
+    const cw = 6 + (T - 2) * 2, ch = 6 + (T - 2) * 2, by = -R - 3;
+    const crown = (e) => { g.beginPath(); g.moveTo(-cw - e, by + e); g.lineTo(-cw - e, by - ch * 0.8 - e); g.lineTo(-cw * 0.45, by - ch * 0.35); g.lineTo(0, by - ch - e * 1.4); g.lineTo(cw * 0.45, by - ch * 0.35); g.lineTo(cw + e, by - ch * 0.8 - e); g.lineTo(cw + e, by + e); g.closePath(); };
+    crown(1); g.fillStyle = '#5a2a06'; g.fill();
+    const cg = g.createLinearGradient(0, by - ch, 0, by); cg.addColorStop(0, '#fff6b0'); cg.addColorStop(0.5, '#ffd040'); cg.addColorStop(1, '#d08a10');
+    crown(0); g.fillStyle = cg; g.fill();
+    g.fillStyle = '#ff5aa8'; g.beginPath(); g.arc(0, by - ch * 0.3, 1.4, 0, Math.PI * 2); g.fill();
+    if (T >= 3) { g.fillStyle = '#5ac8ff'; for (const s of [-1, 1]) { g.beginPath(); g.arc(s * cw * 0.62, by - 1.5, 1, 0, Math.PI * 2); g.fill(); } }
+    if (T >= 4) { g.fillStyle = '#ffffff'; for (const [x, y] of [[0, by - ch - 1.6], [-cw - 0.5, by - ch * 0.8 - 1], [cw + 0.5, by - ch * 0.8 - 1]]) { g.beginPath(); g.arc(x, y, 1.1, 0, Math.PI * 2); g.fill(); } }
+  }
+  // the letter: round and bubbly
+  const rs = RANKS[rank], fs = Math.round(R * [0, 0.98, 0.74, 0.54, 0.44][rs.length]);
+  g.font = `700 ${fs}px "Fredoka", "Arial Rounded MT Bold", "Trebuchet MS", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.strokeStyle = P.line; g.lineWidth = Math.max(2, fs * 0.2); g.strokeText(rs, 0, 1);
+  const lg = g.createLinearGradient(0, -fs / 2, 0, fs / 2); lg.addColorStop(0, '#ffffff'); lg.addColorStop(1, '#e0ccff');
+  g.fillStyle = lg; g.fillText(rs, 0, 1);
+  // snap every edge to whole pixels, then ring the whole emblem in a white pixel outline and a soft coloured one
+  const im0 = g.getImageData(0, 0, W, Hh), d0 = im0.data;
+  let x0 = W, y0 = Hh, x1 = 0, y1 = 0;
+  for (let y = 0; y < Hh; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4 + 3; d0[i] = d0[i] >= 110 ? 255 : 0; if (d0[i]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  g.putImageData(im0, 0, 0);
+  const M3 = 3, cw2 = x1 - x0 + 1 + M3 * 2, ch2 = y1 - y0 + 1 + M3 * 2, c2 = document.createElement('canvas'); c2.width = cw2; c2.height = ch2;
+  const g2 = c2.getContext('2d', { willReadFrequently: true }); g2.drawImage(c, x0 - M3, y0 - M3, cw2, ch2, 0, 0, cw2, ch2);
+  const im = g2.getImageData(0, 0, cw2, ch2), d = im.data;
+  const ring = (col, al) => {
+    const [r0, g0, b0] = cssRgba(col), src = new Uint8Array(cw2 * ch2);
+    for (let i = 0; i < cw2 * ch2; i++) src[i] = d[i * 4 + 3] > 0 ? 1 : 0;
+    for (let y = 1; y < ch2 - 1; y++) for (let x = 1; x < cw2 - 1; x++) { const i = y * cw2 + x; if (src[i]) continue;
+      if (src[i - 1] || src[i + 1] || src[i - cw2] || src[i + cw2]) { d[i * 4] = r0; d[i * 4 + 1] = g0; d[i * 4 + 2] = b0; d[i * 4 + 3] = al; } }
+  };
+  ring('#fff8ff', 255); ring(P.glow, 130);
+  g2.putImageData(im, 0, 0);
+  C = { c: c2, W: cw2, Hh: ch2, ox: ox - x0 + M3, oy: oy - y0 + M3, R }; CREST.set(key, C); return C;
+}
+function drawRankCrest(x, y, rank, T, H, now, k) {
+  const C = buildCrest(rank, T), P = crestPal(rank), R = C.R;
+  const pop = k < 1 ? 1 + 0.35 * Math.sin(k * Math.PI) * (1 - k) + (k - 1) * 0.4 : 1;
+  const by = y + Math.round(Math.sin(now / 600) * 1.5);
+  // glow and slow rays behind
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const gl = ctx.createRadialGradient(x, by, R * 0.4, x, by, R * 3.6); gl.addColorStop(0, P.glow); gl.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.globalAlpha *= 0.4 + 0.1 * Math.sin(now / 300); ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(x, by, R * 3.6, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // embers circling it, the far half behind the crest
+  const n = 4 + T * 2, emb = (front) => {
+    for (let i = 0; i < n; i++) { const a0 = now / 900 + i / n * Math.PI * 2; if ((Math.sin(a0) > 0) !== front) continue;
+      for (let j = 3; j >= 0; j--) { const a = a0 - j * 0.09, ex = Math.round(x + Math.cos(a) * R * 1.95 * pop), ey = Math.round(by + Math.sin(a) * R * 1.3 * pop), s = j ? 2 - j * 0.4 : 2;
+        ctx.globalAlpha = (1 - j * 0.22); ctx.fillStyle = ['#fff2a0', '#ffc040', '#ff8a30', '#ff5a20'][j]; ctx.fillRect(ex - s / 2, ey - s / 2, s, s); } }
+    ctx.globalAlpha = 1; };
+  ctx.save(); emb(false); ctx.restore();
+  drawRankWings(x, by, rank, R, pop, now);
+  // the crest itself, crisp
+  ctx.save(); ctx.imageSmoothingEnabled = false;
+  ctx.translate(x, by); ctx.scale(pop, pop); ctx.drawImage(C.c, -C.ox, -C.oy, C.W, C.Hh);
+  ctx.restore();
+  ctx.save(); emb(true); ctx.restore();
+  // pixel sparkles twinkling round it
+  ctx.save();
+  for (let i = 0, m = 8 + T * 3; i < m; i++) {
+    const ph = (now / 1400 + i * 0.29) % 1, an = i * 2.4, rr = R * (1.6 + (i % 4) * 0.55), sx = Math.round(x + Math.cos(an) * rr * 1.9), sy = Math.round(by + Math.sin(an) * rr * 0.75);
+    const s = 1 + (i % 3), al = Math.sin(ph * Math.PI); if (al < 0.1) continue;
+    ctx.globalAlpha = al; ctx.fillStyle = i % 3 ? '#ffffff' : P.glow;
+    ctx.fillRect(sx, sy - s, 1, s * 2 + 1); ctx.fillRect(sx - s, sy, s * 2 + 1, 1);
+  }
+  ctx.restore();
+}
+// a dark ribbon behind the title that unrolls from the middle, swallowtail ends, trimmed in the tier's colour
+function drawTitleRibbon(cx, cy, w, h, T, H, k) {
+  const hw = w / 2 * k, n = h * 0.45;
+  if (hw < 4) return;
+  const shape = (ex) => { ctx.beginPath(); ctx.moveTo(cx - hw - ex, cy - h / 2 - ex); ctx.lineTo(cx + hw + ex, cy - h / 2 - ex); ctx.lineTo(cx + hw - n + ex * 0.4, cy); ctx.lineTo(cx + hw + ex, cy + h / 2 + ex); ctx.lineTo(cx - hw - ex, cy + h / 2 + ex); ctx.lineTo(cx - hw + n - ex * 0.4, cy); ctx.closePath(); };
+  const g = ctx.createLinearGradient(0, cy - h / 2, 0, cy + h / 2); g.addColorStop(0, rgbaOf(H.edge, 0.78)); g.addColorStop(0.5, rgbaOf(H.edge, 0.42)); g.addColorStop(1, rgbaOf(H.edge, 0.78));   // see-through: the galaxy shows behind the name
+  shape(0); ctx.fillStyle = g; ctx.fill(); ctx.strokeStyle = H.acc; ctx.lineWidth = 1; ctx.stroke();
+  if (T >= 2) { shape(-2.5); ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 0.5; ctx.stroke(); }
+  if (T >= 3) for (const sd of [-1, 1]) {   // filigree curls off the tips
+    ctx.strokeStyle = H.acc; ctx.lineWidth = 0.8; const x0 = cx + sd * (hw + 1);
+    for (const vy of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x0, cy + vy * h / 2); ctx.bezierCurveTo(x0 + sd * 10, cy + vy * (h / 2 + 6), x0 + sd * 16, cy + vy * 2, x0 + sd * 9, cy + vy * 1); ctx.stroke(); }
+    ctx.fillStyle = H.acc; ctx.beginPath(); ctx.moveTo(x0 + sd * 12, cy - 2.5); ctx.lineTo(x0 + sd * 15, cy); ctx.lineTo(x0 + sd * 12, cy + 2.5); ctx.lineTo(x0 + sd * 9, cy); ctx.fill();
+  }
+}
+function drawHoleBanner(game, now) {
+  const B = game.holeBanner; if (!B) return;
+  const dt = Math.max(0, Math.min(50, now - (B.last || now))); B.last = now; B.t += dt;
+  if (B.t > B.dur) { game.holeBanner = null; return; }
+  const T = B.T || 0, H = holeTheme(B.rank, T), kT = T / 4;
+  const t = B.t, a = Math.min(1, t / 300, (B.dur - t) / 600), cx = VW / 2, cy = 134;
+  ctx.save(); ctx.globalAlpha = a;
+  // the world dims (darker and closer in as the rank climbs)
+  ctx.fillStyle = rgbaOf(mixCol(H.edge, '#000000', 0.4), 0.42 + 0.3 * kT); ctx.fillRect(0, 0, VW, VH);
+  if (T >= 2) { const vg = ctx.createRadialGradient(cx, cy, 60, cx, cy, VW * 0.7); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, `rgba(0,0,0,${0.3 + 0.2 * kT})`); ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH); }
+  // letterbox bars slide in for a greater rift and up
+  if (T >= 1) { const bar = (10 + T * 7) * Math.min(1, t / 500); ctx.fillStyle = 'rgba(0,0,0,0.9)'; ctx.fillRect(0, 0, VW, bar); ctx.fillRect(0, VH - bar, VW, bar);
+    ctx.fillStyle = H.acc; ctx.globalAlpha = a * 0.6; ctx.fillRect(0, bar - 0.6, VW, 0.6); ctx.fillRect(0, VH - bar, VW, 0.6); ctx.globalAlpha = a; }
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  // god rays wheeling out from the core (abyssal and up)
+  if (T >= 2) {
+    const n = 6 + T * 3, len = 260 + T * 40, grow = Math.min(1, t / 900);
+    for (let i = 0; i < n; i++) {
+      const an = i / n * Math.PI * 2 + now / (5000 - T * 600) * (i % 2 ? 1 : -0.6), wd = 0.05 + 0.04 * Math.sin(i * 3.7 + now / 700);
+      const col = T >= 4 ? `hsla(${(i * 40 + now / 10) % 360},100%,70%,0.16)` : (i % 2 ? H.acc : H.acc2);
+      const g = ctx.createRadialGradient(cx, cy, 20, cx, cy, len * grow); g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.globalAlpha = a * (T >= 4 ? 1 : 0.22);
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, len * grow, an - wd, an + wd); ctx.closePath(); ctx.fill();
+    }
+    ctx.globalAlpha = a;
+  }
+  ctx.restore();
+  // the galaxy, swelling in behind the title (bigger for a bigger hole)
+  // (tinted to the tier: violet, blue, crimson, gold, and every colour at once for the apocalypse)
+  // (phone lag fix 2026-11-28: the tint is worked into the galaxy's colours, caves.js galTint, instead of a filter on every draw)
+  const gf = B.rank >= 9 ? `hue-rotate(${Math.round(now / 8) % 360}deg) saturate(1.6)` : `grayscale(1) sepia(1) saturate(3.5) hue-rotate(${Math.round(hueOf(H.acc2) - 38)}deg) brightness(1.15)`, GT = typeof galTint === 'function' ? galTint(gf) : null;
+  // (tinted wholly to the wings' colour; just the galaxy: no space window or glow round it)
+  ctx.save(); if (GT) GAL_TINT = GT; else ctx.filter = gf;
+  try { drawGalaxyLight(cx, cy, (50 + T * 9) + (16 + T * 4) * Math.min(1, t / 700), now * (2 + T * 0.4), a, 0.42, now * (2 + T * 0.4) / 2600, true); }
+  finally { GAL_TINT = null; }
+  ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  // a ring of runes turning round it (calamity and up)
+  if (T >= 3) {
+    const rr = 104 + T * 6, k = Math.min(1, (t - 200) / 800); if (k > 0) for (let i = 0; i < 32; i++) {
+      const an = i / 32 * Math.PI * 2 + now / 3000, x = cx + Math.cos(an) * rr, y = cy + Math.sin(an) * rr * 0.36;
+      ctx.globalAlpha = a * k * (0.7 + 0.3 * Math.sin(an)); ctx.fillStyle = i % 4 ? H.acc : '#ffffff';
+      ctx.save(); ctx.translate(x, y); ctx.rotate(an * 2); ctx.scale(1.6, 1.6);
+      if (i % 3 === 0) { ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(2, 0); ctx.lineTo(0, 3); ctx.lineTo(-2, 0); ctx.fill(); }
+      else if (i % 3 === 1) ctx.fillRect(-1.5, -2.5, 1, 5), ctx.fillRect(-1.5, -0.5, 3, 1);
+      else { ctx.beginPath(); ctx.arc(0, 0, 1.5, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+    }
+    ctx.globalAlpha = a;
+  }
+  // motes drawn up toward the hole from the bottom of the screen
+  for (let i = 0, n = 10 + T * 14; i < n; i++) { const k = ((now / (2600 - T * 300)) + i * 0.618) % 1, sx = (i * 97.3) % VW;
+    const x = sx + (cx - sx) * k * k, y = VH + 10 - (VH + 10 - cy) * k; ctx.globalAlpha = a * Math.sin(k * Math.PI) * 0.8;
+    ctx.fillStyle = T >= 4 ? `hsl(${(i * 37 + now / 8) % 360},100%,75%)` : i % 3 ? H.acc : '#ffffff'; ctx.fillRect(x, y, 1.5, 1.5); }
+  ctx.globalAlpha = a;
+  // shockwaves when the title lands: one more for every tier
+  // (at most two soft rings: cozy)
+  for (let s = 0; s <= Math.min(T, 1); s++) { const sk = (t - 350 - s * 160) / 800; if (sk <= 0 || sk >= 1) continue;
+    ctx.strokeStyle = T >= 4 ? `hsla(${(s * 70 + now / 5) % 360},100%,80%,${1 - sk})` : H.acc; ctx.globalAlpha = a * (1 - sk); ctx.lineWidth = (3 + T) * (1 - sk);
+    ctx.beginPath(); ctx.ellipse(cx, cy, 40 + sk * (260 + T * 40), 20 + sk * (130 + T * 20), 0, 0, Math.PI * 2); ctx.stroke(); }
+  // a white flash on impact, brighter for the greater ranks
+  const fl = (t - 330) / 260; if (fl > 0 && fl < 1) { ctx.globalAlpha = a * (1 - fl) * (0.07 + 0.03 * T); ctx.fillStyle = '#fff6e0'; ctx.fillRect(0, 0, VW, VH); }
+  ctx.restore();
+  // ---- the words
+  // the rank crest drops in over the title
+  const sk = Math.min(1, Math.max(0, (t - 150) / 450)), sealY = cy - 41 - crestR(T);
+  if (sk > 0) { ctx.save(); ctx.globalAlpha = a * Math.min(1, sk * 2); drawRankCrest(cx, sealY, B.rank, T, H, now, sk); ctx.restore(); }
+  // the class line between ornaments
+  if (t > 250) {
+    const k = Math.min(1, (t - 250) / 500), ly = cy - 30, cls = B.grown ? 'IT GROWS STRONGER' : `BLACK HOLE · ${H.cls}`;
+    ctx.save(); ctx.globalAlpha = a * k;
+    const hw = textW(cls, 7) / 2 + 8, lw = (30 + T * 14) * k;
+    ctx.strokeStyle = H.acc; ctx.lineWidth = 0.8; ctx.fillStyle = H.acc;
+    for (const sg of [-1, 1]) { ctx.beginPath(); ctx.moveTo(cx + sg * hw, ly); ctx.lineTo(cx + sg * (hw + lw), ly); ctx.stroke();
+      const ex = cx + sg * (hw + lw); ctx.beginPath(); ctx.moveTo(ex, ly - 2.5); ctx.lineTo(ex + sg * 2.5, ly); ctx.lineTo(ex, ly + 2.5); ctx.lineTo(ex - sg * 2.5, ly); ctx.fill(); }
+    text(cls, cx, ly, H.acc, 7);
+    ctx.restore();
+  }
+  // the name slams in, bigger and heavier with the rank (no ribbon behind it)
+  const s = t < 350 ? 2.6 - 1.6 * (t / 350) : 1 + (0.02 + 0.008 * T) * Math.sin(now / 90);
+  const fsz = fontPx(B.name.length > 16 ? 18 + T : 21 + T * 1.5), jit = t < 600 + T * 150 ? (Math.random() - 0.5) * (3 + T) : 0;
+  const P = holeTitlePix(B.name, fsz, H, T);
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(cx + jit, cy - 4); ctx.scale(s, s);
+  if (T >= 4) {   // split-colour ghosts either side
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.6;
+    const o = 1.5 + Math.sin(now / 60) * 1.2;
+    drawPix(pixText(B.name, fsz, 900, ['#ff60c0', '#ff2090', '#a00060'], null), -o, 0, 'center');
+    drawPix(pixText(B.name, fsz, 900, ['#60ffff', '#20d0ff', '#0060a0'], null), o, 0, 'center');
+    ctx.restore();
+  }
+  ctx.drawImage(P.c, -P.w / 2 - P.pad, -P.y0, P.c.width / TEXT_RES, P.c.height / TEXT_RES);
+  {   // a sheen sweeps across the letters
+    const sw = ((now / (1500 - T * 120)) % 1.8) - 0.4, x0 = -P.w / 2 + sw * P.w;
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.beginPath(); ctx.rect(-P.w / 2, -fsz * 0.55, P.w, fsz * 1.1); ctx.clip();
+    const g = ctx.createLinearGradient(x0 - 12, 0, x0 + 12, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,0.3)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g; ctx.transform(1, 0, -0.4, 1, 0, 0); ctx.fillRect(x0 - 12, -fsz * 0.55, 24, fsz * 1.1); ctx.restore();
+  }
+  ctx.restore();
+  // the line types itself out, then where it is, then what it means
+  if (t > 450) {
+    const k = Math.min(1, (t - 450) / 400), n = Math.min(B.line.length, Math.floor((t - 450) / 28));
+    ctx.save(); ctx.globalAlpha = a * k;
+    const pl = ctx.createLinearGradient(cx - 220, 0, cx + 220, 0);   // a dark plate so the small lines read over the galaxy
+    pl.addColorStop(0, 'rgba(6,0,16,0)'); pl.addColorStop(0.25, 'rgba(6,0,16,0.6)'); pl.addColorStop(0.75, 'rgba(6,0,16,0.6)'); pl.addColorStop(1, 'rgba(6,0,16,0)');
+    ctx.fillStyle = pl; ctx.fillRect(cx - 220, cy + 13, 440, 42);
+    text(B.line.slice(0, n), cx, cy + 22, mixCol(H.metal[1], '#ffffff', 0.5), 9);
+    if (t > 900) { ctx.globalAlpha = a * Math.min(1, (t - 900) / 400);
+      text(`${B.zone}${B.area ? ' · ' + B.area : ''}`, cx, cy + 36, H.acc, 7);
+      text(H.tip, cx, cy + 48, mixCol(H.acc, '#9a9aa8', 0.45), 6.5); }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+function drawBanner(game, now, dt) {
+  const B = game.banner; if (!B) return;
+  B.t += dt;
+  if (B.t > B.dur) { game.banner = null; return; }
+  const k = Math.min(1, B.t / 400, (B.dur - B.t) / 500);
+  if (B.kind === 'chapter') {
+    // letterbox bars slide in, a gold title rises, light sweeps across
+    const bar = 22 * k;   // (cozy: thinner, softer bars)
+    ctx.fillStyle = 'rgba(20,12,8,0.6)'; ctx.fillRect(0, 0, VW, bar); ctx.fillRect(0, VH - bar, VW, bar);
+    ctx.save(); ctx.globalAlpha = k;
+    const g = ctx.createLinearGradient(0, VH / 2 - 50, 0, VH / 2 + 40);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, 'rgba(30,18,10,0.42)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, VH / 2 - 50, VW, 90);
+    const rise = (1 - Math.min(1, B.t / 700)) * 10;
+    text(`CHAPTER ${B.ch}`, VW / 2, VH / 2 - 36 + rise, '#e8d2a0', 9);
+    goldTitle(B.title.toUpperCase(), VW / 2, VH / 2 - 14 + rise, 20, now);
+    ctx.strokeStyle = 'rgba(232,180,90,0.8)'; ctx.lineWidth = 0.8;
+    const lw = 120 * Math.min(1, B.t / 900);
+    ctx.beginPath(); ctx.moveTo(VW / 2 - lw, VH / 2 + 6); ctx.lineTo(VW / 2 + lw, VH / 2 + 6); ctx.stroke();
+    text(B.sub, VW / 2, VH / 2 + 18, '#f0e6d0', 8);
+    text(`monsters rank ${B.ranks}`, VW / 2, VH / 2 + 30, '#c9b89a', 6.5);
+    if (B.discovered) text('✦ NEW LAND DISCOVERED ✦', VW / 2, VH / 2 + 42, `rgba(255,224,138,${0.6 + 0.4 * Math.sin(now / 200)})`, 7);
+    ctx.restore();
+  } else {
+    ctx.save(); ctx.globalAlpha = k;
+    // (below the clock and the message pills, so nothing overlaps; 2026-12-03: lower still when the rows under the clock's
+    // banner, daynight.js HUD_TOP, reach down this far, leaving room for one message pill)
+    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 27 : 0), w = Math.max(160, textW(B.sub, 7) + 40);
+    const g = ctx.createLinearGradient(VW / 2 - w / 2, 0, VW / 2 + w / 2, 0);
+    g.addColorStop(0, 'rgba(46,28,18,0)'); g.addColorStop(0.2, 'rgba(46,28,18,0.7)'); g.addColorStop(0.8, 'rgba(46,28,18,0.7)'); g.addColorStop(1, 'rgba(46,28,18,0)');   // (warm cocoa, like the message pills)
+    ctx.fillStyle = g; ctx.fillRect(VW / 2 - w / 2, y - 14, w, B.discovered ? 41 : 32);
+    text(B.title, VW / 2, y - 3, '#ffe9a8', 12);
+    text(B.sub, VW / 2, y + 10, '#e0d8c8', 7);
+    if (B.discovered) text('✦ discovered ✦', VW / 2, y + 20, '#ffd23f', 7);   // (its own line: it used to sit on long names)
+    ctx.restore();
+  }
+}
+// weather: screen-space particles that fit the land under the hero (drawn over the world, under the HUD)
+function drawWeather(w, now) {
+  if (!w.overworld || w.interior) return;
+  const R = REGIONS[w.region]; if (!R || R.zone < 0) return;
+  const kind = WEATHER[R.tileset] || (R.zone === 1 ? 'fireflies' : null);
+  const night = R.zone === 1 && (R.tileset === 1);
+  ctx.save();
+  if (night || kind === 'fireflies') {   // dusk: fireflies drift
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 18; i++) {
+      const x = (i * 137 + Math.sin(now / 1700 + i) * 40) % VW, y = (i * 71 + Math.cos(now / 2100 + i * 2) * 30) % VH;
+      const blink = 0.4 + 0.6 * Math.max(0, Math.sin(now / 600 + i * 1.3)) ** 2;   // (each one glows up and fades on its own beat)
+      const hg = ctx.createRadialGradient(x, y, 0, x, y, 4.5); hg.addColorStop(0, `rgba(220,255,140,${0.45 * blink})`); hg.addColorStop(1, 'rgba(220,255,140,0)');
+      ctx.globalAlpha = 1; ctx.fillStyle = hg; ctx.fillRect(x - 5, y - 5, 10, 10);
+      ctx.globalAlpha = 0.5 + 0.5 * blink; ctx.fillStyle = '#f4ffb8'; ctx.beginPath(); ctx.arc(x, y, 0.9, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  const N = { leaves: 14, sand: 40, embers: 30, steam: 10, snow: 46, crystal: 20, gold: 24, spores: 22, wisps: 16 }[kind] || 0;
+  for (let i = 0; i < N; i++) {
+    const r = (i * 9301 + 49297) % 233280 / 233280, r2 = (i * 4271 + 1031) % 1000 / 1000;
+    let x, y, sz = 1.2, col = '#ffffff', a = 0.7;
+    if (kind === 'leaves') {   // a little leaf (body, darker vein, stem) that sways like a pendulum and tumbles as it falls
+      const k = (now / (9000 + r * 5000) + r) % 1, sw = Math.sin(now / (900 + r * 500) + i * 1.7);
+      x = (r2 * VW + k * 140 + sw * 10) % VW; y = k * VH;
+      const flip = Math.cos(now / (500 + r * 300) + i), P = [['#f0c858', '#a8782a'], ['#e89a48', '#a85a24'], ['#c8e070', '#6a9a3a']][i % 3];   // (gold, amber, light green: they read over grass)
+      ctx.save(); ctx.globalAlpha = 0.85; ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(sw * 0.6); ctx.scale(Math.max(0.25, Math.abs(flip)), 1);
+      ctx.fillStyle = 'rgba(40,30,10,0.35)'; ctx.fillRect(-2.5, -1, 5, 3);   // (a faint dark edge)
+      ctx.fillStyle = P[0]; ctx.fillRect(-2.5, -1.5, 5, 2.5); ctx.fillRect(-1.5, -2.5, 3, 1); ctx.fillRect(-1.5, 1, 3, 1);
+      ctx.fillStyle = P[1]; ctx.fillRect(-1.5, -0.4, 4, 0.8); ctx.fillRect(2.5, -0.4, 1.5, 0.8);   // (vein and stem)
+      ctx.restore(); continue;
+    }
+    else if (kind === 'sand') { const k = (now / (2400 + r * 1600) + r) % 1; x = VW - k * (VW + 40); y = (r2 * VH + Math.sin(now / 500 + i) * 6) % VH; sz = 1.3; col = '#e8c890'; a = 0.45; }
+    else if (kind === 'embers') { const k = (now / (4000 + r * 3000) + r) % 1; x = (r2 * VW + Math.sin(now / 700 + i) * 12) % VW; y = VH - k * (VH + 20); sz = 1.4; col = i % 3 ? '#ff8a3a' : '#ffd27a'; a = (1 - k) * 0.9; ctx.globalCompositeOperation = 'lighter'; }
+    else if (kind === 'steam') { const k = (now / (7000 + r * 4000) + r) % 1; x = (r2 * VW) % VW; y = VH - k * (VH + 60); a = 0.12 * (1 - k); col = '#e8e8f0'; ctx.beginPath(); ctx.globalAlpha = a; ctx.fillStyle = col; ctx.arc(x, y, 18 + k * 30, 0, Math.PI * 2); ctx.fill(); continue; }
+    else if (kind === 'snow') {   // soft round flakes in two sizes, drifting and swaying; now and then a little star flake glints
+      const k = (now / (8000 + r * 6000) + r) % 1; x = (r2 * VW + Math.sin(now / 1200 + i) * 14 + k * 30) % VW; y = k * (VH + 10) - 5;
+      const big = i % 4 === 0, star = i % 9 === 4;
+      ctx.globalAlpha = big ? 0.9 : 0.75; ctx.fillStyle = '#ffffff';
+      if (star) { const g = 0.6 + 0.4 * Math.sin(now / 240 + i); ctx.globalAlpha = 0.95 * g; ctx.fillRect(x - 1.5, y - 0.4, 3, 0.8); ctx.fillRect(x - 0.4, y - 1.5, 0.8, 3); ctx.globalAlpha = 0.5 * g; ctx.fillRect(x - 1, y - 1, 2, 2); continue; }
+      ctx.beginPath(); ctx.arc(x, y, big ? 1.3 : 0.8, 0, Math.PI * 2); ctx.fill();
+      if (big) { ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill(); }   // (a soft halo on the bigger ones)
+      continue;
+    }
+    else if (kind === 'crystal' || kind === 'gold') {   // little four-point sparkles rising, each twinkling as it goes
+      const k = (now / (6000 + r * 4000) + r) % 1; x = (r2 * VW + Math.sin(now / 900 + i) * 10) % VW; y = VH - k * VH; col = kind === 'gold' ? '#ffe08a' : '#bfe8ff';
+      const tw = 0.5 + 0.5 * Math.sin(now / 260 + i * 2.1), L = (i % 3 ? 1.6 : 2.4) * (0.6 + 0.4 * tw);
+      ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.sin(k * Math.PI) * (0.45 + 0.45 * tw); ctx.fillStyle = col;
+      ctx.fillRect(x - L, y - 0.4, L * 2, 0.8); ctx.fillRect(x - 0.4, y - L, 0.8, L * 2); ctx.fillRect(x - 0.6, y - 0.6, 1.2, 1.2);
+      ctx.globalCompositeOperation = 'source-over'; continue;
+    }
+    else if (kind === 'wisps') {   // soft little streaks of cloud riding the wind
+      const k = (now / (14000 + r * 8000) + r) % 1; x = k * (VW + 40) - 20; y = (r2 * VH + Math.sin(now / 1800 + i) * 8) % VH; a = Math.sin(k * Math.PI) * 0.55;
+      const L = i % 3 ? 7 : 11, wg = ctx.createLinearGradient(x - L, 0, x + L, 0); wg.addColorStop(0, 'rgba(255,255,255,0)'); wg.addColorStop(0.5, `rgba(255,255,255,${a})`); wg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = 1; ctx.fillStyle = wg; ctx.beginPath(); ctx.ellipse(x, y, L, i % 3 ? 1 : 1.5, 0, 0, Math.PI * 2); ctx.fill();
+      continue;
+    }   // the Skyreach Isles: pale motes on the wind, and no vignette (a dark rim round white cloud)
+    else if (kind === 'spores') { const k = (now / (9000 + r * 5000) + r) % 1; x = (r2 * VW + Math.sin(now / 1500 + i) * 20) % VW; y = VH - k * VH; col = '#c8a0ff'; sz = 1.6; a = Math.sin(k * Math.PI) * 0.7; ctx.globalCompositeOperation = 'lighter'; }
+    ctx.globalAlpha = a; ctx.fillStyle = col; ctx.fillRect(x, y, sz, sz);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.restore();
+  // soft vignette tinted to the land
+  const tint = { embers: '60,10,0', steam: '30,20,10', snow: '20,30,60', crystal: '10,30,60', gold: '60,40,0', spores: '30,0,40', sand: '50,30,0' }[kind];
+  if (tint) {
+    const vg = ctx.createRadialGradient(VW / 2, VH / 2, VH * 0.45, VW / 2, VH / 2, VH * 0.95);
+    vg.addColorStop(0, `rgba(${tint},0)`); vg.addColorStop(1, `rgba(${tint},0.45)`);
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, VW, VH);
+  }
+}
+
+// ---------------------------------------------------------------- the journey map (M)
+const JOURNAL_MAP_BTN = { x: 12, y: 12, w: 118, h: 18 };   // on the journey map
+function journeyMenu() { return { type: 'journey', t: 0 }; }
+// the area dot nearest a point on the map (within 8 px), from the dots the last frame drew
+const jmapDotAt = (m, x, y) => (m.dots || []).reduce((b, d) => { const r = Math.hypot(d.x - x, d.y - y); return r < 8 && (!b || r < b.r) ? { ...d, r } : b; }, null);
+function updateJourneyMenu(game, m, dt) {
+  m.t += dt;
+  if (trialsOpen(game.profile) && (hit('KeyT') || clicked(...Object.values(TRIAL_MAP_BTN)))) { game.closeMenu(); game.openMenu(trialsMenu()); return; }
+  if (hit('KeyJ') || clicked(...Object.values(JOURNAL_MAP_BTN))) { game.closeMenu(); game.openMenu(journalMenu(game)); return; }
+  // a tap on an area dot shows its name instead of closing the map
+  if (mouse.click && jmapDotAt(m, mouse.x, mouse.y)) { m.pick = jmapDotAt(m, mouse.x, mouse.y); return; }
+  if (hit('Escape', 'KeyM', 'Tab') || (m.t > 200 && mouse.click)) game.closeMenu();
+}
+// The map is an old parchment chart (2026-11-20): one winding road runs from Hearthvale (bottom right) through every zone,
+// each zone a painted lane with its own little ink drawings, the towns as house icons on the bends.
+// Lanes snake: Verdant runs east to west, the next zone comes back the other way, and so on up the page.
+// The map is painted art (assets/journey_map.jpg, made in Gemini from a prompt, 2026-11-20): five raised islands joined in a snake.
+// The lanes, bends and towns below are measured on that picture (in 640x360 screen pixels); without it the map paints its own lands on the same layout.
+const JMAP = { art: 'assets/journey_map.jpg', XL: 104, XR: 528, BL: 66, BR: 584, rows: [292, 234, 176, 120, 66],
+    // each painted town: [x, y] of its houses, then where its name tag goes [x, y, align] (clear of the lanes' tags and the buttons)
+  townAt: { Hearthvale: [553, 287, 566, 287, 'left'], Mossbrook: [74, 246, 74, 261, 'center'], Duskhollow: [556, 186, 556, 201, 'center'],
+    Cloudhold: [76, 145, 76, 160, 'center'], 'Mirage Springs': [344, 59, 344, 75, 'center'], Frostmere: [94, 51, 82, 52, 'right'] },
+  ink: '#5a3d1e', road: '#7a5328', unseen: '#e9dbb6', bg: null,
+  // each zone's land: [lit top, middle, shade, cliff side]
+  land: [['#d6eaa4', '#a9cb7c', '#7fa45a', '#5f7d41'], ['#d2c3e8', '#ab97cc', '#8670ad', '#5e4c80'], ['#dcedf8', '#abcfe8', '#82acd0', '#5f86aa'],
+    ['#fbfdff', '#dde8f2', '#b4c8da', '#8aa0b6'], ['#f6e0aa', '#e2be7c', '#c69c58', '#946c34']],
+  // each zone's drawings: [dark, middle, light]
+  deco: [['#3f6a2c', '#5f9a42', '#9ccc6c'], ['#3e2c66', '#6a52a0', '#a68ad6'], ['#7f9fbf', '#e6f2fb', '#ffffff'],
+    ['#6f88a2', '#c4d6e6', '#ffffff'], ['#a87634', '#dcb06a', '#f6dca0']] };
+const jmapRowY = zi => JMAP.rows[zi] !== undefined ? JMAP.rows[zi] : 292 - zi * 56;
+const jmapWave = (x, zi) => Math.sin(x / 46 + zi * 1.7) * 2.5;
+function jmapNode(zi, i, n) {
+  const t = n > 1 ? i / (n - 1) : 0.5, x = zi % 2 === 0 ? JMAP.XR - t * (JMAP.XR - JMAP.XL) : JMAP.XL + t * (JMAP.XR - JMAP.XL);
+  return { x, y: jmapRowY(zi) + jmapWave(x, zi) };
+}
+function jmapRng(s) { return () => { s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+// a lane's land outline: an oval with a gently ragged coast (the same seed gives the same coast every time)
+function jmapBlob(g, x, y, w, h, seed, grow = 0) {
+  const q = jmapRng(seed), k = []; for (let a = 0; a <= 48; a++) k.push(1 + (q() - 0.5) * 0.07 + Math.sin(a * 0.9 + seed) * 0.02);
+  g.beginPath();
+  for (let a = 0; a <= 48; a++) {
+    const t = a / 48 * Math.PI * 2, c = Math.cos(t), s = Math.sin(t), sq = v => Math.sign(v) * Math.pow(Math.abs(v), 0.55);
+    g.lineTo(x + sq(c) * (w / 2 * k[a] + grow), y + sq(s) * (h / 2 * k[a] + grow));
+  }
+  g.closePath();
+}
+// little drawings with a lit side, a shaded side and a soft shadow: 0 trees and hills, 1 pines, 2 clouds, 3 snowy peaks, 4 dunes and cacti
+function jmapDeco(g, kind, x, y, s, q, P) {
+  const [dk, md, lt] = P, sh = (w, h) => { g.fillStyle = 'rgba(40,24,8,0.22)'; g.beginPath(); g.ellipse(x + 2 * s, y + 1, w, h, 0, 0, 7); g.fill(); };
+  if (kind === 0 && q() < 0.6) {
+    sh(4 * s, 1.4 * s); g.fillStyle = '#6a4a2a'; g.fillRect(x - 0.6, y - 2 * s, 1.3, 3 * s);
+    g.fillStyle = dk; g.beginPath(); g.arc(x, y - 4 * s, 3.4 * s, 0, 7); g.fill();
+    g.fillStyle = md; g.beginPath(); g.arc(x - 0.8 * s, y - 4.8 * s, 2.6 * s, 0, 7); g.fill();
+    g.fillStyle = lt; g.beginPath(); g.arc(x - 1.6 * s, y - 5.8 * s, 1.1 * s, 0, 7); g.fill();
+  } else if (kind === 0) {
+    g.fillStyle = dk; g.beginPath(); g.moveTo(x - 7 * s, y + 1); g.quadraticCurveTo(x, y - 7 * s, x + 7 * s, y + 1); g.fill();
+    g.fillStyle = md; g.beginPath(); g.moveTo(x - 7 * s, y + 1); g.quadraticCurveTo(x - 2 * s, y - 6.4 * s, x + 1 * s, y - 2.6 * s); g.quadraticCurveTo(x - 2 * s, y - 1, x - 7 * s, y + 1); g.fill();
+  } else if (kind === 1) {
+    sh(3.5 * s, 1.2 * s); g.fillStyle = '#4a3428'; g.fillRect(x - 0.6, y - 1, 1.2, 2.5);
+    g.fillStyle = dk; g.beginPath(); g.moveTo(x, y - 9 * s); g.lineTo(x + 3.6 * s, y); g.lineTo(x - 3.6 * s, y); g.fill();
+    g.fillStyle = md; g.beginPath(); g.moveTo(x, y - 9 * s); g.lineTo(x, y); g.lineTo(x - 3.6 * s, y); g.fill();
+    if (q() < 0.2) { g.fillStyle = '#fff2a0'; g.fillRect(x + 6 * s, y - 8 * s, 1.2, 1.2); }
+  } else if (kind === 2) {
+    g.fillStyle = 'rgba(60,90,130,0.28)'; g.beginPath(); g.ellipse(x + 1, y + 3 * s, 8 * s, 1.8 * s, 0, 0, 7); g.fill();
+    const puff = (c, d) => { g.fillStyle = c; g.beginPath(); g.arc(x - 3 * s, y + d, 3 * s, 0, 7); g.arc(x + s, y - 2 * s + d, 4 * s, 0, 7); g.arc(x + 5 * s, y + d, 3 * s, 0, 7); g.fill(); };
+    puff(dk, 0.8 * s); puff(md, 0); g.fillStyle = lt; g.beginPath(); g.arc(x, y - 3.4 * s, 2 * s, 0, 7); g.fill();
+  } else if (kind === 3) {
+    g.fillStyle = 'rgba(40,60,90,0.2)'; g.beginPath(); g.ellipse(x + 2 * s, y + 1, 7 * s, 1.4 * s, 0, 0, 7); g.fill();
+    g.fillStyle = dk; g.beginPath(); g.moveTo(x, y - 8 * s); g.lineTo(x + 6.5 * s, y + 1); g.lineTo(x - 6.5 * s, y + 1); g.fill();
+    g.fillStyle = md; g.beginPath(); g.moveTo(x, y - 8 * s); g.lineTo(x + 0.6 * s, y + 1); g.lineTo(x - 6.5 * s, y + 1); g.fill();
+    g.fillStyle = lt; g.beginPath(); g.moveTo(x - 2.2 * s, y - 5.2 * s); g.lineTo(x, y - 8 * s); g.lineTo(x + 2.2 * s, y - 5.2 * s); g.lineTo(x + 1 * s, y - 5.8 * s); g.lineTo(x, y - 4.8 * s); g.lineTo(x - 1 * s, y - 5.8 * s); g.fill();
+  } else if (q() < 0.72) {
+    g.fillStyle = dk; g.beginPath(); g.moveTo(x - 8 * s, y + 1); g.quadraticCurveTo(x + 1 * s, y - 6 * s, x + 8 * s, y + 1); g.fill();
+    g.fillStyle = lt; g.beginPath(); g.moveTo(x - 8 * s, y + 1); g.quadraticCurveTo(x - 2 * s, y - 5 * s, x + 1 * s, y - 2.4 * s); g.quadraticCurveTo(x - 1 * s, y - 0.5, x - 8 * s, y + 1); g.fill();
+  } else {
+    sh(3 * s, 1 * s); g.fillStyle = '#3f6e34'; g.fillRect(x - 0.9, y - 6 * s, 2, 6 * s); g.fillRect(x - 3 * s, y - 4 * s, 1.3, 2.6 * s); g.fillRect(x + 2 * s, y - 5 * s, 1.3, 2.6 * s);
+    g.fillStyle = '#7cae5a'; g.fillRect(x - 0.9, y - 6 * s, 0.9, 6 * s);
+  }
+}
+// the parchment, the raised lands and their drawings never change: painted once at full canvas size, then reused
+function jmapBg() {
+  if (JMAP.bg) return JMAP.bg;
+  // (NATIVE RESOLUTION 2026-11-28: at the screen's own pixels, RES; it was a fixed 2x)
+  const c = document.createElement('canvas'); c.width = Math.round(VW * RES); c.height = Math.round(VH * RES); const g = c.getContext('2d'); g.scale(c.width / VW, c.height / VH);
+  const gr = g.createRadialGradient(VW / 2, VH / 2, 40, VW / 2, VH / 2, VW * 0.7); gr.addColorStop(0, '#efe0b8'); gr.addColorStop(1, '#dcc391');
+  g.fillStyle = gr; g.fillRect(0, 0, VW, VH);
+  const q = jmapRng(7);
+  for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(110,70,30,${q() * 0.06})`; g.fillRect(q() * VW, q() * VH, 1 + q() * 2, 1 + q() * 2); }
+  const W = JMAP.XR - JMAP.XL + 112, H = 40;
+  // old-map coast ripples around every land first, so no ripple crosses a neighbour
+  ZONES.forEach((Z, zi) => { const y = jmapRowY(zi); g.strokeStyle = 'rgba(90,58,24,0.16)'; g.lineWidth = 0.7; [4, 8].forEach(d => { jmapBlob(g, VW / 2, y + 2, W, H, 11 + zi, d); g.stroke(); }); });
+  ZONES.forEach((Z, zi) => {
+    const y = jmapRowY(zi), L = JMAP.land[zi % JMAP.land.length], P = JMAP.deco[zi % JMAP.deco.length];
+    // a raised slab: a soft shadow, the cliff side, then the lit top with a darker south rim
+    g.fillStyle = 'rgba(60,36,12,0.28)'; jmapBlob(g, VW / 2 + 3, y + 7, W, H, 11 + zi); g.fill();
+    g.fillStyle = L[3]; jmapBlob(g, VW / 2, y + 4, W, H, 11 + zi); g.fill();
+    g.save(); g.strokeStyle = 'rgba(30,18,6,0.25)'; g.lineWidth = 0.6;
+    for (let x = VW / 2 - W / 2; x < VW / 2 + W / 2; x += 3) { g.beginPath(); g.moveTo(x, y + H / 2 - 4); g.lineTo(x - 1, y + H / 2 + 4); g.stroke(); }
+    g.restore();
+    jmapBlob(g, VW / 2, y, W, H, 11 + zi); const tg = g.createLinearGradient(0, y - H / 2, 0, y + H / 2);
+    tg.addColorStop(0, L[0]); tg.addColorStop(0.45, L[1]); tg.addColorStop(1, L[2]); g.fillStyle = tg; g.fill();
+    g.save(); jmapBlob(g, VW / 2, y, W, H, 11 + zi); g.clip();
+    g.strokeStyle = 'rgba(255,255,255,0.45)'; g.lineWidth = 3; jmapBlob(g, VW / 2, y + 2.5, W, H, 11 + zi); g.stroke();
+    g.strokeStyle = 'rgba(40,20,0,0.18)'; g.lineWidth = 4; jmapBlob(g, VW / 2, y - 3, W, H, 11 + zi); g.stroke();
+    // drawings, back to front so nearer ones overlap farther ones
+    const pts = [];
+    for (let i = 0; i < 80; i++) { const x = JMAP.XL - 30 + q() * (JMAP.XR - JMAP.XL + 60), yy = y - 16 + q() * 32; if (Math.abs(yy - (y + jmapWave(x, zi))) >= 7) pts.push([x, yy, 0.8 + q() * 0.5]); }
+    pts.sort((a, b) => a[1] - b[1]).forEach(([x, yy, s]) => jmapDeco(g, zi % 5, x, yy, s, q, P));
+    g.restore();
+    g.strokeStyle = 'rgba(70,44,16,0.7)'; g.lineWidth = 0.8; jmapBlob(g, VW / 2, y, W, H, 11 + zi); g.stroke();
+  });
+  g.strokeStyle = 'rgba(90,58,24,0.8)'; g.lineWidth = 2; g.strokeRect(4, 4, VW - 8, VH - 8); g.lineWidth = 0.6; g.strokeRect(8, 8, VW - 16, VH - 16);
+  const vg = g.createRadialGradient(VW / 2, VH / 2, VW * 0.35, VW / 2, VH / 2, VW * 0.62); vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(90,58,24,0.55)');
+  g.fillStyle = vg; g.fillRect(0, 0, VW, VH);
+  return (JMAP.bg = c);
+}
+// each lane's stops nearest-town-first; a town inside a zone (Mirage Springs) is a stop on its lane, a town between zones sits on the bend
+// the painted road, traced on the picture (screen pixels, Hearthvale first, the Sun Temple last): the dashed road and the area dots follow it
+const JMAP_ROAD = [
+  533.8, 295.8, 532.1, 296, 527.9, 296.5, 522.5, 296.7, 517.1, 296.7, 511.5, 296.3, 506, 295.6, 500.5, 294.7, 494.9, 293.8, 489.2, 293.1, 483.5, 292.7, 477.8, 292.6, 472.1, 292.8, 466.5, 293.1, 461.5, 293.2, 456.8, 292.7,
+  451, 291.2, 444.6, 289.5, 438.6, 288.4, 433.1, 287.9, 427.5, 287.5, 421.8, 287.1, 416, 286.7, 410.7, 286.4, 405.9, 286.1, 400.4, 285.7, 394.4, 285.2, 388.9, 284.7, 383.4, 284.2, 377.9, 283.6, 371.9, 283.4, 365.8, 283.5,
+  360.3, 283.9, 355.4, 283.8, 349.8, 283.5, 343.5, 283.3, 338.8, 283.3, 334.3, 283.4, 327.9, 283.4, 321.4, 283.4, 316.1, 283.6, 311.2, 283.9, 306, 284.5, 301.1, 285.2, 296.3, 285.9, 289.7, 286.9, 283.3, 287.8, 278.6, 288.3,
+  272.8, 288.9, 266.3, 289.9, 261.1, 290.8, 256.9, 291, 252.2, 290.6, 246.4, 289.2, 240.2, 287.9, 234.2, 287.2, 228.6, 287, 223, 286.7, 216.9, 286.6, 211, 286.7, 205.6, 286.7, 199.8, 286.2, 193.2, 285.7, 187.2, 285.1,
+  182.5, 284.6, 177.3, 284, 171.4, 283.8, 165, 283.7, 159.2, 283.7, 153.9, 283.6, 148.4, 283.7, 142.7, 284.1, 136.9, 284.9, 131.7, 285.4, 126.9, 285.5, 121.9, 284.7, 115.8, 283, 108.7, 282, 102, 282, 96.3, 281.9,
+  92.1, 280.9, 88, 278.2, 83.7, 273.6, 80.6, 268.6, 79.1, 264, 79, 259.8, 79.9, 254.9, 82.5, 249.6, 86.7, 245.3, 92, 243.1, 97.5, 241.8, 102.5, 240.7, 106.9, 239.7, 111.8, 238.7, 117.8, 237.8, 123.7, 237,
+  129, 236.4, 134.3, 235.8, 140.1, 235.2, 146, 235, 151.5, 235, 157.6, 235.5, 163.4, 236.2, 168.7, 236.7, 173.7, 236.5, 178.5, 236.1, 184, 235.6, 190.4, 235.3, 196.9, 235.3, 202.3, 235.4, 206.8, 235.2, 211.8, 235.1,
+  217.9, 235, 223.7, 235, 229.5, 235, 235.1, 235, 241.3, 234.6, 247.4, 233.9, 252.2, 233.4, 256.4, 233.6, 262.1, 234.3, 268.9, 235.1, 275, 235.5, 280, 235.7, 285.3, 235.7, 291.4, 235.8, 297.1, 236, 301.6, 236.1,
+  306.8, 235.7, 313, 235.3, 319, 235, 324.6, 235, 330.4, 235, 336.3, 234.9, 341.8, 234.8, 346.8, 234.8, 353, 234.6, 358.9, 234.4, 363.1, 234.5, 368.6, 234.7, 374.8, 234.9, 381, 235.2, 387.1, 235.8, 392.9, 236.1,
+  398.3, 235.9, 403.2, 235.3, 408.6, 234.7, 414.3, 234.1, 419.2, 233.7, 425.1, 234.1, 431.4, 234.9, 436.3, 235.4, 441.7, 235.1, 447.8, 234.4, 453.8, 234.1, 459.4, 234.1, 465, 234, 470.6, 233.9, 476.3, 233.9, 481.9, 233.8,
+  487.8, 233.4, 493.6, 233, 498.7, 232.5, 504.4, 232.1, 510.5, 231.8, 516.2, 231.4, 521.3, 230.5, 526.5, 229.5, 531.3, 228.1, 536.4, 226.3, 541.9, 223.8, 546.4, 221, 550.5, 216.7, 554.7, 210.3, 557.3, 204.1, 557.2, 199.9,
+  556, 196, 554.1, 191.3, 551, 185.8, 547.1, 181.1, 542.8, 178.6, 538.3, 177.7, 532.6, 177.6, 526.2, 178.1, 521.1, 178.2, 516.6, 178.2, 512, 178.1, 506.8, 178.1, 500.2, 178.1, 494.2, 178.1, 489.9, 178.1, 484.6, 178.1,
+  478.1, 178.1, 471.9, 178.1, 466.9, 178.1, 461.9, 178.1, 456.3, 178.1, 450.5, 178.1, 445, 178.1, 439.3, 178.1, 433.6, 178.1, 428.3, 178.1, 423.5, 178.1, 417.7, 178.1, 411.6, 178.1, 406.6, 178.1, 401.5, 178.1, 395.4, 178.1,
+  388.5, 178.1, 382.5, 178.1, 378, 178.4, 373.8, 179.3, 369, 179.7, 362.6, 178.3, 355.9, 177.2, 350, 177, 344.2, 177.1, 337.6, 178.1, 331.3, 179.4, 326.9, 179.8, 322.3, 179.4, 316.5, 178.3, 310.2, 177.4, 304.5, 176.8,
+  298.9, 176.4, 293.1, 176.3, 287.7, 176.5, 282.4, 177, 277.5, 177.6, 272.3, 178.1, 266, 178.3, 259.6, 178.3, 253.8, 178.3, 248.1, 178.4, 242.5, 178.4, 236.9, 178.5, 231.3, 178.5, 225.6, 178.6, 220, 178.7, 214.4, 178.7,
+  208.8, 178.7, 203.2, 178.7, 197.7, 178.8, 192.1, 178.8, 186.6, 178.8, 181, 178.8, 175.5, 178.8, 169.9, 178.8, 164.1, 178.8, 158.1, 179.1, 152.2, 179.5, 146.6, 179.9, 140.9, 180.1, 135.7, 180, 130.5, 179.7, 124.7, 179.1,
+  119, 178.3, 113.5, 177.4, 107.7, 176.1, 102.1, 174.2, 97.1, 172.2, 92.7, 170.1, 88.5, 167.4, 84.7, 163.3, 82.6, 158.8, 81.8, 154.8, 82, 149.8, 83.3, 144.5, 85.1, 139.6, 88.2, 134.5, 92.1, 130.4, 97.2, 128.2,
+  102.5, 129.5, 105, 129, 110, 128, 115, 127, 120, 126, 125, 125.1, 130, 124.3, 135, 123.6, 140, 123.1, 145, 122.8, 150, 122.5, 155, 122.3, 160, 122, 165, 121.9, 170, 121.9, 175, 122,
+  180, 122.1, 185, 122.4, 190, 122.8, 195, 123.3, 200, 123.8, 205, 124.3, 210, 124.7, 215, 125.1, 220, 125.4, 225, 125.6, 230, 125.6, 235, 125.6, 240, 125.3, 245, 124.9, 250, 124.2, 255, 123.1,
+  260, 121.9, 265, 120.8, 270, 119.8, 275, 118.8, 280, 118, 285, 117.3, 290, 116.7, 295, 116.1, 300, 115.8, 305, 115.6, 310, 115.6, 315, 115.6, 320, 115.6, 325, 115.8, 330, 116.1, 335, 116.7,
+  340, 117.4, 345, 118.4, 350, 119.2, 355, 119.9, 360, 120.3, 365, 120.6, 370, 120.6, 375, 120.3, 380, 119.4, 385, 118.2, 390, 117, 395, 116, 400, 115.2, 405, 114.5, 410, 114, 415, 113.5,
+  420, 113, 425, 112.6, 430, 112.3, 435, 112, 440, 111.9, 445, 111.9, 450, 112, 455, 112.4, 460, 112.9, 465, 113.7, 470, 114.6, 475.1, 115.6, 480.2, 116.5, 485.4, 117.3, 490.6, 118.1, 495.8, 119,
+  501, 119.8, 506.2, 120.5, 511.3, 121.1, 516.3, 121.6, 521.5, 121.8, 526.8, 121.4, 532.2, 120.3, 537.2, 118.5, 541.7, 116.3, 546, 113.6, 550.1, 110.2, 553.2, 106.1, 555.1, 101.4, 555.9, 96.3, 555.5, 91, 553.8, 86.3,
+  551.3, 82.5, 547.8, 79.5, 543.8, 76.6, 539.1, 74, 534, 71.8, 528.9, 70.5, 524.1, 69.7, 519.3, 69.1, 514.5, 68.6, 509.8, 68.3, 505.1, 68.1, 500.3, 67.8, 495.5, 67.5, 490.5, 67.3, 485.3, 67.2, 480.2, 67,
+  475, 66.8, 470, 66.6, 465, 66.4, 460, 66.1, 455, 65.9, 450, 65.8, 445, 65.9, 440, 66.2, 435, 66.5, 430, 67, 425, 67.6, 420, 68.3, 415, 69, 410, 69.6, 405, 70.1, 400, 70.6,
+  395, 70.9, 390, 71.1, 385, 71.2, 380, 71.3, 375, 71.3, 370, 71.3, 365, 71.2, 360, 71.1, 355, 70.9, 350, 70.6, 345, 70.4, 340, 70.1, 335, 69.7, 330, 69.3, 325, 68.8, 320, 68.3,
+  315, 67.7, 310, 67.1, 305, 66.4, 300, 65.8, 295, 65.4, 290.1, 65.1, 285.5, 64.8, 281, 64.3, 276.3, 63.6, 271.3, 62.9, 266.3, 62.1, 261.3, 61.4, 256.3, 60.7, 251.3, 60.1, 246.3, 59.7, 241.3, 59.3,
+  236.3, 59, 231.3, 58.9, 226.3, 59, 221.3, 59.3, 216.3, 59.5, 211.3, 59.8, 206.3, 60, 201.3, 60.3, 196.3, 60.5, 191.3, 60.9, 186.3, 61.4, 181.3, 62, 176.3, 62.6, 171.3, 63.4, 166.3, 64, 161.3, 64.5,
+  156.3, 64.8, 151.3, 64.8, 146.3, 64.4, 141.4, 63.8, 136.7, 62.9, 132.1, 61.6, 129.8, 60.8
+];
+// where each zone's lane runs along the traced road: the longest stretch near the lane's row, between the bends (by arc length)
+function jmapRoadRuns() {
+  if (JMAP.runs) return JMAP.runs;
+  const n = JMAP_ROAD.length / 2, S = [0];
+  for (let i = 1; i < n; i++) S.push(S[i - 1] + Math.hypot(JMAP_ROAD[i * 2] - JMAP_ROAD[i * 2 - 2], JMAP_ROAD[i * 2 + 1] - JMAP_ROAD[i * 2 - 1]));
+  const runs = ZONES.map((Z, zi) => {
+    let best = null, st = -1;
+    for (let i = 0; i <= n; i++) {
+      const on = i < n && Math.abs(JMAP_ROAD[i * 2 + 1] - jmapRowY(zi)) <= 12 && JMAP_ROAD[i * 2] >= 118 && JMAP_ROAD[i * 2] <= 522;
+      if (on && st < 0) st = i;
+      if (!on && st >= 0) { if (!best || i - 1 - st > best[1] - best[0]) best = [st, i - 1]; st = -1; }
+    }
+    return best ? [S[best[0]], S[best[1]]] : null;
+  });
+  return (JMAP.runs = { S, runs });
+}
+// the point a given arc length along the traced road
+function jmapRoadAt(d) {
+  const { S } = jmapRoadRuns(); let i = 1;
+  while (i < S.length - 1 && S[i] < d) i++;
+  const k = S[i] > S[i - 1] ? Math.min(1, Math.max(0, (d - S[i - 1]) / (S[i] - S[i - 1]))) : 0;
+  return { x: JMAP_ROAD[i * 2 - 2] + (JMAP_ROAD[i * 2] - JMAP_ROAD[i * 2 - 2]) * k, y: JMAP_ROAD[i * 2 - 1] + (JMAP_ROAD[i * 2 + 1] - JMAP_ROAD[i * 2 - 1]) * k };
+}
+function jmapLanes(art) {
+  const E = REGIONS.slice().reverse(), lanes = ZONES.map(() => []), bends = [];
+  E.forEach((R, j) => {
+    if (R.zone >= 0) { lanes[R.zone].push({ R }); return; }
+    const a = E[j - 1], b = E[j + 1];
+    if (a && b && a.zone >= 0 && a.zone === b.zone) lanes[a.zone].push({ town: areaName(R), R });
+    else if (a && b) bends[a.zone] = R;
+  });
+  const pts = [{ x: JMAP.XR + 22, y: jmapRowY(0), town: areaName(E[0]), R: E[0], end: true }];
+  lanes.forEach((L, zi) => {
+    const run = art && jmapRoadRuns().runs[zi];
+    L.forEach((it, i) => { const p = run ? jmapRoadAt(run[0] + (run[1] - run[0]) * (L.length > 1 ? i / (L.length - 1) : 0.5)) : jmapNode(zi, i, L.length); it.x = p.x; it.y = p.y; pts.push(it); });
+    if (zi < lanes.length - 1) { const B = bends[zi]; pts.push({ x: zi % 2 === 0 ? JMAP.BL : JMAP.BR, y: (jmapRowY(zi) + jmapRowY(zi + 1)) / 2, town: B ? areaName(B) : null, R: B, bend: true }); }
+  });
+  const e = pts[pts.length - 1], zl = lanes.length - 1, W = E[E.length - 1];
+  pts.push({ x: zl % 2 === 0 ? JMAP.XL - 12 : JMAP.XR + 12, y: e.y - 4, town: areaName(W), R: W, end: true });
+  return { lanes, pts };
+}
+function jmapTag(str, x, y, col, align = 'center') {
+  const w = textW(str, 7) + 6, x0 = align === 'left' ? x - 3 : align === 'right' ? x - w + 3 : x - w / 2;
+  ctx.fillStyle = 'rgba(22,14,30,0.8)'; rrect(ctx, x0, y - 6, w, 12, 3); ctx.fill(); text(str, x, y, col, 7, align);
+}
+// a town: two little cottages drawn with a lit front, a shaded side, a two-sided roof, a chimney and a warm window
+function jmapCottage(x, y, s, roof) {
+  const ink = JMAP.ink, fw = 7 * s, sw = 3.5 * s, wh = 5.5 * s, rh = 5 * s;
+  ctx.fillStyle = 'rgba(40,24,8,0.3)'; ctx.beginPath(); ctx.ellipse(x + sw / 2 + 1, y + 1, fw * 0.8, 1.8 * s, 0, 0, 7); ctx.fill();
+  // side wall (in shade), then the front wall
+  ctx.fillStyle = '#c9b48c'; ctx.beginPath(); ctx.moveTo(x + fw / 2, y); ctx.lineTo(x + fw / 2 + sw, y - sw * 0.5); ctx.lineTo(x + fw / 2 + sw, y - wh - sw * 0.5); ctx.lineTo(x + fw / 2, y - wh); ctx.fill();
+  ctx.fillStyle = '#f6ecd2'; ctx.fillRect(x - fw / 2, y - wh, fw, wh);
+  ctx.fillStyle = '#7a5530'; ctx.fillRect(x - 1 * s, y - 3 * s, 2 * s, 3 * s);
+  ctx.fillStyle = '#ffd27a'; ctx.fillRect(x + fw / 2 + sw * 0.35, y - wh * 0.7 - sw * 0.25, 1.4 * s, 1.4 * s);
+  // the roof: the gable front, the long slope going back
+  ctx.fillStyle = roof[1]; ctx.beginPath(); ctx.moveTo(x, y - wh - rh); ctx.lineTo(x + sw, y - wh - rh - sw * 0.5); ctx.lineTo(x + fw / 2 + sw + 1, y - wh - sw * 0.5 + 0.5); ctx.lineTo(x + fw / 2 + 1, y - wh + 0.5); ctx.fill();
+  ctx.fillStyle = roof[0]; ctx.beginPath(); ctx.moveTo(x - fw / 2 - 1, y - wh + 0.5); ctx.lineTo(x, y - wh - rh); ctx.lineTo(x + fw / 2 + 1, y - wh + 0.5); ctx.fill();
+  ctx.fillStyle = '#8a6a50'; ctx.fillRect(x + sw * 0.9, y - wh - rh - 0.5, 1.6 * s, 3 * s);
+  ctx.strokeStyle = ink; ctx.lineWidth = 0.6; ctx.strokeRect(x - fw / 2, y - wh, fw, wh);
+}
+function jmapHouse(x, y) {
+  ctx.fillStyle = 'rgba(246,236,210,0.6)'; ctx.beginPath(); ctx.ellipse(x, y + 2, 15, 5, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(90,58,24,0.5)'; ctx.lineWidth = 0.6; ctx.stroke();
+  jmapCottage(x + 7, y - 2, 1.05, ['#5a7aa8', '#3e5a80']);
+  jmapCottage(x - 3, y + 4, 1.4, ['#d0584e', '#9a3a34']);
+}
+function drawJourneyMenu(game, m, now) {
+  const pr = game.profile, w = game.outside || game.world, ow = w && w.overworld ? w : null, here = ow ? REGIONS[ow.region] : null;
+  const A = img(JMAP.art), art = !!(A && A.complete && A.naturalWidth);
+  if (art) { ctx.fillStyle = '#efe0bc'; ctx.fillRect(0, 0, VW, VH); ctx.drawImage(A, 0, 0, VW, VH); } else ctx.drawImage(jmapBg(), 0, 0, VW, VH);
+  const { lanes, pts } = jmapLanes(art);
+  // the road: a pale under-stroke, then dashed ink
+  // on the painted map the dashes run down the middle of its own road (the traced line); without it, a road through the lanes and bends
+  const path = () => {
+    ctx.beginPath();
+    if (art) { for (let i = 0; i < JMAP_ROAD.length; i += 2) { if (i) ctx.lineTo(JMAP_ROAD[i], JMAP_ROAD[i + 1]); else ctx.moveTo(JMAP_ROAD[i], JMAP_ROAD[i + 1]); } return; }
+    pts.forEach((p, i) => { const a = pts[i - 1]; if (!i) ctx.moveTo(p.x, p.y); else if (p.bend) ctx.quadraticCurveTo(p.x, a.y, p.x, p.y); else if (a.bend) ctx.quadraticCurveTo(a.x, p.y, p.x, p.y); else ctx.lineTo(p.x, p.y); });
+  };
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (!art) { ctx.strokeStyle = 'rgba(255,248,224,0.7)'; ctx.lineWidth = 5; path(); ctx.stroke(); }
+  ctx.strokeStyle = JMAP.road; ctx.lineWidth = art ? 1.6 : 2.2; ctx.setLineDash(art ? [4, 3] : [5, 3]); path(); ctx.stroke(); ctx.setLineDash([]);
+  const stones = ow && typeof midStones === 'function' ? midStones(ow) : [], got = pr.travelPts || {};
+  const goal = ow && ow.storyGoal ? REGIONS[regionIndexAt(ow.storyGoal.x)] : null, pulse = 0.5 + 0.5 * Math.sin(now / 200);
+  // Labels never overlap (the user: "to many words are overlapping"). What must show claims its box first: YOU, the marker plates, NEXT,
+  // the town names and the lanes' tags. A visited area's name then takes the first free row of three under its dot, or else stays
+  // hidden until the pointer rests on (or a tap lands on) its dot, which shows the name in a tag.
+  const marks = [], occ = [], tagQ = [], names = [], dots = [];
+  const tagBox = (str, x, y, align) => { const w = textW(str, 7) + 6, x0 = align === 'left' ? x - 3 : align === 'right' ? x - w + 3 : x - w / 2; return [x0, y - 6, x0 + w, y + 6]; };
+  const hits = b => occ.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+  const townOf = w && !ow && w.name ? String(w.name) : null;
+  const towns = pts.filter(p => p.town).map(p => {
+    // the painted map has its own houses: the name goes on them; without the art, the map draws its own cottages
+    const at = art && JMAP.townAt[p.town], x = at ? at[0] : p.x, y = at ? at[1] : p.y;
+    const tx = at ? at[2] : x, ty = at ? at[3] : y + (p.bend ? 15 : -20), align = at ? at[4] : x < 30 ? 'left' : x > VW - 30 ? 'right' : 'center';
+    occ.push(tagBox(p.town, tx, ty, align));
+    return { p, at, x, y, tx, ty, align, cur: (here && p.R === here) || (townOf && townOf === p.town) };
+  });
+  ZONES.forEach((Z, zi) => {
+    const L = zoneAreas(zi), lane = lanes[zi], left = zi % 2 === 0;
+    if (!lane.length) return;
+    lane.forEach(it => {
+      if (it.town) return;
+      const R = it.R, i = L.indexOf(R), x = it.x, y = it.y, seen = pr.seen && pr.seen[R.key], cur = here === R, haven = typeof isGoddessTown === 'function' && isGoddessTown(R);
+      if (haven) { ctx.fillStyle = 'rgba(255,184,224,0.4)'; ctx.beginPath(); ctx.arc(x, y, 8.5, 0, 7); ctx.fill(); }
+      ctx.fillStyle = seen ? (cur ? '#ffffff' : rankColor(Z.ranks[0] + Math.round(i / Math.max(1, L.length - 1) * (Z.ranks[1] - Z.ranks[0])), now)) : JMAP.unseen;
+      ctx.beginPath(); ctx.arc(x, y, cur ? 5.5 : seen ? 4 : 5, 0, 7); ctx.fill(); ctx.strokeStyle = JMAP.ink; ctx.lineWidth = 1; ctx.stroke();
+      dots.push({ x, y, name: seen ? areaName(R) : 'Not visited yet' });
+      if (cur) { text('YOU', x, y + 12, '#ffffff', 7); occ.push([x - 9, y + 8.5, x + 9, y + 15.5]); ctx.strokeStyle = `rgba(255,255,255,${pulse})`; ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke(); }
+      else if (seen) names.push({ nm: areaName(R), x, y, i, pri: haven || (goal && goal === R) ? 0 : 1 });
+      else text('?', x, y + 0.5, '#8a6a44', 7);
+      // markers go on in a second pass, over everything else
+      const S = stones.find(q => q.z === zi && q.k === i);
+      if (S) occ.push([x - 14, y - 18, x + 14, y - 6]);
+      if (goal && goal === R) occ.push([x - 22, (S ? y - 26 : y - 18) - 8, x + 22, (S ? y - 26 : y - 18) + 8]);
+      marks.push(() => {
+        // travel point and shrine on a dark pill so they read over the painted map; lit ones glow, unlit ones stay a soft grey
+        if (S) {
+          const lit = !!got[S.key];
+          ctx.fillStyle = 'rgba(22,14,30,0.85)'; rrect(ctx, x - 14, y - 18, 28, 12, 5); ctx.fill();
+          ctx.strokeStyle = lit ? 'rgba(143,232,255,0.8)' : 'rgba(200,190,170,0.5)'; ctx.lineWidth = 0.8; rrect(ctx, x - 14, y - 18, 28, 12, 5); ctx.stroke();
+          text('◆', x - 6, y - 12, lit ? TP.col : '#a8b4c4', 8); text('✿', x + 6, y - 12, lit ? '#ffb8e0' : '#c8aec0', 8);
+        }
+        if (goal && goal === R) {
+          const b = Math.sin(now / 220) * 1.5;
+          jmapTag('★ NEXT', x, (S ? y - 26 : y - 18) + b, '#ffd860');
+          ctx.strokeStyle = 'rgba(255,216,96,0.95)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(x, y, 8 + b * 0.5, 0, 7); ctx.stroke();
+        }
+      });
+    });
+    // the zone's name where its lane begins, its Guardian (or the desert's Sun Temple) where it ends
+    const s0 = lane[0], e = lane[lane.length - 1], ms = pr.milestones && pr.milestones[zi], cl = pr.cleared && pr.cleared[zi];
+    tagQ.push([`${CHAPTER[zi] || ''} · ${Z.name}   ranks ${RANKS[Z.ranks[0]]}–${RANKS[Z.ranks[1]]}`, s0.x, jmapRowY(zi) - 23, '#ffe9a8', left ? 'right' : 'left']);
+    if (typeof DESERT !== 'undefined' && zi === DESERT.zone) tagQ.push(['☀ the Sun Temple', e.x, e.y - 23, '#ffd27a', left ? 'left' : 'right']);
+    else tagQ.push([cl ? (ms ? `✔ Guardian · ${fmtPlay(ms.ms)} (Lv ${ms.lv})` : '✔ Guardian') : `☠ Guardian · Lv ${GUARDIAN_LV[zi]}`, e.x, e.y - 23, cl ? '#8fffd0' : '#ff9a9a', left ? 'left' : 'right']);
+  });
+  tagQ.forEach(([str, x, y, col, align]) => {
+    // first up or down a little, then along the lane (toward its middle) if that is still crowded
+    const inward = align === 'right' ? -1 : 1, tries = [];
+    [0, 20, 40, 60, 80, 100, 120, 140, 160].forEach(dx => [0, -4, 4, -8, 8, -12].forEach(dy => tries.push([dx * inward, dy])));
+    const t = tries.find(([dx, dy]) => !hits(tagBox(str, x + dx, y + dy, align))) || [0, 0];
+    occ.push(tagBox(str, x + t[0], y + t[1], align)); jmapTag(str, x + t[0], y + t[1], col, align);
+  });
+  // visited names: Havens and the story goal first, then the rest along the road; each takes the first free row, or waits for the pointer
+  names.sort((a, b) => a.pri - b.pri).forEach(n => {
+    const nw = textW(n.nm, 7) / 2 + 2, rows = [n.i % 3, (n.i + 1) % 3, (n.i + 2) % 3].map(k => n.y + 11 + k * 8);
+    const ny = rows.find(v => !hits([n.x - nw, v - 4, n.x + nw, v + 4]));
+    if (ny === undefined) return;
+    occ.push([n.x - nw, ny - 4, n.x + nw, ny + 4]); text(n.nm, n.x, ny, '#f4ecdc', 7);
+  });
+  marks.forEach(f => f());
+  towns.forEach(t => {
+    if (!t.at) jmapHouse(t.x, t.y);
+    jmapTag(t.p.town, t.tx, t.ty, t.cur ? '#ffffff' : '#fff1c8', t.align);
+    if (t.cur) { ctx.strokeStyle = `rgba(255,255,255,${pulse})`; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(t.x, t.y - 3, 15, 0, 7); ctx.stroke(); }
+  });
+  m.dots = dots;
+  // a compact title plate, so the top lane's name and Mirage Springs stay in view
+  ctx.fillStyle = 'rgba(20,12,30,0.85)'; rrect(ctx, VW / 2 - 86, 5, 172, 33, 6); ctx.fill();
+  goldTitle('THE JOURNEY', VW / 2, 16, 14, now);
+  text('From Hearthvale to the end of the world', VW / 2, 31, '#e6d6b0', 7);
+  // in a town, a house or a cave: say so under the title
+  if (!(here && here.zone >= 0)) jmapTag(`YOU ARE IN ${String((w && w.name) || 'Hearthvale').toUpperCase()}`, VW / 2, 45, '#ffffff');
+  { const B = JOURNAL_MAP_BTN; ctx.fillStyle = '#3a2a5a'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill(); text('★ Story Journal (J)', B.x + B.w / 2, B.y + 9, '#ffe9a8', 7.5); }
+  if (trialsOpen(pr)) { const B = TRIAL_MAP_BTN; ctx.fillStyle = '#7a5a14'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill(); text('☀ Trials (T)', B.x + B.w / 2, B.y + 9, '#ffe9a8', 8); }
+  ctx.fillStyle = 'rgba(20,12,30,0.85)'; rrect(ctx, 40, VH - 31, VW - 80, 27, 5); ctx.fill();
+  text('◆ travel point   ✿ goddess shrine   ★ next story goal   ? not visited yet   ·   point at or tap a dot for its name', VW / 2, VH - 24, '#d8ccb0', 7);
+  text(`Playtime ${fmtPlay(pr.playMs || 0)} (today ${fmtShort(playTodayMs(pr))})   ·   Landmarks ${Object.keys(pr.landmarks || {}).length}${w && w.landmarks ? '/' + w.landmarks.length : ''}   ·   Fall in battle and you wake at home in Hearthvale   ·   M / Esc: close`, VW / 2, VH - 12, '#d8ccb0', 7);
+  // the dot under the pointer (or the last one tapped) shows its name, ringed in gold
+  const pick = jmapDotAt(m, mouse.x, mouse.y) || m.pick;
+  if (pick) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(pick.x, pick.y, 7.5, 0, 7); ctx.stroke(); jmapTag(pick.name, pick.x, pick.y + 14, '#ffffff'); }
 }
 
 ;

@@ -12,6 +12,12 @@
 // It sits on the left between the partner panel and the pills; with touch controls on (touch.js) it moves to the top, beside
 // the clock, out of the way of the touch buttons. Off the road (homes, black holes, the arena) it hides.
 const RADAR = { range: 420, r: 32, at: () => ({ x: 46, y: 148 }) };   // (phone too, since 2026-11-20: on the right it sat under the trackers and its label under TALK; the left pills it once dodged are hidden on a phone)   // (phone: under the trackers on the right, 2026-11-08; at 432,44 it covered their text)
+// a cliff with its corners cut (cliffshapes.js): its outline as a path, along the back from left to right and back along its foot
+function radarCliff(P, x0, y0, u) {
+  ctx.beginPath(); for (let c = 0; c < P.w; c++) { ctx.lineTo(x0 + c * u, y0 + P.top[c] * u); ctx.lineTo(x0 + (c + 1) * u, y0 + P.top[c] * u); }
+  for (let c = P.w - 1; c >= 0; c--) { ctx.lineTo(x0 + (c + 1) * u, y0 + P.foot[c] * u); ctx.lineTo(x0 + c * u, y0 + P.foot[c] * u); }
+  ctx.closePath(); ctx.fill();
+}
 function drawRadar(world, now) {
   const G = window.GAME, p = world && world.player; if (!G || G.world !== world || !p || !world.overworld || world.home || G.menu || G.scene !== 'world') return;
   if (typeof SET !== 'undefined' && SET.radar === false) return;
@@ -25,8 +31,8 @@ function drawRadar(world, now) {
   if (typeof PLAT !== 'undefined') for (const P of PLAT.list) {   // plateaus: a pale raised block with a bright notch where its stairs are (plateaus.js)
     const x0 = cx + (P.x * T - p.x) * k, y0 = cy + (P.y * T - p.y) * k, w = P.w * T * k, h = P.h * T * k;
     if (x0 > cx + R || x0 + w < cx - R || y0 > cy + R || y0 + h < cy - R) continue;
-    ctx.fillStyle = 'rgba(214,200,160,0.28)'; ctx.fillRect(x0, y0, w, h);
-    ctx.strokeStyle = 'rgba(232,200,140,0.7)'; ctx.lineWidth = 0.7; ctx.strokeRect(x0 + 0.35, y0 + 0.35, w - 0.7, h - 0.7);
+    ctx.fillStyle = 'rgba(214,200,160,0.28)'; if (P.cells) radarCliff(P, x0, y0, T * k); else ctx.fillRect(x0, y0, w, h);
+    ctx.strokeStyle = 'rgba(232,200,140,0.7)'; ctx.lineWidth = 0.7; if (P.cells) ctx.stroke(); else ctx.strokeRect(x0 + 0.35, y0 + 0.35, w - 0.7, h - 0.7);
     ctx.fillStyle = '#fff4d0'; ctx.fillRect(cx + (P.sx * T - p.x) * k, y0 + h - 1, 2 * T * k, 1.6);   // (its stairs)
   }
   if (typeof zoneDoors === 'function') for (const d of zoneDoors(world)) {   // camps (tentfolk.js): a little tent, warm gold while today's job is open, dim once it is done

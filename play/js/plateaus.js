@@ -22,8 +22,8 @@ const PLAT = {
 // (a missing g means the map's floor). top: the edge along the north side; sideL / sideR: the cliff sides (cycled down the
 // rows); face: its rows from top to bottom, each with left end, middle pieces (cycled) and right end; stairs: per face row, the
 // two stair cells; base: overlays on the floor in the row below the face (its shadow), if the set has one.
-const IP = t => 144 + [76, 77, 78, 79, 86, 96, 89, 99, 106, 107, 108, 109, 116, 117, 118, 119, 56, 57, 66, 67].indexOf(t);   // (IP: world.js ISLES_PIECES)
-const PC = (g, o) => ({ g, o }), DP = t => 176 + [76, 77, 78, 79, 86, 96, 89, 99, 106, 107, 108, 109, 116, 117, 118, 119, 56, 57, 66, 67].indexOf(t);   // (DP: world.js DESERT_PIECES)
+const IP = t => 144 + [76, 77, 78, 79, 86, 96, 89, 99, 106, 107, 108, 109, 116, 117, 118, 119, 56, 57, 66, 67, 90, 91, 92, 93, 100, 103].indexOf(t);   // (IP: world.js ISLES_PIECES)
+const PC = (g, o) => ({ g, o }), DP = t => 176 + [76, 77, 78, 79, 86, 96, 89, 99, 106, 107, 108, 109, 116, 117, 118, 119, 56, 57, 66, 67, 90, 91, 92, 93, 100, 103].indexOf(t);   // (DP: world.js DESERT_PIECES)
 const PLAT_SETS = {
   1: {   // the grass lands (Verdant Fields, Twilight Grove): tiles_1, from z0c and the town map
     top: { l: PC(undefined, 76), m: [PC(undefined, 77), PC(undefined, 78)], r: PC(undefined, 79) },
@@ -189,6 +189,7 @@ function platLevelAt(x, y) {
   const tx = Math.floor(x / T), ty = Math.floor(y / T);
   for (const P of PLAT.list) {
     if (tx < P.x || tx >= P.x + P.w || ty < P.y || ty >= P.y + P.h) continue;
+    if (P.cells && !P.cells[(ty - P.y) * P.w + tx - P.x]) continue;   // (a corner cut off: cliffshapes.js)
     if (ty >= P.y + P.h - (P.f || 2) && tx >= P.sx && tx <= P.sx + 1) return 0.5;
     return 1;
   }
@@ -218,7 +219,7 @@ function platGuards(w) {
       const m = spawnMonster(w, R.zone, true, R); if (!m) continue;
       for (let t = 0; t < 30; t++) {   // a free spot on top, away from the stairs and the pines' trunks
         const x = (P.x + 2 + Math.random() * (P.w - 4)) * T, y = (P.y + 2 + Math.random() * (P.h - (P.f || 2) - 3)) * T;
-        if (w.blocked(x, y) || Math.abs(x - (P.sx + 1) * T) < 24) continue;
+        if (w.blocked(x, y) || Math.abs(x - (P.sx + 1) * T) < 24 || platLevelAt(x, y) !== 1) continue;
         m.x = x; m.y = y; break;
       }
       if (platLevelAt(m.x, m.y) !== 1) { m.remove = true; continue; }
@@ -261,7 +262,13 @@ function platChestOpened(world, o) {
 // landing on the ground beside it (never over the back, where the woods are; going up is still by the stairs). Only where
 // there is open ground to land on.
 const PLAT_HOP = { lean: 260, dur: 420, lift: 10 };
-function platAt(x, y) { const tx = Math.floor(x / T), ty = Math.floor(y / T); return PLAT.list.find(P => tx >= P.x && tx < P.x + P.w && ty >= P.y && ty < P.y + P.h); }
+function platAt(x, y) { const tx = Math.floor(x / T), ty = Math.floor(y / T); return PLAT.list.find(P => tx >= P.x && tx < P.x + P.w && ty >= P.y && ty < P.y + P.h && (!P.cells || P.cells[(ty - P.y) * P.w + tx - P.x])); }
+// the first ground beside or below its edge from (x, y): past the rim and the rock, whatever its outline (cliffshapes.js)
+function platLand(P, x, y, dx, dy) {
+  if (!P.cells) return dy > 0 ? [x, (P.y + P.h + 1) * T + 6] : [dx > 0 ? (P.x + P.w) * T + 12 : P.x * T - 12, y];
+  const tx = Math.floor(x / T), ty = Math.floor(y / T); if (dy > 0) return [x, (P.y + P.foot[tx - P.x] + 1) * T + 6];
+  let c = tx; while (c >= P.x && c < P.x + P.w && P.cells[(ty - P.y) * P.w + c - P.x]) c += dx; return [dx > 0 ? c * T + 12 : (c + 1) * T - 12, y];
+}
 {
   const ua = updateActor;
   updateActor = (world, a, dt, input) => {
@@ -281,7 +288,7 @@ function platAt(x, y) { const tx = Math.floor(x / T), ty = Math.floor(y / T); re
     if ((a.platLean = (a.platLean || 0) + dt) < PLAT_HOP.lean) return;
     a.platLean = 0;
     // where to land: past the face (and its shadow row), or just past the side
-    const cands = dy > 0 ? [[a.x, (P.y + P.h + 1) * T + 6]] : [[dx > 0 ? (P.x + P.w) * T + 12 : P.x * T - 12, a.y]];   // (12 px clear of the side, so the feet don't touch the wall)
+    const cands = [platLand(P, a.x, a.y, dx, dy)];   // (12 px clear of the side, so the feet don't touch the wall)
     const land = cands.map(([x, y]) => [x, y]).find(([x, y]) => !world.blocked(x, y, a) && !world.blocked(x - 5, y, a) && !world.blocked(x + 5, y, a)); if (!land) return;
     a.platHop = { x0: a.x, y0: a.y, x1: land[0], y1: land[1], t: 0, dur: PLAT_HOP.dur, drop: 0 };
     a.invuln = Math.max(a.invuln || 0, PLAT_HOP.dur);

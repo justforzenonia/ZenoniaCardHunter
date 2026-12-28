@@ -508,9 +508,12 @@ function touchOn() {
   // key named in a hint there, picks it instead of grabbing the stick)
   stick.addEventListener('pointerdown', e => { const P = tGamePt(e); if (P && sid == null && tapHintFind(P.x, P.y, true)) { e.preventDefault(); e.stopImmediatePropagation(); tapHintAt(P.x, P.y, true); } }, true);
   // (2026-11-28) the small menu stick: it only steers once held a moment or pushed; a quick tap on it is a tap on the menu below
+  // (2026-12-27, the user: "when in bag or any menu the directional pad still needs to slide down tapping it doesnt work"): a press on one of
+  // its four arms steers at once, so a tap is one step; only the empty corners round the cross and its middle let a tap through
+  const onArm = e => { const r = stick.getBoundingClientRect(), x = Math.abs((e.clientX - r.left) / r.width - 0.5), y = Math.abs((e.clientY - r.top) / r.height - 0.5); return Math.min(x, y) < 0.19 && Math.max(x, y) > 0.1 && Math.max(x, y) < 0.56; };
   const MSTICK = { holdMs: 140, move: 10, t0: 0, x0: 0, y0: 0, live: true };
   stick.addEventListener('pointerdown', e => { e.preventDefault(); sid = e.pointerId; try { stick.setPointerCapture(sid); } catch (_) {}
-    const mini = stick.classList.contains('mini'); MSTICK.t0 = performance.now(); MSTICK.x0 = e.clientX; MSTICK.y0 = e.clientY; MSTICK.live = !mini; if (!mini) stickAt(e); });
+    const mini = stick.classList.contains('mini'); MSTICK.t0 = performance.now(); MSTICK.x0 = e.clientX; MSTICK.y0 = e.clientY; MSTICK.live = !mini || onArm(e); if (MSTICK.live) stickAt(e); });
   stick.addEventListener('pointermove', e => { if (e.pointerId !== sid) return;
     if (!MSTICK.live && (performance.now() - MSTICK.t0 > MSTICK.holdMs || Math.hypot(e.clientX - MSTICK.x0, e.clientY - MSTICK.y0) > MSTICK.move)) MSTICK.live = true;
     if (MSTICK.live) stickAt(e); });

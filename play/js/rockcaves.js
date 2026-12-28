@@ -250,7 +250,7 @@ function rcCaves(w) {
     // (2026-12-09, the user: "some caves cant enter": the seeded column must pass rcDoorTest; if it does not, the next columns
     // along the same face are tried before this plateau is given up)
     let fx = 0, test = null;
-    for (let k = 0; k < cols.length && !test; k++) { const x = (cols[(c0 + k) % cols.length] + 1) * T, t = rcDoorTest(w, x, fb, ix); if (t.ok) { fx = x; test = t; } }
+    for (let k = 0; k < cols.length && !test; k++) { if (P.foot && [0, 1].some(d => { const c = cols[(c0 + k) % cols.length] - P.x + d; return P.foot[c] !== P.h || P.face[c] !== P.h - P.f; })) continue; const x = (cols[(c0 + k) % cols.length] + 1) * T, t = rcDoorTest(w, x, fb, ix); if (t.ok) { fx = x; test = t; } }
     if (!test) continue;
     rcDoorClear(w, test.clear); for (const o of test.clear) ix.gone.add(o);
     seen.add(ri);

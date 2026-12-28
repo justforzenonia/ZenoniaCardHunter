@@ -16,7 +16,7 @@ function safePoints(w) {
     for (let i = 0; i < 400; i++) {
       const x = (R.ox + 3 + r() * Math.max(2, R.w * 0.45)) * T, y = (R.oy + 3 + r() * Math.max(2, R.h - 6)) * T;
       // (2026-12-21: never inside a side room, a camp, cache, ruin or Alpha's den: the Dusk Woods stone stood in a den)
-      if (mapReach(w.map, x, y) && !(typeof pocketAt === 'function' && pocketAt(R, x, y)) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)) return { z, x, y };
+      if (mapReach(w.map, x, y) && !(typeof pocketAt === 'function' && pocketAt(R, x, y)) && !(typeof opBoxAt === 'function' && opBoxAt(R, x, y)) && !w.blocked(x, y) && !mapSolidAt(w.map, x, y - 12) && !mapSolidAt(w.map, x + 14, y) && !mapSolidAt(w.map, x - 14, y)) return { z, x, y };
     }
     const c = findOpen(w, (R.ox + R.w / 2) * T, (R.oy + R.h / 2) * T); return { z, x: c.x, y: c.y };
   });

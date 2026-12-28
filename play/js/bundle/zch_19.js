@@ -1,5 +1,5 @@
 'use strict';
-(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_17.js'] = 1;
+(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_19.js'] = 1;
 // ==== js/elemweak.js ====
 'use strict';
 // ELEMENT WEAKNESS: every monster carries its species' element (defs.js SPECIES[sp].spell.el) and is weak to one other.
@@ -1006,4 +1006,4 @@ function drawCardFlip(c, cx, cy, w, h, k, now, detail = true) {
 // C9 (2026-11-27): cardInfoBox() removed here, it was never called.
 
 ;
-//# sourceMappingURL=zch_17.js.map
+//# sourceMappingURL=zch_19.js.map

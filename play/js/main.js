@@ -284,10 +284,11 @@ const game = {
     const meal = this.world && this.world.player && this.world.player.meal;
     if (meal && meal.exp) n = Math.round(n * meal.exp);
     partnerExp(this, n);
-    if (pr.lv >= MAX_LV) return;
+    if (pr.lv >= lvCap(pr)) return;
     pr.exp += n;
     let ups = 0;
-    while (pr.lv < MAX_LV && pr.exp >= expNeed(pr.lv)) { pr.exp -= expNeed(pr.lv); pr.lv++; ups++; }
+    while (pr.lv < lvCap(pr) && pr.exp >= expNeed(pr.lv)) { pr.exp -= expNeed(pr.lv); pr.lv++; ups++; }
+    ascLevels(this, ups);
     if (ups) {
       this.refreshPlayer();
       const p = this.world && this.world.player;

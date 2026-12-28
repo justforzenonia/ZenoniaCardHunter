@@ -185,7 +185,7 @@ let INV_CHAMP_SEQ = 0;
 function invChampProfile(pr) {
   const cls = pick(CLASS_PICKS()), deck = new Set(pr.deck || []), tiers = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0);
   const tier = clamp(tiers.length ? Math.max(...tiers) : Math.floor((pr.lv || 1) / 10), 0, 9);
-  const P = randomProfile(cls, tier); P.lv = clamp(pr.lv || 1, 1, MAX_LV);
+  const P = randomProfile(cls, tier); P.lv = clamp(pr.lv || 1, 1, LV_TOP);
   const total = (P.lv - 1) * POINTS_PER_LV; P.attr = {}; let left = total;
   ATTRS.forEach((A, i) => { const n = i === ATTRS.length - 1 ? left : Math.floor(total / ATTRS.length); P.attr[A.id] = n; left -= n; });
   const first = pick(INV_CHAMP_FIRST);

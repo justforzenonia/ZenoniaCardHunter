@@ -9,7 +9,7 @@
 //   It opens in three steps: level 101; level 101 again after Regression; Ascension 50.
 // The look and the layout: _mockups/constellation/mock2.js (look D). Loaded last (boot.js).
 const GC = { col: '#ffd860', D: 53, RR: 14.5, pct: 1, asc: 50,
-  star: [5, 10, 20], gold: [2000, 3000, 5000], mid: [1, 2, 4], midGold: [10000, 20000, 40000], tip: 8, tipGold: 100000,
+  star: [5, 10, 20, 30], gold: [2000, 3000, 5000, 8000], mid: [1, 2, 4, 6], midGold: [10000, 20000, 40000, 60000], zmin: 1, tip: 8, tipGold: 100000,
   gift: { a: 30, s: 1 }, harvDay: 60, omgDay: 2, towerFrom: 20 };
 const GC_TY = {
   a: { n: 'attack', N: 'Attack', sh: 'Red shards', c: '#ff5a4e', hi: '#ffb0a0', lo: '#7a1a1a', from: 'Caves, black holes and rifts' },
@@ -39,11 +39,27 @@ const GC_C = [
   [0, -2, 2, 'a', 'dragon', 'Dragon Step', 8, 'For 2 seconds after a dash you deal 20% more damage.'],
   [1, -2, 2, 'g', 'sharp', 'Sharp Wind', 1, 'For 2 seconds after a dash you take 25% less damage.'],
 ].map(([q, r, ring, ty, id, name, ic, d]) => ({ q, r, ring, ty, id, name, ic, d, x: (q + r / 2) * GC.D, y: r * GC.D * 0.866 }));
+// THE NEW SKY (2026-12-27, the user: "expand constilation max level 250 so constilation should macth that"): a fourth ring of eighteen circles,
+// six of them (42 stars) for each time the goddess raises the level limit: 150, 200, 250 (up: 1, 2, 3). They come after the old ones, so
+// every saved star keeps its place. The six corner circles stand a little further out, past the far stars, and hang on their own ring.
+[
+  ['a', 'first', 'First Light', 3, 'Your first blow on each foe hits 50% harder.'], ['g', 'ward', 'Night Ward', 22, 'Above 80% health you take 12% less damage.'], ['l', 'dew', 'Morning Dew', 32, 'Every kill heals 3% of your health.'],
+  ['a', 'keen', 'Keen Star', 9, '8% more critical hits.'], ['g', 'shell', 'Star Shell', 26, 'A blow worth over 20% of your health is cut by a quarter.'], ['l', 'fount', 'Star Fountain', 15, 'Every kill gives back 5% of your mana.'],
+  ['a', 'giant', 'Giant\'s Bane', 20, 'Bosses take 15% more damage from you.'], ['g', 'hold', 'Stand Fast', 19, 'Bosses deal 15% less damage to you.'], ['l', 'oak', 'Old Oak', 16, 'Under 50% health you heal 1% a second.'],
+  ['a', 'comet', 'Comet Cards', 29, 'Your cards hit 12% harder.'], ['g', 'quiet', 'Quiet Sky', 31, 'After 5 seconds without a hit, the next blow on you does half.'], ['l', 'swift', 'Swift Stars', 33, 'Your cards are ready 6% sooner.'],
+  ['a', 'redc', 'Red Crown', 7, '10% more attack.'], ['g', 'bluec', 'Blue Crown', 28, '15% more guard.'], ['l', 'greenc', 'Green Crown', 11, '10% more life.'],
+  ['a', 'twin', 'Twin Star', 2, 'Every 10th blow of yours lands twice.'], ['g', 'dawn', 'Dawn Shield', 18, 'Falling under 30% health gives a shield worth 30% of it, once a minute.'], ['l', 'wise', 'Wise Star', 0, '15% more EXP.'],
+].forEach(([ty, id, name, ic, d], k) => {
+  // (round the ring from the top left corner, three to a side: corner, then two between)
+  const S = [[0, -3], [3, -3], [3, 0], [0, 3], [-3, 3], [-3, 0]], W = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]], s = Math.floor(k / 3), j = k % 3, q = S[s][0] + W[s][0] * j, r = S[s][1] + W[s][1] * j;
+  let x = (q + r / 2) * GC.D, y = r * GC.D * 0.866; if (!j) { const n = Math.hypot(x, y); x *= 1 + 14 / n; y *= 1 + 14 / n; }
+  GC_C.push({ q, r, ring: 3, ty, id, name, ic, d, x, y, up: Math.floor(k / 6) + 1, corner: !j });
+});
 const GC_DIR = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]];   // (ring star i of a circle points way i)
 const gcAt = (q, r) => GC_C.findIndex(c => c.q === q && c.r === r);
 const gcPos = (c, i) => [GC_C[c].x + Math.cos(i * Math.PI / 3) * GC.RR, GC_C[c].y + Math.sin(i * Math.PI / 3) * GC.RR];
 const GC_E = [];
-GC_C.forEach((c, i) => GC_DIR.forEach(([a, b], d) => { const j = gcAt(c.q + a, c.r + b); if (j > i && GC_C[j].ring !== c.ring) GC_E.push([i, d, j, (d + 3) % 6]); }));
+GC_C.forEach((c, i) => GC_DIR.forEach(([a, b], d) => { const j = gcAt(c.q + a, c.r + b); if (j > i && (GC_C[j].ring !== c.ring ? !GC_C[j].corner : c.ring === 3 && (c.corner || GC_C[j].corner))) GC_E.push([i, d, j, (d + 3) % 6]); }));
 const GC_TIP = [
   [2, 0, 0, 'fall', 'Falling Star', 35, 'Every 8th blow of yours calls down a star that strikes again.'],
   [0, 2, 1, 'echo', 'Golden Echo', 12, 'Your cards have a 15% chance to be cast twice.'],
@@ -72,11 +88,15 @@ function gcCount(g) { let n = 0; if (g && g.c) for (let i = 0; i < GC_N; i++) if
 // the three steps: 1 = the inner circles, 2 = the outer ring, 3 = the far stars
 function gcStage(pr) {
   if (!pr || lvPeak(pr) < MAX_LV) return 0;
-  const R = pr.regress; if (!(R && R.n && (R.king || (pr.lv || 1) >= MAX_LV))) return 1;
+  const R = pr.regress; if (!(R && R.n && (R.king || (pr.lv || 1) >= MAX_LV)) && lvCapN(pr) < 1) return 1;
   return ((pr.asc && pr.asc.lv) || 0) >= GC.asc ? 3 : 2;
 }
-const gcNeedStage = n => (n >= GC_T0 ? 3 : GC_C[Math.floor(n / 7)].ring < 2 ? 1 : 2);
-const GC_WHEN = ['', `Level ${MAX_LV}`, `Level ${MAX_LV} again`, `Ascension ${GC.asc}`];
+const gcNeedStage = n => { if (n >= GC_T0) return 3; const C = GC_C[Math.floor(n / 7)]; return C.up ? 3 + C.up : C.ring < 2 ? 1 : 2; };
+const GC_WHEN = ['', `Level ${MAX_LV}`, `${MAX_LV} again or 150`, `Ascension ${GC.asc}`, 'Limit 150', 'Limit 200', 'Limit 250'];
+// the parts of the sky open to this hero: 1 to 3 the steps above, 4 to 6 the new ring's thirds
+const gcOpen = pr => { const s = gcStage(pr), S = new Set(); for (let i = 1; i <= s; i++) S.add(i); if (s) for (let i = 1; i <= lvCapN(pr); i++) S.add(3 + i); return S; };
+const gcSeen = (pr, c) => !GC_C[c].up || GC_C[c].up <= lvCapN(pr);   // (a part not given yet isn't shown)
+const gcTotal = pr => GC_N - 42 * (3 - lvCapN(pr));
 function gcCost(n, into = { a: 0, g: 0, l: 0, s: 0, gold: 0 }) {
   if (n >= GC_T0) { into.s += GC.tip; into.gold += GC.tipGold; return into; }
   const c = GC_C[Math.floor(n / 7)];
@@ -94,15 +114,15 @@ function gcRoad(g, stage, goals) {
   for (let h = 0; h < q.length; h++) {
     const n = q[h];
     if (want.has(n)) { const out = []; for (let k = n; k !== -1; k = from.get(k)) if (!gcLit(g, k)) out.unshift(k); return out; }
-    if (n < GC_T0) for (const k of GC_ADJ[n]) if (!from.has(k) && gcNeedStage(k) <= stage) { from.set(k, n); q.push(k); }
+    if (n < GC_T0) for (const k of GC_ADJ[n]) if (!from.has(k) && stage.has(gcNeedStage(k))) { from.set(k, n); q.push(k); }
   }
   return null;
 }
 // what a choice would light, in order. S: { c } a circle, { c, i } a small star, { t } a far star, { auto: true }
 function gcPlan(pr, S) {
-  const g = gcOf(pr), stage = gcStage(pr); if (!S) return [];
+  const g = gcOf(pr), stage = gcOpen(pr); if (!S) return [];
   if (S.auto) return gcAuto(pr);
-  const top = S.t != null ? GC_T0 + S.t : S.c * 7 + (S.i != null ? S.i : 6); if (gcNeedStage(top) > stage || gcLit(g, top)) return [];
+  const top = S.t != null ? GC_T0 + S.t : S.c * 7 + (S.i != null ? S.i : 6); if (!stage.has(gcNeedStage(top)) || gcLit(g, top)) return [];
   if (S.t != null || S.i != null) return gcRoad(g, stage, [top]) || [];
   const h = { c: g.c.slice(), t: g.t }, out = [], take = L => L.forEach(n => { gcSet(h, n); out.push(n); });
   const mine = [0, 1, 2, 3, 4, 5].map(i => S.c * 7 + i), left = () => mine.filter(n => !gcLit(h, n));
@@ -112,15 +132,15 @@ function gcPlan(pr, S) {
 }
 // AUTO LIGHT: middles that are ready, then the circle nearest to done, the inner rings first, while the purse holds
 function gcAuto(pr) {
-  const g = gcOf(pr), stage = gcStage(pr), h = { c: g.c.slice(), t: g.t }, W = gcPurse(pr), out = []; if (!stage) return out;
+  const g = gcOf(pr), stage = gcOpen(pr), h = { c: g.c.slice(), t: g.t }, W = gcPurse(pr), out = []; if (!stage.size) return out;
   for (;;) {
     let best = -1, bs = -1, none = !h.c.some(v => v & 63);
     for (let n = 0; n < GC_N; n++) {
-      if (gcLit(h, n) || gcNeedStage(n) > stage) continue;
+      if (gcLit(h, n) || !stage.has(gcNeedStage(n))) continue;
       const c = Math.floor(n / 7), mid = n < GC_T0 && n % 7 === 6;
       if (mid ? (h.c[c] & 63) !== 63 : none ? n > 5 : !GC_ADJ[n].some(k => k < GC_T0 && gcLit(h, k))) continue;
       if (!gcPays(W, gcCost(n))) continue;
-      const v = n >= GC_T0 ? 50 : mid ? 100 - GC_C[c].ring : [0, 1, 2, 3, 4, 5].filter(i => (h.c[c] >> i) & 1).length + (2 - GC_C[c].ring) * 8;
+      const v = n >= GC_T0 ? 50 : mid ? 100 - GC_C[c].ring : [0, 1, 2, 3, 4, 5].filter(i => (h.c[c] >> i) & 1).length + (3 - GC_C[c].ring) * 8;
       if (v > bs) { bs = v; best = n; }
     }
     if (best < 0) return out;
@@ -137,6 +157,7 @@ function gcSum(pr) {
   g.c.forEach((v, k) => { const C = GC_C[k]; if (!v || !C) return; any = true; for (let i = 0; i < 6; i++) if ((v >> i) & 1) S[C.ty] += GC.pct; if ((v >> 6) & 1) S.on[C.id] = true; });
   GC_TIP.forEach((T, t) => { if (((g.t || 0) >> t) & 1) { S.on[T.id] = true; any = true; } });
   if (S.on.sky) { S.a += 8; S.g += 8; S.l += 8; }
+  if (S.on.redc) S.a += 10; if (S.on.bluec) S.g += 15; if (S.on.greenc) S.l += 10;
   return any ? S : null;
 }
 {
@@ -146,6 +167,8 @@ function gcSum(pr) {
     st.atk = Math.round(st.atk * (1 + S.a / 100)); st.hp = Math.round(st.hp * (1 + S.l / 100)); st.def = Math.round(st.def * (1 + S.g / 100) * 10) / 10;
     if (S.on.road) st.spd = Math.round(st.spd * 1.08 * 10) / 10;
     if (S.on.reader) st.cdr = (st.cdr || 0) + 8;
+    if (S.on.swift) st.cdr = (st.cdr || 0) + 6;
+    if (S.on.keen) st.crit = Math.round(((st.crit || 0) + 8) * 10) / 10;
     return st;
   };
 }
@@ -173,12 +196,18 @@ function gcShield(w, a, part) { const v = Math.round(a.maxHp * part); if ((a.shi
       if (A.red && me < 0.4) m *= 1.2;
       if (A.clear && me > 0.9) m *= 1.15;
       if (A.dragon && S.dash > 0) m *= 1.2;
+      if (A.first && live && !(def.gcFirst && def.gcFirst.has(att.id))) { (def.gcFirst = def.gcFirst || new Set()).add(att.id); m *= 1.5; }
+      if (A.giant && def.boss) m *= 1.15;
+      if (A.comet && opts.spell) m *= 1.12;
     }
     if (B) {
       const S = gcs(def);
       if (B.stone) m *= 0.92;
       if (B.wall && S.still >= 1000) m *= 0.8;
       if (B.sharp && S.dash > 0) m *= 0.75;
+      if (B.ward && def.hp > def.maxHp * 0.8) m *= 0.88;
+      if (B.hold && att && att.boss) m *= 0.85;
+      if (B.quiet && S.calm >= 5000) m *= 0.5;
     }
     if (A && A.oath && opts.reflected && gcShield(w, att, 0.12)) floatText(w, att.x, att.y - 58, 'OATH', '#b8dcff', 8);
     const h0 = def.hp, r = base(w, att, def, m === 1 ? opts : Object.assign({}, opts, { base: opts.base * m }));
@@ -186,6 +215,8 @@ function gcShield(w, a, part) { const v = Math.round(a.maxHp * part); if ((a.shi
     if (A && live && r) {
       const S = gcs(att);
       if (A.cry && def.kind === 'monster' && def.hp <= 0) { S.cry = Math.min(5, S.cryT > 0 ? S.cry + 1 : 1); S.cryT = 8000; }
+      if (def.kind === 'monster' && def.hp <= 0 && !att.dead) { if (A.dew) heal(w, att, att.maxHp * 0.03); if (A.fount && att.maxMp) att.mp = Math.min(att.maxMp, att.mp + att.maxMp * 0.05); }
+      if (A.twin && !opts.echo && !opts.reflected && def.hp < h0 && (S.twin = (S.twin || 0) + 1) >= 10) { S.twin = 0; w.timers.push({ t: 140, fn: () => { if (!def.dead && !def.dying && !def.remove && !att.dead) dealDamage(w, att, def, Object.assign({}, opts, { echo: true, launch: 0 })); } }); }
       if (A.fall && !opts.echo && !opts.reflected && def.hp < h0 && ++S.hits >= 8) { S.hits = 0; gcFall(w, att, def, opts); }
     }
     return r;
@@ -194,6 +225,7 @@ function gcShield(w, a, part) { const v = Math.round(a.maxHp * part); if ((a.shi
 // the blow about to be taken, asked right before the health goes (combat.js): Moon Veil, then Iron Will
 function gcLast(w, a, dmg) {
   if (!a.gc) return dmg;
+  if (a.gc.shell && dmg > a.maxHp * 0.2) dmg = Math.max(1, Math.round(dmg * 0.75));
   if (a.gc.veil) dmg = Math.min(dmg, Math.max(1, Math.round(a.maxHp * 0.35)));
   if (a.gc.will && dmg >= a.hp && a.hp > 0 && !(gcs(a).will > 0) && !a.duelLive) { gcs(a).will = 180000; a.invuln = Math.max(a.invuln || 0, 1500); gcSay(w, a, 'IRON WILL', '#ffe08a'); return Math.max(0, a.hp - 1); }
   return dmg;
@@ -236,10 +268,12 @@ function gcGround(w, a, sp, link, boost) {
     const S = gcs(a), x0 = a.x, y0 = a.y, r = up(w, a, dt, input), sec = dt / 1000;
     S.still = Math.hypot(a.x - x0, a.y - y0) > 0.05 || a.state === 'dashing' ? 0 : S.still + dt; S.calm += dt;
     S.dash = a.state === 'dashing' ? 2000 : Math.max(0, S.dash - dt);
-    for (const k of ['wind', 'will', 'cryT']) if (S[k] > 0) S[k] -= dt;
+    for (const k of ['wind', 'will', 'cryT', 'dawn']) if (S[k] > 0) S[k] -= dt;
     if (a.dead || a.dying || a.hp <= 0) return r;
     if (P.breath && a.maxMp) a.mp = Math.min(a.maxMp, a.mp + a.maxMp * 0.01 * sec);
     if (P.forest && S.calm > 5000) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * 0.02 * sec * (P.meal ? 1.2 : 1));
+    if (P.oak && a.hp < a.maxHp * 0.5) a.hp = Math.min(a.maxHp, a.hp + a.maxHp * 0.01 * sec * (P.meal ? 1.2 : 1));
+    if (P.dawn && a.hp < a.maxHp * 0.3 && !(S.dawn > 0)) { S.dawn = 60000; gcShield(w, a, 0.3); gcSay(w, a, 'DAWN SHIELD', '#b8dcff'); }
     if (P.wind2 && a.hp < a.maxHp * 0.3 && !(S.wind > 0)) { S.wind = 60000; heal(w, a, a.maxHp * 0.25); gcSay(w, a, 'SECOND WIND', '#8df09a'); }
     if (P.bright && (S.bright -= dt) <= 0) { S.bright = 15000; gcShield(w, a, 0.1); }
     return r;
@@ -247,7 +281,7 @@ function gcGround(w, a, sp, link, boost) {
 }
 setTimeout(function wait() {   // TRAVELLER'S LUCK: more EXP
   const g = window.GAME; if (!g || !g.gainExp) return void setTimeout(wait, 200);
-  const ge = g.gainExp.bind(g); g.gainExp = (n, ...a) => { const S = g.profile && gcSum(g.profile); return ge(S && S.on.luck ? Math.round(n * 1.15) : n, ...a); };
+  const ge = g.gainExp.bind(g); g.gainExp = (n, ...a) => { const S = g.profile && gcSum(g.profile); return ge(S && (S.on.luck || S.on.wise) ? Math.round(n * (1 + (S.on.luck ? 0.15 : 0) + (S.on.wise ? 0.15 : 0))) : n, ...a); };
 }, 0);
 // ---------------------------------------------------------------- the shards
 // give: { a, g, l, s }; nothing until the tree has opened. why: a word for the message; quiet: no message
@@ -336,7 +370,7 @@ function gcTakeBack(game, m) {
 }
 // ---------------------------------------------------------------- the screen
 const GC_V = { x0: 158, x1: 476, y0: 27, y1: 337, zs: [1, 1.5, 2.2, 2.75], big: 2.1 };
-function gcMenu() { return { type: 'gc', z: 1, cx: 318, cy: 184, sel: null, plan: [], fx: [], t0: performance.now() }; }
+function gcMenu() { const pr = window.GAME && GAME.profile; GC.zmin = pr && lvCapN(pr) ? 0.83 : 1; GC_V.zs[0] = GC.zmin; return { type: 'gc', z: GC.zmin, cx: 318, cy: 184, sel: null, plan: [], fx: [], t0: performance.now() }; }
 // choose something: the plan, its cost and what the hero's numbers would be are worked out once
 function gcLook(game, m, S) {
   const pr = game.profile, g = gcOf(pr); m.sel = S; m.plan = gcPlan(pr, S); m.can = gcAfford(pr, m.plan); m.cost = gcCostAll(m.plan);
@@ -344,8 +378,8 @@ function gcLook(game, m, S) {
   const st = p => { const s = profileStats(p); return [s.atk, s.def, s.hp]; };
   m.s0 = st(Object.assign({}, pr)); m.s1 = L.length ? st(Object.assign({}, pr, { gc: Object.assign({}, g, h) })) : m.s0; m.lit = gcCount(g); m.dirty = true;
 }
-function gcClamp(m) { const k = m.z, w = 130 * k, h = 135 * k; m.cx = clamp(m.cx, 318 - w, 318 + w); m.cy = clamp(m.cy, 184 - h, 184 + h); m.dirty = true; }
-function gcZoom(m, z, x = 318, y = 184) { z = clamp(z, 1, 2.75); if (z === m.z) return; m.cx = x + (m.cx - x) * z / m.z; m.cy = y + (m.cy - y) * z / m.z; m.z = z; if (z <= 1.02) { m.cx = 318; m.cy = 184; } gcClamp(m); }
+function gcClamp(m) { const k = m.z, w = (GC.zmin < 1 ? 180 : 130) * k, h = (GC.zmin < 1 ? 165 : 135) * k; m.cx = clamp(m.cx, 318 - w, 318 + w); m.cy = clamp(m.cy, 184 - h, 184 + h); m.dirty = true; }
+function gcZoom(m, z, x = 318, y = 184) { z = clamp(z, GC.zmin, 2.75); if (z === m.z) return; m.cx = x + (m.cx - x) * z / m.z; m.cy = y + (m.cy - y) * z / m.z; m.z = z; if (z <= GC.zmin + 0.02) { m.cx = 318; m.cy = 184; } gcClamp(m); }
 function gcStep(m, d) {   // (− and +: round the chosen star when there is one)
   const Z = GC_V.zs, i = Z.findIndex(v => v >= m.z - 0.01), z = Z[clamp((i < 0 ? Z.length - 1 : i) + d, 0, Z.length - 1)], P = gcSelXY(m.sel);
   if (P && d > 0) { const px = m.cx + P[0] * m.z, py = m.cy + P[1] * m.z; m.cx += 318 - px; m.cy += 178 - py; gcZoom(m, z, 318, 178); } else gcZoom(m, z);
@@ -356,6 +390,7 @@ function gcPick(m, x, y) {
   const wx = (x - m.cx) / m.z, wy = (y - m.cy) / m.z; let best = null, bd = 1e9;
   GC_TIP.forEach((T, t) => { const d = Math.hypot(T.x - wx, T.y - wy); if (d < 13 && d < bd) { bd = d; best = { t }; } });
   GC_C.forEach((C, c) => {
+    if (!gcSeen(GAME.profile, c)) return;
     const d = Math.hypot(C.x - wx, C.y - wy); if (d > 24) return;
     let i = -1, e = 1e9; for (let k = 0; k < 6; k++) { const P = gcPos(c, k), q = Math.hypot(P[0] - wx, P[1] - wy); if (q < e) { e = q; i = k; } }
     const near = TOUCH.on ? (m.z < 1.4 ? 0 : 7) : m.z < 1.4 ? 4 : 6.5, star = e < near && e < d;
@@ -399,7 +434,7 @@ function updateGC(game, m) {
   if (dx || dy) {
     const A = gcSelXY(m.sel && m.sel.i != null ? { c: m.sel.c } : m.sel) || [0, 0]; let best = null, bd = 1e9;
     const at = (S, x, y) => { const u = (x - A[0]) * dx + (y - A[1]) * dy, v = Math.abs((x - A[0]) * dy) + Math.abs((y - A[1]) * dx); if (u > 4 && v < u * 1.9) { const d = u + v * 1.2; if (d < bd) { bd = d; best = S; } } };
-    GC_C.forEach((C, c) => at({ c }, C.x, C.y)); GC_TIP.forEach((T, t) => at({ t }, T.x, T.y));
+    GC_C.forEach((C, c) => { if (gcSeen(game.profile, c)) at({ c }, C.x, C.y); }); GC_TIP.forEach((T, t) => at({ t }, T.x, T.y));
     if (best) { act(best); const P = gcSelXY(best), x = m.cx + P[0] * m.z, y = m.cy + P[1] * m.z; if (x < 200 || x > 436 || y < 66 || y > 300) { m.cx += 318 - x; m.cy += 184 - y; gcClamp(m); } }
   }
 }
@@ -537,17 +572,18 @@ function gcPaint(game, m) {
   const im = img(GC_SK), ok = im && (im.complete !== false) && (im.naturalWidth || im.width); if (!ok) { GC_SP.clear(); }
   if (!GC.low) { GC.low = document.createElement('canvas'); GC.low.width = 640; GC.low.height = 360; }
   if (!m.dirty && m.inked) return GC.low; m.dirty = false; m.inked = !!ok;
-  const g = GC.low.getContext('2d'), pr = game.profile, T = gcOf(pr), st = gcStage(pr), z = m.z, big = z >= GC_V.big, X = v => m.cx + v * z, Y = v => m.cy + v * z, W = z >= 1.9 ? 3 : 1, plan = new Set(m.plan), sky = gcSky();
+  const g = GC.low.getContext('2d'), pr = game.profile, T = gcOf(pr), st = gcOpen(pr), seen = c => gcSeen(pr, c), z = m.z, big = z >= GC_V.big, X = v => m.cx + v * z, Y = v => m.cy + v * z, W = z >= 1.9 ? 3 : 1, plan = new Set(m.plan), sky = gcSky();
   g.imageSmoothingEnabled = false; g.drawImage(sky, Math.round(clamp(-60 + (m.cx - 318) * 0.12, -120, 0)), Math.round(clamp(-50 + (m.cy - 184) * 0.12, -100, 0)));
-  const lit = n => gcLit(T, n), open = n => gcNeedStage(n) <= st, ln = (a, b, p, q) => {
+  const lit = n => gcLit(T, n), open = n => st.has(gcNeedStage(n)), ln = (a, b, p, q) => {
     const on = lit(a) && lit(b), way = !on && (plan.has(a) || plan.has(b)) && (plan.has(a) || lit(a)) && (plan.has(b) || lit(b)), A = [X(p[0]), Y(p[1]), X(q[0]), Y(q[1])];
     if (way) { gcLine(g, ...A, '#ffffff', W + 1); return; } if (on) gcLine(g, ...A, '#c07a20', W + 2); gcLine(g, ...A, on ? GC_INK : open(a) && open(b) ? '#8a96dc' : '#46508e', W);
   };
   GC_TIP.forEach((P, t) => ln(P.c * 7 + P.i, GC_T0 + t, gcPos(P.c, P.i), [P.x, P.y]));
-  GC_E.forEach(([a, i, b, j]) => ln(a * 7 + i, b * 7 + j, gcPos(a, i), gcPos(b, j)));
-  GC_C.forEach((C, c) => { for (let i = 0; i < 6; i++) ln(c * 7 + i, c * 7 + (i + 1) % 6, gcPos(c, i), gcPos(c, (i + 1) % 6)); });
+  GC_E.forEach(([a, i, b, j]) => seen(a) && seen(b) && ln(a * 7 + i, b * 7 + j, gcPos(a, i), gcPos(b, j)));
+  GC_C.forEach((C, c) => { if (seen(c)) for (let i = 0; i < 6; i++) ln(c * 7 + i, c * 7 + (i + 1) % 6, gcPos(c, i), gcPos(c, (i + 1) % 6)); });
   GC_TIP.forEach((P, t) => { const n = GC_T0 + t; gcPut(g, gcTipPic(P, lit(n), open(n), big, plan.has(n)), X(P.x), Y(P.y)); });
   GC_C.forEach((C, c) => {
+    if (!seen(c)) return;
     const n = c * 7 + 6, op = open(n); gcPut(g, gcMidPic(C, lit(n), op, op && !lit(n) && (T.c[c] & 63) === 63, big, plan.has(n)), X(C.x), Y(C.y));
     for (let i = 0; i < 6; i++) { const p = gcPos(c, i); gcPut(g, gcStarPic(C.ty, lit(c * 7 + i), op, big, plan.has(c * 7 + i)), X(p[0]), Y(p[1])); }
   });
@@ -575,7 +611,7 @@ function drawGC(game, m, now) {
   }
   const bar = (y, h) => { ctx.fillStyle = 'rgba(16,9,7,0.94)'; ctx.fillRect(0, y, 640, h); ctx.fillStyle = GC_FR; ctx.fillRect(0, y ? y - 1 : h, 640, 1); }, box = (x, y, w, h) => { ctx.fillStyle = 'rgba(16,10,22,0.94)'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = GC_FR; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); };
   bar(0, 25); bar(338, 22);
-  goldText('THE GREAT CONSTELLATION', 320, 13, 13, { spacing: 1 }); text(`${m.lit} of ${GC_N} stars`, GC_B.x[0] - 8, 13, '#f4e6c8', 8, 'right'); gcBtn(GC_B.x, '✕');
+  goldText('THE GREAT CONSTELLATION', 320, 13, 13, { spacing: 1 }); text(`${m.lit} of ${gcTotal(pr)} stars`, GC_B.x[0] - 8, 13, '#f4e6c8', 8, 'right'); gcBtn(GC_B.x, '✕');
   // the hero, and what the chosen stars would change
   box(8, 34, 146, 104); const face = game.world && game.world.player && typeof oneFace === 'function' ? oneFace(game.world.player) : null; ctx.fillStyle = '#4a2030'; ctx.fillRect(14, 40, 38, 36); ctx.imageSmoothingEnabled = false; if (face) ctx.drawImage(face, 15, 41, 36, 34); ctx.strokeStyle = GC_INK; ctx.strokeRect(14.5, 40.5, 37, 35);
   gcFit((pr.look && pr.look.name) || CLASSES[pr.cls].name, 58, 47, 92, '#ffffff', 9); text(`Lv ${pr.lv || 1}`, 58, 59, '#ffe08a', 8, 'left'); for (let i = 0; i < 4; i++) text('✦', 62 + i * 11, 70.5, i <= st && st ? '#8ad8ff' : '#5a5474', 9);
@@ -584,8 +620,8 @@ function drawGC(game, m, now) {
     text(T.N, 27, y + 7, '#ffffff', 8, 'left'); if (!up) { text(a, 146, y + 7, '#f4e6c8', 8, 'right'); return; } const w = textW(b, 8); text(b, 146, y + 7, '#8df09a', 8, 'right'); text('›', 142 - w, y + 6.6, '#ffffff', 8, 'right'); text(a, 135 - w, y + 7, '#f4e6c8', 8, 'right');
   });
   // the steps in which it opens
-  box(8, 262, 146, 67); [1, 2, 3].forEach(s => { const y = 273 + (s - 1) * 15, on = st >= s; text('✦'.repeat(s + 1), 14, y, on ? '#8ad8ff' : '#d8c8a8', 8, 'left'); gcFit(on ? 'open' : GC_WHEN[s], 148, y, 84, on ? '#8ad8ff' : '#d8c8a8', 8, 'right'); }); gcFit(st < 3 ? 'More open as you grow' : 'The whole sky is open', 81, 319, 138, '#ffe08a', 8, 'center');
-  gcPanel(game, m, st, g);
+  { const O = gcOpen(pr), nm = ['', 'Inner sky', 'Outer ring', 'Far stars', 'New stars 1', 'New stars 2', 'New stars 3']; box(8, 200, 146, 129); [1, 2, 3, 4, 5, 6].forEach(s => { const y = 210 + (s - 1) * 18, on = O.has(s), c = on ? '#8ad8ff' : '#d8c8a8'; gcFit(nm[s], 14, y, 100, c, 8); gcFit(on ? 'open' : GC_WHEN[s], 148, y, 80, c, 8, 'right'); }); gcFit(O.size < 6 ? 'More open as you grow' : 'The whole sky is open', 81, 321, 138, '#ffe08a', 8, 'center'); }
+  gcPanel(game, m, gcOpen(pr), g);
   // the purse
   box(480, 255, 152, 74); ['a', 'g', 'l', 's'].forEach((t, i) => { const y = 261 + i * 16.5; gcGem(ctx, t, 487, y, 1.4); text(GC_TY[t].sh, 504, y + 6, '#f4e6c8', 8, 'left'); text(g.sh[t].toLocaleString('en-US'), 626, y + 6, '#ffffff', 8.5, 'right'); });
   gcBtn(GC_B.auto, 'AUTO LIGHT', true); gcBtn(GC_B.back, 'Take back'); gcBtn(GC_B.how, 'How to get shards'); gcBtn(GC_B.minus, '−'); gcBtn(GC_B.plus, '+');
@@ -595,7 +631,7 @@ function drawGC(game, m, now) {
 }
 // the right side: the chosen circle, star or road
 function gcPanel(game, m, st, g) {
-  const X = 480, Y = 34, W = 152, S = m.sel || { c: 0 }, L = m.plan, P = S.auto ? null : S.t != null ? GC_TIP[S.t] : GC_C[S.c], ty = S.t != null || S.auto ? 's' : P.ty, T = GC_TY[ty], top = S.t != null ? GC_T0 + S.t : S.auto ? -1 : S.c * 7 + (S.i != null ? S.i : 6), shut = !S.auto && gcNeedStage(top) > st, lit = !S.auto && gcLit(g, top);
+  const X = 480, Y = 34, W = 152, S = m.sel || { c: 0 }, L = m.plan, P = S.auto ? null : S.t != null ? GC_TIP[S.t] : GC_C[S.c], ty = S.t != null || S.auto ? 's' : P.ty, T = GC_TY[ty], top = S.t != null ? GC_T0 + S.t : S.auto ? -1 : S.c * 7 + (S.i != null ? S.i : 6), shut = !S.auto && !st.has(gcNeedStage(top)), lit = !S.auto && gcLit(g, top);
   zWindow(X, Y, W, 214, { fill: '#12143a' }); ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#05061a'; ctx.fillRect(X + 12, Y + 13, 26, 26); if (S.auto || S.i != null) gcGem(ctx, ty, X + 17, Y + 18, 2); else gcIcon(ctx, P.ic, X + 25, Y + 26, 2);
   const head = S.auto ? ['AUTO LIGHT', `${L.length} stars`] : S.i != null ? [L.length > 1 ? 'THE ROAD' : 'STAR', L.length > 1 ? `${L.length} stars` : `+1% ${T.n}`] : [S.t != null ? 'FAR STAR' : 'CIRCLE', P.name];

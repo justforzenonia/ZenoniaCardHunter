@@ -14,9 +14,26 @@ const AUTO = { on: false, box: { get x() { return TOUCH.on ? 150 : 102; }, y: VH
 // (2026-12-26, the user: "auto is unlocked after 1 regression i want people to play normal first play through")
 const autoOpen = g => !!(g && rgOn(g.profile));
 const autoOk = g => autoOpen(g) && tripOut(g) && !g.menu && !g.world.player.dead && !g.world.player.driving && !(g.net && g.net.role === 'guest');
-const autoFoe = (w, p) => { let b = null, bd = AUTO.see; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || (a.guardian && !a.chasing)) continue; const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.chasing ? 0.7 : 1); if (d < bd) { bd = d; b = a; } } return b; };
-const autoLoot = (w, p) => { let b = null, bd = 130; for (const d of w.drops || []) { if (d.taken || !['card', 'gear', 'coin', 'item'].includes(d.kind)) continue; const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < bd) { bd = k; b = d; } } return b; };
-function autoSet(g, on, why) { AUTO.on = on; AUTO.D = {}; AUTO.lost = 0; if (why) g.toast(why, on ? '#a8f0b0' : '#c9c1a8'); }
+const autoFoe = (w, p) => { let b = null, bd = AUTO.see; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || (a.guardian && !a.chasing) || (a.autoSkip || 0) > performance.now()) continue; const d = Math.hypot(a.x - p.x, a.y - p.y) * (a.chasing ? 0.7 : 1); if (d < bd) { bd = d; b = a; } } return b; };
+const autoLoot = (w, p) => { let b = null, bd = 130; for (const d of w.drops || []) { if (d.taken || (d.autoSkip || 0) > performance.now() || !['card', 'gear', 'coin', 'item'].includes(d.kind)) continue; const k = Math.hypot(d.x - p.x, d.y - p.y); if (k < bd) { bd = k; b = d; } } return b; };
+// (2026-12-27, the user: "Auto stands still and doesnt walk around"): with nothing near, it walks: to the nearest monster of this area, or
+// about it, keeping out of towns, other areas, black holes and stairs. What it can't reach in 3 s is left alone for a while.
+function autoRoam(w, p, dt) {
+  const R = AUTO.R, now = performance.now(), ow = w.overworld && !w.interior, area = ow ? regionIndexAt(p.x) : -1; R.t -= dt; R.look -= dt;
+  const okAt = (x, y) => { const B = w.bounds; return !(B && (x < B.x0 + 16 || x > B.x1 - 16 || y < B.y0 + 24 || y > B.y1 - 10)) && !w.blocked(x, y) && !(ow && (inTown(x) || regionIndexAt(x) !== area)) && !(w.caves || []).some(c => Math.hypot(c.x - x, c.y - y) < 90) && !(w.portals || []).some(c => Math.hypot(c.x - x, c.y - y) < 60) && !(w.map && w.map.rcStairs && Math.hypot(w.map.rcStairs.x - x, w.map.rcStairs.y - y) < 40); };
+  // a monster further off, in the same area
+  if (R.look <= 0) { R.look = 1200; let b = null, bd = 1100; for (const a of w.actors) { if (a.kind !== 'monster' || a.ally || a.pet || a.dead || a.dying || a.dummy || a.animalBody || a.guardian || (a.autoSkip || 0) > now || (ow && (inTown(a.x) || regionIndexAt(a.x) !== area))) continue; const d = Math.hypot(a.x - p.x, a.y - p.y); if (d < bd) { bd = d; b = a; } } if (b) { R.foe = b; R.goal = { x: b.x, y: b.y }; R.t = 5000; } else R.foe = null; }
+  if ((R.at -= dt) <= 0) { const moved = Math.hypot(p.x - R.x, p.y - R.y); R.at = 700; if (R.goal && moved < 8) { if (R.foe) R.foe.autoSkip = now + 8000; R.goal = R.foe = null; R.a += 1.6 + Math.random() * 1.6; } R.x = p.x; R.y = p.y; }
+  if (R.goal && (R.t <= 0 || Math.hypot(R.goal.x - p.x, R.goal.y - p.y) < 18)) R.goal = null;
+  for (let k = 0; !R.goal && k < 24; k++) { const a = R.a + (Math.random() - 0.5) * (0.9 + k * 0.25), d = 110 + Math.random() * 130 - k * 2, x = p.x + Math.cos(a) * d, y = p.y + Math.sin(a) * d * 0.7; if (okAt(x, y)) { R.goal = { x, y }; R.a = a; R.t = 7000; } }
+  return R.goal ? invPathDir(w, p, R.goal, R.D) : null;
+}
+// the target it walks to, watched: no nearer for 3 s and not in reach means it can't get there
+function autoReach(T0, d, near, dt) {
+  const C = AUTO.C; if (C.T !== T0) { C.T = T0; C.best = d; C.t = 0; return; } if (d < C.best - 6 || d <= near) { C.best = Math.min(C.best, d); C.t = d <= near && near > 20 ? 0 : C.t + (d <= near ? dt : 0); if (d > near) C.t = 0; } else C.t += dt;
+  if (C.t > 3000) { T0.autoSkip = performance.now() + 8000; C.T = null; }
+}
+function autoSet(g, on, why) { AUTO.on = on; AUTO.D = {}; AUTO.R = { t: 0, look: 0, at: 700, x: 0, y: 0, a: Math.random() * 6.28, goal: null, foe: null, D: {} }; AUTO.C = {}; AUTO.lost = 0; if (why) g.toast(why, on ? '#a8f0b0' : '#c9c1a8'); }
 // (2026-12-27, the user: "Auto mode doesnt use all the skills doesnt use layer or level card"): Q, E and R, the level card and the Layer (or the Ki
 // in its place) take turns, the one rested longest first. One it lacks the MP for is saved up for, AUTO.save ms at most, so a dear spell gets its turn.
 // While Layered it picks every rested card at once and layers them; the fusion card joins by itself as always.
@@ -46,8 +63,9 @@ function autoInput(g, w, p, inp, dt) {
   if (performance.now() - STAY.at > AUTO.idle) { autoSet(g, false, 'AUTO is resting: five minutes with nobody at the keys'); return inp; }
   AUTO.pot -= dt; AUTO.cast -= dt; if (p.hp < p.maxHp * AUTO.low && AUTO.pot <= 0) { AUTO.pot = 4000; const q = quickPotion(g.profile); if (q) useBeltEntry(g, q); else if (p.hp < p.maxHp * 0.2) { autoSet(g, false, 'AUTO stopped: you are hurt and out of potions'); return inp; } }
   const C = CLASSES[g.profile.cls] || {}, far = C.style === 'mage' || C.style === 'bow' ? 95 : 26, foe = autoFoe(w, p), loot = autoLoot(w, p), fd = foe ? Math.hypot(foe.x - p.x, foe.y - p.y) : 1e9, out = { ...inp, spell: [false, false, false] };
-  const T0 = loot && fd > 70 ? loot : foe; if (!T0) { AUTO.lost += dt; if (AUTO.lost > 6000) { AUTO.lost = 0; g.toast('AUTO sees no monsters: walk on a little', '#c9c1a8'); } return inp; } AUTO.lost = 0;
+  const T0 = loot && fd > 70 ? loot : foe; if (!AUTO.R) autoSet(g, true); if (!T0) { const q = p.state === 'free' ? autoRoam(w, p, dt) : null; if (q) { out.mx = q.x; out.my = q.y; } return out; }
   const dx = T0.x - p.x, dy = T0.y - p.y, d = Math.hypot(dx, dy);
+  autoReach(T0, d, T0 === foe ? far + 14 : 12, dt);
   if (T0 !== foe || d > far || Math.abs(dy) > (far > 50 ? 40 : 16)) { const q = d > 40 ? invPathDir(w, p, T0, AUTO.D) : { x: Math.abs(dx) > 5 ? Math.sign(dx) : 0, y: Math.abs(dy) > 5 ? Math.sign(dy) : 0 }; out.mx = q.x; out.my = q.y; }
   if (T0 === foe && d < far + 8) { p.dir = dirTo(dx, dy); out.atk = Math.floor(performance.now() / 90) % 2 === 0; }
   if (foe && fd < 130 && AUTO.cast <= 0) autoCast(g, w, p, foe, out);

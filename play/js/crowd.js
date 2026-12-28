@@ -68,7 +68,7 @@ function crLast(g) {
 
 // ---- R61: a ghost. A figure only: nothing can hit it, and it hits nothing
 function crHero(G) {
-  const c = CLASSES[G.c] ? G.c : 0, P = randomProfile(c, clamp(Math.floor((G.l || 1) / 12), 0, 8)); P.lv = clamp(G.l | 0 || 1, 1, MAX_LV); P.look = Object.assign({}, P.look, G.k && typeof G.k === 'object' ? G.k : {}, { name: visClean(G.n) });
+  const c = CLASSES[G.c] ? G.c : 0, P = randomProfile(c, clamp(Math.floor((G.l || 1) / 12), 0, 8)); P.lv = clamp(G.l | 0 || 1, 1, LV_TOP); P.look = Object.assign({}, P.look, G.k && typeof G.k === 'object' ? G.k : {}, { name: visClean(G.n) });
   const a = makePlayerActor(P, 0, 0, 0); a.alpha = 0; a.crGhost = true; setAnim(a, 'walk', true); return a;
 }
 const crAgo = at => { const m = (crNow() / 1000 - at) / 60; return m < 4 ? 'just now' : m < 60 ? `${Math.round(m)} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };

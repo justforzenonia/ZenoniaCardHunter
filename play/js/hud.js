@@ -337,14 +337,14 @@ function drawHUD(a, side, now, label) {
   text('MP', X(bx + 8), py + 34, 'rgba(220,236,255,0.85)', 4.5, al);
   }
   // EXP: a thin gold line along the plate's foot
-  const ew = pw - 22, ex = px + 11, k = pr ? Math.min(1, (pr.exp || 0) / expNeed(pr.lv || 1)) : 0;
+  const ew = pw - 22, ex = px + 11, k = pr ? Math.min(1, (pr.exp || 0) / expBarNeed(pr)) : 0;
   ctx.fillStyle = 'rgba(0,0,0,0.75)'; ctx.fillRect(X(ex, ew), py + ph - 4.5, ew, 2);
   if (pr) {
     const eg = ctx.createLinearGradient(X(ex), 0, X(ex + ew), 0); eg.addColorStop(0, '#a8661c'); eg.addColorStop(1, '#ffe08a');
     const fx = flip ? { k, glint: 0 } : expFx(pr, k, now);
     ctx.fillStyle = eg; ctx.fillRect(X(ex, ew * fx.k), py + ph - 4.5, ew * fx.k, 2);
     if (fx.glint > 0) { ctx.fillStyle = `rgba(255,255,255,${0.9 * fx.glint})`; ctx.fillRect(X(ex + ew * fx.from, ew * (fx.k - fx.from)), py + ph - 5, ew * Math.max(0, fx.k - fx.from), 3); }   // (the newly earned part glints)
-    if (pr.restedExp > 0) { const r = Math.min(1 - k, pr.restedExp / expNeed(pr.lv || 1)); ctx.fillStyle = 'rgba(120,190,255,0.75)'; ctx.fillRect(X(ex + ew * k, ew * r), py + ph - 4.5, ew * r, 2); }   // rested EXP: how far the double-EXP pool reaches (sessionrecap.js)
+    if (pr.restedExp > 0) { const r = Math.min(1 - k, pr.restedExp / expBarNeed(pr)); ctx.fillStyle = 'rgba(120,190,255,0.75)'; ctx.fillRect(X(ex + ew * k, ew * r), py + ph - 4.5, ew * r, 2); }   // rested EXP: how far the double-EXP pool reaches (sessionrecap.js)
     text(`EXP ${Math.floor(k * 100)}%`, X(px + pw - 12), py + 34, '#e8c878', 5.5, flip ? 'left' : 'right');
   }
   // ---- chips under the frame: coins, stat points, quick potion, status effects

@@ -17,7 +17,12 @@ const ASC = { col: '#ffd86a',
 const ascOf = pr => { const A = pr.asc = pr.asc || { lv: 0, pts: 0, b: {} }; A.b = A.b || {}; return A; };
 // the bonuses, on top of everything else (defs.js profileStats)
 { const base = profileStats; profileStats = pr => { const st = base(pr); if (pr && pr.asc) for (const B of ASC.bonus) { const n = (pr.asc.b || {})[B.id] || 0; if (n) B.apply(st, n); } return st; }; }
-// EXP past level 99
+// (2026-12-27: past level 101 each new level gives an Ascension point too, so climbing on to 150, 200 and 250 costs nobody theirs)
+function ascLevels(game, ups) {
+  const pr = game.profile, n = Math.min(ups, (pr.lv || 1) - MAX_LV); if (!(n > 0)) return; const A = ascOf(pr); A.lv += n; A.pts += n;
+  game.toast(`+${n} Ascension point${n > 1 ? 's' : ''} (pause menu: ASCENSION)`, ASC.col);
+}
+// EXP past the limit
 function ascGain(game, n) {
   const pr = game.profile, A = ascOf(pr), need = ASC.need(); pr.exp = (pr.exp || 0) + n; let ups = 0;
   while (pr.exp >= need) { pr.exp -= need; A.lv++; A.pts++; ups++; }
@@ -31,7 +36,7 @@ function ascGain(game, n) {
   const g = window.GAME; if (!g || !g.gainExp) { setTimeout(wait, 200); return; } if (wrapped) return; wrapped = true;
   const ge = g.gainExp.bind(g);
   g.gainExp = (n, ...a) => {
-    const pr = g.profile; if (!pr || (pr.lv || 1) < MAX_LV) return ge(n, ...a);
+    const pr = g.profile; if (!pr || (pr.lv || 1) < lvCap(pr)) return ge(n, ...a);
     const meal = g.world && g.world.player && g.world.player.meal; if (meal && meal.exp) n = Math.round(n * meal.exp);
     if (typeof partnerExp === 'function') partnerExp(g, n);
     ascGain(g, n);
@@ -50,13 +55,13 @@ function updateAscMenu(game, m) {
   const rows = ascRows(game), nav = panelNav(m, rows.length, 0); if (nav.back) { game.closeMenu(); return; } if (!nav.ok) return;
   const r = rows[m.cur], pr = game.profile, A = ascOf(pr); if (!r) return;
   if (r.reset) { const s = Object.values(A.b).reduce((a, v) => a + v, 0); if (!s) return; A.pts += s; A.b = {}; game.toast(`${s} Ascension point${s > 1 ? 's' : ''} back to spend`, '#ffe9a8'); }
-  else { if (!A.pts) { game.toast((pr.lv || 1) < MAX_LV ? `Ascension opens at level ${MAX_LV}` : 'No points yet: the next Ascension level brings one', '#c9c1a8'); return; } A.pts--; A.b[r.B.id] = (A.b[r.B.id] || 0) + 1; game.toast(`${r.B.name} +${r.B.per}${r.B.unit}`, ASC.col); }
+  else { if (!A.pts) { game.toast(!A.lv && lvPeak(pr) < MAX_LV ? `Ascension opens at level ${MAX_LV}` : 'No points yet: the next Ascension level brings one', '#c9c1a8'); return; } A.pts--; A.b[r.B.id] = (A.b[r.B.id] || 0) + 1; game.toast(`${r.B.name} +${r.B.per}${r.B.unit}`, ASC.col); }
   if (game.refreshPlayer) game.refreshPlayer(); game.save();
 }
 function drawAscMenu(game, m, now) {
-  const pr = game.profile, A = ascOf(pr), pct = (pr.lv || 1) >= MAX_LV ? Math.floor((pr.exp || 0) / ASC.need() * 100) : 0;
+  const pr = game.profile, A = ascOf(pr), pct = (pr.lv || 1) >= lvCap(pr) ? Math.floor((pr.exp || 0) / ASC.need() * 100) : 0;
   panelMenu(m, { title: 'ASCENSION', rows: ascRows(game),
-    info: (pr.lv || 1) < MAX_LV ? `Opens at level ${MAX_LV}: then every bar of EXP is an Ascension level and a point` : `Ascension ${A.lv}  ·  ${A.pts} point${A.pts === 1 ? '' : 's'} to spend  ·  next level ${pct}%`,
+    info: !A.lv && lvPeak(pr) < MAX_LV ? `Opens at level ${MAX_LV}: then every bar of EXP is an Ascension level and a point` : (pr.lv || 1) < lvCap(pr) ? `Ascension ${A.lv}  ·  ${A.pts} point${A.pts === 1 ? '' : 's'} to spend  ·  a point for every level past ${MAX_LV}` : `Ascension ${A.lv}  ·  ${A.pts} point${A.pts === 1 ? '' : 's'} to spend  ·  next level ${pct}%`,
     keys: '↑↓ choose · Enter: spend a point · Esc: close' }, now);
 }
 // the pause menu: ASCENSION, under the journal

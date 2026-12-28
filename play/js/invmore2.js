@@ -143,7 +143,7 @@ function invmMoonLine(game) { return invmMoon(game) ? '☾ Blood Moon  ·  invad
     // (the champion's own build, with the shared hero's class, look and name)
     const deck = new Set(pr.deck || []), tiers = (pr.cards || []).filter(c => deck.has(c.uid)).map(c => c.tier || 0);
     const tier = clamp(tiers.length ? Math.max(...tiers) : Math.floor((pr.lv || 1) / 10), 0, 9);
-    const P = randomProfile(E.cls, tier); P.lv = clamp(pr.lv || 1, 1, MAX_LV);
+    const P = randomProfile(E.cls, tier); P.lv = clamp(pr.lv || 1, 1, LV_TOP);
     const total = (P.lv - 1) * POINTS_PER_LV; P.attr = {}; let left = total;
     ATTRS.forEach((A, i) => { const n = i === ATTRS.length - 1 ? left : Math.floor(total / ATTRS.length); P.attr[A.id] = n; left -= n; });
     P.look = Object.assign({}, P.look, E.look, { name: E.name });

@@ -130,7 +130,7 @@ function devAct(game, id) {
   if (id === 'heal' && p) { p.hp = p.maxHp; p.mp = p.maxMp; pr.hunger = 100; }
   if (id === 'gold') pr.gold = (pr.gold || 0) + DEV.gold;
   if (id === 'coins') pr.coins = (pr.coins || 0) + DEV.coins;
-  if (id === 'lv1' || id === 'lv10') for (let k = 0; k < (id === 'lv1' ? 1 : 10) && pr.lv < MAX_LV; k++) game.gainExp(Math.max(1, expNeed(pr.lv) - (pr.exp || 0)));
+  if (id === 'lv1' || id === 'lv10') for (let k = 0; k < (id === 'lv1' ? 1 : 10) && pr.lv < lvCap(pr); k++) game.gainExp(Math.max(1, expNeed(pr.lv) - (pr.exp || 0)));
   if (id === 'plv1' || id === 'plv10') { const Q = partnerOf(pr); if (!Q || Q.dead) { game.toast('DEV · no living partner', '#ff8a8a'); return; } for (let k = 0; k < (id === 'plv1' ? 1 : 10) && Q.lv < 99; k++) partnerExp(game, Math.max(1, expNeed(Q.lv) - Q.xp)); game.toast(`DEV · ${Q.name} is now Lv ${Q.lv}`, '#ffd23f'); game.save(); return; }
   if (id === 'gate') { if (!w || !w.overworld || w.interior) { game.toast('DEV · teleporters open only outdoors', '#ff8a8a'); return; } const at = devOpenSpot(w, p.x + 50, p.y); evilGateAt(w, at.x, at.y); game.toast('DEV · a dark teleporter opens beside you', '#c88aff'); game.closeMenu(); return; }
   if (id === 'evilwin') { if (!w || !w.rift || !w.rift.evil) { game.toast('DEV · only in the Dark Court', '#ff8a8a'); return; } for (const m of w.actors) if (m.evil && !m.dead) { m.invuln = 0; dealDamage(w, p, m, { base: 1e8, spell: true }); } game.closeMenu(); return; }

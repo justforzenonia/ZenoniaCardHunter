@@ -108,9 +108,9 @@ function eveRetryTick(g) {
 const eveShort = pr => { const own = setOwned(pr); let best = null; SETS.bonus.forEach((B, z) => { if (pr.sets && pr.sets[z]) return; const miss = setMobs(z).filter(id => !own.has(id)); if (miss.length && miss.length <= 2 && (!best || miss.length < best.miss.length)) best = { B, z, miss }; }); return best; };
 // ---- R25: SO CLOSE. Leaving with something nearly done names it, once a day: up to three lines, and SAVE & EXIT is as easy as STAY
 function eveClose(g) {
-  const pr = g.profile, L = [], J = jrnRec(pr), S = JRN.steps[J.got], C = J.chest, need = expNeed(pr.lv || 1);
+  const pr = g.profile, L = [], J = jrnRec(pr), S = JRN.steps[J.got], C = J.chest, need = expBarNeed(pr);
   if (S && S.m * 60000 - J.ms < 150000 && S.m * 60000 > J.ms) { const s = Math.ceil((S.m * 60000 - J.ms) / 1000); L.push([`Next gift in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}: ${S.name}`, '#ffe08a']); }
-  if ((pr.lv || 1) < MAX_LV && pr.exp / need >= 0.85) L.push([`Level ${pr.lv + 1} is ${Math.max(1, Math.round((1 - pr.exp / need) * 100))}% away`, '#a8f0b0']);
+  if ((pr.lv || 1) < lvCap(pr) && pr.exp / need >= 0.85) L.push([`Level ${pr.lv + 1} is ${Math.max(1, Math.round((1 - pr.exp / need) * 100))}% away`, '#a8f0b0']);
   if (pr.goal3) { const Q = goal3Of(pr.goal3.id); if (Q && pr.goal3.have / Q.need >= 0.6) L.push([`${Q.t}: ${pr.goal3.have} of ${Q.need} done`, Q.col]); } if (C && C.n >= EVE.chest * 0.8) L.push([`The hunt chest needs ${EVE.chest - C.n} more kills`, EVE.col]);
   const Z = eveShort(pr); if (Z && Z.miss.length === 1) L.push([`One card short of the ${Z.B.name}: ${SPECIES[Z.miss[0]].name}`, '#9fd8ff']); return L.slice(0, 3);
 }

@@ -1248,6 +1248,7 @@ function buildGenArea(key, name, R, TH, size = null) {
   }
   // each room's ring of trees (the zone's own wall trees, or its rock), every second tile, the opening toward the road left free; on
   // the wall's side the wall itself closes it
+  const box0 = M.objB.length, solid0 = pockets.length ? M.solid.slice() : null;
   for (const q of pockets) {
     const ring = [];
     for (let x = q.x0 - 1; x <= q.x1 + 1; x += 2) ring.push([x, q.y0 - 1], [x, q.y1 + 1]);
@@ -1268,6 +1269,8 @@ function buildGenArea(key, name, R, TH, size = null) {
       if (!used.has(x + ',' + y) && (x + y) % 2 === 0) put(TH.band[0], x, y, true); else used.add(x + ',' + y);
     }
   }
+  // (2026-12-28: the rings and the wood behind them are remembered; openplaces.js takes them out again and plants natural shapes)
+  if (solid0) { M.boxTrees = new Set(M.objB.slice(box0).map(o => o.join())); M.boxCells = []; for (let i = 0; i < solid0.length; i++) if (M.solid[i] && !solid0[i]) M.boxCells.push(i); }
   // A HUB (2026-12-04, POCKETS): every WG_POCKET.hubEvery-th road area has a camp by the road for sure, a tent and its tent folk
   // (tentfolk.js) as an MMO's small outpost: chosen before any tree or bush is set down, just above the road (its yard and door
   // facing it) or else just below, from the middle of each stretch of road outward
@@ -2047,7 +2050,7 @@ function desertRockRecolor(d, cw) {
 // SANDSTONE PLATEAU PIECES: the grass lands' own plateau tiles (tiles_1: lip, sides, face, stairs) recoloured for the desert,
 // grass to the zone's pale sand and earth to sandstone (each by brightness), into tiles_3's new rows from slot 176 on
 // (the desert's plateaus are built exactly like the grass ones: plateaus.js set 3)
-const DESERT_PIECES = { at: 176, src: [76, 77, 78, 79, 86, 96, 89, 99, 106, 107, 108, 109, 116, 117, 118, 119, 56, 57, 66, 67] };
+const DESERT_PIECES = { at: 176, src: [76, 77, 78, 79, 86, 96, 89, 99, 106, 107, 108, 109, 116, 117, 118, 119, 56, 57, 66, 67, 90, 91, 92, 93, 100, 103], shades: 20 };   // (90-103: the slanted front corners, cliffshapes.js; shades: only the first 20 set the brightness ranges, so the older pieces' colours stay as they were)
 const desertPiece = t => DESERT_PIECES.at + DESERT_PIECES.src.indexOf(t);
 function desertPlateauPieces(d, cw) {
   const g1 = img(D.world.tilesets[1]); if (!g1 || !g1.complete || !g1.naturalWidth) return;
@@ -2059,7 +2062,7 @@ function desertPlateauPieces(d, cw) {
   const green = (r, g, b) => g > r + 6 && g > b;
   // brightness ranges of the source's green and earth pixels, so each maps across its whole target ramp
   let gl = 1e9, gh = -1e9, el = 1e9, eh = -1e9;
-  for (const t of DESERT_PIECES.src) for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = at(t, x, y, w1); if (s1[i + 3] <= 128) continue; const L = lum([s1[i], s1[i + 1], s1[i + 2]]);
+  for (const t of DESERT_PIECES.src.slice(0, DESERT_PIECES.shades)) for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = at(t, x, y, w1); if (s1[i + 3] <= 128) continue; const L = lum([s1[i], s1[i + 1], s1[i + 2]]);
     if (green(s1[i], s1[i + 1], s1[i + 2])) { gl = Math.min(gl, L); gh = Math.max(gh, L); } else { el = Math.min(el, L); eh = Math.max(eh, L); } }
   const pick = (ramp, f) => ramp[Math.max(0, Math.min(ramp.length - 1, Math.round(f * (ramp.length - 1))))];
   const sandRamp = [...rock.slice(Math.floor(rock.length * 0.6)), ...sand];   // (grass shadows fall toward warm rock, its light toward sand)
@@ -2085,7 +2088,7 @@ function islesPlateauPieces(d, cw) {
   const cloud = [...new Map(L0.map(q => [q.join(','), q])).values()].sort((a, b) => lum(a) - lum(b)); if (!cloud.length) return;
   const stone = ISLES_PIECES.stone, green = (r, g, b) => g > r + 6 && g > b;
   let gl = 1e9, gh = -1e9, el = 1e9, eh = -1e9;
-  for (const t of ISLES_PIECES.src) for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = at(t, x, y, w1); if (s1[i + 3] <= 128) continue; const L = lum([s1[i], s1[i + 1], s1[i + 2]]);
+  for (const t of ISLES_PIECES.src.slice(0, DESERT_PIECES.shades)) for (let y = 0; y < T; y++) for (let x = 0; x < T; x++) { const i = at(t, x, y, w1); if (s1[i + 3] <= 128) continue; const L = lum([s1[i], s1[i + 1], s1[i + 2]]);
     if (green(s1[i], s1[i + 1], s1[i + 2])) { gl = Math.min(gl, L); gh = Math.max(gh, L); } else { el = Math.min(el, L); eh = Math.max(eh, L); } }
   const pick = (ramp, f) => ramp[Math.max(0, Math.min(ramp.length - 1, Math.round(f * (ramp.length - 1))))];
   const cloudRamp = [...stone.slice(3), ...cloud];   // (the grass's shadows fall toward the stone, its light toward the cloud ground)

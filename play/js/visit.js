@@ -166,7 +166,7 @@ function visFind(game) {
       m.msg = 'Nobody is open right now · listening for an echo…';
       visPost('meet', { lv, not: V.rec.concat(visBlkIds()) }).catch(() => fetch(srvUrl('invboard/echo?lv=' + lv + '&rid=' + encodeURIComponent(invRid()))).then(x => (x.ok ? x.json() : null)).then(E => {
         if (!E || !E.name || !CLASS_PICKS().includes(Number(E.cls))) throw 0;
-        return { id: '', plain: true, p: { cls: Number(E.cls), lv: clamp(E.lv | 0 || 1, 1, MAX_LV), look: Object.assign({}, E.look && typeof E.look === 'object' ? E.look : {}, { name: visClean(E.name) }) } };
+        return { id: '', plain: true, p: { cls: Number(E.cls), lv: clamp(E.lv | 0 || 1, 1, LV_TOP), look: Object.assign({}, E.look && typeof E.look === 'object' ? E.look : {}, { name: visClean(E.name) }) } };
       })).then(E => { if (!on()) return; m.done = true; m.msg = `An echo answers: ${visClean(E.p.look.name)}, Lv ${E.p.lv}`; setTimeout(() => { if (game.menu === m) visEchoGo(game, E); }, 900); })
         .catch(() => { if (on()) { m.done = true; m.msg = 'No worlds and no echoes yet. Open yours, and be the first!'; } });
     });
@@ -476,7 +476,7 @@ function visEchoShare(game, now) {
 function visEchoOff(game) { visPr(game.profile).echoAt = 0; visPost('echo', { off: 1 }).catch(() => game.toast('Your echo could not be taken down yet. Turn the switch on and off again later', '#ffb07a')); }
 // another hunter's: a whole hero built from what was sent
 function visEchoHero(E) {
-  const q = E.p, cls = CLASSES[q.cls] ? q.cls : 0, lv = clamp(q.lv | 0 || 1, 1, MAX_LV);
+  const q = E.p, cls = CLASSES[q.cls] ? q.cls : 0, lv = clamp(q.lv | 0 || 1, 1, LV_TOP);
   const build = P => { P.lv = lv; P.look = Object.assign({}, P.look, q.look, { name: visClean(q.look && q.look.name) }); if (q.title) { P.title = q.title; P.titles = { [q.title]: 1 }; } return P; };
   const full = () => { const P = newProfile(cls); for (const k of VIS_COPY) if (q[k] !== undefined && q[k] !== null) P[k] = JSON.parse(JSON.stringify(q[k])); P.cards = (P.cards || []).filter(c => c && SPECIES[c.sp]); P.gear = (P.gear || []).filter(g => g && g.stats); P.relics = Array.isArray(P.relics) ? P.relics.filter(Boolean) : []; build(P); if (!P.cards.length) throw 0; makePlayerActor(P, 1, 0, 0); return P; };
   let P; try { P = full(); } catch (e) { P = build(randomProfile(cls, clamp(Math.floor(lv / 12), 0, 8))); if (q.home && typeof q.home === 'object') P.home = JSON.parse(JSON.stringify(q.home)); }

@@ -2,6 +2,52 @@
  "released": [
   {
    "date": "2026-12-27",
+   "build": "1.0.0-20261227211058",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The Wilds have no more square tree rooms: camps, chests and ruins sit in open clearings and natural groves, and the raised cliffs have natural, uneven edges"
+    },
+    {
+     "kind": "new",
+     "text": "At level 101 the goddess lets you choose: Regression, or a higher level limit. She asks again at 150 and 200, up to level 250"
+    },
+    {
+     "kind": "new",
+     "text": "The Great Constellation grows with your level limit: up to 126 new stars and 18 new powers"
+    },
+    {
+     "kind": "changed",
+     "text": "You can do Regression again and again. Your strength adds up each time, and monsters get tougher"
+    },
+    {
+     "kind": "changed",
+     "text": "AUTO walks around looking for monsters"
+    },
+    {
+     "kind": "fixed",
+     "text": "Court of the Devoured's monsters are gold on every phone and never weaker than about level 50"
+    },
+    {
+     "kind": "changed",
+     "text": "Far fewer farm messages: one short line, and the rest in your log"
+    },
+    {
+     "kind": "changed",
+     "text": "Pickup messages are smaller and sit just above your skills"
+    },
+    {
+     "kind": "changed",
+     "text": "Events under the clock share one strip that slowly takes turns"
+    },
+    {
+     "kind": "fixed",
+     "text": "In menus, one tap on the direction pad moves one step"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-27",
    "build": "1.0.0-20261227153925",
    "items": [
     {

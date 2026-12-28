@@ -115,7 +115,7 @@ MAIN_MENU_DRAW.orlevel = (g, m, n) => drawRlv(g, m, n);
 // hero's own level in XC.fill ms, and holds no more than that. At level 101 the EXP goes to Ascension, as any EXP does.
 const XC = { price: 150, fill: 8 * 3600000, col: '#ffd23f', art: 'assets/chance_float.png' };
 const xcOf = pr => (pr && pr.keyItems && pr.keyItems.xpcard) || null;
-const xcMax = pr => expNeed(Math.min(pr.lv || 1, MAX_LV));
+const xcMax = pr => expBarNeed(pr);
 function xcTick(pr) {   // what it holds now
   const S = xcOf(pr); if (!S) return 0; const now = Date.now(), cap = xcMax(pr), gone = Math.max(0, now - (S.at || now));
   S.xp = Math.min(cap, (+S.xp || 0) + gone / XC.fill * cap); S.at = now; return Math.floor(S.xp);

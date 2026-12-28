@@ -742,6 +742,13 @@ const expNeed = lv => Math.round(40 * Math.pow(lv, 1.5) * (lv < 6 ? 0.6 : lv < 1
 // REGRESSION (regression.js): a hero who walked through the gate at level 101 keeps the stats of those levels: pr.regress.keep
 // levels count for HP / MP / ATK growth and stat points on top of the level they are now. lvPeak: the highest level they have
 // stood at (for the things that ask whether you ever reached the top: the rank line, the Star card's path).
+// (2026-12-27, the user: 150, then "increase by another 50 ... max level 250") the hero's own limit: raised by the goddess (regression.js rgRaise)
+const LV_CAPS = [MAX_LV, 150, 200, 250], LV_TOP = 250;
+const lvCap = pr => { const c = pr && pr.regress && pr.regress.cap; return LV_CAPS.includes(c) ? c : MAX_LV; };
+const lvCapN = pr => LV_CAPS.indexOf(lvCap(pr));
+const lvCapNext = pr => LV_CAPS[lvCapN(pr) + 1] || null;
+// one bar of EXP: the next level's, or at the limit an Ascension level's (always level 101's)
+const expBarNeed = pr => { const lv = (pr && pr.lv) || 1; return expNeed(lv >= lvCap(pr) ? MAX_LV : lv); };
 const statLv = pr => ((pr && pr.lv) || 1) + ((pr && pr.regress && pr.regress.keep) || 0);
 const lvPeak = pr => (pr && pr.regress && pr.regress.n ? MAX_LV : (pr && pr.lv) || 1);
 const killExp = tier => Math.round(6 * Math.pow(tier + 1, 1.4));

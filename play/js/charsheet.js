@@ -61,7 +61,7 @@ drawEquipPage = function (game, m, now) {
   ctx.save(); ctx.beginPath(); ctx.rect(H.x + 1, H.y + 1, H.w - 2, H.h - 2); ctx.clip();
   try { drawPlayerPreview(pr.cls, pr.look, (pr.look && pr.look.wart != null) ? pr.look.wart : S.st.look, 'idle', 2, H.x + H.w / 2, H.y + H.h - 5, 0.95, now, true); } catch (e) {}
   ctx.restore();
-  const lv = pr.lv || 1, tx = H.x + H.w + 8, need = expNeed(lv), have = Math.max(0, pr.exp || 0), k = lv >= (typeof MAX_LV !== 'undefined' ? MAX_LV : 99) ? 1 : Math.min(1, have / need);
+  const lv = pr.lv || 1, tx = H.x + H.w + 8, need = expBarNeed(pr), have = Math.max(0, pr.exp || 0), k = Math.min(1, have / need);
   ink(csFit((pr.look && pr.look.name) || 'Hero', 116, 10), tx, 84, '#fff4dc', 10);
   ink(`Lv ${lv} · ${className(pr.cls)}`, tx, 97, '#d8c8a8', 8, 'left', false);
   const bw = X1 - tx; ctx.fillStyle = '#1c120c'; rrect(ctx, tx, 104, bw, 6, 2); ctx.fill();

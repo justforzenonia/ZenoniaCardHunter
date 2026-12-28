@@ -8,7 +8,10 @@
 //   THE CHOICE  walk through: you wake outside your house in Hearthvale at level 1, keeping EVERYTHING (gear, cards, gold, pets,
 //               farm, quests, places, Ascension points) and the stats of your 100 levels (defs.js statLv), and the DEVOUR level
 //               card is yours. Not yet: the gate waits beside your house until you walk into it.
-//   REGRESSED   foes have twice the HP and hit twice as hard (once: no further stages); every level needs twice the EXP.
+//   REGRESSED   foes have twice the HP and hit twice as hard; levels up to 101 need twice the EXP.
+//   HIGHER      (2026-12-27) at 101, 150 and 200 the goddess asks: Regression, or the limit 50 levels up (150, 200, 250) with 42 new stars in
+//               the constellation. At 250 only Regression is left. Regression can be done again and again: every time all the levels' stats
+//               are kept (regress.keep adds up) and foes grow one step (x2, x3, x4). A raised limit stays (regress.cap).
 //   SECOND 101  the King (OmegaKingX, whose card already holds King's Legion) comes down and gives you his card: COURT OF THE
 //               DEVOURED. Then the level stays 101 and EXP goes to Ascension as before.
 //   DEVOUR      (the user's 16-frame hand, assets/devour_hand; the dragon was scrapped the same day) key 4, every 30 s after it
@@ -26,7 +29,7 @@ const REGR = {
   names: { devour: { card: 'Devour', short: 'Devour', spell: 'Devour' },
     court: { card: 'Court of the Devoured', short: 'Court', spell: 'Court of the Devoured' } },
   devour: { sp: 'rgdevour', art: '024', col: '#e8b850', el: 'dark', cd: 30000, mp: 30 },
-  court: { sp: 'rgcourt', art: 'omega', col: '#ffd76a', el: 'holy', cd: 60000, mp: 40, n: 10, most: 20, k: 3, ms: 20000 },
+  court: { sp: 'rgcourt', art: 'omega', col: '#ffd76a', el: 'holy', cd: 60000, mp: 40, n: 10, most: 20, k: 3, ms: 20000, floor: 5 },
   // the gate of light's colours (the mock-up the user picked), darkest to brightest
   ramp: ['#8a5c1e', '#c08a30', '#e8b850', '#ffd76a', '#fff0b8', '#fffbe8', '#ffffff'],
   light: ['#fff0b8', '#fffbe8', '#ffffff'],
@@ -37,6 +40,8 @@ const rgOn = pr => !!(pr && pr.regress && pr.regress.n);
 // twice the EXP for every level while regressed (not for Ascension past the cap)
 function regExpMul() { const pr = window.GAME && GAME.profile; return pr && rgOn(pr) && (pr.lv || 1) < MAX_LV ? REGR.expK : 1; }
 // foes at double strength: only in the world your own regressed hero plays (not duels, not as an online guest)
+// (2026-12-27: Regression again and again: foes x2 after the first, x3 after the second, x4 after the third...)
+const rgFoeK = pr => 1 + Math.max(0, (pr && pr.regress && pr.regress.n) || 0);
 function rgFoesOn(w) { const G = window.GAME; return !!(G && G.profile && rgOn(G.profile) && w && w === G.world && G.scene === 'world' && !(G.net && G.net.role === 'guest')); }
 
 // ---------------------------------------------------------------- the two species (their cards' spells)
@@ -436,7 +441,7 @@ function rgCourtCast(world, a, sp, link, boost) {
   const all = [...new Set(ZONES.flatMap(Z => Z.mobs.concat(Z.mobs2 || [])))].filter(id => D.monsters[id] && SPECIES[id] && D.monsters[id].h <= 48), N = rgCourtN(sp.hlvShown || L), pool = [];
   let deck = []; while (pool.length < N && all.length) { if (!deck.length) deck = all.slice().sort(() => Math.random() - 0.5); pool.push(deck.pop()); }
   const R0 = world.overworld && !world.interior ? regionAt(a.x) : G && G.outside && G.outside.overworld && world.from ? regionAt(world.from.x) : null, foe = world.actors.find(m => m.kind === 'monster' && !m.ally && !m.pet && !m.dead && !m.boss && m.tier != null);
-  const rank = R0 && R0.zone >= 0 ? areaRank(R0) : foe ? foe.tier : Math.min(9, Math.floor(((pr && pr.lv) || 1) / 11)), K = REGR.court.k * (pr && rgOn(pr) ? REGR.foeK : 1);
+  const rank = R0 && R0.zone >= 0 ? areaRank(R0) : foe ? foe.tier : Math.min(9, Math.floor(((pr && pr.lv) || 1) / 11)), K = REGR.court.k * (pr && rgOn(pr) ? rgFoeK(pr) : 1);
   // the old court goes before the new one rises
   for (const m of world.actors) if (m.rgCourt && m.owner === a && !m.dead) m.legionT = 1;
   const ms = rgCourtMs(L);
@@ -446,8 +451,8 @@ function rgCourtCast(world, a, sp, link, boost) {
     world.timers.push({ t: 500 + i * 90, fn: () => {
       if (a.dead) return;
       // (in two rings round you, the inner one ten strong)
-      const n = pool.length, out = i >= 10, inN = Math.min(10, n), an = out ? (i - 10 + 0.5) / (n - 10) * Math.PI * 2 : i / inN * Math.PI * 2, r = out ? 74 : 46, at = findOpen(world, a.x + Math.cos(an) * r, a.y + Math.sin(an) * r * 0.6), m = makeMonster(id, Math.max(0, Math.min(9, rank)), at.x, at.y);
-      Object.assign(m, { ally: true, owner: a, team: a.team, slot: (i % 10 - 4.5) * 0.6, scale: 0.9, rgCourt: L, legionT: ms, rgAt: { x: Math.cos(an) * r, y: Math.sin(an) * r * 0.6 } });
+      const n = pool.length, out = i >= 10, inN = Math.min(10, n), an = out ? (i - 10 + 0.5) / (n - 10) * Math.PI * 2 : i / inN * Math.PI * 2, r = out ? 74 : 46, at = findOpen(world, a.x + Math.cos(an) * r, a.y + Math.sin(an) * r * 0.6), m = makeMonster(id, Math.max(REGR.court.floor, Math.min(9, rank)), at.x, at.y);
+      Object.assign(m, { bank: rgGoldBank(id, m.pal) || undefined, ally: true, owner: a, team: a.team, slot: (i % 10 - 4.5) * 0.6, scale: 0.9, rgCourt: L, legionT: ms, rgAt: { x: Math.cos(an) * r, y: Math.sin(an) * r * 0.6 } });
       m.maxHp = Math.round(m.maxHp * K); m.def *= REGR.court.k; m.atk *= K * (L >= 5 ? 1.3 : 1) * (1 + 0.04 * ((sp.hlvShown || L) - 1)); m.spell = null; m.home = { x: m.x, y: m.y }; m.hp = m.maxHp;
       if (m.ai) m.ai.t = 0;
       m.alpha = 0; m.rgIn = 0;
@@ -463,18 +468,36 @@ function rgCourtCast(world, a, sp, link, boost) {
 const RG_GOLD_F = 'grayscale(1) sepia(1) saturate(3.4) hue-rotate(-4deg) brightness(1.42) contrast(1.08) drop-shadow(0 0 1px #fff3c0)';
 // (a phone draws the same gold without the rim: colours alone need one copy of a monster's sheet, a rim needs one for every frame, and there can be 20)
 const RG_GOLD_T = RG_GOLD_F.replace(/ drop-shadow.*$/, '');
+// (2026-12-27, the user: "monster that is summoned arnt gold they are normal colors": PERFORMANCE = Fast draws no canvas filters at all, so
+// the gold was gone there. Each monster's sheet is now painted gold once, pixel by pixel, and the Court wears that on every setting; also
+// never under a level 50 monster's strength, REGR.court.floor, wherever you call it)
+const RG_GOLD = { map: new Map(), max: 24, ramp: ['#3a1c06', '#7a4a10', '#b8801c', '#e8b030', '#ffd84a', '#ffee90', '#fffbe0'].map(h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))) };
+function rgGoldBank(sp, pal) {
+  const B = D.monsters[sp]; if (!B || B.den) return null; const im = B.canvas || img(B.imgs ? B.imgs[Math.min(pal || 0, B.imgs.length - 1)] : B.img), W = im && (im.naturalWidth || im.width), H = im && (im.naturalHeight || im.height); if (!W || !H || im.complete === false) return null;
+  const key = sp + '|' + (pal || 0), M = RG_GOLD.map; let G = M.get(key); if (G) { M.delete(key); M.set(key, G); return G; }
+  try {
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    const d = g.getImageData(0, 0, W, H), q = d.data, hist = new Uint32Array(256); let n = 0;
+    for (let i = 0; i < q.length; i += 4) if (q[i + 3] > 20) { hist[(q[i] * 77 + q[i + 1] * 150 + q[i + 2] * 29) >> 8]++; n++; }
+    // (from its own darkest to its own brightest, so a dark monster turns as gold as a pale one)
+    let lo = 0, hi = 255, s = 0; while (lo < 255 && (s += hist[lo]) < n * 0.04) lo++; s = 0; while (hi > lo + 1 && (s += hist[hi]) < n * 0.03) hi--;
+    const R = RG_GOLD.ramp, lut = Array.from({ length: 256 }, (_, v) => { const k = Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * (R.length - 1), i = Math.min(R.length - 2, Math.floor(k)), f = k - i; return R[i].map((a, j) => Math.round(a + (R[i + 1][j] - a) * f)); });
+    for (let i = 0; i < q.length; i += 4) if (q[i + 3]) { const L = lut[(q[i] * 77 + q[i + 1] * 150 + q[i + 2] * 29) >> 8]; q[i] = L[0]; q[i + 1] = L[1]; q[i + 2] = L[2]; }
+    g.putImageData(d, 0, 0); G = Object.assign({}, B, { canvas: c }); M.set(key, G); while (M.size > RG_GOLD.max) M.delete(M.keys().next().value); return G;
+  } catch (e) { return null; }
+}
 { const np = drawNameplate; drawNameplate = (a, ...r) => (a && a.rgCourt ? undefined : np(a, ...r)); }   // (no names or bars over the Court: up to 20 at once hid the fight)
 {
   const af = actorFilter;
   // each stands in its own place in the two rings round you (all of them trailing behind made one heap)
   const fs = followSpot; followSpot = (o, m, ...r) => (m && m.rgAt && o ? { x: o.x + m.rgAt.x, y: o.y + m.rgAt.y } : fs(o, m, ...r));
-  actorFilter = a => (a && a.rgCourt ? (TOUCH.on ? RG_GOLD_T : RG_GOLD_F) : af(a));
+  actorFilter = a => (a && a.rgCourt ? (a.bank && a.bank.canvas ? (TOUCH.on ? 'none' : 'drop-shadow(0 0 1px #fff3c0)') : TOUCH.on ? RG_GOLD_T : RG_GOLD_F) : af(a));
 }
 {
   const base = dealDamage;
   dealDamage = (world, att, def, opts = {}) => {
     // REGRESSED: foes hit twice as hard
-    if (att && att.kind === 'monster' && !att.ally && !att.pet && def && (def.kind === 'player' || def.ally || def.pet) && opts && opts.base != null && rgFoesOn(world)) opts = Object.assign({}, opts, { base: opts.base * REGR.foeK });
+    if (att && att.kind === 'monster' && !att.ally && !att.pet && def && (def.kind === 'player' || def.ally || def.pet) && opts && opts.base != null && rgFoesOn(world)) opts = Object.assign({}, opts, { base: opts.base * rgFoeK(window.GAME && GAME.profile) });
     if (def && def.rgCourt >= 3 && opts && opts.base != null) opts = Object.assign({}, opts, { base: opts.base * 0.7 });
     const r = base(world, att, def, opts);
     // HUNGER (Devour in the level slot): a foe your blows leave under 5% health dies at once
@@ -542,7 +565,7 @@ function rgCrownDraw(F) {
     try {
       for (const f of w.fx) if (f.rgDevour) rgDevourTick(w, f, dt);
       // REGRESSED: foes come with twice the health (each once, the first time it is seen)
-      if (rgFoesOn(w)) for (const m of w.actors) if (m.kind === 'monster' && !m.ally && !m.pet && !m.animalBody && !m.rgHp && !m.dead) { m.rgHp = 1; m.rgBase = m.maxHp; m.maxHp = Math.round(m.maxHp * REGR.foeK); m.hp = Math.round(m.hp * REGR.foeK); }
+      if (rgFoesOn(w)) for (const m of w.actors) if (m.kind === 'monster' && !m.ally && !m.pet && !m.animalBody && !m.rgHp && !m.dead) { m.rgHp = 1; m.rgBase = m.maxHp; const fk = rgFoeK(window.GAME && GAME.profile); m.maxHp = Math.round(m.maxHp * fk); m.hp = Math.round(m.hp * fk); }
       // a court spirit rising: fading in over half a second
       for (const m of w.actors) if (m.rgCourt && m.rgIn != null && m.rgIn < 1) { m.rgIn = Math.min(1, m.rgIn + dt / 500); m.alpha = m.rgIn; }
       // (your hero is made anew when a menu closes: the Court follows the new one)
@@ -743,7 +766,14 @@ const RG_TALK = {
     'Beyond this gate the road begins again: your house, your first steps, level 1. All you carry comes with you, and so does your strength.',
     'The world will meet you twice as fierce, and every level will ask twice the effort. In return, something old and hungry will answer your call: Devour.',
   ],
-  again: ['The gate has waited for you, hunter. Will you walk through and begin again?'],
+  // (2026-12-27, the user: "after hitting level 101 goddess will come down saying if you want to keep regressing and pushing your stats or
+  // expand your constilation map and level cap to 150 ... max level 250": rgLines puts these together)
+  go: next => `Or stay on this road: I will raise your limit to level ${next}, and new stars will join your constellation. Which will it be?`,
+  next: lv => `Level ${lv}, hunter. The stars have watched every step of it.`,
+  over: (n, dev) => `Walk through the gate and begin again at level 1. You keep all you carry and all your strength, and the world will meet you ${n} times as fierce.`,
+  top: 'There is no higher road than this one. Only the gate remains, whenever you want to begin again. Will you walk through?',
+  again: 'The gate has waited for you, hunter. Walk through and begin again at level 1, with all your strength?',
+  raised: 'Then climb on, hunter. The sky has made room for you.',
   no: 'Then it will wait beside your house, for as long as you need.',
   king: [
     'So. You came back down to the bottom, and climbed it all again. Few ever do.',
@@ -772,10 +802,10 @@ function rgSay(name, line, shown, now, choices, cur) {
   text(name, 77, 249.5, '#e8eef8', 10, 'left');
   let left = shown;
   wrap(line, 500, 10).forEach((ln, i) => { if (left <= 0) return; text(ln.slice(0, left), 70, 280 + i * 15, '#f0ece2', 10, 'left', false); left -= ln.length + 1; });
-  if (choices) choices.forEach((c, i) => { const B = rgBtn(i); zTab(B.x, B.y, B.w, B.h); text((i === cur ? '▶ ' : '') + c, B.x + B.w / 2, B.y + 11.5, i === cur ? '#ffe08a' : '#e8eef8', 10); });
+  if (choices) choices.forEach((c, i) => { const B = rgBtn(i, choices.length); zTab(B.x, B.y, B.w, B.h); text((i === cur ? '▶ ' : '') + c, B.x + B.w / 2, B.y + 11.5, i === cur ? '#ffe08a' : '#e8eef8', 10); });
   else if (shown >= line.length) text('▼', 572, 332 + Math.sin(now / 150) * 1.5, '#d8e0ee', 9);
 }
-const rgBtn = i => ({ x: 176 + i * 150, y: 318, w: 138, h: 22 });
+const rgBtn = (i, n = 2) => ({ x: (VW - (n * 150 - 12)) / 2 + i * 150, y: 318, w: 138, h: 22 });
 // during the two events the camera glides up so the hero stands low on the screen: the hand comes down from far above them,
 // and the gate, the goddess and her angels stand over them
 {
@@ -807,6 +837,22 @@ function rgTalkStep(m, lines, dt) {
 // (2026-12-19: with the hand at 0.6 size the camera rose too far for it; while the hand shows it rises 0.12, and glides on up to
 // 0.24 inside the white, unseen, for the gate and the goddess)
 function rgCam(m, dt) { const want = m.phase === 'talk' || m.phase === 'choice' || m.phase === 'no' || m.phase === 'card' ? 0.08 : m.type === 'regress' && !m.house && m.t < RGT.white[1] ? 0.12 : 0.24; m.camS = (m.camS || 0) + (want - (m.camS || 0)) * Math.min(1, dt / 350); }
+// what she says and what you may answer. The limit goes 101, 150, 200, 250 (defs.js LV_CAPS); at 250 only the gate is left
+function rgLines(m, pr) {
+  const next = lvCapNext(pr), last = next ? RG_TALK.go(next) : RG_TALK.top, n = rgFoeK(pr) + 1;
+  if (m.quick) return [RG_TALK.next(pr.lv || 1), RG_TALK.over(n), last];
+  return m.house ? [RG_TALK.again, last] : [...RG_TALK.first, last];
+}
+const rgOpts = pr => { const next = lvCapNext(pr); return next ? [['walk', 'Regression'], ['raise', `On to level ${next}`], ['no', 'Not yet']] : [['walk', 'Regression'], ['no', 'Not yet']]; };
+function rgRaise(game) {
+  const pr = game.profile, R = rgOf(pr), next = lvCapNext(pr); if (!next) { game.closeMenu(); return; }
+  R.cap = next; R.seen = true; R.offer = false; R.asked = null; game.closeMenu();
+  const w = game.world, p = w && w.player;
+  if (p) { w.flash = { t: 0, dur: 900, col: '#fffdf2' }; for (let k = 0; k < 3; k++) w.rings.push({ x: p.x, y: p.y, r: 30 + k * 18, t: -k * 160, col: k ? '#fff6c8' : '#ffd76a' }); floatText(w, p.x, p.y - 56, `LEVEL LIMIT ${next}`, '#ffe9a8', 12); }
+  game.toast(`Your level limit is ${next} now, and 42 new stars wait in your constellation (bag, STARS)`, '#ffe9a8');
+  if (typeof logAdd === 'function') logAdd(game, `The goddess raised your level limit to ${next}`, '#ffe08a');
+  if (game.net) game.net.profDirty = true; game.save();
+}
 function rgUpdate(game, m, dt) {
   m.t += dt; rgCam(m, dt);
   const p = game.world && game.world.player; if (!p) { game.closeMenu(); return; }
@@ -816,19 +862,22 @@ function rgUpdate(game, m, dt) {
     at('touch', RGT.touch, () => rgSound('touch'));
     at('gate', RGT.open[0], () => rgSound('gate'));
   } else at('gate', 0, () => rgSound('gate'));
-  const lines = m.house ? RG_TALK.again : RG_TALK.first;
+  const lines = m.lines || (m.lines = rgLines(m, game.profile)), O = m.opts || (m.opts = rgOpts(game.profile));
   if (m.phase === 'show' && m.t >= (m.house ? 900 : RGT.talk)) { m.phase = 'talk'; m.line = 0; m.shown = 0; }
   else if (m.phase === 'show' && !m.house && m.t > 600 && (hit(...KEYS_BACK))) m.t = Math.max(m.t, RGT.white[1]);   // (Esc: on to the gate)
-  if (m.phase === 'talk') { if (rgTalkStep(m, lines, dt)) { m.phase = 'choice'; m.cur = 0; } return; }
+  if (m.phase === 'talk') { if (rgTalkStep(m, lines, dt)) { m.phase = 'choice'; m.cur = O.length - 1; } return; }   // (on 'Not yet': a tap too many never chooses for you)
   if (m.phase === 'choice') {
-    const k = navInput(); if (k.l || k.r || k.u || k.d) m.cur = 1 - m.cur;
+    const k = navInput(); if (k.l || k.u) m.cur = (m.cur + O.length - 1) % O.length; else if (k.r || k.d) m.cur = (m.cur + 1) % O.length;
     let pick = k.ok ? m.cur : -1;
-    if (hit('KeyY')) pick = 0; if (hit('KeyN') || k.back) pick = 1;
-    for (const i of [0, 1]) { const B = rgBtn(i); if (clicked(B.x, B.y, B.w, B.h)) { pick = i; mouse.click = false; } }
-    if (pick === 0) { m.phase = 'walk'; m.t0 = m.t; rgSound('walk'); }
-    else if (pick === 1) { m.phase = 'no'; m.shown = 0; }
+    if (hit('KeyN') || k.back) pick = O.length - 1;
+    for (let i = 0; i < O.length; i++) { const B = rgBtn(i, O.length); if (clicked(B.x, B.y, B.w, B.h)) { pick = i; mouse.click = false; } }
+    const what = pick >= 0 && O[pick][0];
+    if (what === 'walk') { m.phase = 'walk'; m.t0 = m.t; rgSound('walk'); }
+    else if (what === 'raise') { m.phase = 'raise'; rgSound('ring'); }
+    else if (what === 'no') { m.phase = 'no'; m.shown = 0; }
     return;
   }
+  if (m.phase === 'raise') { m.no = m.no || { line: 0, shown: 0 }; if (rgTalkStep(m.no, [RG_TALK.raised], dt)) rgRaise(game); return; }
   if (m.phase === 'no') { m.no = m.no || { line: 0, shown: 0 }; if (rgTalkStep(m.no, [RG_TALK.no], dt)) rgDecline(game); return; }
   if (m.phase === 'walk') {
     // the hero walks up into the light; then all is white, and they wake at home
@@ -849,7 +898,7 @@ function rgDraw(game, m, now) {
   rgWorldView(w);
   try {
     // the gate (once the light has cleared, or at once when you come back to it)
-    const gk = m.house ? 1 : Math.max(0, Math.min(1, (t - RGT.white[1]) / 600));
+    const gk = m.quick ? Math.min(1, t / 700) : m.house ? 1 : Math.max(0, Math.min(1, (t - RGT.white[1]) / 600));
     if (gk > 0) {
       const open = m.house ? 1 : Math.max(0, Math.min(1, (t - RGT.open[0]) / (RGT.open[1] - RGT.open[0])));
       rgPool(m.gx, m.gy - 2, 56, 12, 9);
@@ -871,9 +920,10 @@ function rgDraw(game, m, now) {
   }
   if (m.phase === 'walk') { const k = Math.min(1, (t - m.t0) / 1500); ctx.save(); ctx.globalAlpha = k; ctx.fillStyle = '#fffdf2'; ctx.fillRect(0, 0, VW, VH); ctx.restore(); }
   // the goddess's words
-  const lines = m.house ? RG_TALK.again : RG_TALK.first;
+  const lines = m.lines || rgLines(m, game.profile), O = m.opts || rgOpts(game.profile);
   if (m.phase === 'talk') rgSay('The Goddess', lines[m.line], Math.floor(m.shown), now);
-  else if (m.phase === 'choice') rgSay('The Goddess', lines[lines.length - 1], 9999, now, ['Walk through', 'Not yet'], m.cur);
+  else if (m.phase === 'choice') rgSay('The Goddess', lines[lines.length - 1], 9999, now, O.map(o => o[1]), m.cur);
+  else if (m.phase === 'raise') rgSay('The Goddess', RG_TALK.raised, Math.floor((m.no && m.no.shown) || 0), now);
   else if (m.phase === 'no') rgSay('The Goddess', RG_TALK.no, Math.floor((m.no && m.no.shown) || 0), now);
   else if (m.phase === 'show' && t > 700) text('Esc: skip', VW - 10, VH - 10, 'rgba(255,248,224,0.75)', 7, 'right');
 }
@@ -888,7 +938,7 @@ function rgAskTick(g, w, p, R) {
   if (busy) { REGR_ASK.t = 0; return; }
   const now = performance.now(); if (!REGR_ASK.t) { REGR_ASK.t = now; return; } if (now - REGR_ASK.t < REGR_ASK.calm) return;
   REGR_ASK.t = 0; R.askAt = Date.now() + REGR_ASK.every; g.save();
-  zAsk({ title: 'THE GODDESS', name: '"The offer to regress is still on the table."', nameCol: '#ffe9a8', lines: ['Yes takes you to the gate of light beside your house.', 'You still choose there. No: she asks again in 2 days.'],
+  zAsk({ title: 'THE GODDESS', name: lvCapNext(g.profile) ? '"My offer still stands: begin again, or climb higher."' : '"The offer to regress is still on the table."', nameCol: '#ffe9a8', lines: ['Yes takes you to the gate of light beside your house.', 'You still choose there. No: she asks again in 2 days.'],
     yes: 'YES', no: 'NOT YET', col: '#ffe9a8', onYes: () => rgToGate(g) });
 }
 function rgToGate(g) {
@@ -901,23 +951,24 @@ function rgToGate(g) {
   g.toast('The gate of light is right beside you: walk into it when you are ready', '#ffe9a8');
 }
 function rgDecline(game) {
-  const pr = game.profile, R = rgOf(pr); R.seen = true; R.offer = true; R.away = false; R.askAt = Date.now() + REGR_ASK.every;
+  const pr = game.profile, R = rgOf(pr); R.seen = true; R.offer = true; R.asked = lvCap(pr); R.away = false; R.askAt = Date.now() + REGR_ASK.every;
   game.closeMenu();
   game.toast('The gate of light waits beside your house in Hearthvale: walk into it when you are ready', '#ffe9a8');
   game.save();
 }
 function rgRegress(game) {
   const pr = game.profile, R = rgOf(pr);
-  R.n = (R.n || 0) + 1; R.keep = REGR.keep; R.at = Date.now(); R.seen = true; R.offer = false;
+  R.keep = (R.keep || (R.n ? REGR.keep : 0)) + Math.max(0, (pr.lv || 1) - 1); R.n = (R.n || 0) + 1; R.asked = null; R.at = Date.now(); R.seen = true; R.offer = false;
   pr.lv = 1; pr.exp = 0;
-  if (!hsOwned(pr, 'devour')) { pr.cards.push(makeHollowCard('devour')); const E = typeof lvEarned === 'function' ? lvEarned(pr) : null; if (E) E.devour = { at: Date.now(), by: 'regression', claimed: Date.now() }; }
+  const newD = !hsOwned(pr, 'devour');
+  if (newD) { pr.cards.push(makeHollowCard('devour')); const E = typeof lvEarned === 'function' ? lvEarned(pr) : null; if (E) E.devour = { at: Date.now(), by: 'regression', claimed: Date.now() }; }
   game.closeMenu();
   game.goTown('home');
   game.refreshPlayer();
   const w = game.world, p = w && w.player;
   if (p) { p.hp = p.maxHp; p.mp = p.maxMp; w.flash = { t: 0, dur: 1600, col: '#fffdf2' }; for (let k = 0; k < 3; k++) w.rings.push({ x: p.x, y: p.y, r: 30 + k * 18, t: -k * 160, col: k ? '#fff6c8' : '#ffd76a' }); floatText(w, p.x, p.y - 56, 'REGRESSION', '#ffe9a8', 12); }
-  game.toast('Level 1 again, with all you had. DEVOUR is yours: put it in your level slot (LEVEL tab, key 4)', '#ffe9a8');
-  if (typeof logAdd === 'function') logAdd(game, 'Regression: back to level 1, and the Devour card', '#ffe08a');
+  game.toast(newD ? 'Level 1 again, with all you had. DEVOUR is yours: put it in your level slot (LEVEL tab, key 4)' : `Level 1 again, with all your strength. Foes are ${rgFoeK(pr)} times as fierce now`, '#ffe9a8');
+  if (typeof logAdd === 'function') logAdd(game, newD ? 'Regression: back to level 1, and the Devour card' : `Regression ${R.n}: back to level 1, foes x${rgFoeK(pr)}`, '#ffe08a');
   game.save();
 }
 
@@ -984,17 +1035,18 @@ MAIN_MENU_DRAW.rgking = (g, m, now) => rgKingDraw(g, m, now);
       if (!g || !pr || g.scene !== 'world' || g.menu || w !== g.world || (g.net && g.net.role === 'guest') || w.interior) return r;
       const p = w.player; if (!p || p.dead || p.state === 'air' || w.rift || w.cave) return r;
       const R = rgOf(pr), now = performance.now();
-      if ((pr.lv || 1) >= MAX_LV && (!R.seen || (R.n && !R.king))) {
+      const king = (pr.lv || 1) >= MAX_LV && R.n && !R.king, ask = (pr.lv || 1) >= lvCap(pr) && R.asked !== lvCap(pr);
+      if (king || ask) {
         // (a moment after the level-up's own light)
         if (!REGR.dueAt || REGR.dueAt > now + 4000) REGR.dueAt = now + 1800;
         // (2026-12-19: the LEVEL UP banner, 3 s, was still on screen as the hand came down: the user said fix it. While it shows,
         // the hand waits, and comes 0.7 s after it has gone)
         if (g.levelFx) REGR.dueAt = Math.max(REGR.dueAt, now + 700);
-        if (now >= REGR.dueAt && !w.actors.some(a => a.invader && !a.dead)) { REGR.dueAt = 0; if (!R.seen) rgOpen(g, 'first'); else rgOpen(g, 'king'); }
+        if (now >= REGR.dueAt && !w.actors.some(a => a.invader && !a.dead)) { REGR.dueAt = 0; if (king) rgOpen(g, 'king'); else rgOpen(g, 'first', R.seen ? { house: true, quick: true } : null); }
         return r;
       }
       // the gate beside your house
-      if (R.offer && !R.n && w.overworld) {
+      if (R.offer && w.overworld) {
         rgAskTick(g, w, p, R);
         const G = rgHomeGate(), d = Math.hypot(p.x - G.x, (p.y - G.y) * 1.6);
         if (d > 34) R.away = true;
@@ -1011,7 +1063,7 @@ MAIN_MENU_DRAW.rgking = (g, m, now) => rgKingDraw(g, m, now);
     const r = base(w, now, items);
     try {
       const g = window.GAME, pr = g && g.profile;
-      if (pr && pr.regress && pr.regress.offer && !pr.regress.n && w.overworld && !w.interior && !(g.menu && g.menu.type === 'regress')) {
+      if (pr && pr.regress && pr.regress.offer && w.overworld && !w.interior && !(g.menu && g.menu.type === 'regress')) {
         const G = rgHomeGate(), draw = () => { rgPool(G.x, G.y - 2, 40, 9, 7); rgDrawDoor(G.x, G.y, 1, 1, 1, now); };
         if (items) items.push({ y: G.y - 4, draw }); else draw();
       }

@@ -644,11 +644,12 @@ function netRewards(game, w, list) {
 }
 // EXP on the guest's own profile (their hero on screen is the host's copy: the new level reaches it through netGuestProfile)
 function netGainExp(game, n) {
-  const N = game.net, pr = game.profile; if (pr.lv >= MAX_LV) return;
+  const N = game.net, pr = game.profile; if (pr.lv >= lvCap(pr)) return;
   // LIST2 item 20: the guest's own Heart Wisdom, as game.gainExp gives it alone (heart.js)
   if (n > 0 && typeof heartBonus === 'function' && typeof heartRoll === 'function') { const b = heartBonus(pr, 'wisdom'); if (b) n = heartRoll(n * (1 + b)); }
   pr.exp = (pr.exp || 0) + n; let ups = 0;
-  while (pr.lv < MAX_LV && pr.exp >= expNeed(pr.lv)) { pr.exp -= expNeed(pr.lv); pr.lv++; ups++; }
+  while (pr.lv < lvCap(pr) && pr.exp >= expNeed(pr.lv)) { pr.exp -= expNeed(pr.lv); pr.lv++; ups++; }
+  ascLevels(game, ups);
   if (ups) { N.profDirty = true; logAdd(game, `LEVEL UP! You reached Lv ${pr.lv}`, '#ffd23f'); game.levelFx = { t: 0, lv: pr.lv, ups, gains: { hp: LV_GROWTH.hp * ups, mp: LV_GROWTH.mp * ups, atk: Math.round(LV_GROWTH.atk * ups), pts: POINTS_PER_LV * ups } }; }
 }
 // a kill in the host's world, counted on the guest's side as if they had played it alone: the EXP (a mini boss's bonus too), the

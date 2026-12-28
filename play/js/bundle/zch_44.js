@@ -1,5 +1,5 @@
 'use strict';
-(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_42.js'] = 1;
+(window.ZCH_BRUN = window.ZCH_BRUN || {})['js/bundle/zch_44.js'] = 1;
 // ==== js/netfeel.js ====
 'use strict';
 // HOW ONLINE PLAY FEELS (2026-12-23, ONLINE_STABILITY_LIST.md, the user: "build second batch"). Items 88, 25, 90, 26, 23, 83, 24, 32,
@@ -1112,4 +1112,4 @@ function npAge(k, o, ms, u) {
 }
 
 ;
-//# sourceMappingURL=zch_42.js.map
+//# sourceMappingURL=zch_44.js.map

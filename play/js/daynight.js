@@ -179,7 +179,24 @@ const HUD_TOP = { y: 70, t: -1e9, left: 999, lowL: 999, low: 0 };
 const CLOCK_SKY = { x: 0, y: 0, w: 0, h: 0 };
 const hudTopOn = () => performance.now() - HUD_TOP.t < 250;
 // one row under the clock: a small plate with square corners (dark outline, coloured edge, dark inside) and 7 px words
-function hudTopPlate(str, col, edge, alpha = 1) {
+// ONE STRIP (2026-12-27, the user: "events that pop up below the timer should be 1 strip not multiple and rotate through the strips in slow
+// intervals"): every line asked for in a frame is gathered; one of them shows, HUD_STRIP.each ms at a time, softly changing. A new line
+// shows at once, then they take turns. (Known by its words without the numbers, so a countdown is one line.)
+const HUD_STRIP = { each: 6000, fade: 350, next: [], list: [], key: '', at: 0, seen: new Set() };
+function hudTopPlate(str, col, edge, alpha = 1) { if (HUD_STRIP.next.length > 20) HUD_STRIP.next = []; HUD_STRIP.next.push({ str: String(str), col, edge, alpha, key: String(str).replace(/[\d.,:%]+/g, '') }); return Math.round(HUD_TOP.y); }
+function hudStripDraw() {
+  const S = HUD_STRIP, now = performance.now(), L = S.list = S.next; S.next = [];
+  if (!L.length) { S.key = ''; S.seen.clear(); return; }
+  if (!S.seen.size) for (const e of L) S.seen.add(e.key);   // (several at once: they simply take turns)
+  const fresh = L.find(e => !S.seen.has(e.key)), keys = new Set(L.map(e => e.key)); let i = L.findIndex(e => e.key === S.key);
+  for (const k of S.seen) if (!keys.has(k)) S.seen.delete(k);
+  if (i < 0 || (fresh && now - S.at > 1500)) { i = fresh ? L.indexOf(fresh) : 0; S.at = now; }
+  else if (L.length > 1 && now - S.at > S.each) { i = (i + 1) % L.length; S.at = now; }
+  const E = L[i]; S.key = E.key; S.seen.add(E.key);
+  const t = now - S.at, k = L.length > 1 ? Math.min(1, t / S.fade, Math.max(0, (S.each - t) / S.fade)) : Math.min(1, t / S.fade);
+  hudStripPlate(E.str, E.col, E.edge, E.alpha * Math.max(0, k));
+}
+function hudStripPlate(str, col, edge, alpha = 1) {
   const size = 7, w = Math.round(textW(str, size) + 14), x = Math.round(VW / 2 - w / 2), y = Math.round(HUD_TOP.y);
   ctx.save(); ctx.globalAlpha *= alpha;
   ctx.fillStyle = '#1a0e06'; ctx.fillRect(x, y, w, 12);
@@ -241,6 +258,7 @@ function drawClock(now) {
   CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
   // the rows under it start here
   HUD_TOP.low = HUD_TOP.y; HUD_TOP.lowL = HUD_TOP.left; HUD_TOP.left = VW; HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now(); HUD_TOP.cardSet = false;   // (unlocks.js drawGoalCard)
+  hudStripDraw();
   // what night means
   if (nk > 0.5) {
     const nl = nightCalm(pr) ? `☾ NIGHT · calm until Lv ${NIGHT_CALM.lv}` : `☾ foes ×${(1 + NIGHT.dmg).toFixed(1)} · spawns ×${NIGHT.spawn} · loot ×${NIGHT.drops}`;

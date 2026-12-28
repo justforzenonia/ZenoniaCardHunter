@@ -19,8 +19,8 @@ const SHADOW_RISE = [
 // your shadow's profile: a copy of yours, maxed out
 function shadowProfile(pr) {
   const S = JSON.parse(JSON.stringify(pr));
-  S.lv = MAX_LV;
-  const total = (MAX_LV - 1) * POINTS_PER_LV, spent = ATTRS.reduce((s, A) => s + attrOf(pr, A.id), 0);
+  S.lv = Math.max(MAX_LV, pr.lv || 1);
+  const total = (S.lv - 1) * POINTS_PER_LV, spent = ATTRS.reduce((s, A) => s + attrOf(pr, A.id), 0);
   S.attr = {}; let left = total;
   ATTRS.forEach((A, i) => { const n = i === ATTRS.length - 1 ? left : Math.floor(total * (spent ? attrOf(pr, A.id) / spent : 1 / ATTRS.length)); S.attr[A.id] = n; left -= n; });
   S.cards = (S.cards || []).map(c => ({ ...c, tier: SHADOW.tier }));
@@ -131,7 +131,7 @@ function umbraUnfiltered(fn, auraCol) {
   const db = drawBossBar;
   drawBossBar = (game, w, now) => {
     const p = w && w.player, a = p && w.actors.find(q => q.shadowSelf && !q.dead && Math.hypot(q.x - p.x, q.y - p.y) < 420);
-    if (!a) return db(game, w, now);
+    if (!a) return db(game, w, now); if (typeof MSGF === 'object') MSGF.up = performance.now();
     const W = 300, H = 30, x = VW / 2 - W / 2, y = VH - 90, f = Math.max(0, a.hp / a.maxHp);
     ctx.save(); hudNine('assets/hud_panel_warm.png', x, y, W, H, 0.5);
     text(`${SHADOW.name.toUpperCase()} · ${SHADOW.title.toUpperCase()}`, VW / 2, y + 9, '#e8d0ff', 8);

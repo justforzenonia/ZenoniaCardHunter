@@ -374,7 +374,7 @@ const SET_ROWS = [
   { id: 'hints', name: 'COMBAT HINTS',   steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'calm',  name: 'CALM FIELDS',    steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'fast',  name: 'PERFORMANCE',    steps: [false, true], label: v => (v ? 'Fast' : 'Sharp') },
-  { id: 'fps',   name: 'FRAME RATE',     steps: [60, 30], label: v => (v === 30 ? '30  (cooler, saves battery)' : '60  (smoothest)') },
+  { id: 'fps',   name: 'FRAME RATE',     steps: [60, 30], label: v => (v === 30 ? '30  (cooler, saves battery)' : typeof QL !== 'undefined' && QL.steady ? '60  (30 for now: runs evenly)' : '60  (smoothest)') },
   { id: 'tsize', name: 'TOUCH BUTTONS',  steps: [0.8, 1, 1.25], label: v => (v < 1 ? 'Small' : v > 1 ? 'Large' : 'Normal') },
   { id: 'vibe',  name: 'VIBRATION',      steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'keys',  name: 'CONTROLS',       steps: null, label: () => 'Change keys' },

@@ -311,11 +311,11 @@ HS_INK.portrait = { top: '#fffbe6', mid: '#ffd27a', line: '#14062a' };
 HS_FOOT.portrait = L => `${PUZ.n} pieces, every one yours`;
 HS_LADDERS.portrait = [[1, 'Falling pieces'], [3, 'Corner piece'], [5, 'Edge pieces'], [7, 'The missing piece'], [10, 'The whole picture']];
 HS_POWER_SETS.portrait = [
-  [1, 'Falling pieces', 'a puzzle piece falls on up to six foes near you', 0.8, 6],
+  [1, 'Falling pieces', 'six pieces, shared by the foes near', 0.8, 6],
   [3, 'Corner piece', L => `a moment untouchable, and ${3 + Math.floor(L / 2)}% of your HP back`, null, 0],
-  [5, 'Edge pieces', 'a ring of eight pieces lands round you', 0.3, 8],
+  [5, 'Edge pieces', 'eight more, shared by the foes near', 0.3, 8],
   [7, 'The missing piece', 'a great piece on the strongest foe', 1.2, 1],
-  [10, 'The whole picture', L => 'the whole picture lands round you, growing every level', L => 1 + L * 0.08, 1],
+  [10, 'The whole picture', L => 'on the strongest foe, grows every level', L => 1 + L * 0.08, 1],
 ];
 { const base = cardSpell; cardSpell = c => { const s = base(c); if (s && c && c.sp === PZC.sp) { s.name = 'Piece by Piece'; s.el = PZC.el; } return s; }; }
 // (2026-12-19, tester: "soul engraving: nothing happens") its own list no longer drops an engraving (soulengrave.js, eng: true)
@@ -367,19 +367,21 @@ function jigsawCast(world, a, sp, link, boost) {
   a.castLen = 500; world.spellName = { str: L >= 10 ? 'PIECE BY PIECE · THE WHOLE PICTURE' : 'PIECE BY PIECE', col, t: 2000, team: a.team, big: true };
   const foes = enemiesOf(world, a).filter(o => !o.dead && dist(o, a) < 140 + L * 4).sort((p, q) => dist(p, a) - dist(q, a));
   // falling pieces: one on each of up to six foes near you
-  foes.slice(0, 6).forEach((o, i) => { const d = 80 + i * 90; piece(o.x, o.y, d); strike(world, a, o.x, o.y, 22, d + 360, opts({ base: b * 0.8 })); });
+  // (a hit lands where its foe is by then, spare pieces go round again: stardebuffs.js, 2026-12-27)
+  const big = foes.length ? foes.reduce((p, q) => (q.maxHp || 0) > (p.maxHp || 0) ? q : p) : null, off = i => [Math.cos(i * 2.4) * 9, Math.sin(i * 2.4) * 5];
+  lcSpread(foes, 6, (o, i) => { const d = 80 + i * 90, [ox, oy] = i < foes.length ? [0, 0] : off(i); piece(o.x + ox, o.y + oy, d); lcHitFoe(world, a, o, d + 360, 22, opts({ base: b * 0.8 })); });
   if (!foes.length) for (let i = 0; i < 3; i++) piece(a.x + (i - 1) * 26, a.y + 10, 80 + i * 90, 16);
   // corner piece: a moment untouchable, and a little HP back
   if (L >= 3) world.timers.push({ t: 380, fn: () => { if (a.dead) return; a.invuln = Math.max(a.invuln || 0, 700); heal(world, a, Math.round(a.maxHp * (3 + Math.floor(L / 2)) / 100)); say(a.x, a.y - 56, 0, 'corner piece', col); } });
   // edge pieces: a ring of eight lands round you
-  if (L >= 5) for (let i = 0; i < 8; i++) { const an = i / 8 * Math.PI * 2, x = a.x + Math.cos(an) * 70, y = a.y + Math.sin(an) * 42, d = 600 + i * 50; piece(x, y, d, 16); strike(world, a, x, y, 26, d + 360, opts({ base: b * 0.3, pop: 110 })); }
+  if (L >= 5) for (let i = 0; i < 8; i++) { const an = i / 8 * Math.PI * 2, x = a.x + Math.cos(an) * 70, y = a.y + Math.sin(an) * 42; piece(x, y, 600 + i * 50, 16); }
+  if (L >= 5) lcSpread(foes, 8, (o, i) => lcHitFoe(world, a, o, 960 + i * 50, 26, opts({ base: b * 0.3, pop: 110 })));
   // the missing piece: a great one on the strongest foe
-  if (L >= 7 && foes.length) { const big = foes.reduce((p, q) => (q.maxHp || 0) > (p.maxHp || 0) ? q : p), d = 950; piece(big.x, big.y, d, 38); say(big.x, big.y - 60, d + 360, 'the missing piece!', '#ffffff');
-    world.timers.push({ t: d + 360, fn: () => { world.rings.push({ x: big.x, y: big.y, r: 40, t: 0, col }); } }); strike(world, a, big.x, big.y, 50, d + 360, opts({ base: b * 1.2, pop: 200 })); }
-  // the whole picture: pieces all round you, and one hit that grows every level
-  if (L >= 10) { const d = 1300; for (let i = 0; i < 12; i++) { const an = i / 12 * Math.PI * 2, rr = 40 + (i % 3) * 26; piece(a.x + Math.cos(an) * rr, a.y + Math.sin(an) * rr * 0.6, d + i * 30, 18); }
-    world.timers.push({ t: d + 700, fn: () => world.rings.push({ x: a.x, y: a.y, r: 110, t: 0, col }, { x: a.x, y: a.y, r: 70, t: -80, col: '#ffffff' }) });
-    strike(world, a, a.x, a.y, 110, d + 700, opts({ base: b * (1 + L * 0.08), pop: 220 })); say(a.x, a.y - 80, d + 700, 'the whole picture!', '#ffffff'); }
+  if (L >= 7 && big) { const d = 950; piece(big.x, big.y, d, 38); lcHitFoe(world, a, big, d + 360, 50, opts({ base: b * 1.2, pop: 200 }), q => { say(q.x, q.y - 60, 0, 'the missing piece!', '#ffffff'); world.rings.push({ x: q.x, y: q.y, r: 40, t: 0, col }); }); }
+  // the whole picture: pieces all round the strongest foe, and one hit that grows every level
+  if (L >= 10) { const d = 1300, c = big || a; for (let i = 0; i < 12; i++) { const an = i / 12 * Math.PI * 2, rr = 40 + (i % 3) * 26; piece(c.x + Math.cos(an) * rr, c.y + Math.sin(an) * rr * 0.6, d + i * 30, 18); }
+    const land = q => { world.rings.push({ x: q.x, y: q.y, r: 110, t: 0, col }, { x: q.x, y: q.y, r: 70, t: -80, col: '#ffffff' }); say(q.x, q.y - 80, 0, 'the whole picture!', '#ffffff'); };
+    if (big) lcHitFoe(world, a, big, d + 700, 110, opts({ base: b * (1 + L * 0.08), pop: 220 }), land); else world.timers.push({ t: d + 700, fn: () => land(a) }); }
 }
 // WITH LAYER AND KI (levelcast.js): its spectacle borrows the star card's soft gold light; its twists are its own
 //   FRAMED (Layer)          foes near are drawn together into a frame and held still a moment, then a great piece lands on them

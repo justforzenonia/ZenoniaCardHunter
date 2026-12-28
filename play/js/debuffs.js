@@ -193,14 +193,14 @@ function dbRollOnHit(world, att, def) {
 function dbTick(world, a, dt, input) {
   const s = a.status, now = performance.now();
   for (const k of ['soak', 'blind', 'weak', 'daze', 'silence', 'cursed', 'confuse']) if (s[k]) { s[k] -= dt; if (s[k] <= 0) delete s[k]; }
-  const hurt = (d, col) => {
+  const hurt = (d, col, st) => { if (st && typeof dmgTallyTick === 'function') dmgTallyTick(st, d);
     const floor = a.dojoGuard || a.duelLive ? 1 : 0; a.hp = Math.max(floor, a.hp - d);
     floatText(world, a.x, a.y - 30 - (a.z || 0), String(d), col, 8);
   };
   const moving = !!(input && (input.mx || input.my));
   if (s.bleed) {   // each drop bleeds; standing still lets it close twice as fast
     const B = s.bleed; B.t -= dt * (moving ? 1 : 2); B.acc = (B.acc || 0) + B.dps * B.n * dt / 1000;
-    if (B.acc >= 1) { const d = Math.floor(B.acc); B.acc -= d; hurt(d, '#ff5a6a'); }
+    if (B.acc >= 1) { const d = Math.floor(B.acc); B.acc -= d; hurt(d, '#ff5a6a', B); }
     if (B.t <= 0) delete s.bleed;
   }
   if (s.frostbite) { s.frostbite.t -= dt; if (s.frostbite.t <= 0) delete s.frostbite; }
@@ -211,18 +211,18 @@ function dbTick(world, a, dt, input) {
   }
   if (s.venom) {   // grows every second
     const V = s.venom; V.t -= dt; V.k += dt; V.acc += V.dps * (1 + V.k / 2000) * dt / 1000;   // (grows half as fast since its time doubled, so it hurts twice as much, not 3.5x)
-    if (V.acc >= 1) { const d = Math.floor(V.acc); V.acc -= d; hurt(d, '#ff7ad8'); }
+    if (V.acc >= 1) { const d = Math.floor(V.acc); V.acc -= d; hurt(d, '#ff7ad8', V); }
     if (V.t <= 0) delete s.venom;
   }
   if (s.doom) {   // a countdown: at 0 you drop to 1 HP (never dead: a calm game); lifted if its monster falls or you heal to full
     const Dm = s.doom; Dm.t -= dt; const src = Dm.src != null && world.actors.find(o => o.id === Dm.src);
-    if (!src || src.dead || src.dying || a.hp >= a.maxHp - 0.5) { delete s.doom; floatText(world, a.x, a.y - 58, 'DOOM LIFTED', '#ffe9a8', 9); world.rings.push({ x: a.x, y: a.y - 10, r: 22, t: 0, col: '#ffe9a8' }); }
-    else if (Dm.t <= 0) { delete s.doom; if (a.hp > 1) a.hp = 1; floatText(world, a.x, a.y - 58, 'DOOM', '#ff4a5a', 11); world.shake = Math.max(world.shake || 0, 2); }
+    if (!Dm.star && (!src || src.dead || src.dying || a.hp >= a.maxHp - 0.5)) { delete s.doom; floatText(world, a.x, a.y - 58, 'DOOM LIFTED', '#ffe9a8', 9); world.rings.push({ x: a.x, y: a.y - 10, r: 22, t: 0, col: '#ffe9a8' }); }
+    else if (Dm.t <= 0) { delete s.doom; if (Dm.hit) a.hp = Math.max(1, a.hp - Math.round(Dm.hit)); else if (a.hp > 1) a.hp = 1; floatText(world, a.x, a.y - 58, 'DOOM', '#ff4a5a', 11); world.shake = Math.max(world.shake || 0, 2); }
   }
   if (s.petrify) {
     const Pt = s.petrify;
     if (Pt.stuck > 0) { Pt.stuck -= dt; if (Pt.stuck <= 0) { delete s.petrify; floatText(world, a.x, a.y - 50, 'FREE', '#e8e0ff', 8); } }
-    else { Pt.t -= dt; if (Pt.t <= 0) { Pt.t = 0; Pt.stuck = DEBUFFS.petrify.stuck; floatText(world, a.x, a.y - 50, 'STONE', '#c0b8c8', 10); } }
+    else { Pt.t -= dt; if (Pt.t <= 0) { Pt.t = 0; Pt.stuck = DEBUFFS.petrify.stuck * (Pt.short || 1); floatText(world, a.x, a.y - 50, 'STONE', '#c0b8c8', 10); } }
   }
   if (!input) return input;
   // dash presses: shake off Charmed; five break Petrify

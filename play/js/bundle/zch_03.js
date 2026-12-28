@@ -2112,6 +2112,7 @@ function updateActor(world, a, dt, input) {
     case 'attack': {
       const len = animLen(a);
       if (a.kind === 'player' && a.anim !== 'skill' && a.t < len * 0.6) moveBy(world, a, DV[a.dir][0] * LUNGE * dt / 1000, DV[a.dir][1] * LUNGE * dt / 1000);
+      if (a.lockGo > 0 && a.anim !== 'skill') lonStep(world, a, dt, len, moveBy);   // (lockon.js: the step that brings the blow home)
       meleeHits(world, a);
       if (a.kind === 'player') {
         if (tryLayer(world, a, input)) break;
@@ -2281,7 +2282,9 @@ const RUN = { after: 700, mul: 1.2 };   // a light jog after 0.7 s of walking
 const AIM_RANGE = 46;
 function startSwing(world, a, name) {
   let best = null, bd = AIM_RANGE;
-  for (const o of enemiesOf(world, a)) {
+  const lock = typeof lonPick === 'function' ? lonPick(world, a) : undefined;   // (your side's heroes: AUTO LOCK-ON, lockon.js)
+  if (lock !== undefined) { best = lock; lonTake(a, lock); }
+  else for (const o of enemiesOf(world, a)) {
     if (o.state === 'down' || o.invuln > 0) continue;
     const d = Math.hypot(o.x - a.x, (o.y - a.y) * 1.4);
     if (d < bd) { bd = d; best = o; }
@@ -2754,7 +2757,7 @@ function mageShot(world, a, M) {
   a.hitIds.add('shot');
   fightSfx(world, a, 'mage', a.anim === 'atk3');
   const base = a.atk * M.mul * 1.05;
-  const tgt = nearestEnemy(world, a, 170);
+  const tgt = (typeof lonShot === 'function' && lonShot(a)) || nearestEnemy(world, a, 170);
   if (a.anim === 'atk3') {
     const p = tgt && dist(a, tgt) < 90 ? { x: tgt.x, y: tgt.y } : { x: a.x + DV[a.dir][0] * 44, y: a.y + DV[a.dir][1] * 44 };
     world.fx.push(fxAt(FX.VORTEX + 2, p.x, p.y - 4, 0.8, { filter: elementFilter('lightning') }));
@@ -2777,7 +2780,7 @@ function arrowShot(world, a, M) {
   a.hitIds.add('shot');
   const volley = a.anim === 'atk3';
   fightSfx(world, a, 'bow', volley);
-  const tgt = nearestEnemy(world, a, 200);
+  const tgt = (typeof lonShot === 'function' && lonShot(a)) || nearestEnemy(world, a, 200);
   let ang = Math.atan2(DV[a.dir][1], DV[a.dir][0]);
   if (tgt && dist(a, tgt) < 200) {
     const ta = Math.atan2(tgt.y - a.y, tgt.x - a.x);

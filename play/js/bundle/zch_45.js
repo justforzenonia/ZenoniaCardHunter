@@ -955,10 +955,30 @@ if (SET.fx == null) SET.fx = 'full';
 if (SET.autoFx == null) SET.autoFx = true;
 const qlBase = () => (SET.fx === 'low' ? 3 : SET.fx === 'medium' ? 1 : 0);
 function qlSet() { QL.lv = Math.min(QL.max, Math.max(qlBase(), SET.autoFx ? QL.auto : 0, QL.heat, QL.mode)); }
+// A STEADY 30 (2026-12-27, lag report DKM6AZ; BUILD IT): with the effects already light (step 2 or 3) that phone went on jumping between 20
+// and 45 frames a second for an hour. Under QLT.low for QLT.need ms of play the game draws 30 even ones instead, which also lets a hot
+// phone cool. After QLT.hold it tries 60 again; if that fails soon it goes back and waits twice as long, 8 minutes at most. Only with
+// AUTO EFFECTS on and FRAME RATE 60, and your setting itself never changes.
+const QLT = { low: 45, need: 20000, soon: 6000, win: 2000, hold0: 60000, hold: 60000, max: 480000, bad: 0, n: 0, t0: 0, since: 0, freed: -1e9 };
+function qlSteadyOff() { QL.steady = false; QLT.bad = QLT.n = 0; QLT.hold = QLT.hold0; QLT.freed = -1e9; }
+// true: steady now (AUTO EFFECTS leaves its steps as they are meanwhile)
+function qlSteady(now, gap) {
+  const S = QLT;
+  if (QL.steady) { if (now - S.since > S.hold) { QL.steady = false; S.freed = now; S.bad = S.n = 0; } return QL.steady; }
+  if (!S.n) S.t0 = now - gap;
+  S.n++; const ms = now - S.t0; if (ms < S.win) return false;
+  const fps = S.n / ms * 1000, trying = now - S.freed < S.hold0; S.n = 0;
+  if (!trying && S.freed > 0) { S.hold = S.hold0; S.freed = -1e9; }
+  S.bad = fps < S.low && QL.lv >= 2 ? S.bad + ms : Math.max(0, S.bad - ms);
+  if (S.bad >= (trying ? S.soon : S.need)) { if (trying) S.hold = Math.min(S.max, S.hold * 2); QL.steady = true; S.since = now; S.bad = 0; }
+  return QL.steady;
+}
 // one played frame: how long since the one before (menus, loading and a hidden page do not count)
 function qlFrame(now) {
   const G = window.GAME, gap = now - QL.last; QL.last = now;
-  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; return; }
+  if (!SET.autoFx || SET.fps === 30) qlSteadyOff();
+  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; QLT.n = 0; return; }
+  if (qlSteady(now, gap)) { QL.n = QL.late = 0; return; }
   const want = SET.fps === 30 ? 33.4 : 16.7;
   { const b = QLK.ms; QLK.ms += gap; if (b < QLK.keep && QLK.ms >= QLK.keep && QLK.worst < QLK.from) qlKeep(); }
   if (!QL.n) QL.t0 = now - gap;
@@ -977,7 +997,7 @@ function qlFrame(now) {
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { qlFrame(performance.now()); return ef(...a); }; }
 // (0 cool .. 3 and more hot: Android's own thermal steps, 2 = moderate, 3 = severe)
-window.zchHeat = n => { QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
+window.zchHeat = n => { QL.hot = n; QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
 // ---- what each step leaves out
 {
   const skip = (at, fn) => function (...a) { return QL.lv >= at ? undefined : fn.apply(this, a); };
@@ -5836,7 +5856,7 @@ function tfWarmDeck(game) {
   const fb = frameBody;
   frameBody = (now, dt) => {
     const S = typeof ADVCARD !== 'undefined' && ADVCARD.s, was = S && S.phase; fb(now, dt);
-    if (was === 'build' && ADVCARD.s === S && S.phase === 'out') { tfWarmDeck(GAME); advCardDraw(1, S); }
+    if ((was === 'build' || was === 'paint') && ADVCARD.s === S && S.phase === 'out') { tfWarmDeck(GAME); advCardDraw(1, S); }
   };
 }
 
@@ -5905,6 +5925,121 @@ setTimeout(() => {
     const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); g.filter = 'hue-rotate(40deg) saturate(1.2)'; g.drawImage(im, 0, 0, 32, 32, 0, 0, 32, 32); pwarmGpu(c); return true;
   }); }
 }, 3000);
+
+;
+// ==== js/lockon.js ====
+'use strict';
+// AUTO LOCK-ON (2026-12-27, the user: "add auto lock on the nearest target i swing at nothing someties"; BUILD IT). A swing only
+// turned to a foe within 46 px and never closed the gap: at 40 px fists hit 6 swings of 32 and swords 14, from 48 px nearly none.
+//   PICK   each swing of your side's heroes takes the nearest foe within LOCK.r (shots: LOCK.far) and turns to it. The one the combo
+//          is on stays the target. A direction held picks the foe on that side, or nobody: you can always switch or walk away.
+//   STEP   a blade or fist takes a quick step, just far enough for the blow to land (moveBy: never through a wall or off a cliff).
+// A foe behind a wall or on another level is left out, a calm animal unless you are right by it (calmfoes.js), and so is everybody
+// when you stand at a crate or chest and no foe is close. combat.js startSwing and its 'attack' state call these; netfeel.js does the
+// same on a friend's own screen. Rivals and invaders swing as before.
+const LOCK = { on: true, r: 84, far: 170, keep: 24, hold: 900, near: 46, step: 64, speed: 480, till: 0.55, side: 0.35, ky: 1.15, sink: 5 };
+const lonShoots = a => a.style === 'mage' || a.style === 'archer';
+const lonPad = (a, input) => { a.lockX = input ? input.mx || 0 : 0; a.lockY = input ? input.my || 0 : 0; };
+{ const base = updateActor; updateActor = function (world, a, dt, input) { if (a.kind === 'player') lonPad(a, input); return base.apply(this, arguments); }; }
+const lonReach = a => (a.style === 'summoner' ? 24 : a.style === 'fist' ? 21 : 28) * (a.transcend > 0 && lsk(a, 'ascend') ? 1.35 : 1);
+const lonBody = o => { const hb = hurtbox(o); return o.state === 'air' ? { x: hb.x, y: o.y - 26, w: hb.w, h: 30 } : hb; };   // (as combat.js meleeHits)
+// (a friend's screen is not told which animals are calm: worked out as calmfoes.js does)
+function lonCalm(w, a, o) {
+  if (o.calm) return true;
+  const G = window.GAME; if (!(G && G.net && G.net.role === 'guest') || w.rift || w.cave || w.dojo) return false;
+  return !(o.boss || o.miniBoss || o.elite || o.alphaKey || o.guardian != null || o.dummy || o.hunter || o.evil) && o.hp >= o.maxHp && calmLv(a) >= 4 * (o.tier || 0) + CALM_FOES.gap;
+}
+function lonClear(w, a, o) {
+  const dx = o.x - a.x, dy = o.y - a.y, d = Math.hypot(dx, dy);
+  for (let s = 8; s < d - 12; s += 8) if (w.blocked(a.x + dx * s / d, a.y + dy * s / d, a)) return false;
+  return true;
+}
+function lonAtProp(w, a) {
+  if (!w.objects || typeof propHitArea !== 'function') return false;
+  const b = meleeBox(a, lonReach(a));
+  for (const o of objsBetween(w, b.x - 200, b.x + b.w + 200)) if (((o.hoard && !o.taken) || (o.box && !o.breaking && (o.breakable || (o.chest && !o.opened)))) && boxHit(b, propHitArea(o))) return true;
+  return false;
+}
+// the foe this swing goes for, or null; undefined: not one of your side's heroes (combat.js then does as it always did)
+function lonPick(w, a) {
+  if (!LOCK.on || a.kind !== 'player' || !w.player || a.team !== w.player.team) return undefined;
+  const now = performance.now(), hx = a.lockX || 0, hy = a.lockY || 0, hn = Math.hypot(hx, hy), R = lonShoots(a) ? LOCK.far : LOCK.r, was = a.lockT && now - (a.lockAt || -1e9) < LOCK.hold ? a.lockT : null, prop = !hn && lonAtProp(w, a);
+  const L = [];
+  for (const o of enemiesOf(w, a)) {
+    if (o.state === 'down' || o.invuln > 0 || o.dying) continue;
+    const dx = o.x - a.x, dy = o.y - a.y, d = Math.hypot(dx, dy * LOCK.ky);
+    if (d > R + (o === was ? LOCK.keep : 0)) continue;
+    if (d > LOCK.near && (prop || (o !== was && lonCalm(w, a, o)))) continue;
+    // (standing in it, a foe has no side)
+    if (hn && d > 14 && (dx * hx + dy * hy) / (Math.hypot(dx, dy) * hn) < LOCK.side) continue;
+    L.push([o === was ? -1 : d, o]);
+  }
+  L.sort((p, q) => p[0] - q[0]);
+  for (const [, o] of L) if (!(typeof platApart === 'function' && platApart(a, o)) && lonClear(w, a, o)) return o;
+  return null;
+}
+// a swing begins: the target is kept, and the step it may take
+function lonTake(a, o) { a.lockT = o || null; a.lockAt = performance.now(); a.lockGo = o && !lonShoots(a) ? LOCK.step : 0; }
+// the step, a frame at a time, until the blow reaches. move: moveBy, or a friend's own netPredMove
+function lonStep(w, a, dt, len, move) {
+  const o = a.lockT; if (!(a.lockGo > 0) || !o) return;
+  if (o.dead || a.t > len * LOCK.till) { a.lockGo = 0; return; }
+  const b = meleeBox(a, lonReach(a)), h = lonBody(o), ox = Math.min(b.x + b.w, h.x + h.w) - Math.max(b.x, h.x), oy = Math.min(b.y + b.h, h.y + h.h) - Math.max(b.y, h.y);
+  if (ox >= Math.min(LOCK.sink, h.w * 0.4) && oy >= Math.min(LOCK.sink, h.h * 0.4)) return;
+  const dx = o.x - a.x, dy = o.y - a.y, d = Math.hypot(dx, dy); if (d < 8) { a.lockGo = 0; return; }
+  const s = Math.min(LOCK.speed * dt / 1000, a.lockGo, d - 6); a.lockGo -= s; move(w, a, dx / d * s, dy / d * s);
+}
+// a shot goes for the same foe the hero turned to
+const lonShot = a => (LOCK.on && a.lockT && !a.lockT.dead && performance.now() - (a.lockAt || -1e9) < LOCK.hold ? a.lockT : null);
+
+;
+// ==== js/fxlimit.js ====
+'use strict';
+// ONE LIMIT FOR EVERYTHING YOUR SIDE SHOWS (2026-12-27, lag report DKM6AZ; BUILD IT). castlight.js holds your side's effects to
+// CLIGHT.fx at once, but it only marked those that began DURING castSpell and xfHit. What a card sends a moment later (world.timers)
+// and what each blow leaves behind went uncounted: the Abyss Tower showed 66 to 110 at once on a phone at 29 frames a second.
+// Here a cast or a blow of your side marks all it makes, its timers' work too, however far down the line. Loaded late, so every
+// card's own castSpell is inside. Pictures only: strikes, shots and damage are lists of their own. A foe's effects are never marked.
+function clRun(w, fn) {
+  if (!w || !w.fx || !w.timers) return fn();
+  const n = w.fx.length, m = w.timers.length;
+  try { return fn(); } finally {
+    clTag(w, n);
+    for (let i = m; i < w.timers.length; i++) { const tm = w.timers[i]; if (tm.cl || typeof tm.fn !== 'function') continue; const f = tm.fn; tm.cl = true; tm.fn = () => clRun(w, f); }
+  }
+}
+{ const base = castSpell; castSpell = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+{ const base = dealDamage; dealDamage = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+{ const base = castLayer; castLayer = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+{ const base = castLayered; castLayered = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+if (typeof ivGatesTick === 'function') { const base = ivGatesTick; ivGatesTick = function (w, f) { return f && f.mine ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+// (what is held first and let go later: the letter, the Ki Bomb, the Spirit Cannon)
+{ const base = tyThrow; tyThrow = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+{ const base = fireKiBomb; fireKiBomb = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+{ const base = fireCannon; fireCannon = function (w, a) { return clSide(w, a) ? clRun(w, () => base.apply(this, arguments)) : base.apply(this, arguments); }; }
+
+// THE PAUSE MENU'S BACKDROP: the world stands still behind it, 86% dark, and was drawn anew each time (28-42 ms a frame on that phone).
+// It is drawn, kept as one picture and that is shown; a new one when the screen or a setting that changes it does, and twice a
+// second while friends play on in it.
+const PSTILL = { on: true, c: null, m: null, key: '', at: 0, n: 0 };
+{
+  const base = drawScene;
+  drawScene = function (now) {
+    const P = PSTILL, G = window.GAME, m = G && G.menu;
+    if (!P.on || !m || m.type !== 'pause' || G.scene !== 'world') { P.m = null; return base.apply(this, arguments); }
+    const live = G.net && G.net.guests && Object.keys(G.net.guests).length, key = [cv.width, cv.height, SET.night, SET.fx, SET.nums, SET.radar, SET.hints, SET.textSize, SET.tsize].join();
+    if (P.m === m && P.key === key && P.n > 1 && P.c && !(live && now - P.at > 500)) {
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.drawImage(P.c, 0, 0); ctx.restore(); return;
+    }
+    if (P.m !== m || P.key !== key) { P.m = m; P.key = key; P.n = 0; }
+    const r = base.apply(this, arguments);
+    if (++P.n > 1) {
+      if (!P.c) P.c = document.createElement('canvas'); if (P.c.width !== cv.width || P.c.height !== cv.height) { P.c.width = cv.width; P.c.height = cv.height; }
+      const g = P.c.getContext('2d'); g.globalCompositeOperation = 'copy'; g.drawImage(cv, 0, 0); P.at = now;
+    }
+    return r;
+  };
+}
 
 ;
 // ==== js/locks.js ====

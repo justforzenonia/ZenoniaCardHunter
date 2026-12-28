@@ -2,6 +2,40 @@
  "released": [
   {
    "date": "2026-12-27",
+   "build": "1.0.0-20261227224816",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Damage numbers drop onto the monster and land with a small bounce, so hits feel stronger. Yellow criticals are slightly bigger, and a x4 DAMAGE hit is the biggest"
+    },
+    {
+     "kind": "changed",
+     "text": "Star Ascendant is much stronger: spare beams hit again, Supernova falls on the strongest foe, and its Ascension bonus now counts"
+    },
+    {
+     "kind": "new",
+     "text": "Star Ascendant's falling stars leave every debuff, with a 95% chance for each one"
+    },
+    {
+     "kind": "fixed",
+     "text": "Moonwatch Warden and The Hunters' Portrait no longer waste most of their hits on a single foe"
+    },
+    {
+     "kind": "new",
+     "text": "Auto lock-on: your swing turns to the nearest foe and takes a quick step in, so you stop hitting nothing. Hold a direction to pick another foe"
+    },
+    {
+     "kind": "changed",
+     "text": "Smoother on phones: fewer small sparks when the screen is full, an even 30 frames when the phone cannot keep up, and a lighter pause menu"
+    },
+    {
+     "kind": "fixed",
+     "text": "Going outdoors from the hub no longer stops as long: the ground is painted behind the loading card"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-27",
    "build": "1.0.0-20261227211058",
    "items": [
     {

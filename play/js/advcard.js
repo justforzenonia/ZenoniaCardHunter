@@ -11,7 +11,7 @@
 //   While the card fades in the hub takes no taps or keys. If something else takes the game out of the hub meanwhile (an
 //   invasion crossing), the card goes and nothing is built.
 // Loaded last (boot.js FILES), so it wraps every other goAdventure from outside.
-const ADVCARD = { on: true, inMs: 220, outMs: 380, s: null, go: false };
+const ADVCARD = { on: true, inMs: 220, outMs: 380, slice: 30, ahead: 500, most: 4000, s: null, go: false };
 {
   const ga = GAME.goAdventure;
   GAME.goAdventure = function (...a) {
@@ -21,6 +21,11 @@ const ADVCARD = { on: true, inMs: 220, outMs: 380, s: null, go: false };
     if (skip) return ga.apply(this, a);
     S.s = { t: 0, a, self: this, phase: 'in', words: advCardWords(pr), call: ga };
   };
+}
+// the ground beside the view that is not painted yet (world.js bgIdleNext, from where you will stand)
+function advCardAhead(w) {
+  const bg = w.bg; if (!w.overworld || !bg || !bg.lazy || !bg.chunks) return null;
+  const vw = VW / (w.zoom || ZOOM); return bgIdleNext(bg, { x: clamp(w.player.x - vw / 2, 0, Math.max(0, WILDS.w * T - vw)) }, vw);
 }
 // the name in gold and the line under it
 function advCardWords(pr) {
@@ -74,8 +79,26 @@ function advCardDraw(k, S) {
       if (g.menu && g.menu.type === 'hub') g.closeMenu();
       ADVCARD.go = true;
       try { S.call.apply(g, S.a); } catch (e) { ADVCARD.s = null; throw e; } finally { ADVCARD.go = false; }
+      // (2026-12-27, lag report DKM6AZ, BUILD IT: the view was painted in this same frame, 0.4 s of the 0.5-1 s the card stood still, and the ground
+      // beside it just after, while you walked: one stop of 0.7 s. Both are painted now behind the card, a slice a frame, its lights moving)
+      if (typeof tfNext === 'function' && tfNext(g.world)) { S.phase = 'paint'; S.t0 = performance.now(); S.seen = 0; advCardDraw(1, S); return; }
       S.phase = 'out'; S.t = 0;
       fb(now, dt);
+      advCardDraw(1, S);
+      return;
+    }
+    if (S.phase === 'paint') {
+      const w = g.world, t = performance.now();
+      if (g.scene !== 'world' || !w || !w.player) { ADVCARD.s = null; return fb(now, dt); }
+      pressed.clear(); typed.length = 0; mouse.click = false;
+      if (g.net && g.net.role === 'host') netHostTick(g, w, dt);
+      let ch = null;
+      while (performance.now() - t < ADVCARD.slice) {
+        ch = tfNext(w); if (!ch) { S.seen = S.seen || performance.now(); ch = performance.now() - S.seen < ADVCARD.ahead ? advCardAhead(w) : null; }
+        if (!ch || !bgJobRun(w.bg, ch, Math.max(1, ADVCARD.slice - (performance.now() - t)))) break;
+      }
+      S.t += Math.min(dt, 50); S.long = Math.max(S.long || 0, performance.now() - t);
+      if (!ch || performance.now() - S.t0 > ADVCARD.most) { S.phase = 'out'; S.t = 0; ADVCARD.last = { ms: Math.round(performance.now() - S.t0), slice: Math.round(S.long) }; fb(now, dt); }
       advCardDraw(1, S);
       return;
     }

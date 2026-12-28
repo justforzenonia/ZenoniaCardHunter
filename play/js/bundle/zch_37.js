@@ -1958,6 +1958,7 @@ function lagGpuProbe() {
   LAGP.g.drawImage(cv, cv.width >> 1, cv.height >> 1, 1, 1, 0, 0, 1, 1); LAGP.g.getImageData(0, 0, 1, 1);
   return performance.now() - t;
 }
+const lagFxName = f => (f.vfx ? String(f.vfx) : f.puzFall ? 'puzzle' : f.seq ? 'sheet' : Object.keys(f).find(k => !/^(x|y|t|dur|owner)$/.test(k)) || '?').slice(0, 22);
 function lagProbe() {
   const now = performance.now(), G = window.GAME;
   if (!LAG.on || !LAG.drew || document.hidden || now - LAGP.at < LAGP.every || !G || G.scene === 'title') return;
@@ -1967,6 +1968,10 @@ function lagProbe() {
   if (w && G.scene !== 'hub') { let m = 0; for (const a of w.actors || []) if (a.kind === 'monster' && !a.dead) m++; E.mon = m; }
   const B = LAGP.bat; if (B) { E.chg = B.charging ? 1 : 0; E.lvl = Math.round(B.level * 100); }
   if (LAGP.pres) E.pr = LAGP.pres;
+  // (2026-12-27, after report DKM6AZ, which could not say whether the phone was hot or which card filled the screen: Android's own heat
+  // step (0 cool, 2 moderate, 3 severe), the effects step, a steady 30, and the effects alive with the busiest three)
+  if (typeof QL !== 'undefined') { if (QL.hot != null) E.heat = QL.hot; E.q = QL.lv; if (QL.steady) E.st = 1; }
+  if (w && w.fx && w.fx.length) { const c = {}; for (const f of w.fx) { const k = lagFxName(f); c[k] = (c[k] || 0) + 1; } E.fx = w.fx.length; E.top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x.join(':')).join(' '); }
   const L = LAGP.list; L.push(E);
   // (full: every second one of the older half goes, so a long session keeps its whole length, more thinly further back)
   // (2026-12-24: but a place's first three probes always stay, or a short visit to a slow area ends with none)

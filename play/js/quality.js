@@ -24,10 +24,30 @@ if (SET.fx == null) SET.fx = 'full';
 if (SET.autoFx == null) SET.autoFx = true;
 const qlBase = () => (SET.fx === 'low' ? 3 : SET.fx === 'medium' ? 1 : 0);
 function qlSet() { QL.lv = Math.min(QL.max, Math.max(qlBase(), SET.autoFx ? QL.auto : 0, QL.heat, QL.mode)); }
+// A STEADY 30 (2026-12-27, lag report DKM6AZ; BUILD IT): with the effects already light (step 2 or 3) that phone went on jumping between 20
+// and 45 frames a second for an hour. Under QLT.low for QLT.need ms of play the game draws 30 even ones instead, which also lets a hot
+// phone cool. After QLT.hold it tries 60 again; if that fails soon it goes back and waits twice as long, 8 minutes at most. Only with
+// AUTO EFFECTS on and FRAME RATE 60, and your setting itself never changes.
+const QLT = { low: 45, need: 20000, soon: 6000, win: 2000, hold0: 60000, hold: 60000, max: 480000, bad: 0, n: 0, t0: 0, since: 0, freed: -1e9 };
+function qlSteadyOff() { QL.steady = false; QLT.bad = QLT.n = 0; QLT.hold = QLT.hold0; QLT.freed = -1e9; }
+// true: steady now (AUTO EFFECTS leaves its steps as they are meanwhile)
+function qlSteady(now, gap) {
+  const S = QLT;
+  if (QL.steady) { if (now - S.since > S.hold) { QL.steady = false; S.freed = now; S.bad = S.n = 0; } return QL.steady; }
+  if (!S.n) S.t0 = now - gap;
+  S.n++; const ms = now - S.t0; if (ms < S.win) return false;
+  const fps = S.n / ms * 1000, trying = now - S.freed < S.hold0; S.n = 0;
+  if (!trying && S.freed > 0) { S.hold = S.hold0; S.freed = -1e9; }
+  S.bad = fps < S.low && QL.lv >= 2 ? S.bad + ms : Math.max(0, S.bad - ms);
+  if (S.bad >= (trying ? S.soon : S.need)) { if (trying) S.hold = Math.min(S.max, S.hold * 2); QL.steady = true; S.since = now; S.bad = 0; }
+  return QL.steady;
+}
 // one played frame: how long since the one before (menus, loading and a hidden page do not count)
 function qlFrame(now) {
   const G = window.GAME, gap = now - QL.last; QL.last = now;
-  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; return; }
+  if (!SET.autoFx || SET.fps === 30) qlSteadyOff();
+  if (!SET.autoFx || !G || G.menu || document.hidden || !G.world || (G.scene !== 'world' && G.scene !== 'arena') || !(gap > 0 && gap < 1500)) { QL.n = QL.late = 0; QLT.n = 0; return; }
+  if (qlSteady(now, gap)) { QL.n = QL.late = 0; return; }
   const want = SET.fps === 30 ? 33.4 : 16.7;
   { const b = QLK.ms; QLK.ms += gap; if (b < QLK.keep && QLK.ms >= QLK.keep && QLK.worst < QLK.from) qlKeep(); }
   if (!QL.n) QL.t0 = now - gap;
@@ -46,7 +66,7 @@ function qlFrame(now) {
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { qlFrame(performance.now()); return ef(...a); }; }
 // (0 cool .. 3 and more hot: Android's own thermal steps, 2 = moderate, 3 = severe)
-window.zchHeat = n => { QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
+window.zchHeat = n => { QL.hot = n; QL.heat = n >= 3 ? 2 : n >= 2 ? 1 : 0; qlSet(); };
 // ---- what each step leaves out
 {
   const skip = (at, fn) => function (...a) { return QL.lv >= at ? undefined : fn.apply(this, a); };

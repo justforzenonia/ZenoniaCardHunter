@@ -25,6 +25,9 @@ const LVB = {
     armoury: ['Royal arms', 'always on: +10% attack'],
     thanks: ['Warm fuzzies', 'always on: +5% attack, +5% health and +5 critical chance'],
   },
+  // (what a card's own bonus adds on top of the goal: the Star's 1% a point of Ascension, to +50%. This file sets the power afresh, so
+  // starmoon.js's own line was lost, 2026-12-27)
+  extra: { star: () => 1 + Math.min(50, (window.GAME && GAME.profile && GAME.profile.asc && GAME.profile.asc.lv) || 0) / 100 },
   ref: 0,
 };
 // the old wake level a step at real level L reaches: 1 -> 1, 2 -> 3, 3 -> 5, 4 -> 7, then L + 5 (5 -> 10: the tendrils and the finales)
@@ -56,7 +59,7 @@ function LVB_S(th, E) {
     if (!s) return s;
     s.hlvShown = L; s.hlv = E;
     const cycle = s.cd + (th === 'armoury' && typeof IVG === 'object' ? IVG.openMs(L) : 0);
-    s.power = Math.max(1, Math.round(lvbRef() * (LVB.dps[th] || 2) * LVB.grow(L) * cycle / 1000 / LVB_S(th, E)));
+    s.power = Math.max(1, Math.round(lvbRef() * (LVB.dps[th] || 2) * LVB.grow(L) * (LVB.extra[th] ? LVB.extra[th]() : 1) * cycle / 1000 / LVB_S(th, E)));
     return s;
   };
 }

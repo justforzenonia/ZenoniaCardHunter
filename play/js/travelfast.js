@@ -130,6 +130,6 @@ function tfWarmDeck(game) {
   const fb = frameBody;
   frameBody = (now, dt) => {
     const S = typeof ADVCARD !== 'undefined' && ADVCARD.s, was = S && S.phase; fb(now, dt);
-    if (was === 'build' && ADVCARD.s === S && S.phase === 'out') { tfWarmDeck(GAME); advCardDraw(1, S); }
+    if ((was === 'build' || was === 'paint') && ADVCARD.s === S && S.phase === 'out') { tfWarmDeck(GAME); advCardDraw(1, S); }
   };
 }

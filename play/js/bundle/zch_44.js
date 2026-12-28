@@ -249,8 +249,9 @@ function nfHitFeel(N, w, me, o, x, y) {
 function nfFace(me, pad) { if (pad && (pad.mx || pad.my)) me.dir = pad.mx ? (pad.mx > 0 ? 1 : 3) : (pad.my > 0 ? 2 : 0); }
 function nfIdle(P, me, N) { P.st = 'free'; P.endRt = nfShown(N); me.state = 'free'; setAnim(me, 'idle', true); }
 function nfSwing(N, w, P, me, name) {   // (combat.js startSwing: turn to a foe close by)
-  let best = null, bd = AIM_RANGE;
-  for (const o of enemiesOf(w, me)) { if (o.state === 'down') continue; const d = Math.hypot(o.x - me.x, (o.y - me.y) * 1.4); if (d < bd) { bd = d; best = o; } }
+  let best = null, bd = AIM_RANGE; const lock = lonPick(w, me);   // (lockon.js, as the host will)
+  if (lock !== undefined) { best = lock; lonTake(me, lock); }
+  else for (const o of enemiesOf(w, me)) { if (o.state === 'down') continue; const d = Math.hypot(o.x - me.x, (o.y - me.y) * 1.4); if (d < bd) { bd = d; best = o; } }
   if (best) me.dir = dirTo(best.x - me.x, best.y - me.y);
   P.st = 'swing'; P.queued = false; P.hit = new Set(); P.shot = false; me.state = 'attack'; me.running = false; setAnim(me, name); me.t = 0;
   if (me.style !== 'mage' && me.style !== 'archer') nfSound('swing', name === 'atk3');
@@ -316,7 +317,7 @@ function netPredStep(game, dt) {
   if (P.on) { P.x = me.x; P.y = me.y; const o = nfOff(me); if (o) { me.x += o[0]; me.y += o[1]; } me._lx = me.x; me._ly = me.y; } else { me.x = x0; me.y = y0; }
 }
 function nfFree(N, w, P, me, pad, dt, M, S) {   // (combat.js playerFree)
-  me.state = 'free';
+  me.state = 'free'; lonPad(me, pad);
   if (pad && pad.layer && !(me.transcend > 0) && !((M.layerCd || 0) > 0) && !(me.hushT > 0)) { nfCast(N, w, P, me); return; }
   if (pad && pad.block && !me.gBroken) { P.st = 'block'; me.state = 'block'; me.blockT = 0; me.running = false; setAnim(me, 'idle', true); return; }
   if (pad) for (let i = 0; i < 3; i++) if (pad.spell[i]) { const sp = nfCastable(N, P, me, M, S, i); if (sp) { nfFace(me, pad); nfCast(N, w, P, me, sp, i); return; } }
@@ -330,6 +331,8 @@ function nfFree(N, w, P, me, pad, dt, M, S) {   // (combat.js playerFree)
 function nfSwinging(N, w, P, me, pad, dt, M, S) {   // (combat.js 'attack' and meleeHits)
   const len = animLen(me), k = me.t / Math.max(1, len);
   if (k < 0.6) netPredMove(w, me, DV[me.dir][0] * LUNGE * dt / 1000, DV[me.dir][1] * LUNGE * dt / 1000);
+  if (me.lockGo > 0) lonStep(w, me, dt, len, netPredMove);
+  lonPad(me, pad);
   if (k >= 0.25 && k <= 0.72) {
     if (me.style === 'mage' || me.style === 'archer') { if (!P.shot) { P.shot = true; nfShoot(N, w, P, me); } }
     else {

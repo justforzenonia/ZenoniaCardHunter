@@ -5738,6 +5738,14 @@ if (REMIND.P) {
 //   outdoor world to go back to.
 // Loaded last (boot.js), so it wraps every other travelTo and frameBody.
 const TFAST = { on: true, inMs: 140, outMs: 260, slice: 40, most: 4000, s: null, keep: false, log: [] };
+// SLOW PHONES PAINT IT ALL FIRST (2026-12-28, lag report MV974L, the user: "BUILD IT: 1 and 2"). A TECNO crawled at 1 to 4 frames a second for 50 s after
+// an arrival, then ran again at once. Only the view was painted behind the cover; the ground beside it followed in small steps while you played, a
+// quarter second apart on a slow phone. On a phone at the lightest effects the cover now stays until that ground is done too, TFSLOW.ahead ms more
+// at most, and the maps are drawn by the processor from the start (world.js BG_JOB.cpu).
+const TFSLOW = { on: true, ahead: 2500, test: null };
+const tfSlow = () => TFSLOW.test != null ? TFSLOW.test : TFSLOW.on && typeof TOUCH !== 'undefined' && TOUCH.on && typeof QL !== 'undefined' && (QL.auto >= 3 || QLK.from >= 3);
+// (a new place: how slow the last one ran does not say how far ahead to paint here)
+function tfSlowStart() { if (tfSlow()) { BG_JOB.cpu = true; BG_JOB.lag = 16; } }
 // the outdoor world to travel in, or null: a new one is needed
 function tfWorld(game) {
   if (!TFAST.on || (game.scene !== 'world' && game.scene !== 'hub') || (game.net && game.net.role === 'guest')) return null;
@@ -5767,7 +5775,11 @@ function tfHome(game, W) {
   const base = GAME.goTown;
   // (2026-12-27, lag report JEAW4Y, the user: "BUILD IT": 0.7-1.1 s of standing still on every way home out of the Abyss Tower, a raid or the hub, and into a
   // raid room. They ask with { keep: true }: teleportHome, goAdventure, orOpenRoom. A new hero, a Regression and the like do not ask, and get a new world.)
-  GAME.goTown = function (from, o, ...a) { const W = (TFAST.keep || (o && o.keep)) && from === 'home' ? tfWorld(this) : null; if (W) { tfHome(this, W); return; } return base.call(this, from, o, ...a); };
+  GAME.goTown = function (from, o, ...a) { const W = (TFAST.keep || (o && o.keep)) && from === 'home' ? tfWorld(this) : null; if (!W) return base.call(this, from, o, ...a);
+    tfHome(this, W);
+    // (home out of the tower or a raid with the ground there gone: a slow phone gets the cover instead of standing still)
+    if (tfSlow() && !TFAST.s && !(typeof ADVCARD !== 'undefined' && ADVCARD.s) && !this.net && tfNext(W)) { tfSlowStart(); TFAST.s = { phase: 'paint', guest: true, t: 0, t0: performance.now(), longest: 0, goMs: 0, w: W, place: 'HEARTHVALE' }; }
+  };
 }
 {
   const base = travelTo;
@@ -5809,19 +5821,20 @@ function tfCover(k, S) {
       quiet(); const t = performance.now(); if (g.menu) g.closeMenu();
       try { TFAST.go(g, S.dest); } catch (e) { TFAST.s = null; throw e; }
       const R = REGIONS[g.world.region]; S.place = String(g.world.name || '').replace(/^.*· /, '').replace(/ \(.*$/, '').toUpperCase() || (R && R.town ? 'HEARTHVALE' : '');
-      S.kept = g.world === S.w || S.w.door != null; S.goMs = performance.now() - t; S.phase = 'paint'; S.t = 0; S.t0 = performance.now(); S.longest = 0; tfCover(1, S); return;
+      S.kept = g.world === S.w || S.w.door != null; S.goMs = performance.now() - t; S.phase = 'paint'; S.t = 0; S.t0 = performance.now(); S.longest = 0; tfSlowStart(); tfCover(1, S); return;
     }
     if (S.phase === 'paint') {
       quiet(); const t = performance.now(), w = g.world;
       if (g.scene !== 'world' || !w || !w.player) { TFAST.s = null; return fb(now, dt); }
       if (g.net && g.net.role === 'host') netHostTick(g, w, dt); else if (g.net && g.net.role === 'guest') netGuestFrame(g, dt);   // (friends stay connected)
-      let ch; while (performance.now() - t < TFAST.slice && (ch = tfNext(w))) if (!bgJobRun(w.bg, ch, Math.max(1, TFAST.slice - (performance.now() - t)))) break;
+      const more = () => { S.seen = S.seen || performance.now(); return tfSlow() && performance.now() - S.seen < TFSLOW.ahead ? advCardAhead(w) : null; };
+      let ch; while (performance.now() - t < TFAST.slice && (ch = tfNext(w) || more())) if (!bgJobRun(w.bg, ch, Math.max(1, TFAST.slice - (performance.now() - t)))) break;
       S.longest = Math.max(S.longest, performance.now() - t); tfCover(1, S);
-      if (!tfNext(w) || performance.now() - S.t0 > TFAST.most) S.phase = 'show'; return;
+      if (!(tfNext(w) || more()) || performance.now() - S.t0 > TFAST.most + (tfSlow() ? TFSLOW.ahead : 0)) { S.ahead = S.seen ? performance.now() - S.seen : 0; S.phase = 'show'; } return;
     }
     if (S.phase === 'show') {   // (the first picture of the new place, still under the cover: its monsters and first drawings are made here)
       quiet(); const t = performance.now(); fb(now, dt); tfCover(1, S); S.show = performance.now() - t; S.phase = 'out'; S.t = 0;
-      TFAST.log.push({ go: Math.round(S.goMs), paint: Math.round(t - S.t0), slice: Math.round(S.longest), show: Math.round(S.show) }); if (TFAST.log.length > 20) TFAST.log.shift(); return;
+      TFAST.log.push({ go: Math.round(S.goMs), paint: Math.round(t - S.t0), ahead: Math.round(S.ahead || 0), slice: Math.round(S.longest), show: Math.round(S.show) }); if (TFAST.log.length > 20) TFAST.log.shift(); return;
     }
     fb(now, dt); S.t += Math.min(dt, 50);
     if (S.t >= TFAST.outMs || g.scene !== 'world') { TFAST.s = null; return; }

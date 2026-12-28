@@ -2,7 +2,7 @@
 // MAGIC CIRCUITS: thin pixel traces, like a circuit board, for One Man Army's field (onemanarmy.js).
 // (This file was the LAYERED x4's cut-in: black bars, a dimmed frozen fight, the words slamming in and FUSION BLADE. The user,
 // 2026-12-28: "remove that effect on x4 layer that zooms in and a sword comes down, remove the pause anf freezing effect"; the cards
-// drop on the foe in a stack instead, layerswords.js cardStack. The cut-in is kept in _scrapped/2026-12-28_layer_x4_cards.)
+// slash the foe instead, layerslash.js. The cut-in is kept in _scrapped/2026-12-28_layer_x4_cards.)
 const LF = { violet: '#b884ff' };
 // ---- the circuits: straight pixel runs that turn sideways and back out, like a circuit board
 function lfTrace(r, x, y, dx, dy, total, col) {

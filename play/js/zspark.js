@@ -30,7 +30,7 @@ const zsHead = a => a.y - (a.z || 0) - (a.h || 26) * (a.scale || 1) - (a.boss ? 
 const zsLive = a => !!a && !a.dead && !a.dying && !a.remove && a.hp > 0.5;
 
 // ---- the fight side
-function zsHit(world, att, def, dmg, cx) {   // (combat.js dealDamage, for every blow that lands)
+function zsHit(world, att, def, dmg, cx, cut = 1) {   // (combat.js dealDamage, for every blow that lands)
   const h = critHero(att); if (!h || h === def || !(dmg > 0) || (def.team === h.team && !def.duelLive) || def.animalBody) return;
   if (h.zs && h.zs.w !== world) { ZS_OPEN.delete(h.zs); zsLeave(h); }
   const own = att === h, k = cx > 2 && h.transcend > 0 ? 2 : cx > 1 ? 1 : 0; if (!own && !(h.zs && h.zs.c)) return;   // (only the hero's own blow starts a chain and keeps it going)
@@ -38,9 +38,9 @@ function zsHit(world, att, def, dmg, cx) {   // (combat.js dealDamage, for every
   const C = Z.c || (Z.c = { id: ++Z.id, n: [0, 0, 0], win: -1, at: -1e9, last: 0, left: 0, held: 0, sum: 0, hits: 0, foes: new Map(), main: null, extra: 0, over: 0, zs: 1 });
   if (typeof skMods === 'function' && (!h.skm || Z.t - (Z.skAt ?? -1e9) > 500)) { Z.skAt = Z.t; h.skm = skMods(world, h); } const S = skOf(h);
   if (own) { C.left = S.end; C.held = 0; }
-  C.sum += dmg; C.hits++;
+  C.sum += dmg; C.hits += cut;
   let F = C.foes.get(def); if (!F) C.foes.set(def, F = { q: [], sum: 0, hits: 0, sp: false, at: 0 });
-  F.sum += dmg; F.hits++; F.at = Z.t; F.q = F.q.filter(q => Z.t - q[0] < ZSP.gap); F.q.push([Z.t, k]); if (typeof gdOn === 'function' && gdOn(h, 'gcuts')) F.q.push([Z.t, k]);
+  F.sum += dmg; F.hits += cut; F.at = Z.t; F.q = F.q.filter(q => Z.t - q[0] < ZSP.gap); F.q.push([Z.t, k]); if (typeof gdOn === 'function' && gdOn(h, 'gcuts')) F.q.push([Z.t, k]);
   if (att.pet) { F.dog = true; if (S.bite && Math.random() < S.bite) F.q.push([Z.t, k], [Z.t, k]); }
   const burst = F.q.length >= ZSP.need; if (burst) F.sp = true;
   if (Z.t - C.at < ZSP.gap) {   // still the same burst: a better hit changes its colour
@@ -61,7 +61,7 @@ function zsMore(world, h, C, S) {
 const zsCuts = (C, S, k) => Math.round(ZSP.cuts[k] * S.cuts) + (C.extra || 0);
 // how much one foe takes, all in all: so many average hits it took in this chain
 function zsWorth(C, a, k, part, S = SK0) {
-  const F = C.foes.get(a), avg = F && F.hits ? F.sum / F.hits : C.sum / Math.max(1, C.hits); const more = S.dmg * (part < 1 ? 1 : zsCuts(C, S, k) / ZSP.cuts[k] * (1 + S.more * (C.zs - 1))) * (F && F.dog ? 1 + S.mark : 1); let d = avg * ZSP.hits[k] * part * more;
+  const F = C.foes.get(a), avg = F && F.hits ? F.sum / Math.max(1, F.hits) : C.sum / Math.max(1, C.hits); const more = S.dmg * (part < 1 ? 1 : zsCuts(C, S, k) / ZSP.cuts[k] * (1 + S.more * (C.zs - 1))) * (F && F.dog ? 1 + S.mark : 1); let d = avg * ZSP.hits[k] * part * more;
   if (a.kind === 'monster' && (a.boss || a.miniBoss || a.heavy)) d = Math.min(d, (a.maxHp || 1) * ZSP.boss[k] * part * S.cap * Math.min(a.oraidBoss || a.raidBoss ? 1.2 : 1.6, 1 + Math.max(0, more - 1) * 0.5));   // (a stronger finisher lifts a boss's limit too, half as fast)
   return Math.max(1, Math.round(d));
 }
@@ -177,7 +177,7 @@ const ZS_METAL = [
 const ZS_ART = {};
 function zsArt(k, L) {
   const key = k < 2 ? k : L.halo + L.body, had = ZS_ART[key]; if (had) return had;
-  if (k > 1) for (const o in ZS_ART) if (o.length > 1) delete ZS_ART[o];   // (one Layer's at a time)
+  if (k > 1) { const had2 = Object.keys(ZS_ART).filter(o => o.length > 1); if (had2.length > 1) delete ZS_ART[had2[0]]; }   // (two Layers' at a time: yours and a rival's or friend's)
   const M = k < 2 ? ZS_METAL[k] : { top: '#ffffff', mid: L.inner, face: L.bloom, edge: L.body, line: L.halo, d: [zsMix(L.halo, '#000000', 0.55), zsMix(L.halo, '#000000', 0.15), zsMix(L.halo, L.body, 0.55)], cut: L.body, num: { bands: ['#ffffff', L.inner, L.inner, L.bloom, L.bloom, L.body], edge: L.halo } };
   const A = ZS_ART[key] = { M, cuts: new Map(), nums: new Map(), stack: [], bits: [], ...zsLetter(M) };
   if (k > 1) for (const [c, d] of [[L.bloom, 0.1], [L.body, 0.12], [L.body, 0.45]]) { const f = zsMix(c, L.halo, d); A.stack.push(zsLetter({ top: zsMix(f, '#ffffff', 0.25), mid: f, face: zsMix(f, L.halo, 0.2), edge: zsMix(f, L.halo, 0.45), line: L.halo, d: M.d }).full); }
@@ -265,7 +265,7 @@ function zsFind(world, id) { const N = window.GAME && GAME.net; if (N && N.role 
 function zsDraw(world, now) {
   const V = ZSV, p = world.player, v = p && p.zv, dt = Math.min(60, now - V.prev); V.prev = now; V.boxes = [];
   if (!v && !V.c) { if (V.cover.length) V.cover = []; if (V.fin.size) V.fin.clear(); return; }
-  const t = ctx.getTransform(), n = Math.max(1, Math.round(t.a)), L = heroLayer(p), roof = (62 * cv.height / VH - t.f) / t.d, still = zsStill();
+  const t = ctx.getTransform(), n = Math.max(1, Math.round(t.a)), L = heroLayer(p), roof = (62 * ctx.canvas.height / VH - t.f) / t.d, still = zsStill();
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
   try { zsDrawFin(world, v ? v.f : [], t, n, L, roof, still, now); zsDrawGauge(world, v ? v.c : 0, t, n, L, roof, still, now, dt); }
   catch (e) { if (!V.warned) { V.warned = true; V.err = String(e); console.warn('z spark', e); } } finally { ctx.restore(); }
@@ -282,7 +282,7 @@ function zsDrawGauge(world, c, t, n, L, roof, still, now, dt) {
   if (!(V.n[0] + V.n[1] + V.n[2])) return;
   const won = V.win >= 0, ez = Math.min(1, dt / 90), H = V.h; for (let i = 0; i < 3; i++) { const to = Math.min(1, V.n[i] / (V.full || ZSP.full)); H[i] += (to - H[i]) * ez; if (Math.abs(to - H[i]) < 0.01) H[i] = to; }
   // over the numbers that stand on this foe, never above the clock
-  let y = V.y - 65, x = V.x; const over = roof + 13 - y; if (over > 0) { y += over; const at = (t.a * x + t.e) / cv.width, h = world.player; if (!V.side) V.side = at > 0.6 ? -1 : at < 0.4 ? 1 : x < h.x ? -1 : 1; x += V.side * Math.min(50, over * 2.4); } else V.side = 0;
+  let y = V.y - 65, x = V.x; const over = roof + 13 - y; if (over > 0) { y += over; const at = (t.a * x + t.e) / ctx.canvas.width, h = world.player; if (!V.side) V.side = at > 0.6 ? -1 : at < 0.4 ? 1 : x < h.x ? -1 : 1; x += V.side * Math.min(50, over * 2.4); } else V.side = 0;
   const rk = [0, 1, 2].filter(i => H[i] > 0).sort((a, b) => (Math.abs(H[a] - H[b]) < 0.05 ? V.at[b] - V.at[a] : H[b] - H[a])), hi = won ? V.win : rk[0] || 0, low = [], A = zsArt(hi, L); let h = H[hi];
   if (!won) for (const i of rk.slice(1)) { h = Math.min(H[i], h - 0.07); if (h > 0) low.push([zsArt(i, L), h]); }
   const kw = won ? V.win : V.last, word = won && V.extra ? `+${V.extra} CUTS` : zsWords[kw === 1 && over > 0 ? 0 : kw], wp = zsNum(zsArt(kw, L), word), ww = wp.width * n / t.a / 2;

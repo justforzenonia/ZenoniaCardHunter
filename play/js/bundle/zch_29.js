@@ -6,7 +6,7 @@
 // controls over the game, which press the very keys a keyboard would (core.js keys/pressed), so every system just works:
 //   in the world    a joystick on the left to move; on the right ATTACK, DASH, BLOCK (held), LAYER, the three spells and TALK
 //                   (Enter). Block and Layer hide until they are unlocked (unlocks.js). The buttons follow rebound keys (settings.js).
-//   on the left     BAG (Tab), MAP (M), MEALS (B) and MORE: partner, pets, log, titles, workshop, sets, tower, season, the hub
+//   on the left     BAG (Tab), MAP (M), TOWER (U), MEALS (B) and MORE: partner, pets, log, titles, workshop, sets, season, the hub
 //   top right       MENU (Esc) and full screen
 //   in menus        the joystick moves the choice, OK (Enter) and BACK (Esc); a tap on the screen clicks, as the mouse does
 // Held sideways the game fills the screen; held upright a card asks you to turn the device. On a tablet the controls grow with
@@ -352,7 +352,8 @@ function touchOn() {
     // (152 px tall from the bottom) fit one above the other. Settings TOUCH BUTTONS (small, normal, large) applies, within that cap.
     const sb = sbProbe.offsetHeight || 0, top0 = Math.max(0, cv.getBoundingClientRect().top);
     let z = Math.max(0.6, Math.min(1.6, Math.min(innerWidth, innerHeight) / 390)) * ((typeof SET !== 'undefined' && SET.tsize) || 1);
-    z = Math.max(0.6, Math.min(z, (innerHeight - top0 - sb) / (238 + 152 + 6)));
+    // (2026-12-28: TOWER stands between the map and the meals, the user: "give tower it on tab on the side": the column ends 257 px down now, and the pad's own picture 138 up)
+    z = Math.max(0.6, Math.min(z, (innerHeight - top0 - sb) / (257 + 145)));
     tc.style.zoom = String(z); tc.style.setProperty('--ct', (cv.getBoundingClientRect().top / z) + 'px');
     tc.style.setProperty('--sb', (sb / z) + 'px');
     // (E13: the hint floor in game y: 16 page px above the screen's bottom edge plus its safe inset, less any band below the game)
@@ -415,8 +416,8 @@ function touchOn() {
     // (2026-12-24, the user: "have the option to move the potion button around or get rid of it with a small x": below, tPotion)
     potion: btn('potion', '', R(240, 158, 42)),
     menu: btn('menu', '☰', { top: 'var(--tby, 8px)', left: 'var(--tbx, 200px)', width: 'var(--tbw, 36px)', height: 'var(--tbh, 30px)', fontSize: 'var(--tbf, 14px)', boxSizing: 'border-box' }, { sq: true, tap: true }),
-    bag: btn('bag', '', L(94), { sq: true, tap: true }), map: btn('map', '', L(129), { sq: true, tap: true }),
-    meal: btn('meal', '', L(164), { sq: true, tap: true }), more: null,
+    bag: btn('bag', '', L(94), { sq: true, tap: true }), map: btn('map', '', L(128), { sq: true, tap: true }),
+    meal: btn('meal', '', L(162), { sq: true, tap: true }), more: null,
   };
   // LIST2 item 14 (2026-11-28): the spell buttons read Q / E / R, which mean nothing on a phone. Each now shows the HUD's own slot for
   // that card (its monster picture, element glow, rank ring, MP cost and cooldown sweep: hud.js skillSlot), copied from the screen
@@ -467,10 +468,13 @@ function touchOn() {
   addEventListener('resize', () => setTimeout(tPotion.place, 60)); tPotion.place();
   // MORE: the screens that have a pill or a key of their own
   const more = document.createElement('div'); Object.assign(more.style, { position: 'absolute', left: 'calc(max(8px, env(safe-area-inset-left)) + 58px)', top: 'calc(var(--ct, 0px) + 94px)', display: 'none', gap: '6px', flexWrap: 'wrap', width: '294px', pointerEvents: 'auto' }); tc.appendChild(more);
-  ui.more = btn('moreBtn', 'MORE', TX(199), { sq: true });
+  ui.more = btn('moreBtn', 'MORE', { ...TX(227), height: '26px' }, { sq: true });
+  ui.tower = btn('tower', 'TOWER', { ...TX(162), height: '26px' }, { sq: true, tap: true });   // (the Abyss Tower, out of MORE into a place of its own, "inbetween map and food tab")
+  // (locked: the meals and MORE close the gap. Where the tower can't be entered, a house or a cave, it stays in its place and fades)
+  const tCol = on => { if (tc._tow === on) return; tc._tow = on; const at = (b, y) => { b.style.top = `calc(var(--ct, 0px) + ${y}px)`; }; at(ui.meal, on ? 193 : 162); at(ui.more, on ? 227 : 196); };
   ui.more.addEventListener('pointerdown', () => { more.style.display = more.style.display === 'none' ? 'flex' : 'none'; });
   const moreBtns = {};   // (a locked system's button hides, as BLOCK and LAYER do: unlocks.js)
-  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['tower', 'TOWER'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE'], ['potShow', 'POTION'], ['beltShow', 'ITEM SLOT']]) {
+  for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE'], ['potShow', 'POTION'], ['beltShow', 'ITEM SLOT']]) {
     // (36 px tall, was 30: improvement list E9. CHAT and EMOTE, online co-op only, open the quick-chat and emote wheels: E7, 2026-11-27)
     const b = btn(id, label, { position: 'relative', width: '68px', height: '36px', fontSize: '10px' }, { sq: true, tap: true }); more.appendChild(b);
     b.addEventListener('pointerup', () => { more.style.display = 'none'; });
@@ -558,10 +562,11 @@ function touchOn() {
     show(ui.talk, play && G.scene === 'world');
     if (ui.talk._calm !== calm) { ui.talk._calm = calm; Object.assign(ui.talk.style, calm ? R(22, 24, 84) : R(90, 158, 50)); ui.talk.style.fontSize = calm ? '15px' : ''; }   // (in town TALK sits where ATTACK is, big, under the thumb)
     for (const id of ['bag', 'map', 'meal', 'more']) show(ui[id], play && (G.scene === 'world' || (id === 'bag' && typeof zhBagOn === 'function' && zhBagOn())));   // (BAG in the Training Hall too, 2026-12-28)
+    const towOn = open('tower'), towHere = !!(w && w.overworld && !w.interior && !w.cave && !w.rift); if (play) tCol(towOn); show(ui.tower, !!(play && G.scene === 'world' && towOn));   // (towHere: where its key works, main.js KeyU)
     // (2026-12-01, the user picked "fade in fights" for the buttons down the left: in a fight or on the move they fade to about a
     // third, still tappable, and come back after a moment standing still: hud.js sideFadeAlpha)
     { const fa = typeof sideFadeAlpha === 'function' && play && G.scene === 'world' ? Math.max(0.35, sideFadeAlpha()) : 1, o = fa > 0.99 ? '' : fa.toFixed(2);
-      for (const id of ['bag', 'map', 'meal', 'more']) if (ui[id] && ui[id].style.opacity !== o) ui[id].style.opacity = o; }
+      for (const id of ['bag', 'map', 'meal', 'more', 'tower']) { const v = id === 'tower' && !towHere ? '0.35' : o; if (ui[id] && ui[id].style.opacity !== v) ui[id].style.opacity = v; } }
     // the radar (radar.js loads after this file) and the item belt keep clear of the left column: checked every 20 frames
     tc._n = (tc._n || 0) + 1;
     if (play && (G.scene === 'world' || ui.bag._shown) && tc._n % 20 === 1) {
@@ -573,7 +578,7 @@ function touchOn() {
       if (typeof BELT !== 'undefined') BELT.x = radarX() + 32 + 6;
     }
     if (!(play && G.scene === 'world')) setMore('none');
-    for (const [id, uid] of [['log', 'log'], ['titles', 'log'], ['workshop', 'workshop'], ['sets', 'sets'], ['tower', 'tower'], ['season', 'season']]) if (moreBtns[id]) show(moreBtns[id], open(uid));
+    for (const [id, uid] of [['log', 'log'], ['titles', 'log'], ['workshop', 'workshop'], ['sets', 'sets'], ['season', 'season']]) if (moreBtns[id]) show(moreBtns[id], open(uid));
     { const net = !!(G && G.net) && !(typeof coopOn === 'function' && coopOn(G)); show(moreBtns.chat, net); show(moreBtns.emote, net); }
     // (the POTION button: in a fight in the world while the bag holds a potion, looked up every 20 frames; E7)
     if (tc._n % 20 === 1) tc._pot = !!(play && G.scene === 'world' && !calm && typeof quickPotion === 'function' && quickPotion(pr));

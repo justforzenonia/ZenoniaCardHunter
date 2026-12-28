@@ -1958,14 +1958,36 @@ function lagGpuProbe() {
   LAGP.g.drawImage(cv, cv.width >> 1, cv.height >> 1, 1, 1, 0, 0, 1, 1); LAGP.g.getImageData(0, 0, 1, 1);
   return performance.now() - t;
 }
+// (2026-12-28, after report MV974L, which could not say whether the game or the phone was slow, nor what went on: LAGA.at = when you last
+// arrived by a trip or a door, LAGA.zn = when the zone's name changed; lagGround = pieces of ground near you not painted yet; lagBare = the
+// graphics chip on a small picture of its own, with nothing of the game in it: slow there too means the phone itself)
+const LAGA = { at: 0, zn: 0, w: null, x: 0, zone: '', g: null };
+function lagWhere(now) {
+  const w = window.GAME && GAME.world, p = w && w.player; if (!p) return;
+  if (w !== LAGA.w || Math.abs(p.x - LAGA.x) > 600) LAGA.at = now;
+  if (LAG.zone !== LAGA.zone) { LAGA.zone = LAG.zone; LAGA.zn = now; }
+  LAGA.w = w; LAGA.x = p.x;
+}
+function lagGround() {
+  const w = window.GAME && GAME.world, bg = w && w.bg; if (!w || !w.overworld || !bg || !bg.lazy || !bg.chunks || !w.player) return -1;
+  const far = BG_CHUNK * 3; let n = 0; for (const c of bg.chunks) if (!c.c && c.x < w.player.x + far && c.x + c.w > w.player.x - far) n++;
+  return n;
+}
+function lagBare() {
+  if (!LAGP.g) return -1;
+  if (!LAGA.g) { const c = document.createElement('canvas'); c.width = c.height = 256; LAGA.g = c.getContext('2d'); }
+  const g = LAGA.g, t = performance.now(); for (let i = 0; i < 12; i++) { g.fillStyle = i % 2 ? '#203040' : '#405060'; g.fillRect(i, i, 240, 240); }
+  LAGP.g.drawImage(g.canvas, 128, 128, 1, 1, 0, 0, 1, 1); LAGP.g.getImageData(0, 0, 1, 1); return performance.now() - t;
+}
 const lagFxName = f => (f.vfx ? String(f.vfx) : f.puzFall ? 'puzzle' : f.seq ? 'sheet' : Object.keys(f).find(k => !/^(x|y|t|dur|owner)$/.test(k)) || '?').slice(0, 22);
 function lagProbe() {
   const now = performance.now(), G = window.GAME;
   if (!LAG.on || !LAG.drew || document.hidden || now - LAGP.at < LAGP.every || !G || G.scene === 'title') return;
   LAGP.at = now;
-  const cpu = lagCpuBench(), gpu = lagGpuProbe(); LAGP.skip = true;
+  const cpu = lagCpuBench(), gpu = lagGpuProbe(), bare = lagBare(); LAGP.skip = true;
   const w = G.world, E = { t: Math.round(now - LAG.t0), cpu: +cpu.toFixed(2), gpu: +gpu.toFixed(1), at: LAG.key, zone: LAG.zone, fps: LAG.sec.fps };
   if (w && G.scene !== 'hub') { let m = 0; for (const a of w.actors || []) if (a.kind === 'monster' && !a.dead) m++; E.mon = m; }
+  E.bare = +bare.toFixed(1); E.ar = Math.round((now - LAGA.at) / 1000); E.zn = Math.round((now - LAGA.zn) / 1000); E.gl = lagGround(); if (typeof softOn === 'function' && softOn()) E.soft = 1; E.up = Math.round(now / 1000);
   const B = LAGP.bat; if (B) { E.chg = B.charging ? 1 : 0; E.lvl = Math.round(B.level * 100); }
   if (LAGP.pres) E.pr = LAGP.pres;
   // (2026-12-27, after report DKM6AZ, which could not say whether the phone was hot or which card filled the screen: Android's own heat
@@ -1987,7 +2009,7 @@ function lagProbe() {
   frame = now => {
     if (!LAG.on) return base(now);
     const t = performance.now(); LAG.drew = false;
-    try { return base(now); } finally { try { lagAfter(now, performance.now() - t); lagProbe(); } catch (e) {} }
+    try { return base(now); } finally { try { lagAfter(now, performance.now() - t); lagWhere(performance.now()); lagProbe(); } catch (e) {} }
   };
 }
 { const ef = endFrameInput; endFrameInput = (...a) => { LAG.drew = true; return ef(...a); }; }
@@ -2133,6 +2155,8 @@ function lagReport() {
   // (2026-11-30, after report YUF3UZ: the ground painter's steps of each kind, world.js BG_TUNE: [size now, steps, slowest ms], so
   // a long idle job can be traced to the step behind it)
   try { if (typeof BG_TUNE !== 'undefined') { rep.bgTune = {}; for (const k in BG_TUNE.s) { const s = BG_TUNE.s[k]; rep.bgTune[k] = [s.n, s.steps, +s.worst.toFixed(1)]; } } } catch (e) {}
+  // (2026-12-28: the last arrivals behind a cover, travelfast.js and advcard.js: how long the ground took, and the part of it beside the view)
+  try { rep.sum.cover = { slow: tfSlow(), trips: TFAST.log.slice(-6), card: ADVCARD.last || null, cpu: BG_JOB.cpu, soft: SOFTW.n }; } catch (e) {}
   // (2026-11-30: the errors the rift guard caught in a raid, the tower or a rift (riftguard.js), so a player's black screen can be traced)
   try { const E = JSON.parse(localStorage.getItem('zch_rifterr') || '[]'); if (E.length) rep.riftErr = E; } catch (e) {}
   // (2026-12-23: what the connection did, netcare.js)
@@ -2393,7 +2417,7 @@ const TWORDS = { memo: new Map(), minK: 0.86, unlockW: 284, goalW: 304, titleW: 
     [/\bX opens\b/g, 'MORE ▸ LOG opens'],
     [/\bPress Z\b/g, 'Tap MORE ▸ WORKSHOP'],
     [/\bPress O\b/g, 'Tap MORE ▸ SETS'],
-    [/\bPress U\b/g, 'Tap MORE ▸ TOWER'],
+    [/\bPress U\b/g, 'Tap TOWER on the left'],
     [/\bPress Y\b/g, 'Tap MORE ▸ TITLES'],
     [/\bY opens your titles\b/g, 'MORE ▸ TITLES opens your titles'],
     [/\(H\)/g, '(MORE ▸ HUB)'],

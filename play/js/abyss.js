@@ -3,7 +3,7 @@
 // tower.js still runs the floors and towermix.js still plans who stands on them; here is everything round them:
 //   SHARDS     every foe leaves Abyssal Shards (AB.sh), more the higher you are; 2,500 become an Abyssal Jewel by themselves (pr.abyss = { sh, jw, merch })
 //   THE HALL   one calm dark stone hall in place of the lands' tinted fields, more golden after each merchant floor (assets/abyss, tools/make_abyss_halls.py)
-//   TWO DOORS  after a floor two gates of light open: each tells what is behind it, and you walk into the one you want (AUTO chooses by itself)
+//   TWO DOORS  after a floor two gates open: each tells what is behind it, and you walk into the one you want (AUTO chooses by itself)
 //   BLESSINGS  about one floor in four has the goddess statue once it is cleared: one blessing of two, for ten floors, three at once at most
 //   MERCHANTS  after every 50th floor, a floor with no fights: the goddess sells the gold level cards, the goldsmith the Goldspark set, for Jewels
 //   A CLEAN FLOOR (never hit) pays half as many shards again
@@ -223,6 +223,19 @@ MAIN_MENU_DRAW.abshop = (game, m, now) => {
 
 // ---- WHAT STANDS IN THE HALL, drawn from the run's state on every screen
 GODDESS_HUE.abyss = 0.755;
+// THE TOWER'S DOOR (2026-12-28, the user: "the regression door should only be used for the regression door change it to the normal base color", "new
+// tower door at the end"): the carved gate (object 260) in its own gold and brown, a dark doorway behind it. The white and gold one with the light in
+// it is the Regression's alone (regression.js rgDrawDoor). Each frame is made once and kept.
+const ABDR = { f: [], dark: '#140c04', deep: '#241808' };
+function abDoorPic(i) {
+  if (ABDR.f[i]) return ABDR.f[i]; const im = img(D.objects.img), B = D.objects.banks['260'], A = rgDoorArt(); if (!im || !im.width || !B || !A) return null;
+  const f = D.objects.frames[B.f[i]], [c, g] = invgCanvas(INVG_DW, INVG_DH);
+  for (const [x, y] of A.hole) { const e = Math.abs(x + 0.5 - INVG_DW / 2) / 14; g.fillStyle = e > 0.75 || (e > 0.45 && (x + y) % 2) ? ABDR.deep : ABDR.dark; g.fillRect(x, y, 1, 1); }
+  g.drawImage(im, f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]); return (ABDR.f[i] = c);
+}
+function abDrawDoor(x, y, open) {
+  const c = abDoorPic(open <= 0 ? 3 : Math.min(9, 5 + Math.floor(open * 4.99))); if (c) ctx.drawImage(c, Math.round(x - INVG_DW / 2), Math.round(y - INVG_DH));
+}
 function abDoorTag(d) {
   if (d.to === 'home') return [['GO HOME', '#ffe9c0', 8], ['your best stays', '#e0d8c8', 7]];
   if (d.to === 'merch') return [['MERCHANT FLOOR', '#ffd23f', 8.5], ['rest and shop', '#ffe9c0', 7]];
@@ -231,7 +244,7 @@ function abDoorTag(d) {
 }
 function abItems(w, now, items) {
   const Rf = w.rift, p = w.player, touch = typeof TOUCH !== 'undefined' && TOUCH.on, say = (k, s) => (abNearBy(w) === k ? [[`${touch ? 'TALK' : 'Enter'}: ${s}`, '#ffffff', 7.5]] : []);
-  if (Rf.doors) for (const d of Rf.doors) { const open = Math.min(1, (Rf.phT || 1e4) / 600); const dy = d.y || AB.doorY; items.push({ y: dy - 2, draw: () => { rgPool(d.x, dy + 6, 30, 8, 9); rgDrawDoor(d.x, dy, open, 1, 1, now); worldTagLate(w, abDoorTag(d), d.x, dy + 17); } }); }
+  if (Rf.doors) for (const d of Rf.doors) { const open = Math.min(1, (Rf.phT || 1e4) / 600); const dy = d.y || AB.doorY; items.push({ y: dy - 2, draw: () => { abDrawDoor(d.x, dy, open); worldTagLate(w, abDoorTag(d), d.x, dy + 17); } }); }
   const SA = Rf.sa || AB.shrineAt; if (Rf.sh) items.push({ y: SA.y, draw: () => { swShade(SA.x, SA.y - 2, 17, 6); swObj('039', 0, SA.x, SA.y, 0.62, Rf.sh === 1 ? 1 : 0.75); if (Rf.sh === 1) worldTagLate(w, [['A blessing waits', '#ffd23f', 8], ...say('shrine', 'choose')], SA.x, SA.y - 66); } });
   if (!Rf.m) return;
   const G = AB.npc.goddess, S = AB.npc.smith, Q = AB.npc.statue;

@@ -797,7 +797,7 @@ async function rankCall(path, body) {
 //               and Farming (2026-12-25, the user: "add farming level to ranking"): the Farm Level, pr.farmer.lv, board=farm
 //   HUNTERS     Invaders and Defenders, the invasion boards as before (invasion.js INV_BOARDS, /invboard/)
 // A score board's SHARE sends your number as it is now; SHARE AGAIN sends a newer one. ←→ (or Q / E) change the group, Tab the board.
-const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'combo', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book', 'farm'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
+const RK_GROUPS = [{ name: 'Journey', boards: ['journey'] }, { name: 'Power', boards: ['asc', 'tower', 'arena', 'combo', 'dummy', 'rdmg', 'rtime4'] }, { name: 'Collection', boards: ['book', 'farm'] }, { name: 'Hunters', boards: ['inv', 'def'] }];
 const rkBookTot = () => typeof mbookList === 'function' ? mbookList().length : 0;
 const rkBookPages = pr => typeof mbookList === 'function' && pr && pr.book ? mbookList().filter(sp => pr.book[sp]).length : 0;
 // THE THREE CARDS OF A DAMAGE RECORD (2026-12-25, the user: "for any damage in ranking can see the 3 cards they used to do that damage"):
@@ -825,7 +825,9 @@ const RK_BOARDS = {
   tower: { chip: 'Tower', sub: 'The highest Abyss Tower floor cleared', mine: pr => (pr.tower && pr.tower.best) || 0, fmt: n => `Floor ${n}`, need: 'Clear a floor of the Abyss Tower to join' },
   arena: { chip: 'Arena', sub: 'The best Ranked Arena points, against CPU rivals', mine: pr => pr.pvp ? Math.max(pr.pvp.best || 0, pr.pvp.rp || 0) : 0, fmt: n => `${n} RP`, need: 'Win a Ranked Arena match to join' },
   // (2026-12-25: the TOTAL DAMAGE counter's best, dmgfont.js comboBestTick)
-  combo: { chip: 'Combo', sub: 'The most damage in one combo, before a 3 second rest', mine: pr => pr.comboBest || 0, cards: pr => pr.comboCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Land a few hits in a row to join' },
+  combo: { chip: 'Combo', sub: 'The most damage in one combo, up to a 3 second rest', mine: pr => pr.comboBest || 0, cards: pr => pr.comboCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Land a few hits in a row to join' },
+  // (2026-12-28, the user: "add training dummy to its own ranking": the tower's ten second test, towerfit.js fitTick)
+  dummy: { chip: 'Dummy', sub: 'The most damage to the dummy in 10 seconds', mine: pr => pr.fitBest || 0, cards: pr => pr.fitCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Take the tower’s 10 second dummy test to join' },
   // (2026-12-22, raid update item 9: the online raid's two boards; rtime ranks the lowest time first, tools/serve.py SCORE_LOW)
   rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, cards: pr => pr.oraid && pr.oraid.dmgCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
   // (rtime4, 2026-12-23: the boss has four times the health, so its clear times are a board of their own; the old one is kept, unshown)
@@ -896,7 +898,7 @@ function rankIsMe(game, m, e, D, i) {
 function rankLoad(m, b) {
   const into = B => { if (b === 'journey') m.J = B; else m.S[b] = B; }, B = { state: 'load', top: [] }; into(B);
   const path = b === 'journey' ? `rank/journey?rid=${encodeURIComponent(rankRid())}` : `rank/score?board=${b}&rid=${encodeURIComponent(rankRid())}`;
-  rankCall(path).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err }); else Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
+  rankCall(path).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err === 'bad board' ? 'This board opens with the next server update' : r.err }); else Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
     .catch(() => Object.assign(B, { state: 'err', msg: 'The game server can’t be reached' }));
 }
 function rankShare(game, m) {
@@ -1235,7 +1237,8 @@ function drawRank(game, m, now) {
   rgBack(now);
   text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx + 1, 32, 'rgba(0,0,0,0.7)', 15); text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx, 31, '#ffd27a', 15);
   const sub = D && !D.online ? 'The game server can’t be reached: heroes played here' : K.sub;
-  text(sub, gx, 46, '#f0ecff', fitSize(sub, 250, 7.5, 7.5));
+  // (moved left when a long row of boards comes near it: seven in Power since the Dummy)
+  { const q = rankChips(m)[0], w = textW(sub, 7.5); text(sub, q ? Math.max(18 + w / 2, Math.min(gx, q.x - 6 - w / 2)) : gx, 46, '#f0ecff', 7.5); }
   // (the painted base, blended in, same day: "doesn't blend well"; BUILD IT to the mock-up: toned to the scene and lit blue from
   // the globe (rgToned), a shadow and a pool of the beam's light on the floor under it, a soft light spilling over its top)
   { const im = img('assets/rank_pedestal.png');

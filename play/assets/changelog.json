@@ -2,6 +2,40 @@
  "released": [
   {
    "date": "2026-12-28",
+   "build": "1.0.0-20261228100035",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Slow phones: the ground near you is finished before you arrive, so there is less to do while you play"
+    },
+    {
+     "kind": "changed",
+     "text": "When a phone can barely keep up, the world gets a little softer until it runs well again. Bars, buttons and menus stay sharp"
+    },
+    {
+     "kind": "changed",
+     "text": "The Card ×4 Layer is now a run of slashes: the better your cards, the more hits, up to 30 with SSS+ cards"
+    },
+    {
+     "kind": "new",
+     "text": "Find my floor: hit a training dummy for 10 seconds and the Abyss Tower tells you which floor to start on"
+    },
+    {
+     "kind": "new",
+     "text": "Training Dummy ranking: the most damage in 10 seconds, with the three cards used"
+    },
+    {
+     "kind": "new",
+     "text": "On phones the Abyss Tower has its own TOWER button, between the map and the food"
+    },
+    {
+     "kind": "changed",
+     "text": "The doors in the Abyss Tower have their own gold and brown look"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-28",
    "build": "1.0.0-20261228082746",
    "items": [
     {

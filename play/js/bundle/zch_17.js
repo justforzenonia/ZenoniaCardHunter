@@ -3386,7 +3386,7 @@ function foeGuardHit(world, att, def, opts) {
   if (dmg >= def.hp) return false;   // (a blow that would finish it goes through)
   def.hp -= dmg; if (typeof dmgTally === 'function') dmgTally(att, def, dmg); if (def.dummy && typeof dummyHit === 'function') dummyHit(world, def, dmg);   // (the training board counts it: training.js)
   const hx = def.x + f[0] * 10, hy = def.y - 12 + f[1] * 6;
-  def.fgSt -= opts.spell ? FOEGUARD.drain.spell : opts.launch > 0 || opts.bash ? FOEGUARD.drain.heavy : FOEGUARD.drain.melee;
+  def.fgSt -= (opts.spell ? FOEGUARD.drain.spell : opts.launch > 0 || opts.bash ? FOEGUARD.drain.heavy : FOEGUARD.drain.melee) * (opts.cut || 1);
   def.fgFlash = 140; def.vx = -tx / tl * 30; def.vy = -ty / tl * 30;
   if (def.fgSt <= 0) {   // GUARD BROKEN: it reels, and takes more until it recovers
     def.fgSt = 0; def.fgUp = 0; def.fgBroken = FOEGUARD.broken; def.fgCd = FOEGUARD.broken + rand(FOEGUARD.rest[0], FOEGUARD.rest[1]);

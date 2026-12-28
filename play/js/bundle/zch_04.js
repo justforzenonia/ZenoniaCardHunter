@@ -2653,7 +2653,7 @@ function drawActor(a, now, opts = {}) {
     if (tr) transcendAura(a, y, false);
     if (tr && a.lswords && typeof drawLayerSwords === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawLayerSwords(a, performance.now())); }   // (over trees and roofs: they fly)
     if (a.lpow && typeof drawLayerPower === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawLayerPower(a, performance.now())); }   // the transformation's power-up (layerswords.js)
-    if (a.cstack && typeof drawCardStack === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawCardStack(a)); }   // the x4 Layer's card stack (layerswords.js)
+    if (a.zl && typeof drawLayerSlash === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawLayerSlash(W, a)); }   // the x4 Layer's cuts (layerslash.js)
     if (a.shine && a.shine.n >= 6 && !tr) shineMotes(a, y, pn);
     if (a.chiT > 0) kiAura(a, y, false, pn);
     if (B.focus && a.dir !== 0) drawFocus(a, B, y, e);

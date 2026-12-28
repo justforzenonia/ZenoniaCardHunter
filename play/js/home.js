@@ -713,7 +713,7 @@ function drawDigBubble() {
   }
   text(word, x0 + (kw ? kw + 8 : 6), y0 + H / 2 + 0.3, '#ffd8b0', AS, 'left');
   ctx.restore();
-  const T = Q.T, k = (typeof RES === 'number' && RES > 0 ? RES : 1);
+  const T = Q.T, k = ctx.canvas.width / VW || 1;
   DIG.btn = { i: Q.i, x: (T.a * x0 + T.e) / k, y: (T.d * y0 + T.f) / k, w: W * T.a / k, h: H * T.d / k, at: performance.now() };
 }
 { const dw = drawWorld; drawWorld = (...a) => { DIG.pend = null; try { return dw(...a); } finally { try { drawDigBubble(); } catch (e) { DIG.pend = null; DIG.btn = null; } } }; }

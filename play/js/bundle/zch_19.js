@@ -135,7 +135,7 @@ function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js
   const big = word || f.said; if (big) n++;   // (2026-12-27, the user: "make damage pop out a bit more then the rest": DAMAGE and its number are one size bigger)
   while (n > 1 && im.width * n > (big ? DMGF.maxBig : DMGF.maxW) * t.a) n--;
   // (a tall foe near the top of the screen: its newest number stays under the clock, older ones above that are not drawn)
-  let Y = y; if (word || f.num) { const roof = (66 * cv.height / VH - t.f + im.height * n / 2) / t.d + (f.said ? DMGF.said : 0); if (Y < roof) { if (own.lift > 4) return true; Y = roof; } }
+  let Y = y; if (word || f.num) { const roof = (66 * ctx.canvas.height / VH - t.f + im.height * n / 2) / t.d + (f.said ? DMGF.said : 0); if (Y < roof) { if (own.lift > 4) return true; Y = roof; } }
   const fall = onZ ? 0 : dmgFall(f, own); if ((f.num || word) && typeof zsTaken === 'function' && zsTaken(x, Y + fall, im.width * n / t.a, im.height * n / t.d)) return true;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (life - f.t) / DMGF.fade));
   dmgPut(t, im, x, Y + fall, n); ctx.restore(); return true;

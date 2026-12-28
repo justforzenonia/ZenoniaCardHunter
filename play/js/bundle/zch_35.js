@@ -2225,7 +2225,7 @@ const ZX = {
     { head: 'FUSION IN THE LAYER', items: [
       ['Q / E / R', 'while transcended they pick spells instead of casting (they light up on the HUD); V again fires them all at once as one LAYERED skill, 1.8x as strong, and more for each extra card.'],
       ['HOLD V', 'with nothing picked, raises the GUARDIAN HALO from your fusion card: a ring that takes the next hit whole and answers with a lance of light, until its fuel is spent.'],
-      ['CARD ×4 LAYER', 'pick Q, E and R and the fusion card joins by itself: V fires all four, and the cards drop on the enemy in a stack, the fusion card last.'],
+      ['CARD ×4 LAYER', 'pick Q, E and R and the fusion card joins by itself: V fires all four, in a storm of slashes: the rarer the cards, the more hits, 30 with all SSS+.'],
       ['ONCE A LAYER', 'either way the fusion card works once per Layer. Make one by merging 2 or 3 cards at the Fusion Fountain.'],
       ['ONE MAN ARMY', 'a chance as you transcend (10%, up to 75% on Tab ▸ LAYER): a circuit field spreads over the ground where you stand, the cards of your fusion card circle its rim, and lances strike every foe inside from all sides. A third card lifts attack or defence.'] ] },
     { head: 'KI', items: [

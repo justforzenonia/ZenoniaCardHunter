@@ -668,7 +668,7 @@ function advCardDraw(k, S) {
       try { S.call.apply(g, S.a); } catch (e) { ADVCARD.s = null; throw e; } finally { ADVCARD.go = false; }
       // (2026-12-27, lag report DKM6AZ, BUILD IT: the view was painted in this same frame, 0.4 s of the 0.5-1 s the card stood still, and the ground
       // beside it just after, while you walked: one stop of 0.7 s. Both are painted now behind the card, a slice a frame, its lights moving)
-      if (typeof tfNext === 'function' && tfNext(g.world)) { S.phase = 'paint'; S.t0 = performance.now(); S.seen = 0; advCardDraw(1, S); return; }
+      if (typeof tfNext === 'function' && tfNext(g.world)) { S.phase = 'paint'; S.t0 = performance.now(); S.seen = 0; tfSlowStart(); advCardDraw(1, S); return; }
       S.phase = 'out'; S.t = 0;
       fb(now, dt);
       advCardDraw(1, S);
@@ -681,11 +681,11 @@ function advCardDraw(k, S) {
       if (g.net && g.net.role === 'host') netHostTick(g, w, dt);
       let ch = null;
       while (performance.now() - t < ADVCARD.slice) {
-        ch = tfNext(w); if (!ch) { S.seen = S.seen || performance.now(); ch = performance.now() - S.seen < ADVCARD.ahead ? advCardAhead(w) : null; }
+        ch = tfNext(w); if (!ch) { S.seen = S.seen || performance.now(); ch = performance.now() - S.seen < (tfSlow() ? TFSLOW.ahead : ADVCARD.ahead) ? advCardAhead(w) : null; }
         if (!ch || !bgJobRun(w.bg, ch, Math.max(1, ADVCARD.slice - (performance.now() - t)))) break;
       }
       S.t += Math.min(dt, 50); S.long = Math.max(S.long || 0, performance.now() - t);
-      if (!ch || performance.now() - S.t0 > ADVCARD.most) { S.phase = 'out'; S.t = 0; ADVCARD.last = { ms: Math.round(performance.now() - S.t0), slice: Math.round(S.long) }; fb(now, dt); }
+      if (!ch || performance.now() - S.t0 > ADVCARD.most + (tfSlow() ? TFSLOW.ahead : 0)) { S.phase = 'out'; S.t = 0; ADVCARD.last = { ahead: Math.round(S.seen ? performance.now() - S.seen : 0), ms: Math.round(performance.now() - S.t0), slice: Math.round(S.long) }; fb(now, dt); }
       advCardDraw(1, S);
       return;
     }

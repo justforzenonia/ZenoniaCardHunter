@@ -173,64 +173,6 @@ function drawLayerHalo(a, now) {
 }
 
 
-// THE CARD STACK (2026-12-28, the user: "remove that effect on x4 layer that zooms in and a sword comes down, remove the pause anf
-// freezing effect also name card x4 layer is better stack of cards drop on enemy"; it replaces the Fusion Blade, kept in
-// _scrapped/2026-12-28_layer_x4_cards): the cards you layered drop one by one onto the foe and pile up on it, the fusion card
-// last, and that one is the blast. Nothing stops: no freeze, no flash, no camera. All of the fusion card's power, shared as the blade
-// shared it: a tenth from each card, the rest from the last one. It runs on the fight's own time, so a pause holds it too.
-const CSTACK = { w: 40, sq: 0.72, step: 5, up: 105, fall: 190, gap: 170, hold: 420, fade: 220, small: 0.1, maxLift: 30 };
-const cstackLand = (B, k) => B.C - (B.cards.length - 1 - k) * CSTACK.gap;   // (when card k touches down, in ms from the start)
-function cardStack(world, a, picks, target, tp, total, C) {
-  const P = LAYER_ELS[a.layerEl || 'holy'] || LAYER_ELS.holy, L = picks.filter(p => !p.fusion).concat(picks.filter(p => p.fusion)), n = L.length;
-  const B = { t: 0, C, x: tp.x, y: tp.y, foe: target || null, P, cards: L.map(p => p.fusion ? a.fusion : { sp: p.sp.sp, tier: p.sp.tier || 0 }), cols: L.map(p => ELEMENTS[p.el].col), cv: [] };
-  a.cstack = B; (world.cstacks = world.cstacks || []).push(B);
-  L.forEach((p, k) => world.timers.push({ t: cstackLand(B, k), fn: () => {
-    if (a.dead) { a.cstack = null; return; }
-    const last = k === n - 1;
-    strike(world, a, B.x, B.y, last ? 64 : 30, 0, last ? { base: total * (1 - CSTACK.small * (n - 1)), el: P.dmg, status: true, spell: true, launch: 300, pop: 260 }
-      : { base: total * CSTACK.small, el: P.dmg, spell: true, plain: true });
-    world.rings.push({ x: B.x, y: B.y, r: last ? 46 : 18, t: 0, col: B.cols[k] });
-    // (its name, small and at the foe's feet, clear of the numbers and the Z)
-    if (last && a.kind === 'player') floatText(world, B.x, B.y + 22, `CARD ×${n} LAYER`, '#ffd23f', 10);
-    if (typeof SFX !== 'undefined' && SFX.reelStop) SFX.reelStop(1, last ? 2 : Math.min(1, k));   // (a soft thump and a warm bell, climbing)
-  } }));
-}
-// where the pile sits: on the foe's body, clear of the Z over its head, following it until the last card is down
-function cstackSpot(B) {
-  const o = B.foe;
-  if (o && !o.dead && !o.remove && B.t < B.C) { B.x = o.x; B.y = o.y; B.lift = Math.min(CSTACK.maxLift, (o.h || 26) * (o.scale || 1) * 0.22); }
-  return { x: B.x, y: B.y - (B.lift || 0) };
-}
-{ const base = updateEntities; updateEntities = (world, dt) => {
-  if (world.cstacks && world.cstacks.length) { for (const B of world.cstacks) { B.t += dt; cstackSpot(B); } world.cstacks = world.cstacks.filter(B => B.t < B.C + CSTACK.hold + CSTACK.fade); }
-  return base(world, dt);
-}; }
-// one card's face, drawn once a cast (the frame art and its glow are dear to draw), at the screen's own pixels
-function cstackFace(B, k) {
-  if (B.cv[k]) return B.cv[k];
-  const w = CSTACK.w, h = w * CF.H / CF.W, pad = 4, z = RES * ((window.GAME && GAME.world && GAME.world.zoom) || ZOOM), c = document.createElement('canvas'), c0 = ctx; let ok = false;
-  c.width = Math.ceil((w + pad * 2) * z); c.height = Math.ceil((h + pad * 2) * z);
-  const g = c.getContext('2d'); g.setTransform(z, 0, 0, z, 0, 0);
-  try { ctx = g; ok = drawCardFrameArt(B.cards[k], pad, pad, w, h, 0, { noRank: true, bare: true }); } catch (e) {} finally { ctx = c0; }
-  if (!ok) return null;   // (the frame art not loaded yet)
-  c.uw = w + pad * 2; c.uh = h + pad * 2; return (B.cv[k] = c);
-}
-function drawCardStack(a) {
-  const B = a.cstack; if (!B) return; const S = CSTACK, end = B.C + S.hold; if (B.t >= end + S.fade) { a.cstack = null; return; }
-  const at = cstackSpot(B), al = B.t > end ? 1 - (B.t - end) / S.fade : 1, w = S.w, h = w * CF.H / CF.W;
-  B.cards.forEach((c, k) => {
-    const land = cstackLand(B, k), e = B.t - (land - S.fall); if (e < 0) return;
-    const q = Math.min(1, e / S.fall), im = cstackFace(B, k); if (!im) return;
-    // (each lies turned a little its own way, like a pile dropped by hand; it falls faster and faster and lands flat)
-    const rot = [-0.12, 0.09, -0.05, 0.04][k % 4] * (1 + 2 * (1 - q)), x = at.x + [-1, 1.5, -0.5, 0][k % 4], y = at.y - k * S.step - S.up * (1 - q * q);
-    ctx.save(); ctx.globalAlpha *= al * Math.min(1, q * 3); ctx.translate(x, y); ctx.scale(1, S.sq); ctx.rotate(rot);
-    ctx.fillStyle = '#120c08'; ctx.fillRect(-w / 2, -h / 2 + 3.5, w, h);   // the card's edge, a dark lip under it
-    ctx.fillStyle = '#6b5636'; ctx.fillRect(-w / 2, h / 2 + 1, w, 1.2);
-    ctx.imageSmoothingEnabled = true; ctx.drawImage(im, -im.uw / 2, -im.uh / 2, im.uw, im.uh);
-    ctx.restore();
-  });
-}
-
 // THE POWER-UP: transforming should feel like power. While the circle charges the world dims, motes of the element stream in
 // to the hero, a column of light thickens round them and the ground shakes harder; at the release a white flash, a beat of
 // hit-stop, three shockwaves, speed lines, the column shooting up into the sky and the swords spinning out.

@@ -47,7 +47,7 @@ const TWORDS = { memo: new Map(), minK: 0.86, unlockW: 284, goalW: 304, titleW: 
     [/\bX opens\b/g, 'MORE ▸ LOG opens'],
     [/\bPress Z\b/g, 'Tap MORE ▸ WORKSHOP'],
     [/\bPress O\b/g, 'Tap MORE ▸ SETS'],
-    [/\bPress U\b/g, 'Tap MORE ▸ TOWER'],
+    [/\bPress U\b/g, 'Tap TOWER on the left'],
     [/\bPress Y\b/g, 'Tap MORE ▸ TITLES'],
     [/\bY opens your titles\b/g, 'MORE ▸ TITLES opens your titles'],
     [/\(H\)/g, '(MORE ▸ HUB)'],

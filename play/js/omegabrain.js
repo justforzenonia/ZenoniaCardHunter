@@ -149,11 +149,12 @@ function omgThink(w, a, p, O, dt) {
   if (a.state === 'attack') {
     if (B.anim !== a.anim) { B.anim = a.anim; B.swings++; }
     if (a.hitLanded && B.swings >= 2 && t > B.cardAt - 700) { const i = omkCard(a, p, B, d, true); if (i >= 0 && a.spells[i].sx !== 'kibomb' && Math.random() < 0.5) { inp.spell[i] = true; B.cardAt = t + omkMix(OMK.cardGap, s) * hurry; } }
-    inp.atk = B.swings < B.want && dm < 52; inp.mx = Math.sign(Math.round(dx / d)); inp.my = Math.sign(Math.round(dy / d));
+    const air = typeof omcPress === 'function' ? omcPress(a, B, dm) : null;   // (The Unbroken Chain: the string goes on in the air, omegachain.js)
+    inp.atk = air != null ? air : B.swings < B.want && dm < 52; if (air) inp.spell = [false, false, false]; inp.mx = Math.sign(Math.round(dx / d)); inp.my = Math.sign(Math.round(dy / d));
     B.plan = 'away'; B.until = t + rand(380, 800) * (push ? 0.3 : 1); B.act = null; return inp;
   }
   B.anim = null; if (a.state !== 'free') return inp;
-  const swing = n => { B.swings = 0; B.want = n; inp.atk = true; face(); };
+  const swing = n => { B.swings = 0; B.want = n > 1 && typeof omcPress === 'function' && Math.random() < OMC.open ? 3 : n; inp.atk = true; face(); };
 
   // ---- 2 and 6. an opening, or the way a dash is going
   if (B.act && t > B.act.end) B.act = null;

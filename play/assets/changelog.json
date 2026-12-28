@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-28",
+   "build": "1.0.0-20261228022606",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The Wilds have natural shapes: every area and side zone now has a winding shore, uneven woods and a wide way in instead of a square of trees"
+    },
+    {
+     "kind": "changed",
+     "text": "OmegaKingX now has The Unbroken Chain in his level slot and always attacks twice as fast as you do"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-28",
    "build": "1.0.0-20261228015521",
    "items": [
     {

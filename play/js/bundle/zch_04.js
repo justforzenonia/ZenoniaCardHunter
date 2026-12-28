@@ -1242,10 +1242,13 @@ function buildGenArea(key, name, R, TH, size = null) {
   const used = new Set(), free = (x, y, g = 1) => x >= 1 && y >= 1 && x < W - 1 && y < H - 1 && !used.has(x + ',' + y) && !M.solid[y * W + x] && !inSand(x + 0.5, y + 0.5, g) && !inWater(x + 0.5, y + 0.5, 1.5) && !inBand(x + 0.5, y + 0.5);
   const put = (o, x, y, solid, dy = 14) => { used.add(x + ',' + y); placeObj(M, o[0], o[1], x * WG_T + 8, y * WG_T + dy); if (solid) setSolid(M, x, y, 1); };
   // the walls: staggered rows, the bigger ones at the front
+  // (2026-12-28: M.band their trees, M.bandCells their ground: zoneshapes.js takes them out again and plants natural ones)
+  const band0 = M.objB.length; M.bandCells = new Set(); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inBand(x + 0.5, y + 0.5)) M.bandCells.add(y * W + x);
   for (let x = 0; x < W; x += 2) {
     for (let y = 1; y < topB[x]; y += 2) put(TH.band[y + 2 >= topB[x] ? 1 : 0], x + (y % 4 === 1 ? 0 : 1), y, false);
     for (let y = H - 1; y >= H - botB[x]; y -= 2) put(TH.band[y <= H - botB[x] + 1 ? 1 : 0], x + (y % 4 === 1 ? 0 : 1), y, false);
   }
+  M.band = new Set(M.objB.slice(band0).map(o => o.join()));
   // each room's ring of trees (the zone's own wall trees, or its rock), every second tile, the opening toward the road left free; on
   // the wall's side the wall itself closes it
   const box0 = M.objB.length, solid0 = pockets.length ? M.solid.slice() : null;
@@ -2184,7 +2187,7 @@ function* renderMapBgSteps(map, noObjA = false, soft = false, flush = false) {
   if (map.grassShapes && map.grassShapes.length && ts) { paintSand(g, map.grassShapes, ts, map.grassTile, map.grassRim); if (flush) mapFlush(g); yield; }
   if (map.waterShapes && map.waterShapes.length && ts && !map.grassShapes) { paintWater(g, map.waterShapes, ts, map.poolTile, map.waterRim); if (flush) mapFlush(g); yield; }
   if (!noObjA) drawObjA(g, map, 0, 0);
-  if (trim) trimShores(g, map, trim);
+  if (trim) (map.sea ? seaShores : trimShores)(g, map, trim);
   return c;
 }
 
@@ -2229,6 +2232,7 @@ function paintWater(g, shapes, ts, tile = 120, rim = ['rgba(150,120,60,0.45)', '
 // ground. (Those cells were blocked already, so where you can walk doesn't change.)
 const TRIM_ROWS = 3;
 function edgeTrim(map) {
+  if (map.sea) return map.sea;   // (an area with a cut coast: zoneshapes.js)
   if (map._trim !== undefined) return map._trim;
   if (map.noTrim || map.z2field || map.tileset === 100 || map.tileset === ISLES.ts || LAVA_TS.has(map.tileset) || map === MAPS.vtown || !map.overlay) return (map._trim = null);   // (noTrim: an original-map town, worldgen.js ORIG_TOWNS: its edges are the town's, not a shore)
   { const im = img(D.world.tilesets[map.tileset]); if (!im || !im.complete || !im.naturalWidth) return null; }   // decide once the tile art is in
@@ -2255,6 +2259,30 @@ function trimShores(g, map, trim) {
     if (open(tx - 1, ty)) edgeShoreV(g, tx * T, ty * T, T, 1, bare);          // ground left, water right
   }
 }
+// THE COAST CUT INTO AN AREA (zoneshapes.js, M.sea): the same shore bands as edgeShore round every cut cell, and its corners: each point
+// of a corner takes the band of the side nearer to it, so the lines turn it without a gap. Behind trees only the water's own edge
+function seaShores(g, map, sea) {
+  const W = map.w, H = map.h, land = (x, y) => x >= 0 && y >= 0 && x < W && y < H && !sea[y * W + x], green = map.tileset === 1 || map.tileset === 201, bank = () => green;   // (the grass rim runs on under the trees: they stand back from the water)
+  const dot = (d, x, y) => { const b = SHORE_BANDS.find(([a, w]) => d >= a && d < a + w); if (b) { g.fillStyle = b[2]; g.fillRect(x, y, 1, 1); } };
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) {
+    if (!sea[ty * W + tx]) continue;
+    if (land(tx, ty + 1)) edgeShore(g, tx * T, T, (ty + 1) * T, -1, !bank(tx, ty + 1));
+    if (land(tx, ty - 1)) edgeShore(g, tx * T, T, ty * T, 1, !bank(tx, ty - 1));
+    if (land(tx + 1, ty)) edgeShoreV(g, (tx + 1) * T, ty * T, T, -1, !bank(tx + 1, ty));
+    if (land(tx - 1, ty)) edgeShoreV(g, tx * T, ty * T, T, 1, !bank(tx - 1, ty));
+  }
+  for (let ty = 0; ty < H; ty++) for (let tx = 0; tx < W; tx++) for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const X = (tx + (sx > 0 ? 1 : 0)) * T, Y = (ty + (sy > 0 ? 1 : 0)) * T, px = (a, s, o) => s > 0 ? o + a : o - 1 - a, a = land(tx + sx, ty), b = land(tx, ty + sy), c = land(tx + sx, ty + sy);
+    if (land(tx, ty)) { if (a || b || (map.riverSides && (tx + sx < 0 || tx + sx >= W))) continue;   // a point of land (but not at a river: its rocks turn the corner)
+      if (!c) for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) dot(Math.max(i, j), px(i, sx, X), px(j, sy, Y));
+      if (bank(tx, ty)) for (let j = 1; j <= 6; j++) for (let i = 1; i <= 6; i++) dot(-Math.min(i, j), px(-i, sx, X), px(-j, sy, Y));
+    } else if (a && b) {   // the end of a bay
+      for (let j = 1; j <= 4; j++) for (let i = 1; i <= 4; i++) dot(Math.min(i, j) - 1, px(-i, sx, X), px(-j, sy, Y));
+      if (c && bank(tx + sx, ty + sy) && bank(tx + sx, ty) && bank(tx, ty + sy)) for (let j = 0; j < 6; j++) for (let i = 0; i < 6; i++) dot(-1 - Math.max(i, j), px(i, sx, X), px(j, sy, Y));
+    }
+  }
+}
+const seaAt = (R, x, y) => { const M = regMap(R); return !!(M && M.sea && x >= 0 && y >= 0 && x < M.w && y < M.h && M.sea[y * M.w + x]); };
 const EXIT_OBJS = new Set(['244:0', '100:48']), EDGE_EXIT = 6;
 function edgeExit(map, bank, fi, x, y) {
   if (!EXIT_OBJS.has(`${pad3(bank)}:${fi}`) || map.tileset === 100) return false;
@@ -4071,17 +4099,18 @@ function paintRiver088(g, i, y0, y1, A) {
   for (let y = r0; y <= r1; y++) {
     const lx = lxAt(y), rx = rxAt(y);
     for (let x = lx; x <= rx; x++) put(A.ts, BANK088.water, x, y);
-    if (y >= a.oy && y < a.oy + a.h) { if (ga != null) put(ta, ga, lx, y); g.drawImage(A.L, lx * T, y * T); }
-    if (y >= b.oy && y < b.oy + b.h) { if (gb != null) put(tb, gb, rx, y); g.drawImage(A.R, rx * T, y * T); }
+    if (y >= a.oy && y < a.oy + a.h && !seaAt(a, a.w - 1, y - a.oy)) { if (ga != null) put(ta, ga, lx, y); g.drawImage(A.L, lx * T, y * T); }
+    if (y >= b.oy && y < b.oy + b.h && !seaAt(b, 0, y - b.oy)) { if (gb != null) put(tb, gb, rx, y); g.drawImage(A.R, rx * T, y * T); }
   }
   // the lake's shoreline across the bank tile at each map's top and bottom (as the map's own shore beside it: just the water's
   // edge where that map's edge cell is trees or cliff, mapShore)
   for (const [R, left] of [[a, true], [b, false]]) {
     const M = regMap(R); if (!M) continue;
-    for (const [y, dir] of [[R.oy, -1], [R.oy + R.h, 1]]) {
+    const ex = left ? M.w - 1 : 0; let r0 = 0, r1 = M.h; while (r0 < r1 - 1 && seaAt(R, ex, r0)) r0++; while (r1 > r0 + 1 && seaAt(R, ex, r1 - 1)) r1--;   // (where the land begins and ends beside a cut coast)
+    for (const [y, dir] of [[R.oy + r0, -1], [R.oy + r1, 1]]) {
       const yy = clamp(dir < 0 ? y : y - 1, 0, WILDS.h - 1), x = left ? lxAt(yy) : rxAt(yy);
-      const ly = dir < 0 ? 0 : M.h - 1, lx = left ? M.w - 1 : 0;
-      edgeShore(g, x * T, T, y * T, dir, !!M.solid[ly * M.w + lx]);
+      const ly = dir < 0 ? r0 : r1 - 1, lx = left ? M.w - 1 : 0;
+      edgeShore(g, x * T, T, y * T, dir, !M.sea && !!M.solid[ly * M.w + lx]);
     }
   }
 }
@@ -4127,7 +4156,7 @@ function paintRiverPlain(g, i, y0, y1) {
   const banks = (style, lw, land = true) => { g.strokeStyle = style; g.lineWidth = lw; for (const [P, R, ex] of [[Lp, a, a.w - 1], [Rp, b, 0]]) {
     const [s0, s1] = span(R), M = regMap(R), on = []; g.save(); g.beginPath();
     for (let ty = Math.floor(s0 / T); ty < Math.ceil(s1 / T); ty++) {
-      const i = (ty - R.oy) * M.w + ex, edgeWet = REF_FLAT_WATER.includes((M.ground[i] & 0xff) - 1) || waterTile(R.tileset, (M.ground[i] & 0xff) - 1);
+      const i = (ty - R.oy) * M.w + ex, edgeWet = seaAt(R, ex, ty - R.oy) || REF_FLAT_WATER.includes((M.ground[i] & 0xff) - 1) || waterTile(R.tileset, (M.ground[i] & 0xff) - 1);
       // the water's edge only where the map ends in land; the grassy bank only on open ground (other lands: their dark lip runs along all their land, not just the walkable rows, so it is not broken into stubs)
       on.push(land && green ? !M.solid[i] : !edgeWet);
     }
@@ -4686,8 +4715,8 @@ function mapShore(g, q, side) {
   for (let k = 0; k < n; k++) {
     const tx = horiz ? k : side === 'left' ? 0 : M.w - 1, ty = horiz ? (side === 'top' ? 0 : M.h - 1) : k;
     // the map's own water runs on into the open water: no edge (REF_FLAT_WATER too: the Sun Temple map's flat blue border is not judged water by its pixels, and drew a shoreline across the open sea)
-    const i = ty * M.w + tx, gt = (M.ground[i] & 0xff) - 1; if (!(M.overlay[i] & 0xff) && (waterTile(M.tileset, gt) || REF_FLAT_WATER.includes(gt) || (SHORE_WATER[M.tileset] && SHORE_WATER[M.tileset].has(gt)))) continue;
-    const waterOnly = !!M.solid[i] || !greenLand({ tileset: M.tileset, zone: (regionAt(q.ox * T) || q).zone, town: q.town });   // trees or cliff at the edge, or a land with no grass: just the water's edge, no grassy bank
+    const i = ty * M.w + tx, gt = (M.ground[i] & 0xff) - 1; if (M.sea && M.sea[i]) continue; if (!(M.overlay[i] & 0xff) && (waterTile(M.tileset, gt) || REF_FLAT_WATER.includes(gt) || (SHORE_WATER[M.tileset] && SHORE_WATER[M.tileset].has(gt)))) continue;
+    const waterOnly = (!M.sea && !!M.solid[i]) || !greenLand({ tileset: M.tileset, zone: (regionAt(q.ox * T) || q).zone, town: q.town });   // trees or cliff at the edge, or a land with no grass: just the water's edge, no grassy bank
     if (horiz) edgeShore(g, (q.ox + k) * T, T, (q.oy + (side === 'top' ? 0 : M.h)) * T, side === 'top' ? -1 : 1, waterOnly);
     else edgeShoreV(g, (q.ox + (side === 'left' ? 0 : M.w)) * T, (q.oy + k) * T, T, side === 'left' ? -1 : 1, waterOnly);
   }

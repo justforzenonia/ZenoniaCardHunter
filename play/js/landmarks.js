@@ -69,12 +69,13 @@ function* lmStaticSteps(R) {
   }
   if (!R._lms) R._lms = { river, rest };
 }
-function landmarkTable(w, R) {
-  if (R._lm) return R._lm;
+// (old: the ground as it was before zoneshapes.js cut the coasts, so that every random pick falls as it always did)
+function landmarkTable(w, R, old = false) {
+  if (old ? R._lm0 : R._lm) return old ? R._lm0 : R._lm;
   const ML = regMap(R), W = R.w, H = R.h, S = new Int32Array((W + 1) * (H + 1)), St = R._lms;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const tx = R.ox + x, ty = R.oy + y, px = tx * T + 8, py = ty * T + 8;
-    const bad = St ? !mapReach(w.map, px, py) || St.river[y * W + x] || onDeck(w, px, py) || St.rest[y * W + x]
+    const tx = R.ox + x, ty = R.oy + y, px = tx * T + 8, py = ty * T + 8, g = ty * WILDS.w + tx, was = old && ZSHAPE.old[g] !== ZSHAPE.now[g];
+    const bad = was ? !ZSHAPE.old[g] : St ? !mapReach(w.map, px, py) || St.river[y * W + x] || onDeck(w, px, py) || St.rest[y * W + x]
       : !mapReach(w.map, px, py) || inRiverAt(px, py) || onDeck(w, px, py) || cliffGround(R, px, py) || waterTile(ML.tileset, (ML.ground[y * ML.w + x] & 0xff) - 1)
       || WILDS.bridges.some(b => b && tx >= b.x0 - 3 && tx <= b.x1 + 3 && ty >= b.y - 3 && ty <= b.y + bridgeRows(b) + 2)
       || (R.subs || []).some(u => (u.path || []).some(([qx, qy]) => Math.abs(qx - tx) <= 2 && Math.abs(qy - ty) <= 2))
@@ -83,7 +84,8 @@ function landmarkTable(w, R) {
     const bad2 = bad || genKeep(ML, x, y);
     S[(y + 1) * (W + 1) + x + 1] = (bad2 ? 1 : 0) + S[y * (W + 1) + x + 1] + S[(y + 1) * (W + 1) + x] - S[y * (W + 1) + x];
   }
-  R._lms = null;
+  if (old) return (R._lm0 = S);
+  if (!ML.sea || R._lm0) R._lms = null;
   return (R._lm = S);
 }
 // (2026-11-29, smoother start-up) LM_FIX: while a plan is searched (planLandmarks, sites.js planSites) nothing is added to or taken
@@ -92,16 +94,20 @@ function landmarkTable(w, R) {
 let LM_FIX = null;
 // a random top-left tile where piece L and its ring fit in area R, on open ground with nothing fixed in the way
 function landmarkSpot(w, R, L, r) {
-  const S = landmarkTable(w, R), W = R.w, M = LM_RING, a = L.w + M * 2 + 1, b = L.h + M * 2 + 1, spots = [];
+  const cut = regMap(R).sea && typeof ZSHAPE !== 'undefined' && ZSHAPE.old, S = landmarkTable(w, R, !!cut), W = R.w, M = LM_RING, a = L.w + M * 2 + 1, b = L.h + M * 2 + 1, spots = [];
   for (let y = 1; y + b < R.h - 1; y++) for (let x = 1; x + a < W - 1; x++)
     if (!(S[(y + b) * (W + 1) + x + a] - S[y * (W + 1) + x + a] - S[(y + b) * (W + 1) + x] + S[y * (W + 1) + x])) spots.push([x, y]);
   const fix0 = LM_FIX && LM_FIX.objs === w.objects && LM_FIX.n === w.objects.length ? LM_FIX.m.get(R) : null;
-  const fixed = fix0 || w.objects.filter(o => o.box && !LM_CLEAR.has(o.bank) && o.box.x < (R.ox + R.w) * T && o.box.x + o.box.w > R.ox * T);
+  const mine = cut && regMap(R).shapeNew, isNew = o => mine && mine.has([o.bank === undefined ? '' : +o.bank, o.fi, Math.round(o.x) - R.ox * T, Math.round(o.y) - R.oy * T].join());   // (nor are its new bushes in the way)
+  const fixed = fix0 || [...(cut ? w.objects.filter(o => !o.box || !isNew(o)) : w.objects), ...(cut ? (regMap(R).shapeGone || []).map(o => makeMapObject([o[0], o[1], o[2] + R.ox * T, o[3] + R.oy * T])).filter(Boolean) : [])].filter(o => o.box && !LM_CLEAR.has(o.bank) && o.box.x < (R.ox + R.w) * T && o.box.x + o.box.w > R.ox * T);
   if (LM_FIX && !fix0) { if (LM_FIX.objs !== w.objects || LM_FIX.n !== w.objects.length) { LM_FIX.m.clear(); LM_FIX.objs = w.objects; LM_FIX.n = w.objects.length; } LM_FIX.m.set(R, fixed); }
   for (let t = 0; t < 40 && spots.length; t++) {
     const [x, y] = spots.splice(Math.floor(r() * spots.length), 1)[0], x0 = (R.ox + x) * T, y0 = (R.oy + y) * T, x1 = x0 + a * T, y1 = y0 + b * T;
     if (fixed.some(o => o.box.x < x1 && o.box.x + o.box.w > x0 && o.box.y < y1 && o.box.y + o.box.h > y0)) continue;
     if ((w.guardians || []).some(G => G.at && Math.abs(G.at.x - (x0 + x1) / 2) < 260)) continue;
+    // (the coast or its wood is there now: the nearest clear ground instead, zoneshapes.js)
+    if (cut) { const N = landmarkTable(w, R), ok = (x, y) => !(N[(y + b) * (W + 1) + x + a] - N[y * (W + 1) + x + a] - N[(y + b) * (W + 1) + x] + N[y * (W + 1) + x]); let best = null, bd = 1e9;
+      if (!ok(x, y)) { for (let v = 1; v + b < R.h - 1; v++) for (let u = 1; u + a < W - 1; u++) { const d = Math.hypot(u - x, v - y); if (d >= bd || !ok(u, v)) continue; const p = (R.ox + u) * T, q = (R.oy + v) * T; if (fixed.some(o => o.box.x < p + a * T && o.box.x + o.box.w > p && o.box.y < q + b * T && o.box.y + o.box.h > q)) continue; bd = d; best = [u, v]; } if (!best) continue; const at = [R.ox + best[0] + M, R.oy + best[1] + M]; at.was = [R.ox + x + M, R.oy + y + M]; return at; } }
     return [R.ox + x + M, R.oy + y + M];
   }
   return null;

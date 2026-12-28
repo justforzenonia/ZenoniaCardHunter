@@ -1239,10 +1239,13 @@ function buildGenArea(key, name, R, TH, size = null) {
   const used = new Set(), free = (x, y, g = 1) => x >= 1 && y >= 1 && x < W - 1 && y < H - 1 && !used.has(x + ',' + y) && !M.solid[y * W + x] && !inSand(x + 0.5, y + 0.5, g) && !inWater(x + 0.5, y + 0.5, 1.5) && !inBand(x + 0.5, y + 0.5);
   const put = (o, x, y, solid, dy = 14) => { used.add(x + ',' + y); placeObj(M, o[0], o[1], x * WG_T + 8, y * WG_T + dy); if (solid) setSolid(M, x, y, 1); };
   // the walls: staggered rows, the bigger ones at the front
+  // (2026-12-28: M.band their trees, M.bandCells their ground: zoneshapes.js takes them out again and plants natural ones)
+  const band0 = M.objB.length; M.bandCells = new Set(); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inBand(x + 0.5, y + 0.5)) M.bandCells.add(y * W + x);
   for (let x = 0; x < W; x += 2) {
     for (let y = 1; y < topB[x]; y += 2) put(TH.band[y + 2 >= topB[x] ? 1 : 0], x + (y % 4 === 1 ? 0 : 1), y, false);
     for (let y = H - 1; y >= H - botB[x]; y -= 2) put(TH.band[y <= H - botB[x] + 1 ? 1 : 0], x + (y % 4 === 1 ? 0 : 1), y, false);
   }
+  M.band = new Set(M.objB.slice(band0).map(o => o.join()));
   // each room's ring of trees (the zone's own wall trees, or its rock), every second tile, the opening toward the road left free; on
   // the wall's side the wall itself closes it
   const box0 = M.objB.length, solid0 = pockets.length ? M.solid.slice() : null;

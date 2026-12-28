@@ -53,9 +53,9 @@ function planSites(w) {
       const i = Math.floor(r() * P.length), L = P[i], q = r(); let kind = q < SITES.weights.cache ? 'cache' : q < SITES.weights.cache + SITES.weights.camp ? 'camp' : 'ruin';
       for (let t = 0; t < SITES.tries; t++) {
         const at = landmarkSpot(w, R, L, r); if (!at) break;
-        if (taken.some(a => Math.abs(a[0] - at[0]) < L.w + 2 && Math.abs(a[1] - at[1]) < L.h + 2)) continue;
+        const near = p => taken.some(a => Math.abs(a[0] - p[0]) < L.w + 2 && Math.abs(a[1] - p[1]) < L.h + 2); if (near(at.was || at)) continue;
         if (kind === 'camp' && siteByStone(stones, at, L)) kind = 'cache';   // (no camp beside a waystone)
-        taken.push(at); out.push({ key: `${ri}:${n}`, ri, i, at, kind }); break;
+        taken.push(at.was || at); out.push({ key: `${ri}:${n}`, ri, i, at, kind }); break;
       }
     }
   });

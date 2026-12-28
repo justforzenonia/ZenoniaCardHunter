@@ -25,9 +25,9 @@ function netDungeonPaid(game, v) {
     game.toast(`RIFT SURVIVED TOGETHER! ${v.kills} kills: a rare card and gear are yours`, '#ffd23f'); logAdd(game, 'Survival Rift cleared with friends', '#ffd23f');
   } else if (v.kind === 'tower') {
     const T2 = towerOf(pr), f = v.floor;
-    if (f <= T2.best) { game.toast(`Floor ${f} cleared together (your best is ${T2.best})`, TOWER.col); return; }
-    T2.best = f; const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
-    if (towerBoss(f)) { game.pickup({ kind: 'card', item: rwCard(pool, Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · your new best · +${coins} coins and a card`, '#ffd23f'); }
+    if (f <= towerTop(pr)) { game.toast(`Floor ${f} cleared together (your best is ${towerTop(pr)})`, TOWER.col); return; }
+    T2.best = Math.max(T2.best || 0, f); abSeasonUp(game, f); const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
+    if (towerBoss(f)) { const sh = AB.first * abMul(f); abGain(game, sh); game.toast(`FLOOR ${f} CLEARED · your new best · +${coins} coins and ${fmtN(sh)} shards`, '#ffd23f'); }
     else game.toast(`Floor ${f} cleared · your new best · +${coins} coin${coins > 1 ? 's' : ''}`, TOWER.col);
     logAdd(game, `Abyss Tower: Floor ${f} with friends`, TOWER.col);
   } else if (v.kind === 'raid') {

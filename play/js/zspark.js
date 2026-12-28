@@ -3,16 +3,29 @@
 //   Its best hit gives the colour: 0 silver, 1 gold (a critical), 2 LAYER SPARK (an x4 critical, in the hero's own Layer's colours).
 //   The three counts rise in one Z over the foe, bottom to top; the first to reach ZSP.full decides the finisher: 50, 100 or 150 cuts.
 //   ZSP.end ms after the hero's own last hit the chain ends and every foe it sparked takes the cuts and then Z DAMAGE; you may walk away.
+//   (2026-12-28, the user: "layer spark ... can only happen when layer is active", "slashes need to be faster", "just the slashing sound"):
+//   an x4 critical counts as LAYER SPARK only while the hero's Layer is up, else as gold; if the Layer ends before the cuts begin, those sparks
+//   turn gold too. While LAYER SPARKs are being made the x4 chance climbs (ZSP.x4), back to the usual when the chain or the Layer ends.
+//   Only the swing sounds are heard in a finisher (SFX.zcut), never a blow's, which carry a voice.
 //   LAYER SPARK: three layers stand behind the full Z and one shatters every 50 cuts. Not full: a small Z DAMAGE, no cuts.
 // The fight side (zsHit, zsTick) runs where the world runs (solo, or the host for each friend) and leaves a small plain picture of itself on
 // the hero, a.zv, which goes to a friend with their own numbers (net.js NET_ME). The drawing side reads only that picture.
 const ZSP = {
   need: 3, gap: 200, full: 10, end: 2000,
-  cuts: [50, 100, 150], ms: [1500, 2300, 3000], pre: [200, 200, 420], stay: 2300,   // (how long the cuts take; from the last cut to Z DAMAGE; how long that stays)
+  cuts: [50, 100, 150], ms: [700, 1000, 1300], pre: [150, 150, 200], stay: 2300, cut: [90, 120], snd: 95,   // (how long the cuts take; from the last cut to Z DAMAGE; how long that stays; how long one cut is seen, a big one; a swing is heard this often)
   hits: [4, 8, 12], boss: [0.05, 0.1, 0.15],   // (Z DAMAGE in average hits of the chain; never more than this share of a boss's health)
-  share: 0.6, lump: 90,   // (this much of it comes with the cuts, a little every lump ms, and they leave 1 HP: the last hit finishes)
+  share: 0.6, lump: 70,   // (this much of it comes with the cuts, a little every lump ms, and they leave 1 HP: the last hit finishes)
+  x4: { from: 30, step: 5, max: 60 },   // (LAYER SPARK: the x4 chance in %, at its first spark, more each second, at most)
   foes: 8, reach: 200, jump: 150, wait: 5000,   // (a full Z with nobody left waits this long for a foe within reach)
 };
+// WHAT A HERO'S SPARKS CAN DO BEYOND THE PLAIN RULES (2026-12-28, the Abyss overhaul): the gold level cards, the Goldspark gear, the dog's
+// new trees and the tower's blessings fill this in (goldcards.js skMods, kept on the hero as h.skm). All ones and noughts: the plain rules.
+//   full, end: ZSP.full and ZSP.end; dmg: Z DAMAGE times this; cuts: more cuts; foes: how many share it; cap: the boss limit times this
+//   extra, most: cuts added by each spark after the Z is full, up to this many times the cuts; zs, more, refill: Zs in all, how much stronger each
+//   makes the finisher, health for each; echo, echoK, echoR: foes it jumps to, how strong, how far; burn: the golden burn; shield: health share, on a
+//   full Z; crit: while the chain runs; run: speed for each spark; mark: Z DAMAGE on foes the dog bit; bite: the dog's bite counts as a spark
+const SK0 = { full: ZSP.full, end: ZSP.end, dmg: 1, cuts: 1, foes: ZSP.foes, cap: 1, extra: 0, most: 1, zs: 1, more: 0.5, refill: 0, echo: 0, echoK: 0, echoR: 160, burn: 0, shield: 0, crit: 0, run: 0, mark: 0, bite: 0 };
+const skOf = h => (h && h.skm) || SK0;
 const zsHead = a => a.y - (a.z || 0) - (a.h || 26) * (a.scale || 1) - (a.boss ? 10 : 0);
 const zsLive = a => !!a && !a.dead && !a.dying && !a.remove && a.hp > 0.5;
 
@@ -20,26 +33,36 @@ const zsLive = a => !!a && !a.dead && !a.dying && !a.remove && a.hp > 0.5;
 function zsHit(world, att, def, dmg, cx) {   // (combat.js dealDamage, for every blow that lands)
   const h = critHero(att); if (!h || h === def || !(dmg > 0) || (def.team === h.team && !def.duelLive) || def.animalBody) return;
   if (h.zs && h.zs.w !== world) { ZS_OPEN.delete(h.zs); zsLeave(h); }
-  const own = att === h, k = cx > 2 ? 2 : cx > 1 ? 1 : 0; if (!own && !(h.zs && h.zs.c)) return;   // (only the hero's own blow starts a chain and keeps it going)
+  const own = att === h, k = cx > 2 && h.transcend > 0 ? 2 : cx > 1 ? 1 : 0; if (!own && !(h.zs && h.zs.c)) return;   // (only the hero's own blow starts a chain and keeps it going)
   const Z = h.zs || (h.zs = { w: world, t: 0, id: 0, c: null, fin: [] });
-  const C = Z.c || (Z.c = { id: ++Z.id, n: [0, 0, 0], win: -1, at: -1e9, last: 0, left: 0, held: 0, sum: 0, hits: 0, foes: new Map(), main: null });
-  if (own) { C.left = ZSP.end; C.held = 0; }
+  const C = Z.c || (Z.c = { id: ++Z.id, n: [0, 0, 0], win: -1, at: -1e9, last: 0, left: 0, held: 0, sum: 0, hits: 0, foes: new Map(), main: null, extra: 0, over: 0, zs: 1 });
+  if (typeof skMods === 'function' && (!h.skm || Z.t - (Z.skAt ?? -1e9) > 500)) { Z.skAt = Z.t; h.skm = skMods(world, h); } const S = skOf(h);
+  if (own) { C.left = S.end; C.held = 0; }
   C.sum += dmg; C.hits++;
   let F = C.foes.get(def); if (!F) C.foes.set(def, F = { q: [], sum: 0, hits: 0, sp: false, at: 0 });
-  F.sum += dmg; F.hits++; F.at = Z.t; F.q = F.q.filter(q => Z.t - q[0] < ZSP.gap); F.q.push([Z.t, k]);
+  F.sum += dmg; F.hits++; F.at = Z.t; F.q = F.q.filter(q => Z.t - q[0] < ZSP.gap); F.q.push([Z.t, k]); if (typeof gdOn === 'function' && gdOn(h, 'gcuts')) F.q.push([Z.t, k]);
+  if (att.pet) { F.dog = true; if (S.bite && Math.random() < S.bite) F.q.push([Z.t, k], [Z.t, k]); }
   const burst = F.q.length >= ZSP.need; if (burst) F.sp = true;
   if (Z.t - C.at < ZSP.gap) {   // still the same burst: a better hit changes its colour
-    if (k > C.last && C.win < 0) { C.n[C.last]--; C.n[k]++; C.last = k; if (C.n[k] >= ZSP.full) C.win = k; }
+    if (k > C.last && C.win < 0) { C.n[C.last]--; C.n[k]++; C.last = k; if (C.n[k] >= S.full) zsFull(world, h, C, k); }
     return;
   }
   if (!burst) return;
-  const best = Math.max(...F.q.map(q => q[1])); F.q.length = 0; C.at = Z.t; C.last = best; C.n[best]++; if (C.win < 0 && C.n[best] >= ZSP.full) C.win = best;
+  const best = Math.max(...F.q.map(q => q[1])); F.q.length = 0; C.at = Z.t; C.last = best; C.n[best]++; if (C.win >= 0) zsMore(world, h, C, S); else if (C.n[best] >= S.full) zsFull(world, h, C, best);
+  if (typeof skSpark === 'function') skSpark(world, h, C, def, S);
   const M = C.main; if (!zsLive(M) || Z.t - C.foes.get(M).at > 1200) C.main = def;   // (the Z stays over one foe while you keep hitting it)
 }
+// the Z is full (once a chain); and every spark after that: more cuts (The Thousand Cuts), the next Z behind it (The Endless Z)
+function zsFull(world, h, C, k) { C.win = k; if (typeof skFull === 'function') skFull(world, h, C, skOf(h)); }
+function zsMore(world, h, C, S) {
+  if (S.extra) C.extra = Math.min(Math.round(ZSP.cuts[C.win] * S.cuts * (S.most - 1)), C.extra + S.extra);
+  if (C.zs < S.zs && ++C.over >= S.full) { C.zs++; C.over = 0; if (S.refill) heal(world, h, h.maxHp * S.refill); }
+}
+const zsCuts = (C, S, k) => Math.round(ZSP.cuts[k] * S.cuts) + (C.extra || 0);
 // how much one foe takes, all in all: so many average hits it took in this chain
-function zsWorth(C, a, k, part) {
-  const F = C.foes.get(a), avg = F && F.hits ? F.sum / F.hits : C.sum / Math.max(1, C.hits); let d = avg * ZSP.hits[k] * part;
-  if (a.kind === 'monster' && (a.boss || a.miniBoss || a.heavy)) d = Math.min(d, (a.maxHp || 1) * ZSP.boss[k] * part);
+function zsWorth(C, a, k, part, S = SK0) {
+  const F = C.foes.get(a), avg = F && F.hits ? F.sum / F.hits : C.sum / Math.max(1, C.hits); const more = S.dmg * (part < 1 ? 1 : zsCuts(C, S, k) / ZSP.cuts[k] * (1 + S.more * (C.zs - 1))) * (F && F.dog ? 1 + S.mark : 1); let d = avg * ZSP.hits[k] * part * more;
+  if (a.kind === 'monster' && (a.boss || a.miniBoss || a.heavy)) d = Math.min(d, (a.maxHp || 1) * ZSP.boss[k] * part * S.cap * Math.min(a.oraidBoss || a.raidBoss ? 1.2 : 1.6, 1 + Math.max(0, more - 1) * 0.5));   // (a stronger finisher lifts a boss's limit too, half as fast)
   return Math.max(1, Math.round(d));
 }
 function zsNear(world, h, x, y, r, not) {
@@ -47,10 +70,12 @@ function zsNear(world, h, x, y, r, not) {
   return b;
 }
 function zsEnd(world, h, Z, C) {   // the chain is over: who takes it
+  const S = skOf(h);
   const all = C.n[0] + C.n[1] + C.n[2], full = C.win >= 0, k = full ? C.win : C.n[2] ? 2 : C.n[1] ? 1 : 0; if (!all) return true;
-  const L = [...C.foes].filter(([a, F]) => F.sp && zsLive(a) && world.actors.includes(a)).map(([a]) => a).sort((a, b) => (b === C.main) - (a === C.main) || Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y)).slice(0, ZSP.foes);
+  const L = [...C.foes].filter(([a, F]) => F.sp && zsLive(a) && world.actors.includes(a)).map(([a]) => a).sort((a, b) => (b === C.main) - (a === C.main) || Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y)).slice(0, S.foes);
   if (!L.length) { const o = zsNear(world, h, h.x, h.y, ZSP.reach, new Set()); if (!o) return !full; L.push(o); }   // (nobody left: a full Z waits for the next foe)
-  Z.fin.push({ id: ++Z.id, k, full, t: 0, n: 0, lump: 0, done: false, wait: 0, foes: L.map(a => ({ a, all: zsWorth(C, a, k, full ? 1 : Math.min(1, all / ZSP.full)), sum: 0, owed: 0 })) });
+  Z.fin.push({ id: ++Z.id, k, full, t: 0, n: 0, lump: 0, done: false, wait: 0, N: zsCuts(C, S, k), echo: full && S.echo ? { n: S.echo, k: S.echoK, r: S.echoR } : null, burn: full ? S.burn : 0,
+    foes: L.map(a => ({ a, all: zsWorth(C, a, k, full ? 1 : Math.min(1, all / S.full), S), sum: 0, owed: 0 })) });
   return true;
 }
 function zsHurt(world, h, a, d, last) {
@@ -68,58 +93,74 @@ function zsHurt(world, h, a, d, last) {
   if (last && a.duelLive && a.hp <= 1 && typeof netDuelDown === 'function') netDuelDown(a);
 }
 function zsFin(world, h, F, dt) {   // one finisher; true: over
-  F.t += dt;
+  F.t += dt; if (F.t < 0) return false;
   if (F.done) return F.t > F.end;
-  const N = ZSP.cuts[F.k], ms = F.full ? ZSP.ms[F.k] : 0, taken = new Set(F.foes.map(T => T.a));
+  const N = F.N || ZSP.cuts[F.k], ms = F.full ? ZSP.ms[F.k] * Math.min(1.4, Math.sqrt(N / ZSP.cuts[F.k])) : 0, taken = new Set(F.foes.map(T => T.a));
   for (const T of F.foes) if (!zsLive(T.a) || !world.actors.includes(T.a)) { const o = zsNear(world, h, T.a.x, T.a.y, ZSP.jump, taken); if (o) { T.a = o; taken.add(o); } else T.gone = true; }   // (it fell to something else: on to the nearest)
   F.foes = F.foes.filter(T => !T.gone); if (!F.foes.length) return true;
   if (F.full && F.n < N) {
-    const n0 = F.n; F.n = Math.min(N, F.t >= ms ? N : Math.floor(Math.pow(F.t / ms, 1 / 0.72) * (N - 1)) + 1);
+    F.n = Math.min(N, F.t >= ms ? N : Math.floor(Math.pow(F.t / ms, 1 / 0.72) * (N - 1)) + 1);
     if (F.t - F.lump >= ZSP.lump || F.n === N) {
       F.lump = F.t; F.beat = (F.beat || 0) + 1;
       for (const T of F.foes) { const d = Math.round(T.all * ZSP.share * F.n / N) - T.sum; if (d > 0 && !(T.a.invuln > 0)) { zsHurt(world, h, T.a, d, false); T.sum += d; if (F.beat % 3 === 1) T.a.flashT = 50; } }
-      if (F.beat % 3 === 1) fightSfx(world, h, 'hit', {});
     }
-    if (F.k === 2 && Math.floor(F.n / 50) > Math.floor(n0 / 50)) fightSfx(world, h, 'hit', { crit: true });   // (a layer breaks)
+    if (F.t >= (F.snd || 0) || F.n === N) { F.snd = F.t + ZSP.snd; fightSfx(world, h, 'zcut', 0); }
   }
   if (F.t < ms + (F.full ? ZSP.pre[F.k] : 60)) return false;
   if (F.foes.some(T => T.a.invuln > 0) && (F.wait += dt) < 700) return false;   // (a foe that can't be hurt just now: a moment's patience)
-  for (const T of F.foes) if (!(T.a.invuln > 0)) { zsHurt(world, h, T.a, T.all - T.sum, true); T.sum = T.all; }
-  F.done = true; F.end = F.t + ZSP.stay; fightSfx(world, h, 'hit', { big: true, crit: F.full });
+  for (const T of F.foes) if (!(T.a.invuln > 0)) { zsHurt(world, h, T.a, T.all - T.sum, true); T.sum = T.all; if (F.burn && zsLive(T.a)) applyStatus(T.a, 'fire', T.all * F.burn / 0.36, h); }   // (the golden burn: that share of it again, over 3 s)
+  if (F.echo) {   // THE GOLDEN ECHO: on to the nearest foes that did not take it
+    const L = [], a0 = F.foes[0]; for (const T of F.foes) taken.add(T.a);
+    for (let i = 0; i < F.echo.n; i++) { const o = zsNear(world, h, a0.a.x, a0.a.y, F.echo.r, taken); if (!o) break; taken.add(o); L.push(o); }
+    if (L.length) (h.zs.add = h.zs.add || []).push({ id: ++h.zs.id, k: F.k, full: true, t: -120, n: 0, lump: 0, done: false, wait: 0, N: Math.max(20, Math.round(N * F.echo.k)), burn: F.burn,
+      foes: L.map(a => ({ a, all: Math.max(1, Math.round(Math.min(a0.all * F.echo.k, a.boss || a.miniBoss || a.heavy ? (a.maxHp || 1) * ZSP.boss[F.k] : Infinity))), sum: 0, owed: 0 })) });
+  }
+  F.done = true; F.end = F.t + ZSP.stay; fightSfx(world, h, 'zcut', 1);
   return false;
 }
 function zsLeave(h) {   // through a door or off by teleport: what is left lands at once, in the world it belongs to
-  const Z = h.zs; h.zs = null; h.zv = null; if (!Z) return;
+  const Z = h.zs; h.zs = null; h.zv = null; h.x4up = 0; if (!Z) return;
   if (Z.c && Z.c.win >= 0) { Z.c.wait = 0; zsEnd(Z.w, h, Z, Z.c); }
   for (const F of Z.fin) if (!F.done) for (const T of F.foes) zsHurt(Z.w, h, T.a, T.all - T.sum, true);
 }
 // (a new place comes with a newly made hero, so the old one's turn never comes again: whoever left something behind is remembered here)
 const ZS_OPEN = new Map();
 { const base = stepWorld; stepWorld = (w, ...r) => { if (ZS_OPEN.size && window.GAME && w === GAME.world) for (const [Z, h] of ZS_OPEN) if (Z.w !== w) { ZS_OPEN.delete(Z); h.zs = Z; zsLeave(h); } return base(w, ...r); }; }
+// the Layer is over: its sparks count as gold from here on
+function zsGold(C, full = ZSP.full) {
+  if (!C.n[2] && C.last !== 2) return;
+  C.n[1] += C.n[2]; C.n[2] = 0; C.lt = 0; if (C.last === 2) C.last = 1; if (C.win === 2 || (C.win < 0 && C.n[1] >= full)) C.win = 1;
+  for (const F of C.foes.values()) for (const q of F.q) if (q[1] === 2) q[1] = 1;
+}
 function zsTick(world, h, dt) {   // (combat.js updateActor, beside the TOTAL DAMAGE clock)
   const Z = h.zs; if (Z.w !== world) { ZS_OPEN.delete(Z); zsLeave(h); return; }
   Z.t += dt; const C = Z.c;
+  if (C && !(h.transcend > 0)) zsGold(C, skOf(h).full);
+  h.skCrit = C ? skOf(h).crit : 0; if (h.skRunT > 0 && (h.skRunT -= dt) <= 0) h.skRun = 0;
   if (C) {
     if (C.main) { if (zsLive(C.main)) { C.x = C.main.x; C.y = zsHead(C.main); } else { const o = [...C.foes].find(([a, F]) => F.sp && zsLive(a)); if (o) C.main = o[0]; } }
-    C.left = Math.max(0, C.left - dt);
+    C.left = Math.max(0, C.left - dt); if (typeof gdOn === 'function' && gdOn(h, 'gendz')) C.left = Math.max(C.left, 1000);
     if (h.dead) Z.c = null;
     else if (C.left <= 0) { if (zsEnd(world, h, Z, C)) Z.c = null; else if ((C.held += dt) > ZSP.wait) Z.c = null; }
   }
-  Z.fin = Z.fin.filter(F => !zsFin(world, h, F, dt));
-  if (Z.c || Z.fin.length) ZS_OPEN.set(Z, h); else { ZS_OPEN.delete(Z); h.zv = null; return; }
+  // the climb: only while LAYER SPARKs are being made (combat.js critMul reads it)
+  if (Z.c && Z.c.n[2] > 0 && Z.c.left > 0) { h.x4up = Math.min(ZSP.x4.max, ZSP.x4.from + ZSP.x4.step * (Z.c.lt || 0) / 1000); Z.c.lt = (Z.c.lt || 0) + dt; } else h.x4up = 0;
+  Z.fin = Z.fin.filter(F => !zsFin(world, h, F, dt)); if (Z.add) { Z.fin.push(...Z.add); Z.add = null; }
+  if (Z.c || Z.fin.length) ZS_OPEN.set(Z, h); else { ZS_OPEN.delete(Z); h.zv = null; h.skCrit = 0; return; }
   const c = Z.c && Z.c.main ? Z.c : null;
-  h.zv = { l: Z.c ? Math.ceil(Z.c.left / 50) * 50 : -1,
-    c: c ? [c.id, c.n[0], c.n[1], c.n[2], c.win, zsLive(c.main) ? netIdOf(c.main) : 0, Math.round(c.x), Math.round(c.y), c.last] : 0,
-    f: Z.fin.map(F => [F.id, F.k, F.full ? 1 : 0, F.done ? 1 : 0, F.n, F.foes.map(T => [netIdOf(T.a), T.sum])]) };
+  h.zv = { l: Z.c ? Math.ceil(Z.c.left / skOf(h).end * ZSP.end / 50) * 50 : -1,
+    c: c ? [c.id, c.n[0], c.n[1], c.n[2], c.win, zsLive(c.main) ? netIdOf(c.main) : 0, Math.round(c.x), Math.round(c.y), c.last, Math.floor((h.x4up || 0) / 5) * 5, skOf(h).full, c.zs, c.win >= 0 && c.zs < skOf(h).zs ? Math.round(c.over / skOf(h).full * 10) / 10 : 0, c.extra] : 0,
+    f: Z.fin.map(F => [F.id, F.k, F.full ? 1 : 0, F.done ? 1 : 0, F.n, F.foes.map(T => [netIdOf(T.a), T.sum]), F.N]) };
 }
 NET_ME.push('zv');
 
 // ---- the pictures. Everything is art pixels, put on whole screen pixels
-Object.assign(DMG_THIN, { Y: '##..##|##..##|##..##|######|.####.|..##..|..##..|..##..|..##..', N: '##..##|###.##|###.##|######|######|##.###|##.###|##..##|##..##',
+Object.assign(DMG_THIN, { '+': '......|......|..##..|..##..|######|######|..##..|..##..|......', U: '##..##|##..##|##..##|##..##|##..##|##..##|##..##|######|.####.', Y: '##..##|##..##|##..##|######|.####.|..##..|..##..|..##..|..##..', N: '##..##|###.##|###.##|######|######|##.###|##.###|##..##|##..##',
   W: '##...##|##...##|##...##|##.#.##|##.#.##|#######|#######|###.###|##...##', S: '.#####|######|##....|#####.|.#####|....##|....##|######|#####.',
   P: '#####.|######|##..##|##..##|######|#####.|##....|##....|##....', R: '#####.|######|##..##|##..##|#####.|####..|##.##.|##..##|##..##',
   K: '##..##|##..##|##.##.|####..|###...|####..|##.##.|##..##|##..##', C: '.####.|######|##..##|##....|##....|##....|##..##|######|.####.',
   I: '##|##|##|##|##|##|##|##|##', Z: '######|######|....##|...##.|..##..|.##...|##....|######|######',
+  '%': '##...##|##..##.|....##.|...##..|...##..|..##...|.##....|.##..##|##...##',
   x: '......|......|##..##|######|.####.|..##..|.####.|######|##..##' });
 // (the digits of Z DAMAGE: four rows taller than the plain ones)
 const ZS_BIG={};for(const[k,src]of Object.entries(DMG_GLYPH)){const w={0:[3,4,5,6],3:[5,6,2,3],4:[2,3,7,8],6:[5,6,2,2],8:[2,3,5,6],9:[2,3,6,6],'!':[1,2,3,3],',':[0,0,1,1],1:[3,4,5,6],7:[3,4,7,8],2:[4,5,6,2],5:[2,3,5,6]}[k];ZS_BIG[k]=src.split('|').flatMap((r,y)=>[r,...w.filter(q=>q===y).map(()=>r)]).join('|')}
@@ -233,44 +274,47 @@ function zsDrawGauge(world, c, t, n, L, roof, still, now, dt) {
   const V = ZSV, a = c && c[5] ? zsFind(world, c[5]) : null; if (!zsNums()) { V.c = 0; return; }
   if (!c) { if (!V.c) return; V.out += dt; if (V.out > 160) { V.c = 0; return; } }   // (the chain is over: it is gone in a blink)
   else {
-    V.out = 0; if (c[0] !== V.c) Object.assign(V, { c: c[0], n: [0, 0, 0], h: [0, 0, 0], at: [0, 0, 0], win: -1, up: 0, x: c[6], y: c[7] });
+    V.out = 0; if (c[0] !== V.c) Object.assign(V, { c: c[0], n: [0, 0, 0], h: [0, 0, 0], at: [0, 0, 0], win: -1, up: 0, x: c[6], y: c[7], hz: 0 }); V.full = c[10]; V.zs = c[11] || 1; V.over = c[12] || 0; V.extra = c[13] || 0;
     for (let i = 0; i < 3; i++) if (c[i + 1] !== V.n[i]) { if (c[i + 1] > V.n[i]) { V.at[i] = now; V.pop = now; } V.n[i] = c[i + 1]; }
     if (c[4] !== V.win) { V.win = c[4]; V.lock = now; } V.last = c[8];
     const sp = a && zsSpot(a, now), x = a ? sp.x : c[6], y = a ? sp.y : c[7]; const f = c[5] === V.id ? 1 : Math.min(1, dt / 90); V.id = f === 1 || Math.abs(x - V.x) < 3 ? c[5] : V.id; V.x += (x - V.x) * f; V.y += (y - V.y) * f;
   }
   if (!(V.n[0] + V.n[1] + V.n[2])) return;
-  const won = V.win >= 0, ez = Math.min(1, dt / 90), H = V.h; for (let i = 0; i < 3; i++) { const to = Math.min(1, V.n[i] / ZSP.full); H[i] += (to - H[i]) * ez; if (Math.abs(to - H[i]) < 0.01) H[i] = to; }
+  const won = V.win >= 0, ez = Math.min(1, dt / 90), H = V.h; for (let i = 0; i < 3; i++) { const to = Math.min(1, V.n[i] / (V.full || ZSP.full)); H[i] += (to - H[i]) * ez; if (Math.abs(to - H[i]) < 0.01) H[i] = to; }
   // over the numbers that stand on this foe, never above the clock
   let y = V.y - 65, x = V.x; const over = roof + 13 - y; if (over > 0) { y += over; const at = (t.a * x + t.e) / cv.width, h = world.player; if (!V.side) V.side = at > 0.6 ? -1 : at < 0.4 ? 1 : x < h.x ? -1 : 1; x += V.side * Math.min(50, over * 2.4); } else V.side = 0;
   const rk = [0, 1, 2].filter(i => H[i] > 0).sort((a, b) => (Math.abs(H[a] - H[b]) < 0.05 ? V.at[b] - V.at[a] : H[b] - H[a])), hi = won ? V.win : rk[0] || 0, low = [], A = zsArt(hi, L); let h = H[hi];
   if (!won) for (const i of rk.slice(1)) { h = Math.min(H[i], h - 0.07); if (h > 0) low.push([zsArt(i, L), h]); }
-  const kw = won ? V.win : V.last, wp = zsNum(zsArt(kw, L), zsWords[kw === 1 && over > 0 ? 0 : kw]), ww = wp.width * n / t.a / 2;
+  const kw = won ? V.win : V.last, word = won && V.extra ? `+${V.extra} CUTS` : zsWords[kw === 1 && over > 0 ? 0 : kw], wp = zsNum(zsArt(kw, L), word), ww = wp.width * n / t.a / 2;
+  const back = won ? V.zs - 1 + (V.over > 0 ? 1 : 0) : 0, zx = back ? back * 7 + 2 : 0;   // (THE ENDLESS Z: the next ones stand behind the first, up and to the right)
   if (zsTaken(x, y, 24, 24) || zsTaken(x, y + 17, ww * 2, 11)) return;   // (the last chain's Z DAMAGE still stands here: the new Z waits, its counts show at the side)
-  V.boxes.push([x - 13, y - 13, x + 13 + (won && hi === 2 ? 5 : 0), y + 13], [x - ww, y + 11, x + ww, y + 23]);
+  V.boxes.push([x - 13, y - 13, x + 13 + (won && hi === 2 ? 5 : 0) + zx, y + 13], [x - ww, y + 11, x + ww, y + 23]);
   const e = now - V.pop, q = won ? now - V.lock : 0, al = V.out ? Math.max(0, 1 - V.out / 160) : 1;
+  if (back) { V.hz += (V.over - V.hz) * ez; if (V.over < V.hz - 0.5) V.hz = V.over; for (let i = back; i > 0; i--) { const o = 7 * i + (hi === 2 ? 5 : 0); zsLetterPut(t, A, x + o, y - o * 0.8, n, i < V.zs ? 1 : V.hz, al, now); } }
   if (won && hi === 2) { ctx.globalAlpha = al; const z = Math.max(0, 1 - q / 220); zsStackPut(t, A, x, y, n, 3, still ? 1 : 1 - z * z); }
   zsLetterPut(t, A, x, y, n, won ? 1 : H[hi], al, now, { low, gleam: won ? V.lock : 0, hot: !still && (e < 60 || (won && q < 90)) });
   if (V.out) return;
   const k = won ? V.win : V.last;
-  dmgPut(t, zsNum(zsArt(k, L), zsWords[k === 1 && over > 0 ? 0 : k]), x, y + 17, n);   // (beside the numbers there is only room for the short word)
+  dmgPut(t, wp, x, y + 17, n);   // (beside the numbers there is only room for the short word)
   // the cuts' pictures are made a few at a time while the Z fills, so the first cuts don't stutter
   if (V.n[k] >= 4 && V.warm !== A) { let made = 0; for (let w = 0; w < ZS_WAYS && made < 2; w++) for (let f = 0; f < ZS_RUN && made < 2; f++) if (!A.cuts.has(w * 100 + f * 2)) { zsCut(A, hi, w, f, false); made++; } if (!made) { zsLast(A); if (hi === 2) zsBits(A, 1), zsBits(A, 2), zsBits(A, 3); V.warm = A; } }
 }
 function zsDrawFin(world, list, t, n, L, roof, still, now) {
   const V = ZSV, cover = [], hs = Math.max(1, Math.round(n / 2)), sx = x => Math.round(t.a * x + t.e), sy = y => Math.round(t.d * y + t.f);
   for (const id of V.fin.keys()) if (!list.some(f => f[0] === id)) V.fin.delete(id);
-  for (const [id, k, full, done, cuts, foes] of list) {
+  for (const [id, k, full, done, cuts, foes, N0] of list) {
+    const NC = N0 || ZSP.cuts[k], per = NC / 3;
     let S = V.fin.get(id); if (!S) V.fin.set(id, S = { t0: now, n: 0, cuts: [], br: [], nAt: 0, z: 0 });
     const A = zsArt(k, L), M = foes.map(([i, sum]) => ({ a: zsFind(world, i), sum })).filter(m => m.a); if (!M.length) continue; cover.push(...M.map(m => m.a));
     if (cuts > S.n) {   // new cuts: one on every foe for each (a crowd shares them out; at most 44 on the screen)
       for (let i = Math.max(S.n, cuts - 6); i < cuts; i++) { const big = i % 10 === 9; M.forEach((m, j) => { if (still ? i % 4 : M.length > 4 && !big && (i + j) % 2) return; S.cuts.push({ t: now, a: m.a, x: rand(-14, 14), y: rand(-11, 11), w: Math.floor(rand(0, ZS_WAYS)), big }); }); }
       if (S.cuts.length > 44) S.cuts.splice(0, S.cuts.length - 44);
-      if (k === 2) for (let b = Math.floor(S.n / 50) + 1; b <= Math.floor(cuts / 50); b++) S.br.push({ t: now, i: 4 - b });
-      if (cuts >= ZSP.cuts[k]) S.nAt = now; S.n = cuts;
+      if (k === 2) for (let b = Math.floor(S.n / per + 0.001) + 1; b <= Math.min(3, Math.floor(cuts / per + 0.001)); b++) S.br.push({ t: now, i: 4 - b });
+      if (cuts >= NC) S.nAt = now; S.n = cuts;
     }
     if (done && !S.z) S.z = now;
-    S.cuts = S.cuts.filter(c => now - c.t < (c.big ? 190 : 140));
-    for (const c of S.cuts) { const T = c.big ? 190 : 140, P = zsCut(A, k, c.w, Math.min(ZS_RUN - 1, Math.floor((now - c.t) / T * ZS_RUN)), c.big); ctx.drawImage(P.c, sx(c.a.x + c.x) + P.x * hs, sy(c.a.y - 14 - (c.a.z || 0) + c.y) + P.y * hs, P.c.width * hs, P.c.height * hs); }
+    S.cuts = S.cuts.filter(c => now - c.t < ZSP.cut[c.big ? 1 : 0]);
+    for (const c of S.cuts) { const T = ZSP.cut[c.big ? 1 : 0], P = zsCut(A, k, c.w, Math.min(ZS_RUN - 1, Math.floor((now - c.t) / T * ZS_RUN)), c.big); ctx.drawImage(P.c, sx(c.a.x + c.x) + P.x * hs, sy(c.a.y - 14 - (c.a.z || 0) + c.y) + P.y * hs, P.c.width * hs, P.c.height * hs); }
     // the last three cuts draw a Z on each foe
     if (full && S.nAt && !(S.z && now - S.z > 150)) {
       const q = now - S.nAt, P = zsLast(A); ctx.globalAlpha = S.z ? 1 - (now - S.z) / 150 : 1;
@@ -308,6 +352,8 @@ const zsLeft = a => (a.zv && a.zv.l >= 0 ? a.zv.l / ZSP.end : null);
 function zsSide(a, t, x, y, n, now) {
   const c = a.zv && a.zv.c; DMG_SIDE.rows = 0; if (!c) return 0; const L = heroLayer(a); let w = 0;
   const lead = c[4] >= 0 ? c[4] : [0, 1, 2].reduce((a, b) => (c[b + 1] > c[a + 1] ? b : a)), one = typeof TOUCH !== 'undefined' && TOUCH.on;   // (a phone: only the leading colour, the TALK button stands right under it)
-  for (let i = 0; i < 3; i++) if (c[i + 1] > 0 && (!one || i === lead)) { const P = zsNum(zsArt(i, L), (i > 1 ? 'LAYER SPARK x' : 'Z SPARK x') + c[i + 1]), e = performance.now() - ZSV.at[i]; dmgPut(t, P, x - P.width * n / t.a / 2 + 1, y, n); w = Math.max(w, P.width * n / t.a); y += 12; DMG_SIDE.rows++; }
+  for (let i = 0; i < 3; i++) if (c[i + 1] > 0 && (!one || i === lead)) { const P = zsNum(zsArt(i, L), (i > 1 ? 'LAYER SPARK x' : 'Z SPARK x') + c[i + 1]), e = performance.now() - ZSV.at[i]; dmgPut(t, P, x - P.width * n / t.a / 2 + 1, y, n); w = Math.max(w, P.width * n / t.a);
+    if (i > 1 && c[9] > 0) { const Q = zsNum(zsArt(2, L), `x4 ${c[9]}%`), pw = P.width * n / t.a, qw = Q.width * n / t.a; dmgPut(t, Q, x - pw - 5 - qw / 2, y, n); w = Math.max(w, pw + 5 + qw); }   // (the climbing x4 chance, left of its count)
+    y += 12; DMG_SIDE.rows++; }
   return w;
 }

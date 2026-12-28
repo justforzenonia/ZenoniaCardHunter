@@ -3566,7 +3566,7 @@ const FGUIDE_PAGES = [
     'Afterwards the Layer rests for a while before it is ready again.'] },
   { title: 'FUSION IN THE LAYER', lines: [
     'While Layered, Q / E / R pick spells: press V again to fire them all at once, 1.8x as strong.',
-    'Pick all three and your fusion card joins too: the LAYERED x4, ending in the FUSION BLADE.',
+    'Pick all three and your fusion card joins too: the CARD ×4 LAYER drops them on the enemy in a stack.',
     'Or, with nothing picked, hold V: your fusion card raises the GUARDIAN HALO, which takes hits for you.',
     'Either way the fusion card works once per Layer; a stronger card hits harder and holds longer.',
     'ONE MAN ARMY: a chance as you transcend. A circuit field opens; your cards circle it, and lances hit every foe inside.'] },
@@ -5148,7 +5148,7 @@ function mktSellables(pr, kind) {
   // (2026-12-19, tester) the Spirit Cannon guard: a Ki card (ki.js isKi), the Dojo Master's gift, is never offered for sale
   const cards = (pr.cards || []).filter(c => !kept.has(c.uid) && !(typeof isKi === 'function' && isKi(c))).map(c => ({ kind: 'card', it: c }));
   const worn = new Set(GEAR_SLOTS.map(s => pr.eq && pr.eq[s]).filter(Boolean));
-  const gear = (pr.gear || []).filter(g => !worn.has(g.uid) && !(pr.gearLock || []).includes(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
+  const gear = (pr.gear || []).filter(g => !g.gs && !worn.has(g.uid) && !(pr.gearLock || []).includes(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
   return (kind === 'card' ? cards : kind === 'gear' ? gear : [...cards, ...gear]).sort((a, b) => (b.it.tier || 0) - (a.it.tier || 0));
 }
 function mktTake(pr, kind, it) {   // the item leaves your save

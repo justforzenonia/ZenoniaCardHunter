@@ -856,7 +856,7 @@ function drawTrainingPanel(w, now) {
   row('Total', String(T0.total), y + 57, '#8fffd0');
   row(`Drill: ${drill.name}`, drill.id === 'shield' ? `${T0.breaks} breaks` : drill.id === 'charge' ? `${T0.dodges} perfect` : drill.id === 'parry' ? `${T0.parries || 0} parries` : drill.id === 'react' ? `${T0.reacts || 0} reactions` : drill.id === 'chains' ? `${T0.chainsDone || 0} finishes` : '—', y + 70, '#9fd8ff');
   text('Y or click: next drill', x + W / 2, y + 81, 'rgba(255,233,168,0.6)', 6);
-  text(GAME.tryBack ? 'Esc: back to where you were' : 'Esc: back to the hub', VW / 2, VH - 6, 'rgba(255,255,255,0.8)', 7);   // (tryBack: trying an Arcana from the book, arcanabook.js)
+  trainHint(x + W / 2, y + H + 9, GAME.tryBack ? 'Esc: back to where you were' : 'I: bag and cards · Esc: back to the hub');   // (tryBack: trying an Arcana from the book, arcanabook.js)
 }
 
 // ---------------------------------------------------------------- PRACTICE (2026-12-05)
@@ -967,7 +967,7 @@ function tpCredit(world, dmg) {
     row('Total', fmt(T0.total), y + 35, '#8fffd0');
     const L = T0.lastCard;
     text('LAST CARD', x + 10, y + 48, '#9fd8ff', 7, 'left');
-    text(L ? `${L.name} · ${L.el || ''} · ${fmt(L.dmg)}`.replace(' ·  ·', ' ·') : 'cast a card at the dummy', x + W - 10, y + 48, L ? ((ELEMENTS[L.el] || {}).col || '#ffffff') : 'rgba(255,255,255,0.55)', 7, 'right');
+    text(L ? `${L.name} · ${L.el || ''} · ${fmt(L.dmg)}`.replace(' ·  ·', ' ·') : 'none yet', x + W - 10, y + 48, L ? ((ELEMENTS[L.el] || {}).col || '#ffffff') : 'rgba(255,255,255,0.55)', 7, 'right');
     text('BY CARD', x + 10, y + 60, '#9fd8ff', 7, 'left');
     if (!list.length) text('nothing yet', x + W - 10, y + 71, 'rgba(255,255,255,0.55)', 7, 'right');
     list.forEach((c, i) => {
@@ -975,8 +975,13 @@ function tpCredit(world, dmg) {
       row(lab.length > 22 ? lab.slice(0, 21) + '…' : lab, val, y + 71 + i * 10, '#ffe9a8', '#e8e0f0');
     });
     text('Y or click: clear the board', x + W / 2, y + H - 5, 'rgba(255,233,168,0.6)', 6);
-    text(GAME.tryBack ? 'Esc: back to where you were' : 'I: bag and cards · Esc: back to the Training Hall', VW / 2, VH - 6, 'rgba(255,255,255,0.8)', 7);
+    trainHint(x + W / 2, y + H + 9, GAME.tryBack ? 'Esc: back to where you were' : 'I: bag and cards · Esc: Training Hall');
   };
+}
+// the keys, on a dark plate under the board (2026-12-28; along the bottom edge before, where the card bar and the crowd hid them). A phone has buttons
+function trainHint(x, y, s) {
+  if (typeof TOUCH !== 'undefined' && TOUCH.on) return; const w = Math.max(160, textW(s, 7) + 12);
+  ctx.fillStyle = 'rgba(30,20,13,0.78)'; rrect(ctx, x - w / 2, y - 6, w, 13, 4); ctx.fill(); text(s, x, y + 0.5, '#f4ead0', 7);
 }
 
 ;

@@ -48,8 +48,8 @@ const CRAFT_LIST = [
 ];
 const CR_STONES = { [M.impact]: 'brutal', [M.swiftS]: 'swift', [M.wealth]: 'regen', [M.fortune]: 'crit' };
 const crNeedUp = g => { const i = crBand(g.tier); return { alloy: CR_BAND.alloy[i], dust: CR_BAND.dust[i] }; };
-const crTopSet = () => { const W = wornSets(GAME.profile); return Object.keys(W).sort((a, b) => W[b].n - W[a].n)[0] || null; };
-const crSpare = (pr, g) => !Object.values(pr.eq || {}).includes(g.uid) && !(pr.gearLock || []).includes(g.uid);   // (a locked piece is never broken or combined)
+const crTopSet = () => { const W = wornSets(GAME.profile); delete W.gold; return Object.keys(W).sort((a, b) => W[b].n - W[a].n)[0] || null; };
+const crSpare = (pr, g) => !g.gs && !Object.values(pr.eq || {}).includes(g.uid) && !(pr.gearLock || []).includes(g.uid);   // (a locked piece is never broken or combined)
 const crTwin = g => { const pr = GAME.profile; return pr.gear.find(x => x !== g && x.slot === g.slot && x.tier === g.tier && crSpare(pr, x)); };
 function crCombine(g) {   // a scroll, and the part that suits the slot
   const i = crBand(g.tier), W = g.slot === 'weapon', Bd = g.slot === 'body', Ar = Bd || g.slot === 'head' || g.slot === 'boots';
@@ -63,7 +63,7 @@ const CR_UPS = [
     apply: (pr, g) => { g.set = pick(Object.keys(GEAR_SETS)); return `${g.name} joins the ${GEAR_SETS[g.set].name} set`; } },
   ...Object.keys(CR_STONES).map(k => ({ id: 's' + k, stone: +k, name: `Set ${Z2_ITEM[k].name}`, desc: `A socket for it: ${PASSIVES[CR_STONES[k]].name}. One stone a piece`, fit: g => !g.sock, need: () => [[+k, 1]],
     apply: (pr, g) => { const id = CR_STONES[k]; g.sock = id; (g.bonus = g.bonus || []); if (!g.bonus.some(b => b.id === id)) g.bonus.push({ id, tier: Math.max(1, g.tier - 2), mul: 1 }); return `${Z2_ITEM[k].name} set in ${g.name}`; } })),
-  { id: 'dye', icon: M.dyeA, name: 'Dye', desc: 'Change a set piece to the set you wear the most of', fit: g => !!g.set && !!crTopSet() && g.set !== crTopSet(), need: g => [[[M.dyeA, M.dyeS, M.dyeE, M.dyeE][crBand(g.tier)], 1]],
+  { id: 'dye', icon: M.dyeA, name: 'Dye', desc: 'Change a set piece to the set you wear the most of', fit: g => !!g.set && !g.gs && !!crTopSet() && g.set !== crTopSet(), need: g => [[[M.dyeA, M.dyeS, M.dyeE, M.dyeE][crBand(g.tier)], 1]],
     apply: (pr, g) => { g.set = crTopSet(); return `${g.name} is dyed to the ${GEAR_SETS[g.set].name} set`; } },
   { id: 'hone', icon: M.sheS, name: 'Hone', desc: 'All its stats +10%. Once a piece', fit: g => !g.honed, need: g => [[[M.sheS, M.sheM, M.sheL, M.sheXL][crBand(g.tier)], 1]],
     apply: (pr, g) => { g.honed = true; for (const s in g.stats) g.stats[s] = Math.ceil(g.stats[s] * 1.1); return `${g.name} is honed`; } },

@@ -3832,6 +3832,7 @@ function tripTick(g, dt) {
 // ---- the lines on screen: the goal pill, and the trip's own small line under it
 const nextOpen = pr => { if ((pr.lv || 1) >= 15) return null; const L = UNLOCKS.filter(u => isFinite(u.lv) && u.lv > (pr.lv || 1) && !unlocked(pr, u.id)).sort((a, b) => a.lv - b.lv)[0]; return L ? `Next: ${L.name} at Lv ${L.lv}` : null; };
 function tripDraw(g, now) {
+  if (g.world && g.world.rift && g.world.rift.tower) { TRIP.rect = null; return; }   // (in the Abyss Tower the paths' signs stand there: abysspath.js)
   const pr = g.profile, S = pr.goal3, Q = S && goal3Of(S.id), R = g.trip, x1 = VW - 6; let y = stayTop(g) + 5;
   const pill = (s, col) => { if (y > (TOUCH.on ? 150 : 190)) return null; const w = Math.ceil(textW(s, 7.5)) + 16, P = { x: x1 - w, y, w, h: 15 }; ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, P.x, P.y, w, 15, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, P.x + 0.5, P.y + 0.5, w - 1, 14, 5); ctx.stroke(); text(s, P.x + w / 2, P.y + 8, '#ffffff', 7.5); y += 18; return P; };
   TRIP.rect = pill(Q ? `${Q.t} ${S.have}/${S.need}` : '＋ GOAL: pick one', Q ? Q.col : '#ffe08a'); TRIP.at = now;
@@ -6193,14 +6194,17 @@ if (typeof ivGatesTick === 'function') { const base = ivGatesTick; ivGatesTick =
 // THE PAUSE MENU'S BACKDROP: the world stands still behind it, 86% dark, and was drawn anew each time (28-42 ms a frame on that phone).
 // It is drawn, kept as one picture and that is shown; a new one when the screen or a setting that changes it does, and twice a
 // second while friends play on in it.
+// (2026-12-28, lag report THF4B6; BUILD IT: the pet pages and the pet picker too, 35 frames a second in the Abyss Tower with the whole fight
+// drawn behind them. Theirs is made anew once a second, as feeding and skills can change the pet in the world and the panels)
+const PSTILL_MS = { pause: 0, pet: 1000, petpick: 1000 };
 const PSTILL = { on: true, c: null, m: null, key: '', at: 0, n: 0 };
 {
   const base = drawScene;
   drawScene = function (now) {
     const P = PSTILL, G = window.GAME, m = G && G.menu;
-    if (!P.on || !m || m.type !== 'pause' || G.scene !== 'world') { P.m = null; return base.apply(this, arguments); }
+    if (!P.on || !m || !(m.type in PSTILL_MS) || G.scene !== 'world') { P.m = null; return base.apply(this, arguments); }
     const live = G.net && G.net.guests && Object.keys(G.net.guests).length, key = [cv.width, cv.height, SET.night, SET.fx, SET.nums, SET.radar, SET.hints, SET.textSize, SET.tsize].join();
-    if (P.m === m && P.key === key && P.n > 1 && P.c && !(live && now - P.at > 500)) {
+    if (P.m === m && P.key === key && P.n > 1 && P.c && !(live && now - P.at > 500) && !(PSTILL_MS[m.type] && now - P.at > PSTILL_MS[m.type])) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.drawImage(P.c, 0, 0); ctx.restore(); return;
     }
     if (P.m !== m || P.key !== key) { P.m = m; P.key = key; P.n = 0; }

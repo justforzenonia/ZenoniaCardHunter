@@ -879,10 +879,10 @@ const SFX = (() => {
     for (const n of WAVS) fetch('assets/sfx/' + n + '.wav').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => ac.decodeAudioData(b)).then(b => { wav[n] = b; }).catch(() => {});
   }
   // plays one, softer the more are still ringing; at most 7 ring at once (the oldest fades out), so hitting a crowd stays clear. false = not loaded: use the old sound
-  function play(n, vol, vary = 0.03) {
+  function play(n, vol, vary = 0.03, rate = 1) {
     if (!wav[n]) return false;
     const t = ac.currentTime, s = ac.createBufferSource(), g = ac.createGain();
-    s.buffer = wav[n]; s.playbackRate.value = rand(1 - vary, 1 + vary); g.gain.value = vol / (1 + 0.16 * live.length); s.connect(g); g.connect(master); s.start(t);
+    s.buffer = wav[n]; s.playbackRate.value = rate * rand(1 - vary, 1 + vary); g.gain.value = vol / (1 + 0.16 * live.length); s.connect(g); g.connect(master); s.start(t);
     const v = { s, g }; live.push(v); s.onended = () => { const i = live.indexOf(v); if (i >= 0) live.splice(i, 1); };
     if (live.length > 7) { const o = live.shift(); o.g.gain.setTargetAtTime(0, t, 0.015); o.s.stop(t + 0.08); }
     return true;
@@ -992,6 +992,16 @@ const SFX = (() => {
       noise(heavy ? 0.22 : 0.14, 'bandpass', (heavy ? 2200 : 2900) * v, (heavy ? 420 : 700) * v, heavy ? 0.46 : 0.32, 0.9);
       noise(heavy ? 0.09 : 0.06, 'highpass', 6500 * v, 3200 * v, heavy ? 0.16 : 0.12, 0.7, 0.012);
     },
+    // Z SPARK's cuts (2026-12-28, the user: "just be the slashing sound effect dont include the player hit effect voice"): the swings alone,
+    // light and quick for each cut, one long heavy swing for Z DAMAGE. Measured: the three swing files hold no voice, hit2 and hit3 do.
+    zcut(last) {
+      if (!ok(last ? 'zcutl' : 'zcut', 70)) return;
+      if (play(last ? 'swing2' : pick(['swing1', 'swing3']), last ? 0.44 : 0.27, last ? 0.02 : 0.09, last ? 0.9 : 1.15)) return;
+      const v = rand(0.9, 1.1);
+      noise(last ? 0.26 : 0.1, 'bandpass', (last ? 2000 : 3100) * v, (last ? 380 : 800) * v, last ? 0.46 : 0.24, 0.9);
+    },
+    // a golden enemy steps in (towermix.js): four soft music-box notes
+    golden() { if (ok('golden', 1500)) box([659, 784, 988, 1319], 0.15, 0.05, 1.1); },
     // hit (2026-11-30, the same request): a layered, rounder thwack instead of one thump and a hiss. A tiny bright click on contact,
     // a punchy body that drops in pitch, a short woody knock, and a mid-band crunch of the blow itself; every hit varies a little.
     // A critical rings with a soft bell on top (it was a square-wave crack); a launch or a big blow adds a deeper boom. All within

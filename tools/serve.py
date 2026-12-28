@@ -758,7 +758,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if method == 'GET':
                 rows = sorted(L.values(), key=order)[:50]
                 me = L.get(rid) if ok_rid else None
-                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg', 'cards', 'cn') if e.get(k) is not None } for e in rows], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
+                return out({ 'board': board, 'top': [{ k: e.get(k) for k in ('name', 'cls', 'lv', 'n', 'tot', 'rg', 'cards', 'cn') if e.get(k) is not None } | ({ 'k': e['k'] } if i == 0 and e.get('k') else {}) for i, e in enumerate(rows)], 'n': len(L), 'place': place(), 'mine': me.get('n', 0) if me else 0 })
             E = score_entry(board, req)
             if isinstance(E, str): return out({ 'err': E }, 400)
             if not ok_rid: return out({ 'err': 'bad entry' }, 400)
@@ -1749,7 +1749,7 @@ SEASON_KEEP, SEASON_GRACE = 100, 3 * 86400
 def season_no(now):
     t = time.gmtime(now); return max(0, (t.tm_year - 2027) * 12 + t.tm_mon)
 def season_board(board, now):   # 'rs3' -> 3, the coming season at the most; None: not a season's board
-    m = re.fullmatch(r'rs(0|[1-9]\d{0,3})', board); return int(m.group(1)) if m and int(m.group(1)) <= season_no(now) + 1 else None
+    m = re.fullmatch(r'(?:rs|ab)(0|[1-9]\d{0,3})', board); return int(m.group(1)) if m and int(m.group(1)) <= season_no(now) + 1 else None
 def season_open(n, now): return n == season_no(now) or n == season_no(now - SEASON_GRACE)
 def season_trim(S, now):
     for b, L in S.items():
@@ -1766,6 +1766,12 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     if isinstance(nv, float) and abs(nv) < 1e15: nv = round(nv)   # (a number with a fraction, from an older save)
     if not isint(nv) or nv < 0: return 'bad entry'
     if board[:2] == 'rs': board = 'arena'   # (a ranked season's board holds the same points)
+    # (2026-12-28, js/abyssseason.js: 'ab3' is the Abyss Tower's board of Season 3. Its first one's look and cards are kept: next season's boss and statue)
+    ab = board[:2] == 'ab'
+    if ab:
+        import calendar
+        sn = int(board[2:]); board = 'tower'
+        if sn and isinstance(nv, int) and nv * 6 > time.time() - calendar.timegm((2027, sn, 1, 0, 0, 0)) + 60: return 'That is too many floors for the time this season has run'
     if nv > SCORE_MAX[board]: return 'That score is higher than this board can hold'
     if not isint(lv) or not (1 <= lv <= 999): return 'bad entry'
     if not isinstance(pm, (int, float)) or isinstance(pm, bool) or pm != pm or not (0 <= pm <= RANK_DAYS_MAX * RANK_DAY_MS): return 'bad entry'
@@ -1775,7 +1781,8 @@ def score_entry(board, req):   # a posted score -> its clean fields, or the word
     E = { 'name': rank_name(req.get('name')), 'cls': rank_name(req.get('cls'), '', 16), 'lv': lv, 'n': nv }
     rg = rank_rg(req)
     if rg: E['rg'] = rg
-    if board in SCORE_CARDS:
+    if ab: E['k'] = crowd_look(req.get('look'))
+    if board in SCORE_CARDS or ab:
         cs = score_cards(req.get('cards'))
         if cs: E['cards'] = cs
         if cs and req.get('cn'): E['cn'] = 1   # (2026-12-26: the cards held when it was shared: the record is older than the saving of cards)

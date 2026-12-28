@@ -554,14 +554,14 @@ function touchOn() {
     show(ui.block, play && !calm && open('block')); show(ui.layer, play && !calm && open('layer'));
     show(ui.talk, play && G.scene === 'world');
     if (ui.talk._calm !== calm) { ui.talk._calm = calm; Object.assign(ui.talk.style, calm ? R(22, 24, 84) : R(90, 158, 50)); ui.talk.style.fontSize = calm ? '15px' : ''; }   // (in town TALK sits where ATTACK is, big, under the thumb)
-    for (const id of ['bag', 'map', 'meal', 'more']) show(ui[id], play && G.scene === 'world');
+    for (const id of ['bag', 'map', 'meal', 'more']) show(ui[id], play && (G.scene === 'world' || (id === 'bag' && typeof zhBagOn === 'function' && zhBagOn())));   // (BAG in the Training Hall too, 2026-12-28)
     // (2026-12-01, the user picked "fade in fights" for the buttons down the left: in a fight or on the move they fade to about a
     // third, still tappable, and come back after a moment standing still: hud.js sideFadeAlpha)
     { const fa = typeof sideFadeAlpha === 'function' && play && G.scene === 'world' ? Math.max(0.35, sideFadeAlpha()) : 1, o = fa > 0.99 ? '' : fa.toFixed(2);
       for (const id of ['bag', 'map', 'meal', 'more']) if (ui[id] && ui[id].style.opacity !== o) ui[id].style.opacity = o; }
     // the radar (radar.js loads after this file) and the item belt keep clear of the left column: checked every 20 frames
     tc._n = (tc._n || 0) + 1;
-    if (play && G.scene === 'world' && tc._n % 20 === 1) {
+    if (play && (G.scene === 'world' || ui.bag._shown) && tc._n % 20 === 1) {
       const cr = cv.getBoundingClientRect(), br = ui.bag.getBoundingClientRect();
       TOUCH.colR = br.width && cr.width ? Math.max(0, (br.right - cr.left) * VW / cr.width) : 0;
       // (2026-12-26: on a squarer screen the column lies over the game: the partner's panel and the buff list start right of it)

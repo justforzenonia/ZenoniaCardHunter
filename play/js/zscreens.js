@@ -111,7 +111,7 @@ const ZX = {
     { head: 'FUSION IN THE LAYER', items: [
       ['Q / E / R', 'while transcended they pick spells instead of casting (they light up on the HUD); V again fires them all at once as one LAYERED skill, 1.8x as strong, and more for each extra card.'],
       ['HOLD V', 'with nothing picked, raises the GUARDIAN HALO from your fusion card: a ring that takes the next hit whole and answers with a lance of light, until its fuel is spent.'],
-      ['LAYERED ×4', 'pick Q, E and R and the fusion card joins by itself: V fires all four, and it ends in the FUSION BLADE, the anime finisher.'],
+      ['CARD ×4 LAYER', 'pick Q, E and R and the fusion card joins by itself: V fires all four, and the cards drop on the enemy in a stack, the fusion card last.'],
       ['ONCE A LAYER', 'either way the fusion card works once per Layer. Make one by merging 2 or 3 cards at the Fusion Fountain.'],
       ['ONE MAN ARMY', 'a chance as you transcend (10%, up to 75% on Tab ▸ LAYER): a circuit field spreads over the ground where you stand, the cards of your fusion card circle its rim, and lances strike every foe inside from all sides. A third card lifts attack or defence.'] ] },
     { head: 'KI', items: [
@@ -127,7 +127,7 @@ const ZX = {
       ['STARS', 'Awaken a card with Souls (A on its card screen): up to ★5, each star +8% to its spell and passives.'],
       ['ENGRAVING', 'draw a passive out of a spare copy, then set it in a card\'s engraving slot for Souls: one extra passive.'],
       ['FRAMES', 'Soul Frames change a card\'s look only, never its power.'],
-      ['FUSION', 'merge 2 or 3 cards: x1.5 or x2.2 of their power together. It powers the Guardian Halo and the Fusion Blade.'] ] },
+      ['FUSION', 'merge 2 or 3 cards: x1.5 or x2.2 of their power together. It powers the Guardian Halo and the Card ×4 Layer.'] ] },
     { head: 'HOW YOU PLAY IT', items: [
       ['SETS', 'one card of every monster from a zone completes its set for good: a lasting stat bonus (O).'],
       ['CHAINS', 'cards cast close together chain: the 2nd hits harder, a 3rd finishes for a big hit and MP back.'],
@@ -191,7 +191,7 @@ ZSCR.explain = {
 const zxOpen = (game, page, back) => { game.closeMenu(); game.openMenu(zscrMenu('explain', back, { page })); };
 // the Journal's two rows (journal.js jnlAddRow: OVERVIEW, before GUIDE); closing comes back to the Journal
 if (typeof jnlAddRow === 'function') {
-  jnlAddRow({ id: 'zx_layer', title: 'LAYER AND KI', sub: 'Layer, swords, Guardian Halo, Fusion Blade, Ki and Surge in one minute', col: '#9fe8ff', open: (game, m) => zxOpen(game, 'layer', m) });
+  jnlAddRow({ id: 'zx_layer', title: 'LAYER AND KI', sub: 'Layer, swords, Guardian Halo, Card ×4 Layer, Ki and Surge in one minute', col: '#9fe8ff', open: (game, m) => zxOpen(game, 'layer', m) });
   jnlAddRow({ id: 'zx_card', title: 'WHAT MAKES A CARD STRONG', sub: 'Rank, stars, engraving, sets, chains, reactions and more, one line each', col: '#ffd27a', open: (game, m) => zxOpen(game, 'card', m) });
 }
 
@@ -260,16 +260,19 @@ function zhPractice(game, mode) {
 // THE BAG AND CARDS IN PRACTICE (2026-12-05, the user: "able to enter bag/cards in training"): Tab or I opens the inventory
 // over the dummy, and closing it rebuilds the hero from the deck so a changed card is on its key at once (refreshPlayer skips
 // the arena, so practice rebuilds here: the same steps, minus the dog, who stays home)
+// (2026-12-28, the user: "able to use back pack in training mode so we can swap our cards around": in every drill too, and with BAG on a phone,
+// touch.js. Not while trying an Arcana from the book: nothing is saved there)
+const zhBagOn = () => zhPracticeOn() || !!(game.scene === 'arena' && game.world && game.world.train && !game.tryBack);
 const zhPracticeOn = () => !!(game.scene === 'arena' && game.world && game.world.train && game.world.train.practice);
 {
   const base = updateArenaScene;
   updateArenaScene = dt => {
-    if (zhPracticeOn() && !game.menu && hit('Tab', 'KeyI')) { game.openMenu(inventoryMenu(game)); return; }
+    if (zhBagOn() && !game.menu && hit('Tab', 'KeyI')) { game.openMenu(inventoryMenu(game)); return; }
     return base(dt);
   };
   const rp = game.refreshPlayer;
   game.refreshPlayer = function (...a) {
-    if (!zhPracticeOn() || !this.profile) return rp.apply(this, a);
+    if (!zhBagOn() || !this.profile) return rp.apply(this, a);
     const w = this.world, old = w.player, fresh = makePlayerActor(this.profile, 0, old.x, old.y);
     keepFightState(old, fresh);
     for (const b of fresh.sup || []) fresh.passives[b.k] = (fresh.passives[b.k] || 0) + b.v;

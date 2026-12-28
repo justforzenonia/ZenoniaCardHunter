@@ -739,14 +739,17 @@ function drawSetKeys(m) {
 // AUTO-PAUSE: switching apps, locking a phone or changing browser tab mid-fight. When the page is hidden the game saves (a
 // phone may close a background page without warning) and, playing alone in the world, opens the pause menu so you come back
 // to a stopped game. In co-op it only saves: pausing the host would stop everyone. Held keys and touch buttons let go.
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) return;
-  keys.clear();
+// (2026-12-28, the user: "game doesnt pause when im on another application"): the page is only "hidden" when nothing of it shows. With
+// another window in front, a split screen or a floating app it still shows, so losing the focus counts as leaving too.
+function awayPause() {
+  keys.clear(); mouse.down = false;
   const G = window.GAME; if (!G || !G.profile || G.scene === 'title') return;
   const coop = G.net && (G.net.role === 'guest' || (G.net.role === 'host' && typeof netGuestList === 'function' && netGuestList(G).length));
   if (!(G.net && G.net.role === 'guest')) { try { G.save(); } catch (e) {} }
   if (!coop && G.scene === 'world' && !G.menu) { const pm = pauseMenu(); pm.t = 500; G.openMenu(pm); }
-});
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) awayPause(); });
+addEventListener('blur', awayPause);
 // COZY MODE (the top row): one press for a calm, bedtime game: no screen shake, quiet hunt alerts, a low night light and the
 // music a touch softer. Your own settings are kept, and a second press puts every one of them back as it was.
 const SET_COZY = { shake: 0, alerts: false, night: 1, music: 0.5, chimes: true, calm: true };   // (calm: CALM FIELDS on, calmfoes.js)

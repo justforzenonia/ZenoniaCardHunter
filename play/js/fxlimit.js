@@ -25,14 +25,17 @@ if (typeof ivGatesTick === 'function') { const base = ivGatesTick; ivGatesTick =
 // THE PAUSE MENU'S BACKDROP: the world stands still behind it, 86% dark, and was drawn anew each time (28-42 ms a frame on that phone).
 // It is drawn, kept as one picture and that is shown; a new one when the screen or a setting that changes it does, and twice a
 // second while friends play on in it.
+// (2026-12-28, lag report THF4B6; BUILD IT: the pet pages and the pet picker too, 35 frames a second in the Abyss Tower with the whole fight
+// drawn behind them. Theirs is made anew once a second, as feeding and skills can change the pet in the world and the panels)
+const PSTILL_MS = { pause: 0, pet: 1000, petpick: 1000 };
 const PSTILL = { on: true, c: null, m: null, key: '', at: 0, n: 0 };
 {
   const base = drawScene;
   drawScene = function (now) {
     const P = PSTILL, G = window.GAME, m = G && G.menu;
-    if (!P.on || !m || m.type !== 'pause' || G.scene !== 'world') { P.m = null; return base.apply(this, arguments); }
+    if (!P.on || !m || !(m.type in PSTILL_MS) || G.scene !== 'world') { P.m = null; return base.apply(this, arguments); }
     const live = G.net && G.net.guests && Object.keys(G.net.guests).length, key = [cv.width, cv.height, SET.night, SET.fx, SET.nums, SET.radar, SET.hints, SET.textSize, SET.tsize].join();
-    if (P.m === m && P.key === key && P.n > 1 && P.c && !(live && now - P.at > 500)) {
+    if (P.m === m && P.key === key && P.n > 1 && P.c && !(live && now - P.at > 500) && !(PSTILL_MS[m.type] && now - P.at > PSTILL_MS[m.type])) {
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none'; ctx.drawImage(P.c, 0, 0); ctx.restore(); return;
     }
     if (P.m !== m || P.key !== key) { P.m = m; P.key = key; P.n = 0; }

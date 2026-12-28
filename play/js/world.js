@@ -671,6 +671,7 @@ const STATUS_FILTER = { freeze: 'saturate(0.4) brightness(1.35) hue-rotate(170de
 function actorFilter(a) {
   const s = a.status;
   for (const k of ['freeze', 'shock', 'burn', 'poison']) if (s[k]) return STATUS_FILTER[k];
+  if (typeof goldie === 'function' && goldie(a)) return TGOLD.filter;   // (a golden enemy, towermix.js)
   if (a.shiny) return VARIANT_FILTER.shiny;
   if (a.eliteEvt) return VARIANT_FILTER.elite;
   return 'none';
@@ -778,7 +779,7 @@ function drawActor(a, now, opts = {}) {
     if (tr) transcendAura(a, y, false);
     if (tr && a.lswords && typeof drawLayerSwords === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawLayerSwords(a, performance.now())); }   // (over trees and roofs: they fly)
     if (a.lpow && typeof drawLayerPower === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawLayerPower(a, performance.now())); }   // the transformation's power-up (layerswords.js)
-    if (a.fblade && typeof drawFusionBlade === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawFusionBlade(a, performance.now())); }   // the Fusion Blade (layerswords.js)
+    if (a.cstack && typeof drawCardStack === 'function') { const W = window.GAME && GAME.world; if (W) (W.lateDraw = W.lateDraw || []).push(() => drawCardStack(a)); }   // the x4 Layer's card stack (layerswords.js)
     if (a.shine && a.shine.n >= 6 && !tr) shineMotes(a, y, pn);
     if (a.chiT > 0) kiAura(a, y, false, pn);
     if (B.focus && a.dir !== 0) drawFocus(a, B, y, e);
@@ -1019,6 +1020,24 @@ function drawHeldFocus(B, hx, hy, atk, now) {
   ctx.fillStyle = '#a57939'; ctx.fillRect(x, y + 2, 4, 1); ctx.fillRect(x + 2, y, 1, 2);
 }
 
+// A GIANT'S GLOW (2026-12-28, lag report THF4B6; BUILD IT): a summoned raid boss larger than drawFiltered keeps (1 M pixels on screen) had its
+// glow worked out live every frame: three Oblivion Maws nearly doubled a frame on Sharp (Fast draws no glows at all). Such a one is drawn
+// in two: the soft gold round it, made once at half size and kept, and the giant itself over it, through its kept brighter copy.
+const SUMH = { on: true, from: 1e6, max: 6e6, px: 0, map: new Map(), n: { make: 0, use: 0 } };
+function sumHalo(bank, e, s) {
+  const rec = e && bank.frames[e[0]], t = ctx.getTransform(); if (!rec || bank.den || !s.glow || t.b || t.c || !(t.a > 0) || t.a !== t.d || rec[2] * t.a * rec[3] * t.d <= SUMH.from) return false;
+  ctx.filter = 'brightness(1.15)'; if (ctx.filter === 'none') return false;   // (Fast)
+  const im = bank.canvas || img(bank.imgs ? bank.imgs[Math.min(s.pal || 0, bank.imgs.length - 1)] : bank.img); if (!im || im.complete === false) { ctx.filter = 'none'; return false; }
+  const H = t.a / 2, key = s.sp + '|' + e[0] + '|' + (s.pal || 0) + '|' + Math.round(H * 1000), M = SUMH.map, pad = 12; let c = M.get(key);
+  if (c) { M.delete(key); M.set(key, c); } else {
+    c = document.createElement('canvas'); c.width = Math.ceil(rec[2] * H) + pad * 2; c.height = Math.ceil(rec[3] * H) + pad * 2; const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    g.filter = 'drop-shadow(0 0 1.5px #ffd23f) brightness(1.15)'; g.drawImage(im, rec[0], rec[1], rec[2], rec[3], pad, pad, rec[2] * H, rec[3] * H);
+    SUMH.n.make++; SUMH.px += c.width * c.height; M.set(key, c); while (SUMH.px > SUMH.max && M.size > 1) { const k0 = M.keys().next().value, o = M.get(k0); SUMH.px -= o.width * o.height; M.delete(k0); }
+  }
+  const x = Math.round(s.x + e[2] + rec[4]), y = Math.round(s.y + e[3] + rec[5]), sm = ctx.imageSmoothingEnabled; SUMH.n.use++;
+  ctx.filter = 'none'; ctx.imageSmoothingEnabled = true; ctx.drawImage(c, x - pad / H, y - pad / H, c.width / H, c.height / H); ctx.imageSmoothingEnabled = sm;
+  ctx.filter = 'brightness(1.15)'; drawBankFrameF(bank, e, s.x, s.y, { pal: s.pal }); return true;
+}
 function drawSummon(s, now) {
   if (s.t < 0) return;
   const bank = charBank(s.sp); if (!bank) return;   // monster or villager; spell cards have no one to call
@@ -1026,6 +1045,7 @@ function drawSummon(s, now) {
   const e = seqFrame(seq, Math.max(0, s.t - 150), false, 0.9);
   ctx.save();
   ctx.globalAlpha = Math.min(1, s.t / 150, (s.dur - s.t) / 250);
+  if (SUMH.on && sumHalo(bank, e, s)) { ctx.restore(); return; }
   ctx.filter = s.glow ? 'drop-shadow(0 0 3px #ffd23f) brightness(1.15)' : 'drop-shadow(0 0 2px #fff)';
   drawBankFrameF(bank, e, s.x, s.y, { pal: s.pal });
   ctx.restore();
@@ -1825,13 +1845,14 @@ function drawNameplate(a, y, now) {
   a.hpSeen = a.hp;
   // IDLE BARS FADE: a monster's bar stays for a while after its last hit, then fades; one close to your hero keeps a soft
   // bar, so a fight only shows the bars that matter. Bosses and allies always show theirs.
+  const gold = !ally && typeof goldie === 'function' && goldie(a);   // (towermix.js: always its bar and its name, in gold)
   let alpha = 1;
   if (!boss && !ally) {
     const since = a.hitAt ? now - a.hitAt : Infinity, p = window.GAME && GAME.world && GAME.world.player;
     alpha = since < B.stay ? 1 : since < B.stay + B.fade ? 1 - (since - B.stay) / B.fade : 0;
     if (p && Math.hypot(p.x - a.x, p.y - a.y) < B.near) alpha = Math.max(alpha, B.nearA);
     if (a.fgUp > 0) alpha = 1;   // (a raised shield always shows its guard)
-    if (a.shield > 0 || a.iceShield > 0 || a.ward) alpha = 1;   // (2026-12-07: a foe behind a shield or a ward always shows it)
+    if (a.shield > 0 || a.iceShield > 0 || a.ward || gold) alpha = 1;   // (2026-12-07: a foe behind a shield or a ward always shows it)
   }
   a.plateA = alpha;
   if (alpha <= 0) { a.plateBox = null; return; }
@@ -1846,9 +1867,9 @@ function drawNameplate(a, y, now) {
   const rc = rankColor(a.tier, now), rk = ally ? '' : RANKS[a.tier], fs = boss ? 6.6 : 6;
   if (boss) text(a.guardian != null ? 'GUARDIAN' : a.alphaKey ? 'ALPHA' : a.miniBoss ? 'MINI BOSS' : 'BOSS', x + 2, top - 10.5, a.alphaKey ? ALPHA.col : '#ffd24a', 5, 'left');
   // the label: only the monster you hit last (and bosses, allies) shows a line above its bar, rank then name; the others keep just the bar
-  const tgt = ally || boss || !window.GAME || GAME.plateTarget === a, rcol = rc === 'rainbow' ? '#ffffff' : rc;
+  const tgt = ally || boss || gold || !window.GAME || GAME.plateTarget === a, rcol = rc === 'rainbow' ? '#ffffff' : rc;
   a.plateName = null;   // (where its name is written: hud.js headIconSpot keeps your status icon off it)
-  if (tgt) { const tw = textW(rk ? rk + ' ' : '', fs) + textW(name, fs); let lx = a.x - tw / 2; a.plateName = { x: lx, y: top - 3.5, w: tw }; if (rk) { text(rk, lx, top - 3.5, rcol, fs, 'left'); lx += textW(rk + ' ', fs); } text(name, lx, top - 3.5, ally ? '#c8ffd8' : '#fff4d8', fs, 'left'); }
+  if (tgt) { const tw = textW(rk ? rk + ' ' : '', fs) + textW(name, fs); let lx = a.x - tw / 2; a.plateName = { x: lx, y: top - 3.5, w: tw }; if (rk) { text(rk, lx, top - 3.5, rcol, fs, 'left'); lx += textW(rk + ' ', fs); } text(name, lx, top - 3.5, gold ? '#ffd23f' : ally ? '#c8ffd8' : '#fff4d8', fs, 'left'); }
   // the capsule
   const k = clamp(a.hp / a.maxHp, 0, 1), dtr = Math.min(80, now - (a.hpTrailT || now)); a.hpTrailT = now;
   if (!ally) drawStatusChips(a, x, top, H);
@@ -3416,7 +3437,7 @@ function onMonsterKill(game, w, m) {
   pr.stats.kills++; if (typeof netPartyGuests === 'function' && netPartyGuests()) bumpStat('coopKills');   // (with friends: a party stat, netsocial.js)
   game.gainExp(killExp(m.tier));
   questEvent(game, 'kill', { sp: m.sp, tier: m.tier, zone: m.region != null ? m.region : w.rift ? w.rift.zone : w.zone, mini: !!m.miniBoss });
-  netShare(game, 'kill', { sp: m.sp, tier: m.tier, zone: m.region != null ? m.region : w.rift ? w.rift.zone : w.zone, mini: !!m.miniBoss, guardian: m.guardian, elite: m.elite || undefined, x: Math.round(m.x), y: Math.round(m.y) });   // (online co-op: each friend's own EXP, quests and story count it too, net.js)
+  netShare(game, 'kill', { sp: m.sp, tier: m.tier, zone: m.region != null ? m.region : w.rift ? w.rift.zone : w.zone, mini: !!m.miniBoss, guardian: m.guardian, elite: m.elite || undefined, gd: m.golden ? 1 : undefined, ash: m.abSh || undefined, x: Math.round(m.x), y: Math.round(m.y) });   // (online co-op: each friend's own EXP, quests and story count it too, net.js)
   if (typeof netPqEvent === 'function') netPqEvent(game, 'kill', { tier: m.tier, mini: !!m.miniBoss });   // (and the party's shared contracts, netquest.js)
   if (m.weeklyLord) lordKill(game, w, m);   // the weekly Black Hole Lord (daily.js)
   if (m.wellBoss) wellBossKill(game);   // the well quest (wellquest.js)

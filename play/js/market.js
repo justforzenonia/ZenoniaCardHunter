@@ -32,7 +32,7 @@ function mktSellables(pr, kind) {
   // (2026-12-19, tester) the Spirit Cannon guard: a Ki card (ki.js isKi), the Dojo Master's gift, is never offered for sale
   const cards = (pr.cards || []).filter(c => !kept.has(c.uid) && !(typeof isKi === 'function' && isKi(c))).map(c => ({ kind: 'card', it: c }));
   const worn = new Set(GEAR_SLOTS.map(s => pr.eq && pr.eq[s]).filter(Boolean));
-  const gear = (pr.gear || []).filter(g => !worn.has(g.uid) && !(pr.gearLock || []).includes(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
+  const gear = (pr.gear || []).filter(g => !g.gs && !worn.has(g.uid) && !(pr.gearLock || []).includes(g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid))).map(g => ({ kind: 'gear', it: g }));
   return (kind === 'card' ? cards : kind === 'gear' ? gear : [...cards, ...gear]).sort((a, b) => (b.it.tier || 0) - (a.it.tier || 0));
 }
 function mktTake(pr, kind, it) {   // the item leaves your save

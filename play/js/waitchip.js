@@ -17,7 +17,7 @@ function wchipLines(pr) {
   if (n > 0 && n < 8 && !own('moon') && !mk.moonWarden) out.push({ t: 'moon', s: `☾ Moonwatch ${n}/8 weeks` });
   return out;
 }
-const wchipShown = game => !!(game && game.scene === 'world' && !game.menu && game.world && game.profile);
+const wchipShown = game => !!(game && game.scene === 'world' && !game.menu && game.world && game.profile && !(game.world.rift && game.world.rift.tower));   // (not over the Abyss Tower's signs)
 // the band's lowest line: drawQuestTrackerLines writes through text() (gathered by drawQuestTracker), so the y of each line is seen here
 {
   const base = drawQuestTrackerLines;

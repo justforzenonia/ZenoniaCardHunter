@@ -1866,7 +1866,7 @@ function lagCtx(cast) {
     const [kind, zone] = lagPlace(w); o.kind = kind; o.zone = zone;
     let mon = 0; for (const a of w.actors || []) if (a.kind === 'monster' && !a.dead) mon++;
     o.mon = mon; o.act = (w.actors || []).length;
-    o.fx = (w.fx || []).length;
+    o.fx = 0; for (const f of w.fx || []) if (!(f.t < 0)) o.fx++; for (const s of w.summons || []) if (!(s.t < 0)) o.fx++;   // (only what shows: below)
     o.part = (w.particles || []).length + (w.sparks || []).length + (w.slashes || []).length + (w.floats || []).length;
     o.proj = (w.bolts || []).length + (w.projectiles || w.shots || []).length + (w.circles || []).length;
     if (w.caves && w.caves.some(c => c.open)) o.hole = 1;
@@ -1971,7 +1971,8 @@ function lagProbe() {
   // (2026-12-27, after report DKM6AZ, which could not say whether the phone was hot or which card filled the screen: Android's own heat
   // step (0 cool, 2 moderate, 3 severe), the effects step, a steady 30, and the effects alive with the busiest three)
   if (typeof QL !== 'undefined') { if (QL.hot != null) E.heat = QL.hot; E.q = QL.lv; if (QL.steady) E.st = 1; }
-  if (w && w.fx && w.fx.length) { const c = {}; for (const f of w.fx) { const k = lagFxName(f); c[k] = (c[k] || 0) + 1; } E.fx = w.fx.length; E.top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x.join(':')).join(' '); }
+  // (2026-12-28, report THF4B6 blamed the wrong ones: effects still waiting their turn were counted, summoned giants were not)
+  if (w && w.fx) { const c = {}; let n = 0; for (const f of w.fx) { if (f.t < 0) continue; const k = lagFxName(f); c[k] = (c[k] || 0) + 1; n++; } for (const s of w.summons || []) if (!(s.t < 0)) { const k = 'summon ' + s.sp; c[k] = (c[k] || 0) + 1; n++; } if (n) E.fx = n; if (n) E.top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x.join(':')).join(' '); }
   const L = LAGP.list; L.push(E);
   // (full: every second one of the older half goes, so a long session keeps its whole length, more thinly further back)
   // (2026-12-24: but a place's first three probes always stay, or a short visit to a slow area ends with none)

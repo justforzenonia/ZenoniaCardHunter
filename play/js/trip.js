@@ -125,6 +125,7 @@ function tripTick(g, dt) {
 // ---- the lines on screen: the goal pill, and the trip's own small line under it
 const nextOpen = pr => { if ((pr.lv || 1) >= 15) return null; const L = UNLOCKS.filter(u => isFinite(u.lv) && u.lv > (pr.lv || 1) && !unlocked(pr, u.id)).sort((a, b) => a.lv - b.lv)[0]; return L ? `Next: ${L.name} at Lv ${L.lv}` : null; };
 function tripDraw(g, now) {
+  if (g.world && g.world.rift && g.world.rift.tower) { TRIP.rect = null; return; }   // (in the Abyss Tower the paths' signs stand there: abysspath.js)
   const pr = g.profile, S = pr.goal3, Q = S && goal3Of(S.id), R = g.trip, x1 = VW - 6; let y = stayTop(g) + 5;
   const pill = (s, col) => { if (y > (TOUCH.on ? 150 : 190)) return null; const w = Math.ceil(textW(s, 7.5)) + 16, P = { x: x1 - w, y, w, h: 15 }; ctx.fillStyle = 'rgba(20,14,30,0.82)'; rrect(ctx, P.x, P.y, w, 15, 5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.8; rrect(ctx, P.x + 0.5, P.y + 0.5, w - 1, 14, 5); ctx.stroke(); text(s, P.x + w / 2, P.y + 8, '#ffffff', 7.5); y += 18; return P; };
   TRIP.rect = pill(Q ? `${Q.t} ${S.have}/${S.need}` : '＋ GOAL: pick one', Q ? Q.col : '#ffe08a'); TRIP.at = now;

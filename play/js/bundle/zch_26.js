@@ -963,7 +963,6 @@ function lswordLaunch(world, a, s, foe, now) {
 }
 const LSFADE = 400;
 function lswordsFly(world, a, dt, now) {
-  if (a.fblade) return;
   // no fusion circle, no cards: when it ends they fade over LSFADE ms where they are (a flying one keeps drifting along its loop), then go
   // (2026-11-19: they used to vanish mid-flight)
   if (!a.ghalo || !LCARD.withHalo) {
@@ -996,7 +995,7 @@ function fireLayerBeams(world, a) {
   if (!a.lswords || a.fsword || !a.ghalo || !a.lswordsOut) return;
   const foes = enemiesOf(world, a).filter(o => !o.dead && dist(a, o) < LBEAM.range).sort((p, q) => dist(a, p) - dist(a, q)).slice(0, 3); if (!foes.length) return;
   const now = performance.now();
-  a.lswords.forEach((s, k) => { if (s.mode === 'fly' || a.fblade) return; lswordLaunch(world, a, s, foes[k % foes.length], now); s.u = -k * 0.12; });   // (now: every resting sword flies, a beat apart)
+  a.lswords.forEach((s, k) => { if (s.mode === 'fly') return; lswordLaunch(world, a, s, foes[k % foes.length], now); s.u = -k * 0.12; });   // (now: every resting sword flies, a beat apart)
 }
 // a flying sword's place on its loop: out from where it rested, through the foe and a little past, round and home
 function lswordPos(s, a, now) {
@@ -1032,7 +1031,6 @@ function drawLayerSwords(a, now) {
   if (!a.lswords || !(a.transcend > 0)) return;
   drawLayerHalo(a, now);   // (the Guardian Halo's ring is drawn behind the hero instead: world.js, with the sigil)
   if (a.fsword) { drawBigSword(a, now); return; }
-  if (a.fblade && performance.now() >= a.fblade.t0) { const e = performance.now() - a.fblade.t0; if (e < FBLADE.gather + FBLADE.merge + FBLADE.fall) return; }   // (while they are the Fusion Blade they are not behind you)
   const P = layerPal(a);
   ctx.save(); ctx.globalCompositeOperation = 'lighter';
   const shaft = (x, y, h, wd, al) => {   // a soft column of light, bright in the middle
@@ -1079,50 +1077,62 @@ function drawLayerHalo(a, now) {
 }
 
 
-// THE FUSION BLADE: picking the fusion card into a LAYERED skill. The swords leave the hero, gather high over the foe, spin
-// together into one giant sword of the layer's element and plunge it down through them. All of the fusion card's power:
-// a tenth from each sword as it passes the foe on the way up, the rest when the blade lands.
-const FBLADE = { gather: 380, merge: 300, fall: 170, hold: 520, up: 74, scale: 2.2, small: 0.1 };
-function fusionBlade(world, a, tp, target, total, delay) {
-  const el = a.layerEl || 'holy', P = LAYER_ELS[el] || LAYER_ELS.holy, t0 = performance.now() + delay, F = FBLADE, land = delay + F.gather + F.merge + F.fall;
-  a.fblade = { x: tp.x, y: tp.y, t0, el, from: (a.lswords || []).map((s, i) => lswordRest(a, i, t0)) };
-  if (!a.fblade.from.length) a.fblade.from = [0, 1, 2].map(i => lswordRest(a, i, t0));
-  for (const s of a.lswords || []) { s.mode = 'rest'; s.wait = land + F.hold + 200; s.trail = []; s.foe = null; }   // (their places are empty while they are the blade)
-  a.fblade.from.forEach((_, i) => strike(world, a, tp.x, tp.y, 30, delay + F.gather * 0.7 + i * 40, { base: total * F.small, el: P.dmg, spell: true, plain: true }));
-  strike(world, a, tp.x, tp.y, 64, land, { base: total * (1 - F.small * a.fblade.from.length), el: P.dmg, status: true, spell: true, launch: 300, pop: 260 });
-  world.timers.push({ t: land, fn: () => {
-    world.shake = Math.max(world.shake || 0, 7);
-    world.rings.push({ x: tp.x, y: tp.y, r: 64, t: 0, col: P.mote }, { x: tp.x, y: tp.y, r: 36, t: -90, col: '#ffffff' });
-    world.fx.push(fxAt(FX.EXPLODE + 2, tp.x, tp.y, 1.4, { filter: elementFilter(P.dmg) }));
-    for (let i = 0; i < 16; i++) { const an = Math.random() * Math.PI * 2, v = rand(60, 150); world.particles.push({ x: tp.x, y: tp.y - 4, vx: Math.cos(an) * v, vy: Math.sin(an) * v * 0.6 - 40, t: 0, life: rand(350, 650), col: i % 2 ? P.mote : P.inner, size: 2, streak: true }); }
-  } });
+// THE CARD STACK (2026-12-28, the user: "remove that effect on x4 layer that zooms in and a sword comes down, remove the pause anf
+// freezing effect also name card x4 layer is better stack of cards drop on enemy"; it replaces the Fusion Blade, kept in
+// _scrapped/2026-12-28_layer_x4_cards): the cards you layered drop one by one onto the foe and pile up on it, the fusion card
+// last, and that one is the blast. Nothing stops: no freeze, no flash, no camera. All of the fusion card's power, shared as the blade
+// shared it: a tenth from each card, the rest from the last one. It runs on the fight's own time, so a pause holds it too.
+const CSTACK = { w: 40, sq: 0.72, step: 5, up: 105, fall: 190, gap: 170, hold: 420, fade: 220, small: 0.1, maxLift: 30 };
+const cstackLand = (B, k) => B.C - (B.cards.length - 1 - k) * CSTACK.gap;   // (when card k touches down, in ms from the start)
+function cardStack(world, a, picks, target, tp, total, C) {
+  const P = LAYER_ELS[a.layerEl || 'holy'] || LAYER_ELS.holy, L = picks.filter(p => !p.fusion).concat(picks.filter(p => p.fusion)), n = L.length;
+  const B = { t: 0, C, x: tp.x, y: tp.y, foe: target || null, P, cards: L.map(p => p.fusion ? a.fusion : { sp: p.sp.sp, tier: p.sp.tier || 0 }), cols: L.map(p => ELEMENTS[p.el].col), cv: [] };
+  a.cstack = B; (world.cstacks = world.cstacks || []).push(B);
+  L.forEach((p, k) => world.timers.push({ t: cstackLand(B, k), fn: () => {
+    if (a.dead) { a.cstack = null; return; }
+    const last = k === n - 1;
+    strike(world, a, B.x, B.y, last ? 64 : 30, 0, last ? { base: total * (1 - CSTACK.small * (n - 1)), el: P.dmg, status: true, spell: true, launch: 300, pop: 260 }
+      : { base: total * CSTACK.small, el: P.dmg, spell: true, plain: true });
+    world.rings.push({ x: B.x, y: B.y, r: last ? 46 : 18, t: 0, col: B.cols[k] });
+    // (its name, small and at the foe's feet, clear of the numbers and the Z)
+    if (last && a.kind === 'player') floatText(world, B.x, B.y + 22, `CARD ×${n} LAYER`, '#ffd23f', 10);
+    if (typeof SFX !== 'undefined' && SFX.reelStop) SFX.reelStop(1, last ? 2 : Math.min(1, k));   // (a soft thump and a warm bell, climbing)
+  } }));
 }
-// one frame of it, in the world (lateDraw): where each sword is, then the big one
-function drawFusionBlade(a, now) {
-  const B = a.fblade; if (!B) return; const F = FBLADE, e = now - B.t0, end = F.gather + F.merge + F.fall + F.hold; if (e > end) { a.fblade = null; return; } if (e < 0) return;
-  const im = lswordArt(B.el), P = LAYER_ELS[B.el] || LAYER_ELS.holy, gx = B.x, gy = B.y - F.up, n = B.from.length;
-  ctx.save(); ctx.imageSmoothingEnabled = false;
-  const blit = (img, x, y, rot, sc, al) => { ctx.save(); ctx.globalAlpha = al; ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(rot); ctx.drawImage(img, -img.width * sc / 2, -img.height * sc / 2, img.width * sc, img.height * sc); ctx.restore(); };
-  const glow = (x, y, r, al) => { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(${P.glow},${al})`); g.addColorStop(1, `rgba(${P.glow},0)`); ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2); ctx.restore(); };
-  if (e < F.gather) {   // out from the hero, through the foe, up to the gathering point
-    const k = e / F.gather;
-    B.from.forEach((f, i) => {
-      const side = (i - (n - 1) / 2) * 26, mx = B.x + side * 0.4, my = B.y - 10, q = 1 - k;
-      const x = q * q * f.x + 2 * q * k * mx + k * k * (gx + side * (1 - k * 0.6)), y = q * q * f.y + 2 * q * k * my + k * k * gy;
-      const dx = 2 * q * (mx - f.x) + 2 * k * (gx + side - mx), dy = 2 * q * (my - f.y) + 2 * k * (gy - my);
-      glow(x, y, 9, 0.5); blit(im, x, y, Math.atan2(dy, dx) + Math.PI / 2, 1, 1);
-    });
-  } else if (e < F.gather + F.merge) {   // a spinning ring that closes in, and the great blade growing out of it
-    const k = (e - F.gather) / F.merge, rr = 22 * (1 - k);
-    glow(gx, gy, 18 + 24 * k, 0.35 + 0.4 * k);
-    B.from.forEach((_, i) => { const an = i / n * Math.PI * 2 + k * Math.PI * 3; blit(im, gx + Math.cos(an) * rr, gy + Math.sin(an) * rr * 0.6, an + Math.PI / 2, 1, 1 - k * 0.6); });
-    blit(im, gx, gy, Math.PI, F.scale * (0.3 + 0.7 * k), k);
-  } else {   // down it comes, point first, then it stands in the ground and fades
-    const k = Math.min(1, (e - F.gather - F.merge) / F.fall), y = gy + (B.y - 24 - gy) * k * k, fade = Math.max(0, (e - F.gather - F.merge - F.fall) / F.hold);
-    if (k < 1) for (let j = 1; j <= 4; j++) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; blit(im, gx, y - j * 9, Math.PI, F.scale, 0.18 * (1 - j / 5)); ctx.restore(); }
-    glow(gx, y, 30, 0.55 * (1 - fade)); blit(im, gx, y, Math.PI, F.scale, 1 - fade);
-  }
-  ctx.restore();
+// where the pile sits: on the foe's body, clear of the Z over its head, following it until the last card is down
+function cstackSpot(B) {
+  const o = B.foe;
+  if (o && !o.dead && !o.remove && B.t < B.C) { B.x = o.x; B.y = o.y; B.lift = Math.min(CSTACK.maxLift, (o.h || 26) * (o.scale || 1) * 0.22); }
+  return { x: B.x, y: B.y - (B.lift || 0) };
+}
+{ const base = updateEntities; updateEntities = (world, dt) => {
+  if (world.cstacks && world.cstacks.length) { for (const B of world.cstacks) { B.t += dt; cstackSpot(B); } world.cstacks = world.cstacks.filter(B => B.t < B.C + CSTACK.hold + CSTACK.fade); }
+  return base(world, dt);
+}; }
+// one card's face, drawn once a cast (the frame art and its glow are dear to draw), at the screen's own pixels
+function cstackFace(B, k) {
+  if (B.cv[k]) return B.cv[k];
+  const w = CSTACK.w, h = w * CF.H / CF.W, pad = 4, z = RES * ((window.GAME && GAME.world && GAME.world.zoom) || ZOOM), c = document.createElement('canvas'), c0 = ctx; let ok = false;
+  c.width = Math.ceil((w + pad * 2) * z); c.height = Math.ceil((h + pad * 2) * z);
+  const g = c.getContext('2d'); g.setTransform(z, 0, 0, z, 0, 0);
+  try { ctx = g; ok = drawCardFrameArt(B.cards[k], pad, pad, w, h, 0, { noRank: true, bare: true }); } catch (e) {} finally { ctx = c0; }
+  if (!ok) return null;   // (the frame art not loaded yet)
+  c.uw = w + pad * 2; c.uh = h + pad * 2; return (B.cv[k] = c);
+}
+function drawCardStack(a) {
+  const B = a.cstack; if (!B) return; const S = CSTACK, end = B.C + S.hold; if (B.t >= end + S.fade) { a.cstack = null; return; }
+  const at = cstackSpot(B), al = B.t > end ? 1 - (B.t - end) / S.fade : 1, w = S.w, h = w * CF.H / CF.W;
+  B.cards.forEach((c, k) => {
+    const land = cstackLand(B, k), e = B.t - (land - S.fall); if (e < 0) return;
+    const q = Math.min(1, e / S.fall), im = cstackFace(B, k); if (!im) return;
+    // (each lies turned a little its own way, like a pile dropped by hand; it falls faster and faster and lands flat)
+    const rot = [-0.12, 0.09, -0.05, 0.04][k % 4] * (1 + 2 * (1 - q)), x = at.x + [-1, 1.5, -0.5, 0][k % 4], y = at.y - k * S.step - S.up * (1 - q * q);
+    ctx.save(); ctx.globalAlpha *= al * Math.min(1, q * 3); ctx.translate(x, y); ctx.scale(1, S.sq); ctx.rotate(rot);
+    ctx.fillStyle = '#120c08'; ctx.fillRect(-w / 2, -h / 2 + 3.5, w, h);   // the card's edge, a dark lip under it
+    ctx.fillStyle = '#6b5636'; ctx.fillRect(-w / 2, h / 2 + 1, w, 1.2);
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(im, -im.uw / 2, -im.uh / 2, im.uw, im.uh);
+    ctx.restore();
+  });
 }
 
 // THE POWER-UP: transforming should feel like power. While the circle charges the world dims, motes of the element stream in

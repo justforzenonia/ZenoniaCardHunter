@@ -34,7 +34,7 @@ function netPlayTick(game, w, dt) {
 const netRunName = m => m.k === 'home' ? `a visit to ${m.who || 'a friend'}'s home` : m.k === 'tower' ? `the Abyss Tower from Floor ${m.f}` : `the raid on ${(raidOf(m.id) || { name: 'a raid boss' }).name}`;
 {
   const et = enterTower, er = enterRaid, guest = game => game.net && game.net.role === 'guest';
-  enterTower = (game, f) => { if (!guest(game)) return et(game, f); netPlaySend(game, { t: 'run', k: 'tower', f }); game.toast(`Asked the host to start ${netRunName({ k: 'tower', f })}`, '#8fd8ff'); };
+  enterTower = (game, f, ...more) => { if (!guest(game)) return et(game, f, ...more); netPlaySend(game, { t: 'run', k: 'tower', f }); game.toast(`Asked the host to start ${netRunName({ k: 'tower', f })}`, '#8fd8ff'); };
   enterRaid = (game, R) => { if (!guest(game)) return er(game, R); netPlaySend(game, { t: 'run', k: 'raid', id: R.id }); game.toast(`Asked the host to start ${netRunName({ k: 'raid', id: R.id })}`, '#8fd8ff'); };
 }
 function netRunAsked(game, from, m) {

@@ -606,7 +606,7 @@ const ntMine = game => ntList(game).find(T => T.a === ntMe(game) || T.b === ntMe
 const ntEmpty = () => ({ cards: [], gear: [], gold: 0 });
 // what may go on the table: cards, and gear that is neither worn nor held by the Hero Partner
 const ntCards = pr => pr.cards || [];
-const ntGear = pr => (pr.gear || []).filter(g => !(pr.gearLock || []).includes(g.uid) && !GEAR_SLOTS.some(s => pr.eq && pr.eq[s] === g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)));
+const ntGear = pr => (pr.gear || []).filter(g => !g.gs && !(pr.gearLock || []).includes(g.uid) && !GEAR_SLOTS.some(s => pr.eq && pr.eq[s] === g.uid) && !(typeof partnerHolds === 'function' && partnerHolds(pr, g.uid)));
 
 // T in the world (main.js for the host, net.js for a guest): trade with the nearest other player in reach
 function netTradeKey(game, w) {
@@ -1234,9 +1234,9 @@ function netDungeonPaid(game, v) {
     game.toast(`RIFT SURVIVED TOGETHER! ${v.kills} kills: a rare card and gear are yours`, '#ffd23f'); logAdd(game, 'Survival Rift cleared with friends', '#ffd23f');
   } else if (v.kind === 'tower') {
     const T2 = towerOf(pr), f = v.floor;
-    if (f <= T2.best) { game.toast(`Floor ${f} cleared together (your best is ${T2.best})`, TOWER.col); return; }
-    T2.best = f; const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
-    if (towerBoss(f)) { game.pickup({ kind: 'card', item: rwCard(pool, Math.min(9, towerRank(f) + 1)) }); game.toast(`FLOOR ${f} CLEARED · your new best · +${coins} coins and a card`, '#ffd23f'); }
+    if (f <= towerTop(pr)) { game.toast(`Floor ${f} cleared together (your best is ${towerTop(pr)})`, TOWER.col); return; }
+    T2.best = Math.max(T2.best || 0, f); abSeasonUp(game, f); const coins = 1 + Math.floor(f / TOWER.boss); pr.coins = (pr.coins || 0) + coins; seasonGain(game, TOWER.seasonPts);
+    if (towerBoss(f)) { const sh = AB.first * abMul(f); abGain(game, sh); game.toast(`FLOOR ${f} CLEARED · your new best · +${coins} coins and ${fmtN(sh)} shards`, '#ffd23f'); }
     else game.toast(`Floor ${f} cleared · your new best · +${coins} coin${coins > 1 ? 's' : ''}`, TOWER.col);
     logAdd(game, `Abyss Tower: Floor ${f} with friends`, TOWER.col);
   } else if (v.kind === 'raid') {
@@ -1361,7 +1361,7 @@ function netPlayTick(game, w, dt) {
 const netRunName = m => m.k === 'home' ? `a visit to ${m.who || 'a friend'}'s home` : m.k === 'tower' ? `the Abyss Tower from Floor ${m.f}` : `the raid on ${(raidOf(m.id) || { name: 'a raid boss' }).name}`;
 {
   const et = enterTower, er = enterRaid, guest = game => game.net && game.net.role === 'guest';
-  enterTower = (game, f) => { if (!guest(game)) return et(game, f); netPlaySend(game, { t: 'run', k: 'tower', f }); game.toast(`Asked the host to start ${netRunName({ k: 'tower', f })}`, '#8fd8ff'); };
+  enterTower = (game, f, ...more) => { if (!guest(game)) return et(game, f, ...more); netPlaySend(game, { t: 'run', k: 'tower', f }); game.toast(`Asked the host to start ${netRunName({ k: 'tower', f })}`, '#8fd8ff'); };
   enterRaid = (game, R) => { if (!guest(game)) return er(game, R); netPlaySend(game, { t: 'run', k: 'raid', id: R.id }); game.toast(`Asked the host to start ${netRunName({ k: 'raid', id: R.id })}`, '#8fd8ff'); };
 }
 function netRunAsked(game, from, m) {
@@ -2438,7 +2438,7 @@ function drawScene(now) {
       if (coopOn(game)) drawCoopHud(game, w, now);   // Player 2 (coop.js)
       else if (game.net && game.net.role === 'guest') netGuestHud(game, w, now);
       else if (game.net && game.net.role === 'host') netHostHud(game, w, now);   // your friends' panels (net.js)
-      if (!w.interior) drawClock(now);
+      if (!w.interior && !(w.rift && w.rift.tower)) drawClock(now);   // (no day or night in the Abyss Tower: its shard counter sits there)
       drawZoneEventHud(game, now);
       if (!safe) drawSpellBar(p, SOLO.labels, VW / 2, VH - 44, now);
       if (!safe && !game.menu) drawItemBelt(game, now);   // potions and the like, right of the skill bar

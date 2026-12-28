@@ -758,7 +758,7 @@ function drawScene(now) {
       if (coopOn(game)) drawCoopHud(game, w, now);   // Player 2 (coop.js)
       else if (game.net && game.net.role === 'guest') netGuestHud(game, w, now);
       else if (game.net && game.net.role === 'host') netHostHud(game, w, now);   // your friends' panels (net.js)
-      if (!w.interior) drawClock(now);
+      if (!w.interior && !(w.rift && w.rift.tower)) drawClock(now);   // (no day or night in the Abyss Tower: its shard counter sits there)
       drawZoneEventHud(game, now);
       if (!safe) drawSpellBar(p, SOLO.labels, VW / 2, VH - 44, now);
       if (!safe && !game.menu) drawItemBelt(game, now);   // potions and the like, right of the skill bar

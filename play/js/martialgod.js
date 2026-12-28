@@ -310,14 +310,38 @@ for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base 
 }; }
 
 // ---- drawing: the waves, the beam he falls in, his words and the fight's panel
+// THE RINGS AS KEPT PICTURES (2026-12-28, lag report THF4B6; BUILD IT): each ring was some 2,500 little squares drawn anew every frame, and a
+// deck of fused cards has up to 11 rings out at once: at that phone's size 4 of them took a frame from 10 to 22 ms on a PC. A ring of each
+// width (every OMGW.step game pixels as it grows) is now drawn once, one picture pixel for each 2 x 2 square, kept, and just laid down.
+const OMGW_LINES = [[3, '#1a0f04', 0.6, 2.2], [1, '#fff4d0', 0.9, 2.2], [-1, OMG.col, 0.9, 2.2], [-3, OMG.dark, 0.8, 2.2], [-9, OMG.col, 0.35, 5], [-16, OMG.dark, 0.25, 8]];
+const OMGW = { on: true, step: 4, max: 5e6, px: 0, map: new Map(), n: { make: 0, use: 0 } };
+function omgWavePic(r) {
+  const M = OMGW.map; let c = M.get(r); if (c) { M.delete(r); M.set(r, c); return c; }
+  const hw = Math.ceil((r + 4) / 2) + 1, hh = Math.ceil((r + 4) * 0.36) + 1; c = document.createElement('canvas'); c.width = hw * 2 + 1; c.height = hh * 2 + 1; const g = c.getContext('2d');
+  for (const [dr, col, k, gap] of OMGW_LINES) {
+    const q = r + dr; if (q < 4) continue; const n = Math.ceil(Math.PI * 2 * q / gap); let px = null, py = null; g.globalAlpha = k; g.fillStyle = col; g.beginPath();
+    for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, x = hw + Math.round(Math.cos(t) * q / 2), y = hh + Math.round(Math.sin(t) * q * 0.36); if (x === px && y === py) continue; px = x; py = y; g.rect(x, y, 1, 1); }
+    g.fill();
+  }
+  c.ox = hw; c.oy = hh; OMGW.n.make++; OMGW.px += c.width * c.height; M.set(r, c);
+  while (OMGW.px > OMGW.max && M.size > 1) { const k0 = M.keys().next().value, o = M.get(k0); OMGW.px -= o.width * o.height; M.delete(k0); }
+  return c;
+}
+function omgWaveStamp(f, r, al) {
+  const c = omgWavePic(Math.max(4, Math.round(r / OMGW.step) * OMGW.step)), sm = ctx.imageSmoothingEnabled, ga = ctx.globalAlpha; OMGW.n.use++;
+  ctx.imageSmoothingEnabled = false; ctx.globalAlpha = al;
+  ctx.drawImage(c, (Math.round(f.x / 2) - c.ox) * 2, (Math.round(f.y / 2) - c.oy) * 2, c.width * 2, c.height * 2);
+  ctx.globalAlpha = ga; ctx.imageSmoothingEnabled = sm; return true;
+}
 function omgRing(w, x, y, R) { w.fx.push({ omgwave: true, x, y, R, t: 0, dur: Math.round(R / OMG.waveSpd * 1000) }); }
 {
   const base = drawFx;
   drawFx = function (f) {
     if (!f || !f.omgwave) return base.apply(this, arguments); if (f.t < 0) return;
     const r = f.t / 1000 * OMG.waveSpd, al = Math.min(1, (1 - f.t / f.dur) * 2.2); if (r < 4 || al <= 0) return;
+    if (OMGW.on && omgWaveStamp(f, r, al)) return;
     ctx.save();
-    for (const [dr, col, k, gap] of [[3, '#1a0f04', 0.6, 2.2], [1, '#fff4d0', 0.9, 2.2], [-1, OMG.col, 0.9, 2.2], [-3, OMG.dark, 0.8, 2.2], [-9, OMG.col, 0.35, 5], [-16, OMG.dark, 0.25, 8]]) {
+    for (const [dr, col, k, gap] of OMGW_LINES) {
       const q = r + dr; if (q < 4) continue; const n = Math.ceil(Math.PI * 2 * q / gap); let px = null, py = null; ctx.globalAlpha = al * k; ctx.fillStyle = col; ctx.beginPath();
       for (let i = 0; i < n; i++) { const t = i / n * Math.PI * 2, x = Math.round((f.x + Math.cos(t) * q) / 2) * 2, y = Math.round((f.y + Math.sin(t) * q * 0.72) / 2) * 2; if (x === px && y === py) continue; px = x; py = y; ctx.rect(x, y, 2, 2); }
       ctx.fill();

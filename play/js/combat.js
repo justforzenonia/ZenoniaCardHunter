@@ -199,14 +199,15 @@ const critHero = a => {
   if (h === p || h.netGid || (h.coop2 && !h.invader)) return h;
   return !own && p && !h.coop2 && !h.invader && h.team === p.team ? p : null;   // (a helper called before the hero's stats were rebuilt, main.js refreshPlayer: its owner is the old copy)
 };
-const critOwn = a => (a.crit || 0) + ((a.passives && a.passives.crit) || 0);
+const critOwn = a => (a.crit || 0) + ((a.passives && a.passives.crit) || 0) + (a.skCrit || 0);   // (skCrit: a spark chain is running, goldcards.js)
 const critPct = a => { const h = critHero(a); return Math.min(CRIT_CAP, h && h !== a ? Math.max(critOwn(a), critOwn(h)) : critOwn(a)); };
 const critTick = a => (critHero(a) ? critPct(a) : 0);   // (kept on the burn or poison itself, s.burn.cc: who left it may be gone by then)
 const critRoll = pct => pct > 0 && Math.random() * 100 < pct;
 // THREE KINDS OF HIT (2026-12-26, the user: "i want 3 colors": normal, critical, "double amage with critical"): 1 in DCRIT.one criticals
 // is a DOUBLE CRITICAL, x4 in place of x2, in its own fire colour with the word DAMAGE. Yours and your helpers' only (critHero), never a monster's.
 const DCRIT = { one: 5, mul: 4, col: '#ff6102' }, CRIT_COL = '#ffd23f';
-const critMul = own => (own && Math.random() * DCRIT.one < 1 ? DCRIT.mul : 2), critCol = mul => (mul > 2 ? DCRIT.col : CRIT_COL);
+// (own: the hero whose blow it is, or true; own.x4up: LAYER SPARK's climbing chance in %, zspark.js)
+const critMul = own => (own && Math.random() * 100 < Math.max(own.x4up || 0, 100 / DCRIT.one) ? DCRIT.mul : 2), critCol = mul => (mul > 2 ? DCRIT.col : CRIT_COL);
 // WHOSE SOUND IS IT (2026-12-25, the user: "hit sound effects should only work when the player attacks", everyone else's silent). Every blow's sound goes
 // through here with the fighters it belongs to: it plays only for a hero steered on this screen. A friend's (online) is sent to that friend alone
 // (netsfx.js). Partners, pets, monsters and rivals make none. Being hit yourself is SFX.ouch, a soft hurt.
@@ -305,12 +306,13 @@ function dealDamage(world, att, def, opts) {
   if (def.form) dmg /= PET_FORM.boost;
   // the dog's Elder tree: Loyal Guard and Shared Strength (pet.js)
   if (typeof petElderDmg === 'function') dmg = petElderDmg(world, att, def, dmg);
+  if (typeof abDmg === 'function') dmg = abDmg(world, att, def, dmg);   // (the Abyss Tower's blessings, abyss.js)
   if (att.alphaKey) dmg *= ALPHA.hit;                  // a side area's Alpha (sideareas.js)
   if (def.alphaKey) dmg /= ALPHA.guard;
   if (def.exhausted > 0) dmg *= 1 + LAYER.exhaust;     // exhausted afterwards: +100% damage taken
   if (att.hp < att.maxHp * 0.3) dmg *= 1 + (AP.last || 0) / 100;
   let crit = false, critX = 1;
-  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { critX = critMul(critHero(att)); dmg *= critX; crit = true; }
+  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { critX = critMul(critHero(att)); dmg *= critX; crit = true; if (att.pet && att.pet.deep) dmg *= 1 + att.pet.deep; }   // (deep: the dog's Deep Crit)
   if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', dmg / critX, att);   // the heat is on: every cut burns
   if (def.status.crack) dmg *= 1.25;
   dmg *= 1 - (P.hide || 0) / 100;
@@ -334,6 +336,7 @@ function dealDamage(world, att, def, opts) {
   if (def.chiOn && dmg > 0) kiAdd(def, CHI.hurt, true);   // (a hit your shield soaks up feeds the Ki too)
   let soak = 0;   // (2026-12-27: one number a hit, over the head: what the shield took is part of it, not a second line of its own)
   if (def.shield > 0) { const ab = Math.min(def.shield, dmg); def.shield -= ab; dmg -= ab; soak = Math.round(ab); }
+  if (typeof abLast === 'function') dmg = abLast(world, def, dmg);
   if (def.gc) dmg = gcLast(world, def, dmg);   // (the Great Constellation's Moon Veil and Iron Will: constellation.js)
   def.hp = Math.max(0, def.hp - dmg); if (typeof dmgTally === 'function') dmgTally(att, def, dmg); if (typeof zsHit === 'function') zsHit(world, att, def, dmg, critX);   // (Z SPARK: zspark.js)
   if (def.dummy) dummyHit(world, def, dmg);   // the training dummy: counted, and whole again (training.js)
@@ -385,7 +388,7 @@ function dealDamage(world, att, def, opts) {
   if (AP.vamp) heal(world, att, dmg * AP.vamp / 100, true);
   if (opts.status && opts.el === 'dark') heal(world, att, dmg * 0.25, true);
   if (opts.status && opts.el === 'holy') heal(world, att, dmg * 0.15, true);
-  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), cx = cr ? critMul(true) : 1, r = Math.round(dmg * P.thorns / 100) * cx; if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? critCol(cx) : '#ff8a8a', 8); } }
+  if (opts.melee && P.thorns && att !== def) { const cr = critRoll(critTick(def)), cx = cr ? critMul(critHero(def)) : 1, r = Math.round(dmg * P.thorns / 100) * cx; if (r > 0) { att.hp = Math.max(1, att.hp - r); floatText(world, att.x, att.y - 34, cr ? r + '!' : String(r), cr ? critCol(cx) : '#ff8a8a', 8); } }
   // on-hit passives & element statuses
   if (AP.frost && Math.random() * 100 < AP.frost) def.status.slow = 1500;
   if (AP.venom) def.status.poison = { t: 3000, dps: (crit && critHero(att) ? dmg / critX : dmg) * AP.venom / 100 / 3, cc: critTick(att), ki: kiMine(att) }, dmgOwn(def.status.poison, att);   // (its ticks roll their own crits)
@@ -525,7 +528,8 @@ function heal(world, a, amt, quiet) {
   amt = Math.round(amt);
   if (amt <= 0 || a.dead || a.dying) return;
   a.hp = Math.min(a.maxHp, a.hp + amt);
-  if (!quiet || amt >= 3) floatText(world, a.x, a.y - 44 - a.z, '+' + amt, '#6dff8a', 8);
+  // (2026-12-28: heals in a row, a Vampiric weapon's at every hit, add up in the one number already showing, not a column of them)
+  if (!quiet || amt >= 3) { const f = a._healF; if (f && f.t < 700 && world.floats.includes(f) && /^\+\d+$/.test(f.str)) { f.str = '+' + (parseInt(f.str.slice(1), 10) + amt); f.t = Math.min(f.t, 120); } else { floatText(world, a.x, a.y - 44 - a.z, '+' + amt, '#6dff8a', 8); const n = world.floats[world.floats.length - 1]; Object.defineProperty(a, '_healF', { value: n, writable: true, enumerable: false, configurable: true }); } }
 }
 
 // ---------------------------------------------------------------- per-frame actor update
@@ -575,7 +579,7 @@ function updateActor(world, a, dt, input) {
     if (a.maxMp) a.mp = Math.min(a.maxMp, a.mp + (MP_REGEN + MANA_FONT_MP * (P.mana || 0) / 100) * (a.transcend > 0 ? layerBoost(a) : 1) * ((a.meal && a.meal.mpr) || 1) * dt / 1000);
     if (a.kind === 'player') guardTick(world, a, dt);   // guard stamina (guard.js)
     if (P.barrier) { a.barrierT -= dt; if (a.barrierT <= 0) { a.barrierT = 8000; a.shield = Math.max(a.shield, Math.round(a.maxHp * P.barrier / 100)); } }
-    if (a.cds) { const cr = rankedOn(world) ? RANKED_RULES.cdRate : 1; for (let i = 0; i < 3; i++) a.cds[i] = Math.max(0, a.cds[i] - dt * cr); }   // (ranked: twice as long)
+    if (a.cds) { const cr = rankedOn(world) ? RANKED_RULES.cdRate : a.kind === 'player' && a.team === 0 && abHas(world, 'wind') ? 1.34 : 1; for (let i = 0; i < 3; i++) a.cds[i] = Math.max(0, a.cds[i] - dt * cr); }   // (ranked: twice as long)
     a.dashCd = Math.max(0, (a.dashCd || 0) - dt);
   }
   // knockback slide
@@ -719,6 +723,8 @@ function speedOf(a) {
   if (a.devSpeed) s *= a.devSpeed;   // OmegaKingX's developer speed
   if (a.driving) s *= VEH.speed * RUN.mul;   // at the wheel (vehicles.js)
   if (a.weedsT > 0) s *= WEEDS.haste;
+  if (a.kind === 'player' && a.team === 0 && abHere('feet')) s *= 1.2;   // the tower's Light Feet
+  if (a.skRun > 0) s *= 1 + a.skRun * (a.skRunK || 0);   // the Goldspark Boots
   if (a.spellHasteT > 0) s *= 1.25;   // a Haste skill
   if (a.status.slow) s *= 0.6;
   if (a.status.freeze) s *= 0.4;
@@ -903,11 +909,12 @@ function monsterAI(world, m, dt) {
       if (m.spells && m.spells.length > 1) m.spell = pick(m.spells);   // (a Hero Partner with several cards)
       m.dir = dirTo(foe.x - m.x, foe.y - m.y);
       monsterCast(world, m, m.spell);
+      if (m.pet && m.pet.twin && Math.random() < m.pet.twin) { const sp2 = m.spell; world.timers.push({ t: 350, fn: () => { if (!m.dead && !m.dying && world.actors.includes(m) && sp2 && (sp2.sup || nearestEnemy(world, m, 170))) castSpell(world, m, sp2, 0); } }); }   // (Twin Spell, pet.js)
       if (m.fuse) petFuseCast(world, m);   // (a pet with a fused card: the other spells follow, pet.js)
       return;
     }
     if (d < reach + 6 && Math.abs(foe.y - m.y) < 18 + m.h * 0.2) {
-      if (ai.t <= 0) { m.dir = dirTo(foe.x - m.x, foe.y - m.y); m.state = 'attack'; setAnim(m, 'attack'); ai.t = rand(700, 1400) / (1 + m.tier * 0.06) / ((m.pet && m.pet.swift) || 1); }
+      if (ai.t <= 0) { m.dir = dirTo(foe.x - m.x, foe.y - m.y); m.state = 'attack'; setAnim(m, 'attack'); ai.t = rand(700, 1400) / (1 + m.tier * 0.06) / ((m.pet && m.pet.swift) || 1) / ((m.pet && m.pet.quick) || 1); }
       else setAnim(m, 'idle', true);
       return;
     }
@@ -1169,19 +1176,10 @@ function elementFilter(el) {
 }
 
 // ---------------------------------------------------------------- fusion attack
-function castFusion(world, a) {
-  const card = a.fusion;
-  a.fgauge = 0;
-  const target = nearestEnemy(world, a, 220);
-  const tp = target ? { x: target.x, y: target.y } : { x: a.x + DV[a.dir][0] * 70, y: a.y + DV[a.dir][1] * 70 };
-  if (target) a.dir = dirTo(target.x - a.x, target.y - a.y);
-  const total = fusionPower(card) * (a.kind === 'player' ? 1 + a.atk / 40 : 1);
-  const C = 350;   // short wind-up (the magic circle belongs to the Layer Skill)
-  a.state = 'cast'; setAnim(a, 'cast', true); a.castLen = C + 700; a.invuln = C + 900;
-  world.rings.push({ x: a.x, y: a.y, r: 30, t: 0, col: '#ffd23f' });
-  world.spellName = { str: 'FUSION BLADE — ' + card.name, col: '#ffd23f', t: C + 1600, team: a.team, big: true };
-  world.flash = { t: -C, dur: 1400, col: rankColor(card.tier) };
-  fusionBlade(world, a, tp, target, total, C);   // the layer's swords fly out, join into one giant sword and drive it down through the foe (layerswords.js)
+// (only inside a LAYERED skill: the layered cards drop on the foe in a stack, the fusion card last, layerswords.js)
+function castFusion(world, a, picks, target, tp, C) {
+  a.fgauge = 0; a.fusionUsed = true; a.invuln = Math.max(a.invuln || 0, C + 700);
+  cardStack(world, a, picks, target, tp, fusionPower(a.fusion) * (a.kind === 'player' ? 1 + a.atk / 40 : 1), C);
 }
 
 // ---------------------------------------------------------------- world entity updates (shared by all scenes)
@@ -1401,7 +1399,7 @@ function layerBurst(world, a) {
   if (a.dead) return;
   if (a === world.player && world.overworld && window.GAME && GAME.profile && !GAME.profile.layerSeen && typeof layerScene === 'function') layerScene(GAME);   // the first time ever: the masters feel it (layerscene.js)
   let base = (a.atk * 7 + 50) * (1 + (a.lv || 1) * 0.02); const L = layerPal(a);
-  a.transcend = a.transcendMax = layerDur(a); a.arcT = 0; a.layerSel = [false, false, false, false]; a.fusionUsed = false; a.lswords = null; a.fsword = null; a.ghalo = null;   // (the swords come out fresh, layerswords.js)
+  a.transcend = a.transcendMax = layerDur(a) * (a.team === 0 && abHere('layer') ? 1.5 : 1); a.arcT = 0; a.layerSel = [false, false, false, false]; a.fusionUsed = false; a.lswords = null; a.fsword = null; a.ghalo = null;   // (the swords come out fresh, layerswords.js)
   const bl = lsk(a, 'burst');
   if (!bl) { world.rings.push({ x: a.x, y: a.y, r: 30, t: 0, col: L.mote }); return; }   // no AWAKENING BURST yet: just the glow
   base *= 1 + (bl - 1) * 0.25;
@@ -1508,6 +1506,7 @@ function castLayered(world, a) {
   const title = { str: picks.map(p => p.name).join(' + '), names: picks.map(p => p.name), tag: `LAYERED ×${n}`, cols: picks.map(p => ELEMENTS[p.el].col), col: ELEMENTS[picks[0].el].col,
     t: C + 1800, life: C + 1800, team: a.team, big: true, cannon: n / 4, layered: n };
   world.spellName = title;
+  const stack = picks.some(p => p.fusion); if (stack) castFusion(world, a, picks, target, tp, C);
   // each card rises as an element sigil around the circle, then fires
   picks.forEach((p, k) => {
     const ang = -Math.PI / 2 + (k - (n - 1) / 2) * 0.9, col = ELEMENTS[p.el].col;
@@ -1517,8 +1516,7 @@ function castLayered(world, a) {
       if (a.dead) return;
       world.bolts.push({ x1: a.x, y1: a.y - 22, x2: ox, y2: oy, t: 0, dur: 300, seed: Math.random() * 1000, w: 1.8, col });
       world.bolts.push({ x1: ox, y1: oy, x2: tp.x, y2: tp.y - 10, t: -120, dur: C - 100 - k * 150, seed: Math.random() * 1000, w: 2.2, col });
-      if (p.fusion) { a.fusionUsed = true; castFusion(world, a); a.state = 'cast'; world.spellName = title; }
-      else { a.cds[p.i] = p.sp.cd; castSpell(world, a, p.sp, 0, LAYER.trinityBoost); }
+      if (!p.fusion) { a.cds[p.i] = p.sp.cd; castSpell(world, a, p.sp, 0, LAYER.trinityBoost); }
     } });
   });
   // the braid: particles spiral into the centre while the circle builds
@@ -1526,12 +1524,11 @@ function castLayered(world, a) {
     const ang = Math.random() * Math.PI * 2, d = R + rand(10, 40), col = ELEMENTS[picks[i % n].el].col;
     world.particles.push({ x: tp.x + Math.cos(ang) * d, y: tp.y - 10 + Math.sin(ang) * d * 0.45, vx: -Math.cos(ang) * d * 1.6, vy: -Math.sin(ang) * d * 0.7, t: -rand(0, C * 0.6), life: 520, col, size: rand(1.2, 2.4), streak: true, drag: 0.97 });
   }
-  // (LAYERED x4: time stops just before the blast for the anime finisher's cut-in, layerfinisher.js; the blast lands as it ends)
-  if (n >= 4 && typeof layerFinisherStart === 'function') world.timers.push({ t: C - 40, fn: () => { if (!a.dead) layerFinisherStart(world, a, picks, target && !target.dead ? target : tp, { lite: true }); } });
   world.timers.push({ t: C, fn: () => {
     if (a.dead) return;
-    world.flash = { t: 0, dur: 380, col: '#ffffff' };
-    world.shake = Math.max(world.shake, 6 + n); world.hitStop = Math.max(world.hitStop, 110);
+    // (2026-12-28, the user: "remove the pause anf freezing effect": the card stack lands with no white flash and no freeze)
+    if (!stack) { world.flash = { t: 0, dur: 380, col: '#ffffff' }; world.hitStop = Math.max(world.hitStop, 110); }
+    world.shake = Math.max(world.shake, stack ? 4 : 6 + n);
     picks.forEach((p, k) => {
       const col = ELEMENTS[p.el].col;
       world.rings.push({ x: tp.x, y: tp.y, r: R * 1.2 + k * 10, t: -k * 60, col });
@@ -1548,7 +1545,7 @@ function castLayered(world, a) {
       world.particles.push({ x: tp.x, y: tp.y - 12, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd * 0.6, t: 0, life: rand(300, 650), col: i % 3 ? ELEMENTS[picks[i % n].el].col : '#ffffff', size: rand(1.3, 2.8), streak: true, drag: 0.93 });
     }
     strike(world, a, tp.x, tp.y, R + 24, 20, { base: total, el: picks[0].el, status: true, spell: true, launch: 340, pop: 280, push: 90 });
-    floatText(world, tp.x, tp.y - 70, `LAYERED ×${n}!`, '#ffffff', 14);
+    if (!stack) floatText(world, tp.x, tp.y - 70, `LAYERED ×${n}!`, '#ffffff', 14);
   } });
   return true;
 }

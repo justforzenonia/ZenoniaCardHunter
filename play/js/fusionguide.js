@@ -24,7 +24,7 @@ const FGUIDE_PAGES = [
     'Afterwards the Layer rests for a while before it is ready again.'] },
   { title: 'FUSION IN THE LAYER', lines: [
     'While Layered, Q / E / R pick spells: press V again to fire them all at once, 1.8x as strong.',
-    'Pick all three and your fusion card joins too: the LAYERED x4, ending in the FUSION BLADE.',
+    'Pick all three and your fusion card joins too: the CARD ×4 LAYER drops them on the enemy in a stack.',
     'Or, with nothing picked, hold V: your fusion card raises the GUARDIAN HALO, which takes hits for you.',
     'Either way the fusion card works once per Layer; a stronger card hits harder and holds longer.',
     'ONE MAN ARMY: a chance as you transcend. A circuit field opens; your cards circle it, and lances hit every foe inside.'] },

@@ -126,6 +126,7 @@ function wikiStart() {
           </div>
         </div>
       </section>
+      ${getGame()}
       <div class="stats">
         <a class="stat" href="#cards"><b>${num(G.bookSize)}</b><span>cards in the card book</span></a>
         <a class="stat" href="#level"><b>${lvN}</b><span>level cards</span></a>
@@ -160,7 +161,76 @@ function wikiStart() {
     $('#hPrev').onclick = () => { show(idx - 1); auto(); }; $('#hNext').onclick = () => { show(idx + 1); auto(); };
     const stage = $('#lvStage'); stage.onmouseenter = () => clearInterval(timer); stage.onmouseleave = auto;
     show(0); auto();
+    getFill();
   }
+
+  // ---------------------------------------------------------------- GET THE GAME (2026-12-29, the user: "make the wiki the main
+  // download page", "just add the download portion into it"). The website's old front page is gone; its Play and Android buttons,
+  // their counts and the install steps live here, on the home page (#download jumps to them). The app's size and the game server's
+  // address are read from the website (version.json, server.json), so an update or a server move needs no new wiki.
+  const L = W.links || {}, SITE = L.site || '';
+  function getGame() {
+    if (!SITE) return '';
+    return `<section class="panel getgame" id="download">
+        <h2 class="sec">Get the game</h2>
+        <p class="lead">Free. No ads, and no real money, ever.</p>
+        <div class="acts">
+          <a class="btn" href="${esc(SITE)}play/" data-click="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span>Play in your browser</span><small data-count="play" hidden></small></a>
+          <a class="btn" href="${esc(SITE)}zenonia-card-hunters.apk" download data-click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4.5-4.5M12 14l4.5-4.5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download for Android<span id="apkMb"></span></span><small data-count="download" hidden></small></a>
+          ${L.discord ? `<a class="btn ghost" href="${esc(L.discord)}" target="_blank" rel="noopener">Join the Discord</a>` : ''}
+          <a class="btn ghost" href="${esc(SITE)}changelog.html">What's new</a>
+        </div>
+        <p class="live" id="liveNow" hidden></p>
+        <ol>
+          <li>On your Android phone, tap <b>Download for Android</b>.</li>
+          <li>Open the downloaded file. Android asks to allow installs from your browser: allow it this once.</li>
+          <li>Tap <b>Install</b>, then open Zenonia Card Hunters. It plays sideways, full screen.</li>
+        </ol>
+        <p class="fine">The app isn't on the Play Store, so Android shows a warning. That is normal for apps installed from a website. Your hero in the app is separate from the browser one: use <b>Send Hero</b> in Settings to move it across.</p>
+      </section>`;
+  }
+  // the counts (tools/serve.py _clicks): the last ones this browser saw at once, then the server's (it can take a minute to wake)
+  const GET = { ver: null, srv: null, counts: null };
+  try { GET.counts = JSON.parse(localStorage.getItem('zch_site_counts') || 'null'); } catch (e) {}
+  const siteJson = f => fetch(`${SITE}${f}?t=${Date.now()}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  function getDraw() {
+    const mb = $('#apkMb'); if (!mb) return;
+    if (GET.ver && GET.ver.mb) mb.textContent = ` (${GET.ver.mb} MB)`;
+    const C = GET.counts || {};
+    [['play', 'played'], ['download', 'downloaded']].forEach(([k, w]) => { const s = $(`[data-count="${k}"]`); if (typeof C[k] === 'number' && C[k] > 0) { s.textContent = `${num(C[k])} ${w}`; s.hidden = false; } });
+    const n = $('#liveNow'); if (typeof C.now === 'number' && C.now > 0) { n.textContent = `${num(C.now)} playing now`; n.hidden = false; }
+  }
+  function getFill() {
+    getDraw();
+    if (!SITE || GET.asked) return;
+    GET.asked = true;
+    siteJson('version.json').then(v => { GET.ver = v; getDraw(); });
+    siteJson('server.json').then(v => {
+      if (!v || !/^https:\/\/[a-z0-9.-]+$/i.test(v.server || '')) return;
+      GET.srv = v.server;
+      return fetch(`${GET.srv}/stats/clicks`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(c => {
+        if (!c) return;
+        GET.counts = c; getDraw();
+        try { localStorage.setItem('zch_site_counts', JSON.stringify({ play: c.play, download: c.download })); } catch (e) {}
+      });
+    }).catch(() => {});
+  }
+  function siteId() {
+    let d = null; try { d = localStorage.getItem('zch_device'); } catch (e) {}
+    if (!d || !/^[A-Za-z0-9]{12,40}$/.test(d)) {
+      d = [...crypto.getRandomValues(new Uint32Array(4))].map(n => n.toString(36).padStart(7, '0')).join('').slice(0, 24);
+      try { localStorage.setItem('zch_device', d); } catch (e) {}
+    }
+    return d;
+  }
+  // a click is told to the server in the background; only on the website itself, never from a test copy
+  main.addEventListener('click', e => {
+    const a = e.target.closest('[data-click]');
+    if (!a || !GET.srv || navigator.webdriver || !SITE.startsWith(location.origin + '/')) return;
+    const u = `${GET.srv}/stats/click?d=${siteId()}&k=${a.dataset.click}`;
+    try { if (!(navigator.sendBeacon && navigator.sendBeacon(u))) fetch(u, { method: 'POST', keepalive: true, mode: 'no-cors' }).catch(() => {}); } catch (x) {}
+  });
+  function pageDownload() { pageHome(); setTitle('Download'); }
   const sectionGrid = () => `<div class="sections">${W.guide.map(S => { const pic = (S.topics.find(T => T.img) || {}).img; return `<a class="sc" href="#guide/${S.id}">${pic ? `<img loading="lazy" src="${guideImg(pic)}" alt="">` : ''}<div><b>${esc(S.title)}</b><small>${S.topics.length} topics</small></div></a>`; }).join('')}</div>`;
 
   // ---------------------------------------------------------------- HEROES
@@ -451,7 +521,7 @@ function wikiStart() {
   }
 
   // ---------------------------------------------------------------- the router
-  const ROUTES = { home: pageHome, heroes: pageHeroes, hero: pageHero, cards: pageCards, card: pageCard, level: p => p.arg ? pageLevelOne(p.arg) : pageLevel(),
+  const ROUTES = { home: pageHome, download: pageDownload, heroes: pageHeroes, hero: pageHero, cards: pageCards, card: pageCard, level: p => p.arg ? pageLevelOne(p.arg) : pageLevel(),
     monsters: pageMonsters, world: pageWorld, guide: p => p.arg ? pageSection(p.arg) : pageGuide(), topic: p => pageTopic(p.arg), spot: p => pageSpot(p.arg) };
   const NAV = { hero: 'heroes', card: 'cards', topic: 'guide', spot: 'guide' };
   function route() {
@@ -464,6 +534,7 @@ function wikiStart() {
     else if (['hero', 'card'].includes(name)) fn(arg); else fn(p);
     document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (NAV[name] || name)));
     window.scrollTo(0, 0);
+    if (name === 'download' && $("#download")) $("#download").scrollIntoView({ block: 'start' });
   }
   window.addEventListener('hashchange', route);
 
@@ -527,7 +598,6 @@ function wikiStart() {
   $('#zoom').onclick = () => { $('#zoom').hidden = true; };
 
   // ---------------------------------------------------------------- footer
-  const L = W.links || {};
   $('#foot').innerHTML = `<div class="in"><div><p><b style="color:var(--text)">Hunter's Codex</b>, the player wiki for Zenonia Card Hunters.</p>
     <p>Cards, monsters, heroes and zones read from game v${esc(G.version)} on ${esc(G.made)}. Wiki built ${esc(W.built)}.</p>
     <p>Zenonia Card Hunters is a fan project built from the original Zenonia sprites (Gamevil, 2009).</p></div>

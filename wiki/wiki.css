@@ -136,6 +136,20 @@ h2.sec + .lead { margin-bottom: 16px; }
   .banner { grid-template-columns: minmax(0, 1fr); padding-top: 8px; }
 }
 
+/* ---------- get the game (the home page's Play and Android buttons) */
+.getgame { margin: 18px 0; }
+.getgame h2.sec { margin-top: 0; }
+.getgame .acts { display: flex; flex-wrap: wrap; gap: 14px 12px; }
+.getgame .btn svg { width: 22px; height: 22px; flex: none; }
+.getgame .btn small { font-size: 14px; padding: 1px 9px; border-radius: 999px; background: rgba(42, 21, 3, .85); color: #ffe9b0; white-space: nowrap; }
+.getgame .btn small[hidden], .getgame .live[hidden] { display: none; }
+.getgame .live { color: var(--mint); margin: 14px 0 0; }
+.getgame ol { margin: 18px 0 10px; padding-left: 24px; }
+.getgame li { margin: 4px 0; }
+.getgame .fine { color: var(--dim); font-size: 16px; margin: 0; }
+@media (max-width: 860px) { .getgame { scroll-margin-top: 36px; } }
+@media (max-width: 600px) { .getgame .btn { width: 100%; justify-content: center; flex-wrap: wrap; row-gap: 2px; } }
+
 /* ---------- stat tiles */
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 12px; margin: 18px 0 6px; }
 .stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; text-decoration: none; color: var(--text); display: block; }

@@ -71,9 +71,37 @@
   // changed; on this PC (no build id) every load still fetches fresh copies, so edits always show)
   const v = window.ZCH_BUILD || Date.now(), status = document.getElementById('load'), cacheMode = window.ZCH_BUILD ? 'default' : 'no-store';
   try { if (status && sessionStorage.getItem('zch_autostart') === '1') status.textContent = 'Building your new world…'; } catch (e) {}
+  // NEVER STUCK WITHOUT A WORD (2026-12-29, the user: "game does not work its stuck on loading screen"): when the message under the
+  // logo has not changed for STUCK.ms, or start-up failed (main.js calls zchStuck with the error), a calm card names the step it
+  // stopped at and offers TRY AGAIN (a reload; the save is not touched). It goes away by itself if loading moves on.
+  const STUCK = { ms: 60000, card: null };
+  const stuckHide = () => { if (STUCK.card) { STUCK.card.remove(); STUCK.card = null; } };
+  window.zchStuck = why => {
+    if (STUCK.card || !document.body || !document.getElementById('load')) return;
+    const box = STUCK.card = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:50%;bottom:max(18px, env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;width:min(440px, calc(100vw - 32px));' +
+      'box-sizing:border-box;padding:12px 16px;border-radius:12px;border:1.5px solid #d8a850;background:rgba(18,12,8,0.96);box-shadow:0 4px 18px rgba(0,0,0,0.55);' +
+      'font:600 15px "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;text-align:center;';
+    const msg = document.createElement('div'); msg.style.cssText = 'line-height:1.35;margin-bottom:6px;'; msg.textContent = 'Loading has stopped. Your save is safe.';
+    const at = document.createElement('div'); at.style.cssText = 'font-size:13px;color:#e6dcc0;margin-bottom:10px;overflow-wrap:anywhere;'; at.textContent = `Stopped at: ${String(why || '').slice(0, 160)}`;
+    const b = document.createElement('button'); b.textContent = 'Try again';
+    b.style.cssText = 'font:inherit;padding:9px 20px;border-radius:9px;border:1px solid #d8a850;background:#6a4a1a;color:#ffe9a8;cursor:pointer;';
+    b.addEventListener('click', e => { e.stopPropagation(); location.reload(); });
+    box.addEventListener('pointerdown', e => e.stopPropagation()); box.append(msg, at, b); document.body.appendChild(box);
+  };
+  { let last = '', since = performance.now();
+    const look = setInterval(() => {
+      const el = document.getElementById('load'); if (!el) { clearInterval(look); stuckHide(); return; }
+      let bytes = 0; for (const k in PROG.got) bytes += PROG.got[k] || 0;   // (still downloading is not stuck)
+      const now = performance.now(), t = el.textContent + '|' + bytes;
+      if (t !== last || document.hidden) { if (t !== last && STUCK.card) stuckHide(); last = t; since = now; return; }
+      if (now - since > STUCK.ms) window.zchStuck(el.textContent);
+    }, 1000); }
   // THE LOADING BAR (2026-11-08, release prep): every download reports its bytes, and the message under the logo becomes
   // "Loading… 42%" over a thin gold bar. (core.js replaces the message with 'Building the world…' once the scripts run.)
-  const PROG = { got: {}, want: {}, at: 0 };
+  // (2026-12-29: the art file is about 25 MB but its size only came with its first bytes, so the bar stood at 99% through the whole
+  // download, which looked stuck. Its size is guessed from the start (packBytes), and the real one takes over when it is known.)
+  const PACK_GUESS = 27.2 * 1048576, PROG = { got: {}, want: { 'assets/pack.bin': PACK_GUESS }, at: 0 };
   const progShow = force => {
     const now = performance.now(); if (!status || (!force && now - PROG.at < 120)) return; PROG.at = now;
     let g = 0, w = 0; for (const k in PROG.want) { const t = k === 'assets/pack.bin' && PROG.first || PROG.want[k]; w += t; g += Math.min(PROG.got[k] || 0, t); }
@@ -84,10 +112,12 @@
   // connection the 12 MB art pack takes many seconds, and the old fixed limits (0.5 s, then 2 s, 4 s…) cut it off every
   // time. (A stalled request on this PC's local server never recovers, so a short stall still gets a quick retry.)
   // (C2: GOT[url] is the try that brought a file whole; 0 means the plain build-id address, which the browser keeps in its cache)
+  // (2026-12-29: the short first limits are for this PC's local server only. On the website and in the app a phone's signal that paused for
+  // 1.5 s threw the 27 MB art file away and began it again from nothing; there every try waits 12 s for the next bytes)
   const GOT = {};
   async function getBytes(url, onPart) {
     for (let attempt = 0; attempt < 8; attempt++) {
-      const ac = new AbortController(), stallMs = onPart && PROG.early ? 15000 : attempt ? Math.min(12000, 3000 * attempt) : 1500;
+      const ac = new AbortController(), stallMs = onPart && PROG.early ? 15000 : Math.max(window.ZCH_BUILD ? 12000 : 0, attempt ? Math.min(12000, 3000 * attempt) : 1500);
       let timer = setTimeout(() => ac.abort(), stallMs); const poke = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), onPart && PROG.early ? 15000 : stallMs); };
       try {
         const r = await fetch(`${url}?v=${v}${attempt ? '_' + attempt : ''}`, { signal: ac.signal, cache: attempt ? 'no-store' : cacheMode });
@@ -119,6 +149,39 @@
     }
     throw new Error('could not load ' + url);
   }
+  // THE ART FILE CARRIES ON WHERE IT STOPPED (2026-12-29): 27 MB in one piece, and one lost connection began it again from nothing, so
+  // on a weak signal the loading screen stood at 99% for good. What has arrived is kept, and the next try asks only for the rest
+  // (Range: bytes=n-). A host that can't do that gives the whole file again. The pack's own index says how long it must be. Only tries
+  // that bring nothing new count toward giving up.
+  async function getPack(url, onPart) {
+    let buf = new Uint8Array(PACK_GUESS + 1048576), n = 0, dry = 0, range = true;
+    const size = () => { if (n < 4) return 0; const h = 4 + new DataView(buf.buffer).getUint32(0, true); if (n < h) return 0;
+      if (size.v) return size.v; const ix = JSON.parse(new TextDecoder('utf-8').decode(buf.subarray(4, h))); let end = 0;
+      for (const k in ix) if (k[0] !== '#') end = Math.max(end, ix[k][0] + ix[k][1]); return size.v = h + end; };
+    for (let go = 0; dry < 8 && go < 80; go++) {
+      const ac = new AbortController(), ms = window.ZCH_BUILD || PROG.early ? 15000 : go ? Math.min(12000, 3000 * go) : 1500, was = n, part = n > 0 && range;
+      let timer = setTimeout(() => ac.abort(), ms); const poke = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), ms); };
+      try {
+        const r = await fetch(`${url}?v=${v}${go ? '_' + go : ''}`, { signal: ac.signal, cache: go ? 'no-store' : cacheMode, ...(part ? { headers: { Range: `bytes=${n}-` } } : {}) });
+        if (!r.ok) throw new Error('art file: ' + r.status);
+        if (r.status !== 206) n = 0;   // (the whole file from its start)
+        poke(); const rd = r.body.getReader();
+        for (;;) {
+          const { done, value } = await rd.read(); if (done) break;
+          if (n + value.length > buf.length) { const big = new Uint8Array(Math.max(n + value.length, Math.ceil(buf.length * 1.25))); big.set(buf.subarray(0, n)); buf = big; }
+          buf.set(value, n); n += value.length; if (n > PROG.want[url]) PROG.want[url] = n; PROG.got[url] = n; poke(); progShow();
+          if (size.v || size()) PROG.want[url] = size.v;
+          if (onPart) onPart(n, () => buf.subarray(0, n));
+        }
+        clearTimeout(timer);
+        if (size() && n === size.v) { PROG.got[url] = PROG.want[url] = n; progShow(true); return buf.subarray(0, n); }
+        if (size.v && n > size.v) { n = 0; range = false; size.v = 0; }   // (not this file's bytes: from the start again, whole)
+      } catch (e) { clearTimeout(timer); }
+      if (n > was) dry = 0; else { dry++; if (part && dry >= 3) range = false; }
+      await new Promise(y => setTimeout(y, Math.min(3000, 400 * (dry + 1))));
+    }
+    throw new Error('could not load ' + url);
+  }
   const getText = url => getBytes(url).then(b => new TextDecoder('utf-8').decode(b));
   // C4 (2026-11-27): files fetched and run after start-up, when first needed (the rock caves' original maps, assets/cave_maps.js
   // 1.2 MB, are fetched in idle time once the title is up, or when a cave is entered first: js/origcaves.js). Same retries and
@@ -132,8 +195,11 @@
   // Big downloads crawl on this PC (about 1.5 MB/s), so the pack is kept in the browser's cache, under its version: only new art downloads it again.
   async function packBytes(onPart) {
     const ver = (await getText('assets/pack.ver')).trim(), key = `pack-${ver}`; let box = null;
-    try { box = await caches.open('zch-pack'); const hit = await box.match(key); if (hit) return await hit.arrayBuffer(); } catch (e) { box = null; }
-    const b = await getBytes('assets/pack.bin', onPart);
+    // STUCK LOADING (2026-12-29): a browser store that never answered held the loading screen at 99% for good. Each step has a time
+    // limit now; past it the art is simply downloaded, as on a first visit (and not put in the store that time).
+    const inTime = (p, ms) => new Promise((y, n) => { const t = setTimeout(() => n(new Error('the art store did not answer')), ms); p.then(x => { clearTimeout(t); y(x); }, e => { clearTimeout(t); n(e); }); });
+    try { box = await inTime(caches.open('zch-pack'), 5000); const hit = await inTime(box.match(key), 8000); if (hit) { const kept = await inTime(hit.arrayBuffer(), 25000); delete PROG.want['assets/pack.bin']; progShow(true); return kept; } } catch (e) { box = null; }
+    const b = await getPack('assets/pack.bin', onPart);
     // C7 (2026-11-27): the Response takes its own copy of the bytes, so no extra slice() copy of the 22 MB pack is made here
     if (box) box.keys().then(old => Promise.all(old.map(k => box.delete(k)))).then(() => box.put(key, new Response(b))).catch(() => {});
     return b;
@@ -144,7 +210,7 @@
   // for before its bytes are in simply waits for them (core.js img). Everyone with a hero waits for the whole pack, as always.
   const packRead = u8 => { const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength), n = dv.getUint32(0, true); return { bytes: u8.subarray(4 + n), index: JSON.parse(new TextDecoder('utf-8').decode(u8.subarray(4, 4 + n))), base: 4 + n }; };
   const newHere = (() => { try { return ![1, 2, 3].some(k => localStorage.getItem('zenonia_card_hunters_v1' + (k > 1 ? '_s' + k : ''))); } catch (e) { return false; } })();
-  const pack = location.search.includes('nopack') ? Promise.resolve(null) : new Promise(done => {
+  const pack = location.search.includes('nopack') ? (delete PROG.want['assets/pack.bin'], Promise.resolve(null)) : new Promise(done => {
     let early = null, head = 0, need = 0;
     const onPart = !newHere ? null : (n, all) => {
       if (early || need < 0) return;
@@ -153,7 +219,7 @@
       if (need > 0 && n >= need) { const P = packRead(all()); early = P; PROG.early = true; P.have = n - P.base; P.wait = []; try { performance.mark('zch-first-art'); } catch (e) {} done(P); }
     };
     packBytes(onPart).then(b => {
-      const P = packRead(new Uint8Array(b)); if (!early) { done(P); return; }
+      const P = packRead(b instanceof Uint8Array ? b : new Uint8Array(b)); if (!early) { done(P); return; }
       early.bytes = P.bytes; early.have = Infinity; const q = early.wait; early.wait = []; q.forEach(f => f()); try { performance.mark('zch-all-art'); } catch (e) {}
     }).catch(() => { if (!early) { done(null); return; } early.have = -1; const q = early.wait; early.wait = []; q.forEach(f => f()); });   // (the rest would not come: those pictures are asked for one by one)
   });

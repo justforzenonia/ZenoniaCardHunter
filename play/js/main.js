@@ -1085,6 +1085,9 @@ preloadAll().then(idbBackupRestore).then(diskRestore).then(appFileRestore).then(
   { const snapNow = () => { try { const W = game.world; if (typeof hubSnapshot === 'function' && !HUB_SNAP && !HUB_SNAP_TRIED && game.scene === 'title' && W && W.overworld && W.player) hubSnapshot(game, performance.now(), W); } catch (e) {} };
     setTimeout(() => { if (typeof requestIdleCallback === 'function') requestIdleCallback(snapNow, { timeout: 3000 }); else snapNow(); }, 1500);
     const gh = game.goHub; game.goHub = function (...a) { snapNow(); const r = gh.apply(this, a); if (typeof loginWarmSoon === 'function') loginWarmSoon(this); return r; }; }
+}).catch(e => {   // (start-up failed: say so instead of loading for ever, boot.js zchStuck)
+  console.error(e); const s = document.getElementById('load');
+  if (s && window.zchStuck) window.zchStuck(`${s.textContent} ${(e && e.message) || e}`);
 });
 
 window.GAME = game;

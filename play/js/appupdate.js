@@ -30,7 +30,7 @@ function appUpdateCard(info) {
   get.addEventListener('click', async e => {
     e.stopPropagation(); if (get.disabled) return;
     const url = window.ZCH_SITE + (info.apk || 'zenonia-card-hunters.apk');
-    const C = window.Capacitor, P = C && typeof C.isPluginAvailable === 'function' && C.isPluginAvailable('ZenInstall') && C.Plugins && C.Plugins.ZenInstall;
+    const C = window.Capacitor, P = (typeof appPlugin === 'function' && appPlugin('ZenInstall')) || (C && C.Plugins && C.Plugins.ZenInstall);   // (2026-12-29: through appbridge.js's appPlugin, as C.Plugins can be empty)
     if (!P) { location.href = url; close(); return; }
     get.disabled = true; get.style.opacity = '0.6'; msg.textContent = 'Downloading the new version…';
     let h = null; try { h = await P.addListener('progress', d => { if (d && d.total > 0) msg.textContent = `Downloading… ${Math.floor(100 * d.got / d.total)}%`; }); } catch (er) {}
@@ -38,7 +38,7 @@ function appUpdateCard(info) {
       const r = await P.install({ url });
       if (r && r.needsPermission) { msg.textContent = 'Allow installs from Zenonia, then tap INSTALL'; get.textContent = 'INSTALL'; get.disabled = false; get.style.opacity = '1'; }
       else { msg.textContent = 'Tap Install on the next screen'; setTimeout(close, 4000); }
-    } catch (er) { msg.textContent = 'Download failed: try again'; get.disabled = false; get.style.opacity = '1'; }
+    } catch (er) { msg.textContent = 'Download stopped: tap to go on'; get.disabled = false; get.style.opacity = '1'; }
     finally { try { if (h && h.remove) h.remove(); } catch (er) {} }
   });
   later.addEventListener('click', e => { e.stopPropagation(); try { localStorage.setItem(APPUP.later, info.apk_build); } catch (er) {} close(); });
@@ -59,4 +59,5 @@ async function appUpdateCheck(force) {
   appUpdateCard(info);
   return info;
 }
-setTimeout(() => appUpdateCheck(false), 4000);   // (after the title screen is up; a slow or missing answer just means no card)
+// (2026-12-29: once the loading screen is gone; until then js/rescue.js offers the update on it)
+{ let n = 0; const wait = setInterval(() => { if (document.getElementById('load') && ++n < 600) return; clearInterval(wait); setTimeout(() => appUpdateCheck(false), 2500); }, 1000); }   // (after the title screen is up; a slow or missing answer just means no card)

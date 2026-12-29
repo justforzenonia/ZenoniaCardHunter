@@ -1,6 +1,24 @@
 {
  "released": [
   {
+   "date": "2026-12-29",
+   "build": "1.0.0-20261229082848",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "The Android app no longer gets stuck on the loading screen when a phone is on mobile data"
+    },
+    {
+     "kind": "new",
+     "text": "Loading help: if loading stops, you can try again, update, load a fresh copy, keep a copy of your save or send a report"
+    },
+    {
+     "kind": "new",
+     "text": "Android app: a new version can be downloaded right on the loading screen, and a download that is cut off carries on where it stopped"
+    }
+   ]
+  },
+  {
    "date": "2026-12-28",
    "build": "1.0.0-20261228152359",
    "items": [

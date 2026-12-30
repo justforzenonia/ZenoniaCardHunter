@@ -2,6 +2,16 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230184652",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "Your dogs' HP, attack, defence and critical chance are always 80% of yours now, for every dog and at every level. Fangs, Thick Coat, Big Heart and Star Fangs now make it hit harder or take less damage on top"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230174047",
    "items": [
     {

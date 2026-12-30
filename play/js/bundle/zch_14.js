@@ -703,12 +703,13 @@ function drawDining(game, m, now) {
 // and when it falls it stays down until you revive it with 20 food (PARTNER menu). It also sniffs out black holes.
 //  · its FOOD BAG (PARTNER ▸ FOOD): food you put there keeps it alive — while the bag has food its HP never drops
 //    below 1%, and every hit that would take it lower eats 1 food instead
-//  · it earns XP from every monster that falls while it is out, and each of its levels makes it tougher and stronger
-//    and gives a point for its own skills, which make it smarter:
+//  · it earns XP from every monster that falls while it is out, and each of its levels gives
+//    a point for its own skills, which make it smarter:
 //      OPENER     chance to open every new fight with its spell
 //      FOCUS      casts its spell more often
-//      FANGS      harder bites (+ATK)
-//      THICK COAT more HP and less damage taken
+//      FANGS      harder bites
+//      THICK COAT less damage taken
+//    (its own HP, attack, defence and critical chance are always 80% of yours: petStats)
 //  · N opens the PARTNER menu: its level and skills, the card it casts and its food bag
 //      TOUGH HIDE   takes less damage
 //      LIGHT EATER  its hunger drains more slowly
@@ -728,8 +729,8 @@ const PET_WILD = 8;   // Wild Strike: this % chance a level (combat.js dealDamag
 const PET_SKILLS = {
   opener: { name: 'Opener',     max: 5, desc: l => `${l * 18}% chance to open with its spell` },
   focus:  { name: 'Focus',      max: 5, desc: l => `casts ${l * 12}% more often` },
-  fangs:  { name: 'Fangs',      max: 5, desc: l => `+${l * 12}% ATK` },
-  coat:   { name: 'Thick Coat', max: 5, desc: l => `+${l * 15}% HP, −${l * 5}% damage` },
+  fangs:  { name: 'Fangs',      max: 5, desc: l => `its bites and spells hit ${l * 12}% harder` },
+  coat:   { name: 'Thick Coat', max: 5, desc: l => `takes ${Math.round(petCoat(l) * 100)}% less damage` },
   hide:   { name: 'Tough Hide', max: 5, desc: l => `−${l * 6}% damage taken` },
   light:  { name: 'Light Eater', max: 5, desc: l => `hunger drains ${l * 15}% slower` },
   mend:   { name: 'Quick Mend', max: 5, desc: l => `heals itself ${petMendPct(l)}% HP every second` },
@@ -764,11 +765,11 @@ const PET_SKILLS = {
   schain:  { name: 'Chain Keeper', max: 10, tree: 5, lv: 100, desc: l => `your spark chain lasts ${(l * 0.05).toFixed(2)} s longer` },
   smark:   { name: 'Marked Prey', max: 10, tree: 5, lv: 100, desc: l => `Z DAMAGE is ${(l * 1.5).toFixed(1)}% stronger on foes it bit` },
   gcoat:   { name: 'Iron Coat', max: 10, tree: 6, lv: 150, desc: l => `takes ${(l * 1.5).toFixed(1)}% less damage` },
-  gheart:  { name: 'Big Heart', max: 10, tree: 6, lv: 150, desc: l => `+${l * 4}% HP` },
+  gheart:  { name: 'Big Heart', max: 10, tree: 6, lv: 150, desc: l => `takes ${Math.round(petHeart(l) * 100)}% less damage` },
   gshield: { name: 'Shared Shield', max: 10, tree: 6, lv: 150, desc: l => `a full Z gives you a shield worth ${(l * 0.5).toFixed(1)}% of your HP` },
   gbark:   { name: 'Brave Bark', max: 10, tree: 6, lv: 150, desc: l => `foes near it hit you ${l}% softer` },
   grest:   { name: 'Warm Rest', max: 10, tree: 6, lv: 150, desc: l => `heals you ${l * 2}% more HP after each Abyss Tower floor` },
-  tfang:   { name: 'Star Fangs', max: 10, tree: 7, lv: 200, desc: l => `+${l * 3}% ATK` },
+  tfang:   { name: 'Star Fangs', max: 10, tree: 7, lv: 200, desc: l => `its bites and spells hit ${l * 3}% harder` },
   tquick:  { name: 'Quick Star', max: 10, tree: 7, lv: 200, desc: l => `bites ${l * 2}% more often` },
   ttwin:   { name: 'Twin Spell', max: 10, tree: 7, lv: 200, desc: l => `${l * 3}% chance to cast its card's spell twice` },
   tdeep:   { name: 'Deep Crit', max: 10, tree: 7, lv: 200, desc: l => `its critical hits are ${l * 4}% stronger` },
@@ -776,31 +777,26 @@ const PET_SKILLS = {
   abyss:   { name: 'Abyssal Howl', max: 1, tree: 7, lv: 250, desc: () => 'its howl fills your Z at the first spark of a fight, once a minute' },
 };
 const PET_TOP = 250;
-// (health and attack grow half as fast a level from 100 on)
-const petGrow = lv => Math.min(lv, 99) + Math.max(0, lv - 99) * 0.5;
 const petWindPct = l => 20 + l * 6, petWindMin = l => 11 - l, petHowlSec = l => 16 - l * 2;
 // the transformation: one in-game day (DAY.len) long, then 12 in-game hours to rest; in a fight there is a
 // PET_FORM.chance each second that it happens
 const PET_FORM = { uses: 100, chance: 0.05, dur: () => DAY.len, cd: () => DAY.len / 2, boost: 1.4, col: '#ff6a2a', glow: '255,110,50', mote: '#ffc07a' };
 const PET_ALL_KEYS = Object.keys(PET_SKILLS), PET_KEYS = PET_ALL_KEYS.filter(k => !PET_SKILLS[k].tree), PET_KEYS2 = PET_ALL_KEYS.filter(k => PET_SKILLS[k].tree === 2), PET_KEYS4 = PET_ALL_KEYS.filter(k => PET_SKILLS[k].tree === 4), PET_KEYS5 = PET_ALL_KEYS.filter(k => PET_SKILLS[k].tree === 5), PET_KEYS6 = PET_ALL_KEYS.filter(k => PET_SKILLS[k].tree === 6), PET_KEYS7 = PET_ALL_KEYS.filter(k => PET_SKILLS[k].tree === 7);
 // TWO PARTNERS: pr.pet (the hound) and pr.wolf (the Loyal Wolf, from the well quest, wellquest.js) are the same system
-// and both walk with you. An actor says which it is in petKind; the wolf is the hound's sprite in winter colours, leaner
-// and harder-biting.
+// and both walk with you. An actor says which it is in petKind; the wolf is the hound's sprite in winter colours.
 // where each follows you, in steps of 22 px to your side (combat.js): the partner left, the hound right, the wolf and the drake further out
 const PET_SLOT = { hero: -1.4, pet: 1.3, wolf: -3.4, drake: 2.9 }, PET_MAX = 3;
 const PET_KINDS = ['pet', 'wolf', 'drake'], WOLF_FILTER = 'saturate(0.2) brightness(0.8) contrast(1.3) hue-rotate(190deg)';
 const petWord = k => k === 'wolf' ? 'wolf' : k === 'drake' ? 'dog' : 'hound';
-// EVOLUTION: the hound and wolf grow up with their level, stronger and bigger, with a glow in the world. (The golden dog has its own stages.)
-const PET_EVO = [{ lv: 0, name: 'Loyal', mul: 1, scale: 1, glow: '' }, { lv: 30, name: 'Great', mul: 1.25, scale: 1.15, glow: 'drop-shadow(0 0 2px rgba(255,214,120,0.9))' }, { lv: 60, name: 'Dire', mul: 1.6, scale: 1.3, glow: 'drop-shadow(0 0 3px rgba(255,120,60,0.95))' },
-  { lv: 120, name: 'Ancient', mul: 1.8, scale: 1.38, glow: 'drop-shadow(0 0 3px rgba(120,210,255,0.95))' }, { lv: 180, name: 'Astral', mul: 2, scale: 1.46, glow: 'drop-shadow(0 0 3px rgba(190,140,255,0.95))' }, { lv: 250, name: 'Abyssal', mul: 2.3, scale: 1.54, glow: 'drop-shadow(0 0 2px rgba(255,214,80,1)) drop-shadow(0 0 4px rgba(150,90,230,0.95))' }];
-// (the golden dog keeps its own stages; the new ages only make it stronger)
-const drakeAge = lv => (lv >= 250 ? 1.4 : lv >= 180 ? 1.25 : lv >= 120 ? 1.12 : 1);
+// EVOLUTION: the hound and wolf grow up with their level, bigger, with a glow in the world. (The golden dog has its own stages.)
+const PET_EVO = [{ lv: 0, name: 'Loyal', scale: 1, glow: '' }, { lv: 30, name: 'Great', scale: 1.15, glow: 'drop-shadow(0 0 2px rgba(255,214,120,0.9))' }, { lv: 60, name: 'Dire', scale: 1.3, glow: 'drop-shadow(0 0 3px rgba(255,120,60,0.95))' },
+  { lv: 120, name: 'Ancient', scale: 1.38, glow: 'drop-shadow(0 0 3px rgba(120,210,255,0.95))' }, { lv: 180, name: 'Astral', scale: 1.46, glow: 'drop-shadow(0 0 3px rgba(190,140,255,0.95))' }, { lv: 250, name: 'Abyssal', scale: 1.54, glow: 'drop-shadow(0 0 2px rgba(255,214,80,1)) drop-shadow(0 0 4px rgba(150,90,230,0.95))' }];
 const petEvo = P => P.kind === 'drake' ? PET_EVO[0] : PET_EVO.reduce((e, s) => (P.lv >= s.lv ? s : e), PET_EVO[0]);
 // THE GOLDEN DOG (pr.drake, its old name, kept for saves): a third partner that starts as an Old Bone at Season tier 5 (season.js). Rare crops bring it, not time:
 // each adds to P.grown, three of them call a dog to the bone, and it grows through two more stages. What it eats shapes it (P.diet):
-// ice crops more HP, fire crops more ATK, lightning and wind crops faster casting.
+// ice crops a tougher hide, fire crops a harder bite, lightning and wind crops faster casting.
 const DOG_GOLD = 'sepia(0.55) saturate(2) hue-rotate(-10deg) brightness(1.12)';   // the hound's own sprite, in gold
-const DRAKE = { stages: [{ name: 'Old Bone', need: 0 }, { name: 'Pup', need: 3, scale: 0.85, h: 19, mul: 0.8, show: 2, glow: DOG_GOLD }, { name: 'Good Dog', need: 20, scale: 1.25, h: 19, mul: 1.2, show: 2.5, glow: DOG_GOLD }, { name: 'Great Dog', need: 60, scale: 1.7, h: 19, mul: 1.7, show: 3, glow: `${DOG_GOLD} drop-shadow(0 0 2px rgba(255,214,120,0.9))` }],
+const DRAKE = { stages: [{ name: 'Old Bone', need: 0 }, { name: 'Pup', need: 3, scale: 0.85, h: 19, show: 2, glow: DOG_GOLD }, { name: 'Good Dog', need: 20, scale: 1.25, h: 19, show: 2.5, glow: DOG_GOLD }, { name: 'Great Dog', need: 60, scale: 1.7, h: 19, show: 3, glow: `${DOG_GOLD} drop-shadow(0 0 2px rgba(255,214,120,0.9))` }],
   food: { frostberry: ['ice', 1], emberroot: ['fire', 1], stormcorn: ['storm', 1], galeleaf: ['storm', 1], moonflower: ['ice', 3], dragonfruit: ['fire', 8] }, per: 0.02, casts: 0.01, minCast: 0.5 };
 const drakeStage = P => DRAKE.stages.reduce((n, s, i) => ((P.grown || 0) >= s.need ? i : n), 0);
 // THE BONE'S CLOCK (2026-12-07, the user: "give old bone a counter of 30min real time to unlock to its dog form", then BUILD IT):
@@ -849,27 +845,35 @@ function adoptPet(game) {
   if (typeof tipEvent === 'function') tipEvent(game, 'dogpartner');
   game.save();
 }
-// WHAT A PARTNER TAKES FROM YOU (2026-12-30, the user: "dogs fall off before we even regress once"): its bite came from its own level and skills
-// alone, so gear and cards left it behind (40% of all damage at Lv 30, 25% at 100). A share of your own ATK and HP joins it, 1.3% for each of
-// your levels past 10, 117% at Lv 100, which holds it near 40% (tools/test/dog_share.js); after a Regression the whole share stays. Several partners split it.
-const PET_FROM = { at: 10, per: 0.013, max: 1.2 };
-function petFrom() {
-  const g = window.GAME, pr = g && g.profile, a = g && g.world && g.world.player; if (!pr || !a || a.kind !== 'player') return { atk: 0, hp: 0 };
-  const k = pr.regress && pr.regress.n ? PET_FROM.max : clamp(((pr.lv || 1) - PET_FROM.at) * PET_FROM.per, 0, PET_FROM.max), n = Math.max(1, petsOf(pr).filter(q => q !== 'drake' || drakeHatched(petOf(pr, q))).length);
-  return { atk: (a.atk || 0) * k / n, hp: (a.maxHp || 0) * k / n };
+// A PARTNER'S STATS ARE 80% OF YOURS (2026-12-30, the user: "change dogs stats to always be 80% of players stats"): HP, attack, defence and critical
+// chance, whatever its level, its age or its kind, and for each partner you have (nothing is split). They follow yours as they change (petRefresh).
+// Its level gives skill points. The skills that used to raise its ATK or HP work on the blow itself, so no point is lost and the stats stay at 80%:
+// S.hard is how much harder its bites and spells land (petElderDmg), S.guard how much of a hit it shrugs off (combat.js).
+const PET_OF_YOU = 0.8, PET_GUARD_MAX = 0.88;
+let petHeroAt = 0, petHeroIs = null, petHeroOf = null;
+// (whose stats: the hero it walks with; with no hero in the world, as in the hub, what the profile says, read again twice a second)
+function petHero(owner) {
+  if (owner && owner.maxHp) return owner;
+  const g = window.GAME, pr = g && g.profile, a = g && g.scene !== 'arena' && g.world && g.world.player; if (a && a.kind === 'player' && pr && g.scene === 'world') return a;
+  if (!pr) return { maxHp: 0, atk: 0, def: 0, crit: 0 };
+  const t = performance.now(); if (!petHeroIs || petHeroOf !== pr || t - petHeroAt > 500) { const st = profileStats(pr); petHeroIs = { maxHp: st.hp, atk: st.atk, def: st.def, crit: st.crit, passives: st.passives }; petHeroAt = t; petHeroOf = pr; }
+  return petHeroIs;
 }
+const petWear = (d, S) => Object.assign(d, { pet: S, maxHp: S.hp, atk: S.atk, def: S.def, crit: S.crit });
 // (your gear, cards or level changed: the partners beside you follow, keeping the share of HP they had)
 function petRefresh(game) {
   const w = game && game.world, p = w && w.player; if (!p || !game.profile) return;
-  for (const d of w.actors) { if (!d.pet || d.owner !== p || d.dead || d.form) continue; const P = petOf(game.profile, d.petKind || 'pet'); if (!P || P.formT > 0) continue;
-    const S = petStats(P), hp = d.hp / d.maxHp; if (Math.abs(S.atk - d.atk) < 0.05 && S.hp === d.maxHp) continue; Object.assign(d, { pet: S, maxHp: S.hp, atk: S.atk, def: S.def }); d.hp = Math.max(1, S.hp * hp); }
+  for (const d of w.actors) { if (!d.pet || d.owner !== p || d.netOf || d.dead || d.form) continue; const P = petOf(game.profile, d.petKind || 'pet'); if (!P || P.formT > 0) continue;
+    const S = petStats(P, p); if (S.hp === d.maxHp && Math.abs(S.atk - d.atk) < 0.05 && Math.abs(S.def - d.def) < 0.05 && Math.abs(S.crit - d.crit) < 0.05) continue;
+    const hp = d.hp / d.maxHp; petWear(d, S); if (d.hp > 0) d.hp = Math.max(1, S.hp * hp); }
 }
-// the dog's stats from its level and skills
-function petStats(P) {
-  const lv = petGrow(P.lv), sk = P.sk;
-  const W = P.kind === 'wolf', Dr = P.kind === 'drake', St = Dr ? DRAKE.stages[drakeStage(P)] : null, m = St && St.mul ? St.mul * drakeAge(P.lv) : petEvo(P).mul;
-  const own = petFrom();
-  return { hp: Math.round((120 + lv * 28) * (1 + sk.coat * 0.15) * (1 + (sk.gheart || 0) * 0.04) * (W ? 0.8 : 1) * m * (1 + (Dr ? drakeDiet(P, 'ice') * DRAKE.per : 0)) + own.hp), atk: (5 + lv * 1.3) * (1 + sk.fangs * 0.12) * (1 + (sk.tfang || 0) * 0.03) * (W ? 1.35 : 1) * m * (1 + (Dr ? drakeDiet(P, 'fire') * DRAKE.per : 0)) + own.atk, def: lv * 0.8, guard: Math.min(0.8, sk.coat * 0.05 + sk.hide * 0.06 + (sk.gcoat || 0) * 0.015),
+// how much harder its skills (and the golden dog's fire crops) make a blow, and how much of a hit its hide takes
+const petHard = P => (1 + P.sk.fangs * 0.12) * (1 + (P.sk.tfang || 0) * 0.03) * (P.kind === 'drake' ? 1 + drakeDiet(P, 'fire') * DRAKE.per : 1);
+const petCoat = l => 1 - (1 - l * 0.05) / (1 + l * 0.15), petHeart = l => 1 - 1 / (1 + l * 0.04);
+const petGuard = P => Math.min(PET_GUARD_MAX, 1 - (1 - Math.min(0.8, P.sk.coat * 0.05 + P.sk.hide * 0.06 + (P.sk.gcoat || 0) * 0.015)) / ((1 + P.sk.coat * 0.15) * (1 + (P.sk.gheart || 0) * 0.04) * (P.kind === 'drake' ? 1 + drakeDiet(P, 'ice') * DRAKE.per : 1)));
+function petStats(P, owner) {
+  const sk = P.sk, Dr = P.kind === 'drake', H = petHero(owner), K = PET_OF_YOU;
+  return { hp: Math.max(1, Math.round(H.maxHp * K)), atk: H.atk * K, def: (H.def || 0) * K, crit: critOwn(H) * K + (sk.eye || 0) * 4, hard: petHard(P), guard: petGuard(P),
     swift: 1 + (sk.swift || 0) * 0.06, quick: 1 + (sk.tquick || 0) * 0.02, twin: (sk.ttwin || 0) * 0.03, deep: (sk.tdeep || 0) * 0.04, wild: (sk.long || 0) * PET_WILD, opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
 }
 // the dog's sprite has only idle and walk: its bite and its tumble reuse those frames (memoised on the bank)
@@ -883,11 +887,11 @@ function spawnDog(world, owner, kind) {
   const pr = window.GAME && GAME.profile, P = pr && petOf(pr, kind), wolf = kind === 'wolf';
   if (!world || !owner || !P || P.dead || !D.npcs['100'] || GAME.scene === 'arena' || (kind === 'drake' && !drakeHatched(P))) return null;
   if (world.actors.some(a => a.pet && a.owner === owner && !a.dead && (a.petKind || 'pet') === kind)) return null;
-  const S = petStats(P), card = P.card && pr.cards.find(c => c.uid === P.card), St = kind === 'drake' ? DRAKE.stages[drakeStage(P)] : null;
+  const S = petStats(P, owner), card = P.card && pr.cards.find(c => c.uid === P.card), St = kind === 'drake' ? DRAKE.stages[drakeStage(P)] : null;
   const a = baseActor('monster', owner.team, owner.x + (St ? 30 : wolf ? 18 : -18), owner.y + 6);
   Object.assign(a, {
     sp: DOG_SP, evoGlow: St ? St.glow : petEvo(P).glow, tier: Math.min(9, Math.floor(P.lv / 5)), plist: [], passives: {}, pet: S, petLv: P.lv, petKind: kind, wolf,
-    maxHp: S.hp, atk: S.atk, def: S.def, crit: 5 + (P.sk.eye || 0) * 4, spd: (St ? 90 : wolf ? 86 : 78) * S.swift, h: St ? St.h : D.npcs['100'].h || 19, heavy: false, pal: 0, scale: St ? St.scale : (wolf ? 1.3 : 1.15) * petEvo(P).scale,
+    maxHp: S.hp, atk: S.atk, def: S.def, crit: S.crit, spd: (St ? 90 : wolf ? 86 : 78) * S.swift, h: St ? St.h : D.npcs['100'].h || 19, heavy: false, pal: 0, scale: St ? St.scale : (wolf ? 1.3 : 1.15) * petEvo(P).scale,
     ai: { mode: 'wander', t: 0, tx: owner.x, ty: owner.y, cast: rand(2000, 4000) },
     spell: null,
     ally: true, owner, slot: PET_SLOT[kind] ?? 1.2, home: { x: owner.x, y: owner.y },   // (each its own spot beside you: PET_SLOT)
@@ -960,6 +964,7 @@ function petNose(game, w, m) {
 // beside you (it is left at 1 HP at worst), and you hit harder while one is out
 function petElderDmg(w, att, def, dmg) {
   const p = w && w.player, pr = window.GAME && GAME.profile; if (!p || !pr) return dmg;
+  if (att && att.pet && att.pet.hard && !att.form) dmg *= att.pet.hard;   // FANGS, STAR FANGS and the golden dog's fire crops (a friend's dog too)
   if (att && att.pet && att.owner === p && !att.netOf && def && def.boss) { const Q = petOf(pr, att.petKind || 'pet'); return Q ? dmg * (1 + (Q.sk.hunter || 0) * 0.15 + (Q.sk.tboss || 0) * 0.04) : dmg; }   // GIANT HUNTER
   if (att !== p && def !== p) return dmg;
   for (const k of petsOf(pr)) {
@@ -984,8 +989,8 @@ function petKillOne(game, w, m, kind) {
   while (P.xp >= petXpNeed(P.lv) && P.lv < PET_TOP) { P.xp -= petXpNeed(P.lv); P.lv++; P.pts++; up = true; }
   if (up) {
     game.toast(`Your ${petWord(kind)} reached Lv ${P.lv}! +1 partner point — press N`, '#ffd27a');
-    if (petEvo(P) !== evo) { const was = d; game.toast(`Your ${petWord(kind)} EVOLVED: ${petEvo(P).name} ${petWord(kind)}! Stronger and bigger`, '#ffd25a'); respawnDog(game, kind); const n = petActor(w, kind) || was; w.rings.push({ x: n.x, y: n.y, r: 40, t: 0, col: '#ffd25a' }, { x: n.x, y: n.y, r: 24, t: -120, col: '#ffffff' }); return; }
-    { const hp = d.hp / d.maxHp, S = petStats(P); Object.assign(d, { pet: S, petLv: P.lv, maxHp: S.hp, atk: S.atk, def: S.def }); d.hp = d.maxHp * hp; w.rings.push({ x: d.x, y: d.y, r: 18, t: 0, col: '#ffd27a' }); }
+    if (petEvo(P) !== evo) { const was = d; game.toast(`Your ${petWord(kind)} EVOLVED: ${petEvo(P).name} ${petWord(kind)}! Bigger and brighter`, '#ffd25a'); respawnDog(game, kind); const n = petActor(w, kind) || was; w.rings.push({ x: n.x, y: n.y, r: 40, t: 0, col: '#ffd25a' }, { x: n.x, y: n.y, r: 24, t: -120, col: '#ffffff' }); return; }
+    { d.petLv = P.lv; if (!d.form) { const hp = d.hp / d.maxHp; petWear(d, petStats(P, w.player)); d.hp = d.maxHp * hp; } w.rings.push({ x: d.x, y: d.y, r: 18, t: 0, col: '#ffd27a' }); }
   }
 }
 // rebuild the dog (after its card or skills change)
@@ -1288,12 +1293,12 @@ function drawPetPage(game, m, now) {
   ctx.fillStyle = pts ? 'rgba(90,60,10,0.55)' : 'rgba(22,15,9,0.55)'; rrect(ctx, Q.x, Q.y, Q.w, Q.h, 4); ctx.fill();
   ctx.strokeStyle = pts ? goldFrameGrad(Q.y, Q.h) : '#563924'; ctx.lineWidth = 1; rrect(ctx, Q.x + 0.5, Q.y + 0.5, Q.w - 1, Q.h - 1, 4); ctx.stroke();
   if (pts) { goldTitle(`${P.pts} SKILL POINT${P.pts === 1 ? '' : 'S'} TO SPEND`, cx, Q.y + 8, 8.5, now); petInk('Pick a skill and press LEARN', cx, Q.y + 20.5, '#f0e6d2', 7, 'center', false); }
-  else { petInk('No skill points right now', cx, Q.y + 9, '#c8d0e0', 8, 'center'); petInk('It earns one each level', cx, Q.y + 19, '#9aa4b8', 7, 'center', false); }
+  else { petInk('No skill points right now', cx, Q.y + 9, '#c8d0e0', 8, 'center'); petInk('Its stats are always 80% of yours', cx, Q.y + 19, '#ffd27a', 7, 'center', false); }
   // the big feed / revive button
   const canRevive = edibleCount(pr) >= PET_REVIVE_FOOD, growing = Dr && St < DRAKE.stages.length - 1 && Object.keys(DRAKE.food).some(id => (pr.items || {})[id] > 0);
   popupButton({ ...PU_FEED, label: P.dead ? `REVIVE (${PET_REVIVE_FOOD} food · have ${edibleCount(pr)}) [F]` : growing ? 'FEED A RARE CROP [F]' : P.hunger >= 100 ? 'FULL: no snack needed [F]' : 'FEED A SNACK [F]', primary: P.dead ? canRevive : growing || P.hunger < 100, col: '#ffc07a' }, now);
   { const s = !card ? 'no card: it just bites' : card.fusion ? `casts ${petParts(card).length} fused spells` : `casts ${petCastWords(card)}`; petInk(s, cx, PU_L.y + 258, '#c8d0e0', fitSize(s, PU_L.w - 16, 7.5, 7), 'center'); }
-  if (Dr) petInk(St < DRAKE.stages.length - 1 ? `${P.grown || 0} / ${DRAKE.stages[St + 1].need} to ${DRAKE.stages[St + 1].name}` : `Fully grown · HP +${drakeDiet(P, 'ice') * 2}% · ATK +${drakeDiet(P, 'fire') * 2}%`, cx, PU_L.y + 267, '#ffd27a', 7, 'center', false);
+  if (Dr) petInk(St < DRAKE.stages.length - 1 ? `${P.grown || 0} / ${DRAKE.stages[St + 1].need} to ${DRAKE.stages[St + 1].name}` : `Fully grown · toughness +${drakeDiet(P, 'ice') * 2}% · bite +${drakeDiet(P, 'fire') * 2}%`, cx, PU_L.y + 267, '#ffd27a', 7, 'center', false);
   // ---- right page
   if (puGrid(m.tab)) { const ks = puKeys(m.tab); ks.forEach((key, i) => drawPetSkillTile(P, key, i, m, now)); if (m.tab === 4) drawPetPoints(P); drawPetSkillDetail(P, ks[m.cur] || ks[0], now); }
   else {
@@ -1422,7 +1427,8 @@ function revivePet(game, kind = 'pet') {
   game.toast(`Your ${petWord(kind)} is back on its feet!`, '#ffd27a'); game.save(); respawnDog(game, kind);
 }
 // once a second: hunger, starving, Auto Feast for the dog
-function petTick(game, w, dt) { for (const k of petsOf(game.profile)) petTickOne(game, w, dt, k); }
+let petFollowT = 0;
+function petTick(game, w, dt) { if ((petFollowT -= dt) <= 0) { petFollowT = 500; petRefresh(game); } for (const k of petsOf(game.profile)) petTickOne(game, w, dt, k); }
 function petTickOne(game, w, dt, kind) {
   const pr = game.profile, P = petOf(pr, kind); if (!P || P.dead) return;
   if (kind === 'drake' && !drakeHatched(P)) { boneTick(game, w, P); return; }

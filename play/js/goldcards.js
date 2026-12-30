@@ -2,22 +2,23 @@
 // THE THREE GOLD LEVEL CARDS (2026-12-28, the user: "the first ever gold level cards, focuses on hitting alot to enhance the Zspark, 3 new level
 // card will be focused on enhancing damage or adding effects to spark"; ABYSS_PLAN.md C1 C2 C3). Sold by the goddess on the Abyss Tower's merchant
 // floors for Abyssal Jewels. Each changes what a spark chain does while it sits in the level slot, and its cast (key 4) turns that up for some seconds.
-//   gcuts THE THOUSAND CUTS: every spark after the Z is full adds more cuts        cast: every blow counts as two hits
-//   gecho THE GOLDEN ECHO: after Z DAMAGE the cuts jump to the nearest other foes  cast: a ring round you; a spark on one foe in it is on all of them
-//   gendz THE ENDLESS Z: the Z fills again behind the first, three in all          cast: the chain can't end
+//   gcuts THE THOUSAND CUTS: every spark adds cuts, every 5th hit lands a free one  cast: a second cut follows each hit, then the marks burst
+//   gecho THE GOLDEN ECHO: after Z DAMAGE the cuts jump on, or back to a lone foe   cast: a bell's ring; a spark on one foe in it is on all of them
+//   gendz THE ENDLESS Z: the Z fills again behind the first, three in all          cast: the chain can't end, three Zs light up and drop on the foe
+// (2026-12-30, round two: the casts, their pictures, the small passives and the Layer and Ki twists are in goldcast.js, loaded after zspark.js)
 // Also here: skMods, everything that makes a hero's sparks better (these cards, the Goldspark gear, the dog, the tower's blessings), for zspark.js.
 const GOLDC = {
   order: ['gcuts', 'gecho', 'gendz'],
-  gcuts: { sp: 'gdcuts', name: 'The Thousand Cuts', short: 'Thousand Cuts', col: '#ff9a4a', el: 'fire', sig: 'frenzy', trait: 'Sharp Edge', what: 'more cuts for every spark after a full Z', ms: E => (E >= 5 ? 4000 : 3000), notes: [659, 784, 988] },
-  gecho: { sp: 'gdecho', name: 'The Golden Echo', short: 'Golden Echo', col: '#6ac8ff', el: 'holy', sig: 'crit', trait: 'Ripple', what: 'Z DAMAGE jumps on to the next foes', ms: E => (E >= 5 ? 7000 : 6000), notes: [523, 784, 1047] },
-  gendz: { sp: 'gdendz', name: 'The Endless Z', short: 'Endless Z', col: '#c890ff', el: 'dark', sig: 'brutal', trait: 'No Last Page', what: 'the Z fills again and again', ms: E => (E >= 5 ? 7000 : 5000), notes: [440, 659, 880] },
-  cd: 30000, mp: 30, ring: 125,
+  gcuts: { z: 0, sp: 'gdcuts', name: 'The Thousand Cuts', short: 'Thousand Cuts', col: '#ff9a4a', el: 'fire', sig: 'frenzy', trait: 'Sharp Edge', what: 'more cuts for every spark, free cuts', ms: E => (E >= 5 ? 7000 : 5000), notes: [659, 784, 988] },
+  gecho: { z: 1, sp: 'gdecho', name: 'The Golden Echo', short: 'Golden Echo', col: '#6ac8ff', el: 'holy', sig: 'crit', trait: 'Ripple', what: 'Z DAMAGE echoes on', ms: E => (E >= 5 ? 7000 : 6000), notes: [523, 784, 1047] },
+  gendz: { z: 0.5, sp: 'gdendz', name: 'The Endless Z', short: 'Endless Z', col: '#c890ff', el: 'dark', sig: 'brutal', trait: 'No Last Page', what: 'the Z fills again and again', ms: E => (E >= 5 ? 7000 : 5000), notes: [440, 659, 880] },
+  cd: 30000, mp: 30, ring: 125,   // (z: how much stronger Z DAMAGE is from level 1)
 };
 {
   const DESC = {
-    gcuts: ['For 3 s every blow you land counts as two hits, so sparks come twice as fast', 'Thousand Cuts: your blows count twice for a few seconds.'],
-    gecho: ['A golden ring moves with you for 6 s: a spark on one foe inside is a spark on all of them', 'Golden Echo: a ring that shares your sparks with every foe in it.'],
-    gendz: ['For 5 s your spark chain cannot end', 'Endless Z: your spark chain cannot end for a few seconds.'],
+    gcuts: ['For 5 s a second cut follows every hit; then all the marks burst open', 'Thousand Cuts: a second cut follows every hit.'],
+    gecho: ['A golden ring rings like a bell for 6 s: its waves strike, and a spark on one foe inside is on all of them', 'Golden Echo: a ring that shares your sparks with every foe in it.'],
+    gendz: ['For 5 s your chain cannot end; your hits light three Zs, then they drop on the foe', 'Endless Z: your hits light three Zs that drop on the foe.'],
   };
   const copy = (F, to) => JSON.parse(JSON.stringify(F).split('_chain_').join(`_${to}_`));
   for (const th of GOLDC.order) {
@@ -36,68 +37,51 @@ const GOLDC = {
   }
 }
 setTimeout(function gdArt() { let ok = true; for (const th of GOLDC.order) { const sp = GOLDC[th].sp; if (!D.monsters[sp]) { if (D.monsters['024']) D.monsters[sp] = D.monsters['024']; else ok = false; } } if (!ok) setTimeout(gdArt, 400); }, 0);
-setTimeout(function gdFx() { const S = window.SPELL_FX; if (!S || !S.lv_holy_aura) { setTimeout(gdFx, 500); return; } for (const th of GOLDC.order) for (const part of ['aura', 'ring']) if (S[`lv_holy_${part}`]) S[`lv_${th}_${part}`] = S[`lv_${th}_${part}`] || S[`lv_holy_${part}`]; }, 0);
-setTimeout(function gdLvb() { if (typeof LVB !== 'object') { setTimeout(gdLvb, 300); return; } for (const th of GOLDC.order) { LVB.dps[th] = 0.6; LVB.bonus[th] = ['Golden edge', 'always on: Z DAMAGE is 2% stronger for each level after the first']; } }, 0);
+setTimeout(function gdLvb() { if (typeof LVB !== 'object') { setTimeout(gdLvb, 300); return; } for (const th of GOLDC.order) { LVB.dps[th] = 0.6; LVB.bonus[th] = ['Golden edge', { gcuts: 'always on: Z DAMAGE +2% for each level after 1', gecho: 'always on: Z DAMAGE x2, +2% for each level', gendz: 'always on: Z DAMAGE +50%, +2% for each level' }[th]]; const S = HS_POWER_SETS[th], B = LVB.bonus[th]; if (S && !S.some(r => r[1] === B[0])) S.unshift([1, B[0], B[1], null, 0]); } }, 0);
 // (each level's gift, by the old wake levels 1, 3, 5, 7, 10: lvbalance.js moves them to levels 1 to 5)
+// (one line on the card's back holds about 46 letters)
 HS_LADDERS.gcuts = [[1, 'More and more'], [3, 'Sharper'], [5, 'Longer hands'], [7, 'Quick blade'], [10, 'A thousand']];
 HS_POWER_SETS.gcuts = [
-  [1, 'More and more', 'once your Z is full, each spark adds 5 cuts, up to twice as many, and Z DAMAGE grows with them. Key 4: your blows count as two hits for 3 s', null, 0],
-  [3, 'Sharper', 'Z DAMAGE is 10% stronger', null, 0], [5, 'Longer hands', 'its cast lasts 4 s', null, 0], [7, 'Quick blade', 'each spark adds 8 cuts', null, 0], [10, 'A thousand', 'up to three times as many cuts', null, 0]];
+  [1, 'More and more', 'every spark +5 cuts; every 5th hit a free cut', null, 0], [1, 'Key 4', '5 s: a second cut on each hit, then a burst', null, 0],
+  [3, 'Sharper', 'Z DAMAGE is 10% stronger', null, 0], [5, 'Longer hands', 'its cast lasts 7 s', null, 0], [7, 'Quick blade', '8 cuts a spark, a free cut every 4th hit', null, 0], [10, 'A thousand', 'up to three times as many cuts', null, 0]];
 HS_LADDERS.gecho = [[1, 'Echo'], [3, 'Clear tone'], [5, 'Long ring'], [7, 'Five voices'], [10, 'Loud echo']];
 HS_POWER_SETS.gecho = [
-  [1, 'Echo', 'after Z DAMAGE the cuts jump to the 3 nearest other foes, at 40% strength. Key 4: a ring moves with you for 6 s, a spark on one foe in it is on all of them', null, 0],
+  [1, 'Echo', 'jumps to 3 foes at 40%; alone, it comes back', null, 0], [1, 'Key 4', '6 s: a ring that strikes and shares sparks', null, 0],
   [3, 'Clear tone', 'Z DAMAGE is 10% stronger', null, 0], [5, 'Long ring', 'the ring stays 7 s', null, 0], [7, 'Five voices', 'the cuts jump to 5 foes', null, 0], [10, 'Loud echo', 'the echo hits at 60% strength', null, 0]];
 HS_LADDERS.gendz = [[1, 'Again'], [3, 'Deep ink'], [5, 'Unbroken'], [7, 'Second wind'], [10, 'No last page']];
 HS_POWER_SETS.gendz = [
-  [1, 'Again', 'the Z fills again behind the first, three in all; each one more makes the finisher 50% stronger. Key 4: your chain cannot end for 5 s', null, 0],
-  [3, 'Deep ink', 'Z DAMAGE is 10% stronger', null, 0], [5, 'Unbroken', 'its cast lasts 7 s', null, 0], [7, 'Second wind', 'each new Z heals 3% of your HP', null, 0], [10, 'No last page', 'each one more makes it 70% stronger', null, 0]];
+  [1, 'Again', '3 fast Zs, 50% more each; all full: they hit', null, 0], [1, 'Key 4', '5 s: hits light three Zs, then they drop', null, 0],
+  [3, 'Deep ink', 'Z DAMAGE is 10% stronger', null, 0], [5, 'Unbroken', 'its cast lasts 7 s', null, 0], [7, 'Second wind', 'each new Z heals 3% of your HP', null, 0], [10, 'No last page', 'each Z is 70% more, the drops hit harder', null, 0]];
 { const base = cardSpell; cardSpell = c => { const s = base(c); if (!s || !c || !c.hl) return s; const C = GOLDC[hsTheme(c)]; if (C && C.sp === c.sp) { s.name = C.name; s.el = C.el; s.cd = GOLDC.cd; } return s; }; }
 { const base = cardPassives; cardPassives = c => {
-  const th = c && GOLDC.order.find(t => GOLDC[t].sp === c.sp), set = th && { gcuts: [['frenzy', 'Sharp Edge'], ['crit', 'Fine Point'], ['brutal', 'Heavy Hand'], ['swift', 'Quick Step']], gecho: [['crit', 'Ripple'], ['burst', 'Ring Out'], ['mana', 'Low Hum'], ['barrier', 'Still Water']], gendz: [['brutal', 'No Last Page'], ['regen', 'Next Line'], ['last', 'Margin'], ['crit', 'Bold Stroke']] }[th];
+  const th = c && GOLDC.order.find(t => GOLDC[t].sp === c.sp), set = th && GKP[th];
   return set ? set.map(([id, trait]) => ({ id, tier: c.tier, mul: 1.2, trait })).concat(base(c).filter(p => p.eng)) : base(c);
 }; }
 
 // ---- the casts. What is running is kept per hero (yours apart from the hero object, which is made again whenever your stats change)
 const GDK = {}, gdKey = h => (window.GAME && GAME.world && h === GAME.world.player ? GDK : h);
-const gdOn = (h, th) => { const G = h && gdKey(h).goldK; return !!G && G.th === th && G.t < G.dur; };
+const gdOn = (h, th) => { const G = h && gdKey(h).goldK; return !!G && G.th === th && G.t < G.dur && !G.over && (!G.mine || G.w === GAME.world); };   // (it ends with the place it was cast in)
 {
   const base = castSpell;
   castSpell = (world, a, sp, link, boost) => {
     const th = sp && GOLDC.order.find(t => GOLDC[t].sp === sp.sx); if (!th) return base(world, a, sp, link, boost);
-    const E = sp.hlv || 1, G = { gold: true, th, owner: a, mine: gdKey(a) === GDK, t: 0, dur: GOLDC[th].ms(E) }; a.castLen = 420;
-    const K = gdKey(a); if (K.goldK) K.goldK.t = 1e9; K.goldK = G; world.fx.push(G);
+    gkCast(world, a, th, sp.hlv || 1); a.castLen = 420;   // (goldcast.js)
     world.spellName = { str: GOLDC[th].name.toUpperCase(), col: '#ffd23f', t: 2000, team: a.team, big: true };
     if (sp.hlv && typeof lcSpectacle === 'function' && typeof LCAST === 'object' && !LCAST.echo && window.GAME && GAME.world && a === GAME.world.player && !a.dead) {
       try { lcSpectacle(world, a, sp); if (LCAST.mode && typeof lcCombo === 'function') lcCombo(world, a, sp, LCAST.mode); } catch (e) { console.warn('levelcast', e); }
     }
   };
 }
-// while it runs: a thin dotted ring at the hero's feet that runs out as its time does (the Echo's own ring is as wide as it reaches)
-{
-  const base = drawFx;
-  drawFx = f => {
-    if (!f || !f.gold) return base(f);
-    const a = f.mine && window.GAME && GAME.world ? GAME.world.player : f.owner; if (!a || a.dead || f.t >= f.dur) return;
-    const big = f.th === 'gecho', left = 1 - f.t / f.dur, rx = big ? GOLDC.ring : 19, ry = big ? GOLDC.ring * 0.62 : 9, N = big ? 132 : 40, X = Math.round(a.x), Y = Math.round(a.y + 1), col = GOLDC[f.th].col, al = Math.min(1, f.t / 200, (f.dur - f.t) / 250);
-    ctx.save(); ctx.globalAlpha *= Math.max(0, al);
-    for (let i = 0; i < N; i++) {
-      const q = i / N, an = q * Math.PI * 2 - Math.PI / 2, x = X + Math.round(Math.cos(an) * rx), y = Y + Math.round(Math.sin(an) * ry), on = q <= left; if (!on && i % 3) continue;
-      ctx.fillStyle = on ? (i % 4 ? '#ffd23f' : '#fff4c8') : col; ctx.fillRect(x, y, 1, 1); if (on && i % 2) { ctx.fillStyle = col; ctx.fillRect(x, y + 1, 1, 1); }
-    }
-    ctx.restore();
-  };
-}
-
 // ---- EVERYTHING THAT MAKES A HERO'S SPARKS BETTER, added up (zspark.js SK0 tells what each part is)
 function skMods(world, h) {
   const pr = h.skp || (window.GAME && GAME.world && h === GAME.world.player ? GAME.profile : null), S = Object.assign({}, SK0); if (!pr) return S;
   let dmg = 1;
   const c = typeof lvCard === 'function' ? lvCard(pr) : null, th = c && hsTheme(c);
   if (GOLDC[th] && GOLDC.order.includes(th)) {
-    const L = c.hl.lv || 1, E = typeof lvEff === 'function' ? lvEff(L) : L; dmg += 0.02 * (L - 1) + (E >= 3 ? 0.1 : 0);
-    if (th === 'gcuts') { S.extra = E >= 7 ? 8 : 5; S.most = E >= 10 ? 3 : 2; }
+    const L = c.hl.lv || 1, E = typeof lvEff === 'function' ? lvEff(L) : L; dmg += GOLDC[th].z + 0.02 * (L - 1) + (E >= 3 ? 0.1 : 0);
+    if (th === 'gcuts') { S.extra = E >= 7 ? 8 : 5; S.most = E >= 10 ? 3 : 2; S.nth = E >= 7 ? 4 : 5; S.nthK = 0.4; }
     else if (th === 'gecho') { S.echo = E >= 7 ? 5 : 3; S.echoK = E >= 10 ? 0.6 : 0.4; }
-    else { S.zs = 3; S.more = E >= 10 ? 0.7 : 0.5; S.refill = E >= 7 ? 0.03 : 0; }
+    else { S.zs = 3; S.fast = true; S.more = E >= 10 ? 0.7 : 0.5; S.refill = E >= 7 ? 0.03 : 0; }
   }
   const W = gsWorn(pr);
   if (W.n) {
@@ -111,9 +95,12 @@ function skMods(world, h) {
 }
 // a new spark
 function skSpark(world, h, C, def, S) {
+  if (S.extra && C.win < 0) C.extra = Math.min(Math.round(ZSP.cuts[0] * S.cuts * (S.most - 1)), C.extra + S.extra);   // (from the first spark on; zspark.js zsMore goes on from the full Z)
+  if (S.fast && C.win >= 0 && C.zs < S.zs) C.over = Math.min(S.full - 1, C.over + 1);   // (the next Zs fill twice as fast)
+  if (S.fast && C.win >= 0 && C.zs >= S.zs && !gdOn(h, 'gendz')) C.left = 0;   // (all of them full: they strike at once and the chain starts again)
   if (S.run) { h.skRun = Math.min(10, (h.skRun || 0) + 1) ; h.skRunK = S.run; h.skRunT = 1800; }
   if (gdOn(h, 'gecho')) for (const o of enemiesOf(world, h)) {   // (the ring: what one foe in it takes, they all do)
-    if (o === def || !zsLive(o) || o.animalBody || o.ward || o.devGod || Math.hypot(o.x - h.x, (o.y - h.y) / 0.62) > GOLDC.ring) continue;
+    if (o === def || !zsLive(o) || o.animalBody || o.ward || o.devGod || Math.hypot(o.x - h.x, (o.y - h.y) / 0.62) > gkRing(h)) continue;
     let F = C.foes.get(o); if (!F) C.foes.set(o, F = { q: [], sum: 0, hits: 0, sp: false, at: -1e9 }); if (!F.sp) { F.sp = true; world.rings.push({ x: o.x, y: o.y, r: 12, t: 0, col: '#ffd23f' }); }
   }
   if (S.howl && C.win < 0) {   // ABYSSAL HOWL (the dog, Lv 250): once a fight the Z is full at once

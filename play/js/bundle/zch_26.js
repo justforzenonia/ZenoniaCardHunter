@@ -2351,7 +2351,7 @@ function drawHollowBack(c, x0, y0, w0, h0, now) {
   hsInfinity(lx + 4 * u, yy, 4.5 * u, Math.max(0.6, 1.1 * u), holy ? HSX.gold : '#7fe8ff');
   ct(beyond, lx + 12 * u, yy, HSX.cream, fitSize(beyond, iw - 14 * u, s2), 'left', false); yy += s2 * 1.7;
   ctx.fillStyle = 'rgba(255,210,74,0.35)'; ctx.fillRect(lx, yy - s2 * 0.8, iw, Math.max(1, u));
-  const foot = hsTheme(c) === 'heart' && typeof heartWeb === 'function' ? [`${heartWeb(c).nodes} nodes lit in its web`, `next node at level ${heartWeb(c).next}  ·  never cast, always counts`] : [`Whole cast ~${total} damage`, `${sp.mp} MP  ·  ${(sp.cd / 1000).toFixed(1)}s  ·  ${HS_FOOT[hsTheme(c)] ? HS_FOOT[hsTheme(c)](L) : `gives back ${10 + L}% MP`}`];
+  const foot = hsTheme(c) === 'heart' && typeof heartWeb === 'function' ? [`${heartWeb(c).nodes} nodes lit in its web`, `next node at level ${heartWeb(c).next}  ·  never cast, always counts`] : [total ? `Whole cast ~${total} damage` : 'As strong as your own hits', `${sp.mp} MP  ·  ${(sp.cd / 1000).toFixed(1)}s  ·  ${HS_FOOT[hsTheme(c)] ? HS_FOOT[hsTheme(c)](L) : `gives back ${10 + L}% MP`}`];
   ct(foot[0], px + pw / 2, yy + s1 * 0.4, HSX.gold, fitSize(foot[0], iw, s1)); ct(foot[1], px + pw / 2, yy + s1 * 1.6, HSX.cream, fitSize(foot[1], iw, s2));
   yy += s1 * 3;   // (then the card's passives, by their own names: the Thank You card's are its jokes)
   for (const pv of cardPassives(c)) { if (yy > py + ph - bd - s2) break; const t2 = `◆ ${pv.trait || PASSIVES[pv.id].name}: ${PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1))}`; ct(t2, lx, yy, HSX.cream, fitSize(t2, iw, s2), 'left', false); yy += s2 * 1.35; }

@@ -1,6 +1,20 @@
 {
  "released": [
   {
+   "date": "2026-12-30",
+   "build": "1.0.0-20261230072734",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The gold level cards The Thousand Cuts, The Golden Echo and The Endless Z are stronger, with new key 4 moves and new passives that help your sparks"
+    },
+    {
+     "kind": "fixed",
+     "text": "The gold level cards now get a real bonus with a Layer or in Ki form"
+    }
+   ]
+  },
+  {
    "date": "2026-12-29",
    "build": "1.0.0-20261229082848",
    "items": [

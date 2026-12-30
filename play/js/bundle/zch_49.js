@@ -460,16 +460,29 @@ function fitGo(game, f) {   // from the hall straight to the floor
 function fitBoard(game, from) { const r = rankMenu(), g = RK_GROUPS.findIndex(G => G.boards.includes('dummy')); r.g = g; r.sub[g] = RK_GROUPS[g].boards.indexOf('dummy'); game.openMenu(r); FIT.back = from ? [r, from] : null; }
 // (leaving the ranking comes back to the answer)
 { const base = updateRank; updateRank = (game, m) => { const r = base(game, m); if (FIT.back && FIT.back[0] === m && !game.menu) { game.openMenu(FIT.back[1]); FIT.back = null; } return r; }; }
-const fitRows = m => [
-  { icon: ITEM2_BASE + 1042, name: `Climb from Floor ${fmtN(m.f)}`, sub: 'The best floor for your damage, health and defence', right: 'GO', rightCol: '#ffd23f' },
-  { icon: ITEM2_BASE + 1026, name: 'Try again', sub: 'Ten more seconds on the dummy', right: 'HIT', rightCol: '#8fffb0' },
-  { icon: ITEM2_BASE + 1032, name: 'Dummy ranking', sub: m.best ? 'A new best! Share it on the board' : `Your best: ${fmtN(GAME.profile.fitBest || 0)} damage`, right: 'LOOK', rightCol: '#ffd27a' },
-  { icon: ITEM2_BASE + 1032, name: 'Leave', sub: 'The tower’s page remembers your floor', right: '', rightCol: '#ffe9c0' }];
+// THE PAGE (2026-12-30, the user, of the old one: "first work on this menu also"; they picked 1 of the mock-ups): in the tower page's look
+// (towermenu.js), a picture of your floor's land, the damage, the cards you used, one big way up and three small buttons.
+const FTP = { x: 90, y: 30, w: 460, h: 288 }, FTB = [{ x: 108, y: 243, w: 424, h: 30 }, ...[0, 1, 2].map(i => ({ x: 108 + i * (412 / 3 + 6), y: 279, w: 412 / 3, h: 25 }))];
 MAIN_MENU_UPDATE.towerfit = (game, m) => {
+  const now = performance.now(), k = navInput(), on = FTB.findIndex(tmuIn); if (!m.t0) { m.t0 = now; m.last = now + 400; }
+  if (k.u) m.cur = 0; else if (k.d) m.cur = m.cur || 1; else if (m.cur && k.l) m.cur = Math.max(1, m.cur - 1); else if (m.cur && k.r) m.cur = Math.min(3, m.cur + 1); if (on >= 0) { m.cur = on; mouse.click = false; }
   // (you are still hitting when the time is up: a press counts only after half a second without one)
-  const now = performance.now(), nav = panelNav(m, 4, 0), first = !m.t0; if (first) { m.t0 = now; m.last = now + 400; } if (!nav.ok && !nav.back) return; const calm = now - m.last > 500; m.last = Math.max(m.last, now); if (!calm) { m.cur = 0; return; } const k = nav.back ? 3 : m.cur; if (k === 2) { fitBoard(game, m); return; } game.closeMenu(); if (k === 0) fitGo(game, m.f); else if (k === 1) fitStart(game, game.world); else exitRift(game);
+  if (!k.ok && !k.back && on < 0) return; const calm = now - m.last > 500; m.last = Math.max(m.last, now); if (!calm) { m.cur = 0; return; }
+  const q = k.back ? 3 : m.cur; if (q === 2) { fitBoard(game, m); return; } game.closeMenu(); if (q === 0) fitGo(game, m.f); else if (q === 1) fitStart(game, game.world); else exitRift(game);
 };
-MAIN_MENU_DRAW.towerfit = (game, m, now) => panelMenu(m, { title: `YOUR FLOOR · ${fmtN(m.f)}`, info: `${fmtN(Math.round(m.sum))} damage in 10 seconds · ${fmtN(Math.round(m.dps))} a second`, rows: fitRows(m), empty: '', keys: 'Arrows choose · Enter pick · Esc leave' }, now);
+MAIN_MENU_DRAW.towerfit = (game, m, now) => {
+  const pr = game.profile, { x, y, w, h } = FTP, rx = x + 230, rw = w - 248, c = rx + rw / 2, f = `FLOOR ${fmtN(m.f)}`, d = fmtN(Math.round(m.sum));
+  if (!m.cards) { const by = new Map((pr.cards || []).map(q => [q.uid, q])); m.cards = (pr.spells || []).slice(0, 3).map(u => by.get(u)).filter(Boolean); }   // (as they were when the time was up)
+  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(x, y, w, h); goldTitle('YOUR FLOOR', x + w / 2, y + 20, 14, now);
+  tmuLand(m.f, x + 18, y + 36, 200, 170, 152, 0); ctx.fillStyle = 'rgba(20,12,7,0.88)'; ctx.fillRect(x + 18, y + 172, 200, 34); goldTitle(f, x + 118, y + 189, 16, now); ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 1; ctx.strokeRect(x + 18.5, y + 36.5, 199, 169);
+  tmuBox({ x: rx, y: y + 36, w: rw, h: 78 }); text('Damage in 10 seconds', c, y + 49, '#e8dcc0', 8.5); goldTitle(d, c, y + 70, d.length > 13 ? 14 : 20, now); text(`${fmtN(Math.round(m.dps))} a second`, c, y + 89, '#e0d4bc', 8);
+  if (m.best) text('★ New best!', c, y + 103, '#8fffb0', 9); else text(`Your best: ${fmtN(pr.fitBest || 0)}`, c, y + 103, '#e0d4bc', 8);
+  tmuBox({ x: rx, y: y + 120, w: rw, h: 86 }); text(m.cards.length ? 'Cards you used' : 'You used no cards', c, y + 131, '#e8dcc0', 8.5); { const n = m.cards.length, x0 = c - (n * 51 - 9) / 2; m.cards.forEach((q, i) => drawMiniFrameArt(q, x0 + i * 51, y + 138, 42, 64, now, {})); }
+  { const b = FTB[0], on = !m.cur; ctx.fillStyle = '#7a4a14'; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.fillStyle = on || hovered(b.x, b.y, b.w, b.h) ? '#b8701f' : '#8a5218'; ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); ctx.fillStyle = on ? '#d99a3a' : '#a8702a'; ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, 3);
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); goldTitle(`CLIMB FROM ${f}`, b.x + b.w / 2, b.y + b.h / 2 + 0.5, 14, now); }
+  ['Try again', 'Dummy ranking', 'Leave'].forEach((s, i) => { const b = FTB[i + 1]; tmuBox(b, m.cur === i + 1, true); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe9a8', 9.5); });
+  tmuKeys('Arrows choose · Enter pick · Esc leave'); ctx.restore();
+};
 // ---- the clock, in place of the floor's box
 { const base = drawTowerOverlay; drawTowerOverlay = (w, now) => {
   const Rf = w.rift, F = Rf.ph === 'test' && Rf.fit; if (!F) return base(w, now); const H = typeof TOUCH !== 'undefined' && TOUCH.on ? FIT.touch : FIT.panel, x = VW / 2, k = Math.max(0, 1 - F.t / FIT.ms);
@@ -492,14 +505,18 @@ MAIN_MENU_DRAW.towerfit = (game, m, now) => panelMenu(m, { title: `YOUR FLOOR ·
 ;
 // ==== js/towermenu.js ====
 'use strict';
-// THE TOWER'S PAGE (2026-12-30, the user: "Tower needs its own icon, tower menu needs a way better menu so easy to navigate"; they made the
-// tower's picture and picked the layout from mock-ups: _scrapped/2026-12-30_tower_mock). The tower stands on the left with your floors marked on it.
-// On the right: pick a start, one big CLIMB button, and four tiles (the dummy test, the merchant, the season board, Odo's notes).
+// THE TOWER'S PAGE (2026-12-30, the user: "Tower needs its own icon, tower menu needs a way better menu so easy to navigate"; the tower's picture is
+// theirs). Later that day: "tower menu doesnt blend with the game , mock ups", and they picked C: the game's own brown window with the gold pixel
+// corners (ui.js zWindow), gold pixel letters, and each start as a card with a picture of the land that floor is in (mock-ups:
+// _scrapped/2026-12-30_tower_look_mocks). The tower stands on the left; a press on a start picks it, a press on the picked one climbs; four tiles below
+// (the dummy test, the merchant, the season board, Odo's notes).
 //   What each does is unchanged: tower.js towerRows still lists it, towerfit.js still adds the test and the floor it found.
-//   Pictures: assets/ui/tower_menu.png and hud_tower.png, made by _scrapped/2026-12-30_tower_menu/make_tower_art.py from the user's own picture.
-const TMU = { x: 24, y: 20, w: 592, h: 322, pic: 'assets/ui/tower_menu.png', icon: 'assets/ui/hud_tower.png', at: { x: 44, y: 66, w: 106, h: 240 }, close: { x: 586, y: 27, w: 22, h: 20 },
-  rx: 234, rw: 366, sy: 74, sh: 70, climb: { x: 234, y: 154, w: 366, h: 44 }, ty: 210, th: 52, icons: { fit: 12, board: 120, notes: 133 }, pins: [296, 262, 228, 160, 127] };
-img(TMU.pic); img(TMU.icon);
+//   Pictures: assets/ui/tower_menu.png and hud_tower.png, made by _scrapped/2026-12-30_tower_menu/make_tower_art.py from the user's own picture;
+//   tower_lands.png: the camp of each land of abysstrail.js TRAIL_LANDS, top to bottom, as the game draws it (408x170 of floors 1, 6, 11 … 26).
+//   The window ends at x 600: a phone's round BACK and OK buttons begin just after it.
+const TMU = { x: 28, y: 16, w: 572, h: 322, pic: 'assets/ui/tower_menu.png', lands: 'assets/ui/tower_lands.png', icon: 'assets/ui/hud_tower.png', box: { x: 42, y: 54, w: 120, h: 268 }, close: { x: 572, y: 27, w: 20, h: 18 },
+  rx: 172, rw: 416, sy: 54, sh: 178, ty: 240, th: 39, icons: { fit: 12, board: 120, notes: 133 }, land: { w: 408, h: 170 } };
+img(TMU.pic); img(TMU.icon); img(TMU.lands);
 function tmuItems(pr) {
   const rows = towerRows(pr), cp = towerCheckpoint(pr), L = towerOf(pr).fit, S = [], A = abOf(pr);
   for (const r of rows) if (r.floor) { const best = /^Best for you/.test(r.name), at = r.floor === 1 ? 'start' : r.floor === cp ? 'check' : 'fit';
@@ -512,17 +529,20 @@ function tmuItems(pr) {
     { k: 'notes', name: 'Odo’s notes', sub: `${N} of ${Object.keys(AP_STORY).length} found`, ic: TMU.icons.notes, on: true }];
   return { S, T };
 }
-const tmuStart = (i, n) => { const g = 8, w = (TMU.rw - g * (n - 1)) / n; return { x: TMU.rx + i * (w + g), y: TMU.sy, w, h: TMU.sh }; };
-const tmuTile = i => ({ x: TMU.rx + (i % 2) * 186, y: TMU.ty + (i >> 1) * 60, w: 180, h: TMU.th });
-// the marks on the tower: Floor 1 at the door, your best near the top above the clouds, the others between them in order
-function tmuPins(pr, S) {
-  const best = towerTop(pr), P = new Map([[1, ['Floor 1', '#ffffff']]]), add = (f, s, c) => { if (f > 1 && !P.has(f)) P.set(f, [s + ' ' + fmtN(f), c]); };
-  add(best, 'Best', '#ffd23f'); const c = S.find(s => s.k === 'check'), f = S.find(s => s.k === 'fit'); if (c) add(c.floor, 'Start', '#8fffb0'); if (f) add(f.floor, 'For you', '#9fd8ff'); add(abOf(pr).merch || 0, 'Shop', '#e0c8ff');
-  const L = [...P].sort((a, b) => a[0] - b[0]), Y = TMU.pins, n = L.length, slots = n === 5 ? [0, 1, 2, 3, 4] : n === 4 ? [0, 1, 3, 4] : n === 3 ? [0, 2, 4] : n === 2 ? [0, 4] : [0];
-  return L.map(([floor, [s, col]], i) => ({ floor, s, col, y: Y[slots[i]] }));
+const tmuStart = (i, n) => { const g = 4, w = (TMU.rw - g * (n - 1)) / n; return { x: TMU.rx + i * (w + g), y: TMU.sy, w, h: TMU.sh }; };
+const tmuTile = i => ({ x: TMU.rx + (i % 2) * 210, y: TMU.ty + (i >> 1) * 42, w: 206, h: TMU.th });
+// THE LOOK, for this page and the dummy test's answer (towerfit.js)
+const tmuIn = b => clicked(b.x, b.y, b.w, b.h), tmuPhone = () => typeof TOUCH !== 'undefined' && TOUCH.on;
+function tmuBox(b, on, line) {   // (a list row of the game's windows)
+  ctx.fillStyle = on ? 'rgba(255,215,120,0.18)' : line !== undefined && hovered(b.x, b.y, b.w, b.h) ? 'rgba(255,215,120,0.09)' : 'rgba(0,0,0,0.26)'; rrect(ctx, b.x, b.y, b.w, b.h, 4); ctx.fill();
+  if (on || line) { ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.5)'; ctx.lineWidth = on ? 1 : 0.8; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 4); ctx.stroke(); }
 }
+function tmuLand(f, x, y, w, h, sx, sy) {   // (a piece of the picture of floor f's land, one pixel to one pixel)
+  const im = img(TMU.lands), L = TMU.land; if (!im || !im.complete || !im.naturalWidth) return; ctx.imageSmoothingEnabled = false; ctx.drawImage(im, sx, sy + (Math.floor((f - 1) / 5) % TRAIL_LANDS.length) * L.h, w, h, x, y, w, h);
+}
+function tmuKeys(s) { if (!tmuPhone()) text(s, VW / 2, 350, '#e8dcc0', 7.5); }
 updateTowerMenu = (game, m) => {
-  const pr = game.profile, { S, T } = tmuItems(pr), k = navInput(), on = b => clicked(b.x, b.y, b.w, b.h), n = S.length; m.pick = clamp(m.pick || 0, 0, n - 1);
+  const pr = game.profile, { S, T } = tmuItems(pr), k = navInput(), on = tmuIn, n = S.length; m.pick = clamp(m.pick || 0, 0, n - 1);
   const go = i => { mouse.click = false; const t = T[i]; if (!t.on) { game.toast(t.k === 'merch' ? `The merchants wait on Floor ${AB.every}: climb there once and this opens` : 'Not here', '#e0c8ff'); return; }
     if (t.k === 'board') { game.openMenu(abBoardMenu()); return; } if (t.k === 'notes') { const q = apNotes(pr).length; game.openMenu({ type: 'abnotes', cur: Math.max(0, q - 1), scroll: Math.max(0, q - 6) }); return; }
     const f = abOf(pr).merch; game.closeMenu(); if (t.k === 'fit') fitEnter(game); else { enterTower(game, f, true); abMerchant(game, game.world, true); } };
@@ -531,32 +551,24 @@ updateTowerMenu = (game, m) => {
   if (m.foc == null) {   // (on the starts)
     if (k.l) m.pick = Math.max(0, m.pick - 1); else if (k.r) m.pick = Math.min(n - 1, m.pick + 1); else if (k.d) m.foc = m.pick < n / 2 ? 0 : 1; else if (k.ok) { climb(); return; }
   } else if (k.l) m.foc &= ~1; else if (k.r) m.foc |= 1; else if (k.d) m.foc = Math.min(3, m.foc | 2); else if (k.u) m.foc = m.foc >= 2 ? m.foc - 2 : null; else if (k.ok) { go(m.foc); return; }
-  for (let i = 0; i < n; i++) if (on(tmuStart(i, n))) { mouse.click = false; m.foc = null; m.pick = i; return; }
-  if (on(TMU.climb)) { climb(); return; }
+  for (let i = 0; i < n; i++) if (on(tmuStart(i, n))) { mouse.click = false; const same = m.foc == null && m.pick === i; m.foc = null; m.pick = i; if (same) climb(); return; }   // (the picked one: climb)
   for (let i = 0; i < 4; i++) if (on(tmuTile(i))) { m.foc = i; go(i); return; }
 };
 drawTowerMenu = (game, m, now) => {
-  const pr = game.profile, { S, T } = tmuItems(pr), A = abOf(pr), { x, y, w, h } = TMU, n = S.length, pk = clamp(m.pick || 0, 0, n - 1), phone = typeof TOUCH !== 'undefined' && TOUCH.on;
-  const plate = (b, on, a = 1) => { ctx.fillStyle = on ? '#4e367a' : hovered(b.x, b.y, b.w, b.h) ? '#382a60' : '#281e46'; rrect(ctx, b.x, b.y, b.w, b.h, 6); ctx.fill(); ctx.strokeStyle = on ? '#ffd23f' : `rgba(160,136,214,${0.65 * a})`; ctx.lineWidth = on ? 1.6 : 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 6); ctx.stroke(); };
-  ctx.save(); ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
-  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#2c2352'); g.addColorStop(1, '#191230'); ctx.fillStyle = g; rrect(ctx, x, y, w, h, 7); ctx.fill(); ctx.strokeStyle = '#e8be64'; ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 7); ctx.stroke();
-  goldTitle('ABYSS TOWER', 300, 39, 14, now);
-  { const s = `${fmtN(A.sh)} / ${fmtN(AB.jewel)}`, j = fmtN(A.jw), jx = 574 - textW(j, 9), sx = jx - 24 - textW(s, 8);   // (the purse, right against the ✕)
-    iconCentered('items', goldIcon('shard'), sx - 9, 37, 13); text(s, sx, 37.5, '#e0d0ff', 8, 'left'); iconCentered('items', goldIcon('jewel'), jx - 9, 37, 13); text(j, jx, 37.5, '#f0e4ff', 9, 'left'); }
-  plate(TMU.close, false); text('✕', TMU.close.x + 11, TMU.close.y + 10.5, '#ffffff', 9);
-  // the tower and its marks
-  plate({ x: 36, y: 34, w: 184, h: 296 }, false); text('YOUR CLIMB', 128, 49, '#ffe9a8', 9);
-  const im = img(TMU.pic), P = TMU.at; if (im && im.complete && im.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(im, P.x, P.y, P.w, P.h); }
-  const cur = S[pk]; for (const q of tmuPins(pr, S)) { const on = m.foc == null && q.floor === cur.floor;
-    ctx.fillStyle = on ? '#3c2c62' : 'rgba(10,6,20,0.92)'; rrect(ctx, 151, q.y - 7.5, 64, 15, 4); ctx.fill(); ctx.strokeStyle = q.col; ctx.lineWidth = on ? 1.6 : 0.8; rrect(ctx, 151.5, q.y - 7, 63, 14, 4); ctx.stroke(); text(q.s, 183, q.y + 0.5, q.col, fitSize(q.s, 58, 7.5, 6)); }
-  // where to start
-  text(n > 1 ? 'Pick where to start' : 'Your climb starts here', TMU.rx + 2, 64, '#ffffff', 9, 'left');
-  S.forEach((s, i) => { const b = tmuStart(i, n), on = i === pk, c = b.x + b.w / 2; plate(b, on); text(s.head, c, b.y + 14, on ? '#ffe9a8' : '#e0d8f4', 8); text(`FLOOR ${fmtN(s.floor)}`, c, b.y + 34, '#ffffff', fitSize(`FLOOR ${fmtN(s.floor)}`, b.w - 10, 14, 9)); text(s.sub, c, b.y + 55, '#d8ccf4', 7.5); });
-  { const b = TMU.climb, hov = hovered(b.x, b.y, b.w, b.h), cg = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); cg.addColorStop(0, hov ? '#f8c050' : '#e8a838'); cg.addColorStop(1, hov ? '#c07828' : '#a8641c'); ctx.fillStyle = cg; rrect(ctx, b.x, b.y, b.w, b.h, 7); ctx.fill();
-    ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 1.4; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 7); ctx.stroke(); text(`CLIMB FROM FLOOR ${fmtN(cur.floor)}`, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffffff', 15); }
-  T.forEach((t, i) => { const b = tmuTile(i); plate(b, m.foc === i, t.on ? 1 : 0.5); ctx.globalAlpha = t.on ? 1 : 0.45; iconCentered('items', t.ic, b.x + 24, b.y + 26, 26); ctx.globalAlpha = 1; text(t.name, b.x + 46, b.y + 19, t.on ? '#ffffff' : '#c0b4dc', 10, 'left'); text(t.sub, b.x + 46, b.y + 35, t.on ? '#d8ccf4' : '#c0b4dc', 8, 'left'); });
-  if (!phone) text('Arrows choose · Enter pick · Esc close', VW / 2, 351, '#e8e0f8', 7.5);
-  ctx.restore();
+  const pr = game.profile, { S, T } = tmuItems(pr), A = abOf(pr), n = S.length, pk = clamp(m.pick || 0, 0, n - 1), top = towerTop(pr);
+  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(TMU.x, TMU.y, TMU.w, TMU.h); goldTitle('ABYSS TOWER', TMU.x + TMU.w / 2, 36, 14, now);
+  { const s = `${fmtN(A.sh)} / ${fmtN(AB.jewel)}`, j = fmtN(A.jw), jx = 562 - textW(j, 9), sx = jx - 24 - textW(s, 8);   // (the purse, right against the ✕)
+    iconCentered('items', goldIcon('shard'), sx - 9, 36, 13); text(s, sx, 36.5, '#ffe9a8', 8, 'left'); iconCentered('items', goldIcon('jewel'), jx - 9, 36, 13); text(j, jx, 36.5, '#ffe9a8', 9, 'left'); }
+  tmuBox(TMU.close, false, true); text('✕', TMU.close.x + 10, TMU.close.y + 9.5, '#ffe9a8', 9);
+  const B = TMU.box, im = img(TMU.pic); tmuBox(B); if (im && im.complete && im.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(im, B.x + 7, B.y + 10, 106, 240); }
+  { const s = top > 0 ? `Best: Floor ${fmtN(top)}` : 'Your climb'; text(s, B.x + B.w / 2, B.y + 259, '#ffd23f', fitSize(s, B.w - 10, 8, 7)); }
+  // the starts
+  S.forEach((s, i) => { const b = tmuStart(i, n), on = i === pk, c = b.x + b.w / 2, pw = b.w - 8, f = `FLOOR ${fmtN(s.floor)}`;
+    ctx.fillStyle = on ? '#4a3018' : hovered(b.x, b.y, b.w, b.h) ? '#2e1d11' : '#1a100a'; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.save(); if (!on) ctx.globalAlpha *= 0.8; tmuLand(s.floor, b.x + 4, b.y + 4, pw, 118, Math.min(50, TMU.land.w - pw), 10); ctx.restore();
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.55)'; ctx.lineWidth = on ? 1.6 : 0.9; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+    text(f, c, b.y + 136, on ? '#ffe9a8' : '#f4ecd8', fitSize(f, b.w - 12, 12, 8)); text(s.head, c, b.y + 151, on ? '#ffd23f' : '#e8dcc0', 8.5); if (on) goldTitle('▶ CLIMB', c, b.y + 166, 10, now); else text(s.sub, c, b.y + 165.5, '#e0d4bc', 7.5); });
+  T.forEach((t, i) => { const b = tmuTile(i); tmuBox(b, m.foc === i, false); ctx.save(); if (!t.on) ctx.globalAlpha *= 0.5; iconCentered('items', t.ic, b.x + 20, b.y + 19.5, 22); ctx.restore(); text(t.name, b.x + 38, b.y + 13.5, t.on ? '#ffe9a8' : '#c8bca0', 9.5, 'left'); text(t.sub, b.x + 38, b.y + 27, t.on ? '#e0d4bc' : '#c8bca0', 8, 'left'); });
+  tmuKeys(m.foc == null ? 'Arrows choose · Enter climb · Esc close' : 'Arrows choose · Enter pick · Esc close'); ctx.restore();
 };
 // the way in on a computer: the tower's own little picture on its pill (a phone has it on a button: touch.js)
 { const base = drawTowerPill; drawTowerPill = (game, now) => {

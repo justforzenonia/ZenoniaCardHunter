@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230164009",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "The Abyss Tower's page has the game's own brown and gold look now, and every floor you can start from shows a picture of its land. Press a floor to pick it, press it again to climb"
+    },
+    {
+     "kind": "changed",
+     "text": "Find my floor: the answer has a new page with the land of your floor, your damage and the three cards you used, and bigger buttons for phones"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230084639",
    "items": [
     {

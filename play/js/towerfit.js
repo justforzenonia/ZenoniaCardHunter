@@ -54,16 +54,29 @@ function fitGo(game, f) {   // from the hall straight to the floor
 function fitBoard(game, from) { const r = rankMenu(), g = RK_GROUPS.findIndex(G => G.boards.includes('dummy')); r.g = g; r.sub[g] = RK_GROUPS[g].boards.indexOf('dummy'); game.openMenu(r); FIT.back = from ? [r, from] : null; }
 // (leaving the ranking comes back to the answer)
 { const base = updateRank; updateRank = (game, m) => { const r = base(game, m); if (FIT.back && FIT.back[0] === m && !game.menu) { game.openMenu(FIT.back[1]); FIT.back = null; } return r; }; }
-const fitRows = m => [
-  { icon: ITEM2_BASE + 1042, name: `Climb from Floor ${fmtN(m.f)}`, sub: 'The best floor for your damage, health and defence', right: 'GO', rightCol: '#ffd23f' },
-  { icon: ITEM2_BASE + 1026, name: 'Try again', sub: 'Ten more seconds on the dummy', right: 'HIT', rightCol: '#8fffb0' },
-  { icon: ITEM2_BASE + 1032, name: 'Dummy ranking', sub: m.best ? 'A new best! Share it on the board' : `Your best: ${fmtN(GAME.profile.fitBest || 0)} damage`, right: 'LOOK', rightCol: '#ffd27a' },
-  { icon: ITEM2_BASE + 1032, name: 'Leave', sub: 'The tower’s page remembers your floor', right: '', rightCol: '#ffe9c0' }];
+// THE PAGE (2026-12-30, the user, of the old one: "first work on this menu also"; they picked 1 of the mock-ups): in the tower page's look
+// (towermenu.js), a picture of your floor's land, the damage, the cards you used, one big way up and three small buttons.
+const FTP = { x: 90, y: 30, w: 460, h: 288 }, FTB = [{ x: 108, y: 243, w: 424, h: 30 }, ...[0, 1, 2].map(i => ({ x: 108 + i * (412 / 3 + 6), y: 279, w: 412 / 3, h: 25 }))];
 MAIN_MENU_UPDATE.towerfit = (game, m) => {
+  const now = performance.now(), k = navInput(), on = FTB.findIndex(tmuIn); if (!m.t0) { m.t0 = now; m.last = now + 400; }
+  if (k.u) m.cur = 0; else if (k.d) m.cur = m.cur || 1; else if (m.cur && k.l) m.cur = Math.max(1, m.cur - 1); else if (m.cur && k.r) m.cur = Math.min(3, m.cur + 1); if (on >= 0) { m.cur = on; mouse.click = false; }
   // (you are still hitting when the time is up: a press counts only after half a second without one)
-  const now = performance.now(), nav = panelNav(m, 4, 0), first = !m.t0; if (first) { m.t0 = now; m.last = now + 400; } if (!nav.ok && !nav.back) return; const calm = now - m.last > 500; m.last = Math.max(m.last, now); if (!calm) { m.cur = 0; return; } const k = nav.back ? 3 : m.cur; if (k === 2) { fitBoard(game, m); return; } game.closeMenu(); if (k === 0) fitGo(game, m.f); else if (k === 1) fitStart(game, game.world); else exitRift(game);
+  if (!k.ok && !k.back && on < 0) return; const calm = now - m.last > 500; m.last = Math.max(m.last, now); if (!calm) { m.cur = 0; return; }
+  const q = k.back ? 3 : m.cur; if (q === 2) { fitBoard(game, m); return; } game.closeMenu(); if (q === 0) fitGo(game, m.f); else if (q === 1) fitStart(game, game.world); else exitRift(game);
 };
-MAIN_MENU_DRAW.towerfit = (game, m, now) => panelMenu(m, { title: `YOUR FLOOR · ${fmtN(m.f)}`, info: `${fmtN(Math.round(m.sum))} damage in 10 seconds · ${fmtN(Math.round(m.dps))} a second`, rows: fitRows(m), empty: '', keys: 'Arrows choose · Enter pick · Esc leave' }, now);
+MAIN_MENU_DRAW.towerfit = (game, m, now) => {
+  const pr = game.profile, { x, y, w, h } = FTP, rx = x + 230, rw = w - 248, c = rx + rw / 2, f = `FLOOR ${fmtN(m.f)}`, d = fmtN(Math.round(m.sum));
+  if (!m.cards) { const by = new Map((pr.cards || []).map(q => [q.uid, q])); m.cards = (pr.spells || []).slice(0, 3).map(u => by.get(u)).filter(Boolean); }   // (as they were when the time was up)
+  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(x, y, w, h); goldTitle('YOUR FLOOR', x + w / 2, y + 20, 14, now);
+  tmuLand(m.f, x + 18, y + 36, 200, 170, 152, 0); ctx.fillStyle = 'rgba(20,12,7,0.88)'; ctx.fillRect(x + 18, y + 172, 200, 34); goldTitle(f, x + 118, y + 189, 16, now); ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 1; ctx.strokeRect(x + 18.5, y + 36.5, 199, 169);
+  tmuBox({ x: rx, y: y + 36, w: rw, h: 78 }); text('Damage in 10 seconds', c, y + 49, '#e8dcc0', 8.5); goldTitle(d, c, y + 70, d.length > 13 ? 14 : 20, now); text(`${fmtN(Math.round(m.dps))} a second`, c, y + 89, '#e0d4bc', 8);
+  if (m.best) text('★ New best!', c, y + 103, '#8fffb0', 9); else text(`Your best: ${fmtN(pr.fitBest || 0)}`, c, y + 103, '#e0d4bc', 8);
+  tmuBox({ x: rx, y: y + 120, w: rw, h: 86 }); text(m.cards.length ? 'Cards you used' : 'You used no cards', c, y + 131, '#e8dcc0', 8.5); { const n = m.cards.length, x0 = c - (n * 51 - 9) / 2; m.cards.forEach((q, i) => drawMiniFrameArt(q, x0 + i * 51, y + 138, 42, 64, now, {})); }
+  { const b = FTB[0], on = !m.cur; ctx.fillStyle = '#7a4a14'; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.fillStyle = on || hovered(b.x, b.y, b.w, b.h) ? '#b8701f' : '#8a5218'; ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); ctx.fillStyle = on ? '#d99a3a' : '#a8702a'; ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, 3);
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); goldTitle(`CLIMB FROM ${f}`, b.x + b.w / 2, b.y + b.h / 2 + 0.5, 14, now); }
+  ['Try again', 'Dummy ranking', 'Leave'].forEach((s, i) => { const b = FTB[i + 1]; tmuBox(b, m.cur === i + 1, true); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe9a8', 9.5); });
+  tmuKeys('Arrows choose · Enter pick · Esc leave'); ctx.restore();
+};
 // ---- the clock, in place of the floor's box
 { const base = drawTowerOverlay; drawTowerOverlay = (w, now) => {
   const Rf = w.rift, F = Rf.ph === 'test' && Rf.fit; if (!F) return base(w, now); const H = typeof TOUCH !== 'undefined' && TOUCH.on ? FIT.touch : FIT.panel, x = VW / 2, k = Math.max(0, 1 - F.t / FIT.ms);

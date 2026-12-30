@@ -2732,7 +2732,7 @@ function drawSoulPlate(pr, m, now) {
   const ask = m.meltAsk && now - m.meltAsk < 4000;
   for (const [k, on, label] of [['melt', true, ask ? (Math.floor(now / 300) % 2 ? 'AGAIN?' : 'MELT?') : 'MELT (M)'], ['coin', (pr.souls || 0) >= SOUL.coin, `COIN ${SOUL.coin}✦`]]) {
     const B = SOUL_BTN[k]; cabDome(B.cx, B.cy, 13, 9, B.col, on, on && overBox(B), now);
-    text(label, B.cx, B.cy + 18, on ? '#ffffff' : '#9a8aa8', 7);
+    textIn(Math.abs(SOUL_BTN.coin.cx - SOUL_BTN.melt.cx) - 3, label, B.cx, B.cy + 18, on ? '#ffffff' : '#9a8aa8', 7);
   }
 }
 
@@ -6654,8 +6654,13 @@ function drawHubMail(game, now) {
     ctx.strokeStyle = '#ffe9a8'; ctx.lineWidth = 0.8; rrect(ctx, bx + 0.4, by + 0.4, w - 0.8, 10.2, 5); ctx.stroke();
     text(s, bx + w / 2, by + 5.8, '#ffffff', 7);
   }
-  { const lw = textW('MAIL (M)', 7) + 8; ctx.fillStyle = 'rgba(8,6,16,0.7)'; rrect(ctx, S.x - lw / 2, S.y + S.r + 3, lw, 10, 4); ctx.fill(); }
-  text('MAIL (M)', S.x, S.y + S.r + 8.3, n > 0 ? '#ffe9a8' : '#c9c1a8', 7);
+  hubTag('MAIL (M)', S.x, S.y + S.r + 8.8, n > 0 ? '#ffe9a8' : '#ffffff', 54);
+}
+// the name under a hub icon (NEWS, RANKING, MAIL) on its dark pill. A long translation is squeezed into its own room, so the three never touch
+// (2026-12-30: CLASSEMENT ran into COURRIER).
+function hubTag(str, x, y, col, room) {
+  const lw = textW(str, 7.5) + 8, k = Math.min(1, room / lw); ctx.save(); ctx.translate(x, y); if (k < 1) ctx.scale(k, 1);
+  ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, -lw / 2, -5.8, lw, 11, 4); ctx.fill(); text(str, 0, 0, col, 7.5); ctx.restore();
 }
 {
   const dh = drawHub;

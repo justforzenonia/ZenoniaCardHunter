@@ -37,7 +37,7 @@ function pearlOf(a) {
 // title badge would be (24 px over the head, above the buff tiles), or just above the badge for a hero who wears a title
 function pearlOverHead(a, y) {
   const G = window.GAME; if (!G || G.scene !== 'world' || a.dead || a.dying || a.hidden) return;
-  const P = pearlOf(a); if (!P.n) return;
+  if (typeof bigTitleUp === 'function' && bigTitleUp() && a === (G.world && G.world.player)) return; const P = pearlOf(a); if (!P.n) return;
   const me = G.world && a === G.world.player, titled = me && typeof TITLE_BY === 'object' && G.profile && TITLE_BY[G.profile.title];
   const draw = () => {
     const size = 8, w = pearlW(P.name, size, P.n), ty = Math.round(y - (a.h || 28) * (a.scale || 1) - (titled ? 41 : 24));

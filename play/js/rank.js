@@ -542,7 +542,7 @@ function drawRank(game, m, now) {
   const pr = game.profile, b = rankBoard(m), K = RK_BOARDS[b], D = rankData(game, m), { gx, gy, R, pt, lx, lw } = RG;
   const by = K.inv ? b : null, IB = by && typeof INV_BOARDS !== 'undefined' ? INV_BOARDS[by] : null, SB = rgShareRect(), ly = rankListTop(m);
   rgBack(now);
-  text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx + 1, 32, 'rgba(0,0,0,0.7)', 15); text(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx, 31, '#ffd27a', 15);
+  headText(D && !D.online ? 'THIS DEVICE' : 'ONLINE RANKING', gx, 31, '#ffd27a', 15);
   const sub = D && !D.online ? 'The game server can’t be reached: heroes played here' : K.sub;
   // (moved left when a long row of boards comes near it: seven in Power since the Dummy)
   { const q = rankChips(m)[0], w = textW(sub, 7.5); text(sub, q ? Math.max(18 + w / 2, Math.min(gx, q.x - 6 - w / 2)) : gx, 46, '#f0ecff', 7.5); }
@@ -679,8 +679,7 @@ function drawHubRank(now) {
   const im = img('assets/rank_icon.png'), S = hov ? 33 : 31;   // (the user's own painting, from their Gemini prompt; until it loads, the drawn one)
   if (im && im.complete && im.naturalWidth) { ctx.save(); ctx.imageSmoothingEnabled = true; ctx.drawImage(im, x - S / 2, y - 1 - S / 2, S, S); ctx.restore(); }
   else { ctx.save(); ctx.translate(x, y - 3); if (hov) ctx.scale(1.08, 1.08); rkHubIcon(0, 0, now); ctx.restore(); }
-  { const lw = textW('RANKING (K)', 7.5) + 8; ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, x - lw / 2, y + r + 3, lw, 11, 4); ctx.fill(); }
-  text('RANKING (K)', x, y + r + 8.8, '#ffffff', 7.5);
+  hubTag('RANKING (K)', x, y + r + 8.8, '#ffffff', 58);   // (mail.js)
 }
 { const dh = drawHub; drawHub = (game, m, now) => { dh(game, m, now); if (game.profile) drawHubRank(now); };
   const uh = updateHub; updateHub = (game, m, dt) => {

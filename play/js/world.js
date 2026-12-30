@@ -1495,6 +1495,7 @@ function drawWorld(world, cam, bg, now) {
     text(f.str, f.x + (f.vx || 0) * f.t / 1000, f.y - hop - Math.max(0, f.t - 260) * 0.02, f.col, f.size * pop);
     ctx.globalAlpha = 1;
   }
+  if (world.paybacks && world.paybacks.length && typeof drawPaybacks === 'function') drawPaybacks(world, performance.now());   // (PAYBACK!: riposte.js)
   ctx.restore();
   if (world.flash && world.flash.t >= 0) {
     const k = world.flash.t / world.flash.dur;

@@ -146,7 +146,7 @@ function drawHomeward(game, m, now) {
       text(s, VW / 2, by + 13, '#fff4d8', fitSize(s, bw - 20, 8, 7));
     } else {
       ctx.fillStyle = 'rgba(20,14,10,0.72)'; rrect(ctx, VW / 2 - 150, VH / 2 - 34, 300, 68, 8); ctx.fill();
-      text('HOMEWARD', VW / 2, VH / 2 - 14, '#ffe9a8', 16);
+      headText('HOMEWARD', VW / 2, VH / 2 - 14, '#ffe9a8', 16);
       text('Thank you for playing, hunter.', VW / 2, VH / 2 + 6, '#fff4d8', 8);
       text('The roads stay open: rest when you like, wander when you want.', VW / 2, VH / 2 + 19, '#e8dcc0', 7);
     }

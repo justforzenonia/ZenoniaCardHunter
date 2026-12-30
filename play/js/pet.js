@@ -465,6 +465,8 @@ function pawPrint(x, y, s, fill, col) {
   dot(0, 1.2, 1.5); dot(-1.6, -0.9, 0.7); dot(-0.55, -1.7, 0.7); dot(0.55, -1.7, 0.7); dot(1.6, -0.9, 0.7);
 }
 // plain crisp text in the true colour (ink() lifts dark colours; the page wants them exact)
+// petInk squeezed into its own room, for long translations (as textIn, core.js)
+const petIn = (room, str, x, y, col, size = 9, align = 'left', bold = true) => { const w = textW(String(str), size, bold), k = Math.max(0.5, Math.min(1, room / w)); ctx.save(); ctx.translate(x, y); if (k < 1) ctx.scale(k, 1); petInk(str, 0, 0, col, size, align, bold); ctx.restore(); };
 const petInk = (str, x, y, col = '#f0e6d2', size = 9, align = 'left', bold = true) => drawPix(pixText(String(str), fontPx(size), bold ? 700 : 400, [col, col, col], null), x, y, align);
 const puHover = R => mouse.x >= R.x && mouse.x < R.x + R.w && mouse.y >= R.y && mouse.y < R.y + R.h;
 function puBar(x, y, w, k, col, icon, label) {
@@ -570,7 +572,7 @@ function drawPetPage(game, m, now) {
   const pts = P.pts > 0, Q = { x: bx, y: PU_L.y + 201, w: bw, h: 26 };
   ctx.fillStyle = pts ? 'rgba(90,60,10,0.55)' : 'rgba(22,15,9,0.55)'; rrect(ctx, Q.x, Q.y, Q.w, Q.h, 4); ctx.fill();
   ctx.strokeStyle = pts ? goldFrameGrad(Q.y, Q.h) : '#563924'; ctx.lineWidth = 1; rrect(ctx, Q.x + 0.5, Q.y + 0.5, Q.w - 1, Q.h - 1, 4); ctx.stroke();
-  if (pts) { goldTitle(`${P.pts} SKILL POINT${P.pts === 1 ? '' : 'S'} TO SPEND`, cx, Q.y + 9, 8.5, now); petInk('Pick a skill and press LEARN', cx, Q.y + 19, '#f0e6d2', 7, 'center', false); }
+  if (pts) { goldTitle(`${P.pts} SKILL POINT${P.pts === 1 ? '' : 'S'} TO SPEND`, cx, Q.y + 8, 8.5, now); petInk('Pick a skill and press LEARN', cx, Q.y + 20.5, '#f0e6d2', 7, 'center', false); }
   else { petInk('No skill points right now', cx, Q.y + 9, '#c8d0e0', 8, 'center'); petInk('It earns one each level', cx, Q.y + 19, '#9aa4b8', 7, 'center', false); }
   // the big feed / revive button
   const canRevive = edibleCount(pr) >= PET_REVIVE_FOOD, growing = Dr && St < DRAKE.stages.length - 1 && Object.keys(DRAKE.food).some(id => (pr.items || {})[id] > 0);

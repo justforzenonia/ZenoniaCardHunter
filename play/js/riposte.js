@@ -68,71 +68,30 @@ function riposte(world, a) {
     return r;
   };
 }
-// PAYBACK! on screen: a hit card in the summon machine's 3D lettering (pachinko.js feverWord), made for a fight. Each letter
-// slams in a beat after the last, oversized, squashes as it lands and settles, extruded deep with a fiery face, a white
-// gloss and the Layer's colour as its outline glow. Under it a shockwave ring and radial speed lines burst out, the camera
-// jolts, and at the end the word swells and bursts upward into sparks. The float is still made (so a co-op friend's game,
-// which rebuilds relayed floats through floatText, draws the same card: world.js skips drawing it as text).
-// Kept small and brief on purpose: this is a calm game to play before bed (the user's words), so it pops, it doesn't take
-// over the screen: no camera jolt, no speed lines, one faint ring.
-const PAYBACK_FX = { ms: 900, size: 16, gap: 30, pop: 140, depth: 3, out: 240, font: '"Fredoka", "Dela Gothic One", sans-serif' };   // (the cozy round font, 2026-11-06)
+// PAYBACK! on screen (2026-12-30, the user: "make evey font thats like te payback into the same font as the numbers"): the word in the damage numbers'
+// pixels and fire colours. It drops in like a number, stands still and fades with a few sparks in the Layer's colour; no smooth 3D letters, ring or
+// tilt any more. The float is still made (so a co-op friend's game, which rebuilds relayed floats through floatText, draws it too: world.js skips it).
+const PAYBACK_FX = { ms: 1100, out: 260, fall: 15, fallMs: 130, dip: 2.4, dipMs: 170, col: '#ff6102' };
 {
   const ft = floatText;
   floatText = (world, x, y, str, col, size) => {
     if (str === 'PAYBACK!') (world.paybacks = world.paybacks || []).push({ x, y, t0: performance.now(), col: col || '#ffd27a' });
     return ft(world, x, y, str, col, size);
   };
-  const tf = drawTitleFx;
-  drawTitleFx = (game, now) => { const r = tf(game, now); drawPaybacks(game, now); return r; };
 }
-// one letter of the word: extruded, a fiery face, white gloss, the Layer's glow round its outline
-function paybackLetter(ch, size, w, D, col) {
-  ctx.strokeStyle = '#12020a'; ctx.lineWidth = size * 0.16; ctx.strokeText(ch, D * 0.7, D);
-  for (let d = D; d >= 1; d -= 1) { ctx.fillStyle = `hsl(${14 + (d / D) * 12},100%,${46 - (d / D) * 30}%)`; ctx.fillText(ch, d * 0.7, d); }   // (the depth: ember red going dark)
-  ctx.save(); ctx.shadowColor = col; ctx.shadowBlur = 2 * RES; ctx.strokeStyle = mixCol(col, '#3a1206', 0.45); ctx.lineWidth = size * 0.09; ctx.strokeText(ch, 0, 0); ctx.restore();   // (a soft rim, no white: less glare)
-  ctx.strokeStyle = 'rgba(255,240,200,0.55)'; ctx.lineWidth = size * 0.03; ctx.strokeText(ch, 0, 0);   // (a thin warm edge: a little glare)
-  const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2); g.addColorStop(0, '#ffe08a'); g.addColorStop(0.5, '#f5b52a'); g.addColorStop(1, '#e0601c');
-  ctx.fillStyle = g; ctx.fillText(ch, 0, 0);
-  const gloss = ctx.createLinearGradient(0, -size / 2, 0, 0); gloss.addColorStop(0, 'rgba(255,255,255,0.45)'); gloss.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = gloss; ctx.fillText(ch, 0, 0);
-}
-function drawPaybacks(game, now) {
-  const w = game.world, F = PAYBACK_FX; if (!w || !w.paybacks || !w.paybacks.length || !w.cam || game.scene !== 'world') return;
-  const Z = w.zoom || ZOOM;
+// (called by world.js right after the numbers, in the world's own space, so it is always exactly their size, on a softened world too)
+function drawPaybacks(w, now) {
+  const F = PAYBACK_FX; if (!w.paybacks || !w.paybacks.length || !w.cam) return;
+  const Z = w.zoom || ZOOM, T = ctx.getTransform(), n = Math.max(1, Math.round(T.a)), s = Math.max(1, Math.round(T.a * 0.6));
   w.paybacks = w.paybacks.filter(P => now - P.t0 < F.ms);
   for (const P of w.paybacks) {
     // (lag report AUWS5D, 2026-12-26: a counter made after this frame's clock was read is a hair in the future: its rings came out
     // smaller than nothing, and the rest of that frame was lost)
-    const t = Math.max(0, now - P.t0), sx = (P.x - w.cam.x) * Z, sy = Math.max(40, (P.y - w.cam.y) * Z - 8 - 6 * (t / F.ms)), out = Math.max(0, (t - (F.ms - F.out)) / F.out);
-    ctx.save(); ctx.globalAlpha = 1 - out;
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
-    if (t < 300) {   // one faint ring opening out as it appears
-      const k = t / 300, e = 1 - Math.pow(1 - k, 3);
-      ctx.globalAlpha = (1 - out) * (1 - k) * 0.45; ctx.strokeStyle = P.col; ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(sx, sy, 14 + e * 40, 7 + e * 18, 0, 0, Math.PI * 2); ctx.stroke();
-    }
-    if (out > 0) {   // a few small sparks drifting up as it fades
-      ctx.globalAlpha = (1 - out) * 0.8;
-      for (let i = 0; i < 8; i++) { const px = sx + (i / 7 - 0.5) * 70, py = sy - 4 - out * (14 + (i % 3) * 8); ctx.fillStyle = i % 2 ? '#ffd23f' : P.col; ctx.fillRect(px - 1, py - 1, 2, 2); }
-    }
-    ctx.restore();
-    // the word: letters popping in one after another, a little squash as each lands
-    ctx.translate(sx, sy); ctx.rotate(-0.04); const swell = 1 + out * 0.08; ctx.scale(swell, swell);
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = `700 ${F.size}px ${F.font}`;
-    const chars = [...'PAYBACK!'], widths = chars.map(ch => ctx.measureText(ch).width), W = widths.reduce((a, b) => a + b, 0) * 0.92;
-    let lx = -W / 2;
-    chars.forEach((ch, i) => {
-      const cw = widths[i] * 0.92, at = lx + cw / 2; lx += cw;
-      const p = Math.min(1, (t - i * F.gap) / F.pop); if (p <= 0) return;
-      const e = 1 - Math.pow(1 - p, 3), land = p > 0.75 ? Math.sin((p - 0.75) / 0.25 * Math.PI) : 0;   // (eases in, then a little squash as it lands)
-      const sc = 1.5 - 0.5 * e, drop = (1 - e) * -8;
-      ctx.save(); ctx.translate(at, drop); ctx.scale(sc * (1 + land * 0.08), sc * (1 - land * 0.07));
-      ctx.globalAlpha *= Math.min(1, p * 2.5);
-      paybackLetter(ch, F.size, cw, F.depth, P.col);
-      ctx.restore();
-    });
-    // one gentle shine across the letters once they are down (faint: a little glare)
-    const sweep = (t - 420) / 300;
-    if (sweep > 0 && sweep < 1) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const x = -W / 2 + sweep * W * 1.2 - W * 0.1, g = ctx.createLinearGradient(x - 10, 0, x + 10, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,240,210,0.28)'); g.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g; lx = -W / 2; chars.forEach((ch, i) => { const cw = widths[i] * 0.92; ctx.fillText(ch, lx + cw / 2, 0); lx += cw; }); ctx.restore(); }
-    ctx.restore();
+    const t = Math.max(0, now - P.t0), out = Math.max(0, (t - (F.ms - F.out)) / F.out), calm = typeof SET !== 'undefined' && SET.motion;
+    const dy = calm ? 0 : t < F.fallMs ? -F.fall * (1 - (t / F.fallMs) ** 2) : t < F.fallMs + F.dipMs ? F.dip * Math.sin((t - F.fallMs) / F.dipMs * Math.PI) : 0;
+    const x = P.x, y = Math.max(w.cam.y + 40 / Z, P.y - 8) + dy, im = dmgPic('PAYBACK!', dmgPaint(F.col), true, false);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = (1 - out) * Math.min(1, t / 60);
+    if (out > 0) for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? '#ffd23f' : P.col; ctx.fillRect(Math.round(T.a * (x + (i / 7 - 0.5) * 56) + T.e), Math.round(T.d * (y - 4 - out * (14 + (i % 3) * 8)) + T.f), s, s); }   // (a few small sparks drifting up as it fades)
+    dmgPut(T, im, x, y, n); ctx.restore();
   }
 }

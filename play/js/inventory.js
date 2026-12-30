@@ -364,7 +364,7 @@ const invTabOpen = (pr, id) => !INV_TAB_LOCK[id] || typeof unlocked !== 'functio
 const invTabLv = id => (typeof UNLOCK_BY !== 'undefined' && UNLOCK_BY[INV_TAB_LOCK[id]] || {}).lv;
 const INV_TABS = [{ id: 'deck', label: 'DECK', col: '#8a4ad8' }, { id: 'cards', label: 'CARDS', col: '#3a78d8' }, { id: 'stats', label: 'STATS', col: '#c84a3a' }, { id: 'layer', label: 'LAYER', col: '#1e9a8a' }, { id: 'titles', label: 'TITLES', col: '#c8922a' }, { id: 'ki', label: 'KI', col: '#e8a020' }, { id: 'bag', label: 'BAG', col: '#4a9a3a' }].map((t, i) => ({ ...t, x: INV_TAB.x0 + i * (INV_TAB.w + INV_TAB.gap) }));   // each its own colour (food has its own screen: B)
 function goldTitle(str, x, y, size, now) {   // a gold pixel heading with a dark brown edge
-  drawPix(pixText(String(str), fontPx(size), 700, ['#fff6c8', '#ffd25a', '#d08a20'], '#2a1206'), x, y, 'center');
+  const C = ['#fff6c8', '#ffd25a', '#d08a20']; drawPix(pixTitle(str, size, C, '#4a2404') || pixText(String(str), fontPx(size), 700, C, '#2a1206'), x, y, 'center');   // (the damage numbers' letters: dmgfont.js)
 }
 function pageHeader(str, P, y = 70) {
   goldTitle(str, P.x + P.w / 2, y, 14, performance.now());
@@ -801,7 +801,7 @@ function drawDeckPage(game, m, now) {
     const sp = cardSpell(hc), pv = cardPassives(hc)[0];
     text(`${cardName(hc)} · ${sp ? `${sp.name} (${ELEMENTS[sp.el].name})` : `Fusion · ${hc.fusion.length} monsters`}`, PAGE_L.x + PAGE_L.w / 2, iy, '#f0e8d8', 6.8);   // (a fused card has no spell of its own)
     if (pv) text(`${passiveName(pv)}: ${PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier))}`, PAGE_L.x + PAGE_L.w / 2, iy + 9, '#9fd8ff', 6.2);
-  } else text(m.slotPick != null ? `Tap a card below for slot ${'QER'[m.slotPick]}` : m.inspect ? 'Magnifier on: tap a card for its details' : 'Tap a card to make it a spell · tap a spell to put it back', PAGE_L.x + PAGE_L.w / 2, iy + 4, '#9aa4b8', 6.4);
+  } else textIn(PAGE_L.w - 24, m.slotPick != null ? `Tap a card below for slot ${'QER'[m.slotPick]}` : m.inspect ? 'Magnifier on: tap a card for its details' : 'Tap a card to make it a spell · tap a spell to put it back', PAGE_L.x + PAGE_L.w / 2, iy + 4, '#9aa4b8', 6.4);
   if (m.circuit) m.tooltip = () => drawCircuit(game, m, now);
   if (m.picker) m.tooltip = () => drawPicker(game, m, now);
   const ost = m.open != null && cardStacks(pr)[m.open];   // a card's info popup, opened from this page
@@ -1880,7 +1880,7 @@ function drawFusion(game, m, now) {
   // (2026-12-25: 920 squares a frame, now one kept picture; the world under it is not drawn, main.js SCENE_HIDDEN_BY)
   const check = () => { for (let y = 0; y < VH; y += 16) for (let x = 0; x < VW; x += 16) { ctx.fillStyle = ((x + y) / 16) % 2 ? '#332215' : '#3d281a'; ctx.fillRect(x, y, 16, 16); } };
   if (!hlBake('fuseback', 'fuseback', 0, 0, VW, VH, 0, check)) check();
-  text('FUSION ALTAR', VW / 2, 22, '#e8d2a0', 13);
+  headText('FUSION ALTAR', VW / 2, 22, '#e8d2a0', 13);
   // your gold (what PROTECT spends), top right
   const gs = `${(pr.gold || 0).toLocaleString()} G`, gw = textW(gs, 8) + 28, gx = VW - 14 - gw;
   ctx.fillStyle = 'rgba(22,15,9,0.88)'; rrect(ctx, gx, 12, gw, 18, 9); ctx.fill();
@@ -1888,7 +1888,7 @@ function drawFusion(game, m, now) {
   iconCentered('items', homeIcon(21), gx + 11, 21, 12);
   text(gs, gx + 20, 21.3, '#ffe9a8', 8, 'left');
   text('MERGE ➜', 150, 76, '#9aa0ae', 14);
-  text('RESULT', MG.res.x + MG.res.w / 2, 76, '#ffc864', 14);
+  headText('RESULT', MG.res.x + MG.res.w / 2, 76, '#ffc864', 14);
   // the steel merge frame with three slots
   drawSteelFrame(MG.frame.x, MG.frame.y, MG.frame.w, MG.frame.h);
   const cards = m.sel.map(u => pr.cards.find(c => c.uid === u));

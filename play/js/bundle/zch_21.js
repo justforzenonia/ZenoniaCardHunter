@@ -597,9 +597,10 @@ function drawBlockButton(a, cx, cy, key, now) {
 // the lightning crest, the winged crown from the status window on top, and a crimson ribbon carrying the title
 // in gilded serif capitals. Cooling down it dims to tarnished gold with the seconds left; ready it shines;
 // ascended the crystal turns white-hot with the time left as a ring; with cards picked the ribbon reads UNLEASH.
-function goldText(str, x, y, size, opt = {}) {   // gold pixel lettering (see pixText)
+function goldText(str, x, y, size, opt = {}) {   // gold pixel lettering (see pixText); opt.room: squeezed to that width at most
+  if (opt.room) { const w = goldTextW(str, size), k = opt.room / w; if (k < 1) { ctx.save(); ctx.translate(x, y); ctx.scale(k, 1); goldText(str, 0, 0, size, { ...opt, room: 0 }); ctx.restore(); return; } }
   const c = opt.cols || ['#fffbe0', '#ffd860', '#c07a18', '#ffe8a0'];
-  const P = pixText(String(str), fontPx(size), 700, [c[0], c[1], c[2]], opt.edge || '#2a1004');
+  const P = pixTitle(str, size, [c[0], c[1], c[2]], opt.edge || '#4a2404') || pixText(String(str), fontPx(size), 700, [c[0], c[1], c[2]], opt.edge || '#2a1004');   // (the damage numbers' letters: dmgfont.js)
   // PHONE COSTS (2026-11-28): a glowing label (a blurred shadow every frame) is baked once with its glow (hbStamp, hudbake.js),
   // at the place and size drawPix would use
   if (opt.glow && typeof hbStamp === 'function') {
@@ -614,7 +615,7 @@ function goldText(str, x, y, size, opt = {}) {   // gold pixel lettering (see pi
   ctx.restore();
 }
 let GOLDTEXT_ID = 0;
-function goldTextW(str, size) { return textW(str, size, true); }
+function goldTextW(str, size) { const F = ptFit(str, size); return F ? F.w : textW(str, size, true); }
 // the LAYER crest's six circuit traces (start on the hub, run diagonally, then straight), worked out once
 const HUD_TRACES = [[-1, -1, 0], [1, -1, 1], [1, 1, 0], [-1, 1, 1], [0, -1, 0], [0, 1, 1]].map(([sx, sy, turn]) => {
   const a0 = [sx * 2.4, sy * 2.4], d = sx ? 2.8 : 0;

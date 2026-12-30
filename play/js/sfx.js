@@ -149,6 +149,15 @@ const SFX = (() => {
       const v = rand(0.9, 1.1);
       noise(last ? 0.26 : 0.1, 'bandpass', (last ? 2000 : 3100) * v, (last ? 380 : 800) * v, last ? 0.46 : 0.24, 0.9);
     },
+    // KI SPARK's punches (2026-12-29): the start of the original first hit only, before anything in it has a pitch (measured: the first
+    // 0.15 s hold none), over a soft low thump; a deeper, longer one for the last fist
+    zpunch(last) {
+      if (!ok(last ? 'zpunchl' : 'zpunch', 70)) return;
+      const v = rand(0.92, 1.08), t = ac.currentTime;
+      tone('sine', (last ? 120 : 165) * v, (last ? 38 : 60) * v, last ? 0.3 : 0.1, last ? 0.5 : 0.2);
+      if (wav.hit1) { const s = ac.createBufferSource(), g = ac.createGain(), d = last ? 0.15 : 0.09; s.buffer = wav.hit1; s.playbackRate.value = (last ? 0.85 : 1.1) * v; g.gain.setValueAtTime(last ? 0.62 : 0.36, t); g.gain.setTargetAtTime(0.0001, t + d * 0.6, d * 0.2); s.connect(g); g.connect(master); s.start(t); s.stop(t + d + 0.05); return; }
+      noise(last ? 0.12 : 0.05, 'bandpass', 1300 * v, 360 * v, last ? 0.5 : 0.3, 1.2);
+    },
     // a golden enemy steps in (towermix.js): four soft music-box notes
     golden() { if (ok('golden', 1500)) box([659, 784, 988, 1319], 0.15, 0.05, 1.1); },
     // hit (2026-11-30, the same request): a layered, rounder thwack instead of one thump and a hiss. A tiny bright click on contact,

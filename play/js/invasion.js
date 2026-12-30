@@ -1537,7 +1537,7 @@ function drawInvTile(game, T, on, now) {
   ctx.restore();
   // the title and its line
   if (on && !locked) goldText('INVADE', x + 84 + goldTextW('INVADE', 17) / 2, y + T.h / 2 - 14, 17, { spacing: 2, glow: hexA(col, 0.7) });
-  else text('INVADE', x + 84, y + T.h / 2 - 14, locked ? '#8a826e' : '#ff8a7a', 16, 'left');
+  else headText('INVADE', x + 84, y + T.h / 2 - 14, locked ? '#8a826e' : '#ff8a7a', 17, 'left');
   const sub = seeking ? `Crossing worlds${'.'.repeat(1 + Math.floor(now / 500) % 3)}` : 'Cross into a hunter\'s world and claim victory';
   hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + T.h / 2 + 6 + i * 10, locked ? '#8a826e' : seeking ? '#ff8a7a' : on ? '#ffe0d8' : '#c9a8a0', 7.5, 'left', false));
   if (on && !locked) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,4,8,0.75)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, '#ff8a7a', 8); }
@@ -1710,7 +1710,7 @@ function drawInvFind(game, m, now) {
   if (m.rec) { drawInvRecords(game, m, now, INV_FIND_PANEL()); return; }
   const cx = VW / 2, cy = VH / 2 - 20;
   invKeeperDraw(cx, cy + 24, m.state === 'seeking' || m.state === 'look' || m.state === 'found', now);
-  text('INVADE', cx, 64, '#ff4a3a', 16);
+  headText('INVADE', cx, 64, '#ff4a3a', 16);
   const dots = () => { for (let i = 0; i <= Math.floor(now / 400) % 3; i++) { ctx.fillStyle = '#ff8a7a'; ctx.fillRect(cx - 4 + i * 4, cy + 52, 2, 2); } };
   if (m.state === 'look') { text('Searching for a world to cross into', cx, cy + 40, '#e8d8d0', 9); dots(); }
   else if (m.state === 'found') { text(`A world has opened: ${m.found.name || 'a hunter'} (Lv ${m.found.lv || '?'})`, cx, cy + 40, '#ffe0d0', 9); text('Crossing over…', cx, cy + 56, '#ff8a7a', 8); }

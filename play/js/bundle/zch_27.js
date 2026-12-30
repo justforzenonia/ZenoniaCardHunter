@@ -823,7 +823,7 @@ function drawNetDuelRing(game, now) {
 function drawNetDuelHud(game, now) {
   const D = netDuelState(game); if (!D) return;
   const title = `${ndName(game, D.a)}  vs  ${ndName(game, D.b)}`; text(title, VW / 2, 52, '#ffd27a', 9);
-  if (D.phase === 'count') { const n = Math.ceil(D.t / 1000); text(n > 0 ? String(n) : 'FIGHT!', VW / 2, VH / 2 - 30, '#ffe9a8', 28); }
+  if (D.phase === 'count') { const n = Math.ceil(D.t / 1000); headText(n > 0 ? String(n) : 'FIGHT!', VW / 2, VH / 2 - 30, '#ffe9a8', 28); }
 }
 
 ;
@@ -2491,7 +2491,7 @@ function drawScene(now) {
     if (A.state === 'match' && !A.ranked) {
       panel(140, 140, 360, 70, '#ffd23f');
       const win = A.wins[0] === 2 ? 0 : 1;
-      text(`${arenaName(win).toUpperCase()} WINS THE MATCH!`, VW / 2, 162, win === 0 ? '#ff8a7a' : '#7fc0ff', 18);
+      headText(`${arenaName(win).toUpperCase()} WINS THE MATCH!`, VW / 2, 162, win === 0 ? '#ff8a7a' : '#7fc0ff', 18);
       text('Enter: rematch · Esc: back to the Hub', VW / 2, 190, '#e8e2cf', 10);
     }
   }

@@ -68,7 +68,7 @@ function drawDining(game, m, now) {
       text(mmss(cur.ms) + ' left', lx + 32, y + 36, '#c8b890', 6.5, 'left');
       ctx.fillStyle = '#05030a'; ctx.fillRect(lx + 32, y + 43, lw - 44, 2.5); ctx.fillStyle = tc; ctx.fillRect(lx + 32, y + 43, (lw - 44) * Math.min(1, cur.ms / F.dur), 2.5);
     } else text('— empty —', lx + lw / 2, y + 30, '#8a7a60', 7.5);
-    if (willReplace) text(cur ? '⟳ will be replaced' : '✚ will fill this slot', lx + lw - 10, y + 10, cur ? '#ffb08a' : '#bfffd0', 6, 'right');
+    if (willReplace) textIn(lw - 26 - textW(`${tag} BUFF`, 7), cur ? '⟳ will be replaced' : '✚ will fill this slot', lx + lw - 10, y + 10, cur ? '#ffb08a' : '#bfffd0', 6, 'right');
   }
   // ---- right: the plates
   for (let i = 0; i < D2.cols * D2.rows; i++) {

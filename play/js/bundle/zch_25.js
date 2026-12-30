@@ -744,7 +744,7 @@ function drawFarmMenu(game, m, now) {
   const rh = fbRipeHere(pr, m.town).length;
   if (rh) { const G = fbGatherBtn(); popupButton({ ...G, label: `GATHER ${rh} RIPE  [H]`, primary: true, col: '#8fffb0' }, now); }
   else if (rp + dr + gr) petInk(`Field: ${rp} ripe · ${dr} dry · ${gr} growing${ff ? ' · Full +30%' : ''}`, cx, PU_L.y + 250, dr ? '#ffd27a' : rp ? '#8fffb0' : '#c8e8a0', 7.5, 'center', false);
-  else petInk(ff ? 'FULL FIELD: +30% growth' : `Plant ${fullNeed(ft)} plots for a Full Field bonus`, cx, PU_L.y + 250, ff ? '#8fffb0' : '#b8ae96', 7.5, 'center', false);
+  else petIn(PU_L.w - 20, ff ? 'FULL FIELD: +30% growth' : `Plant ${fullNeed(ft)} plots for a Full Field bonus`, cx, PU_L.y + 250, ff ? '#8fffb0' : '#b8ae96', 7.5, 'center', false);
   petInk('Tab: next page · Esc: close', cx, PU_L.y + PU_L.h - 12, '#9aa4b8', 7.5, 'center', false);
   // right page
   const O = farmOrder(pr), have = (pr.items || {})[O.crop] || 0, ready = have >= O.n, midR = PU_R.x + PU_R.w / 2;
@@ -757,7 +757,7 @@ function drawFarmMenu(game, m, now) {
     fbChip(C.x + 82, C.y + 50, 80, 200021, `${O.gold} G`, '#ffd23f'); fbChip(C.x + 166, C.y + 50, 62, '●', `${O.coins} coin${O.coins > 1 ? 's' : ''}`, '#ffe08a'); fbChip(C.x + 232, C.y + 50, 84, '★', `${O.xp} Farm XP`, '#8fffb0');
     popupButton({ x: C.x + C.w / 2 - 80, y: C.y + 98, w: 160, h: 22, label: ready ? 'DELIVER [Enter]' : `NEED ${O.n - have} MORE`, primary: ready, col: '#ffc07a' }, now);
     const P = plotRow(pr, m.town ?? null), D = fbFarmCard(1); fbCard(D, m.cur === 1, '#ffd27a'); fbSocket(D.x + 32, D.y + 33, 20, '#ffd27a', true); if (P.draw) P.draw(D.x + 32, D.y + 33); else if (P.icon != null) iconCentered('items', P.icon, D.x + 32, D.y + 33, 26);
-    petInk(P.name, D.x + 60, D.y + 20, P.col || '#f0e6d2', 9.5, 'left'); petInk(P.sub || '', D.x + 60, D.y + 38, '#c8d0e0', 8, 'left', false); if (P.right) text(P.right, D.x + D.w - 12, D.y + 20, P.rightCol || '#ffd23f', 10, 'right');
+    petIn(D.w - 78 - (P.right ? textW(P.right, 10) : 0), P.name, D.x + 60, D.y + 20, P.col || '#f0e6d2', 9.5, 'left'); petIn(D.w - 72, P.sub || '', D.x + 60, D.y + 38, '#c8d0e0', 8, 'left', false); if (P.right) text(P.right, D.x + D.w - 12, D.y + 20, P.rightCol || '#ffd23f', 10, 'right');
     // (2026-12-20, farm ideas 8 and 11) your seed bag, in the order card's free band, and the hoe you farm with, at the foot
     { const S = seedIds(pr).slice(0, 7); petInk(S.length ? 'Seeds:' : 'Seeds: none · the Grocer sells them', C.x + 82, C.y + 76, '#9aa4b8', 7, 'left', false);
       ctx.save(); ctx.imageSmoothingEnabled = false; S.forEach((id, j) => { const sx = C.x + 118 + j * 30; iconCentered('items', itemIcon(id), sx, C.y + 76, 12); text(String(itemCount(pr, id)), sx + 8, C.y + 78, '#f0e6d2', 7, 'left'); }); ctx.restore(); }

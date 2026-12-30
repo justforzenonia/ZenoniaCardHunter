@@ -303,9 +303,11 @@ function drawTitleBadge(t, cx, cy, s, now) {
   return w;
 }
 // over the hero's head (world.js), above the buff tile
+// a zone's big title (journey.js drawBanner) or LEVEL UP! stands where the hero's own name is: the name waits until it has gone
+const bigTitleUp = () => typeof GAME !== 'undefined' && !!(GAME.levelFx || (GAME.banner && GAME.banner.kind === 'chapter'));
 function drawHeroTitle(a, y, now) {
   const pr = window.GAME && GAME.profile, t = pr && TITLE_BY[pr.title];
-  if (!t || !GAME.world || a !== GAME.world.player) return;
+  if (!t || !GAME.world || a !== GAME.world.player || bigTitleUp()) return;
   drawTitleBadge(t, a.x, y - (a.h || 28) * (a.scale || 1) - 24, 0.6, now);
 }
 // ---- a new title: it sweeps in big in the middle of the screen

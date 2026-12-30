@@ -427,6 +427,11 @@ function text(str, x, y, col = '#fff', size = 10, align = 'center', bold = true)
   M.px = PIX.size;
   drawPix(P, x, y, align);
 }
+// text() squeezed into its own room (2026-12-30): a long word or translation is drawn narrower, never over its neighbour
+function textIn(room, str, x, y, col, size, align = 'center', bold = true) {
+  const w = textW(str, size, bold); if (w <= room) return text(str, x, y, col, size, align, bold);
+  ctx.save(); ctx.translate(x, y); ctx.scale(Math.max(0.5, room / w), 1); text(str, 0, 0, col, size, align, bold); ctx.restore();
+}
 function textW(str, size = 10, bold = true) {
   if (typeof tr === 'function') str = tr(str);
   const px = fontPx(size), key = (bold ? 'b' : 'r') + px + FONT.length + '|' + str, hit = TEXTW_MEMO.get(key); if (hit !== undefined) return hit;

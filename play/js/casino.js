@@ -109,7 +109,7 @@ function drawPaytable(now) {
   RANKS.forEach((_, i) => {
     const t = RANKS.length - 1 - i, y = T.y + T.top + i * T.row, top = t === 9, col = t === 9 ? rankColor(9, now) : rankSolid(t);   // (the best at the top)
     if (i === lit || top) { ctx.fillStyle = top ? `rgba(255,210,63,${0.2 + 0.14 * Math.sin(now / 120)})` : 'rgba(255,255,255,0.08)'; ctx.fillRect(T.x + 6, y - 9, T.w - 12, 18); }
-    text(RANKS[t], T.x + 12, y, col, 8.5, 'left'); text(pachiTitle(t)[1], T.x + T.w / 2 - 5, y, top ? '#ffe08a' : '#a89878', 8); text(`${GACHA_RATES[t]}%`, T.x + T.w - 10, y, '#e8e2cf', 8, 'right');
+    text(RANKS[t], T.x + 12, y, col, 8.5, 'left'); textIn(T.w - 78, pachiTitle(t)[1], T.x + T.w / 2 - 1, y, top ? '#ffe08a' : '#a89878', 8); text(`${GACHA_RATES[t]}%`, T.x + T.w - 10, y, '#e8e2cf', 8, 'right');
   });
   text(`x10: one ${RANKS[GACHA_FLOOR.tier]}+ sure`, T.x + T.w / 2, T.y + T.h - 9, '#ffd27a', 6.5);   // (the x10 floor: gacha.js)
 }

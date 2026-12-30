@@ -7,6 +7,7 @@
 //   an x4 critical counts as LAYER SPARK only while the hero's Layer is up, else as gold; if the Layer ends before the cuts begin, those sparks
 //   turn gold too. While LAYER SPARKs are being made the x4 chance climbs (ZSP.x4), back to the usual when the chain or the Layer ends.
 //   Only the swing sounds are heard in a finisher (SFX.zcut), never a blow's, which carry a voice.
+//   IN KI FORM (kispark.js): KI SPARK in place of LAYER SPARK, and air punches in place of the cuts.
 //   LAYER SPARK: three layers stand behind the full Z and one shatters every 50 cuts. Not full: a small Z DAMAGE, no cuts.
 // The fight side (zsHit, zsTick) runs where the world runs (solo, or the host for each friend) and leaves a small plain picture of itself on
 // the hero, a.zv, which goes to a friend with their own numbers (net.js NET_ME). The drawing side reads only that picture.
@@ -33,7 +34,7 @@ const zsLive = a => !!a && !a.dead && !a.dying && !a.remove && a.hp > 0.5;
 function zsHit(world, att, def, dmg, cx, cut = 1) {   // (combat.js dealDamage, for every blow that lands)
   const h = critHero(att); if (!h || h === def || !(dmg > 0) || (def.team === h.team && !def.duelLive) || def.animalBody) return;
   if (h.zs && h.zs.w !== world) { ZS_OPEN.delete(h.zs); zsLeave(h); }
-  const own = att === h, k = cx > 2 && h.transcend > 0 ? 2 : cx > 1 ? 1 : 0; if (!own && !(h.zs && h.zs.c)) return;   // (only the hero's own blow starts a chain and keeps it going)
+  const own = att === h, k = cx > 2 && (h.transcend > 0 || h.chiT > 0) ? 2 : cx > 1 ? 1 : 0; if (!own && !(h.zs && h.zs.c)) return;   // (only the hero's own blow starts a chain and keeps it going)
   const Z = h.zs || (h.zs = { w: world, t: 0, id: 0, c: null, fin: [] });
   const C = Z.c || (Z.c = { id: ++Z.id, n: [0, 0, 0], win: -1, at: -1e9, last: 0, left: 0, held: 0, sum: 0, hits: 0, foes: new Map(), main: null, extra: 0, over: 0, zs: 1 });
   if (typeof skMods === 'function' && (!h.skm || Z.t - (Z.skAt ?? -1e9) > 500)) { Z.skAt = Z.t; h.skm = skMods(world, h); } const S = skOf(h);
@@ -74,7 +75,7 @@ function zsEnd(world, h, Z, C) {   // the chain is over: who takes it
   const all = C.n[0] + C.n[1] + C.n[2], full = C.win >= 0, k = full ? C.win : C.n[2] ? 2 : C.n[1] ? 1 : 0; if (!all) return true;
   const L = [...C.foes].filter(([a, F]) => F.sp && zsLive(a) && world.actors.includes(a)).map(([a]) => a).sort((a, b) => (b === C.main) - (a === C.main) || Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y)).slice(0, S.foes);
   if (!L.length) { const o = zsNear(world, h, h.x, h.y, ZSP.reach, new Set()); if (!o) return !full; L.push(o); }   // (nobody left: a full Z waits for the next foe)
-  Z.fin.push({ id: ++Z.id, k, full, t: 0, n: 0, lump: 0, done: false, wait: 0, N: zsCuts(C, S, k), echo: full && S.echo ? { n: S.echo, k: S.echoK, r: S.echoR } : null, burn: full ? S.burn : 0,
+  Z.fin.push({ id: ++Z.id, k, full, t: 0, n: 0, lump: 0, done: false, wait: 0, ki: zsKi(h), N: zsCuts(C, S, k), echo: full && S.echo ? { n: S.echo, k: S.echoK, r: S.echoR } : null, burn: full ? S.burn : 0,
     foes: L.map(a => ({ a, all: zsWorth(C, a, k, full ? 1 : Math.min(1, all / S.full), S), sum: 0, owed: 0 })) });
   return true;
 }
@@ -104,7 +105,7 @@ function zsFin(world, h, F, dt) {   // one finisher; true: over
       F.lump = F.t; F.beat = (F.beat || 0) + 1;
       for (const T of F.foes) { const d = Math.round(T.all * ZSP.share * F.n / N) - T.sum; if (d > 0 && !(T.a.invuln > 0)) { zsHurt(world, h, T.a, d, false); T.sum += d; if (F.beat % 3 === 1) T.a.flashT = 50; } }
     }
-    if (F.t >= (F.snd || 0) || F.n === N) { F.snd = F.t + ZSP.snd; fightSfx(world, h, 'zcut', 0); }
+    if (F.t >= (F.snd || 0) || F.n === N) { F.snd = F.t + ZSP.snd; fightSfx(world, h, F.ki ? 'zpunch' : 'zcut', 0); }
   }
   if (F.t < ms + (F.full ? ZSP.pre[F.k] : 60)) return false;
   if (F.foes.some(T => T.a.invuln > 0) && (F.wait += dt) < 700) return false;   // (a foe that can't be hurt just now: a moment's patience)
@@ -112,10 +113,10 @@ function zsFin(world, h, F, dt) {   // one finisher; true: over
   if (F.echo) {   // THE GOLDEN ECHO: on to the nearest foes that did not take it
     const L = [], a0 = F.foes[0]; for (const T of F.foes) taken.add(T.a);
     for (let i = 0; i < F.echo.n; i++) { const o = zsNear(world, h, a0.a.x, a0.a.y, F.echo.r, taken); if (!o) break; taken.add(o); L.push(o); }
-    if (L.length) (h.zs.add = h.zs.add || []).push({ id: ++h.zs.id, k: F.k, full: true, t: -120, n: 0, lump: 0, done: false, wait: 0, N: Math.max(20, Math.round(N * F.echo.k)), burn: F.burn,
+    if (L.length) (h.zs.add = h.zs.add || []).push({ id: ++h.zs.id, k: F.k, full: true, t: -120, n: 0, lump: 0, done: false, wait: 0, ki: F.ki, N: Math.max(20, Math.round(N * F.echo.k)), burn: F.burn,
       foes: L.map(a => ({ a, all: Math.max(1, Math.round(Math.min(a0.all * F.echo.k, a.boss || a.miniBoss || a.heavy ? (a.maxHp || 1) * ZSP.boss[F.k] : Infinity))), sum: 0, owed: 0 })) });
   }
-  F.done = true; F.end = F.t + ZSP.stay; fightSfx(world, h, 'zcut', 1);
+  F.done = true; F.end = F.t + ZSP.stay; fightSfx(world, h, F.ki ? 'zpunch' : 'zcut', 1);
   return false;
 }
 function zsLeave(h) {   // through a door or off by teleport: what is left lands at once, in the world it belongs to
@@ -135,7 +136,7 @@ function zsGold(C, full = ZSP.full) {
 function zsTick(world, h, dt) {   // (combat.js updateActor, beside the TOTAL DAMAGE clock)
   const Z = h.zs; if (Z.w !== world) { ZS_OPEN.delete(Z); zsLeave(h); return; }
   Z.t += dt; const C = Z.c;
-  if (C && !(h.transcend > 0)) zsGold(C, skOf(h).full);
+  if (C && !(h.transcend > 0 || h.chiT > 0)) zsGold(C, skOf(h).full);
   h.skCrit = C ? skOf(h).crit : 0; if (h.skRunT > 0 && (h.skRunT -= dt) <= 0) h.skRun = 0;
   if (C) {
     if (C.main) { if (zsLive(C.main)) { C.x = C.main.x; C.y = zsHead(C.main); } else { const o = [...C.foes].find(([a, F]) => F.sp && zsLive(a)); if (o) C.main = o[0]; } }
@@ -149,8 +150,8 @@ function zsTick(world, h, dt) {   // (combat.js updateActor, beside the TOTAL DA
   if (Z.c || Z.fin.length) ZS_OPEN.set(Z, h); else { ZS_OPEN.delete(Z); h.zv = null; h.skCrit = 0; return; }
   const c = Z.c && Z.c.main ? Z.c : null;
   h.zv = { l: Z.c ? Math.ceil(Z.c.left / skOf(h).end * ZSP.end / 50) * 50 : -1,
-    c: c ? [c.id, c.n[0], c.n[1], c.n[2], c.win, zsLive(c.main) ? netIdOf(c.main) : 0, Math.round(c.x), Math.round(c.y), c.last, Math.floor((h.x4up || 0) / 5) * 5, skOf(h).full, c.zs, c.win >= 0 && c.zs < skOf(h).zs ? Math.round(c.over / skOf(h).full * 10) / 10 : 0, c.extra] : 0,
-    f: Z.fin.map(F => [F.id, F.k, F.full ? 1 : 0, F.done ? 1 : 0, F.n, F.foes.map(T => [netIdOf(T.a), T.sum]), F.N]) };
+    c: c ? [c.id, c.n[0], c.n[1], c.n[2], c.win, zsLive(c.main) ? netIdOf(c.main) : 0, Math.round(c.x), Math.round(c.y), c.last, Math.floor((h.x4up || 0) / 5) * 5, skOf(h).full, c.zs, c.win >= 0 && c.zs < skOf(h).zs ? Math.round(c.over / skOf(h).full * 10) / 10 : 0, c.extra, zsKi(h)] : 0,
+    f: Z.fin.map(F => [F.id, F.k, F.full ? 1 : 0, F.done ? 1 : 0, F.n, F.foes.map(T => [netIdOf(T.a), T.sum]), F.N, F.ki || 0]) };
 }
 NET_ME.push('zv');
 
@@ -231,7 +232,7 @@ function zsNum(A, s, big) {   // (a running number is made again in the same few
 
 // ---- the drawing side: what it saw last, and since when
 const ZSV = { c: 0, n: [0, 0, 0], h: [0, 0, 0], at: [0, 0, 0], pop: -1e9, win: -1, lock: 0, x: 0, y: 0, up: 0, id: 0, out: 0, last: 0, fin: new Map(), cover: [], prev: 0, warm: 0 };
-const zsWords = ['Z SPARK!', 'CRITICAL Z SPARK!', 'LAYER SPARK!'];
+const zsWords = ['Z SPARK!', 'CRITICAL Z SPARK!', 'LAYER SPARK!', 'KI SPARK!'];
 const zsStill = () => typeof SET !== 'undefined' && !!SET.motion, zsNums = () => typeof SET === 'undefined' || SET.nums;
 const zsCovers = f => ZSV.cover.some(a => Math.abs(f.x0 - a.x) < 14 && f.y0 < a.y && a.y - f.y0 < 150);   // (dmgDraw: plain numbers wait while a foe wears its Z DAMAGE)
 // 2026-12-28, the user: "to many number overlap the z": what the Z, its word and Z DAMAGE stand on (world px, made anew every frame, before
@@ -274,18 +275,18 @@ function zsDrawGauge(world, c, t, n, L, roof, still, now, dt) {
   const V = ZSV, a = c && c[5] ? zsFind(world, c[5]) : null; if (!zsNums()) { V.c = 0; return; }
   if (!c) { if (!V.c) return; V.out += dt; if (V.out > 160) { V.c = 0; return; } }   // (the chain is over: it is gone in a blink)
   else {
-    V.out = 0; if (c[0] !== V.c) Object.assign(V, { c: c[0], n: [0, 0, 0], h: [0, 0, 0], at: [0, 0, 0], win: -1, up: 0, x: c[6], y: c[7], hz: 0 }); V.full = c[10]; V.zs = c[11] || 1; V.over = c[12] || 0; V.extra = c[13] || 0;
+    V.out = 0; if (c[0] !== V.c) Object.assign(V, { c: c[0], n: [0, 0, 0], h: [0, 0, 0], at: [0, 0, 0], win: -1, up: 0, x: c[6], y: c[7], hz: 0 }); V.full = c[10]; V.zs = c[11] || 1; V.over = c[12] || 0; V.extra = c[13] || 0; V.ki = c[14] || 0;
     for (let i = 0; i < 3; i++) if (c[i + 1] !== V.n[i]) { if (c[i + 1] > V.n[i]) { V.at[i] = now; V.pop = now; } V.n[i] = c[i + 1]; }
     if (c[4] !== V.win) { V.win = c[4]; V.lock = now; } V.last = c[8];
     const sp = a && zsSpot(a, now), x = a ? sp.x : c[6], y = a ? sp.y : c[7]; const f = c[5] === V.id ? 1 : Math.min(1, dt / 90); V.id = f === 1 || Math.abs(x - V.x) < 3 ? c[5] : V.id; V.x += (x - V.x) * f; V.y += (y - V.y) * f;
   }
-  if (!(V.n[0] + V.n[1] + V.n[2])) return;
+  if (!(V.n[0] + V.n[1] + V.n[2])) return; L = zsPal(world.player, V.ki);
   const won = V.win >= 0, ez = Math.min(1, dt / 90), H = V.h; for (let i = 0; i < 3; i++) { const to = Math.min(1, V.n[i] / (V.full || ZSP.full)); H[i] += (to - H[i]) * ez; if (Math.abs(to - H[i]) < 0.01) H[i] = to; }
   // over the numbers that stand on this foe, never above the clock
   let y = V.y - 65, x = V.x; const over = roof + 13 - y; if (over > 0) { y += over; const at = (t.a * x + t.e) / ctx.canvas.width, h = world.player; if (!V.side) V.side = at > 0.6 ? -1 : at < 0.4 ? 1 : x < h.x ? -1 : 1; x += V.side * Math.min(50, over * 2.4); } else V.side = 0;
   const rk = [0, 1, 2].filter(i => H[i] > 0).sort((a, b) => (Math.abs(H[a] - H[b]) < 0.05 ? V.at[b] - V.at[a] : H[b] - H[a])), hi = won ? V.win : rk[0] || 0, low = [], A = zsArt(hi, L); let h = H[hi];
   if (!won) for (const i of rk.slice(1)) { h = Math.min(H[i], h - 0.07); if (h > 0) low.push([zsArt(i, L), h]); }
-  const kw = won ? V.win : V.last, word = won && V.extra ? `+${V.extra} CUTS` : zsWords[kw === 1 && over > 0 ? 0 : kw], wp = zsNum(zsArt(kw, L), word), ww = wp.width * n / t.a / 2;
+  const kw = won ? V.win : V.last, word = won && V.extra ? `+${V.extra} ${V.ki ? 'PUNCHES' : 'CUTS'}` : zsWords[kw === 1 && over > 0 ? 0 : kw === 2 && V.ki ? 3 : kw], wp = zsNum(zsArt(kw, L), word), ww = wp.width * n / t.a / 2;
   const back = won ? V.zs - 1 + (V.over > 0 ? 1 : 0) : 0, zx = back ? back * 7 + 2 : 0;   // (THE ENDLESS Z: the next ones stand behind the first, up and to the right)
   if (zsTaken(x, y, 24, 24) || zsTaken(x, y + 17, ww * 2, 11)) return;   // (the last chain's Z DAMAGE still stands here: the new Z waits, its counts show at the side)
   V.boxes.push([x - 13, y - 13, x + 13 + (won && hi === 2 ? 5 : 0) + zx, y + 13], [x - ww, y + 11, x + ww, y + 23]);
@@ -297,26 +298,28 @@ function zsDrawGauge(world, c, t, n, L, roof, still, now, dt) {
   const k = won ? V.win : V.last;
   dmgPut(t, wp, x, y + 17, n);   // (beside the numbers there is only room for the short word)
   // the cuts' pictures are made a few at a time while the Z fills, so the first cuts don't stutter
-  if (V.n[k] >= 4 && V.warm !== A) { let made = 0; for (let w = 0; w < ZS_WAYS && made < 2; w++) for (let f = 0; f < ZS_RUN && made < 2; f++) if (!A.cuts.has(w * 100 + f * 2)) { zsCut(A, hi, w, f, false); made++; } if (!made) { zsLast(A); if (hi === 2) zsBits(A, 1), zsBits(A, 2), zsBits(A, 3); V.warm = A; } }
+  if (V.ki) { if (V.n[k] >= 4 && V.warmKi !== A && kisWarm(A, hi, V.ki)) { V.warmKi = A; if (hi === 2) zsBits(A, 1), zsBits(A, 2), zsBits(A, 3); } }
+  else if (V.n[k] >= 4 && V.warm !== A) { let made = 0; for (let w = 0; w < ZS_WAYS && made < 2; w++) for (let f = 0; f < ZS_RUN && made < 2; f++) if (!A.cuts.has(w * 100 + f * 2)) { zsCut(A, hi, w, f, false); made++; } if (!made) { zsLast(A); if (hi === 2) zsBits(A, 1), zsBits(A, 2), zsBits(A, 3); V.warm = A; } }
 }
 function zsDrawFin(world, list, t, n, L, roof, still, now) {
   const V = ZSV, cover = [], hs = Math.max(1, Math.round(n / 2)), sx = x => Math.round(t.a * x + t.e), sy = y => Math.round(t.d * y + t.f);
   for (const id of V.fin.keys()) if (!list.some(f => f[0] === id)) V.fin.delete(id);
-  for (const [id, k, full, done, cuts, foes, N0] of list) {
+  for (const [id, k, full, done, cuts, foes, N0, ki] of list) {
     const NC = N0 || ZSP.cuts[k], per = NC / 3;
     let S = V.fin.get(id); if (!S) V.fin.set(id, S = { t0: now, n: 0, cuts: [], br: [], nAt: 0, z: 0 });
-    const A = zsArt(k, L), M = foes.map(([i, sum]) => ({ a: zsFind(world, i), sum })).filter(m => m.a); if (!M.length) continue; cover.push(...M.map(m => m.a));
+    const A = zsArt(k, zsPal(world.player, ki)), M = foes.map(([i, sum]) => ({ a: zsFind(world, i), sum })).filter(m => m.a); if (!M.length) continue; cover.push(...M.map(m => m.a));
     if (cuts > S.n) {   // new cuts: one on every foe for each (a crowd shares them out; at most 44 on the screen)
-      for (let i = Math.max(S.n, cuts - 6); i < cuts; i++) { const big = i % 10 === 9; M.forEach((m, j) => { if (still ? i % 4 : M.length > 4 && !big && (i + j) % 2) return; S.cuts.push({ t: now, a: m.a, x: rand(-14, 14), y: rand(-11, 11), w: Math.floor(rand(0, ZS_WAYS)), big }); }); }
+      for (let i = Math.max(S.n, cuts - 6); i < cuts; i++) { const big = i % 10 === 9; M.forEach((m, j) => { if (still ? i % 4 : ki ? (i + j) % (M.length > 4 ? 6 : 3) : M.length > 4 && !big && (i + j) % 2) return; S.cuts.push({ t: now, a: m.a, x: rand(-14, 14), y: rand(-11, 11), w: Math.floor(rand(0, ZS_WAYS)), big: ki ? false : big, star: ki && !((i + j) % 6) }); }); }
       if (S.cuts.length > 44) S.cuts.splice(0, S.cuts.length - 44);
       if (k === 2) for (let b = Math.floor(S.n / per + 0.001) + 1; b <= Math.min(3, Math.floor(cuts / per + 0.001)); b++) S.br.push({ t: now, i: 4 - b });
       if (cuts >= NC) S.nAt = now; S.n = cuts;
     }
     if (done && !S.z) S.z = now;
-    S.cuts = S.cuts.filter(c => now - c.t < ZSP.cut[c.big ? 1 : 0]);
-    for (const c of S.cuts) { const T = ZSP.cut[c.big ? 1 : 0], P = zsCut(A, k, c.w, Math.min(ZS_RUN - 1, Math.floor((now - c.t) / T * ZS_RUN)), c.big); ctx.drawImage(P.c, sx(c.a.x + c.x) + P.x * hs, sy(c.a.y - 14 - (c.a.z || 0) + c.y) + P.y * hs, P.c.width * hs, P.c.height * hs); }
+    if (ki) kisDraw(S, A, M, world.player, full, now, hs, sx, sy, k, ki, t, n, still);
+    else { S.cuts = S.cuts.filter(c => now - c.t < ZSP.cut[c.big ? 1 : 0]);
+    for (const c of S.cuts) { const T = ZSP.cut[c.big ? 1 : 0], P = zsCut(A, k, c.w, Math.min(ZS_RUN - 1, Math.floor((now - c.t) / T * ZS_RUN)), c.big); ctx.drawImage(P.c, sx(c.a.x + c.x) + P.x * hs, sy(c.a.y - 14 - (c.a.z || 0) + c.y) + P.y * hs, P.c.width * hs, P.c.height * hs); } }
     // the last three cuts draw a Z on each foe
-    if (full && S.nAt && !(S.z && now - S.z > 150)) {
+    if (full && !ki && S.nAt && !(S.z && now - S.z > 150)) {
       const q = now - S.nAt, P = zsLast(A); ctx.globalAlpha = S.z ? 1 - (now - S.z) / 150 : 1;
       for (const m of M) { const X = sx(m.a.x) - 88 * hs, Y = sy(m.a.y - (m.a.z || 0)) - 84 * hs; P.forEach((c, i) => { const f = clamp((q - i * 45) / 45, 0, 1); if (!f) return; const w = Math.round(176 * f), x0 = i === 1 ? 176 - w : 0; ctx.drawImage(c, x0, 0, w, 112, X + x0 * hs, Y, w * hs, 112 * hs); }); } ctx.globalAlpha = 1;
     }
@@ -340,6 +343,7 @@ function zsDrawFin(world, list, t, n, L, roof, still, now) {
       zsLetterPut(t, A, mx, zy, zn, 1, al, now, { gleam: S.z + 420, hot: e < 70 && !still }); ctx.globalAlpha = al; let pic = zsNum(A, String(m.sum), true), nw = nn; while (nw > 1 && pic.width * nw > 120 * t.a) nw--;
       dmgPut(t, pic, mx, y, nw); if (e > 150 || still) dmgPut(t, zsNum(A, 'Z DAMAGE'), mx, y + 12, up); ctx.globalAlpha = 1;
     });
+    if (ki && full) kisShout(S, A, M, world.player, now, t, n, still);
   }
   V.cover = cover;
 }
@@ -350,9 +354,9 @@ function zsBitsPut(t, A, S, x, y, n, now) {
 // under TOTAL DAMAGE (dmgfont.js): how many of each, and how much of the 2 s is left (null: no chain, its own clock counts)
 const zsLeft = a => (a.zv && a.zv.l >= 0 ? a.zv.l / ZSP.end : null);
 function zsSide(a, t, x, y, n, now) {
-  const c = a.zv && a.zv.c; DMG_SIDE.rows = 0; if (!c) return 0; const L = heroLayer(a); let w = 0;
+  const c = a.zv && a.zv.c; DMG_SIDE.rows = 0; if (!c) return 0; const L = zsPal(a, c[14]); let w = 0;
   const lead = c[4] >= 0 ? c[4] : [0, 1, 2].reduce((a, b) => (c[b + 1] > c[a + 1] ? b : a)), one = typeof TOUCH !== 'undefined' && TOUCH.on;   // (a phone: only the leading colour, the TALK button stands right under it)
-  for (let i = 0; i < 3; i++) if (c[i + 1] > 0 && (!one || i === lead)) { const P = zsNum(zsArt(i, L), (i > 1 ? 'LAYER SPARK x' : 'Z SPARK x') + c[i + 1]), e = performance.now() - ZSV.at[i]; dmgPut(t, P, x - P.width * n / t.a / 2 + 1, y, n); w = Math.max(w, P.width * n / t.a);
+  for (let i = 0; i < 3; i++) if (c[i + 1] > 0 && (!one || i === lead)) { const P = zsNum(zsArt(i, L), (i > 1 ? (c[14] ? 'KI SPARK x' : 'LAYER SPARK x') : 'Z SPARK x') + c[i + 1]), e = performance.now() - ZSV.at[i]; dmgPut(t, P, x - P.width * n / t.a / 2 + 1, y, n); w = Math.max(w, P.width * n / t.a);
     if (i > 1 && c[9] > 0) { const Q = zsNum(zsArt(2, L), `x4 ${c[9]}%`), pw = P.width * n / t.a, qw = Q.width * n / t.a; dmgPut(t, Q, x - pw - 5 - qw / 2, y, n); w = Math.max(w, pw + 5 + qw); }   // (the climbing x4 chance, left of its count)
     y += 12; DMG_SIDE.rows++; }
   return w;

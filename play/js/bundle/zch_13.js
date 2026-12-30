@@ -1933,19 +1933,19 @@ function drawLevelUp(game, w, cam, now) {
   }
   // LEVEL UP! on a ribbon, the letters dropping in one by one
   const str = 'LEVEL UP!', fsz = fontPx(24), parts = [...str].map(ch => ch === ' ' ? null : holeTitlePix(ch, fsz, LV_THEME, 3));
-  const sp = fsz * 0.42, widths = parts.map(P => P ? P.w : sp), tw = widths.reduce((s, v) => s + v + 1, 0), ty = cy + 2;
+  const sp = fsz * 0.42, widths = parts.map(P => P ? P.w : sp), lg = Math.max(1, (parts[0] && parts[0].gap) || 0), tw = widths.reduce((s, v) => s + v + lg, -lg), ty = cy + 2;
   const rk = Math.min(1, Math.max(0, (t - 150) / 400));
   drawTitleRibbon(cx, ty, tw + 80, fsz * 1.2 + 4, 2, LV_THEME, 1 - (1 - rk) * (1 - rk));
-  let lx = cx - tw / 2;
+  for (const top of [0, 1]) { let lx = cx - tw / 2;
   parts.forEach((P, i) => {
-    const wd = widths[i]; if (!P) { lx += wd + 1; return; }
+    const wd = widths[i]; if (!P) { lx += wd + lg; return; }
     const k = Math.min(1, Math.max(0, (t - 200 - i * 70) / 320)); if (k > 0) {
       const drop = (1 - easeBack(k)) * -26, s = 1 + 0.5 * (1 - k);
       ctx.save(); ctx.translate(lx + wd / 2, ty + drop + Math.sin(now / 180 + i * 0.7) * 0.8); ctx.scale(s, s);
-      ctx.drawImage(P.c, -P.w / 2 - P.pad, -P.y0, P.c.width / TEXT_RES, P.c.height / TEXT_RES); ctx.restore();
+      if (!top || P.front) ctx.drawImage(top ? P.front : P.c, -P.w / 2 - P.pad, -P.y0, P.c.width / TEXT_RES, P.c.height / TEXT_RES); ctx.restore();
     }
-    lx += wd + 1;
-  });
+    lx += wd + lg;   // (lg: room for each letter's own edge)
+  }); }
   if (t > 900) {   // a sheen across the letters
     const sw = ((t - 900) / 1300) % 1.6 - 0.3, x0 = cx - tw / 2 + sw * tw;
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.beginPath(); ctx.rect(cx - tw / 2, ty - fsz * 0.55, tw, fsz * 1.1); ctx.clip();
@@ -2016,10 +2016,22 @@ function holeAnnounce(game, w, c, grown) {
 // The black hole's title, forged: a soft glow in the tier's colour, letters extruded into depth, a thick dark edge with
 // a coloured rim, and a metal fill (light top, a dark band, a bright horizon line, a deep bottom). Cached per name.
 const HOLE_PIX = new Map();
+// (2026-12-30: in the damage numbers' letters, pixTitle in dmgfont.js, over the glow and with the dark depth under them)
+function holeTitleArt(str, px, H, T) {
+  const M = H.metal, P = pixTitle(str, px / 1.1, [M[0], M[1], M[2]], M[4]); if (!P) return null;
+  const D = ptPic(ptSay(str), { bands: [H.edge], edge: H.edge }), n = P.n, S = TEXT_RES, m = Math.ceil(px * S * 0.4), d = n, c = document.createElement('canvas'); c.width = P.c.width + m * 2; c.height = P.c.height + m * 2 + d;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.save(); g.shadowColor = H.acc; g.shadowBlur = m * 0.8; g.drawImage(P.c, m, m); g.restore();
+  for (let i = d; i > 0; i -= n) g.drawImage(D, m, m + i, P.c.width, P.c.height); g.drawImage(P.c, m, m);
+  // (front: the letters without their black ring. Letters drawn one by one put every c down first, then every front, so none covers its neighbour)
+  const front = document.createElement('canvas'); front.width = c.width; front.height = c.height;
+  { const q = document.createElement('canvas'); q.width = P.im.width; q.height = P.im.height; const k = q.getContext('2d', { willReadFrequently: true }); k.drawImage(P.im, 0, 0); const I = k.getImageData(0, 0, q.width, q.height), a = I.data; for (let i = 0; i < a.length; i += 4) if (!a[i] && !a[i + 1] && !a[i + 2]) a[i + 3] = 0; k.putImageData(I, 0, 0); const f = front.getContext('2d'); f.imageSmoothingEnabled = false; f.drawImage(q, m, m, P.c.width, P.c.height); }
+  return { c, front, w: P.w, h: c.height / S, pad: P.pad + m / S, y0: (m + P.c.height / 2) / S, gap: 2 * n / S };
+}
 function holeTitlePix(str, px, H, T) {
   const key = `${str}|${px}|${T}|${H.acc}`;
   let P = HOLE_PIX.get(key); if (P) return P;
   if (HOLE_PIX.size > 60) HOLE_PIX.clear();
+  { const p2 = holeTitleArt(str, px, H, T); if (p2) { HOLE_PIX.set(key, p2); return p2; } }
   const S = TEXT_RES, fp = px * S, c = document.createElement('canvas'), g = c.getContext('2d'), font = `900 ${fp}px ${FONT}`, sp = fp * 0.07;
   g.font = font; if ('letterSpacing' in g) g.letterSpacing = `${sp}px`;
   const tw = g.measureText(str).width, pad = Math.ceil(fp * 0.55), depth = Math.round((1.5 + T * 0.7) * S);
@@ -2300,8 +2312,9 @@ function drawHoleBanner(game, now) {
   if (T >= 4) {   // split-colour ghosts either side
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a * 0.6;
     const o = 1.5 + Math.sin(now / 60) * 1.2;
-    drawPix(pixText(B.name, fsz, 900, ['#ff60c0', '#ff2090', '#a00060'], null), -o, 0, 'center');
-    drawPix(pixText(B.name, fsz, 900, ['#60ffff', '#20d0ff', '#0060a0'], null), o, 0, 'center');
+    const gh = (C, E) => pixTitle(B.name, fsz / 1.1, C, E) || pixText(B.name, fsz, 900, C, null);
+    drawPix(gh(['#ff60c0', '#ff2090', '#a00060'], '#a00060'), -o, 0, 'center');
+    drawPix(gh(['#60ffff', '#20d0ff', '#0060a0'], '#0060a0'), o, 0, 'center');
     ctx.restore();
   }
   ctx.drawImage(P.c, -P.w / 2 - P.pad, -P.y0, P.c.width / TEXT_RES, P.c.height / TEXT_RES);
@@ -2341,7 +2354,7 @@ function drawBanner(game, now, dt) {
     g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, 'rgba(30,18,10,0.42)'); g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g; ctx.fillRect(0, VH / 2 - 50, VW, 90);
     const rise = (1 - Math.min(1, B.t / 700)) * 10;
-    text(`CHAPTER ${B.ch}`, VW / 2, VH / 2 - 36 + rise, '#e8d2a0', 9);
+    headText(`CHAPTER ${B.ch}`, VW / 2, VH / 2 - 36 + rise, '#e8d2a0', 9);
     goldTitle(B.title.toUpperCase(), VW / 2, VH / 2 - 14 + rise, 20, now);
     ctx.strokeStyle = 'rgba(232,180,90,0.8)'; ctx.lineWidth = 0.8;
     const lw = 120 * Math.min(1, B.t / 900);
@@ -2354,11 +2367,11 @@ function drawBanner(game, now, dt) {
     ctx.save(); ctx.globalAlpha = k;
     // (below the clock and the message pills, so nothing overlaps; 2026-12-03: lower still when the rows under the clock's
     // banner, daynight.js HUD_TOP, reach down this far, leaving room for one message pill)
-    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 27 : 0), w = Math.max(160, textW(B.sub, 7) + 40);
+    const y = Math.max(104, typeof hudTopOn === 'function' && hudTopOn() ? Math.round(HUD_TOP.y) + 27 : 0), w = Math.max(160, textW(B.sub, 7) + 40, goldTextW(B.title.toUpperCase(), 12) + 60);
     const g = ctx.createLinearGradient(VW / 2 - w / 2, 0, VW / 2 + w / 2, 0);
     g.addColorStop(0, 'rgba(46,28,18,0)'); g.addColorStop(0.2, 'rgba(46,28,18,0.7)'); g.addColorStop(0.8, 'rgba(46,28,18,0.7)'); g.addColorStop(1, 'rgba(46,28,18,0)');   // (warm cocoa, like the message pills)
     ctx.fillStyle = g; ctx.fillRect(VW / 2 - w / 2, y - 14, w, B.discovered ? 41 : 32);
-    text(B.title, VW / 2, y - 3, '#ffe9a8', 12);
+    goldTitle(B.title.toUpperCase(), VW / 2, y - 3, 12, now);
     text(B.sub, VW / 2, y + 10, '#e0d8c8', 7);
     if (B.discovered) text('✦ discovered ✦', VW / 2, y + 20, '#ffd23f', 7);   // (its own line: it used to sit on long names)
     ctx.restore();
@@ -2692,7 +2705,7 @@ function drawJourneyMenu(game, m, now) {
       dots.push({ x, y, name: seen ? areaName(R) : 'Not visited yet' });
       if (cur) { text('YOU', x, y + 12, '#ffffff', 7); occ.push([x - 9, y + 8.5, x + 9, y + 15.5]); ctx.strokeStyle = `rgba(255,255,255,${pulse})`; ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke(); }
       else if (seen) names.push({ nm: areaName(R), x, y, i, pri: haven || (goal && goal === R) ? 0 : 1 });
-      else text('?', x, y + 0.5, '#8a6a44', 7);
+      else { text('?', x, y + 0.5, '#8a6a44', 7); occ.push([x - 5, y - 5, x + 5, y + 5]); }
       // markers go on in a second pass, over everything else
       const S = stones.find(q => q.z === zi && q.k === i);
       if (S) occ.push([x - 14, y - 18, x + 14, y - 6]);
@@ -2749,7 +2762,7 @@ function drawJourneyMenu(game, m, now) {
   if (trialsOpen(pr)) { const B = TRIAL_MAP_BTN; ctx.fillStyle = '#7a5a14'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill(); text('☀ Trials (T)', B.x + B.w / 2, B.y + 9, '#ffe9a8', 8); }
   ctx.fillStyle = 'rgba(20,12,30,0.85)'; rrect(ctx, 40, VH - 31, VW - 80, 27, 5); ctx.fill();
   text('◆ travel point   ✿ goddess shrine   ★ next story goal   ? not visited yet   ·   point at or tap a dot for its name', VW / 2, VH - 24, '#d8ccb0', 7);
-  text(`Playtime ${fmtPlay(pr.playMs || 0)} (today ${fmtShort(playTodayMs(pr))})   ·   Landmarks ${Object.keys(pr.landmarks || {}).length}${w && w.landmarks ? '/' + w.landmarks.length : ''}   ·   Fall in battle and you wake at home in Hearthvale   ·   M / Esc: close`, VW / 2, VH - 12, '#d8ccb0', 7);
+  textIn(VW - 48, `Playtime ${fmtPlay(pr.playMs || 0)} (today ${fmtShort(playTodayMs(pr))})   ·   Landmarks ${Object.keys(pr.landmarks || {}).length}${w && w.landmarks ? '/' + w.landmarks.length : ''}   ·   Fall in battle and you wake at home in Hearthvale   ·   M / Esc: close`, VW / 2, VH - 12, '#d8ccb0', 7);
   // the dot under the pointer (or the last one tapped) shows its name, ringed in gold
   const pick = jmapDotAt(m, mouse.x, mouse.y) || m.pick;
   if (pick) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(pick.x, pick.y, 7.5, 0, 7); ctx.stroke(); jmapTag(pick.name, pick.x, pick.y + 14, '#ffffff'); }

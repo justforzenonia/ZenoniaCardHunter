@@ -305,7 +305,7 @@ const pstyleY = r => 96 + r * 30;
 function drawPartnerStyle(game, m, now) {
   const P = partnerOf(game.profile); if (!P) return;
   ctx.fillStyle = 'rgba(6,6,14,0.9)'; ctx.fillRect(0, 0, VW, VH);
-  text('PARTNER COLOURS', VW / 2, 30, HERO_P.col, 16);
+  headText('PARTNER COLOURS', VW / 2, 30, HERO_P.col, 16);
   panel(30, 56, 260, 270, '#5a8ab0');
   const bins = pstyleBins(P), paint = pstylePaint(P, m.vals);
   if (m.row < bins.length && (now % CUSTOM_GLINT.every) < CUSTOM_GLINT.ms) paint[bins[m.row].bin] = 'glint';   // (what the row paints glints, as on the hero)

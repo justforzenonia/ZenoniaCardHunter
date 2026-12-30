@@ -91,13 +91,13 @@ function drawTrialsMenu(game, m, now) {
   text(`TRIAL ${S.tier}`, 164, 72, '#ffd23f', 11);
   text(`Guardians ×${Math.round(Math.pow(TRIAL.hpStep, S.tier - 1) * 100) / 100} HP   ·   ×${Math.round(Math.pow(TRIAL.atkStep, S.tier - 1) * 100) / 100} attack`, 164, 86, '#9a917c', 7);
   GUARDIAN_KITS.forEach((k, z) => {
-    const y = 110 + z * 34, done = S.done[z];
+    const y = 106 + z * 30, done = S.done[z];   // (30 a row: the desert's guardian made five, and the Sovereign was written over it)
     text(done ? '✔' : '☠', 38, y, done ? '#8fffd0' : '#ff8a8a', 9);
     text(KITS[k].name, 52, y - 5, KITS[k].col, 8, 'left');
-    text(`${ZONES[z].name} — the seal bridge`, 52, y + 6, '#9a917c', 6.5, 'left');
+    text(`${ZONES[z].name} — ${z < 4 ? 'the seal bridge' : 'extra Sigils'}`, 52, y + 6, '#9a917c', 6.5, 'left');
     text(done ? `+2 Sigils again` : `+${trialSigils(S.tier, false, true)} Sigils`, 296, y, done ? '#9a917c' : '#ffe08a', 7, 'right');
   });
-  const y = 110 + 4 * 34, open = n >= 4;
+  const y = 106 + GUARDIAN_KITS.length * 30, open = n >= 4;
   text(open ? '☀' : '✖', 38, y, open ? '#ffd23f' : '#5a5468', 9);
   text('The Sun Sovereign', 52, y - 5, open ? '#ffd23f' : '#6a6478', 8, 'left');
   text(open ? 'Waiting in the Sun Temple' : `Rises when all four fall (${n}/4)`, 52, y + 6, '#9a917c', 6.5, 'left');
@@ -1802,7 +1802,7 @@ function drawPaytable(now) {
   RANKS.forEach((_, i) => {
     const t = RANKS.length - 1 - i, y = T.y + T.top + i * T.row, top = t === 9, col = t === 9 ? rankColor(9, now) : rankSolid(t);   // (the best at the top)
     if (i === lit || top) { ctx.fillStyle = top ? `rgba(255,210,63,${0.2 + 0.14 * Math.sin(now / 120)})` : 'rgba(255,255,255,0.08)'; ctx.fillRect(T.x + 6, y - 9, T.w - 12, 18); }
-    text(RANKS[t], T.x + 12, y, col, 8.5, 'left'); text(pachiTitle(t)[1], T.x + T.w / 2 - 5, y, top ? '#ffe08a' : '#a89878', 8); text(`${GACHA_RATES[t]}%`, T.x + T.w - 10, y, '#e8e2cf', 8, 'right');
+    text(RANKS[t], T.x + 12, y, col, 8.5, 'left'); textIn(T.w - 78, pachiTitle(t)[1], T.x + T.w / 2 - 1, y, top ? '#ffe08a' : '#a89878', 8); text(`${GACHA_RATES[t]}%`, T.x + T.w - 10, y, '#e8e2cf', 8, 'right');
   });
   text(`x10: one ${RANKS[GACHA_FLOOR.tier]}+ sure`, T.x + T.w / 2, T.y + T.h - 9, '#ffd27a', 6.5);   // (the x10 floor: gacha.js)
 }
@@ -3574,8 +3574,8 @@ function panelMenu(m, spec, now) {
     if (r.card) monsterPreview(r.card.sp, ix - 9, iy - 9, 18, 18, r.card.tier, now);
     else if (r.draw) r.draw(ix, iy);
     else if (r.icon != null) iconCentered('items', r.icon, ix, iy, 17);
-    text(r.name, PM.x + 44, iy - (r.sub ? 4 : 0), r.col || '#f4ecd8', 8, 'left');
-    if (r.sub) text(r.sub, PM.x + 44, iy + 6, '#bcae94', 6, 'left');
+    textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.name, PM.x + 44, iy - (r.sub ? 4 : 0), r.col || '#f4ecd8', 8, 'left');
+    if (r.sub) textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.sub, PM.x + 44, iy + 6, '#bcae94', 6, 'left');
     if (r.right) text(r.right, PM.x + PM.w - 22, iy, r.rightCol || '#ffd23f', 8, 'right');
     ctx.restore();
   }
@@ -4364,7 +4364,7 @@ function cstTile(pr, side, st, x, y, now, sel, ticked) {
     const why = cstWhy(pr, st.c);
     ctx.fillStyle = 'rgba(12,8,4,0.42)'; rrect(ctx, x, y, w, h, 3); ctx.fill();
     ctx.fillStyle = 'rgba(14,9,5,0.92)'; ctx.fillRect(x + 1, y + h - 13, w - 2, 10);
-    text(why, x + w / 2, y + h - 7.6, why === 'LOCKED' ? '#ffd27a' : why === 'IN USE' ? '#e8dcc0' : '#8fffd0', fitSize(why, w - 3, 7, 6));
+    textIn(w - 3, why, x + w / 2, y + h - 7.6, why === 'LOCKED' ? '#ffd27a' : why === 'IN USE' ? '#e8dcc0' : '#8fffd0', fitSize(why, w - 3, 7, 6));
   }
   if (ticked) {
     ctx.strokeStyle = '#8fffd0'; ctx.lineWidth = 1.4; rrect(ctx, x - 1, y - 1, w + 2, h + 2, 4); ctx.stroke();
@@ -4453,7 +4453,7 @@ function cstDraw(game, m, now) {
     ctx.save(); if (b.off) ctx.globalAlpha = 0.5;
     ctx.fillStyle = armed ? 'rgba(110,40,40,0.95)' : hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, b.x, b.y, b.w, b.h, 5); ctx.fill();
     ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
-    text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', fitSize(b.label, b.w - 8, 7.5, 7));
+    textIn(b.w - 6, b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', fitSize(b.label, b.w - 8, 7.5, 7));
     ctx.restore();
   }
   text(m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear'

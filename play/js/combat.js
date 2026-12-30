@@ -172,7 +172,7 @@ function floatText(world, x, y, str, col = '#fff', size = 10) {
   }
   if (!num) {   // word labels (+9 G, RESTED +16, ELITE!) that land on one spot line up one above the other instead of overlapping
     const near = world.floats.filter(f => !f.num && f.t < 600 && Math.abs(f.x0 - x0) < 34).map(f => ({ y: f.y - f.t * 0.035, s: f.size })).sort((a, b) => b.y - a.y);
-    for (const f of near) { const gap = (f.s + size) / 2 + 2; if (Math.abs(f.y - y) < gap) y = f.y - gap; }
+    for (const f of near) { const gap = Math.max((f.s + size) / 2 + 2, typeof DSAY !== 'undefined' ? DSAY.gap : 0); if (Math.abs(f.y - y) < gap) y = f.y - gap; }
   }
   world.floats.push({ x: x + (num ? rand(-4, 4) : 0), y, x0, y0, str, col, size, t: 0, num, vx: rand(-14, 14) });
 }

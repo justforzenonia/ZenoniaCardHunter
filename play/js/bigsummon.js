@@ -184,7 +184,7 @@ function drawSoulPlate(pr, m, now) {
   const ask = m.meltAsk && now - m.meltAsk < 4000;
   for (const [k, on, label] of [['melt', true, ask ? (Math.floor(now / 300) % 2 ? 'AGAIN?' : 'MELT?') : 'MELT (M)'], ['coin', (pr.souls || 0) >= SOUL.coin, `COIN ${SOUL.coin}✦`]]) {
     const B = SOUL_BTN[k]; cabDome(B.cx, B.cy, 13, 9, B.col, on, on && overBox(B), now);
-    text(label, B.cx, B.cy + 18, on ? '#ffffff' : '#9a8aa8', 7);
+    textIn(Math.abs(SOUL_BTN.coin.cx - SOUL_BTN.melt.cx) - 3, label, B.cx, B.cy + 18, on ? '#ffffff' : '#9a8aa8', 7);
   }
 }
 

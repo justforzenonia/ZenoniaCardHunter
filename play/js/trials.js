@@ -88,13 +88,13 @@ function drawTrialsMenu(game, m, now) {
   text(`TRIAL ${S.tier}`, 164, 72, '#ffd23f', 11);
   text(`Guardians ×${Math.round(Math.pow(TRIAL.hpStep, S.tier - 1) * 100) / 100} HP   ·   ×${Math.round(Math.pow(TRIAL.atkStep, S.tier - 1) * 100) / 100} attack`, 164, 86, '#9a917c', 7);
   GUARDIAN_KITS.forEach((k, z) => {
-    const y = 110 + z * 34, done = S.done[z];
+    const y = 106 + z * 30, done = S.done[z];   // (30 a row: the desert's guardian made five, and the Sovereign was written over it)
     text(done ? '✔' : '☠', 38, y, done ? '#8fffd0' : '#ff8a8a', 9);
     text(KITS[k].name, 52, y - 5, KITS[k].col, 8, 'left');
-    text(`${ZONES[z].name} — the seal bridge`, 52, y + 6, '#9a917c', 6.5, 'left');
+    text(`${ZONES[z].name} — ${z < 4 ? 'the seal bridge' : 'extra Sigils'}`, 52, y + 6, '#9a917c', 6.5, 'left');
     text(done ? `+2 Sigils again` : `+${trialSigils(S.tier, false, true)} Sigils`, 296, y, done ? '#9a917c' : '#ffe08a', 7, 'right');
   });
-  const y = 110 + 4 * 34, open = n >= 4;
+  const y = 106 + GUARDIAN_KITS.length * 30, open = n >= 4;
   text(open ? '☀' : '✖', 38, y, open ? '#ffd23f' : '#5a5468', 9);
   text('The Sun Sovereign', 52, y - 5, open ? '#ffd23f' : '#6a6478', 8, 'left');
   text(open ? 'Waiting in the Sun Temple' : `Rises when all four fall (${n}/4)`, 52, y + 6, '#9a917c', 6.5, 'left');

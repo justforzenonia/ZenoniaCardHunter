@@ -140,8 +140,7 @@ function drawHubNews(game, now) {
     text(s, bx + w / 2, by + 5.8, '#ffffff', 7);
   }
   // (the label's backing fits its words, so NEWS, RANKING and MAIL never run into each other: 2026-12-13)
-  { const lw = textW('NEWS (N)', 7.5) + 8; ctx.fillStyle = 'rgba(8,6,16,0.8)'; rrect(ctx, S.x - lw / 2, S.y + S.r + 3, lw, 11, 4); ctx.fill(); }
-  text('NEWS (N)', S.x, S.y + S.r + 8.8, n > 0 ? '#ffe9a8' : '#ffffff', 7.5);
+  hubTag('NEWS (N)', S.x, S.y + S.r + 8.8, n > 0 ? '#ffe9a8' : '#ffffff', 58);   // (mail.js)
 }
 { const dh = drawHub; drawHub = (game, m, now) => { dh(game, m, now); if (game.profile) drawHubNews(game, now); };
   const uh = updateHub; updateHub = (game, m, dt) => {

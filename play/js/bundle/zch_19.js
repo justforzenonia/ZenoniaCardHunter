@@ -123,7 +123,8 @@ function dmgStack(world, f) {
 function dmgDraw(f, t, busy = 0) {   // (busy: how many numbers are up, world.js)
   const s = f.str; if (typeof s !== 'string') return false;
   const word = s === '~DAMAGE', miss = s === 'MISS' && DMG_ART.miss && !(typeof I18N !== 'undefined' && I18N.lang && I18N.lang !== 'en'), lost = !f.num && /^-\d+$/.test(s);
-  if (!word && !miss && !lost && !(f.num && /^\d+!?$/.test(s))) return false;
+  if (!f.num && !word && !miss && !lost) { const say = dmgSay(f); return say ? dmgSayDraw(f, say, t) : false; }   // (PARRY!, +10 G: the fight words, below)
+  if (!word && !miss && !lost && !/^\d+!?$/.test(s)) return false;
   if ((f.num || word) && typeof zsCovers === 'function' && zsCovers(f)) return true;
   const onZ = typeof zsOnZ === 'function' && zsOnZ(f); if (onZ && (word || (f.num && f.lift > 4))) return true;   // (under a filling Z only the newest hit shows, zspark.js)
   if (f.gone || (word && !DMGF.say)) return true;
@@ -236,6 +237,66 @@ function comboBestTick() {
   else if (g.comboNew === pr) { g.comboNew = null; if (g.save) g.save(); }
 }
 setInterval(() => { try { comboBestTick(); } catch (e) {} }, 500);
+
+// THE FIGHT WORDS (2026-12-30, the user: "make evey font thats like te payback into the same font as the numbers"): every short word and gain over
+// a head (PAYBACK!, PARRY!, BROKEN!, SLOWED, +10 G) in the numbers' own pixels, in the colour it always had. A sentence ("Not enough MP") stays in the
+// round font, which reads better in small letters; so does a word in a language with letters this font does not have.
+Object.assign(DMG_THIN, { '¡': '##|##|..|##|##|##|##|##|##', "B": '#####.|######|##..##|##..##|#####.|##..##|##..##|######|#####.', "F": '######|######|##....|##....|#####.|#####.|##....|##....|##....', "H": '##..##|##..##|##..##|######|######|##..##|##..##|##..##|##..##', "J": '....##|....##|....##|....##|....##|....##|##..##|######|.####.', "Q": '.####.|######|##..##|##..##|##..##|##..##|##.###|######|.###.#', "V": '##..##|##..##|##..##|##..##|##..##|##..##|.####.|.####.|..##..', "X": '##..##|##..##|.####.|.####.|..##..|.####.|.####.|##..##|##..##', "'": '##|##|##|..|..|..|..|..|..', ".": '..|..|..|..|..|..|..|##|##', ":": '..|..|##|##|..|##|##|..|..', "·": '..|..|..|##|##|##|..|..|..', "-": '....|....|....|####|####|....|....|....|....', "?": '.####.|######|##..##|...##.|..##..|..##..|......|..##..|..##..', "/": '...##|...##|..##.|..##.|.###.|.##..|.##..|##...|##...', "♥": '.......|.##.##.|#######|#######|#######|.#####.|..###..|...#...|.......' });
+const DSAY = { max: 24, wide: 130, gap: 14, paint: { '#ffffff': DMG_SILVER, '#fff': DMG_SILVER, '#aaa': DMG_SILVER } };   // (letters at most; world px at most; one above the other by at least this. As big as the numbers: smaller was hard to read on a phone)
+function dmgSay(f) {
+  if (f.sayOf === f.str) return f.say; f.sayOf = f.str; f.say = null; let s = f.str; if (s[0] === '~' || s === 'PAYBACK!') return null;
+  if (typeof tr === 'function') s = tr(s);
+  s = ptClean(s).replace(/\u2665\uFE0F?/g, '♥');
+  if (s.length > DSAY.max || !(/^[+-]\s?\d/.test(s) || (/^[^\s]+!$/.test(s) && s.length > 2) || !/[a-wyz]/.test(s))) return null;
+  s = s.toUpperCase().replace(/X(?=\d)/g, 'x'); if (!/[A-Z0-9♥]/.test(s)) return null;
+  if (!ptCan(s)) return null;
+  return f.say = s;
+}
+function dmgSayDraw(f, s, t) {
+  const im = ptPic(s, DSAY.paint[f.col] || dmgPaint(f.col)); let n = Math.max(1, Math.round(t.a)); while (n > 1 && im.width * n > DSAY.wide * t.a) n--;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; ctx.globalAlpha = Math.max(0, Math.min(1, (800 - f.t) / 200));
+  dmgPut(t, im, f.x, f.y - f.t * 0.035, n); ctx.restore(); return true;
+}
+
+// THE BIG TITLES (2026-12-30, the user: "also all the font like twiligt groove"): the gold headings (zone names, menu titles, VICTORY, LEVEL UP!, a
+// black hole's name) in the same letters. pixTitle gives a finished label shaped like pixText's (core.js), so drawPix draws it. It gives null, and the
+// round font is used, for small letters (a player's name), Japanese and Vietnamese, and sizes under 7.
+for (const [k, v] of Object.entries({ '(': '..##|.###|.##.|##..|##..|##..|.##.|.###|..##', ')': '##..|###.|.##.|..##|..##|..##|.##.|###.|##..', '&': '.###..|##.##.|##.##.|.###..|.###..|##.###|##..##|######|.###.#', '"': '##.##|##.##|##.##|.....|.....|.....|.....|.....|.....', ',': '...|...|...|...|...|...|.##|.##|##.', '¿': '..##..|..##..|......|..##..|..##..|.##...|##..##|######|.####.' })) if (!DMG_THIN[k]) DMG_THIN[k] = v;
+// accented letters: the plain letter with three rows over it for the accent and two under it for the cedilla
+const PT_MARK = { '\u0300': ['##..', '.##.'], '\u0301': ['..##', '.##.'], '\u0302': ['.##.', '#..#'], '\u0303': ['.#.#', '#.#.'], '\u0308': ['#..#', '#..#'], '\u0327': ['..##', '.##.'] };
+const PT_TALL = {}, PT_SAY = new Map(), PT_PIC = new Map();
+function ptGlyph(c) {   // the letter on 14 rows, or null when this font can't write it
+  if (c in PT_TALL) return PT_TALL[c]; const [b, m, more] = [...c.normalize('NFD')], g = DMG_THIN[b], M = m && PT_MARK[m]; if (!g || more || (m && !M)) return (PT_TALL[c] = null);
+  const R = g.split('|'), w = R[0].length, e = '.'.repeat(w), low = m === '\u0327', put = r => { const l = Math.max(0, (w - 4) >> 1); return w < 4 ? (r + e).slice(r.startsWith('..') ? 1 : 0).slice(0, w) : '.'.repeat(l) + r + '.'.repeat(w - 4 - l); };
+  return (PT_TALL[c] = [...(M && !low ? [...M.map(put), e] : [e, e, e]), ...R, ...(low ? M.map(put) : [e, e])].join('|'));
+}
+const ptLang = () => !(typeof I18N !== 'undefined' && (I18N.lang === 'ja' || I18N.lang === 'vi'));
+const ptPlain = s => [...s].every(c => c in DMG_THIN);
+function ptCan(s) { return ptLang() && [...s].every(c => c in DMG_THIN || ptGlyph(c)); }
+function ptPic(s, paint) { if (ptPlain(s)) return dmgPic(s, paint, true, false); for (const c of s) ptGlyph(c); return dmgPic(s, paint, false, PT_TALL); }   // (every letter of the word on the tall grid)
+const ptClean = s => s.normalize('NFC').trim().replace(/×/g, 'x').replace(/[−—–]/g, '-').replace(/[’‘]/g, "'").replace(/[“”«»]/g, '"').replace(/…/g, '...').replace(/Œ/g, 'OE').replace(/ß/g, 'SS').replace(/\s+/g, ' ');
+function ptSay(str) {
+  const k = (typeof I18N !== 'undefined' ? I18N.lang + (I18N.dict ? 1 : 0) : '') + '|' + str, had = PT_SAY.get(k); if (had !== undefined) return had; if (PT_SAY.size > 600) PT_SAY.clear();
+  let s = ptClean(typeof tr === 'function' ? tr(str) : str); if (!s || /\p{Ll}/u.test(s.replace(/x(?=\s?\d)/g, '')) || !ptCan(s)) s = null; PT_SAY.set(k, s); return s;
+}
+// how big: whole screen pixels per art pixel, the capitals as tall as the round font's were, never much wider than its words
+function ptFit(str, size) {
+  str = String(str); const s = size >= 7 ? ptSay(str) : null; if (!s) return null;
+  const px = typeof setTextPx === 'function' ? setTextPx(fontPx(size)) : fontPx(size), W = [...s].reduce((n, c) => n + DMG_THIN[ptPlain(c) ? c : c.normalize('NFD')[0]].indexOf('|') + 1, -1), room = textW(str, size) * 1.15 * TEXT_RES;
+  let n = Math.max(1, Math.round(px * 0.72 * TEXT_RES / 9)); while (n > 1 && W * n > room) n--; return { s, n, w: W * n / TEXT_RES };
+}
+const ptHex = c => '#' + c.map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+function ptPaint(cols, edge) {
+  const [a, b, c] = cols.map(x => cssRgba(x).slice(0, 3)), mid = (p, q) => p.map((v, i) => (v + q[i]) / 2); return { bands: [a, mid(a, b), b, b, mid(b, c), c].map(ptHex), edge };
+}
+function pixTitle(str, size, cols, edge) {
+  const F = ptFit(str, size); if (!F) return null; const key = F.s + '|' + F.n + '|' + (cols.k || cols.join('/')) + edge, had = PT_PIC.get(key); if (had) return had;
+  if (PT_PIC.size > 160) PT_PIC.clear();
+  const im = ptPic(F.s, ptPaint(cols, edge)), c = document.createElement('canvas'), n = F.n; c.width = im.width * n; c.height = im.height * n; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(im, 0, 0, c.width, c.height);
+  const P = { c, w: F.w, pad: 2 * n / TEXT_RES, h: c.height / TEXT_RES, n, im }; PT_PIC.set(key, P); return P;
+}
+// a heading in any one colour (the plain look beside a chosen gold one)
+function headText(str, x, y, col, size, align = 'center') { const P = pixTitle(str, size, shadeOf(col), '#1c1008'); if (P) drawPix(P, x, y, align); else text(str, x, y, col, size, align); }
 
 ;
 // ==== js/hitfeel.js ====

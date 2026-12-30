@@ -2,6 +2,28 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230074027",
+   "items": [
+    {
+     "kind": "new",
+     "text": "KI SPARK: in Ki form your sparks end in a rush of air cannon punches and an ORA ORA ORA shout instead of slashes, orange like your Ki and blue after a Ki Surge"
+    },
+    {
+     "kind": "changed",
+     "text": "PAYBACK!, PARRY!, BROKEN! and the other fight words now use the same pixel letters as the damage numbers"
+    },
+    {
+     "kind": "changed",
+     "text": "Zone names, menu headings, LEVEL UP! and other big titles use the same pixel letters too"
+    },
+    {
+     "kind": "fixed",
+     "text": "Words that touched or ran over each other now have their own room, in every language"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230072734",
    "items": [
     {

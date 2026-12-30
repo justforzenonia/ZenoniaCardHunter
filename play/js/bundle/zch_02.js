@@ -525,6 +525,11 @@ function text(str, x, y, col = '#fff', size = 10, align = 'center', bold = true)
   M.px = PIX.size;
   drawPix(P, x, y, align);
 }
+// text() squeezed into its own room (2026-12-30): a long word or translation is drawn narrower, never over its neighbour
+function textIn(room, str, x, y, col, size, align = 'center', bold = true) {
+  const w = textW(str, size, bold); if (w <= room) return text(str, x, y, col, size, align, bold);
+  ctx.save(); ctx.translate(x, y); ctx.scale(Math.max(0.5, room / w), 1); text(str, 0, 0, col, size, align, bold); ctx.restore();
+}
 function textW(str, size = 10, bold = true) {
   if (typeof tr === 'function') str = tr(str);
   const px = fontPx(size), key = (bold ? 'b' : 'r') + px + FONT.length + '|' + str, hit = TEXTW_MEMO.get(key); if (hit !== undefined) return hit;
@@ -999,6 +1004,15 @@ const SFX = (() => {
       if (play(last ? 'swing2' : pick(['swing1', 'swing3']), last ? 0.44 : 0.27, last ? 0.02 : 0.09, last ? 0.9 : 1.15)) return;
       const v = rand(0.9, 1.1);
       noise(last ? 0.26 : 0.1, 'bandpass', (last ? 2000 : 3100) * v, (last ? 380 : 800) * v, last ? 0.46 : 0.24, 0.9);
+    },
+    // KI SPARK's punches (2026-12-29): the start of the original first hit only, before anything in it has a pitch (measured: the first
+    // 0.15 s hold none), over a soft low thump; a deeper, longer one for the last fist
+    zpunch(last) {
+      if (!ok(last ? 'zpunchl' : 'zpunch', 70)) return;
+      const v = rand(0.92, 1.08), t = ac.currentTime;
+      tone('sine', (last ? 120 : 165) * v, (last ? 38 : 60) * v, last ? 0.3 : 0.1, last ? 0.5 : 0.2);
+      if (wav.hit1) { const s = ac.createBufferSource(), g = ac.createGain(), d = last ? 0.15 : 0.09; s.buffer = wav.hit1; s.playbackRate.value = (last ? 0.85 : 1.1) * v; g.gain.setValueAtTime(last ? 0.62 : 0.36, t); g.gain.setTargetAtTime(0.0001, t + d * 0.6, d * 0.2); s.connect(g); g.connect(master); s.start(t); s.stop(t + d + 0.05); return; }
+      noise(last ? 0.12 : 0.05, 'bandpass', 1300 * v, 360 * v, last ? 0.5 : 0.3, 1.2);
     },
     // a golden enemy steps in (towermix.js): four soft music-box notes
     golden() { if (ok('golden', 1500)) box([659, 784, 988, 1319], 0.15, 0.05, 1.1); },

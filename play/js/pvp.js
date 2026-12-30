@@ -103,14 +103,14 @@ const HUB_OPTS = [
 ];
 // a hub tile title's width (gold lettering is drawn with 1 px between letters) and the largest size, down to 7, that fits avail
 const HUB_SHORT = { ranked: 'Climb ten leagues', online: '4 hunters · 1 boss', wander: 'Visit a random world', training: 'Practice · the Dojo' };
-function hubTitleW(s, size, gold) { return gold ? goldTextW(s, size) + Math.max(0, String(s).length - 1) : textW(s, size); }
+function hubTitleW(s, size, gold) { return goldTextW(s, size); }
 function hubTitleFit(s, size, avail, gold) { let fs = size; while (fs > 7 && hubTitleW(s, fs, gold) > avail) fs -= 0.5; return fs; }
 // a tile title from its left edge x: shrunk to fit, and if it is still too wide at 7 (Large text, a long translation) squeezed
 // sideways into the room, so it never leaves its frame. gold: the selected look (col is then its glow); else plain in col.
 function hubTitle(s, x, y, size, avail, gold, col) {
   const fs = hubTitleFit(s, size, avail, gold), w = hubTitleW(s, fs, gold), k = w > avail ? avail / w : 1;
   ctx.save(); ctx.translate(x, y); if (k < 1) ctx.scale(k, 1);
-  if (gold) goldText(s, w / 2, 0, fs, { spacing: 1, glow: col }); else text(s, 0, 0, col, fs, 'left');
+  if (gold) goldText(s, w / 2, 0, fs, { spacing: 1, glow: col }); else headText(s, 0, 0, col, fs, 'left');
   ctx.restore();
 }
 function hubMenu() { return { type: 'hub', cur: HUB_OPTS.findIndex(o => o.id === 'adventure'), t: 0 }; }   // a stray Enter heads into the world, never into a fight
@@ -384,7 +384,7 @@ function hubTile(o, T, on, locked, now, pr) {
     ctx.fillStyle = hexA(o.col, 0.1 + 0.08 * pulse); ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2); ctx.fill();
     text(o.icon, cx, cy + 1, ic, 30);
     if (on) goldText(o.title, x + 84 + goldTextW(o.title, 17) / 2, y + T.h / 2 - 14, 17, { spacing: 2, glow: hexA(o.col, 0.7) });
-    else text(o.title, x + 84, y + T.h / 2 - 14, '#f0e8d0', 16, 'left');
+    else headText(o.title, x + 84, y + T.h / 2 - 14, '#f0e8d0', 17, 'left');
     hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + T.h / 2 + 6 + i * 10, on ? '#f0ecff' : '#b8b0a0', 7.5, 'left', false));
     if (on) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,8,18,0.7)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(o.col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, o.col, 8); }
   } else if (T.row === 1) {   // a mode tile: icon, title, and its line broken at the dots
@@ -636,12 +636,12 @@ function drawZones(game, m, now) {
     // a monster of the zone, big
     const sp = (Z.cardMob && D.monsters[Z.cardMob] && Z.cardMob) || Z.mobs.filter(id => D.monsters[id]).sort((a, b) => SPECIES[b].hp - SPECIES[a].hp)[0];   // (a zone may name its own: the desert's Sun Guardian)
     if (sp) { ctx.save(); ctx.beginPath(); rrect(ctx, C.x + 6, C.y + lift + 30, C.w - 12, 80, 6); ctx.clip(); monsterPreview(sp, C.x + 20, C.y + lift + 34, C.w - 40, 76, Z.ranks[1], now); ctx.restore(); }
-    goldText(Z.name.toUpperCase(), C.x + C.w / 2, C.y + lift + 16, 9.5, { spacing: 1, glow: hexA(col, 0.6) });
+    goldText(Z.name.toUpperCase(), C.x + C.w / 2, C.y + lift + 16, 9.5, { spacing: 1, room: C.w - 8, glow: hexA(col, 0.6) });
     text(`Ranks ${RANKS[Z.ranks[0]]} – ${RANKS[Z.ranks[1]]}`, C.x + C.w / 2, C.y + lift + 124, rankColor(Z.ranks[1], now), 8);
     const rp = m.rec[i], ok = my >= rp * 0.8;
-    text(`Recommended power ${rp.toLocaleString()}`, C.x + C.w / 2, C.y + lift + 140, ok ? '#8fffb0' : '#ff8a8a', 6.8);
+    textIn(C.w - 8, `Recommended power ${rp.toLocaleString()}`, C.x + C.w / 2, C.y + lift + 140, ok ? '#8fffb0' : '#ff8a8a', 6.8);
     wrap(ZONE_TAG[i] || Z.desc, C.w - 16, 6.8).slice(0, 3).forEach((ln, j) => text(ln, C.x + C.w / 2, C.y + lift + 160 + j * 10, '#c9c1a8', 6.8, 'center', false));
-    text(`${zoneRegions(i).length} areas · ${typeof DESERT !== 'undefined' && i === DESERT.zone ? 'the Sun Temple' : 'Guardian boss'}`, C.x + C.w / 2, C.y + lift + C.h - 28, '#e8c878', 6.8);
+    textIn(C.w - 8, `${zoneRegions(i).length} areas · ${typeof DESERT !== 'undefined' && i === DESERT.zone ? 'the Sun Temple' : 'Guardian boss'}`, C.x + C.w / 2, C.y + lift + C.h - 28, '#e8c878', 6.8);
     if (on) text('▶ ENTER', C.x + C.w / 2, C.y + lift + C.h - 12, '#ffd23f', 8.5);
   });
   text(`Your power: ${my.toLocaleString()}   ·   ←→ choose · Enter: go · Esc: back · in the Wilds press H to return to the Hub`, VW / 2, VH - 14, '#c9c1a8', 7);
@@ -701,9 +701,9 @@ function drawPause(game, m, now) {
     }
     const warn = m.confirm === o.id, cy = y + B.h / 2, ts = B.h < 16 ? 8 : 9;
     text(PAUSE_ICONS[o.id] || '✦', B.x + 13, cy, sel ? o.col : hexA(o.col, 0.75), 10);
-    if (warn) text('PRESS AGAIN TO LEAVE', B.x + 28, cy, '#ff9a8a', ts, 'left');
+    if (warn) headText('PRESS AGAIN TO LEAVE', B.x + 28, cy, '#ff9a8a', ts, 'left');
     else if (sel) goldText(o.title, B.x + 28 + goldTextW(o.title, ts) / 2, cy, ts, { spacing: 1, glow: hexA(o.col, 0.6) });
-    else text(o.title, B.x + 28, cy, '#f4ecd8', ts, 'left');
+    else headText(o.title, B.x + 28, cy, '#f4ecd8', ts, 'left');
   });
   // the chosen row, said in full in the box on the right; THIS WEEK under it
   const o = PAUSE_OPTS[m.cur], B0 = PAUSE_BTN(0), bx = B0.x + B0.w + 14, by = B0.y, BX = PAUSE_L.box;

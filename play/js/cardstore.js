@@ -295,7 +295,7 @@ function cstTile(pr, side, st, x, y, now, sel, ticked) {
     const why = cstWhy(pr, st.c);
     ctx.fillStyle = 'rgba(12,8,4,0.42)'; rrect(ctx, x, y, w, h, 3); ctx.fill();
     ctx.fillStyle = 'rgba(14,9,5,0.92)'; ctx.fillRect(x + 1, y + h - 13, w - 2, 10);
-    text(why, x + w / 2, y + h - 7.6, why === 'LOCKED' ? '#ffd27a' : why === 'IN USE' ? '#e8dcc0' : '#8fffd0', fitSize(why, w - 3, 7, 6));
+    textIn(w - 3, why, x + w / 2, y + h - 7.6, why === 'LOCKED' ? '#ffd27a' : why === 'IN USE' ? '#e8dcc0' : '#8fffd0', fitSize(why, w - 3, 7, 6));
   }
   if (ticked) {
     ctx.strokeStyle = '#8fffd0'; ctx.lineWidth = 1.4; rrect(ctx, x - 1, y - 1, w + 2, h + 2, 4); ctx.stroke();
@@ -384,7 +384,7 @@ function cstDraw(game, m, now) {
     ctx.save(); if (b.off) ctx.globalAlpha = 0.5;
     ctx.fillStyle = armed ? 'rgba(110,40,40,0.95)' : hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, b.x, b.y, b.w, b.h, 5); ctx.fill();
     ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
-    text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', fitSize(b.label, b.w - 8, 7.5, 7));
+    textIn(b.w - 6, b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', fitSize(b.label, b.w - 8, 7.5, 7));
     ctx.restore();
   }
   text(m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear'

@@ -1434,8 +1434,8 @@ function panelMenu(m, spec, now) {
     if (r.card) monsterPreview(r.card.sp, ix - 9, iy - 9, 18, 18, r.card.tier, now);
     else if (r.draw) r.draw(ix, iy);
     else if (r.icon != null) iconCentered('items', r.icon, ix, iy, 17);
-    text(r.name, PM.x + 44, iy - (r.sub ? 4 : 0), r.col || '#f4ecd8', 8, 'left');
-    if (r.sub) text(r.sub, PM.x + 44, iy + 6, '#bcae94', 6, 'left');
+    textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.name, PM.x + 44, iy - (r.sub ? 4 : 0), r.col || '#f4ecd8', 8, 'left');
+    if (r.sub) textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.sub, PM.x + 44, iy + 6, '#bcae94', 6, 'left');
     if (r.right) text(r.right, PM.x + PM.w - 22, iy, r.rightCol || '#ffd23f', 8, 'right');
     ctx.restore();
   }

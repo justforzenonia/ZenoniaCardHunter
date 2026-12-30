@@ -910,15 +910,40 @@ const rankDevRid = () => { try { let r = localStorage.getItem(RANK.ridKey); if (
 // The id now lives in the save itself (pr.rankId), so a hero keeps one row on every board (the invasion boards too, invRid) on any
 // device, slot or after the browser's storage is cleared. A hero who already shared keeps the id this device used for them, so their
 // rows stay theirs; a hero who never shared gets a fresh id of their own (no longer the slot's, which a new hero in that slot used to take over).
+// ONE ID FOR LIFE (2026-12-30, a player: "My account often disconnects it's record from the rankings", BUILD IT): a copy of a save from
+// before the id was made got a new one in every fresh browser (an incognito window, a new phone), and so a second row. The id is now
+// worked out from pr.hsStart, the exact moment the save was first seen, which never changes: every copy of a hero gets the same id.
+// Rows under an older id (kept in pr.rankId until then, or in pr.rankWas) are handed over by the server first: rankMove.
+const RANK_ID = /^[A-Za-z0-9_-]{8,40}$/;
+function rankLifeRid(pr) {
+  pr.hsStart = pr.hsStart || Date.now(); const s = 'zch-hero-' + pr.hsStart;
+  const h = seed => { let a = 0xdeadbeef ^ seed, b = 0x41c6ce57 ^ seed; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
+  return 'k' + h(11) + h(29);
+}
 const rankRid = () => {
   const pr = typeof GAME === 'object' && GAME && GAME.profile;
-  if (pr && /^[A-Za-z0-9_-]{8,40}$/.test(pr.rankId || '')) return pr.rankId;
-  const shared = pr && (Object.keys(pr.rankShared || {}).length || (pr.pact && pr.pact.share));
   if (!pr) return rankDevRid() || rankNewRid();
-  pr.rankId = (shared && rankDevRid()) || rankNewRid();
+  if (RANK_ID.test(pr.rankId || '')) return pr.rankId;
+  // (a hero who shared before the id lived in the save: this device's old id is theirs, and its rows move over)
+  let dev = null; try { dev = localStorage.getItem(RANK.ridKey); } catch (e) {}
+  if (dev && RANK_ID.test(dev) && (Object.keys(pr.rankShared || {}).length || (pr.pact && pr.pact.share))) pr.rankWas = [dev];
+  pr.rankId = rankLifeRid(pr);
   try { if (GAME.save) GAME.save(); } catch (e) {}
   return pr.rankId;
 };
+// an older id's rows go to the id for life, on every board at once. Until the server has done it the older id stays in use, so nothing
+// is ever shared into a second row; a server that can't do it yet, or can't be reached, is asked again after a while.
+const RANK_MV = { busy: null, wait: 0 };
+function rankMove(pr) {
+  if (!pr) return Promise.resolve(); if (RANK_MV.busy) return RANK_MV.busy;
+  const now = rankRid(), life = rankLifeRid(pr), was = [...new Set([...(pr.rankWas || []), now])].filter(r => r !== life && RANK_ID.test(r)).slice(0, 6);
+  if (GAME.profile !== pr || !was.length || Date.now() < RANK_MV.wait) return Promise.resolve();
+  return RANK_MV.busy = rankCall('rank/move', { rid: life, was }).then(r => {
+    if (!r || !r.ok) { RANK_MV.wait = Date.now() + 600000; return; }
+    pr.rankId = life; delete pr.rankWas; if (GAME.profile === pr) GAME.save();
+  }).catch(() => { RANK_MV.wait = Date.now() + 60000; }).finally(() => { RANK_MV.busy = null; });
+}
 async function rankCall(path, body) {
   const r = await fetch(typeof srvUrl === 'function' ? srvUrl(path) : path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   if (!r.ok && r.status !== 400) throw new Error('http ' + r.status); return r.json();
@@ -980,7 +1005,7 @@ const RK_BOARDS = {
   // (2026-12-22, raid update item 9: the online raid's two boards; rtime ranks the lowest time first, tools/serve.py SCORE_LOW)
   rdmg: { chip: 'Raid Damage', sub: 'The most damage dealt in one online raid fight', mine: pr => (pr.oraid && pr.oraid.dmg) || 0, cards: pr => pr.oraid && pr.oraid.dmgCards, fmt: n => `${Math.round(n).toLocaleString()} dmg`, need: 'Fight the Ashen Behemoth in an online raid to join' },
   // (rtime4, 2026-12-23: the boss has four times the health, so its clear times are a board of their own; the old one is kept, unshown)
-  rtime4: { chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && typeof orState === 'function' && orState(pr).best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
+  rtime4: { low: true, chip: 'Fastest Raid', sub: 'The fastest online raid clear', mine: pr => (pr.oraid && typeof orState === 'function' && orState(pr).best) || 0, fmt: n => typeof orFmt === 'function' ? orFmt(n) : `${Math.round(n / 1000)} s`, need: 'Clear an online raid to join' },
   book: { chip: 'Monster Book', sub: 'Monster Book pages: every species defeated', mine: pr => rkBookPages(pr), tot: rkBookTot, fmt: (n, t) => t ? `${n} / ${t}` : `${n} pages`, need: 'Defeat a monster to fill your first page' },
   farm: { chip: 'Farming', sub: 'The highest Farm Level', mine: pr => pr.farmer && pr.farmer.lv > 1 ? pr.farmer.lv : 0, fmt: n => `Farm Lv ${n}`, need: 'Reach Farm Level 2 to join' },
   inv: { chip: 'Invaders', sub: 'The most successful invasions of other worlds', inv: true },
@@ -1046,30 +1071,62 @@ function rankIsMe(game, m, e, D, i) {
 }
 function rankLoad(m, b) {
   const into = B => { if (b === 'journey') m.J = B; else m.S[b] = B; }, B = { state: 'load', top: [] }; into(B);
-  const path = b === 'journey' ? `rank/journey?rid=${encodeURIComponent(rankRid())}` : `rank/score?board=${b}&rid=${encodeURIComponent(rankRid())}`;
-  rankCall(path).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err === 'bad board' ? 'This board opens with the next server update' : r.err }); else Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
+  const path = () => b === 'journey' ? `rank/journey?rid=${encodeURIComponent(rankRid())}` : `rank/score?board=${b}&rid=${encodeURIComponent(rankRid())}`;
+  const pr = GAME.profile, get = () => rankCall(path());
+  // (a board you shared to: a newer record, or a row that isn't there, goes up by itself first)
+  rankMove(pr).then(get).then(r => (r.err || !rankAutoNeed(pr, b, !r.place) ? r : rankPost(GAME, pr, b).then(get, () => r))).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err === 'bad board' ? 'This board opens with the next server update' : r.err }); else Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
     .catch(() => Object.assign(B, { state: 'err', msg: 'The game server can’t be reached' }));
 }
-function rankShare(game, m) {
-  const pr = game.profile, b = rankBoard(m); if (m.busy) return;
-  let body;
+// what hero pr has to share on board b: [path, body], or the words saying why not
+function rankBody(pr, b) {
   if (b === 'journey') {
     const F = pr.finish || {}, lines = {}; for (const l of RANK.lines) if (F[l]) lines[l] = { days: F[l].days, playMs: F[l].playMs, est: !!F[l].est };
-    if (!Object.keys(lines).length) { m.msg = 'Reach the Sun Sovereign, level 100 or Chapter VII first'; return; }
-    body = ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines, rg: rkRg(pr) }];
+    if (!Object.keys(lines).length) return 'Reach the Sun Sovereign, level 100 or Chapter VII first';
+    return ['rank/journey', { rid: rankRid(), name: rkName(pr), cls: rkCls(pr), lines, rg: rkRg(pr) }];
   } else {
-    const K = RK_BOARDS[b], n = K.mine(pr); if (!n) { m.msg = K.need; return; } if (K.shut && K.shut()) { m.msg = 'This season is over'; return; }
-    body = ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr), ...rkCardsSend(pr, K) }];
+    const K = RK_BOARDS[b], n = K.mine(pr); if (!n) return K.need; if (K.shut && K.shut()) return 'This season is over';
+    return ['rank/score', { rid: rankRid(), board: b, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n, tot: K.tot ? K.tot() : undefined, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr), ...rkCardsSend(pr, K) }];
   }
-  m.busy = true; m.msg = 'Sharing…';
-  rankCall(...body).then(r => {
-    // (a refusal with no reason of its own, from a server not updated yet, in plain words)
-    if (r.err) { m.msg = r.err === 'bad entry' ? 'The server could not read this result' : r.err; return; }
-    const left = Array.isArray(r.skipped) ? r.skipped : [];   // (journey results it left out: the good ones went up)
+}
+// sends it (after any older id's rows have moved over) and notes in the save what was sent; rejects when the server can't be reached
+function rankPost(game, pr, b) {
+  return rankMove(pr).then(() => {
+    const body = game.profile === pr ? rankBody(pr, b) : 'Another hero is playing'; if (typeof body === 'string') return { err: body };
+    RANK_AUTO.at = Date.now(); const key = rankAutoKey(pr, b);
+    return rankCall(...body).then(r => { RANK_AUTO.tried[b] = key; if (r.err) return r; const left = r.left = Array.isArray(r.skipped) ? r.skipped : [];   // (journey results it left out: the good ones went up)
     pr.rankShared = pr.rankShared || {}; pr.rankPlace = pr.rankPlace || {};
     if (b === 'journey') { for (const l of Object.keys(body[1].lines)) if (!left.includes(l)) pr.rankShared[l] = true; } else pr.rankShared[b] = body[1].n;
-    pr.rankPlace[b] = r.place; game.save();
-    m.msg = (r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared') + (left.length ? ` · not counted: ${left.length > 1 ? `${left.length} results` : RANK.names[left[0]] || left[0]}` : ''); rankLoad(m, b);
+    pr.rankPlace[b] = r.place; if (game.profile === pr) game.save(); return r; });
+  });
+}
+// THE BOARDS KEEP UP BY THEMSELVES (2026-12-30): once you have pressed SHARE on a board, a newer record goes up without you: when you open
+// that board, and while you play, one board at a time, at most every ten minutes. A board you never shared to is never touched.
+// (netShared, not game.net: the pact keeps an empty room open by default, and that is no company)
+const RANK_AUTO = { every: 600000, at: 0, tried: {}, hero: null };
+const rankAutoKey = (pr, b) => pr.rankId + ':' + (b === 'journey' ? RANK.lines.filter(l => (pr.finish || {})[l]).join() : RK_BOARDS[b].mine(pr));
+// is there something to send? gone: the board has no row of this hero's. The same number is tried once only, whatever the answer was
+function rankAutoNeed(pr, b, gone) {
+  const K = RK_BOARDS[b]; if (!pr || !K || K.inv || !rankShared(pr, b) || netShared(GAME) || GAME.profile !== pr) return false;
+  if (RANK_AUTO.hero !== pr) { RANK_AUTO.hero = pr; RANK_AUTO.tried = {}; }
+  if ((K.shut && K.shut()) || RANK_AUTO.tried[b] === rankAutoKey(pr, b)) return false; if (gone) return true;
+  const S = pr.rankShared; if (b === 'journey') return RANK.lines.some(l => (pr.finish || {})[l] && !S[l]);
+  const n = K.mine(pr); return !!n && (typeof S[b] !== 'number' || (K.low ? n < S[b] : n > S[b]));
+}
+setInterval(() => { try {
+  const g = window.GAME, pr = g && g.profile; if (!pr || netShared(g) || document.hidden || g.scene === 'title') return;
+  if (!RANK_AUTO.at) { RANK_AUTO.at = Date.now() - RANK_AUTO.every + 60000; return; }   // (the first look a minute into play)
+  if (Date.now() - RANK_AUTO.at < RANK_AUTO.every || RANK_MV.busy) return;
+  const b = RK_GROUPS.flatMap(G => G.boards).find(q => rankAutoNeed(pr, q)); if (b) rankPost(g, pr, b).catch(() => {}); else if (pr.rankWas || pr.rankId) { RANK_AUTO.at = Date.now() - RANK_AUTO.every + 60000; rankMove(pr); }
+} catch (e) {} }, 15000);
+function rankShare(game, m) {
+  const pr = game.profile, b = rankBoard(m); if (m.busy) return;
+  const body = rankBody(pr, b); if (typeof body === 'string') { m.msg = body; return; }
+  const first = !rankShared(pr, b); m.busy = true; m.msg = 'Sharing…';
+  rankPost(game, pr, b).then(r => {
+    // (a refusal with no reason of its own, from a server not updated yet, in plain words)
+    if (r.err) { m.msg = r.err === 'bad entry' ? 'The server could not read this result' : r.err; return; }
+    const left = r.left;
+    m.msg = (r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared') + (first ? ' · new records go up by themselves' : '') + (left.length ? ` · not counted: ${left.length > 1 ? `${left.length} results` : RANK.names[left[0]] || left[0]}` : ''); rankLoad(m, b);
   }).catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
 }
 // has this hero shared on board b (for the journey: any of its lines)?
@@ -1446,7 +1503,7 @@ function drawRank(game, m, now) {
   // (a tap here shows your own record's cards, shared or not)
   if (K.cards && K.mine(pr)) { const Q = rkCardsSend(pr, K), n = rkCardsOf(Q).length, x = lx + 18 + textW('YOUR HERO', 7.5); rgLine(n && !Q.cn ? (typeof TOUCH !== 'undefined' && TOUCH.on ? 'tap to see the cards' : 'click to see the cards') : n ? 'shares your cards now' : 'beat this to save its cards', x, py + 11, SB.x - 8 - x); }
   if (K.info) { const s = K.info(pr), x = lx + 18 + textW('YOUR HERO', 7.5); if (s) rgLine(s, x, py + 11, SB.x - 8 - x); }
-  const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : 'Shared';
+  const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : D && D.online && !D.err ? 'Not found: share again' : 'Shared';
   let big = '', s2 = '', can = false;
   if (by) {
     const P = invPr(pr), n = IB ? IB.mine(P) : 0; big = `${n} ${IB ? IB.unit : ''}`;

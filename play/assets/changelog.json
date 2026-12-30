@@ -2,6 +2,20 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230084639",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "Rankings: your hero now keeps one row on every board, even when you open your save in a new browser or on a new phone. Rows left under an older id that your save still knows are joined to it"
+    },
+    {
+     "kind": "new",
+     "text": "Rankings: once you have shared to a board, your new records go up by themselves. Boards you never shared to stay untouched"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230082734",
    "items": [
     {

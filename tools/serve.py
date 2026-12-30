@@ -612,6 +612,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         import json, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path in ('/rank/journey', '/rank/score'): return self._rank2(method, u, q)
+        if u.path == '/rank/move': return self._rank_move(method)
         n = int(self.headers.get('Content-Length') or 0)
         if n > 8 << 10: self.close_connection = True; return self.send_error(413)
         body = self.rfile.read(n) if n else b''
@@ -661,6 +662,47 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if rid not in L: return out({ 'ok': True, 'place': len(L) + 1 })
             mine = L[rid]; place = 1 + sum(1 for e in L.values() if (e['days'], e.get('playMs') or 0) < (mine['days'], mine.get('playMs') or 0))
             return out({ 'ok': True, 'place': place })
+
+    # ONE ID FOR LIFE (2026-12-30, a player: "My account often disconnects it's record from the rankings"): a hero's id is now worked
+    # out from their save (js/rank.js rankLifeRid). POST /rank/move { rid, was: [old ids] } -> { ok, moved } hands the rows of the old
+    # ids to it on every board, the better row kept. An id is the owner's secret (no list ever shows one), so knowing it is the proof.
+    def _rank_move(self, method):
+        import json, time
+        n = int(self.headers.get('Content-Length') or 0)
+        if n > 2 << 10: self.close_connection = True; return self.send_error(413)
+        body = self.rfile.read(n) if n else b''
+        def out(obj, code=200):
+            b = json.dumps(obj).encode(); self.send_response(code); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+        try: req = json.loads(body) if body else {}
+        except Exception: return out({ 'err': 'bad request' }, 400)
+        ok = lambda r: isinstance(r, str) and 8 <= len(r) <= 40 and all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in r)
+        rid, was = (req.get('rid'), req.get('was')) if isinstance(req, dict) else (None, None)
+        if method != 'POST' or not ok(rid) or not isinstance(was, list) or not (1 <= len(was) <= 6) or not all(ok(w) and w != rid for w in was): return out({ 'err': 'bad entry' }, 400)
+        ip, now = market_ip(self), time.time()
+        if not market_rate('rank_move', ip, now, 60, 6) or not market_rate('rank_moveday', ip, now, 86400, 60): return out({ 'err': 'Slow down a little: try again later' }, 400)
+        port, moved = self.server.server_address[1], 0
+        for key, name, join in (('zch_rank', 'rank', rank_join), ('zch_score', 'score', score_join), ('zch_invboard', 'invboard', inv_join)):
+            f = os.path.join(ROOT, 'saves', '%s_%d.json' % (name, port))
+            with MARKET_LOCK, Shared() as db:
+                if KV_URL:
+                    # (looked at first: most heroes have no row on most boards, and then nothing is locked)
+                    try:
+                        if not join(db.load(key) or {}, rid, was): continue
+                        X = db.load(key, True) or {}
+                    except Exception: return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
+                else:
+                    try: X = json.loads(open(f, 'rb').read())
+                    except Exception: X = {}
+                k = join(X, rid, was)
+                if not k: continue
+                if KV_URL:
+                    if not db.save(X): return out({ 'err': 'The board is waking up: try again in a moment' }, 503)
+                else:
+                    tmp = f + '.tmp'
+                    with open(tmp, 'w', encoding='utf-8') as o: json.dump(X, o)
+                    os.replace(tmp, f)
+                moved += k
+        return out({ 'ok': True, 'moved': moved })
 
     # THE RANKING IN FOUR GROUPS (2026-12-12, a player: "the first 3 leaderboard categories have quite a bit of overlap", asking for
     # Ascension, card collection, Tower and PvP; the user picked four groups, BUILD IT). js/rank.js.
@@ -1279,7 +1321,7 @@ def market_name(v, dflt='hero'):   # a hero's name on the board: printable, 24 l
 
 # LIST2 item 19 (2026-11-28): THE RANKING BOARD'S CHECKS. Per address (memory only): lists a minute, posts a minute and a day,
 # and new heroes a day. Each finish line keeps its best RANK_KEEP entries, so the board (one Upstash key) stops growing.
-RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 6, 30, 5, 300
+RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 12, 200, 5, 300   # (posts 6 and 30 until 2026-12-30: shared boards now update by themselves)
 # the hunters board (2026-12-02): posts a minute and a day per address, the most heroes kept, wins at most, and how far one post
 # may jump past the last (a player sharing for the first time sends their whole count, so the first post may be any number)
 INVB_POST_MIN, INVB_POST_DAY, INVB_KEEP, INVB_WINS_MAX, INVB_STEP = 6, 200, 300, 100000, 20
@@ -1699,6 +1741,45 @@ def rank_dedupe(R):
     for rid in gone:
         for line in RANK_LINES: (R.get(line) or {}).pop(rid, None)
     return bool(gone)
+
+
+# ONE ID FOR LIFE (_rank_move): the rows of the ids in was go to rid, the better one kept where both have one. -> how many rows moved
+def rank_join(R, rid, was):
+    n = 0
+    for line in RANK_LINES:
+        L = R.get(line)
+        if not isinstance(L, dict): continue
+        for w in was:
+            e = L.pop(w, None)
+            if not isinstance(e, dict): continue
+            n += 1; m = L.get(rid)
+            if not m or (e.get('days') or 0, e.get('playMs') or 0) < (m.get('days') or 0, m.get('playMs') or 0): L[rid] = e
+    return n
+
+
+def score_join(S, rid, was):
+    n = 0
+    for board, L in S.items():
+        if not isinstance(L, dict): continue
+        low = board in SCORE_LOW; key = lambda e: ((e.get('n') or 0) if low else -(e.get('n') or 0), e.get('at') or 0)
+        for w in was:
+            e = L.pop(w, None)
+            if not isinstance(e, dict): continue
+            n += 1; m = L.get(rid)
+            if not m or key(e) < key(m): L[rid] = e
+    return n
+
+
+def inv_join(L, rid, was):   # (the hunters board: the most of each count, never added up: they are copies of one hero)
+    n = 0
+    for w in was:
+        e = L.pop(w, None)
+        if not isinstance(e, dict): continue
+        n += 1; m = L.get(rid)
+        if not m: L[rid] = e; continue
+        a, b = (e, m) if (e.get('at') or 0) > (m.get('at') or 0) else (m, e)
+        L[rid] = { **b, **a, **{ k: max(e.get(k) or 0, m.get(k) or 0) for k in ('wins', 'dl', 'inv') } }
+    return n
 
 
 def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most lines reached, then fewest days to the last, then play

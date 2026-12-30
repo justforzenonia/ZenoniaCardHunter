@@ -109,6 +109,7 @@ function wikiStart() {
   function pageHome() {
     setTitle('');
     const C = G.counts, lvN = LV.length;
+    const lv0 = Math.max(0, LV.findIndex(l => l.theme === 'court')), near = k => Math.min(Math.abs(k - lv0), lvN - Math.abs(k - lv0)) < 3;   // (the fan opens on the Court card: the user, 2026-12-30)
     const sample = { monster: 'el_014', raid: 'rz057', arcana: 'sc07', support: 'sup_shield6', npc: 'n101', hero: 'h14', food: 'fc_carrot', special: 'kibomb' };
     const firstOf = k => (BYID[sample[k]] && BYID[sample[k]].kind === k ? sample[k] : (CARDS.find(c => c.kind === k) || {}).id);
     main.innerHTML = `
@@ -120,7 +121,7 @@ function wikiStart() {
           <div class="acts"><a class="btn" href="#cards">Browse the cards <span aria-hidden="true">→</span></a><a class="btn ghost" href="#guide">How to play</a></div>
         </div>
         <div>
-          <div class="lvstage" id="lvStage"><div class="ring"></div><div class="fan" id="fan" role="group" aria-label="Level cards">${LV.map((l, k) => `<a class="fc" href="#level/${encodeURIComponent(l.theme)}" data-k="${k}"><img src="${lvImg(l.theme)}" alt="${esc(l.name)} level card" width="230" height="347"${k < 3 || k > LV.length - 3 ? '' : ' loading="lazy"'}></a>`).join('')}</div></div>
+          <div class="lvstage" id="lvStage"><div class="ring"></div><div class="fan" id="fan" role="group" aria-label="Level cards">${LV.map((l, k) => `<a class="fc" href="#level/${encodeURIComponent(l.theme)}" data-k="${k}"><img src="${lvImg(l.theme)}" alt="${esc(l.name)} level card" width="230" height="347"${near(k) ? '' : ' loading="lazy"'}></a>`).join('')}</div></div>
           <div class="lvbar"><a class="who" id="homeWho" href="#level"><small id="homeNum"></small><b id="homeName"></b></a>
             <div class="arrows"><button class="round" id="hPrev" type="button" aria-label="Previous level card"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="round" id="hNext" type="button" aria-label="Next level card"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
           </div>
@@ -160,7 +161,7 @@ function wikiStart() {
     fan.onclick = e => { const a = e.target.closest('.fc'); if (!a || a.dataset.pos === '0') return; e.preventDefault(); show(+a.dataset.k); auto(); };
     $('#hPrev').onclick = () => { show(idx - 1); auto(); }; $('#hNext').onclick = () => { show(idx + 1); auto(); };
     const stage = $('#lvStage'); stage.onmouseenter = () => clearInterval(timer); stage.onmouseleave = auto;
-    show(0); auto();
+    show(lv0); auto();
     getFill();
   }
 

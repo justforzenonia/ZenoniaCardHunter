@@ -2,6 +2,32 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230082734",
+   "items": [
+    {
+     "kind": "fixed",
+     "text": "Auto Seed: moving down the seed list with S no longer changes the seed of the whole row. A row's own seed is now set with T or a tap, and old row seeds were cleared once"
+    },
+    {
+     "kind": "new",
+     "text": "The Abyss Tower has its own icon and a new page: your tower with your floors marked on it, three places to start, one big CLIMB button, and tiles for the dummy test, the merchant, the season board and Odo's notes"
+    },
+    {
+     "kind": "fixed",
+     "text": "Cards can be sold from your bag on a phone: tap a card and press Sell. The button shows the gold you get, and says so when a lock is in the way"
+    },
+    {
+     "kind": "changed",
+     "text": "Dogs grow with you: they gain a share of your own attack and HP, so they keep up at high levels and after a Regression"
+    },
+    {
+     "kind": "changed",
+     "text": "When a hit combo ends, a small line says how much EXP it gave"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230074027",
    "items": [
     {

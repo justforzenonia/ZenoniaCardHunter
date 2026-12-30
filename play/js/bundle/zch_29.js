@@ -323,7 +323,7 @@ function touchOn() {
       background: rgba(34,22,14,0.55); border: 2px solid rgba(255,216,96,0.65); box-shadow: 0 2px 8px rgba(0,0,0,0.45); line-height: 1.05; }
     #tc .b.on { background: rgba(255,216,96,0.45); border-color: #fff; }
     #tc .b.sq { border-radius: 10px; }
-    #tc .b[data-id="bag"], #tc .b[data-id="map"], #tc .b[data-id="meal"] { background: rgba(34,22,14,0.78); }
+    #tc .b[data-id="bag"], #tc .b[data-id="map"], #tc .b[data-id="tower"], #tc .b[data-id="meal"] { background: rgba(34,22,14,0.78); }
     #tc .b.sq.on { background: rgba(255,216,96,0.45) !important; }
     #tc .stick { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: calc(20px + var(--sb, 0px)); width: 118px; height: 118px; border-radius: 50%; pointer-events: auto; touch-action: none; }
     #tc .stick::after { content: ''; position: absolute; inset: -14px; border-radius: 50%; }   /* (the thumb's area is a little bigger than the picture; 118 wide since 2026-12-28, was 100: "directional pad too small, make a bit bigger". With its area it still ends under the 152 px fit() keeps for it) */
@@ -469,9 +469,9 @@ function touchOn() {
   // MORE: the screens that have a pill or a key of their own
   const more = document.createElement('div'); Object.assign(more.style, { position: 'absolute', left: 'calc(max(8px, env(safe-area-inset-left)) + 58px)', top: 'calc(var(--ct, 0px) + 94px)', display: 'none', gap: '6px', flexWrap: 'wrap', width: '294px', pointerEvents: 'auto' }); tc.appendChild(more);
   ui.more = btn('moreBtn', 'MORE', { ...TX(227), height: '26px' }, { sq: true });
-  ui.tower = btn('tower', 'TOWER', { ...TX(162), height: '26px' }, { sq: true, tap: true });   // (the Abyss Tower, out of MORE into a place of its own, "inbetween map and food tab")
+  ui.tower = btn('tower', '', L(162), { sq: true, tap: true }); pic(ui.tower, 'assets/ui/hud_tower.png', 'Tower');   // (the Abyss Tower, out of MORE into a place of its own, "inbetween map and food tab")
   // (locked: the meals and MORE close the gap. Where the tower can't be entered, a house or a cave, it stays in its place and fades)
-  const tCol = on => { if (tc._tow === on) return; tc._tow = on; const at = (b, y) => { b.style.top = `calc(var(--ct, 0px) + ${y}px)`; }; at(ui.meal, on ? 193 : 162); at(ui.more, on ? 227 : 196); };
+  const tCol = on => { if (tc._tow === on) return; tc._tow = on; const at = (b, y) => { b.style.top = `calc(var(--ct, 0px) + ${y}px)`; }; at(ui.meal, on ? 196 : 162); at(ui.more, on ? 230 : 196); };
   ui.more.addEventListener('pointerdown', () => { more.style.display = more.style.display === 'none' ? 'flex' : 'none'; });
   const moreBtns = {};   // (a locked system's button hides, as BLOCK and LAYER do: unlocks.js)
   for (const [id, label] of [['partner', 'PARTNER'], ['pets', 'PETS'], ['log', 'LOG'], ['titles', 'TITLES'], ['workshop', 'WORKSHOP'], ['sets', 'SETS'], ['season', 'SEASON'], ['book', 'BOOK'], ['hub', 'HUB'], ['chat', 'CHAT'], ['emote', 'EMOTE'], ['potShow', 'POTION'], ['beltShow', 'ITEM SLOT']]) {

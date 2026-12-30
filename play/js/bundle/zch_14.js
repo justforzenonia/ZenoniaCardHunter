@@ -849,11 +849,27 @@ function adoptPet(game) {
   if (typeof tipEvent === 'function') tipEvent(game, 'dogpartner');
   game.save();
 }
+// WHAT A PARTNER TAKES FROM YOU (2026-12-30, the user: "dogs fall off before we even regress once"): its bite came from its own level and skills
+// alone, so gear and cards left it behind (40% of all damage at Lv 30, 25% at 100). A share of your own ATK and HP joins it, 1.3% for each of
+// your levels past 10, 117% at Lv 100, which holds it near 40% (tools/test/dog_share.js); after a Regression the whole share stays. Several partners split it.
+const PET_FROM = { at: 10, per: 0.013, max: 1.2 };
+function petFrom() {
+  const g = window.GAME, pr = g && g.profile, a = g && g.world && g.world.player; if (!pr || !a || a.kind !== 'player') return { atk: 0, hp: 0 };
+  const k = pr.regress && pr.regress.n ? PET_FROM.max : clamp(((pr.lv || 1) - PET_FROM.at) * PET_FROM.per, 0, PET_FROM.max), n = Math.max(1, petsOf(pr).filter(q => q !== 'drake' || drakeHatched(petOf(pr, q))).length);
+  return { atk: (a.atk || 0) * k / n, hp: (a.maxHp || 0) * k / n };
+}
+// (your gear, cards or level changed: the partners beside you follow, keeping the share of HP they had)
+function petRefresh(game) {
+  const w = game && game.world, p = w && w.player; if (!p || !game.profile) return;
+  for (const d of w.actors) { if (!d.pet || d.owner !== p || d.dead || d.form) continue; const P = petOf(game.profile, d.petKind || 'pet'); if (!P || P.formT > 0) continue;
+    const S = petStats(P), hp = d.hp / d.maxHp; if (Math.abs(S.atk - d.atk) < 0.05 && S.hp === d.maxHp) continue; Object.assign(d, { pet: S, maxHp: S.hp, atk: S.atk, def: S.def }); d.hp = Math.max(1, S.hp * hp); }
+}
 // the dog's stats from its level and skills
 function petStats(P) {
   const lv = petGrow(P.lv), sk = P.sk;
   const W = P.kind === 'wolf', Dr = P.kind === 'drake', St = Dr ? DRAKE.stages[drakeStage(P)] : null, m = St && St.mul ? St.mul * drakeAge(P.lv) : petEvo(P).mul;
-  return { hp: Math.round((120 + lv * 28) * (1 + sk.coat * 0.15) * (1 + (sk.gheart || 0) * 0.04) * (W ? 0.8 : 1) * m * (1 + (Dr ? drakeDiet(P, 'ice') * DRAKE.per : 0))), atk: (5 + lv * 1.3) * (1 + sk.fangs * 0.12) * (1 + (sk.tfang || 0) * 0.03) * (W ? 1.35 : 1) * m * (1 + (Dr ? drakeDiet(P, 'fire') * DRAKE.per : 0)), def: lv * 0.8, guard: Math.min(0.8, sk.coat * 0.05 + sk.hide * 0.06 + (sk.gcoat || 0) * 0.015),
+  const own = petFrom();
+  return { hp: Math.round((120 + lv * 28) * (1 + sk.coat * 0.15) * (1 + (sk.gheart || 0) * 0.04) * (W ? 0.8 : 1) * m * (1 + (Dr ? drakeDiet(P, 'ice') * DRAKE.per : 0)) + own.hp), atk: (5 + lv * 1.3) * (1 + sk.fangs * 0.12) * (1 + (sk.tfang || 0) * 0.03) * (W ? 1.35 : 1) * m * (1 + (Dr ? drakeDiet(P, 'fire') * DRAKE.per : 0)) + own.atk, def: lv * 0.8, guard: Math.min(0.8, sk.coat * 0.05 + sk.hide * 0.06 + (sk.gcoat || 0) * 0.015),
     swift: 1 + (sk.swift || 0) * 0.06, quick: 1 + (sk.tquick || 0) * 0.02, twin: (sk.ttwin || 0) * 0.03, deep: (sk.tdeep || 0) * 0.04, wild: (sk.long || 0) * PET_WILD, opener: sk.opener * 0.18, focus: (1 - sk.focus * 0.12) * (Dr ? Math.max(DRAKE.minCast, 1 - drakeDiet(P, 'storm') * DRAKE.casts) : 1) };
 }
 // the dog's sprite has only idle and walk: its bite and its tumble reuse those frames (memoised on the bank)

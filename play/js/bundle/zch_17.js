@@ -1406,7 +1406,11 @@ function cardPopupButtons(pr, c, m) {
   y += 22;
   const sure = m.confirm === (m.stack ? m.stack.key : c.uid);
   // J3: a rank A+ card asks in a panel instead, so its button never says "again"
-  add(sure && !(typeof zAskRare === 'function' && zAskRare(c)) ? 'Click again to discard' : (m.stack && m.stack.n > 1 ? 'Discard one copy' : 'Discard'), 'discard', '#ff8a8a', { danger: true, armed: sure, hint: 'X' });
+  // (2026-12-30, the user: "cant sell cards in bag") it sells for gold, as X on the card list does. It was Discard and paid nothing, and
+  // a phone has no X key. The label says what is in the way (a lock, a deck) before the tap
+  { const t = (m.stack && spareOf(pr, m.stack)) || c, lk = (pr.deckLock || []).includes(t.uid), ki = typeof isKi === 'function' && isKi(t), v = sellCard(t);
+    const armed = sure && !lk && !ki && !(typeof zAskRare === 'function' && zAskRare(t));
+    add(lk ? 'Locked: unlock it to sell' : ki ? 'Never sold (a gift)' : armed ? (inUse(pr, t) ? 'In your deck! Again: sell' : `Again: sell for ${fmtN(v)} G`) : `${m.stack && m.stack.n > 1 ? 'Sell one' : 'Sell'} for ${fmtN(v)} G`, 'discard', lk || ki ? '#b8a88c' : '#ffd23f', lk || ki ? {} : { armed, hint: 'X' }); }
   // (2026-12-19, tester) the stack's spare copies go to Storage from anywhere (cardstore.js cstSendStack)
   if (typeof cstSendStack === 'function') add(m.stack && m.stack.n > 1 ? 'Send spares to Storage' : 'Send to Storage', 'store', '#9fe8ff', { hint: 'M' });
   return B;
@@ -1456,17 +1460,17 @@ function updateCardPopup(game, m) {
   } else if (act === 'discard' && typeof isKi === 'function' && isKi(spare || c)) {
     // (2026-12-19, tester) the Spirit Cannon guard: a Ki card is never discarded
     m.confirm = null; game.toast("The Dojo Master's gift can't be sold", '#ffd27a');
-  } else if (act === 'discard') {   // a spare copy goes first
+  } else if (act === 'discard') {   // SELL: a spare copy goes first
     const t = spare || c;
-    if ((pr.deckLock || []).includes(t.uid)) { m.confirm = null; game.toast(`${cardName(t)} is locked. Unlock it first`, '#ffd27a'); return; }
+    if ((pr.deckLock || []).includes(t.uid)) { m.confirm = null; game.toast(`${cardName(t)} is locked: unlock it to sell it`, '#ffd27a'); return; }
     const drop = () => {
       if (!pr.cards.includes(t)) return;
       pr.cards = pr.cards.filter(x => x !== t); pr.deck = pr.deck.filter(u => u !== t.uid);
       pr.spells = pr.spells.map(u => u === t.uid ? null : u); if (pr.fusion === t.uid) pr.fusion = null;
-      m.confirm = null; if (st.n <= 1) { m.open = null; m.cur = Math.max(0, m.cur - 1); } game.save(); game.toast('Card discarded', '#c9c1a8');
+      m.confirm = null; if (st.n <= 1) { m.open = null; m.cur = Math.max(0, m.cur - 1); } pr.gold = (pr.gold || 0) + sellCard(t); game.save(); game.toast(`Sold ${cardName(t)} for ${fmtN(sellCard(t))} G`, '#ffd23f');
     };
     // J3: rank A and up asks once, in a clear panel (confirmask.js); below A the press-twice stays
-    if (typeof zAskRare === 'function' && zAskRare(t)) { m.confirm = null; zAsk({ title: 'DISCARD THIS CARD?', name: `${cardName(t)} (rank ${RANKS[t.tier]})`, nameCol: RANK_COL[t.tier] === 'rainbow' ? '#ffe9a8' : RANK_COL[t.tier], lines: [st.n > 1 ? `One copy goes (you keep ${st.n - 1}).` : 'It leaves your cards. You get nothing back.', 'This cannot be undone.'], yes: 'DISCARD', no: 'KEEP', onYes: drop }); }
+    if (typeof zAskRare === 'function' && zAskRare(t)) { m.confirm = null; zAsk({ title: 'SELL THIS CARD?', name: `${cardName(t)} (rank ${RANKS[t.tier]})`, nameCol: RANK_COL[t.tier] === 'rainbow' ? '#ffe9a8' : RANK_COL[t.tier], lines: [`You get ${fmtN(sellCard(t))} G. ${inUse(pr, t) ? 'It also leaves your deck.' : st.n > 1 ? `You keep ${st.n - 1} more.` : 'It leaves your cards.'}`, 'This cannot be undone.'], yes: 'SELL', no: 'KEEP', onYes: drop }); }
     else if (m.confirm === st.key) drop();
     else m.confirm = st.key;
   }
@@ -3652,11 +3656,18 @@ function drawFoeRole(a, y, now) {
 // more ends, the hero who landed it gets gold and EXP for every hit in it, sized to the zone the story has reached and
 // multiplied by the grade, with a float over their head. A co-op friend's chains pay them (net.js netShare to that friend).
 const COMBO_PAY = { min: 5, gold: 1, exp: 0.3, grades: [[40, 4, 'ZENONIA!!'], [20, 2.5, 'AWESOME'], [10, 1.5, 'GREAT'], [5, 1, 'GOOD']] };
+// (2026-12-30, the user: "I keep getting a random burst of exp") the EXP came a second after the last hit and only the log said why: one small
+// row in the corner feed (msgfeed.js) names it now, never more than one
+function comboSay(n, exp) {
+  if (typeof msgfPush !== 'function' || !msgfOn()) return; const L = MSGF.items, i = L.findIndex(e => e.combo); if (i >= 0) L.splice(i, 1);
+  msgfPush(`${fmtN(n)} hit combo · +${fmtN(exp)} EXP`, '#ffe08a'); const e = L[L.length - 1]; if (e) { e.combo = true; e.i = 138; }
+}
 function comboPay(world, a, n) {
   const G = window.GAME, pr = G && G.profile; if (!pr || G.world !== world) return;
   const g = COMBO_PAY.grades.find(x => n >= x[0]); if (!g) return;
   const rank = ZONES[storyZone(pr)].ranks[0], gold = Math.round(n * COMBO_PAY.gold * (1 + rank) * g[1]), exp = Math.round(n * killExp(rank) * COMBO_PAY.exp * g[1]);
   if (a === world.player && typeof logAdd === 'function') logAdd(G, `${g[2]} ×${n} · +${gold} G +${exp} EXP`, '#ffd23f');   // (in the log, not over the hero, 2026-12-27)
+  if (a === world.player) comboSay(n, exp);   // (2026-12-30)
   if (a === world.player) { pr.gold = (pr.gold || 0) + gold; G.gainExp(exp); pr.stats = pr.stats || {}; pr.stats.comboBest = Math.max(pr.stats.comboBest || 0, n); }   // (the longest chain ever)
   else if (a.netGid && typeof netShare === 'function') { netShare(G, 'statMax', { k: 'comboBest', n }, a.netGid);   // (their longest chain, on their save: net.js)
     netShare(G, 'gold', gold, a.netGid); netShare(G, 'exp', exp, a.netGid); }

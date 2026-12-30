@@ -398,6 +398,7 @@ const farmXpNeed = lv => 20 + lv * 15;
 function farmer(pr) {
   const F = pr.farmer = pr.farmer || { lv: 1, xp: 0, pts: 0, sk: {}, water: 4, skv: FARM_SK_V };
   F.sk = F.sk || {};
+  if (!F.rowSeedV) { F.rowSeedV = 1; delete F.rowSeed; }   // (2026-12-30: rows' own seeds set by the old S key, mostly by accident, are cleared once: updatePlant)
   // (2026-12-09, the user: "farm skills repeat and need better ones add auto seed etc"): a save from before the new skill list gets every
   // point it spent on farming skills back (Loyal Hound and Auto Feast are unchanged and stay), and one message says so
   // (farmSkillTick). Growth so far is tallied at the old Green Thumb speed first.
@@ -1845,6 +1846,7 @@ function drawPantry(game, m, now) {
 // ---------------------------------------------------------------- planting
 function plantMenu(i) { return { type: 'plant', plot: i, cur: 0, scroll: 0 }; }
 const seedIds = pr => Object.keys(ITEMS).filter(id => ITEMS[id].kind === 'seed' && itemCount(pr, id) > 0);
+const ROWSEED_B = { x: PM.x + 18, y: PM.y + PM.h - 60, w: PM.w - 36, h: 16 };   // (the seed list's line for the row's own Auto Seed seed)
 function updatePlant(game, m) {
   // (2026-12-19, tester) DIG UP: this menu only carries the YES / NO ask (confirmask.js); when it is answered the menu closes
   if (m.dig) {
@@ -1855,7 +1857,9 @@ function updatePlant(game, m) {
   const pr = game.profile, list = seedIds(pr), nav = panelNav(m, list.length, 0);
   if (nav.back) { game.closeMenu(); return; }
   if (hit('KeyR') && list[m.cur]) { plantRow(game, m.plot, list[m.cur]); return; }   // R: the whole row
-  if (hit('KeyS') && list[m.cur] && farmer(pr).sk.seed) { const Fm = farmer(pr), RS = Fm.rowSeed = Fm.rowSeed || {}, key = rowKey(m.plot), id = list[m.cur];
+  // (2026-12-30, a player: the whole row turned into the last seed. This was on S, which also moves DOWN the list, so walking the list with
+  // W and S set the row's seed unseen. Now T, or a tap on its own line)
+  if (list[m.cur] && farmer(pr).sk.seed && (hit('KeyT') || clicked(ROWSEED_B.x, ROWSEED_B.y, ROWSEED_B.w, ROWSEED_B.h))) { const Fm = farmer(pr), RS = Fm.rowSeed = Fm.rowSeed || {}, key = rowKey(m.plot), id = list[m.cur];
     if (RS[key] === id) { delete RS[key]; game.toast('Auto Seed for this row: the same crop goes back in', '#b8ff8a'); } else { RS[key] = id; game.toast(`Auto Seed for this row: ${ITEMS[id].name}`, '#b8ff8a'); }
     game.save(); return; }
   // (2026-12-20, farm bug check: fertilizer went into every planting with no say) G, or a tap on the line under the list, turns it
@@ -1893,10 +1897,12 @@ function drawPlant(game, m, now) {
   if (m.dig) return;
   const pr = game.profile;
   const fs = fertShown(pr), off = farmer(pr).fertOff, fn = typeof matHave === 'function' ? matHave(pr, MAT.fert) : 0;
-  const rs = farmer(pr).sk.seed ? rowSeedOf(pr, m.plot) : null;
+  const rs = farmer(pr).sk.seed ? rowSeedOf(pr, m.plot) : null, at = seedIds(pr)[m.cur], nm = id => ITEMS[ITEMS[id].crop].name;
+  const line = at && farmer(pr).sk.seed ? `Auto Seed for this row: ${rs ? nm(rs) : 'same crop again'} · T or tap: ${rs === at ? 'same crop again' : `always ${nm(at)}`}` : '';
   panelMenu(m, { title: `FARM PLOT ${m.plot + 1}${rs ? ` · AUTO SEED: ${ITEMS[ITEMS[rs].crop].name.toUpperCase()}` : ''}`, rows: seedIds(pr).map(id => ({ icon: itemIcon(id), name: ITEMS[id].name, sub: ITEMS[id].desc, right: `×${itemCount(pr, id)}` })),
+    buttons: line ? [{ ...ROWSEED_B, label: line, col: rs ? '#b8ff8a' : '#ffe9a8' }] : [],
     info: fs ? `Fertilizer ${off ? 'OFF: it stays in your bag' : `ON: each planting uses one (${fn} left)`} · G or tap here to switch` : undefined,
-    empty: 'No seeds — the Grocer in the village sells them.', keys: `↑↓ choose · Enter plant · R plant the row${farmer(pr).sk.seed ? ' · S row Auto Seed' : ''}${fs ? ' · G fertilizer' : ''} · Esc close` }, now);
+    empty: 'No seeds — the Grocer in the village sells them.', keys: `↑↓ choose · Enter plant · R plant the row${farmer(pr).sk.seed ? ' · T row Auto Seed' : ''}${fs ? ' · G fertilizer' : ''} · Esc close` }, now);
 }
 const fertShown = pr => !!(farmer(pr).fertOff || (typeof matHave === 'function' && typeof MAT !== 'undefined' && matHave(pr, MAT.fert) > 0));
 

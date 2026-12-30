@@ -1890,6 +1890,7 @@ const game = {
     for (const r of w.respawns) if (r.pet && r.owner === old) r.owner = fresh;
     spawnFamiliars(w, fresh);
     if (!w.respawns.some(r => r.pet)) spawnDog(w, fresh);
+    if (typeof petRefresh === 'function') petRefresh(this);   // (the partners' share of your strength: pet.js)
   },
   // The whole game world is one overworld; `from` only picks where in town you appear.
   goTown(from) {

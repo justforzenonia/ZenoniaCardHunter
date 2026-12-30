@@ -2108,6 +2108,37 @@ class Shared:
         except Exception: pass   # (it ends by itself, DB_LEASE)
 
 
+# EVERY RANKING BOARD CLEARED ONCE (2026-12-30, the user: "better idea just delete everyone in the board and start over", then "Clear all
+# boards"): the first hosted server that starts with this empties the three stores under their locks. Each is copied to bak:<BOARD_RESET>:<key>
+# first and read back; no good copy, no wipe. The note reset:<BOARD_RESET>:<key> keeps it from ever happening again. A PC's own boards are untouched.
+BOARD_RESET, BOARD_KEYS = '20261230', ('zch_rank', 'zch_score', 'zch_invboard')
+
+
+def board_reset():   # -> True once all three are done
+    import json
+    done = 0
+    for key in BOARD_KEYS:
+        note, bak = 'reset:%s:%s' % (BOARD_RESET, key), 'bak:%s:%s' % (BOARD_RESET, key)
+        try:
+            if kv(['GET', note]): done += 1; continue
+            with Shared() as db:
+                X = db.load(key, True)
+                if kv(['GET', note]): done += 1; continue   # (another server did it while this one waited for the lock)
+                if X:
+                    kv(['SET', bak, json.dumps(X), 'NX']); B = kv(['GET', bak])
+                    if not B or json.loads(B) != X: print(key, 'not cleared: its copy is not the same', flush=True); continue
+                    if not db.save({}): continue
+                kv(['SET', note, str(int(time.time()))]); done += 1; print(key, 'cleared, copy in', bak, flush=True)
+        except Exception as e: print(key, 'not cleared yet:', e, flush=True)
+    return done == len(BOARD_KEYS)
+
+
+def board_reset_run():
+    for n in range(10):
+        if board_reset(): return
+        time.sleep(20)
+
+
 # FIRST STEPS (2026-11-28): the funnel's steps in order (js/funnel.js ZFUN_STEPS has the same keys), how long its counts are
 # kept, the most builds tracked at once, and the per-address limit (a new hero sends 7 steps at most, a few heroes per family)
 FUNNEL_STEPS = [('start', 'started (hero created)'), ('world', 'entered the world'), ('fight', 'won a first fight'), ('card', 'got a first card'),
@@ -2507,6 +2538,7 @@ if __name__ == '__main__':
     # and the first player then waited ~18 s (invasions and rooms timed out). GitHub's scheduled ping (keepawake.yml) asks every 10
     # minutes but GitHub runs it only every 1-2 hours, so the server now visits its own address every 10 minutes. Render gives the
     # address (RENDER_EXTERNAL_URL); one server awake all month is 744 of the free plan's 750 hours.
+    if PUBLIC and KV_URL: threading.Thread(target=board_reset_run, daemon=True).start()
     self_url = os.environ.get('RENDER_EXTERNAL_URL', '').rstrip('/')
     if PUBLIC and self_url:
         import json, threading, time, urllib.request

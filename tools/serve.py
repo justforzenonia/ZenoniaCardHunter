@@ -612,7 +612,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         import json, time, urllib.parse
         u = urllib.parse.urlparse(self.path); q = urllib.parse.parse_qs(u.query)
         if u.path in ('/rank/journey', '/rank/score'): return self._rank2(method, u, q)
-        if u.path == '/rank/move': return self._rank_move(method)
+        if u.path in ('/rank/move', '/rank/off'): return self._rank_move(method, u.path == '/rank/off')
         n = int(self.headers.get('Content-Length') or 0)
         if n > 8 << 10: self.close_connection = True; return self.send_error(413)
         body = self.rfile.read(n) if n else b''
@@ -666,7 +666,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     # ONE ID FOR LIFE (2026-12-30, a player: "My account often disconnects it's record from the rankings"): a hero's id is now worked
     # out from their save (js/rank.js rankLifeRid). POST /rank/move { rid, was: [old ids] } -> { ok, moved } hands the rows of the old
     # ids to it on every board, the better row kept. An id is the owner's secret (no list ever shows one), so knowing it is the proof.
-    def _rank_move(self, method):
+    # POST /rank/off { ids: [...] } -> { ok, gone } takes their rows off every board (2026-12-30, the switch ON RANKINGS: NO, js/rankjoin.js).
+    def _rank_move(self, method, off=False):
         import json, time
         n = int(self.headers.get('Content-Length') or 0)
         if n > 2 << 10: self.close_connection = True; return self.send_error(413)
@@ -677,11 +678,12 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         except Exception: return out({ 'err': 'bad request' }, 400)
         ok = lambda r: isinstance(r, str) and 8 <= len(r) <= 40 and all(ch.isascii() and (ch.isalnum() or ch in '-_') for ch in r)
         rid, was = (req.get('rid'), req.get('was')) if isinstance(req, dict) else (None, None)
-        if method != 'POST' or not ok(rid) or not isinstance(was, list) or not (1 <= len(was) <= 6) or not all(ok(w) and w != rid for w in was): return out({ 'err': 'bad entry' }, 400)
+        if off: rid, was = 'off-off-', req.get('ids') if isinstance(req, dict) else None
+        if method != 'POST' or not ok(rid) or not isinstance(was, list) or not (1 <= len(was) <= (8 if off else 6)) or not all(ok(w) and w != rid for w in was): return out({ 'err': 'bad entry' }, 400)
         ip, now = market_ip(self), time.time()
         if not market_rate('rank_move', ip, now, 60, 6) or not market_rate('rank_moveday', ip, now, 86400, 60): return out({ 'err': 'Slow down a little: try again later' }, 400)
         port, moved = self.server.server_address[1], 0
-        for key, name, join in (('zch_rank', 'rank', rank_join), ('zch_score', 'score', score_join), ('zch_invboard', 'invboard', inv_join)):
+        for key, name, join in (('zch_rank', 'rank', rank_gone if off else rank_join), ('zch_score', 'score', rank_gone if off else score_join), ('zch_invboard', 'invboard', inv_gone if off else inv_join)):
             f = os.path.join(ROOT, 'saves', '%s_%d.json' % (name, port))
             with MARKET_LOCK, Shared() as db:
                 if KV_URL:
@@ -702,7 +704,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
                     with open(tmp, 'w', encoding='utf-8') as o: json.dump(X, o)
                     os.replace(tmp, f)
                 moved += k
-        return out({ 'ok': True, 'moved': moved })
+        return out({ 'ok': True, 'gone' if off else 'moved': moved })
 
     # THE RANKING IN FOUR GROUPS (2026-12-12, a player: "the first 3 leaderboard categories have quite a bit of overlap", asking for
     # Ascension, card collection, Tower and PvP; the user picked four groups, BUILD IT). js/rank.js.
@@ -805,7 +807,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
             if isinstance(E, str): return out({ 'err': E }, 400)
             if not ok_rid: return out({ 'err': 'bad entry' }, 400)
             old = L.get(rid)
-            if not old and not market_rate('score_new', ip, now, 86400, RANK_NEW_DAY * 4): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
+            if not old and not market_rate('score_new', ip, now, 86400, RANK_NEW_DAY * 15): return out({ 'err': 'That is a lot of new heroes for one day: try again tomorrow' }, 400)
             # (a score only goes up (a time only down); the time is when this number was first reached, for the tie)
             better = (lambda a, b: a < b) if low else (lambda a, b: a > b)
             at = int(now) if not old or better(E['n'], old.get('n', 0)) else old.get('at') or int(now)
@@ -1321,10 +1323,10 @@ def market_name(v, dflt='hero'):   # a hero's name on the board: printable, 24 l
 
 # LIST2 item 19 (2026-11-28): THE RANKING BOARD'S CHECKS. Per address (memory only): lists a minute, posts a minute and a day,
 # and new heroes a day. Each finish line keeps its best RANK_KEEP entries, so the board (one Upstash key) stops growing.
-RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 12, 200, 5, 300   # (posts 6 and 30 until 2026-12-30: shared boards now update by themselves)
+RANK_LIST_MIN, RANK_POST_MIN, RANK_POST_DAY, RANK_NEW_DAY, RANK_KEEP = 60, 30, 1000, 40, 300   # (posts 6 and 30, new heroes 5 until 2026-12-30: every hero on the rankings goes up by themselves, and phones on one carrier share an address)
 # the hunters board (2026-12-02): posts a minute and a day per address, the most heroes kept, wins at most, and how far one post
 # may jump past the last (a player sharing for the first time sends their whole count, so the first post may be any number)
-INVB_POST_MIN, INVB_POST_DAY, INVB_KEEP, INVB_WINS_MAX, INVB_STEP = 6, 200, 300, 100000, 20
+INVB_POST_MIN, INVB_POST_DAY, INVB_KEEP, INVB_WINS_MAX, INVB_STEP = 12, 1000, 300, 100000, 20
 RANK_DAYS_MAX = 3660   # (ten years: older than the game, but never absurd)
 RANK_PLAY_MIN = 15 * 60000   # (no finish line is reached in under a quarter of an hour of play)
 RANK_DAY_MS, RANK_DAY_SLACK = 86400000, 2 * 3600000   # (play time fits in its calendar days; two hours spare for clock changes)
@@ -1780,6 +1782,11 @@ def inv_join(L, rid, was):   # (the hunters board: the most of each count, never
         a, b = (e, m) if (e.get('at') or 0) > (m.get('at') or 0) else (m, e)
         L[rid] = { **b, **a, **{ k: max(e.get(k) or 0, m.get(k) or 0) for k in ('wins', 'dl', 'inv') } }
     return n
+
+
+# /rank/off: the rows of these ids leave every line or board (the hunters' list is one flat board). -> how many went
+def rank_gone(R, rid, was): return sum(1 for L in R.values() if isinstance(L, dict) for w in was if L.pop(w, None) is not None)
+def inv_gone(L, rid, was): return sum(1 for w in was if L.pop(w, None) is not None)
 
 
 def rank_journey(R):   # the three finish lines as one board: [(rid, row)], most lines reached, then fewest days to the last, then play

@@ -916,7 +916,7 @@ function invRecBtn(P, hot, k) {
 function invRecOpen(game, m) { m.rec = true; m.recTab = m.recTab || 'wins'; invSound('seal'); }
 // TWO TOP 10s (2026-12-07, the user: "add ranking top 10 most defeated invaders and onther one for most succesful invades"): the
 // one HUNTERS board (total wins) became DEFENDERS (the most living invaders defeated in their own world; Fallen Champions don't count, the user: "only live") and INVADERS (the
-// most successful invasions), each a top 10 (tools/serve.py /invboard/list?by=def|inv). Sharing is still one choice for both.
+// most successful invasions), each a top 10 (tools/serve.py /invboard/list?by=def|inv). Being on them is the rankings' one choice for every board (rankjoin.js; P.share follows it).
 const INV_REC_TABS = [['wins', 'WINS'], ['def', 'DEFENDERS'], ['inv', 'INVADERS'], ['shrine', 'SEAL SHRINE']];
 const INV_BOARDS = { def: { col: 'DEFEATED', what: 'most living invaders defeated', mine: P => P.defLive || 0, unit: 'defeated' }, inv: { col: 'INVADED', what: 'most successful invasions', mine: P => P.wins || 0, unit: 'won' } };
 const invIsBoard = id => !!INV_BOARDS[id];
@@ -994,7 +994,7 @@ function drawInvRecords(game, m, now, P) {
     else {
       const K = INV_BOARDS[m.recTab];
       text('RANK', P.x + 22, y0 - 4, '#8a7a78', 7, 'left'); text(`TOP 10 · ${K.what}`, cx + 6, y0 - 4, '#a08a88', 7); text(K.col, P.x + P.w - 22, y0 - 4, '#8a7a78', 7, 'right');
-      if (!B.top.length) text('Nobody has shared yet. Be the first.', cx, y0 + 26, '#e8d8d0', 7.5);
+      if (!B.top.length) text('Nobody is here yet. Be the first.', cx, y0 + 26, '#e8d8d0', 7.5);
       B.top.slice(0, 10).forEach((r, i) => {
         const y = y0 + 8 + i * 11;
         if (i % 2 === 0) { ctx.fillStyle = 'rgba(60,10,14,0.35)'; ctx.fillRect(P.x + 14, y - 5, P.w - 28, 10); }
@@ -1008,9 +1008,8 @@ function drawInvRecords(game, m, now, P) {
     if (B.state === 'off') { invRecFooter(m, P); return; }
     ctx.fillStyle = on ? 'rgba(90,12,20,0.6)' : 'rgba(40,8,12,0.9)'; rrect(ctx, S.x, S.y, S.w, S.h, 3); ctx.fill();
     ctx.strokeStyle = on ? 'rgba(255,90,74,0.6)' : 'rgba(176,36,42,0.5)'; ctx.lineWidth = 0.7; rrect(ctx, S.x + 0.5, S.y + 0.5, S.w - 1, S.h - 1, 3); ctx.stroke();
-    const me = `${(pr.look && pr.look.name) || 'Hero'} (Lv ${pr.lv || 1})`;
     const K = INV_BOARDS[m.recTab], mine = `${K.mine(PP)} ${K.unit}`;
-    text(on ? (B.place ? `You: #${B.place}  ·  ${me}  ·  ${mine}  ·  S: stop sharing` : `Shared: ${me}  ·  ${mine}  ·  S: stop sharing`) : 'S: share my hero\'s name and wins on both boards', cx, S.y + 7.5, on ? '#ffe0d8' : '#c9a8a0', 7.5);
+    text(on ? (B.place ? `You: #${B.place}  ·  ${mine}  ·  S: leave the rankings` : `You: ${mine}  ·  S: leave the rankings`) : 'S: show my hero on the rankings', cx, S.y + 7.5, on ? '#ffe0d8' : '#c9a8a0', 7.5);
   }
   invRecFooter(m, P);
 }
@@ -1034,18 +1033,11 @@ function invBoardLoad(game, m, by) {
 function invShareToggle(game, m) {
   const pr = game.profile, P = invPr(pr);
   if (!invServer()) { game.toast('The hunter boards need a game server', '#ffd27a'); return; }
-  if (P.share) {
-    P.share = false; game.save();
-    invBoardCall('invboard/post', { rid: invRid(), off: true }).then(() => invBoardLoad(game, m, m.recTab)).catch(() => {});
-    game.toast('Your hero is off both hunter boards', '#c9b89a');
-    return;
-  }
-  P.share = true; game.save();
-  m.boardSent = true;
-  invBoardPost(game, () => invBoardLoad(game, m, m.recTab));
+  game.toast(rankSwitch(game, m), '#c9b89a'); if (!P.share) { m.boardSent = false; m.board = null; invBoardLoad(game, m, m.recTab); return; } if (m.offAt) return;
+  m.boardSent = true; invBoardPost(game, () => invBoardLoad(game, m, m.recTab));
 }
 // after each win (and when sharing is switched on): your hero's name, level and wins
-// (fail: the ranking board, rank.js rankInvShare, shows the error on its own screen instead of a toast)
+// (fail: the ranking board, rank.js rankInvPost, keeps the error for its own screen instead of a toast)
 function invBoardPost(game, then, fail) {
   const pr = game.profile, P = invPr(pr); if (!P.share || !invServer()) return;
   invBoardCall('invboard/post', { rid: invRid(), name: (pr.look && pr.look.name) || 'Hero', lv: pr.lv || 1, wins: Math.floor(invWinsAll(P)), dl: P.defLive || 0, inv: P.wins || 0, cls: String(pr.cls || 0), look: invLookFlat(pr), rg: (pr.regress && pr.regress.n) || undefined })

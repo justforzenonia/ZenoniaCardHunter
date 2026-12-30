@@ -2884,7 +2884,7 @@ const asTally = S => `Today: ${S.ng} gear +${S.gold.toLocaleString('en-US')} G �
 // (three buttons: DONE, SEE SOLD, GIVE CARDS 2026-12-09, the user: "edit auto sell can select multiple cards and sell to goddess")
 // (four since 2026-12-10: SELL BAG [B], the user: "auto sell also includes inventory")
 const asBtn = i => ({ x: VW / 2 - 210 + i * 106, y: AS.B.y + AS.B.h - 42, w: 98, h: 18 });
-const asAllBtn = () => ({ x: AS.B.x + AS.B.w - 24 - 128, y: AS.B.y + 203, w: 128, h: 17 });   // SELL ALL GEAR (2026-12-24)
+const asAllBtn = i => ({ x: AS.B.x + 20 + (i ? 203 : 0), y: AS.B.y + 203, w: 197, h: 18 });   // 0 SELL ALL GEAR (2026-12-24), 1 SELL ALL CARDS (2026-12-30)
 const asIn = (R, x, y) => x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h;
 const asSoldRows = (S, tab) => S.sold.filter(e => !tab || (tab === 1 ? e.k === 'g' : e.k === 'c')).map(e => {
   const d = new Date(e.at), hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -2912,6 +2912,7 @@ function asUpdate(game) {
   else if (hit('KeyG')) asGiveOpen(game, 'auto');
   else if (hit('KeyB')) asBagSell(game, U);
   else if (hit('KeyR')) asSellAllGear(game, U);
+  else if (hit('KeyC')) asSellAllCards(game, U);
   else if (k.u) U.sel = U.sel >= 2 ? 1 : Math.max(0, U.sel - 1);
   else if (k.d) U.sel = U.sel < 2 ? U.sel + 1 : U.sel;
   else if ((k.l || k.r) && U.sel >= 2) U.sel = U.sel === 2 ? 3 : 2;
@@ -2932,7 +2933,8 @@ function asUpdate(game) {
     else if (asIn(asBtn(1), mx, my)) U.sold = { tab: 0, cur: 0, scroll: 0 };
     else if (asIn(asBtn(2), mx, my)) asGiveOpen(game, 'auto');
     else if (asIn(asBtn(3), mx, my)) asBagSell(game, U);
-    else if (asIn(asAllBtn(), mx, my)) asSellAllGear(game, U);
+    else if (asIn(asAllBtn(0), mx, my)) asSellAllGear(game, U);
+    else if (asIn(asAllBtn(1), mx, my)) asSellAllCards(game, U);
     else if (!asIn(AS.B, mx, my)) done = true;
   }
   eat();
@@ -3001,19 +3003,20 @@ function asDraw(now) {
   tick(B.x + 24, S.keepNew !== false, U.sel === 2, "Keep a card kind I don't own yet");
   tick(B.x + 274, S.keepSet !== false, U.sel === 3, 'Keep set pieces');
   ctx.fillStyle = 'rgba(0,0,0,0.28)'; rrect(ctx, B.x + 20, B.y + 140, B.w - 40, 58, 4); ctx.fill();
-  petInk('NEVER SOLD', B.x + 28, B.y + 150, '#8fffd0', 7.5, 'left');
+  petInk('FOUND LOOT: NEVER SOLD', B.x + 28, B.y + 150, '#8fffd0', 7.5, 'left');
   ['• what you wear, what you locked, cards in your deck',
-    '• LEVEL cards, fusions, socketed gear, your best upgrade (SELL BAG: every spare card, any rank)',
-    '• one-of-a-kind rewards, quest rewards, summons, mail, trades, market buys'].forEach((s, i) => petInk(s, B.x + 28, B.y + 163 + i * 11, '#e8dcc0', 7, 'left'));
-  petInk(`Today: ${asTally(S).slice(7)}`, B.x + 24, B.y + 212, '#ffd23f', 8, 'left');
-  popupButton(Object.assign(asAllBtn(), { label: 'SELL ALL GEAR [R]', col: '#ffb88a' }), now);
+    '• LEVEL cards, fused cards, socketed gear, your best upgrade',
+    '• one-of-a-kind and quest rewards, summons, mail, trades, market buys'].forEach((s, i) => petInk(s, B.x + 28, B.y + 163 + i * 11, '#e8dcc0', fitSize(s, B.w - 60, 7.5, 7), 'left'));
+  { const s = asTally(S); petInk(s, B.x + B.w - 28, B.y + 150, '#ffd23f', fitSize(s, 290, 8, 7), 'right'); }
+  popupButton(Object.assign(asAllBtn(0), { label: 'SELL ALL GEAR [R]', col: '#ffb88a' }), now);
+  popupButton(Object.assign(asAllBtn(1), { label: 'SELL ALL CARDS [C]', col: '#ffb88a' }), now);
   popupButton(Object.assign(asBtn(0), { label: 'DONE [Esc]', primary: true, col: '#ffd27a' }), now);
   popupButton(Object.assign(asBtn(1), { label: 'SEE SOLD [X]', col: '#c8d0de' }), now);
   popupButton(Object.assign(asBtn(2), { label: 'SELL CARDS [G]', col: '#ffc8e8' }), now);
   // (the count of what SELL BAG would sell right now, lit gold while there is any, 2026-12-12)
   const nb = asBagNow(pr, U);
   popupButton(Object.assign(asBtn(3), { label: nb ? `SELL BAG ${nb > 999 ? '999+' : nb} [B]` : 'SELL BAG [B]', col: '#ffe9a8', on: nb > 0 }), now);
-  petInk('↑↓ row · ←→ rank · Enter tick · G sell cards · B sell bag · R all gear · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
+  petInk('↑↓ row · ←→ rank · Enter tick · P or Esc close', VW / 2, B.y + B.h - 15, '#a89880', 7, 'center');
   ctx.restore();
   // (SELL BAG's confirm, 2026-12-10, over this panel)
   asZAskOnTop(now);
@@ -3394,11 +3397,42 @@ function asSellAllGear(game, U, sure) {
   if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
   logAdd(game, `Sold from your bag: ${what}`, '#ffe9a8'); game.toast(`Sold from your bag: ${what}`, '#ffe9a8'); game.save();
 }
+// SELL ALL CARDS (2026-12-30, the user: "cards in bag still not being sold", then BUILD IT): SELL BAG keeps your best copy of each kind, everything in
+// your deck and every fused card, and new cards go into the deck by themselves, so a full bag could have nothing to sell. This one takes them all,
+// any rank, into Souls (a fused card pays double, as its gold price does). What stays: the cards on Q, E and R and in the fusion slot, also those of
+// your saved loadouts, whatever you locked, cards your pet or anything else in the save holds (soulKeptUids), LEVEL cards, the Dojo Master's gift,
+// chef cards, and the ones you worked on (awakened, engraved, reskinned). One confirm first.
+const asOwnMade = c => !!(c.hl || c.fused || c.legend || c.aw || c.eng || c.skin || (c.skinOwn && c.skinOwn.length) || (Array.isArray(c.fusion) && c.fusion.some(asOwnMade)));
+function asAllCards(pr) {
+  const kept = soulKeptUids({ ...pr, deck: [], loadouts: (pr.loadouts || []).map(L => L && { ...L, deck: [] }) });
+  return (pr.cards || []).filter(c => c && c.uid && !kept.has(c.uid) && !asOwnMade(c) && !(typeof isKi === 'function' && isKi(c)) && (c.fusion || (SPECIES[c.sp] && !SPECIES[c.sp].chef && !SPECIES[c.sp].ki)));
+}
+const asAllPay = c => asSouls(c) * (c.fusion ? 2 : 1);
+function asSellAllCards(game, U, sure) {
+  if (sure && U && AS.ui !== U) return;
+  const pr = game.profile, L = asAllCards(pr), S = asState(pr), souls = L.reduce((t, c) => t + asAllPay(c), 0), kept = (pr.cards || []).filter(Boolean).length - L.length;
+  if (!L.length) { game.toast('No cards to sell: the rest are on Q, E, R, locked, LEVEL cards or special', '#c9c1a8'); return; }
+  const what = `${L.length} card${L.length > 1 ? 's' : ''} · +${souls.toLocaleString('en-US')} Souls`;
+  if (!sure) {
+    const top = Math.max(...L.map(c => c.tier | 0)), deck = new Set(pr.deck || []), nd = L.filter(c => deck.has(c.uid)).length, nf = L.filter(c => c.fusion).length, X = [nd ? `${nd} from your deck` : '', nf ? `${nf} fused` : ''].filter(Boolean).join(', ');
+    zAsk({ title: 'SELL ALL CARDS?', name: what, nameCol: '#ffe9a8', lines: [`Every rank up to ${RANKS[top]}, your only copies too${X ? ` (${X})` : ''}.`, `Kept: ${kept} on Q, E, R (saved loadouts too), locked, LEVEL or special.`, 'Sold things do not come back.'],
+      yes: 'SELL ALL', no: 'KEEP', col: '#ffd27a', onYes: () => asSellAllCards(game, U, true) });
+    return;
+  }
+  const at = Date.now(), gone = new Set(L.map(c => c.uid)), by = new Map();
+  for (const c of L) { const k = (c.fusion ? c.uid : c.sp) + ':' + (c.tier | 0), r = by.get(k) || { c, n: 0 }; r.n++; by.set(k, r); }
+  for (const { c, n } of by.values()) S.sold.unshift({ k: 'c', n: `${cardName(c)} card${n > 1 ? ` ×${n}` : ''}`, t: c.tier | 0, g: n * asAllPay(c), s: 1, at, i: null, sp: c.sp, more: 0 });
+  if (S.sold.length > AS.keep) S.sold.length = AS.keep;
+  pr.cards = pr.cards.filter(c => !c || !gone.has(c.uid)); pr.deck = (pr.deck || []).filter(u => !gone.has(u));
+  pr.souls = (pr.souls || 0) + souls; S.nc += L.length; S.souls = (S.souls || 0) + souls;
+  if (typeof SFX !== 'undefined' && SFX.pickup) SFX.pickup();
+  logAdd(game, `Sold from your bag: ${what}`, '#ffe9a8'); game.toast(`Sold from your bag: ${what}`, '#ffe9a8'); game.save();
+}
 // U: the open panel (null: asked as the panel closed, asClose); onKeep: what KEEP does on that closing confirm
 function asBagSell(game, U, sure, onKeep) {
   if (sure && U && AS.ui !== U) return;
   const pr = game.profile, P = asBagPlan(pr, !!U), S = P.S;
-  if (!P.gear.length && !P.nc) { game.toast(P.inDeck ? `Nothing to sell: ${P.inDeck} matching card${P.inDeck > 1 ? 's are' : ' is'} in your spell deck, so ${P.inDeck > 1 ? 'they stay' : 'it stays'}` : S.gear < 0 ? 'No spare cards to sell. For gear, pick a rank first' : 'Nothing to sell: no spare cards, and no gear at that rank', '#c9c1a8'); return; }
+  if (!P.gear.length && !P.nc) { game.toast(P.inDeck ? `No spares: ${P.inDeck} cop${P.inDeck > 1 ? 'ies are' : 'y is'} in your deck. SELL ALL CARDS takes ${P.inDeck > 1 ? 'them' : 'it'} too` : (U && asAllCards(pr).length) ? 'No spare cards: only single ones are left. SELL ALL CARDS takes them too' : S.gear < 0 ? 'No spare cards to sell. For gear, pick a rank first' : 'Nothing to sell: no spare cards, and no gear at that rank', '#c9c1a8'); return; }
   const what = [P.gear.length ? `${P.gear.length} gear · +${P.gold.toLocaleString('en-US')} G` : '', P.nc ? `${P.nc} card${P.nc > 1 ? 's' : ''} · +${P.souls.toLocaleString('en-US')} Souls` : ''].filter(Boolean).join('  and  ');
   if (!sure && typeof zAsk === 'function') {
     zAsk({ title: U ? 'SELL FROM YOUR BAG?' : 'ALSO SELL FROM YOUR BAG?', name: what, nameCol: '#ffe9a8', onNo: onKeep,

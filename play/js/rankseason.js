@@ -127,7 +127,7 @@ function rsBoard(n) {
   RK_BOARDS[id] = { chip: rsName(n), rs: n, fmt: v => `${v} RP`, shut: () => rsShut(n), mine: pr => { const M = rsMine(pr, n); return M ? M.top : 0; },
     get sub() { const c = rsNow(); return n > c ? `Ranked ${rsName(n)} · begins ${rsIn(n)}` : !n ? `Before the first ranked season${n === c ? ` · Season 1 begins ${rsIn(1)}` : ''}` : `Ranked ${rsName(n)} · ${rsMonth(n)} · ${n === c ? `${rsDays(n + 1)} ${rsDays(n + 1) === 1 ? 'day' : 'days'} left` : 'over'}`; },
     get need() { return n > rsNow() ? `Begins ${rsIn(n)}: everyone at 0 RP` : rsShut(n) ? 'You did not play this season' : 'Win a Ranked Arena match to join'; },
-    get none() { return n > rsNow() ? `${rsName(n)} begins ${rsIn(n)}` : rsShut(n) ? 'No one shared in this season' : 'No one has shared yet: be the first'; },
+    get none() { return n > rsNow() ? `${rsName(n)} begins ${rsIn(n)}` : rsShut(n) ? 'No one was here in this season' : 'No one is here yet: be the first'; },
     info: pr => { const M = rsMine(pr, n); return !M || !(M.w + M.l) ? '' : `${M.w} won · ${M.l} lost${n ? ` · ${rsBeaten(M)}/12${rsCrown(M) ? ' ♛' : ' rivals'}` : ''}`; } };
   return id;
 }

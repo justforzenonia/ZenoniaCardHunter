@@ -10,8 +10,8 @@
 //                 marked est: the day is the day it was first seen, so the count is an upper bound.
 //   THIS DEVICE   every finish of every hero played here, kept apart from the save (localStorage zch_rank) so it survives a new
 //                 game; fastest first.
-//   ONLINE        through the game server (tools/serve.py /rank/): only results you choose to SHARE, with your hero's name; one
-//                 per device and line, the best kept. Nothing is sent unless you press SHARE.
+//   ONLINE        through the game server (tools/serve.py /rank/): a hero who is on the rankings (pr.rankOn, asked once: rankjoin.js), with
+//                 the hero's name; one row a hero, the best kept. Nothing is sent before the player says yes.
 // (G8: the third line is the last chapter, Chapter VII · Homecoming, with Chapter VI done too; its id stays 'ch6')
 const RANK = { lines: ['story', 'lv100', 'ch6'], names: { story: 'The Sun Sovereign', lv100: `Level ${MAX_LV}`, ch6: 'Chapter VII' },
   sub: { story: 'the story’s end', lv100: 'the level cap', ch6: 'every chapter, the Homecoming too' }, col: '#ffd27a', key: 'zch_rank', ridKey: 'zch_rank_id' };
@@ -231,7 +231,7 @@ function rankLoad(m, b) {
   const into = B => { if (b === 'journey') m.J = B; else m.S[b] = B; }, B = { state: 'load', top: [] }; into(B);
   const path = () => b === 'journey' ? `rank/journey?rid=${encodeURIComponent(rankRid())}` : `rank/score?board=${b}&rid=${encodeURIComponent(rankRid())}`;
   const pr = GAME.profile, get = () => rankCall(path());
-  // (a board you shared to: a newer record, or a row that isn't there, goes up by itself first)
+  // (on the rankings: a newer record, or a row that isn't there, goes up by itself first)
   rankMove(pr).then(get).then(r => (r.err || !rankAutoNeed(pr, b, !r.place) ? r : rankPost(GAME, pr, b).then(get, () => r))).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err === 'bad board' ? 'This board opens with the next server update' : r.err }); else Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
     .catch(() => Object.assign(B, { state: 'err', msg: 'The game server can’t be reached' }));
 }
@@ -249,58 +249,62 @@ function rankBody(pr, b) {
 // sends it (after any older id's rows have moved over) and notes in the save what was sent; rejects when the server can't be reached
 function rankPost(game, pr, b) {
   return rankMove(pr).then(() => {
+    if (!rankOn(pr)) return { err: 'Not on the rankings' };
     const body = game.profile === pr ? rankBody(pr, b) : 'Another hero is playing'; if (typeof body === 'string') return { err: body };
     RANK_AUTO.at = Date.now(); const key = rankAutoKey(pr, b);
-    return rankCall(...body).then(r => { RANK_AUTO.tried[b] = key; if (r.err) return r; const left = r.left = Array.isArray(r.skipped) ? r.skipped : [];   // (journey results it left out: the good ones went up)
+    RANK_AUTO.sent[b] = Date.now();
+    return rankCall(...body).then(r => { const wait = r.err && /^(Slow down|That is a lot|The board is waking)/.test(r.err); if (r.err ? r.err === 'bad board' : !(r.skipped || []).length) RANK_AUTO.tried[b] = key; RANK_AUTO.why[b] = r.err && !wait && r.err !== 'bad board' ? (r.err === 'bad entry' ? 'The server could not read this result' : r.err) : ''; if (!rankOn(pr)) { rankLate(pr); return { err: 'Not on the rankings' }; } if (r.err) return r; const left = r.left = Array.isArray(r.skipped) ? r.skipped : [];   // (journey results it left out: the good ones went up)
     pr.rankShared = pr.rankShared || {}; pr.rankPlace = pr.rankPlace || {};
     if (b === 'journey') { for (const l of Object.keys(body[1].lines)) if (!left.includes(l)) pr.rankShared[l] = true; } else pr.rankShared[b] = body[1].n;
     pr.rankPlace[b] = r.place; if (game.profile === pr) game.save(); return r; });
   });
 }
-// THE BOARDS KEEP UP BY THEMSELVES (2026-12-30): once you have pressed SHARE on a board, a newer record goes up without you: when you open
-// that board, and while you play, one board at a time, at most every ten minutes. A board you never shared to is never touched.
+// THE BOARDS KEEP UP BY THEMSELVES (2026-12-30): for a hero on the rankings (pr.rankOn, rankjoin.js) every record goes up without a press: when
+// you open that board, and while you play: about a minute after it is made, one board at a time (first: ms between boards that have nothing of
+// yours yet; every: between the others), and the same board at most every ten minutes (again), for a record that keeps growing.
 // (netShared, not game.net: the pact keeps an empty room open by default, and that is no company)
-const RANK_AUTO = { every: 600000, at: 0, tried: {}, hero: null };
-const rankAutoKey = (pr, b) => pr.rankId + ':' + (b === 'journey' ? RANK.lines.filter(l => (pr.finish || {})[l]).join() : RK_BOARDS[b].mine(pr));
-// is there something to send? gone: the board has no row of this hero's. The same number is tried once only, whatever the answer was
+const RANK_AUTO = { every: 60000, first: 10000, again: 600000, at: 0, tried: {}, sent: {}, why: {}, hero: null };
+const rkInvKey = pr => { const P = invPr(pr); return P.defLive || P.wins ? `${P.defLive || 0}/${P.wins || 0}` : ''; };   // (the two hunter boards go up together, as 'inv')
+const rankAutoKey = (pr, b) => pr.rankId + ':' + (RK_BOARDS[b].inv ? rkInvKey(pr) : b === 'journey' ? RANK.lines.filter(l => (pr.finish || {})[l]).join() : RK_BOARDS[b].mine(pr));
+// is there something to send? gone: the board has no row of this hero's. A number the server took is sent once only; one it turned down
+// (too little play time yet, a crowded minute) is tried again later (again)
 function rankAutoNeed(pr, b, gone) {
-  const K = RK_BOARDS[b]; if (!pr || !K || K.inv || !rankShared(pr, b) || netShared(GAME) || GAME.profile !== pr) return false;
-  if (RANK_AUTO.hero !== pr) { RANK_AUTO.hero = pr; RANK_AUTO.tried = {}; }
+  const K = RK_BOARDS[b]; if (!pr || !K || !rankOn(pr) || netShared(GAME) || GAME.profile !== pr) return false;
+  if (RANK_AUTO.hero !== pr) { Object.assign(RANK_AUTO, { hero: pr, tried: {}, sent: {}, why: {} }); }
+  if (K.inv) { const s = rkInvKey(pr); return b === 'inv' && !!s && invServer() && RANK_AUTO.tried[b] !== rankAutoKey(pr, b) && (gone || (pr.rankShared || {}).inv !== s); }
+  if (b !== 'journey' && !K.mine(pr)) return false;
   if ((K.shut && K.shut()) || RANK_AUTO.tried[b] === rankAutoKey(pr, b)) return false; if (gone) return true;
-  const S = pr.rankShared; if (b === 'journey') return RANK.lines.some(l => (pr.finish || {})[l] && !S[l]);
+  const S = pr.rankShared || {}; if (b === 'journey') return RANK.lines.some(l => (pr.finish || {})[l] && !S[l]);
   const n = K.mine(pr); return !!n && (typeof S[b] !== 'number' || (K.low ? n < S[b] : n > S[b]));
 }
 setInterval(() => { try {
   const g = window.GAME, pr = g && g.profile; if (!pr || netShared(g) || document.hidden || g.scene === 'title') return;
-  if (!RANK_AUTO.at) { RANK_AUTO.at = Date.now() - RANK_AUTO.every + 60000; return; }   // (the first look a minute into play)
-  if (Date.now() - RANK_AUTO.at < RANK_AUTO.every || RANK_MV.busy) return;
-  const b = RK_GROUPS.flatMap(G => G.boards).find(q => rankAutoNeed(pr, q)); if (b) rankPost(g, pr, b).catch(() => {}); else if (pr.rankWas || pr.rankId) { RANK_AUTO.at = Date.now() - RANK_AUTO.every + 60000; rankMove(pr); }
-} catch (e) {} }, 15000);
-function rankShare(game, m) {
-  const pr = game.profile, b = rankBoard(m); if (m.busy) return;
-  const body = rankBody(pr, b); if (typeof body === 'string') { m.msg = body; return; }
-  const first = !rankShared(pr, b); m.busy = true; m.msg = 'Sharing…';
-  rankPost(game, pr, b).then(r => {
-    // (a refusal with no reason of its own, from a server not updated yet, in plain words)
-    if (r.err) { m.msg = r.err === 'bad entry' ? 'The server could not read this result' : r.err; return; }
-    const left = r.left;
-    m.msg = (r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared') + (first ? ' · new records go up by themselves' : '') + (left.length ? ` · not counted: ${left.length > 1 ? `${left.length} results` : RANK.names[left[0]] || left[0]}` : ''); rankLoad(m, b);
-  }).catch(() => { m.msg = 'Could not reach the game server'; }).finally(() => { m.busy = false; });
+  if (!rankOn(pr)) return; const now = Date.now(), A = RANK_AUTO;
+  if (!A.at) { A.at = now - A.every + 15000; return; }   // (the first look a quarter of a minute into play)
+  if (now - A.at < A.first || RANK_MV.busy) return;
+  const S = pr.rankShared || {}, L = RK_GROUPS.flatMap(G => G.boards).filter(q => rankAutoNeed(pr, q) && now - (A.sent[q] || 0) > A.again), b = L.find(q => !rankShared(pr, q)) || L[0];
+  if (b && (!rankShared(pr, b) || now - A.at >= A.every)) { if (RK_BOARDS[b].inv) rankInvPost(g).catch(() => {}); else rankPost(g, pr, b).catch(() => {}); }
+  else if (now - A.at >= A.every) { A.at = now; rankMove(pr); }
+} catch (e) {} }, 5000);
+// both hunter boards in one post
+function rankInvPost(game) {
+  const pr = game.profile; return rankMove(pr).then(() => new Promise((ok, no) => {
+    if (game.profile !== pr || !rankOn(pr)) return ok(); const s = rkInvKey(pr), key = rankAutoKey(pr, 'inv'), A = RANK_AUTO; A.at = A.sent.inv = Date.now(); invPr(pr).share = true;
+    invBoardPost(game, () => { A.tried.inv = key; A.why.inv = ''; if (!rankOn(pr)) rankLate(pr); else (pr.rankShared = pr.rankShared || {}).inv = s; if (game.profile === pr) game.save(); ok(); }, e => { if (/kinder/.test(e)) A.why.inv = e; if (!rankOn(pr)) rankLate(pr); no(new Error(e)); });
+  }));
+}
+// the screen's button: on or off the rankings, for every board (rankjoin.js rankSwitch)
+function rankPress(game, m) {
+  const was = rankOn(game.profile); m.msg = rankSwitch(game, m);
+  if (rankOn(game.profile) !== was) { m.S = {}; m.J = null; m.inv = {}; }
 }
 // has this hero shared on board b (for the journey: any of its lines)?
 const rankShared = (pr, b) => { const S = pr.rankShared || {}; return b === 'journey' ? RANK.lines.some(l => S[l]) : !!S[b]; };
 function rankInvLoad(m, by) {
   if (typeof invServer !== 'function' || !invServer()) { m.inv[by] = { state: 'off', top: [], msg: 'The hunter boards need a game server' }; return; }
   const B = m.inv[by] = { state: 'load', top: [] };
-  invBoardCall(`invboard/list?by=${by}&rid=${encodeURIComponent(invRid())}`).then(r => { if (m.inv[by] === B) Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
+  invBoardCall(`invboard/list?by=${by}&rid=${encodeURIComponent(invRid())}`).then(r => r.place || !rankAutoNeed(GAME.profile, 'inv', true) ? r : rankInvPost(GAME).then(() => invBoardCall(`invboard/list?by=${by}&rid=${encodeURIComponent(invRid())}`)).catch(() => r)).then(r => { if (m.inv[by] === B) Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0 }); })
     .catch(e => { if (m.inv[by] === B) Object.assign(B, { state: 'err', msg: String(e.message || e) }); });
-}
-function rankInvShare(game, m) {
-  if (m.busy) return;
-  if (typeof invServer !== 'function' || !invServer()) { m.msg = 'The hunter boards need a game server'; return; }
-  const P = invPr(game.profile); m.busy = true; m.msg = 'Sharing…';
-  P.share = true; game.save();
-  invBoardPost(game, () => { m.busy = false; m.msg = ''; m.inv = {}; rankInvLoad(m, rankInvBy(m)); }, err => { m.busy = false; m.msg = err; });
 }
 // (2026-12-07, the user: "Yes, fix it": on a phone the touch BACK button, touch.js, stood over SHARE's right end. With touch on,
 // SHARE narrows a little and slides left to clear BACK and OK, measured from the buttons themselves twice a second; the line beside it shrinks to fit.)
@@ -373,7 +377,7 @@ function updateRank(game, m) {
   if (RK_BOARDS[b].cards && D) {
     const L = rankLayout(D, m.scroll, rankListTop(m), rankListBot(m)), q = L.find(({ i, y, h }) => rkCardsOf(D.rows[i]).length && (clicked(RG.lx, y, RG.lw, h) || hit('KeyC'))); if (q) { m.show = q.i; return; }
   }
-  const B = rgShareRect(); if (RK_BOARDS[b].cards && clicked(RG.lx, 296, B.x - 6 - RG.lx, 40) && RK_BOARDS[b].mine(game.profile) && rkCardsOf(rkCardsSend(game.profile, RK_BOARDS[b])).length) { m.show = 'me'; return; } if (clicked(B.x, B.y, B.w, B.h) || k.ok) { if (RK_BOARDS[b].inv) rankInvShare(game, m); else rankShare(game, m); }
+  const B = rgShareRect(); if (RK_BOARDS[b].cards && clicked(RG.lx, 296, B.x - 6 - RG.lx, 40) && RK_BOARDS[b].mine(game.profile) && rkCardsOf(rkCardsSend(game.profile, RK_BOARDS[b])).length) { m.show = 'me'; return; } if (clicked(B.x, B.y, B.w, B.h) || k.ok) rankPress(game, m);
 }
 // ---- drawing
 function rgBack(now) {
@@ -623,7 +627,7 @@ function drawRank(game, m, now) {
   // the list
   const L = rankLayout(D, m.scroll, ly, rankListBot(m));
   if (!D || !D.rows.length) {
-    const s = !D ? 'Asking the game server…' : D.err ? (D.err === 'bad board' ? 'This board is not open yet' : D.err) : K.none ? K.none : D.online ? 'No one has shared yet: be the first' : 'No hero here has reached a finish line yet';
+    const s = !D ? 'Asking the game server…' : D.err ? (D.err === 'bad board' ? 'This board is not open yet' : D.err) : K.none ? K.none : D.online ? 'No one is here yet: be the first' : 'No hero here has reached a finish line yet';
     rgBacking(lx + lw / 2, ly + 100, textW(s, 8) + 24, 18); text(s, lx + lw / 2, ly + 109, '#ffffff', 8);
   }
   // (a damage board: room for three small cards, in one column left of the numbers)
@@ -659,23 +663,22 @@ function drawRank(game, m, now) {
   ctx.strokeStyle = 'rgba(232,190,100,0.45)'; ctx.lineWidth = 0.8; rrect(ctx, lx + 0.5, py + 0.5, lw - 1, 39, 6); ctx.stroke();
   text('YOUR HERO', lx + 12, py + 11, '#f0ecff', 7.5, 'left');
   // (a tap here shows your own record's cards, shared or not)
-  if (K.cards && K.mine(pr)) { const Q = rkCardsSend(pr, K), n = rkCardsOf(Q).length, x = lx + 18 + textW('YOUR HERO', 7.5); rgLine(n && !Q.cn ? (typeof TOUCH !== 'undefined' && TOUCH.on ? 'tap to see the cards' : 'click to see the cards') : n ? 'shares your cards now' : 'beat this to save its cards', x, py + 11, SB.x - 8 - x); }
+  if (K.cards && K.mine(pr)) { const Q = rkCardsSend(pr, K), n = rkCardsOf(Q).length, x = lx + 18 + textW('YOUR HERO', 7.5); rgLine(n && !Q.cn ? (typeof TOUCH !== 'undefined' && TOUCH.on ? 'tap to see the cards' : 'click to see the cards') : n ? 'sends your cards now' : 'beat this to save its cards', x, py + 11, SB.x - 8 - x); }
   if (K.info) { const s = K.info(pr), x = lx + 18 + textW('YOUR HERO', 7.5); if (s) rgLine(s, x, py + 11, SB.x - 8 - x); }
-  const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : D && D.online && !D.err ? 'Not found: share again' : 'Shared';
-  let big = '', s2 = '', can = false;
+  const placeLine = () => D && D.place ? `${rankOrd(D.place)} on this board` : rankSoon(pr, by ? 'inv' : b);
+  let big = '', s2 = '';
   if (by) {
     const P = invPr(pr), n = IB ? IB.mine(P) : 0; big = `${n} ${IB ? IB.unit : ''}`;
-    s2 = m.msg || (!n ? (by === 'def' ? 'Defeat one to join' : 'Win one to join') : P.share ? (D && D.place ? `${rankOrd(D.place)} on this board` : 'Not on the board') : 'Not shared yet');
-    can = typeof invServer === 'function' && invServer();
+    s2 = m.msg || (!n ? (by === 'def' ? 'Defeat one to join' : 'Win one to join') : placeLine());
   } else if (b === 'journey') {
     const F = pr.finish || {}, got = RANK.lines.filter(l => F[l]);
     if (got.length) { const last = got.reduce((a, l) => F[l].days >= F[a].days ? l : a), f = F[last];
       big = `${f.est ? '≤ ' : ''}${f.days} day${f.days === 1 ? '' : 's'}`;
-      s2 = m.msg || `${rankShared(pr, b) ? placeLine() : 'Not shared yet'} · to ${RANK.names[last].replace(/^The /, 'the ')} · ${got.length} of 3 reached`; can = true; }
+      s2 = m.msg || `${placeLine()} · to ${RANK.names[last].replace(/^The /, 'the ')} · ${got.length} of 3 reached`; }
     else s2 = m.msg || 'Reach the Sun Sovereign, level 100 or Chapter VII to join';
   } else {
     const n = K.mine(pr);
-    if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (rankShared(pr, b) ? placeLine() : K.shut && K.shut() ? 'Not shared' : 'Not shared yet'); can = !(K.shut && K.shut()); }
+    if (n) { big = K.fmt(n, K.tot ? K.tot() : 0); s2 = m.msg || (D && D.place || !(K.shut && K.shut()) ? placeLine() : 'Not on this board'); }
     else s2 = m.msg || K.need;
   }
   // (an answer too long to sit beside the number takes the panel's two lines to itself, so none of it is cut off)
@@ -687,11 +690,11 @@ function drawRank(game, m, now) {
   } else
   if (big) { let bz = fitSize(big, 150, 14, 10); while (bz > 10 && textW(s2, 7) > SB.x - 26 - lx - textW(big, bz)) bz -= 0.5; text(big, lx + 12, py + 27, '#ffd27a', bz, 'left'); const bw = Math.min(150, textW(big, bz)); rgLine(s2, lx + 18 + bw, py + 28, SB.x - 8 - lx - 18 - bw); }
   else rgLine(s2, lx + 12, py + 27, SB.x - 8 - lx - 12);
-  can = can && !m.busy;
-  rgPlate(SB.x, SB.y, SB.w, SB.h, can ? '#ffd27a' : 'rgba(150,140,120,0.6)', can ? '#6a4a18' : '#2e2a26', can ? '#3a2408' : '#1a1814');
-  const shl = K.shut && K.shut() ? (K.rs > rsNow() ? 'NOT YET' : 'SEASON OVER') : by ? (invPr(pr).share ? 'SHARE AGAIN' : 'SHARE MY RECORD') : rankShared(pr, b) ? 'SHARE AGAIN' : 'SHARE MY RESULT';
+  const can = typeof invServer !== 'function' || invServer(), on = rankOn(pr);
+  rgPlate(SB.x, SB.y, SB.w, SB.h, can && (on || pr.rankOn == null) ? '#ffd27a' : 'rgba(170,160,140,0.8)', can && (on || pr.rankOn == null) ? '#6a4a18' : '#3a3630', can && (on || pr.rankOn == null) ? '#3a2408' : '#201e1a');
+  const shl = rankSwitchLabel(pr);
   text(shl, SB.x + SB.w / 2, SB.y + SB.h / 2 + 0.5, can ? '#ffffff' : '#c8c0b0', fitSize(shl, SB.w - 8, 8, 7));
-  const seen = K.cards && D && D.rows.some(e => rkCardsOf(e).length), keys = typeof TOUCH !== 'undefined' && TOUCH.on && seen ? 'Tap a hunter to see the 3 cards' : `←→ group · Tab: board · ↑↓ scroll${seen ? ' · C or click: their 3 cards' : ''} · Enter: share · Esc: close`;
+  const seen = K.cards && D && D.rows.some(e => rkCardsOf(e).length), keys = typeof TOUCH !== 'undefined' && TOUCH.on && seen ? 'Tap a hunter to see the 3 cards' : `←→ group · Tab: board · ↑↓ scroll${seen ? ' · C or click: their 3 cards' : ''} · Enter: on / off · Esc: close`;
   rgBacking(VW / 2, VH - 14, textW(keys, 7.5) + 20, 13); text(keys, VW / 2, VH - 7.5, '#ffffff', 7.5);
   if (m.show != null) drawRankCards(game, m, D, now);
 }

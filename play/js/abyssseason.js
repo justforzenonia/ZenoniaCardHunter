@@ -19,8 +19,8 @@ function abSeasonBest(pr) {
   if (T2.sb > 0) { T2.past.push({ n: T2.sn, b: T2.sb }); if ((T2.sh || {})[T2.sn]) T2.due = [...(T2.due || []), T2.sn]; }
   T2.past = T2.past.slice(-60); T2.roll = T2.sn; T2.sn = cur; T2.sb = 0; return 0;
 }
-// a floor cleared: the season's best, and it goes up by itself once you have shared in this season
-function abSeasonUp(game, f) { const pr = game.profile, T2 = towerOf(pr); if (f <= abSeasonBest(pr)) return; T2.sb = f; if ((T2.sh || {})[T2.sn]) AB.shareAt = performance.now() + 4000; }
+// a floor cleared: the season's best, and it goes up by itself for a hero on the rankings (rankjoin.js)
+function abSeasonUp(game, f) { const pr = game.profile, T2 = towerOf(pr); if (f <= abSeasonBest(pr)) return; T2.sb = f; if (rankOn(pr)) AB.shareAt = performance.now() + 4000; }
 function abSeasonLook() { abChampLoad(rsNow() - 1); }
 
 // ---- THE FIRST OF A SEASON: { name, cls, look, cards, n }, kept on the device so an offline climb meets them too
@@ -78,9 +78,9 @@ for (const [id, name, tier, how, prog, pas] of [
 // ---- SHARING, the roll of the season, and its prizes
 function abShare(game, m) {
   const pr = game.profile, T2 = towerOf(pr), n = T2.sn, f = abSeasonBest(pr); if (AB.sharing) return; if (!(f > 0)) { if (m) m.msg = 'Clear a floor this season to join'; return; }
-  AB.sharing = true; if (m) m.msg = 'Sharing…'; const look = Object.assign({}, pr.look || {}); delete look.name; delete look.title;
+  if (!rankOn(pr)) return; AB.sharing = true; AB.upAt = performance.now() + 600000; const look = Object.assign({}, pr.look || {}); delete look.name; delete look.title;
   rankCall('rank/score', { rid: rankRid(), board: 'ab' + n, name: rkName(pr), cls: rkCls(pr), lv: pr.lv || 1, n: f, playMs: Math.round(pr.playMs || 0), rg: rkRg(pr), look, cards: rkCardsNow(pr) }).then(r => {
-    if (r.err) { if (m) m.msg = r.err === 'bad board' ? 'The season board opens with the next server update' : r.err; return; } (T2.sh = T2.sh || {})[n] = f; T2.place = r.place || 0; game.save(); if (m) { m.msg = r.place ? `Shared: ${rankOrd(r.place)} place` : 'Shared'; m.B = {}; }
+    if (!rankOn(pr)) return rankLate(pr); if (r.err) { if (m) m.msg = r.err === 'bad board' ? 'The season board opens with the next server update' : r.err; return; } (T2.sh = T2.sh || {})[n] = f; T2.place = r.place || 0; game.save(); if (m) m.B = {};
   }).catch(() => { if (m) m.msg = 'Could not reach the game server'; }).finally(() => { AB.sharing = false; });
 }
 function abPrizes(game) {
@@ -95,13 +95,14 @@ function abPrizes(game) {
 setInterval(() => { try {
   const g = window.GAME, pr = g && g.profile; if (!pr || g.scene !== 'world') return; abSeasonBest(pr); const T2 = towerOf(pr);
   if (T2.roll != null) { const was = T2.roll, q = (T2.past || []).find(o => o.n === was); delete T2.roll; if (q) { sendMail(g, { key: 'abs-' + T2.sn, title: `The Abyss: ${rsName(T2.sn)}`, from: AB.npc.goddess.name, text: `${rsName(T2.sn)} of the Abyss Tower has begun, and everyone climbs from floor 1 again. You reached floor ${q.b} last time${q.b >= AB.every ? ', and its badge is yours' : ''}. Your shards, Jewels, cards and gear are all still with you, and the Goldsmith can make old Goldspark pieces this season's best.` }); } g.save(); }
-  if (AB.shareAt && performance.now() > AB.shareAt) { AB.shareAt = 0; abShare(g); } if ((T2.due || []).length) abPrizes(g);
+  if (AB.shareAt && performance.now() > AB.shareAt) { AB.shareAt = 0; abShare(g); } else if (rankOn(pr) && !AB.shareAt && T2.sb > 0 && (T2.sh || {})[T2.sn] !== T2.sb && !netShared(g) && performance.now() > (AB.upAt || 0)) abShare(g, g.menu && g.menu.type === 'abboard' ? g.menu : null); if ((T2.due || []).length) abPrizes(g);
 } catch (e) {} }, 2000);
 
 // ---- THE SEASON BOARD: the first one's statue on the left, the list on the right; ←→ another season
+// (2026-12-30: in the tower page's brown and gold look, towermenu.js, and at its very place on the screen: its window, tmuBox, tmuKeys)
 function abBoardMenu() { return { type: 'abboard', n: rsNow(), scroll: 0, B: {}, msg: '', back: window.GAME && GAME.menu }; }
-const ABB = { x: 26, y: 18, w: VW - 52, h: VH - 36, lx: 206, ly: 78, row: 20, rows: 9 };
-const abbBtn = k => ({ share: { x: ABB.x + ABB.w - 118, y: ABB.y + ABB.h - 31, w: 104, h: 20 }, prev: { x: ABB.lx, y: ABB.y + 34, w: 24, h: 17 }, next: { x: ABB.lx + 190, y: ABB.y + 34, w: 24, h: 17 }, x: { x: ABB.x + ABB.w - 30, y: ABB.y + 7, w: 22, h: 20 } })[k];
+const ABB = { x: 28, y: 16, w: 572, h: 322, lx: 206, ly: 78, rw: 382, row: 21, rows: 9, first: { x: 42, y: 54, w: 154, h: 268 } };
+const abbBtn = k => ({ share: { x: 474, y: 292, w: 114, h: 28 }, prev: { x: 206, y: 53, w: 28, h: 20 }, next: { x: 392, y: 53, w: 28, h: 20 }, x: { x: 572, y: 27, w: 20, h: 18 } })[k];
 function abBoardGet(m) {
   const n = m.n; if (m.B[n]) return m.B[n]; const B = m.B[n] = { state: 'load', top: [] };
   rankCall(`rank/score?board=ab${n}&rid=${encodeURIComponent(rankRid())}`).then(r => { if (r.err) Object.assign(B, { state: 'err', msg: r.err === 'bad board' ? 'The season board opens with the next server update' : r.err }); else { Object.assign(B, { state: 'ok', top: r.top || [], n: r.n || 0, place: r.place || 0, ch: abChampOk((r.top || [])[0]) }); } }).catch(() => Object.assign(B, { state: 'err', msg: 'The game server can’t be reached' })); return B;
@@ -111,29 +112,32 @@ MAIN_MENU_UPDATE.abboard = (game, m) => {
   if (k.back || on('x')) { mouse.click = false; if (m.back && m.back.type === 'tower') game.openMenu(towerMenu()); else game.menu = null; return; }
   const go = d => { const n = clamp(m.n + d, 0, rsNow()); if (n !== m.n) { m.n = n; m.scroll = 0; m.msg = ''; } mouse.click = false; }; if (k.l || on('prev')) go(-1); if (k.r || on('next')) go(1);
   const most = Math.max(0, B.top.length - ABB.rows); if (k.u) m.scroll--; if (k.d) m.scroll++; if (typeof mouse.wheel === 'number' && mouse.wheel) m.scroll += Math.sign(mouse.wheel);
-  if (mouse.click && clicked(ABB.lx, ABB.ly, ABB.x + ABB.w - ABB.lx - 14, ABB.row * ABB.rows)) { m.scroll += mouse.y > ABB.ly + ABB.row * ABB.rows / 2 ? 3 : -3; mouse.click = false; } m.scroll = clamp(m.scroll, 0, most);
-  if (m.n === rsNow() && (k.ok || on('share'))) { mouse.click = false; abShare(game, m); }
+  if (mouse.click && clicked(ABB.lx, ABB.ly, ABB.rw, ABB.row * ABB.rows)) { m.scroll += mouse.y > ABB.ly + ABB.row * ABB.rows / 2 ? 3 : -3; mouse.click = false; } m.scroll = clamp(m.scroll, 0, most);
+  if (m.n === rsNow() && (k.ok || on('share'))) { mouse.click = false; const was = rankOn(game.profile); m.msg = rankSwitch(game, m); if (rankOn(game.profile) !== was) m.B = {}; }
 };
 MAIN_MENU_DRAW.abboard = (game, m, now) => {
-  const pr = game.profile, T2 = towerOf(pr), cur = rsNow(), B = abBoardGet(m), touch = typeof TOUCH !== 'undefined' && TOUCH.on, { x, y, w, h, lx, ly, row } = ABB, btn = (q, s, a = 1) => { const b = abbBtn(q); ctx.save(); ctx.globalAlpha = a; rgPlate(b.x, b.y, b.w, b.h, '#ffd27a', '#3a3258', '#1a1530'); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe8a0', 8); ctx.restore(); };
-  ctx.fillStyle = 'rgba(4,3,10,0.82)'; ctx.fillRect(0, 0, VW, VH); rgPlate(x, y, w, h, '#ffd27a', '#2e2648', '#120f22'); text('SEASONS OF THE ABYSS', x + 16, y + 17, '#ffd27a', 12, 'left'); btn('x', '✕');
-  text(m.n === cur ? (cur ? `${rsDays(cur + 1)} ${rsDays(cur + 1) === 1 ? 'day' : 'days'} left` : `Season 1 begins ${rsIn(1)}`) : rsShut(m.n) ? 'over' : 'over · sharing closed, prizes soon', x + 176, y + 17.5, '#f0ecff', 8, 'left');
+  const pr = game.profile, T2 = towerOf(pr), cur = rsNow(), B = abBoardGet(m), touch = tmuPhone(), { x, y, w, h, lx, ly, rw, row, first: P } = ABB, cream = '#e8dcc0', soft = '#e0d4bc', rx = lx + rw;
+  const btn = (q, s, a = 1, size = 9) => { const b = abbBtn(q); ctx.save(); ctx.globalAlpha *= a; tmuBox(b, false, true); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe9a8', size); ctx.restore(); };
+  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(x, y, w, h); goldTitle('SEASONS OF THE ABYSS', x + w / 2, 36, 14, now); btn('x', '✕');
   // the first
-  rgPlate(x + 12, y + 32, 154, h - 44, hexA('#ffd27a', 0.6), '#2a2244', '#15112a'); const c = B.ch, mid = x + 89;
-  if (c) { const cv = abStatuePic(c); if (cv) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(cv, mid - 63, y + 50, 127, 136); ctx.restore(); } text(c.name, mid, y + 202, '#ffd23f', fitSize(c.name, 140, 11, 7.5)); text(`${CLASSES[c.cls].name} · Floor ${c.n}`, mid, y + 217, '#ffffff', 8); }
-  else text('No one yet', mid, y + 120, '#e8e4f8', 9);
-  text(m.n === cur ? 'FIRST SO FAR' : 'SOVEREIGN OF THE ABYSS', mid, y + 44, '#ffe8a0', 8);
-  ['1st: golden statue, their hero', 'guards floor 100, gold title', '2nd to 10th: title, 2 Jewels', '11th to 100th: 1 Jewel'].forEach((s, i) => text(s, mid, y + 242 + i * 11.5, i === 0 || i === 1 ? '#ffe9a8' : '#e0dcf4', 7.2));
+  tmuBox(P); const c = B.ch, mid = P.x + P.w / 2; text(m.n === cur ? 'First so far' : 'Sovereign of the Abyss', mid, P.y + 14, '#ffe9a8', 9);
+  if (c) { const cv = abStatuePic(c); if (cv) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(cv, mid - 63, P.y + 20, 127, 136); ctx.restore(); } text(c.name, mid, P.y + 170, '#ffd23f', fitSize(c.name, P.w - 14, 11, 7.5)); { const s = `${CLASSES[c.cls].name} · Floor ${fmtN(c.n)}`; text(s, mid, P.y + 185, '#f4ecd8', fitSize(s, P.w - 14, 8.5, 7)); } }
+  else text('No one yet', mid, P.y + 92, cream, 9);
+  ctx.fillStyle = 'rgba(201,168,90,0.4)'; ctx.fillRect(P.x + 14, P.y + 199, P.w - 28, 1);
+  [['1st: golden statue, their hero', 1], ['guards floor 100, gold title', 1], ['2nd to 10th: title, 2 Jewels'], ['11th to 100th: 1 Jewel']].forEach(([s, g], i) => text(s, mid, P.y + 213 + i * 13, g ? '#ffe9a8' : soft, fitSize(s, P.w - 10, 8, 7)));
   // the seasons and the list
-  btn('prev', '◀', m.n > 0 ? 1 : 0.35); btn('next', '▶', m.n < cur ? 1 : 0.35); text(rsName(m.n) + (m.n ? ` · ${rsMonth(m.n)}` : ''), lx + 107, y + 42.8, '#ffffff', 9);
-  const rw = x + w - 14 - lx; if (B.state !== 'ok') text(B.state === 'load' ? 'Loading…' : B.msg, lx + rw / 2, ly + 70, '#e8e4f8', 9); else if (!B.top.length) text(m.n === cur ? 'No one has shared yet: be the first' : 'No one shared in this season', lx + rw / 2, ly + 70, '#e8e4f8', 9);
+  btn('prev', '◀', m.n > 0 ? 1 : 0.35); btn('next', '▶', m.n < cur ? 1 : 0.35); { const s = rsName(m.n) + (m.n ? ` · ${rsMonth(m.n)}` : ''); text(s, 313, 63.5, '#ffe9a8', fitSize(s, 150, 10, 7.5)); }
+  { const d = rsDays(cur + 1), s = m.n === cur ? (cur ? `${d} ${d === 1 ? 'day' : 'days'} left` : `Season 1 begins ${rsIn(1)}`) : rsShut(m.n) ? 'Over' : 'Over · prizes soon'; text(s, rx, 63.5, cream, fitSize(s, 160, 8.5, 7), 'right'); }
+  if (B.state !== 'ok') text(B.state === 'load' ? 'Loading…' : B.msg, lx + rw / 2, ly + 80, cream, 9); else if (!B.top.length) text(m.n === cur ? 'No one is here yet: be the first' : 'No one was here in this season', lx + rw / 2, ly + 80, cream, 9);
   B.top.slice(m.scroll, m.scroll + ABB.rows).forEach((e, i) => {
-    const k = m.scroll + i, ry = ly + i * row, me = B.place === k + 1, md = RG.med[k]; ctx.fillStyle = me ? 'rgba(120,90,30,0.55)' : i % 2 ? 'rgba(255,255,255,0.035)' : 'rgba(255,255,255,0.075)'; rrect(ctx, lx, ry, rw, row - 2, 4); ctx.fill();
-    text(`${k + 1}`, lx + 14, ry + 9.4, md ? md[2] : '#d8d0f0', md ? 10 : 8.5); rkNameDraw(e, me, lx + 30, ry + 9.4, 150, 9); text(`${e.cls || ''} · Lv ${e.lv}`, lx + 192, ry + 9.4, '#cfc8ea', 7.5, 'left'); text(`Floor ${e.n}`, lx + rw - 8, ry + 9.4, md ? md[2] : '#ffffff', 9, 'right');
+    const k = m.scroll + i, ry = ly + i * row, me = B.place === k + 1, md = RG.med[k], cy = ry + 10; tmuBox({ x: lx, y: ry, w: rw, h: row - 2 }, me);
+    text(`${k + 1}`, lx + 16, cy, md ? md[2] : soft, md ? 10 : 8.5); rkNameDraw(e, me, lx + 34, cy, 150, 9); text(`${e.cls || ''} · Lv ${e.lv}`, lx + 196, cy, soft, 8, 'left'); text(`Floor ${fmtN(e.n)}`, rx - 8, cy, md ? md[2] : '#f4ecd8', 9, 'right');
   });
-  if (B.top.length > ABB.rows) text(`${m.scroll + 1}–${Math.min(B.top.length, m.scroll + ABB.rows)} of ${B.n || B.top.length} · ${touch ? 'tap the list to scroll' : '↑↓ scroll'}`, lx + rw, y + 51, '#cfc8ea', 7.2, 'right');
+  if (B.top.length > ABB.rows) text(`${m.scroll + 1}–${Math.min(B.top.length, m.scroll + ABB.rows)} of ${fmtN(B.n || B.top.length)}${touch ? ' · tap the list to scroll' : ''}`, rx, 276, soft, 7.5, 'right');
   // yours
-  const best = m.n === T2.sn ? abSeasonBest(pr) : ((T2.past || []).find(q => q.n === m.n) || {}).b || 0, badges = (T2.past || []).filter(q => q.b >= AB.every).map(q => (q.n ? 'S' + q.n : 'PRE')); const by = y + h - 24;
-  text(best ? `You: Floor ${best}${B.place ? ` · ${rankOrd(B.place)} place` : m.n === cur ? ' · not shared' : ''}` : 'You have not climbed in this season', lx, by, '#ffffff', 9, 'left'); text(m.msg || (badges.length ? `Badges: ${badges.slice(-8).map(b => '◆' + b).join(' ')}` : `Pass floor ${AB.every} in a season for its badge`), lx, by + 12, m.msg ? '#ffe9a8' : '#cfc8ea', 7.5, 'left');
-  if (m.n === cur) btn('share', (T2.sh || {})[cur] ? 'SHARE AGAIN' : touch ? 'SHARE' : 'SHARE (Enter)', best ? 1 : 0.5);
+  const best = m.n === T2.sn ? abSeasonBest(pr) : ((T2.past || []).find(q => q.n === m.n) || {}).b || 0, badges = (T2.past || []).filter(q => q.b >= AB.every).map(q => (q.n ? 'S' + q.n : 'PRE')), lw = m.n === cur ? 260 : rw;
+  { const s = best ? `You: Floor ${fmtN(best)}${B.place ? ` · ${rankOrd(B.place)} place` : m.n === cur ? (rankOn(pr) ? ' · goes up by itself soon' : ' · not on the rankings') : ''}` : 'You have not climbed in this season'; text(s, lx + 2, 299, '#f4ecd8', fitSize(s, lw, 10, 7.5), 'left'); }
+  { const s = m.msg || (badges.length ? `Badges: ${badges.slice(-8).map(b => '◆' + b).join(' ')}` : `Pass floor ${AB.every} in a season for its badge`); text(s, lx + 2, 313, m.msg ? '#ffe9a8' : soft, fitSize(s, lw, 8, 7), 'left'); }
+  if (m.n === cur) btn('share', pr.rankOn == null ? 'Join rankings' : `On rankings: ${rankOn(pr) ? 'yes' : 'no'}`, 1, 9.5);
+  tmuKeys(`← → season${B.top.length > ABB.rows ? ' · ↑↓ scroll' : ''}${m.n === cur ? ' · Enter on / off' : ''} · Esc back`); ctx.restore();
 };

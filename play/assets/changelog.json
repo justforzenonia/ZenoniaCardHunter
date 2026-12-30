@@ -2,6 +2,28 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230174047",
+   "items": [
+    {
+     "kind": "new",
+     "text": "No more SHARE button on the rankings: the game asks you once if your hero may be shown, and after YES your records go up by themselves on every board. Change it any time in Pause > RANKING"
+    },
+    {
+     "kind": "changed",
+     "text": "The Abyss Tower's season board has the same brown and gold look as the tower's page, with a bigger list"
+    },
+    {
+     "kind": "new",
+     "text": "SELL ALL CARDS in the AUTO-SELL panel (P in your bag): sells every card for Souls after one question, single copies, deck cards and fused cards too. Cards on Q, E and R, locked cards and LEVEL cards stay"
+    },
+    {
+     "kind": "fixed",
+     "text": "Closing the bag in the Training Hall takes you back to the dummy instead of throwing you out to the menu"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230164009",
    "items": [
     {

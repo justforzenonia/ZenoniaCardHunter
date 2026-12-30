@@ -835,8 +835,8 @@ for (const T of INVM_TITLES) if (!TITLE_BY[T.id]) {
 // (after a post the places are asked again soon)
 {
   const base = invBoardPost;
-  invBoardPost = (game, then) => {
-    const r = base(game, then);
+  invBoardPost = (game, then, fail) => {
+    const r = base(game, then, fail);
     try { const P = invPr(game.profile); if (P.boardPlace) P.boardPlace.at = Date.now() - INVM2.placeEvery + 5000; } catch (e) {}
     return r;
   };

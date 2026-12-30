@@ -983,7 +983,9 @@ function frameBody(now, dt) {
     if (game.world && game.scene === 'title' && !titleHides()) { updateEntities(game.world, dt); for (const a of game.world.actors) if (a.kind === 'npc') updateActor(game.world, a, dt, NO_INPUT); }
   } else if (game.scene === 'world') { if (game.net && game.net.role === 'guest') netGuestFrame(game, dt); else updateWorldScene(dt); }   // (an online guest only draws the host's world: net.js)
   if (game.scene === 'world' && game.world && game.net && game.net.role === 'host') netHostTick(game, game.world, dt);   // (online co-op host: keeps talking to the guest even while a menu is open, net.js)
-  else if (game.scene === 'arena') updateArenaScene(dt);
+  // (2026-12-30, the user: "exiting bag takes me to hub menu for training": the hall read the same keys as the bag open over it, so the Esc or
+  // BACK that closed the bag also left the hall. With any menu up at the start of the frame, training waits, as the world does)
+  else if (game.scene === 'arena' && !(m && game.arena && game.arena.training)) updateArenaScene(dt);
   frameReset();   // (core.js: no leftover filter or blend from the last frame)
   // BOUNCING NAME TAGS (2026-12-13): the tags placed last frame are forgotten here, as each drawn frame starts (hud.js WTAG),
   // so a tag never dodges its own old copy when two frames are drawn between screen refreshes

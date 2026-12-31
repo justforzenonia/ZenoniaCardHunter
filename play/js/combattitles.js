@@ -32,7 +32,7 @@ for (const [id, name, tier, how, prog, pass] of COMBAT_TITLES) {
     const rec2 = [['RALLY', titleStat(pr, 'rallies')], ['FLAWLESS', titleStat(pr, 'flawless')], ['DODGE', titleStat(pr, 'perfectDodges')], ['BREAK', titleStat(pr, 'guardBreaks')]];   // (a second row: Rallies, Flawless fights in the wide column, perfect dodges, guard breaks)
     [rec, rec2].forEach((row, r) => row.forEach(([k, v], i) => {
       const x = PAGE_L.x + 16 + COL[i], y = 304 + r * 12, s = v >= 10000 ? Math.floor(v / 1000) + 'k' : v.toLocaleString();
-      ink(k, x, y, INK_SOFT, 7); ink(s, PAGE_L.x + 16 + COL[i + 1] - 6, y, INK, 7, 'right');
+      inkIn(COL[i + 1] - COL[i] - 10 - textW(s, 7), k, x, y, INK_SOFT, 7); ink(s, PAGE_L.x + 16 + COL[i + 1] - 6, y, INK, 7, 'right');
     }));
     return r;
   };

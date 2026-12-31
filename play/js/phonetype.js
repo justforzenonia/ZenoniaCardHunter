@@ -20,7 +20,7 @@ const ptWant = () => {   // is the game waiting for letters right now?
   // kept on screen (an off-screen box can stop some phones opening the keyboard) but invisible and tiny; 16px text stops iPhones zooming in
   box.style.cssText = 'position:fixed;left:50%;top:6px;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;background:transparent;color:transparent;caret-color:transparent;z-index:1;';
   const btn = document.createElement('div'); btn.textContent = '⌨ Keyboard';
-  btn.style.cssText = 'position:fixed;left:50%;top:max(8px, env(safe-area-inset-top));transform:translateX(-50%);display:none;z-index:8;padding:7px 14px;border-radius:10px;font:700 14px "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;background:rgba(34,22,14,0.8);border:2px solid rgba(255,216,96,0.8);touch-action:none;';
+  btn.style.cssText = 'position:fixed;left:50%;top:max(8px, env(safe-area-inset-top));transform:translateX(-50%);display:none;z-index:8;padding:7px 14px;border-radius:10px;font:700 14px "ZCH Pixel", "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;background:rgba(34,22,14,0.8);border:2px solid rgba(255,216,96,0.8);touch-action:none;';
   const add = () => { document.body.appendChild(box); document.body.appendChild(btn); };
   if (document.body) add(); else addEventListener('DOMContentLoaded', add);
   const reset = () => { box.value = PTYPE.pad; try { box.setSelectionRange(PTYPE.pad.length, PTYPE.pad.length); } catch (e) {} };

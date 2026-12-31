@@ -14,8 +14,8 @@ const PACHI = {
 const pachiTitle = best => best >= 9 ? ['神当たり', 'GOD'] : best >= 8 ? ['超大当たり', 'MEGA'] : best >= PACHI.bigFrom ? ['大当たり', 'SUPER'] : best >= PACHI.reachFrom ? ['大当たり', 'BIG'] : ['当たり', 'LUCKY'];
 // THE FEVER SCREEN: the jackpot takes over the whole machine. Rainbow rays and chrome bars blast out from the centre, the
 // best card you pulled stands huge in the middle, and giant 3D block letters slam in one by one in front of it: gold for a
-// LUCKY FEVER, rainbow from BIG up. The lettering is Dela Gothic One (free, SIL Open Font License, assets/DelaGothicOne.ttf).
-const FEVER = { in: 1500, font: '"Dela Gothic One", Impact, sans-serif', cy: 138, rays: 28, bars: 26, sparks: 26, word: 62, kanji: 40, wordY: 232, kanjiY: 60, bigKanji: 104, pop: 170, gap: 55, depth: 12, maxW: 600, rainbowFrom: 5, art: 236 };
+// LUCKY FEVER, rainbow from BIG up. The words are in the game's own letters, the kanji in Dela Gothic One (free, SIL Open Font License, assets/DelaGothicOne.ttf).
+const FEVER = { in: 1500, font: '"ZCH Pixel", "Dela Gothic One", Impact, sans-serif', cy: 138, rays: 28, bars: 26, sparks: 26, word: 62, kanji: 40, wordY: 232, kanjiY: 60, bigKanji: 104, pop: 170, gap: 55, depth: 12, maxW: 600, rainbowFrom: 5, art: 236 };
 try { const f = new FontFace('Dela Gothic One', 'url(assets/DelaGothicOne.ttf)'); f.load().then(x => document.fonts.add(x)).catch(() => {}); } catch (e) {}
 const PACHI_PINS = (() => {
   const P = PACHI, F = P.field, rows = [];
@@ -182,7 +182,7 @@ function drawJackpotWords(m, now, age, burst) {
     ctx.font = `${V.bigKanji}px ${V.font}`; const fit = Math.min(1, 500 / ctx.measureText(kanji).width), hb = burst - P.kanjiIn; if (hb > 0) feverWord(kanji, cx, cy, V.bigKanji * fit, hb * 1.6, 0, false, now);
   } else {
     const t = age - V.in; ctx.font = `${V.word}px ${V.font}`;
-    const w1 = ctx.measureText(word).width, w2 = ctx.measureText('FEVER').width, gap = V.word * 0.35, fit = Math.min(1, V.maxW / (w1 + w2 + gap)), size = V.word * fit, total = (w1 + w2 + gap) * fit;
+    const w1 = ctx.measureText(word).width + word.length * feverGap(word, V.word), w2 = ctx.measureText('FEVER').width + 5 * feverGap('FEVER', V.word), gap = V.word * 0.35, fit = Math.min(1, V.maxW / (w1 + w2 + gap)), size = V.word * fit, total = (w1 + w2 + gap) * fit;
     feverWord(kanji, cx, V.kanjiY, V.kanji, 9999, 0, rainbow, now);
     feverWord(word, cx - total / 2 + w1 * fit / 2, V.wordY, size, t - 120, -0.08, rainbow, now);
     feverWord('FEVER', cx + total / 2 - w2 * fit / 2, V.wordY - 4, size * 1.08, t - 120 - word.length * V.gap, 0.05, rainbow, now);
@@ -190,10 +190,11 @@ function drawJackpotWords(m, now, age, burst) {
   ctx.restore();
 }
 // one word of giant 3D block letters, each slamming in after the last: a dark outline, gold sides, then the bright face
+const feverGap = (str, size) => (typeof FONT_PIXEL === 'string' && FONT_PIXEL && /^[ -~]+$/.test(str) ? size * 0.13 : 0);   // (2026-12-30: the pixel letters stand a little apart, so their thick edges don't cover each other)
 function feverWord(str, x, y, size, t, tilt, rainbow, now) {
   const V = FEVER, D = V.depth * size / V.word, chars = [...str];
   ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.font = `${size}px ${V.font}`;
-  const widths = chars.map(ch => ctx.measureText(ch).width), W = widths.reduce((a, b) => a + b, 0); let lx = -W / 2;
+  const sp = feverGap(str, size), widths = chars.map(ch => ctx.measureText(ch).width + sp), W = widths.reduce((a, b) => a + b, 0); let lx = -W / 2;
   chars.forEach((ch, i) => {
     const w = widths[i], at = lx + w / 2; lx += w;
     const p = Math.min(1, (t - i * V.gap) / V.pop); if (p <= 0) return;

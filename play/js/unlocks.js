@@ -200,7 +200,7 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'unlocks',
       const on = unlocked(pr, u.id), ry = y + 34 + i * RH;
       text(on ? '✔' : '🔒', x + 16, ry, on ? '#8fffb0' : '#8a8270', 8);
       text(u.name, x + 30, ry - 4, on ? '#ffe08a' : '#a8a0b8', 7.5, 'left');
-      text(on ? unlockHow(u) : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
+      textIn(W - 40, on ? unlockHow(u) : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
     });
     text('Enter, Esc or click: back', VW / 2, y + H - 8, '#b8ae96', 7);
   };
@@ -293,10 +293,10 @@ function drawHubToday(game) {
   if (pr.restedExp > 0) rows.push([`Rested EXP: ${pr.restedExp} (double from monsters)`, '#9fd8ff']);
   if (typeof HUB_TODAY_EXTRA === 'function') rows.push(...HUB_TODAY_EXTRA(pr));   // (more lines from other systems: book.js, pats.js)
   if (!rows.length) return;
-  const C = HUB_L.card, x = C.x + 12, y = C.y + 250; text('TODAY', x, y, '#e8be64', 7, 'left');   // (the foot of the hub's player card, pvp.js)
+  const C = HUB_L.card, x = C.x + 12, y = C.y + 250 - bigG() * 3.5; text('TODAY', x, y, '#e8be64', 7, 'left');   // (the foot of the hub's player card, pvp.js)
   const pages = Math.ceil(rows.length / 3), pg = pages > 1 ? Math.floor(performance.now() / 4000) % pages : 0;   // (more than three: three at a time, turning every 4 s)
   if (pages > 1) text(`${pg + 1}/${pages}`, C.x + C.w - 12, y, '#b8ae96', 7, 'right');
-  rows.slice(pg * 3, pg * 3 + 3).forEach(([s, c], i) => text(s.length > 30 ? s.slice(0, 29) + '…' : s, x, y + 10 + i * 9, c, 7, 'left'));   // (7 px: smaller was hard to read)
+  rows.slice(pg * 3, pg * 3 + 3).forEach(([s, c], i) => text(s.length > 30 ? s.slice(0, 29) + '…' : s, x, y + 10 + i * (9 + bigG() * 1.6), c, 7, 'left'));   // (7 px: smaller was hard to read)
 }
 // an area or chapter banner waits while a story card (goal, welcome, TRY AGAIN, wind-down) is up, then plays in full: drawn
 // together, the banner's big title sat right behind the card and neither could be read. (Its clock only runs while drawn.)

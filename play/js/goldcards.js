@@ -38,6 +38,10 @@ const GOLDC = {
 }
 setTimeout(function gdArt() { let ok = true; for (const th of GOLDC.order) { const sp = GOLDC[th].sp; if (!D.monsters[sp]) { if (D.monsters['024']) D.monsters[sp] = D.monsters['024']; else ok = false; } } if (!ok) setTimeout(gdArt, 400); }, 0);
 setTimeout(function gdLvb() { if (typeof LVB !== 'object') { setTimeout(gdLvb, 300); return; } for (const th of GOLDC.order) { LVB.dps[th] = 0.6; LVB.bonus[th] = ['Golden edge', { gcuts: 'always on: Z DAMAGE +2% for each level after 1', gecho: 'always on: Z DAMAGE x2, +2% for each level', gendz: 'always on: Z DAMAGE +50%, +2% for each level' }[th]]; const S = HS_POWER_SETS[th], B = LVB.bonus[th]; if (S && !S.some(r => r[1] === B[0])) S.unshift([1, B[0], B[1], null, 0]); } }, 0);
+// (2026-12-30: the Soul Altar had no path for these three, so its page threw an error on every frame from the first one on)
+if (typeof soulAltarPaths === 'function') { const base = soulAltarPaths; soulAltarPaths = pr => { const out = base(pr);
+  for (const th of GOLDC.order) { const o = hsOwned(pr, th); out[th] = { open: true, how: 'Sold by the goddess on the merchant floors of the Abyss Tower, for Abyssal Jewels', steps: [[o, 'Buy it from her with Abyssal Jewels']], line: o ? 'yours' : 'waiting in the Abyss Tower', f: o ? 1 : 0 }; }
+  return out; }; }
 // (each level's gift, by the old wake levels 1, 3, 5, 7, 10: lvbalance.js moves them to levels 1 to 5)
 // (one line on the card's back holds about 46 letters)
 HS_LADDERS.gcuts = [[1, 'More and more'], [3, 'Sharper'], [5, 'Longer hands'], [7, 'Quick blade'], [10, 'A thousand']];

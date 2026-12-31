@@ -1244,8 +1244,8 @@ function drawLayerPage(game, m, now) {
       ctx.fillStyle = '#ffd23f'; rrect(ctx, R.x + 2, R.y + 3, 3, R.h - 6, 1.5); ctx.fill();
     } else if (sel) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke(); }
     drawElementIcon(id, R.x + 15, R.y + R.h / 2, 20, now, on || sel, L.halo);
-    ink(`${L.name} · ${{ holy: 'Holy', lightning: 'Lightning', fire: 'Fire', water: 'Water', earth: 'Earth', grass: 'Grass', wind: 'Wind', dark: 'Dark' }[id]}`, R.x + 30, R.y + 7, id === 'holy' ? '#8a5a00' : L.halo, 8);
-    ink(LAYER_DESC[id], R.x + 30, R.y + 17, INK_SOFT, 6.2, 'left', false);
+    ink(`${L.name} · ${{ holy: 'Holy', lightning: 'Lightning', fire: 'Fire', water: 'Water', earth: 'Earth', grass: 'Grass', wind: 'Wind', dark: 'Dark' }[id]}`, R.x + 30, R.y + 7 - bigG() * 0.6, id === 'holy' ? '#ffe9a8' : L.halo, 8);
+    inkIn(R.w - 30 - (on ? 68 : 14 + textW(`${Math.floor(layerMastery(pr.layerM = pr.layerM || {}, id).xp)} XP`, 6, false)), LAYER_DESC[id], R.x + 30, R.y + 17 + bigG() * 0.5, INK_SOFT, 6.2, 'left', false);
     if (on) {
       const bw = 58, bh = 16, bx = R.x + R.w - bw - 5, by = R.y + (R.h - bh) / 2, gg = ctx.createLinearGradient(0, by, 0, by + bh); gg.addColorStop(0, '#2f9a4a'); gg.addColorStop(1, '#14602a');
       ctx.save(); ctx.shadowColor = '#ffd23f'; ctx.shadowBlur = (2 + 3 * beat) * RES; ctx.fillStyle = gg; rrect(ctx, bx, by, bw, bh, 4); ctx.fill(); ctx.restore();
@@ -1340,7 +1340,7 @@ function drawStatsPage(game, m, now) {
     ctx.strokeStyle = '#3a2414'; ctx.lineWidth = 0.8; ctx.stroke();
     text(A.name, R.x + 12, R.y + R.h / 2 + 0.4, '#ffffff', 6.5);
     ink(A.full, R.x + 26, R.y + 8.5, INK, 8.5);
-    ink(A.desc + ' per point', R.x + 26, R.y + 19, INK_SOFT, 6.6, 'left', false);
+    inkIn(R.w - 66 - textW(String(v), 11), A.desc + ' per point', R.x + 26, R.y + 19, INK_SOFT, 6.6, 'left', false);
     const won = attrGift(pr, A.id); ink(String(v), R.x + R.w - 34, R.y + (won ? 8.5 : R.h / 2 + 0.5), A.col, 11, 'right'); if (won) ink(`+${won.toLocaleString()} won`, R.x + R.w - 62, R.y + 8.5, '#2a7a3a', 7.5, 'right');   // (won for good in the graveyard)
     // + button
     const B = STAT_PLUS(i), ok = pts > 0;
@@ -1355,7 +1355,7 @@ function drawStatsPage(game, m, now) {
   const left = resetsLeft(pr), open = (pr.lv || 1) >= RESET_LV && left > 0, ask = m.resetAsk && performance.now() - m.resetAsk < RESET_CONFIRM;
   ctx.fillStyle = ask ? 'rgba(200,90,40,0.45)' : open ? 'rgba(120,60,30,0.25)' : 'rgba(90,80,70,0.18)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
   const lab = (pr.lv || 1) < RESET_LV ? `🔒 Reset at Lv ${RESET_LV}` : !left ? 'No resets left' : ask ? 'Press again' : `↺ Reset (${left} left)`;
-  ink(lab, B.x + B.w / 2, B.y + B.h / 2 + 0.5, open ? '#7a2a1a' : 'rgba(90,60,30,0.55)', 7, 'center');
+  inkIn(B.w - 4, lab, B.x + B.w / 2, B.y + B.h / 2 + 0.5, open ? '#7a2a1a' : 'rgba(90,60,30,0.55)', 7, 'center');
   if (statPoints(pr) > 0) { const A = STAT_AUTO.btn; ctx.fillStyle = `rgba(230,170,40,${0.35 + 0.15 * Math.sin(performance.now() / 300)})`; rrect(ctx, A.x, A.y, A.w, A.h, 4); ctx.fill(); text('✦ Auto spend (V)', A.x + A.w / 2, A.y + A.h / 2 + 0.5, '#ffe9a8', 7); }   // (statAutoSpend)
   else ink(`Level ${pr.lv || 1}: ${POINTS_PER_LV} points per level`, PAGE_L.x + 18, B.y + B.h / 2 + 0.5, INK_SOFT, 6.8, 'left', false);
 }
@@ -1736,7 +1736,7 @@ function drawCardDetails(c, x, y, w, h, now) {
 // (protection is remembered between visits and starts on, 2026-11-27: off every visit, a failed merge destroyed cards by default)
 function mergeMenu() { const pr = window.GAME && GAME.profile; return { type: 'fusion', cur: 0, scroll: 0, sel: [], confirm: false, result: null, anim: 0, protect: !pr || pr.fusionProtect !== false }; }
 const MG = { frame: { x: 34, y: 92, w: 330, h: 136 }, slot: (i) => ({ x: 48 + i * 104, y: 104, w: 92, h: 112 }), res: { x: 448, y: 92, w: 112, h: 136 },
-  grid: { x: 40, y: 258, cw: 40, ch: 45, cols: 14, rows: 2 } };
+  grid: { x: 40, y: 257, cw: 40, ch: 41, cols: 14, rows: 2 } };   // (rows 41 apart, so the chosen card's name stands clear between them and the key line)
 // A merge can FAIL — likelier the higher the rank it would make (10% at F … ~50% at SSS+) — and a failed merge BREAKS
 // the cards that went in. PROTECT (T, or the button) spends gold (G) on the attempt, more for a higher rank: if the
 // merge then fails, your cards are kept.
@@ -1993,8 +1993,8 @@ function drawFusion(game, m, now) {
     if (idx === m.cur) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; rrect(ctx, x - 2, y - 2, G.cw - 2, G.ch - 4, 4); ctx.stroke(); }
   }
   const it = list[m.cur];
-  if (it) text(`${cardName(it)} · ${rankLabel(it)}${it.fusion ? ' · Fusion' : ' · ' + cardSpell(it).name}`, VW / 2, 362 - 12, '#c9c1a8', 8);
-  text('Enter/click: place in MERGE · click a slot to take it back · Space: merge (2–3 cards, triple = +1 rank) · T: protect · Esc: leave', VW / 2, 362 - 2, '#7a8090', 7);
+  if (it) text(`${cardName(it)} · ${rankLabel(it)}${it.fusion ? ' · Fusion' : ' · ' + cardSpell(it).name}`, VW / 2, 338.5, '#e8e0c8', 7.5);
+  textIn(VW - 16, 'Enter/click: place in MERGE · click a slot to take it back · Space: merge (2–3 cards, triple = +1 rank) · T: protect · Esc: leave', VW / 2, typeof TOUCH !== 'undefined' && TOUCH.on ? 360 : 351, '#c9c1a8', 7);
   if (m.result && !m.kiResult && m.anim <= 0) drawMergeResult(game, m, now);
   else if (m.result && m.anim <= 0) {
     text('FUSION COMPLETE!', R.x + R.w / 2, R.y + R.h + 14, `hsl(${(now / 4) % 360},90%,70%)`, 11);
@@ -2673,7 +2673,7 @@ drawEquipPage = function (game, m, now) {
   const B = CSHEET.btn, bh = csHov(B.x, B.y, B.w, B.h) || m.allStats;
   ctx.fillStyle = bh ? '#5a3e26' : '#2c1d12'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
   ctx.strokeStyle = bh ? '#ffd860' : '#7a6450'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 3); ctx.stroke();
-  text('ALL STATS (C)', B.x + B.w / 2, B.y + B.h / 2 + 0.4, bh ? '#ffe9a8' : '#e8e2cf', 7);
+  textIn(B.w - 6, 'ALL STATS (C)', B.x + B.w / 2, B.y + B.h / 2 + 0.4, bh ? '#ffe9a8' : '#e8e2cf', 7);
   // (2026-12-05: with more than ten, eight are shown and the '+N more' line takes the fifth row, inside the page; it used to sit on its edge)
   const shown = pas.slice(0, pas.length > 10 ? 8 : 10);
   shown.forEach(([id, v], i) => {
@@ -3128,17 +3128,17 @@ function drawLayerSkillsPage(game, m, now) {
     const locked = LAYER_UNLOCK.includes(key) && !l, sel = m.col === 1 && m.sk === i;
     ctx.fillStyle = sel ? 'rgba(120,140,180,0.28)' : locked ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.05)'; rrect(ctx, R.x, R.y, R.w, R.h, 5); ctx.fill();
     if (sel) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke(); }
-    ink(`${locked ? '🔒 ' : ''}${S.name}`, R.x + 8, R.y + 7, locked ? '#7a6a5a' : id2col(el), 8);
-    for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? L.body : 'rgba(80,60,40,0.3)'; ctx.fillRect(R.x + 8 + textW(`${locked ? '🔒 ' : ''}${S.name}`, 8) + 6 + p * 6, R.y + 4, 4, 5); }
+    ink(`${locked ? '🔒 ' : ''}${S.name}`, R.x + 8, R.y + 7 - bigG() * 0.9, locked ? '#9a8a7a' : id2col(el), 8 - bigG() * 0.7);
+    for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? L.body : 'rgba(80,60,40,0.3)'; ctx.fillRect(R.x + 8 + textW(`${locked ? '🔒 ' : ''}${S.name}`, 8 - bigG() * 0.7) + 6 + p * 6, R.y + 4, 4, 5); }
     // one short line: what it does now — or, on the chosen row, what the next level gives
     const line = locked ? S.desc(1, el) : sel && !max ? `next: ${S.desc(l + 1, el)}` : S.desc(l, el);
-    ink(line, R.x + 8, R.y + 16, sel && !max && !locked ? '#2a6a2a' : INK_SOFT, 7, 'left', false);
+    inkIn(B.x - R.x - 12, line, R.x + 8, R.y + 16 - bigG() * 0.3, sel && !max && !locked ? '#2a6a2a' : INK_SOFT, 7 - bigG() * 0.7, 'left', false);
     ctx.fillStyle = max ? 'rgba(200,160,40,0.5)' : can ? '#3a8a3a' : 'rgba(110,90,70,0.45)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
     text(max ? 'MAX' : `${locked ? 'UNLOCK' : 'UP'} ${cost}`, B.x + B.w / 2, B.y + B.h / 2 + 0.4, max ? '#fff6d0' : can ? '#ffffff' : '#e8dcc8', 7);
   });
-  ink('Earn its XP by killing monsters while transcended in this layer.', P.x + P.w / 2, 320, INK_SOFT, 7, 'center', false);
+  inkIn(P.w - 24, 'Earn its XP by killing monsters while transcended in this layer.', P.x + P.w / 2, 320.5, INK_SOFT, 7, 'center', false);
 }
-const id2col = el => el === 'holy' ? '#8a5a00' : LAYER_ELS[el].halo;
+const id2col = el => el === 'holy' ? '#f2d27a' : LAYER_ELS[el].halo;
 
 ;
 // ==== js/guard.js ====

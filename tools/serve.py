@@ -1500,12 +1500,15 @@ class VisStore:
 # OTHER HUNTERS (2026-12-26, js/crowd.js): what /crowd/* keeps. In memory, and every CROWD_SAVE seconds what changed goes to Upstash
 # (or saves/crowd_<port>.json on a PC). Numbers a hunter sends are running totals, so a restart loses nothing for good:
 #   goal    monsters everyone defeated this week: zch_cgoal:WEEK, only ever added to · target: what the week asks for
+#   WORLD DAMAGE (2026-12-30, js/worlddmg.js): wtot, every hunter's damage added up since the first day: zch_wdmg, never reset ·
+#           who  the hunters who added to this week's bar: a set zch_cwho:WEEK. 'took' in a sync's answer: these numbers are counted now
 #   league  zch_clg:WEEK, a hash id -> {g, n, c, l, p}: groups of 20 by rank, in the order they came
 #   notes   zch_cnotes, a hash uid -> {i, n, a, x, y, t, at, th} · love  zch_clove, a hash id -> {w, t} (waves, thanks, not yet told)
 #   guides  zch_cguides, a hash id -> {p, at} · ghosts  zch_cghosts, one value: the last CROWD_GHOSTS hunters who share theirs
 CROWD_RATE = { 'sync': 90, 'boss': 400, 'note': 12, 'notes': 120, 'thank': 40, 'gift': 12, 'guide': 12, 'last': 12 }
 CROWD_SAVE, CROWD_GHOSTS, CROWD_NOTES, CROWD_GUIDES, CROWD_GROUP, CROWD_TIERS = int(os.environ.get('ZCH_CROWD_SAVE') or 120), 160, 500, 60, 20, 6
 CROWD_LOCK, CROWD = threading.RLock(), {}
+WDMG_CALL, WDMG_TOP = 10 ** 12, 9 * 10 ** 18   # (the most one message may add, and the most the database can count to)
 CROWD_DO = ('hunt', 'boss', 'farm', 'fish', 'town', 'summon', 'cave', 'rest')
 
 
@@ -1536,21 +1539,21 @@ def crowd_mem(port, now):   # this server's memory, read from the store the firs
     import json
     C, wk = CROWD.get(port), crowd_week(now)
     if C is None:
-        C = { 'port': port, 'wk': 0, 'ghosts': {}, 'notes': {}, 'love': {}, 'guides': {}, 'lg': {}, 'goals': {}, 'targets': {}, 'add': 0, 'dirty': {}, 'boss': {}, 'old': {} }
-        if KV_URL: C['notes'], C['love'] = crowd_hash('zch_cnotes'), crowd_hash('zch_clove'); g = kv(['GET', 'zch_cghosts']); C['ghosts'] = json.loads(g) if g else {}
+        C = { 'port': port, 'wk': 0, 'ghosts': {}, 'notes': {}, 'love': {}, 'guides': {}, 'lg': {}, 'goals': {}, 'targets': {}, 'add': 0, 'wtot': 0, 'wadd': 0, 'who': {}, 'dirty': {}, 'boss': {}, 'old': {} }
+        if KV_URL: C['notes'], C['love'] = crowd_hash('zch_cnotes'), crowd_hash('zch_clove'); g = kv(['GET', 'zch_cghosts']); C['ghosts'] = json.loads(g) if g else {}; C['wtot'] = int(kv(['GET', 'zch_wdmg']) or 0)
         else:
-            try: C.update({ k: v for k, v in json.loads(open(crowd_file(port), 'rb').read()).items() if k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets') })
+            try: C.update({ k: v for k, v in json.loads(open(crowd_file(port), 'rb').read()).items() if k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets', 'wtot', 'who') })
             except (OSError, ValueError): pass
         CROWD[port] = C; threading.Thread(target=crowd_keep, args=(port,), daemon=True).start()
     if C['wk'] != wk:
         if C['wk']: crowd_save(C)   # (the old week's last numbers first)
         w, last = str(wk), str(wk - 1)
         if KV_URL:
-            C['lg'] = { w: crowd_hash('zch_clg:' + w) }; C['goals'] = { w: int(kv(['GET', 'zch_cgoal:' + w]) or 0) }; before = int(kv(['GET', 'zch_cgoal:' + last]) or 0)
-        else: before = C['goals'].get(last, 0); C['lg'].setdefault(w, {}); C['goals'].setdefault(w, 0)
+            C['lg'] = { w: crowd_hash('zch_clg:' + w) }; C['goals'] = { w: int(kv(['GET', 'zch_cgoal:' + w]) or 0) }; before = int(kv(['GET', 'zch_cgoal:' + last]) or 0); C['who'] = { w: { i: 1 for i in kv(['SMEMBERS', 'zch_cwho:' + w]) or [] } }
+        else: before = C['goals'].get(last, 0); C['lg'].setdefault(w, {}); C['goals'].setdefault(w, 0); C['who'].setdefault(w, {})
         # (what the week asks for: a little more than the last one brought, so few hunters or many can reach it)
         C['targets'] = { w: max(3000, min(5000000, int(round(before * 1.1, -2)))) if before else 5000 }; C['wk'] = wk
-        for k in ('lg', 'goals'):
+        for k in ('lg', 'goals', 'who'):
             for o in [o for o in C[k] if int(o) < wk - 3]: C[k].pop(o)
     return C
 
@@ -1562,11 +1565,11 @@ def crowd_save(C):
     import json
     J = lambda o: json.dumps(o, ensure_ascii=False, separators=(',', ':'))
     with CROWD_LOCK:
-        D, C['dirty'] = C['dirty'], {}; add, C['add'] = C['add'], 0; w = str(C['wk'])
-        if not D and not add: return
+        D, C['dirty'] = C['dirty'], {}; add, C['add'] = C['add'], 0; wadd, C['wadd'] = C['wadd'], 0; w = str(C['wk'])
+        if not D and not add and not wadd: return
         if not KV_URL:
             os.makedirs(os.path.dirname(crowd_file(C['port'])), exist_ok=True); tmp = crowd_file(C['port']) + '.tmp'
-            with open(tmp, 'w', encoding='utf-8', newline='') as o: o.write(J({ k: C[k] for k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets') }))
+            with open(tmp, 'w', encoding='utf-8', newline='') as o: o.write(J({ k: C[k] for k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets', 'wtot', 'who') }))
             os.replace(tmp, crowd_file(C['port'])); return
         cmds = []
         for kind, key, src in (('lg', 'zch_clg:' + w, C['lg'].get(w, {})), ('notes', 'zch_cnotes', C['notes']), ('love', 'zch_clove', C['love'])):
@@ -1577,13 +1580,16 @@ def crowd_save(C):
             if put: cmds.append(['HSET', key, *put])
             if cut: cmds.append(['HDEL', key, *cut])
         if D.get('lg') and C.get('exp') != w: C['exp'] = w; cmds.append(['EXPIRE', 'zch_clg:' + w, str(24 * 86400)]); cmds.append(['EXPIRE', 'zch_cgoal:' + w, str(24 * 86400)])
+        if D.get('who'): cmds.append(['SADD', 'zch_cwho:' + w, *sorted(D['who'])]); cmds.append(['EXPIRE', 'zch_cwho:' + w, str(24 * 86400)])
         if D.get('ghosts'): cmds.append(['SET', 'zch_cghosts', J(C['ghosts'])])
     try:   # (outside the lock: a slow database never holds a player up)
         if add: kv(['INCRBY', 'zch_cgoal:' + w, str(add)]); add = 0
+        if wadd: kv(['INCRBY', 'zch_wdmg', str(wadd)]); wadd = 0
         for c in cmds: kv(c)
     except Exception as e:
         print('crowd not saved:', e, flush=True)
         with CROWD_LOCK:   # (tried again next time)
+            C['wadd'] += wadd
             if str(C['wk']) == w: C['add'] += add
             for k, L in D.items(): C['dirty'].setdefault(k, set()).update(L)
 
@@ -1693,7 +1699,11 @@ def crowd_call(port, what, me, q, now):
         # sync
         kills = crowd_int(q.get('kills'), 0, 2000)
         with MARKET_LOCK: fresh = market_rate('crowd_kills', me, now, 40, 1)
-        if kills and fresh: C['goals'][w] = C['goals'].get(w, 0) + kills; C['add'] += kills
+        if kills and fresh:
+            C['goals'][w] = C['goals'].get(w, 0) + kills; C['add'] += kills
+            if me not in C['who'].setdefault(w, {}): C['who'][w][me] = 1; mark('who', me)
+        dmg = min(crowd_int(q.get('dmg'), 0, WDMG_CALL), WDMG_TOP - C['wtot']) if fresh else 0   # (world damage: every hunter's, sharing or not; a number, no name)
+        if dmg > 0: C['wtot'] += dmg; C['wadd'] += dmg
         G, a, blk = C['ghosts'], crowd_area(q.get('area')), set(vis_ids(q.get('blk')))
         if on and a:
             G.pop(me, None); G[me] = { 'n': name, 'c': cls, 'l': lv, 'k': crowd_look(q.get('look')), 'a': a, 'd': q.get('do') if q.get('do') in CROWD_DO else 'rest', 'at': int(now), 'blk': vis_ids(q.get('blk'))[:20] }; mark('ghosts', me)
@@ -1716,7 +1726,7 @@ def crowd_call(port, what, me, q, now):
         near = [(i, g) for i, g in G.items() if i != me and i not in blk and me not in g.get('blk', [])]; here = [x for x in near if x[1]['a'] == a]
         random.shuffle(here); rest = [x for x in near if x[1]['a'] != a]; random.shuffle(rest); love = C['love'].pop(me, None)
         if love: mark('love', me)
-        r = { 'id': me, 't': int(now * 1000), 'wk': C['wk'], 'goal': C['goals'].get(w, 0), 'target': C['targets'].get(w, 5000), 'league': lg, 'love': love, 'on': sum(1 for g in G.values() if now - g['at'] < 180),
+        r = { 'id': me, 't': int(now * 1000), 'wk': C['wk'], 'goal': C['goals'].get(w, 0), 'target': C['targets'].get(w, 5000), 'wdmg': C['wtot'], 'helpers': len(C['who'].get(w, {})), 'took': bool(fresh), 'league': lg, 'love': love, 'on': sum(1 for g in G.values() if now - g['at'] < 180),
               'ghosts': [{ 'id': i, 'n': g['n'], 'c': g['c'], 'l': g['l'], 'k': g['k'], 'd': g['d'], 'at': g['at'], 'here': g['a'] == a } for i, g in (here + rest)[:6]] }
     with NET_LOCK: r['open'] = len(vis_open(now))
     return r

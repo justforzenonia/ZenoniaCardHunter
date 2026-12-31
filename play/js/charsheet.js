@@ -116,7 +116,7 @@ drawEquipPage = function (game, m, now) {
   const B = CSHEET.btn, bh = csHov(B.x, B.y, B.w, B.h) || m.allStats;
   ctx.fillStyle = bh ? '#5a3e26' : '#2c1d12'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill();
   ctx.strokeStyle = bh ? '#ffd860' : '#7a6450'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 3); ctx.stroke();
-  text('ALL STATS (C)', B.x + B.w / 2, B.y + B.h / 2 + 0.4, bh ? '#ffe9a8' : '#e8e2cf', 7);
+  textIn(B.w - 6, 'ALL STATS (C)', B.x + B.w / 2, B.y + B.h / 2 + 0.4, bh ? '#ffe9a8' : '#e8e2cf', 7);
   // (2026-12-05: with more than ten, eight are shown and the '+N more' line takes the fifth row, inside the page; it used to sit on its edge)
   const shown = pas.slice(0, pas.length > 10 ? 8 : 10);
   shown.forEach(([id, v], i) => {

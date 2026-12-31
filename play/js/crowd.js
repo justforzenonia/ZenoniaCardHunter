@@ -3,7 +3,7 @@
 //   R61 GHOSTS      now and then another hunter's ghost walks by where they hunted; come close and you wave at each other
 //   R62 JOIN        somebody's world is open right now: one tap and you are there (visit.js visFind)
 //   R63 NOTES       ready-made words left on the ground for whoever comes next, with a thank-you back
-//   R64 EVERYONE    one goal a week for all hunters together, four gifts on the way
+//   R64 EVERYONE    one goal a week for all hunters together, four gifts on the way (2026-12-30: the WORLD DAMAGE bar, js/worlddmg.js)
 //   R65 WORLD BOSS  the first quarter of every hour, one boss with one health bar for everybody who fights it, each in their own world
 //   R66 LEAGUE      twenty hunters, one week. Points have a daily end, so nobody has to stay up for them
 //   R67 GIFTS       a summon coin a day for a hunter you have met
@@ -28,11 +28,11 @@ const crArea = (g, R = null) => { const w = g.world; if (!w || !w.overworld || w
 const crDoing = g => { const w = g.world, t = performance.now(); return g.scene !== 'world' || !w ? 'rest' : CRX.B && CRX.B.m ? 'boss' : w.cave || w.rockCave ? 'cave' : w.overworld && inTown(w.player.x) ? 'town' : t - (CRX.farmAt || -1e9) < 120000 ? 'farm' : t - (CRX.killAt || -1e9) < 90000 ? 'hunt' : 'rest'; };
 
 // ---- this week's own numbers: points for the league, kills for everyone's goal
-function crWk(g) { const C = crPr(g.profile), wk = crWeek(); if (C.wk !== wk) { if (C.wk && C.p >= 50) C.last = { wk: C.wk, p: C.p }; C.wk = wk; C.p = 0; C.k = 0; C.got = 0; } return C; }
+function crWk(g) { const C = crPr(g.profile), wk = crWeek(); if (C.wk !== wk) { if (C.wk && C.p >= 50) C.last = { wk: C.wk, p: C.p }; C.wk = wk; C.p = 0; C.k = 0; C.ek = 0; C.wme = 0; C.got = 0; } return C; }
 function crPoints(g, n) { const C = crWk(g), d = jrnDay(); if (C.day !== d) { C.day = d; C.dn = 0; } n = Math.min(n, CRW.dayMax - C.dn); if (n > 0) { C.dn += n; C.p += n; } }
 { const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) { const out = base.call(this, game, w, m, ...r); try { if (m && !m.ally && !m.pet && !m.dummy && !stayGuest(game)) {
-  const now = performance.now(), C = crWk(game); if (now - CRX.bt > 60000) { CRX.bt = now; CRX.kb = CRX.pb = 0; } CRX.killAt = now;
-  if (CRX.kb < 60) { CRX.kb++; CRX.kills++; C.k = (C.k || 0) + 1; } if (m.wboss) crBossPaid(game, m); else if (m.boss || m.miniBoss || m.eveBoss) crPoints(game, 15); else if (CRX.pb < CRW.killMin) { CRX.pb++; crPoints(game, 1); }
+  const now = performance.now(), C = crWk(game); if (now - CRX.bt > 60000) { CRX.bt = now; CRX.pb = 0; } CRX.killAt = now;
+  wdKill(game, m); if (m.wboss) crBossPaid(game, m); else if (m.boss || m.miniBoss || m.eveBoss) crPoints(game, 15); else if (CRX.pb < CRW.killMin) { CRX.pb++; crPoints(game, 1); }
 } } catch (e) { console.warn('crowd kill', e); } return out; }; }
 // (goals, the hunt chest and farm work are read off the save once a second)
 function crWatch(g) {
@@ -42,9 +42,9 @@ function crWatch(g) {
 
 // ---- the call a minute
 function crSync(g) {
-  const pr = g.profile, C = crWk(g), kills = CRX.kills; CRX.busy = true;
-  crPost('sync', { ...crMe(pr), area: crArea(g) || undefined, do: crDoing(g), kills, pts: C.p || 0, tier: C.tier || 0, blk: visBlkIds() }).then(r => {
-    CRX.busy = false; if (g.profile !== pr) return; CRX.kills = Math.max(0, CRX.kills - kills); CRX.d = r; CRX.off = Math.abs(r.t - Date.now()) > 20000 ? r.t - Date.now() : 0; CRX.fail = 0;
+  const pr = g.profile, C = crWk(g), kills = Math.min(2000, Math.floor(C.ek || 0)), dmg = Math.min(WDG.call, Math.floor(C.w || 0)); CRX.busy = true;
+  crPost('sync', { ...crMe(pr), area: crArea(g) || undefined, do: crDoing(g), kills, dmg, pts: C.p || 0, tier: C.tier || 0, blk: visBlkIds() }).then(r => {
+    CRX.busy = false; if (g.profile !== pr) return; wdSent(g, r, kills, dmg); CRX.d = r; CRX.off = Math.abs(r.t - Date.now()) > 20000 ? r.t - Date.now() : 0; CRX.fail = 0;
     crGoalPay(g); crLove(g, r.love); crLast(g); visPr(pr).was = 1;
   }).catch(() => { CRX.busy = false; CRX.fail = (CRX.fail || 0) + 1; CRX.t = CRW.every * Math.min(5, CRX.fail); });
 }
@@ -52,9 +52,9 @@ function crSync(g) {
 const CR_GIFTS = [['gold', (g, pr) => { const n = 500 + 40 * Math.min(100, pr.lv || 1); pr.gold = (pr.gold || 0) + n; return `+${crNum(n)} G`; }], ['4 summon coins', (g, pr) => { pr.coins = (pr.coins || 0) + 4; return '+4 summon coins'; }], ['80 Souls', (g, pr) => { pr.souls = (pr.souls || 0) + 80; return '+80 Souls'; }],
   ['an S card or better', g => { const c = gachaRoll(); c.tier = Math.max(6, c.tier); g.pickup({ kind: 'card', item: c, force: true }); return `${cardName(c)}, rank ${RANKS[c.tier]}`; }]];
 function crGoalPay(g) {
-  const D = CRX.d, C = crWk(g); if (!D || D.wk !== C.wk || (C.k || 0) < 20) return; const n = Math.min(4, Math.floor(4 * D.goal / D.target)), L = [];
+  const D = CRX.d, C = crWk(g); if (!D || D.wk !== C.wk || (C.k || 0) < WDG.need) return; const n = Math.min(4, Math.floor(4 * D.goal / D.target)), L = [];
   while ((C.got || 0) < n) { L.push(CR_GIFTS[C.got || 0][1](g, g.profile)); C.got = (C.got || 0) + 1; } if (!L.length) return;
-  g.toast(`Everyone’s goal is ${n * 25}% done · ${L.join(' · ')}`, '#ffe08a'); try { fgoalChime(JRN.notes); } catch (e) {} g.save();
+  g.toast(`World damage: this week’s bar is ${n * 25}% full · ${L.join(' · ')}`, '#ffe08a'); try { fgoalChime(JRN.notes); } catch (e) {} g.save();
 }
 function crLove(g, L) { if (!L || !(L.w || L.t)) return; const n = (L.w || 0) + (L.t || 0), gold = Math.min(20, n) * 50; g.profile.gold = (g.profile.gold || 0) + gold; g.toast(`♥ ${[L.t ? `${L.t} thanked your note` : '', L.w ? `${L.w} waved at your ghost` : ''].filter(Boolean).join(' · ')} · +${crNum(gold)} G`, HRT.col); g.save(); }
 // ---- R66: how last week ended comes by letter
@@ -218,15 +218,16 @@ function crowdMenu(tab = 0) { return { type: 'crowd', tab, cur: 0, scroll: 0, t:
 const crEnds = () => { const ms = (7 - ((crNow() / 864e5 + 3) % 7)) * 864e5, h = Math.floor(ms / 3600000); return h >= 24 ? `${Math.floor(h / 24)} day${h >= 48 ? 's' : ''}` : `${Math.max(1, h)} h`; }, crClock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 function crowdRows(g, m) {
   const pr = g.profile, C = crWk(g), D = CRX.d;
-  if (m.tab === 1) return ((D && D.league && D.league.rows) || []).map((q, i) => ({ name: `${i + 1}. ${visClean(q.n)}`, col: q.me ? '#ffe08a' : i < 3 ? '#fff6dc' : undefined, sub: `Lv ${q.l} ${visClass(q.c)}${q.me ? ' · you' : ''}`, right: crNum(q.me ? Math.max(q.p, C.p || 0) : q.p), draw: visIcon(i < 3 ? 15 : 16) }));
-  if (m.tab === 2) { const S = crSent(pr); return crFriends(pr).map(F => ({ id: 'gift', F, name: `${visClean(F.n)} · Lv ${F.lv}`, sub: `${visClass(F.c || 0)} · ${S.includes(F.id) ? 'your coin is on its way' : 'send a summon coin, it costs you nothing'}`, right: S.includes(F.id) ? 'SENT' : 'SEND', rightCol: S.includes(F.id) ? '#8fffb0' : '#ffd23f', dim: S.includes(F.id), draw: visIcon(16) })); }
+  if (m.tab === 1) return ((D && D.league && D.league.rows) || []).map((q, i) => ({ name: `${i + 1}. ${visClean(q.n)}`, col: q.me ? '#ffe08a' : i < 3 ? '#fff6dc' : undefined, sub: `Lv ${q.l} ${visClass(q.c)}${q.me ? ' · you' : ''}`, right: crNum(q.me ? Math.max(q.p, C.p || 0) : q.p), draw: i < 3 ? VIC.cup : VIC.hunter }));
+  if (m.tab === 2) { const S = crSent(pr); return crFriends(pr).map(F => ({ id: 'gift', F, name: `${visClean(F.n)} · Lv ${F.lv}`, sub: `${visClass(F.c || 0)} · ${S.includes(F.id) ? 'your coin is on its way' : 'send a summon coin, it costs you nothing'}`, right: S.includes(F.id) ? 'SENT' : 'SEND', rightCol: S.includes(F.id) ? '#8fffb0' : '#ffd23f', dim: S.includes(F.id), draw: VIC.hunter })); }
   if (m.tab === 3) return CR_NOTES.map((s, t) => ({ id: 'note', t, name: `“${s}”`, draw: (x, y) => crLetter(x, y, 1.5) }));
   const n = D ? D.open || 0 : 0, left = crBossLeft(), k = D ? Math.min(1, D.goal / D.target) : 0, nx = CR_GIFTS[C.got || 0], B = crBoss();
-  return [{ id: 'goal', name: 'EVERYONE’S GOAL', col: '#ffe08a', sub: D ? `${crNum(Math.min(D.goal, D.target))} of ${crNum(D.target)} monsters · yours ${crNum(C.k)}${(C.k || 0) < 20 ? ' (20 for the gifts)' : nx ? ` · next at ${((C.got || 0) + 1) * 25}%: ${nx[0]}` : ' · all gifts are yours'}` : 'Looking for the others…', right: `${Math.floor(k * 100)}%`, draw: visIcon(19) },
-    { id: 'boss', name: 'WORLD BOSS', sub: B.over ? 'You were there this hour. Rest a while' : left > 0 ? `${CR_BOSS[B.h % CR_BOSS.length]} is awake, out in the Wilds` : 'The first 15 minutes of every hour, out in the Wilds', right: left > 0 && !B.over ? crClock(left) : `in ${Math.ceil((3600000 - crNow() % 3600000) / 60000)} min`, draw: visIcon(15) },
-    { id: 'join', name: 'JOIN A HUNTER', col: '#c8f0ff', sub: n ? `${n} world${n > 1 ? 's' : ''} open right now · one tap and you are there` : 'Nobody is open right now: you will meet an echo', draw: visIcon(16) },
-    { id: 'share', name: 'SHOW ME TO OTHERS', sub: C.on ? 'They see your ghost, your notes and your place in the league' : 'Off: you see them, they never see you', right: C.on ? 'ON' : 'OFF', rightCol: C.on ? '#8fffb0' : '#c9c1a8', draw: visIcon(22) },
-    { id: 'guide', name: 'BE A GUIDE', sub: C.guideOn ? `Your echo helps new hunters${C.taught ? ` · ${C.taught} grown up` : ''}` : (pr.lv || 1) < GDE.lv ? `From Lv ${GDE.lv}: your echo helps new hunters` : 'Your echo walks a new hunter’s first hunt with them', right: C.guideOn ? 'ON' : 'OFF', rightCol: C.guideOn ? '#8fffb0' : '#c9c1a8', dim: (pr.lv || 1) < GDE.lv && !C.guideOn, draw: visIcon(16) }];
+  return [{ id: 'wdmg', name: 'WORLD DAMAGE', col: '#ffe08a', sub: D && D.wdmg != null ? `Everyone’s damage · yours this week ${crNum(C.wme)}` : 'Looking for the others…', right: D && D.wdmg != null ? crNum(wdTotal(g)) : '', rightCol: '#ffd83f', draw: VIC.planet },
+    { id: 'goal', name: 'THIS WEEK’S BAR', col: '#ffe08a', sub: D ? `${D.helpers ? `${D.helpers} hunter${D.helpers > 1 ? 's' : ''} · ` : ''}${(C.k || 0) < WDG.need ? `defeat ${WDG.need - Math.floor(C.k || 0)} more monsters for the gifts` : nx ? `next gift at ${((C.got || 0) + 1) * 25}%: ${nx[0]}` : 'all four gifts are yours'} · ends in ${crEnds()}` : 'Looking for the others…', right: `${Math.floor(k * 100)}%`, draw: VIC.gifts },
+    { id: 'boss', name: 'WORLD BOSS', sub: B.over ? 'You were there this hour. Rest a while' : left > 0 ? `${CR_BOSS[B.h % CR_BOSS.length]} is awake, out in the Wilds` : 'The first 15 minutes of every hour, out in the Wilds', right: left > 0 && !B.over ? crClock(left) : `in ${Math.ceil((3600000 - crNow() % 3600000) / 60000)} min`, draw: VIC.boss },
+    { id: 'join', name: 'JOIN A HUNTER', col: '#c8f0ff', sub: n ? `${n} world${n > 1 ? 's' : ''} open right now · one tap and you are there` : 'Nobody is open right now: you will meet an echo', draw: VIC.go },
+    { id: 'share', name: 'SHOW ME TO OTHERS', sub: C.on ? 'They see your ghost, your notes and your place in the league' : 'Off: you see them, they never see you', right: C.on ? 'ON' : 'OFF', rightCol: C.on ? '#8fffb0' : '#c9c1a8', draw: VIC.glass },
+    { id: 'guide', name: 'BE A GUIDE', sub: C.guideOn ? `Your echo helps new hunters${C.taught ? ` · ${C.taught} grown up` : ''}` : (pr.lv || 1) < GDE.lv ? `From Lv ${GDE.lv}: your echo helps new hunters` : 'Your echo walks a new hunter’s first hunt with them', right: C.guideOn ? 'ON' : 'OFF', rightCol: C.guideOn ? '#8fffb0' : '#c9c1a8', dim: (pr.lv || 1) < GDE.lv && !C.guideOn, draw: VIC.map }];
 }
 MAIN_MENU_UPDATE.crowd = (g, m, dt) => {
   m.t += dt; if (!m.asked && crwCan(g) && !CRX.busy && CRX.t < CRW.every - 15000) { m.asked = true; CRX.t = 0; } const rows = crowdRows(g, m), N = panelNav(m, rows.length, 4), pr = g.profile, C = crPr(pr); if (N.back || btnHit(VIS_CLOSE)) { g.closeMenu(); return; }
@@ -247,7 +248,7 @@ TRIP.more.push(g => {
   if (crBossOpen(g) && !eveShared(g)) return tripOut(g) && w.overworld && !w.interior ? { s: `World boss ${crClock(crBossLeft())} · tap to fight`, col: '#ffd27a', p: 1, tap: () => crBossGo(g) } : { s: `World boss in the Wilds ${crClock(crBossLeft())}`, col: '#ffd27a', tap: () => g.openMenu(crowdMenu()) };
   if (CRX.d.open > 0 && !visWhyNot(g)) return { s: `${CRX.d.open} hunter${CRX.d.open > 1 ? 's' : ''} open · tap to join`, col: CRW.col, p: 1, tap: () => visFind(g) };
   const L = CRX.d.league, i = L ? L.rows.findIndex(q => q.me) : -1; if (i >= 0 && L.rows.length > 1) return { s: `${CRW.tiers[L.t]} League: place ${i + 1} of ${L.rows.length}`, col: CRW.col, p: -1, tap: () => g.openMenu(crowdMenu(1)) };
-  return { s: `Everyone’s goal ${Math.min(100, Math.floor(100 * CRX.d.goal / CRX.d.target))}%`, col: '#ffe08a', p: -1, tap: () => g.openMenu(crowdMenu()) };
+  return { s: `World damage: week ${Math.min(100, Math.floor(100 * CRX.d.goal / CRX.d.target))}%`, col: '#ffe08a', p: -1, tap: () => g.openMenu(crowdMenu()) };
 });
 { const base = drawSideShrines; drawSideShrines = (w, now, items) => {
   const r = base(w, now, items), g = window.GAME; if (!g || g.world !== w || !w.player) return r; const X = CRX.ghost, B = CRX.B, p = w.player;

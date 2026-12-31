@@ -14,7 +14,7 @@
 
 // ---------------------------------------------------------------- icons (assets/home_icons.png, 32x32 each)
 const HOME_BASE = 200000;   // icon ids at or above this come from the home sheet (see iconCentered)
-D.icons.home = { img: 'assets/home_icons.png', frames: Array.from({ length: 59 }, (_, i) => [i * 32, 0, 32, 32]) };
+D.icons.home = { img: 'assets/home_icons.png', frames: Array.from({ length: 67 }, (_, i) => [i * 32, 0, 32, 32]) };
 const homeIcon = i => HOME_BASE + i;
 
 // ---------------------------------------------------------------- items
@@ -1431,16 +1431,16 @@ function panelMenu(m, spec, now) {
     ctx.fillStyle = sel ? 'rgba(255,215,120,0.18)' : k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, PM.x + 14, y, PM.w - 28, PM.rowH - 3, 4); ctx.fill();
     if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, PM.x + 14.5, y + 0.5, PM.w - 29, PM.rowH - 4, 4); ctx.stroke(); }
     const ix = PM.x + 28, iy = y + (PM.rowH - 3) / 2;
-    ctx.save(); if (r.dim) ctx.globalAlpha = 0.45;
+    ctx.save(); if (r.dim) ctx.globalAlpha = 0.7;   // (0.45 was too dark to read)
     if (r.card) monsterPreview(r.card.sp, ix - 9, iy - 9, 18, 18, r.card.tier, now);
     else if (r.draw) r.draw(ix, iy);
     else if (r.icon != null) iconCentered('items', r.icon, ix, iy, 17);
-    textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.name, PM.x + 44, iy - (r.sub ? 4 : 0), r.col || '#f4ecd8', 8, 'left');
-    if (r.sub) textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.sub, PM.x + 44, iy + 6, '#bcae94', 6, 'left');
+    textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.name, PM.x + 44, iy - (r.sub ? 4 + bigG() : 0), r.col || '#f4ecd8', 8, 'left');
+    if (r.sub) textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.sub, PM.x + 44, iy + 6 + bigG() * 0.7, '#bcae94', 6, 'left');
     if (r.right) text(r.right, PM.x + PM.w - 22, iy, r.rightCol || '#ffd23f', 8, 'right');
     ctx.restore();
   }
-  if (rows.length > PM.rows) text(`${top + 1}–${Math.min(rows.length, top + PM.rows)} of ${rows.length}`, PM.x + PM.w - 18, PM.y + PM.h - 30, '#9a917c', 6, 'right');
+  if (rows.length > PM.rows) text(`${top + 1}–${Math.min(rows.length, top + PM.rows)} of ${rows.length}`, PM.x + PM.w - 18, PM.y + PM.h - (spec.tabs ? 30 : 57), '#c9c1a8', 6, 'right');
   (spec.buttons || []).forEach(b => {
     const hov = mouse.x >= b.x && mouse.x < b.x + b.w && mouse.y >= b.y && mouse.y < b.y + b.h;
     ctx.fillStyle = hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, b.x, b.y, b.w, b.h, 5); ctx.fill();
@@ -1448,7 +1448,7 @@ function panelMenu(m, spec, now) {
     text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', 7.5);
   });
   // (2026-12-19, tester fixes: a meal's info line, with its buff, ran past both sides of the panel; a line too wide now wraps onto two)
-  if (spec.info) { const L = textW(spec.info, 7) > PM.w - 36 ? wrap(spec.info, PM.w - 36, 7).slice(0, 2) : [spec.info]; L.forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - (L.length > 1 ? 22 : 18) + i * 9, '#e8e2cf', 7)); }
+  if (spec.info) { const L = textW(spec.info, 7) > PM.w - 36 ? wrap(spec.info, PM.w - 36, 7).slice(0, 2) : [spec.info]; L.forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - (L.length > 1 ? 22 + bigG() * 2.6 : 18) + i * (9 + bigG() * 2.4), '#e8e2cf', 7)); }
   text(spec.keys || '↑↓ choose · Enter select · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
 }
 // common list navigation (keys + mouse wheel-free scrolling + clicks). Returns { ok, clickedRow }
@@ -1831,8 +1831,8 @@ function drawPantry(game, m, now) {
     const it = ITEMS[r.id], bag = itemCount(pr, r.id), chest = (pr.pantry || {})[r.id] || 0;
     iconCentered('items', itemIcon(r.id), I.x + 16, I.y + I.h / 2, 20);
     text(it.name.toUpperCase(), I.x + 32, I.y + 8, '#ffe9a8', 8.5, 'left');
-    text(`Bag ×${bag} · My Chest ×${chest}${it.hunger ? ` · +${it.hunger} hunger` : ''}`, I.x + I.w - 8, I.y + 8, '#ffd23f', 7, 'right');
-    wrap(it.desc || '', I.w - 44, 7).slice(0, 2).forEach((ln, i) => text(ln, I.x + 32, I.y + 19 + i * 10, '#e0dae8', 7, 'left'));
+    text(`Bag ×${bag} · My Chest ×${chest}${it.hunger ? ` · +${it.hunger} hunger` : ''}`, I.x + I.w - 8, I.y + 8 - bigG() * 1.4, '#ffd23f', 7, 'right');
+    wrap(it.desc || '', I.w - 44, 7).slice(0, 2).forEach((ln, i) => text(ln, I.x + 32, I.y + 19 - bigG() + i * (10 + bigG() * 1.4), '#e0dae8', 7, 'left'));
   } else text(m.tab ? 'My Chest is empty' : 'No food in your bag', VW / 2, I.y + I.h / 2, '#b8ae96', 7);
   for (const B of [PB.one, PB.stack, PB.all, PB.take]) {
     const hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h;

@@ -407,7 +407,7 @@ for (const [id, name, tier, how, prog, pass] of COMBAT_TITLES) {
     const rec2 = [['RALLY', titleStat(pr, 'rallies')], ['FLAWLESS', titleStat(pr, 'flawless')], ['DODGE', titleStat(pr, 'perfectDodges')], ['BREAK', titleStat(pr, 'guardBreaks')]];   // (a second row: Rallies, Flawless fights in the wide column, perfect dodges, guard breaks)
     [rec, rec2].forEach((row, r) => row.forEach(([k, v], i) => {
       const x = PAGE_L.x + 16 + COL[i], y = 304 + r * 12, s = v >= 10000 ? Math.floor(v / 1000) + 'k' : v.toLocaleString();
-      ink(k, x, y, INK_SOFT, 7); ink(s, PAGE_L.x + 16 + COL[i + 1] - 6, y, INK, 7, 'right');
+      inkIn(COL[i + 1] - COL[i] - 10 - textW(s, 7), k, x, y, INK_SOFT, 7); ink(s, PAGE_L.x + 16 + COL[i + 1] - 6, y, INK, 7, 'right');
     }));
     return r;
   };
@@ -606,8 +606,8 @@ function cardFit(x, y, w, h) {   // the card keeps its proportions inside the gi
 // text shrunk to fit a width (never below `min`)
 // card display fonts: the game's own bundled Fredoka first (assets/fonts, loaded by core.js), so a phone draws the same letters as
 // the PC; Impact and Bahnschrift are Windows-only, and Android fell back to a plain font (2026-11-27, improvement list E4)
-const CARD_NUM = '"Fredoka", Impact, "Arial Narrow Bold", sans-serif';
-const CARD_TITLE = '"Fredoka", Bahnschrift, "Segoe UI", sans-serif';
+const CARD_NUM = '"ZCH Pixel", "Fredoka", Impact, "Arial Narrow Bold", sans-serif';
+const CARD_TITLE = '"ZCH Pixel", "Fredoka", Bahnschrift, "Segoe UI", sans-serif';
 // READABLE CARD TEXT (2026-11-27, improvement list E4): card words shrank to fit down to ~3 px. Now text the card asks for at 5.5 px
 // or more (a card at popup size) is drawn at 7 px at least, and a fit never shrinks it below 7; a word too long even then ends in '…'.
 // Tiny thumbnails (asked below 5.5 px) keep their old sizes.

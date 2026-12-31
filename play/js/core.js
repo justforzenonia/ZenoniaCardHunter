@@ -293,7 +293,13 @@ const fontPx = size => Math.max(8, Math.round(size * 1.1));
 const PIX = new Map(), PIXC = document.createElement('canvas').getContext('2d'), TEXT_RES = RES;
 // THE COZY FONT: Fredoka (assets/fonts, SIL Open Font License), soft and round. Until it has loaded (a moment) text uses Tahoma;
 // then the cached labels are dropped so everything redraws in it. The phone buttons (touch.js) use it too.
-try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => { document.fonts.add(f); FONT = '"Fredoka", Tahoma, Verdana, sans-serif'; PIX.clear(); TEXTW_MEMO.clear(); }).catch(() => {}); } catch (e) {}
+try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 700' }).load().then(f => { document.fonts.add(f); FONT_ROUND = '"Fredoka", Tahoma, Verdana, sans-serif'; fontReady(); }).catch(() => {}); } catch (e) {}
+// THE GAME'S LETTERS (2026-12-30, the user: "make all words except the title screen the same font as the damage, make sure its easily readable",
+// "all letters/words in game"): the damage numbers' own pixel letters as a font file (assets/fonts/ZCHPixel.ttf, made by tools/build_pixel_font.py,
+// small letters and accents drawn to match). Fredoka stays behind it for rare signs, and draws the title screen (pixfont.js).
+let FONT_ROUND = FONT, FONT_PIXEL = '';
+function fontReady() { FONT = FONT_PIXEL ? FONT_PIXEL + FONT_ROUND : FONT_ROUND; PIX.clear(); TEXTW_MEMO.clear(); }
+try { new FontFace('ZCH Pixel', 'url(assets/fonts/ZCHPixel.ttf)', { weight: '100 900' }).load().then(f => { document.fonts.add(f); FONT_PIXEL = '"ZCH Pixel", '; fontReady(); }).catch(() => {}); } catch (e) {}
 function cssRgba(col) {   // any CSS colour -> [r, g, b, a]
   PIXC.fillStyle = '#000'; PIXC.fillStyle = col; const s = PIXC.fillStyle;
   if (s[0] === '#') return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16), 1];
@@ -356,7 +362,7 @@ function pixText(str, px, weight, shades, outline) {
   if (typeof tr === 'function') str = tr(str);   // (LANGUAGE, i18n.js: English passes straight through)
   // B6: sizes are rounded to half a pixel, so a size that wobbles a little reuses the same label
   px = Math.round(px * 2) / 2;
-  const key = `${str}|${px}|${weight}|${shades.k || shades.join('/')}|${outline}`;
+  const key = `${str}|${px}|${weight}|${shades.k || shades.join('/')}|${outline}|${FONT.length}`;   // (FONT.length: the title screen's round letters and the game's are kept apart)
   let P = PIX.get(key); if (P) return P;
   memoTrim(PIX, 900, 120);
   // (TEXT STYLED LIKE PIXEL ART: two game pixels of room on every side for the edge and the shadow; the label's corner is a
@@ -431,6 +437,13 @@ function text(str, x, y, col = '#fff', size = 10, align = 'center', bold = true)
 function textIn(room, str, x, y, col, size, align = 'center', bold = true) {
   const w = textW(str, size, bold); if (w <= room) return text(str, x, y, col, size, align, bold);
   ctx.save(); ctx.translate(x, y); ctx.scale(Math.max(0.5, room / w), 1); text(str, 0, 0, col, size, align, bold); ctx.restore();
+}
+// (2026-12-30, the user: "make sure no words overlap and easy to read") for lines set out by hand: bigG() is 0 at the Normal text size and
+// goes to 1 at a phone's Large, so rows can stand further apart as the letters grow; inkIn squeezes a parchment line into its room
+const bigG = () => (typeof setTextPx === 'function' ? Math.min(1, (setTextPx(7) / 7 - 1) / 0.3) : 0);
+function inkIn(room, str, x, y, col, size, align = 'left', bold = true, put = ink) {
+  const w = textW(str, size, bold); if (w <= room) return put(str, x, y, col, size, align, bold);
+  ctx.save(); ctx.translate(x, y); ctx.scale(Math.max(0.5, room / w), 1); put(str, 0, 0, col, size, align, bold); ctx.restore();
 }
 function textW(str, size = 10, bold = true) {
   if (typeof tr === 'function') str = tr(str);

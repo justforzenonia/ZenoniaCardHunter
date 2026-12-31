@@ -238,7 +238,7 @@ const game = {
     this.save();
   },
   // LIST2 item 11 (2026-11-28): CONTINUE on the title. A hero made less than 7 days ago goes straight into the world, the way
-  // ADVENTURE goes from the hub; every other hero (and one whose start is not known) opens the ZENONIA ARENA lobby as before.
+  // ADVENTURE goes from the hub; every other hero (and one whose start is not known) opens the hub as before.
   goContinue() {
     // (2026-11-28, the user: "main menu then hub": CONTINUE opens the hub for every hero; LIST2 item 11 sent a hero under a week
     // old straight into the world)
@@ -718,7 +718,9 @@ function owForTitle(g) {
   return w;
 }
 // the events that show the world as a picture of their own: no HUD over them (regression.js: the hand, the gate, the King)
-const HUD_HIDDEN_BY = new Set(['regress', 'rgking']);
+// (2026-12-30, the user: "make sure no words overlap": the HUD's words showed through every page's dark glass, under its title and its key
+// line. It now rests while any page is open; its picture comes back with the first frame after)
+const HUD_HIDDEN_BY = { has: () => true };
 function drawScene(now) {
   const w = game.world;
   ctx.fillStyle = '#160f09'; ctx.fillRect(0, 0, VW, VH);
@@ -854,11 +856,23 @@ function drawReveals(dt, now) {
 }
 // the message pills: cozy and brief (2026-11-06: softer, smaller, shorter, one new one at a time: sessionrecap.js TOAST_PACE)
 const TOAST_LOOK = { life: 2600, size: 8.2, fill: 'rgba(46,28,18,0.72)', edge: 'rgba(255,214,150,0.5)' };
+// (2026-12-31: a message too wide for the screen ran off both sides. It is wrapped now, and stays longer: its clock runs slower by its lines)
+function toastLines(t, max) {
+  const w = textW(t.str, TOAST_LOOK.size); if (w <= max) { t.lk = null; return (t.ln = [t.str]); }
+  const k = max + ':' + Math.round(w); if (t.lk !== k) { t.lk = k; t.ln = wrap(t.str, max, TOAST_LOOK.size); }
+  return t.ln;
+}
 function drawToasts(dt) {
   const full = game.menu && ['inv', 'fusion', 'custom', 'class', 'title', 'gacha', 'layerscene', 'pause'].includes(game.menu.type);   // keep big screens clean (and the pause menu: news lines sat over RESUME; they are in the log)
+  // (2026-12-30: on the hub they are read one after another inside the WORLD DAMAGE strip, whose own words step aside: worlddmg.js)
+  if (game.scene === 'hub' && game.menu && game.menu.type === 'hub' && game.toasts.length && typeof wdBox === 'function') {
+    const t = game.toasts[0], B = wdBox(); const ls = toastLines(t, B.w - 20), str = ls[Math.min(ls.length - 1, Math.floor(t.t / TOAST_LOOK.life * ls.length))]; t.t += dt / ls.length; t.y = B.y + B.h / 2; ctx.save(); ctx.globalAlpha = Math.max(0, wdNews(game) * 2 - 1); const w = textW(str, TOAST_LOOK.size), k = Math.min(1, (B.w - 20) / w);
+    ctx.translate(B.x + B.w / 2, t.y); ctx.scale(k, k); text(str, 0, 0, t.col === 'rainbow' ? '#ffd23f' : t.col, TOAST_LOOK.size); ctx.restore();
+    game.toasts = game.toasts.filter(q => q.t < TOAST_LOOK.life); return;
+  }
   game.toasts.forEach((t, i) => {
     if (full) { t.t += dt; return; }
-    t.t += dt;
+    const ls = toastLines(t, VW - 40), LH = 11, more = q => (toastLines(q, VW - 40).length - 1) * LH; t.t += dt / ls.length;
     // each toast sits on a soft dark pill so it reads over any ground; it slides in from a little above, and when an older
     // one goes the rest glide up into place instead of jumping (a new one rises in from just below)
     const news = game.scene === 'hub' && game.menu && game.menu.type === 'hub' && typeof HUB_L !== 'undefined', j = i - Math.max(0, game.toasts.length - 2);   // on the hub: the newest two, in the news strip along the foot (pvp.js HUB_L)
@@ -868,13 +882,13 @@ function drawToasts(dt) {
     // (2026-12-20: over the quest board and the story journal the pills sat on their headings: there they gather at the
     // window's foot (the board's: over its key hint, under the frame), the newest lowest, clear of its title and rows)
     // (2026-12-20, farm bug check) the farm's windows too: the seed list, My Chest, the campfire, the kitchen and the Farm Board
-    const foot = game.menu && (game.menu.type === 'quest' ? QB.y + QB.h + 18 : game.menu.type === 'journal' ? JN.y + JN.h - 26 : ['plant', 'pantry', 'campfire', 'kitchen', 'farm'].includes(game.menu.type) ? VH - 8 : null);
-    const a = Math.min(1, (TOAST_LOOK.life - t.t) / 400, t.t / 200), ty = news ? HUB_L.news + j * 13 : foot ? foot - (game.toasts.length - 1 - i) * 13 : top + i * 13 + (game.scene === 'arena' ? 30 : 0);
+    const foot = game.menu && (game.menu.type === 'quest' ? QB.y + QB.h + 18 : game.menu.type === 'journal' ? JN.y + JN.h - 26 : game.menu.type !== 'hub' ? VH - 8 : null);   // (2026-12-30: now every page's: a message in the middle sat on the page's own words)
+    const a = Math.min(1, (TOAST_LOOK.life - t.t) / 400, t.t / 200), ty = news ? HUB_L.news + j * 13 : foot ? foot - (game.toasts.length - 1 - i) * 13 - game.toasts.slice(i).reduce((n, q) => n + more(q), 0) : top + i * 13 + game.toasts.slice(0, i).reduce((n, q) => n + more(q), 0) + (game.scene === 'arena' ? 30 : 0);
     t.y = t.y == null ? ty + 6 : Math.abs(ty - t.y) > 60 ? ty : t.y + (ty - t.y) * Math.min(1, dt / 90);   // (a jump across the screen, into or out of the hub's strip, just snaps)
     ctx.globalAlpha = Math.max(0, a);
-    const S = TOAST_LOOK, tw = textW(t.str, S.size) + 14; ctx.fillStyle = S.fill; rrect(ctx, VW / 2 - tw / 2, t.y - 5, tw, 10, 5); ctx.fill();   // a warm cocoa pill with a soft gold edge
-    ctx.strokeStyle = S.edge; ctx.lineWidth = 0.6; rrect(ctx, VW / 2 - tw / 2 + 0.3, t.y - 4.7, tw - 0.6, 9.4, 4.7); ctx.stroke();
-    text(t.str, VW / 2, t.y, t.col === 'rainbow' ? '#ffd23f' : t.col, S.size);
+    const S = TOAST_LOOK, tw = Math.max(...ls.map(l => textW(l, S.size))) + 14, g = bigG() * 1.2, xh = more(t); ctx.fillStyle = foot ? 'rgb(46,28,18)' : S.fill; rrect(ctx, VW / 2 - tw / 2, t.y - 5 - g, tw, 10 + 2 * g + xh, 5); ctx.fill();   // a warm cocoa pill with a soft gold edge
+    ctx.strokeStyle = S.edge; ctx.lineWidth = 0.6; rrect(ctx, VW / 2 - tw / 2 + 0.3, t.y - 4.7 - g, tw - 0.6, 9.4 + 2 * g + xh, 4.7); ctx.stroke();
+    ls.forEach((l, q) => text(l, VW / 2, t.y + q * LH, t.col === 'rainbow' ? '#ffd23f' : t.col, S.size));
     ctx.globalAlpha = 1;
   });
   game.toasts = game.toasts.filter(t => t.t < TOAST_LOOK.life);

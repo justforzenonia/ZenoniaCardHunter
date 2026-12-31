@@ -42,7 +42,7 @@ const newsListRect = () => { const P = NEWS.P; return { x: P.x + 16, y: P.y + 36
 const newsBtns = () => { const P = NEWS.P, y = P.y + P.h - 30; return { guide: { x: P.x + 16, y, w: 110, h: 18, label: 'GUIDE (G)' }, ok: { x: P.x + P.w - 126, y, w: 110, h: 18, label: 'OK (Enter)' } }; };
 const newsItemsRect = () => { const P = NEWS.P; return { x: P.x + 120, y: P.y + 36, w: P.w - 136, h: P.h - 76 }; };
 // one change, laid out: its tag, then its words wrapped to the room beside the tag (7.5 px; a long line takes two or three rows)
-function newsItemLines(it, w) { return mailWrap(String(it.text || ''), 7.5, w - 58, 3); }
+function newsItemLines(it, w) { return mailWrap(String(it.text || ''), 7.5, w - 58, 5); }
 function newsItemRows(E, w) { return (E ? E.items : []).map(it => ({ it, lines: newsItemLines(it, w) })); }
 function newsOpenGuide(game) { try { window.open('guide/index.html', '_blank'); } catch (e) {} game.toast('The guide opened in a new tab', '#b8e0a0'); }
 function updateNews(game, m) {
@@ -91,9 +91,9 @@ function drawNews(game, m, now) {
     text(E.next ? 'Coming in the next update' : `${newsDate(E)}`, IR.x, IR.y + 5, '#ffd27a', 8, 'left');
     const rows = newsItemRows(E, IR.w); let y = IR.y + 20, shown = 0;
     for (let i = m.iscroll; i < rows.length; i++) {
-      const R = rows[i], h = R.lines.length * 10 + 6; if (y + h > IR.y + IR.h - 4) break;
+      const R = rows[i], LS = 10 + bigG() * 1.4, h = R.lines.length * LS + 6; if (y + h > IR.y + IR.h - 4) break;
       drawNewsTag(R.it.kind, IR.x, y + 5);
-      R.lines.forEach((ln, j) => text(ln, IR.x + 58, y + 5.5 + j * 10, '#fff6e4', 7.5, 'left'));
+      R.lines.forEach((ln, j) => text(ln, IR.x + 58, y + 5.5 + j * LS, '#fff6e4', 7.5, 'left'));
       y += h; shown++;
     }
     if (m.iscroll > 0 || m.iscroll + shown < rows.length) text(`${m.iscroll > 0 ? '◀ ' : ''}${m.iscroll + 1}–${m.iscroll + shown} of ${rows.length}${m.iscroll + shown < rows.length ? ' ▶' : ''}`, IR.x + IR.w, IR.y + IR.h - 2, '#e8dcc0', 7, 'right');
@@ -104,7 +104,7 @@ function drawNews(game, m, now) {
     ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
     text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, '#ffe9a8', 7.5);
   }
-  text('Newest first · the same list as on the website', VW / 2, B.ok.y + 9.4, '#f0e6d0', 7);
+  textIn(B.ok.x - B.guide.x - B.guide.w - 12, 'Newest first · the same list as on the website', VW / 2, B.ok.y + 9.4, '#f0e6d0', 7);
   text('↑↓ update · ←→ more changes · G guide · Enter / Esc close', VW / 2, P.y + P.h + 10, '#e8dcc0', 7);
 }
 MAIN_MENU_UPDATE.news = (g, m2) => updateNews(g, m2);

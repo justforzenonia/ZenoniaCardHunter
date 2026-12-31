@@ -428,9 +428,9 @@ function drawTitlesMenu(game, m, now) {
   const ct = TITLE_LIST[m.cur], pv = titlePassiveText(ct), tc = TITLE_TIERS[ct.tier].col;
   ctx.fillStyle = 'rgba(0,0,0,0.35)'; rrect(ctx, TM.x + 12, TM.y + TM.h - 34, TM.w - 24, 29, 5); ctx.fill();
   ctx.strokeStyle = hexA(tc, 0.5); ctx.lineWidth = 0.8; rrect(ctx, TM.x + 12.5, TM.y + TM.h - 33.5, TM.w - 25, 28, 5); ctx.stroke();
-  text(`${ct.name} · ${pv.length} passive${pv.length === 1 ? '' : 's'} while worn:`, TM.x + 20, TM.y + TM.h - 28, tc, 5.8, 'left');
+  text(`${ct.name} · ${pv.length} passive${pv.length === 1 ? '' : 's'} while worn:`, TM.x + 20, TM.y + TM.h - 28 - bigG() * 2.6, tc, 5.8, 'left');
   text(pv.slice(0, 3).join('  ·  '), TM.x + 20, TM.y + TM.h - 19.5, '#e8e2cf', 5.6, 'left');   // (two lines of three)
-  if (pv.length > 3) text(pv.slice(3).join('  ·  '), TM.x + 20, TM.y + TM.h - 11, '#e8e2cf', 5.6, 'left');
+  if (pv.length > 3) text(pv.slice(3).join('  ·  '), TM.x + 20, TM.y + TM.h - 11 + bigG() * 2.6, '#e8e2cf', 5.6, 'left');
   text('↑↓ choose · Enter / click: wear or take off · Y or Esc: close', VW / 2, TM.y + TM.h + 10, '#9a917c', 6.5);
 }
 

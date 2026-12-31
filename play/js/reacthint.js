@@ -71,7 +71,7 @@ function touchSpellBadges(game) {
     else if (ready && near.length && near.every(o => foeElem(o) === sp.el)) { g = '▼'; col = '#b8c0cc'; }
     let t = b.querySelector('.hintBadge');
     if (!g) { if (t) t.remove(); continue; }
-    if (!t) { t = document.createElement('span'); t.className = 'hintBadge'; Object.assign(t.style, { position: 'absolute', top: '-4px', left: '-4px', font: '700 12px "Fredoka", sans-serif', lineHeight: '16px', width: '16px', height: '16px', textAlign: 'center', borderRadius: '4px', background: 'rgba(30,20,13,0.85)', border: '1px solid #fff', pointerEvents: 'none' }); if (getComputedStyle(b).position === 'static') b.style.position = 'relative'; b.appendChild(t); }
+    if (!t) { t = document.createElement('span'); t.className = 'hintBadge'; Object.assign(t.style, { position: 'absolute', top: '-4px', left: '-4px', font: '700 12px "ZCH Pixel", "Fredoka", sans-serif', lineHeight: '16px', width: '16px', height: '16px', textAlign: 'center', borderRadius: '4px', background: 'rgba(30,20,13,0.85)', border: '1px solid #fff', pointerEvents: 'none' }); if (getComputedStyle(b).position === 'static') b.style.position = 'relative'; b.appendChild(t); }
     t.textContent = g; t.style.color = col;
   }
 }

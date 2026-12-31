@@ -17,8 +17,8 @@ const CREDITS = [
   // H10: sub is filled in by creditRows (gameVersionLine)
   { name: 'Zenonia Card Hunters', sub: `Version ${GAME_VERSION}`, col: '#ffd23f', ver: true },
   { name: 'Original sprites, maps and music', sub: 'Zenonia and Zenonia 2 by Gamevil (2009). A fan project, not for sale' },
-  { name: 'Fredoka (the game font)', sub: 'The Fredoka Project Authors · SIL Open Font License 1.1' },
-  { name: 'Dela Gothic One (summon lettering)', sub: 'The Dela Gothic One Project Authors · SIL Open Font License 1.1' },
+  { name: 'Fredoka (the title screen)', sub: 'The Fredoka Project Authors · SIL Open Font License 1.1' },
+  { name: 'Dela Gothic One (the summon kanji)', sub: 'The Dela Gothic One Project Authors · SIL Open Font License 1.1' },
   { name: 'HUD art: Tiny RPG - Mana Soul GUI', sub: 'tiopalada · CC0' },
   { name: 'Window frames: Fantasy Borders', sub: 'Kenney (kenney.nl) · CC0' },
   { name: 'Glows: Particle Pack', sub: 'Kenney (kenney.nl) · CC0' },
@@ -34,7 +34,7 @@ const CREDITS = [
   { name: 'Rare-drop twinkles: Pixel FX Pack', sub: 'CodeManu (OpenGameArt) · CC0' },
   { name: 'Debuff icons: Status Effect Icons', sub: 'GlitchedSpirit (itch.io) · CC-BY 3.0, some recoloured' },
   { name: 'Relic icons: Ancient Artifacts, 30 Relics', sub: 'Kelano Studio (itch.io), free pack' },
-  { name: 'WANDER icons: Free Pirate Stuff Icons', sub: 'CraftPix (craftpix.net), free pack' },
+  { name: 'WANDER and TOGETHER icons: Free Pirate Stuff Icons', sub: 'CraftPix (craftpix.net), free pack' },
   { name: 'Phone button pictures', sub: '7Soul1 and ArlanTR (OpenGameArt) · CC0; the backpack by the creator, with Google Gemini' },
   { name: 'Casino hall backdrop', sub: 'Generated with Pollinations' },
   // H10: art the creator designed and painted with Google Gemini (DESIGN.md)

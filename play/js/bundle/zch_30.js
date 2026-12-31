@@ -2030,7 +2030,7 @@ HS_NAMES.twilight = 'Twilight Goddess'; HS_SHORT.twilight = 'Twilight';
 const SALT = { col: '#c9a8ff', month: 30 * 86400000, frag: { need: 30, cost: 15, col: '#b89cff' },
   order: ['dark', 'holy', 'thanks', 'twilight', 'star', 'moon'],
   short: { dark: 'Fallen', holy: 'Holy', thanks: 'Thank You!', twilight: 'Twilight', star: 'Star', moon: 'Moonwatch' } };
-// the short line under a small card (the full line is under the how-to, for the chosen card)
+// (not drawn since 2026-12-30: no room; heart.js and puzzle.js still add to it) the short line under a small card (the full line is under the how-to, for the chosen card)
 function saltShort(t, p, pr) {
   if (/yours|mailbox/.test(p.line)) return /yours/.test(p.line) ? 'yours' : 'in the mail';
   if (t === 'dark') return p.ready ? 'forge!' : p.open ? `${pr.hfrag || 0}/${SALT.frag.need}` : 'secret';
@@ -2089,13 +2089,16 @@ function soulAltarCard(pr, t) {
   SALT.ghost = SALT.ghost || {}; return { c: SALT.ghost[t] || (SALT.ghost[t] = makeHollowCard(t)), own: false };
 }
 const soulAltarMenu = () => ({ type: 'soulaltar', cur: 0 });
-const SALT_BOX = i => { const n = SALT.order.length, gap = 5, w = Math.min(62, Math.floor((PM.w - 24 - (n - 1) * gap) / n)), h = Math.round(w * 1.6), x0 = PM.x + (PM.w - (n * w + (n - 1) * gap)) / 2; return { x: x0 + i * (w + gap), y: PM.y + 40, w, h }; };
+// (2026-12-30: thirteen cards in one row left 25 px each and their names ran into each other: two rows now, each name with its own room)
+const SALT_PER = () => Math.ceil(SALT.order.length / 2), SALT_PITCH = () => (PM.w - 20) / SALT_PER();
+const SALT_BOX = i => { const n = SALT.order.length, per = SALT_PER(), r = Math.floor(i / per), row = r ? n - per : per, p = SALT_PITCH(); return { x: VW / 2 + (i % per - (row - 1) / 2) * p - 17, y: PM.y + 38 + r * 76, w: 34, h: 53 }; };
 function updateSoulAltar(game, m) {
   const k = navInput();
   // I2 (batch 5): Esc goes back where the altar was opened from: the ∞ LEVEL tab (m.back), the shrine in town (m.shrine), or the Herald
   if (k.back) { game.closeMenu(); if (m.back) game.openMenu(m.back); else if (!m.shrine) game.openMenu(raidMenu()); return; }
   const N = SALT.order.length; if (k.l) m.cur = (m.cur + N - 1) % N; if (k.r) m.cur = (m.cur + 1) % N;
-  for (let i = 0; i < N; i++) { const B = SALT_BOX(i); if (clicked(B.x, B.y, B.w, B.h + 26)) m.cur = i; }
+  if (k.u && m.cur >= SALT_PER()) m.cur -= SALT_PER(); else if (k.d && m.cur < SALT_PER()) m.cur = Math.min(N - 1, m.cur + SALT_PER());
+  for (let i = 0; i < N; i++) { const B = SALT_BOX(i); if (clicked(B.x - 11, B.y - 2, B.w + 22, B.h + 21)) m.cur = i; }
   const pr = game.profile, F = SALT_FORGE;
   // I2 (batch 5, 2026-11-27): a card that is yours lives on the inventory's ∞ LEVEL tab: Enter (or its link) opens it there
   { const t = SALT.order[m.cur], L = SALT_LINK;
@@ -2121,17 +2124,17 @@ function drawSoulAltar(game, m, now) {
   text(`Level cards: ${got} / ${SALT.order.length}`, VW / 2, PM.y + 29, '#d8c8ff', 7);
   SALT.order.forEach((t, i) => {
     const B = SALT_BOX(i), A = soulAltarCard(pr, t), p = P[t], sel = i === m.cur;
-    if (sel) { ctx.fillStyle = 'rgba(200,170,255,0.14)'; rrect(ctx, B.x - 2, B.y - 4, B.w + 4, B.h + 36, 4); ctx.fill(); ctx.strokeStyle = SALT.col; ctx.lineWidth = 1; rrect(ctx, B.x - 1.5, B.y - 3.5, B.w + 3, B.h + 35, 4); ctx.stroke(); }
+    if (sel) { ctx.fillStyle = 'rgba(200,170,255,0.14)'; { const p = SALT_PITCH(); rrect(ctx, B.x + 17 - p / 2, B.y - 3, p, B.h + 23, 4); } ctx.fill(); ctx.strokeStyle = SALT.col; ctx.lineWidth = 1; ctx.stroke(); }
     ctx.save();
     if (!A.own) ctx.globalAlpha = p.open ? 0.5 : 0.28;
-    drawHollowMini(A.c, B.x, B.y, B.w, B.h, A.own ? now : 0, {});
+    drawHollowMini(A.c, B.x, B.y, B.w, B.h, A.own ? now : 0, { nums: false });
     ctx.restore();
     if (!A.own) {   // the dark outline: the whole card in shadow (no level or stats to read), its frame edge just showing
       const F = hsFrameMini(A.c); let cw = B.w, ch = cw * F.H / F.W; if (ch > B.h) { ch = B.h; cw = ch * F.W / F.H; }
       const cx = B.x + (B.w - cw) / 2, cy = B.y + (B.h - ch) / 2;
       if (p.fill) {   // the Holy Goddess fills in from the bottom as her month passes: bright below the line, shadow above
         const lit = clamp(p.f, 0, 1), ly = cy + ch * (1 - lit);
-        ctx.save(); ctx.beginPath(); ctx.rect(cx, ly, cw, cy + ch - ly); ctx.clip(); ctx.globalAlpha = 0.5 + 0.5 * lit; drawHollowMini(A.c, B.x, B.y, B.w, B.h, now, {}); ctx.restore();
+        ctx.save(); ctx.beginPath(); ctx.rect(cx, ly, cw, cy + ch - ly); ctx.clip(); ctx.globalAlpha = 0.5 + 0.5 * lit; drawHollowMini(A.c, B.x, B.y, B.w, B.h, now, { nums: false }); ctx.restore();
         if (lit < 1) { ctx.fillStyle = 'rgba(12,8,26,0.72)'; ctx.fillRect(cx + 1, cy + 1, cw - 2, Math.max(0, ly - cy - 1));
           const g = ctx.createLinearGradient(0, ly - 4, 0, ly + 4), a = 0.55 + 0.25 * Math.sin(now / 700);
           g.addColorStop(0, 'rgba(255,240,190,0)'); g.addColorStop(0.5, `rgba(255,240,190,${a})`); g.addColorStop(1, 'rgba(255,240,190,0)');
@@ -2145,22 +2148,20 @@ function drawSoulAltar(game, m, now) {
       }
     }
     const name = A.own || p.open ? SALT.short[t] : '? ? ?', ny = B.y + B.h + 8;
-    text(name, B.x + B.w / 2, ny, A.own ? '#fff2c8' : '#cfc2e8', fitSize(name, B.w + 4, 7, 4.5));
-    const bx = B.x + 6, bw = B.w - 12, by = ny + 7;   // the progress bar
+    textIn(SALT_PITCH() - 5, name, B.x + B.w / 2, ny, A.own ? '#fff2c8' : '#cfc2e8', 7);
+    const bx = B.x, bw = B.w, by = ny + 6;   // the progress bar
     ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, bx, by, bw, 4, 2); ctx.fill();
     ctx.fillStyle = A.own ? '#ffd860' : p.fill ? '#ffe9a8' : SALT.col; rrect(ctx, bx, by, Math.max(2, bw * clamp(p.f, 0, 1)), 4, 2); ctx.fill();
-    const line = A.own ? `LV ${A.c.hl.lv || 1}` : saltShort(t, p, pr);
-    text(line, B.x + B.w / 2, by + 11, A.own ? '#ffe9a8' : '#bcae94', fitSize(line, B.w + 4, 6.5, 4.5));
   });
   // the chosen card's path, under the cards
   const t = SALT.order[m.cur], p = P[t], own = hsOwned(pr, t), y = PM.y + 222;
   const how = p.open || own ? p.how : p.hint, A0 = soulAltarCard(pr, t);
   goldText(own || p.open ? hsName(A0.c) : '? ? ?', VW / 2, y - 26, 10, { spacing: 1 });
   text(own ? 'Yours: its level, slot and numbers are on the ∞ LEVEL tab' : p.line, VW / 2, y - 13, own ? '#ffe9a8' : '#d8c8ff', 7);
-  text(how, VW / 2, y, '#f4ecd8', fitSize(how, PM.w - 36, 7.5, 6));
+  textIn(PM.w - 28, how, VW / 2, y, '#f4ecd8', 7);
   if (p.open || own) {
     const parts = p.steps.map(([d, s]) => `${d ? '✓' : '○'} ${s}`), str = parts.join('   ');
-    text(str, VW / 2, y + 14, own ? '#ffe9a8' : '#d8c8ff', fitSize(str, PM.w - 36, 7, 6));
+    textIn(PM.w - 28, str, VW / 2, y + 14, own ? '#ffe9a8' : '#d8c8ff', 7);
   }
   if (typeof lvMailState === 'function' && !(t === 'dark' && p.ready)) { const ms = lvMailState(pr, t); text(`✉ ${ms.line}`, VW / 2, y + 27, ms.k === 'waiting' ? '#ffd27a' : ms.k === 'got' ? '#9ff0d0' : '#9a8fb0', 7); }   // (the level-card letter checklist, lvmail.js)
   if (t === 'dark' && p.ready) { const F = SALT_FORGE, hov = mouse.x >= F.x && mouse.x < F.x + F.w && mouse.y >= F.y && mouse.y < F.y + F.h, pulse = 0.5 + 0.5 * Math.sin(now / 400);

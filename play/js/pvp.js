@@ -416,7 +416,7 @@ function drawHub(game, m, now) {
   const pr = game.profile, P = pvpOf(pr), L = leagueOf(P.rp), st = profileStats(pr), C = HUB_L.card;
   hubSnapshot(game, now);   // (once: drawn here, then painted over by the arena)
   arenaBackdrop(now);
-  goldText('ZENONIA ARENA', VW / 2, 18, 16, { glow: 'rgba(255,200,80,0.6)', spacing: 3 });
+  goldText('ZENONIA', VW / 2, 18, 16, { glow: 'rgba(255,200,80,0.6)', spacing: 3 });
   text('C A R D   H U N T E R S', VW / 2, 33, '#e8e2ff', 7);
   // ---- the PLAYER CARD
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 6 * RES; ctx.shadowOffsetY = 2 * RES;

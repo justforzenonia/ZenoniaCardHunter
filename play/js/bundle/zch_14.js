@@ -260,6 +260,7 @@ function drawClock(now) {
   ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(clockSky(sw, B.skyH, now, pr), sx, sy); ctx.restore();
   CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
   // the rows under it start here
+  HUD_TOP.foot = y + h + 2; HUD_TOP.half = w / 2;   // (hud.js worldTag keeps the world's name signs out from under the clock)
   HUD_TOP.low = HUD_TOP.y; HUD_TOP.lowL = HUD_TOP.left; HUD_TOP.left = VW; HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now(); HUD_TOP.cardSet = false;   // (unlocks.js drawGoalCard)
   hudStripDraw();
   // what night means
@@ -1242,7 +1243,7 @@ function drawPetPage(game, m, now) {
     ctx.fillStyle = tg; rrect(ctx, B.x, ty, B.w, 24, 4); ctx.fill(); ctx.restore();
     ctx.fillStyle = on ? t.col : mixCol(t.col, '#000000', 0.45); ctx.fillRect(B.x + 3, ty + 2, B.w - 6, on ? 2.4 : 1.6);
     ctx.strokeStyle = on ? '#ffd860' : '#5a6478'; ctx.lineWidth = on ? 1.2 : 0.9; rrect(ctx, B.x + 0.5, ty + 0.5, B.w - 1, 23, 4); ctx.stroke();
-    text(tl, B.x + B.w / 2, ty + 10, on ? '#ffffff' : '#c8d0e0', 7.5);
+    textIn(B.w - 5, tl, B.x + B.w / 2, ty + 10, on ? '#ffffff' : '#c8d0e0', 7.5);
   });
   drawIronFrame(PU, sh.plate[0], sh.plate[1]);
   drawSlatePage(PU_L, sh.page[0], sh.page[1]); drawSlatePage(PU_R, sh.page[0], sh.page[1]);
@@ -1292,7 +1293,7 @@ function drawPetPage(game, m, now) {
   const pts = P.pts > 0, Q = { x: bx, y: PU_L.y + 201, w: bw, h: 26 };
   ctx.fillStyle = pts ? 'rgba(90,60,10,0.55)' : 'rgba(22,15,9,0.55)'; rrect(ctx, Q.x, Q.y, Q.w, Q.h, 4); ctx.fill();
   ctx.strokeStyle = pts ? goldFrameGrad(Q.y, Q.h) : '#563924'; ctx.lineWidth = 1; rrect(ctx, Q.x + 0.5, Q.y + 0.5, Q.w - 1, Q.h - 1, 4); ctx.stroke();
-  if (pts) { goldTitle(`${P.pts} SKILL POINT${P.pts === 1 ? '' : 'S'} TO SPEND`, cx, Q.y + 8, 8.5, now); petInk('Pick a skill and press LEARN', cx, Q.y + 20.5, '#f0e6d2', 7, 'center', false); }
+  if (pts) { const T = `${P.pts} SKILL POINT${P.pts === 1 ? '' : 'S'} TO SPEND`, k = Math.min(1, (Q.w - 10) / goldTextW(T, 8.5)); ctx.save(); ctx.translate(cx, Q.y + 8); ctx.scale(k, 1); goldTitle(T, 0, 0, 8.5, now); ctx.restore(); inkIn(Q.w - 8, 'Pick a skill and press LEARN', cx, Q.y + 20.5, '#f0e6d2', 7, 'center', false, petInk); }
   else { petInk('No skill points right now', cx, Q.y + 9, '#c8d0e0', 8, 'center'); petInk('Its stats are always 80% of yours', cx, Q.y + 19, '#ffd27a', 7, 'center', false); }
   // the big feed / revive button
   const canRevive = edibleCount(pr) >= PET_REVIVE_FOOD, growing = Dr && St < DRAKE.stages.length - 1 && Object.keys(DRAKE.food).some(id => (pr.items || {})[id] > 0);
@@ -1312,22 +1313,22 @@ function drawPetPage(game, m, now) {
       if (m.tab === 1) {
         const c = i === 0 ? null : petCards(pr)[i - 1], on = c ? P.card === c.uid : !card;
         if (c) { drawCardArt(c, R.x + 6, R.y + 1, 15, R.h - 2, now, { small: true }); const Q = petParts(c), sp = cardSpell(Q[0]), room = B.x - R.x - 34;
-          petInk(cardName(c), R.x + 28, R.y + 8, c.fusion ? '#ffd27a' : '#f4ecd8', 7.5);
+          petInk(cardName(c), R.x + 28, R.y + 8 - bigG(), c.fusion ? '#ffd27a' : '#f4ecd8', 7.5);
           // (a fused card: its spells by name when they fit, else how many)
           const names = Q.map(q => cardSpell(q).name).join(' + '), tail = ` · ${rankLabel(c)} · ${petCardPow(c)} pow`, line = c.fusion ? (textW(names + tail, 7) <= room ? names : `Fused: ${Q.length} spells`) + tail : `${sp.name}${tail} · ${ELEMENTS[sp.el].name}`;
-          petInk(line, R.x + 28, R.y + 17, c.fusion ? '#c8d0e0' : '#9aa4b8', 7, 'left', false); }
+          petInk(line, R.x + 28, R.y + 17 + bigG(), c.fusion ? '#c8d0e0' : '#9aa4b8', 7, 'left', false); }
         else { text('🦴', R.x + 13, R.y + R.h / 2, '#e8c8a0', 9); petInk('No card — it just bites', R.x + 28, R.y + R.h / 2, '#c8d0e0', 7.5); }
         if (on) popupButton({ ...B, label: 'EQUIPPED', primary: true, col: '#ffd860' }, now);
       } else {
         const row = bowlTabRows(pr, P)[i];
         if (row.icon != null) iconCentered('items', row.icon, R.x + 13, R.y + R.h / 2, 13);
-        petInk(row.name, R.x + 28, R.y + 8, '#f4ecd8', 7.5); petInk(row.sub, R.x + 28, R.y + 17, '#9aa4b8', 7, 'left', false);
+        petInk(row.name, R.x + 28, R.y + 8 - bigG(), '#f4ecd8', 7.5); petInk(row.sub, R.x + 28, R.y + 17 + bigG(), '#9aa4b8', 7, 'left', false);
         popupButton({ ...B, label: row.right, primary: i > 0, col: '#ffc07a' }, now);
       }
     }
     if (m.tab === 1) { popupButton({ ...PU_SORT, label: `SORT: ${PET_SORTS[pr.petSort || 0]} [O]`, primary: false, col: '#ffd27a' }, now);
       petInk(`${pr.cards.length} cards · wheel or arrows to scroll`, PU_R.x + 10, PU_SORT.y + PU_SORT.h / 2, '#9aa4b8', 7, 'left', false); }
-    petInk(m.tab === 1 ? 'It casts its card’s spell (a fused card: all of them) and can take its shape' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false);
+    inkIn(PU_R.w - 28 - (n > PU_VIS[m.tab] ? textW(`${m.scroll + 1}–${Math.min(n, m.scroll + PU_VIS[m.tab])} of ${n}`, 7, false) : 0), m.tab === 1 ? 'It casts its card’s spell (a fused card: all of them) and can take its shape' : 'Below 1% HP, each hit eats 1 food instead', PU_R.x + 10, PU_R.y + PU_R.h - 7, '#c8d0e0', 7, 'left', false, petInk);
     if (n > PU_VIS[m.tab]) petInk(`${m.scroll + 1}–${Math.min(n, m.scroll + PU_VIS[m.tab])} of ${n}`, PU_R.x + PU_R.w - 10, PU_R.y + PU_R.h - 7, '#9aa4b8', 7, 'right', false);
   }
   text(m.letGo ? 'Press L again to let it go · anything else keeps it' : m.tab === 2 ? 'Arrows move · Enter put 1 in, hold for more · X the whole stack · F feed · L let go · N / Esc close' : m.tab === 1 ? 'Arrows move · Enter / click: give it that card · F feed · N / Esc close' : m.tab >= 5 ? `${m.tab === 5 ? 'Spark' : m.tab === 6 ? 'Guard' : 'Star'} tree: opens at Lv ${m.tab * 50 - 150} · Enter one point · X as many as you can · N / Esc close` : m.tab === 4 ? 'Master tree: opens at Lv 75 · Enter / LEARN spends a point · N / Esc close' : m.tab === 3 ? 'Elder tree: a row opens at Lv 30, 45 and 60 · Enter / LEARN spends a point · N / Esc close' : 'Arrows choose · Enter / LEARN spends a point · F feed · N / Esc close', VW / 2, PU.y + PU.h + 10, '#ffe9d8', 7.5);
@@ -1357,7 +1358,7 @@ function drawPetSkillTile(P, key, i, m, now) {
   ctx.fillStyle = g; rrect(ctx, R.x, R.y, R.w, R.h, 5); ctx.fill(); ctx.restore();
   ctx.strokeStyle = sel ? '#ffd860' : max ? goldFrameGrad(R.y, R.h) : '#4a5468'; ctx.lineWidth = sel ? 1.4 : 0.9; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke();
   puSocket(R.x + 20, R.y + R.h / 2, 14, ic, col, l > 0, locked);
-  petInk(K.name, R.x + 37, R.y + 18, locked ? '#a0a8b8' : '#f4ecd8', K.name.length > 11 || textW(K.name, 8) > (can ? 48 : 64) ? 7 : 8);   // (smaller when the + would touch it)
+  inkIn(R.w - 42, K.name, R.x + 37, R.y + 18, locked ? '#a0a8b8' : '#f4ecd8', K.name.length > 11 || textW(K.name, 8) > (can ? 48 : 64) ? 7 : 8, 'left', true, petInk);   // (smaller when the + would touch it)
   if (lvLock) petInk(`opens at Lv ${K.lv}`, R.x + 38, R.y + 34, '#b8c0d0', 7, 'left', false);   // an Elder row not open yet
   else if (locked) {   // the unlock progress instead of paw prints
     const k = Math.min(1, (P.layerUses || 0) / K.need); ctx.fillStyle = '#160f09'; rrect(ctx, R.x + 38, R.y + 31, 62, 4, 2); ctx.fill();

@@ -2,6 +2,44 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230223358",
+   "items": [
+    {
+     "kind": "new",
+     "text": "World Damage: one gold number on the hub adds up the damage of every hunter in the world, and it never starts again. Offline damage is added the next time you are online"
+    },
+    {
+     "kind": "changed",
+     "text": "The weekly goal is now the World Damage bar, with the same four gifts. A monster counts 1 and a boss 10, so new and strong heroes help the same"
+    },
+    {
+     "kind": "changed",
+     "text": "Messages on the hub are read one after another in the strip under INVADE"
+    },
+    {
+     "kind": "changed",
+     "text": "New pictures on the TOGETHER, WANDER and visit pages: a planet, golden sword, gift chest, demon mask, compass, spyglass and more in place of the old heart, shield, feather and chest"
+    },
+    {
+     "kind": "changed",
+     "text": "Every word in the game is now in the same pixel letters as the damage numbers, big and easy to read. Only the title and loading screens keep their old letters"
+    },
+    {
+     "kind": "changed",
+     "text": "The top of the hub now says ZENONIA, Card Hunters"
+    },
+    {
+     "kind": "fixed",
+     "text": "Words no longer sit on top of each other: every page was checked on phones and computers, at both text sizes. The health bars and world signs rest while a page is open, and messages show below the page"
+    },
+    {
+     "kind": "fixed",
+     "text": "The Soul Altar page opens properly again, with its cards in two rows and bigger words"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230184652",
    "items": [
     {

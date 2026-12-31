@@ -257,6 +257,7 @@ function drawClock(now) {
   ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(clockSky(sw, B.skyH, now, pr), sx, sy); ctx.restore();
   CLOCK_SKY.x = sx; CLOCK_SKY.y = sy; CLOCK_SKY.w = sw; CLOCK_SKY.h = B.skyH;
   // the rows under it start here
+  HUD_TOP.foot = y + h + 2; HUD_TOP.half = w / 2;   // (hud.js worldTag keeps the world's name signs out from under the clock)
   HUD_TOP.low = HUD_TOP.y; HUD_TOP.lowL = HUD_TOP.left; HUD_TOP.left = VW; HUD_TOP.y = y + h + 3; HUD_TOP.t = performance.now(); HUD_TOP.cardSet = false;   // (unlocks.js drawGoalCard)
   hudStripDraw();
   // what night means

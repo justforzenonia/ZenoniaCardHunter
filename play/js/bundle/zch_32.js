@@ -127,7 +127,7 @@ function appGuideOpen(url) {
   const fr = document.createElement('iframe'); fr.src = url; fr.title = 'Guide';
   fr.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;background:#0c0f16;';
   const x = document.createElement('button'); x.textContent = 'CLOSE';
-  x.style.cssText = 'position:absolute;z-index:1;right:max(10px, env(safe-area-inset-right));top:max(8px, env(safe-area-inset-top));font:700 14px "Fredoka","Trebuchet MS",system-ui,sans-serif;' +
+  x.style.cssText = 'position:absolute;z-index:1;right:max(10px, env(safe-area-inset-right));top:max(8px, env(safe-area-inset-top));font:700 14px "ZCH Pixel","Fredoka","Trebuchet MS",system-ui,sans-serif;' +
     'padding:8px 14px;border-radius:10px;border:1.5px solid #d8a850;background:rgba(18,12,8,0.92);color:#ffe9a8;';
   x.addEventListener('click', e => { e.stopPropagation(); appGuideClose(); });
   // (a tap on the guide is not a tap on the game)

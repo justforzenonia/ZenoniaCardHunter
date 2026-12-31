@@ -3,7 +3,7 @@
 // across the five Dojo Masters, one after another in their own towns, speed lines streaming past; then they are all on
 // screen at once in slashed panels, eyes snapping open, and they say it together: "That energy…" — "…will we finally
 // know defeat?" A white flash, and you are back in the fight with the Layer burning. Enter / click skips it.
-const LSCENE = { pan: 3400, cut: 1700, say2: 2200, out: 450, sprite: 5, close: 8, closeY: 196, eyeY: 104, font: '"Dela Gothic One", Impact, sans-serif' };
+const LSCENE = { pan: 3400, cut: 1700, say2: 2200, out: 450, sprite: 5, close: 8, closeY: 196, eyeY: 104, font: '"ZCH Pixel", "Dela Gothic One", Impact, sans-serif' };
 const LSCENE_LINES = ['THAT ENERGY…', '…WILL WE FINALLY KNOW DEFEAT?'];
 function layerScene(game) { game.profile.layerSeen = true; game.save(); game.openMenu({ type: 'layerscene', t: 0 }); }
 function updateLayerScene(game, m, dt) {

@@ -133,8 +133,8 @@ function drawMail(game, m, now) {
     buttons: [{ ...B.claim, col: r ? '#ffe9a8' : '#8a8270' }, { ...B.all, col: left ? '#ffe9a8' : '#8a8270' }],
     keys: '↑↓ choose · Enter open the letter · C claim all · Esc close' }, now);
   // (a long list shows a page count at the bottom right, so the words then keep clear of it in three narrower lines)
-  const paged = rows.length > PM.rows, wrapW = paged ? PM.w - 130 : PM.w - 44, gap = paged ? 8.5 : 10;
-  if (r) mailWrap(r.M.text || '', 7, wrapW, paged ? 3 : 2).forEach((ln, i) => text(ln, VW / 2, MAIL.textY - (paged ? 1 : 0) + i * gap, '#e8e2cf', 7));
+  const paged = rows.length > PM.rows, wrapW = paged ? PM.w - 130 : PM.w - 44, gap = (paged ? 8.5 : 10) + bigG() * 1.4;
+  if (r) mailWrap(r.M.text || '', 7, wrapW, paged && bigG() < 0.5 ? 3 : 2).forEach((ln, i) => text(ln, VW / 2, MAIL.textY - (paged ? 1 : 0) + i * gap, '#e8e2cf', 7));
   text(left ? `${left} to claim` : 'All claimed', VW / 2, B.claim.y + B.claim.h / 2 + 0.4, left ? '#ffd23f' : '#9a917c', 7);
   if (m.open) drawLetter(game, m, now);
 }

@@ -318,7 +318,7 @@ function touchOn() {
   const css = document.createElement('style');
   css.textContent = `
     html, body, canvas { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-    #tc { position: fixed; inset: 0; pointer-events: none; z-index: 5; font: 700 12px "Fredoka", "Trebuchet MS", system-ui, sans-serif; color: #fff4d8; }
+    #tc { position: fixed; inset: 0; pointer-events: none; z-index: 5; font: 700 12px "ZCH Pixel", "Fredoka", "Trebuchet MS", system-ui, sans-serif; color: #fff4d8; }
     #tc .b { position: absolute; pointer-events: auto; display: flex; align-items: center; justify-content: center; text-align: center; border-radius: 50%;
       background: rgba(34,22,14,0.55); border: 2px solid rgba(255,216,96,0.65); box-shadow: 0 2px 8px rgba(0,0,0,0.45); line-height: 1.05; }
     #tc .b.on { background: rgba(255,216,96,0.45); border-color: #fff; }
@@ -337,7 +337,7 @@ function touchOn() {
     #tc .stick.mini { transform: scale(0.68); transform-origin: left bottom; opacity: 0.5; bottom: calc(8px + var(--sb, 0px)); }
     #tc .hide { display: none; }
     #tc-turn { position: fixed; inset: 0; z-index: 9; display: none; align-items: center; justify-content: center; background: #0c0f16; color: #ffd860;
-      font: 700 18px "Fredoka", "Trebuchet MS", system-ui, sans-serif; text-align: center; padding: 24px; }
+      font: 700 18px "ZCH Pixel", "Fredoka", "Trebuchet MS", system-ui, sans-serif; text-align: center; padding: 24px; }
     @media (orientation: portrait) { #tc-turn { display: flex; } }`;
   document.head.appendChild(css);
   const tc = document.createElement('div'); tc.id = 'tc';

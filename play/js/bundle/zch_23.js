@@ -419,7 +419,7 @@ function drawHub(game, m, now) {
   const pr = game.profile, P = pvpOf(pr), L = leagueOf(P.rp), st = profileStats(pr), C = HUB_L.card;
   hubSnapshot(game, now);   // (once: drawn here, then painted over by the arena)
   arenaBackdrop(now);
-  goldText('ZENONIA ARENA', VW / 2, 18, 16, { glow: 'rgba(255,200,80,0.6)', spacing: 3 });
+  goldText('ZENONIA', VW / 2, 18, 16, { glow: 'rgba(255,200,80,0.6)', spacing: 3 });
   text('C A R D   H U N T E R S', VW / 2, 33, '#e8e2ff', 7);
   // ---- the PLAYER CARD
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 6 * RES; ctx.shadowOffsetY = 2 * RES;
@@ -1553,7 +1553,7 @@ function drawJournal(game, m, now) {
     ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.25)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
     if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke(); }
     const [num, name] = C.title.split(' · ');
-    text(num, R.x + 8, R.y + 8, lock ? '#6a6478' : '#ffe9a8', 7, 'left'); text(lock ? '? ? ?' : name, R.x + 8, R.y + 18, lock ? '#5a5468' : '#f4ecd8', 7.5, 'left');
+    text(num, R.x + 8, R.y + 8 - bigG(), lock ? '#6a6478' : '#ffe9a8', 7, 'left'); text(lock ? '? ? ?' : name, R.x + 8, R.y + 18 + bigG() * 0.6, lock ? '#5a5468' : '#f4ecd8', 7.5, 'left');
     text(st === 'done' ? '✔' : st === 'now' ? '▶' : st === 'next' ? '!' : '🔒', R.x + R.w - 10, R.y + 13, st === 'done' ? '#8fffd0' : st === 'locked' ? '#6a6478' : '#ffd23f', 9, 'right');
   });
   // the chosen chapter
@@ -1607,7 +1607,7 @@ function drawJournal(game, m, now) {
 // across the five Dojo Masters, one after another in their own towns, speed lines streaming past; then they are all on
 // screen at once in slashed panels, eyes snapping open, and they say it together: "That energy…" — "…will we finally
 // know defeat?" A white flash, and you are back in the fight with the Layer burning. Enter / click skips it.
-const LSCENE = { pan: 3400, cut: 1700, say2: 2200, out: 450, sprite: 5, close: 8, closeY: 196, eyeY: 104, font: '"Dela Gothic One", Impact, sans-serif' };
+const LSCENE = { pan: 3400, cut: 1700, say2: 2200, out: 450, sprite: 5, close: 8, closeY: 196, eyeY: 104, font: '"ZCH Pixel", "Dela Gothic One", Impact, sans-serif' };
 const LSCENE_LINES = ['THAT ENERGY…', '…WILL WE FINALLY KNOW DEFEAT?'];
 function layerScene(game) { game.profile.layerSeen = true; game.save(); game.openMenu({ type: 'layerscene', t: 0 }); }
 function updateLayerScene(game, m, dt) {

@@ -1482,7 +1482,7 @@ const TCIRC = {
 };
 // fonts (registered under their own names, so they never clash with a font the page already has)
 try {
-  const faces = [new FontFace('ZCH Lato', 'url(assets/fonts/Lato-Regular.ttf)', { weight: '400' }), new FontFace('ZCH Orbitron', 'url(assets/fonts/Orbitron.ttf)', { weight: '400 900' })];
+  const faces = [new FontFace('ZCH Lato', 'url(assets/fonts/Lato-Regular.ttf)', { weight: '400' })];   // (2026-12-30: the names are in the game's own letters now, so Orbitron is not loaded; Lato stands behind the Vietnamese font)
   Promise.all(faces.map(f => f.load())).then(list => {
     list.forEach(f => document.fonts.add(f));
     TCIRC.lines.clear(); TCIRC.widths.clear(); TCIRC.names.clear(); TCIRC.ok = true;
@@ -1492,7 +1492,7 @@ try {
 try {
   if (typeof CREDITS !== 'undefined' && Array.isArray(CREDITS) && !CREDITS.some(r => /^Lato/.test(r.name))) {
     const at = Math.max(0, CREDITS.findIndex(r => /^Dela Gothic/.test(r.name)) + 1) || 3;
-    CREDITS.splice(at, 0, { name: 'Lato (the talk box words)', sub: 'tyPoland Lukasz Dziedzic · SIL Open Font License 1.1' }, { name: 'Orbitron (the talk box names)', sub: 'The Orbitron Project Authors · SIL Open Font License 1.1' });
+    CREDITS.splice(at, 0, { name: 'Lato (behind the font for Vietnamese)', sub: 'tyPoland Lukasz Dziedzic · SIL Open Font License 1.1' });
   }
 } catch (e) {}
 // letters from scripts Lato has no shapes for (Armenian to Mongolian, the CJK blocks, kana, Hangul, full-width forms): such a
@@ -1501,6 +1501,7 @@ const tcForeign = s => /[԰-᳿⺀-꓏ꥠ-퟿豈-﫿︰-﹏＀-￯]/.test(s);
 const tcGameFont = () => (typeof FONT === 'string' ? FONT : 'Tahoma, Verdana, sans-serif');
 // the words' font and size for one line (fallback: the game font a little smaller, as Fredoka runs bigger than Lato)
 function tcLineFont(str, px) {
+  if (FONT_PIXEL) return { css: `400 ${px * 11 / 12}px ${tcGameFont()}`, k: 'g' };   // (2026-12-30: the game's own letters, like every other word)
   return tcForeign(str) ? { css: `400 ${px * 11 / 12}px ${tcGameFont()}`, k: 'g' } : { css: `400 ${px}px "ZCH Lato", ${tcGameFont()}`, k: 'l' };
 }
 function tcFontAt(css, S) { return css.replace(/([\d.]+)px/, (_, n) => `${+n * S}px`); }
@@ -1591,7 +1592,7 @@ function tcName(name) {
   const M = TCIRC.names, key = name + '|' + tcGameFont().length; let P = M.get(key); if (P) return P;
   if (M.size > 60) M.clear();
   const up = name.toUpperCase(), S = TCIRC.S, sz = TCIRC.nameSize;
-  const orb = /^[\x20-\x5D\x5F-\x7E -ÿŒœŠšŸŽž–—‘’“”•…]*$/.test(up);
+  const orb = !FONT_PIXEL && /^[\x20-\x5D\x5F-\x7E -ÿŒœŠšŸŽž–—‘’“”•…]*$/.test(up);
   const css = orb ? `600 ${sz * S}px "ZCH Orbitron", ${tcGameFont()}` : `700 ${(sz + 1) * S}px ${tcGameFont()}`, sp = orb ? TCIRC.nameSpace : 0.3;
   const g0 = TCIRC.mc; g0.font = css;
   const chars = [...up], adv = chars.map(ch => g0.measureText(ch).width / S);

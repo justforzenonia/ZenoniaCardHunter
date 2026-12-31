@@ -122,7 +122,7 @@ function drawJournal(game, m, now) {
     ctx.fillStyle = sel ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.25)'; rrect(ctx, R.x, R.y, R.w, R.h, 4); ctx.fill();
     if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 4); ctx.stroke(); }
     const [num, name] = C.title.split(' · ');
-    text(num, R.x + 8, R.y + 8, lock ? '#6a6478' : '#ffe9a8', 7, 'left'); text(lock ? '? ? ?' : name, R.x + 8, R.y + 18, lock ? '#5a5468' : '#f4ecd8', 7.5, 'left');
+    text(num, R.x + 8, R.y + 8 - bigG(), lock ? '#6a6478' : '#ffe9a8', 7, 'left'); text(lock ? '? ? ?' : name, R.x + 8, R.y + 18 + bigG() * 0.6, lock ? '#5a5468' : '#f4ecd8', 7.5, 'left');
     text(st === 'done' ? '✔' : st === 'now' ? '▶' : st === 'next' ? '!' : '🔒', R.x + R.w - 10, R.y + 13, st === 'done' ? '#8fffd0' : st === 'locked' ? '#6a6478' : '#ffd23f', 9, 'right');
   });
   // the chosen chapter

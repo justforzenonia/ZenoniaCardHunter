@@ -180,9 +180,9 @@ const DMG_OWNER = new WeakMap();   // (a burn or poison -> the hero who left it;
 const dmgOwn = (st, att) => { const h = st && critHero(att); if (h) DMG_OWNER.set(st, h); return st; };
 function dmgTally(att, def, n) {
   const h = critHero(att); if (!h || h === def || !(n > 0)) return;
-  if (!(h.tallyT > 0)) { h.tally = 0; h.tallyN = 0; h.tallyDummy = false; } if (def.dummy) h.tallyDummy = true; h.tally += Math.round(n); h.tallyN++; h.tallyT = DMGF.tally;
+  if (!(h.tallyT > 0)) { h.tally = 0; h.tallyN = 0; h.tallyDummy = false; } if (def.dummy) h.tallyDummy = true; h.tally += Math.round(n); h.tallyN++; h.tallyT = DMGF.tally; if (typeof wdHit === 'function') wdHit(h, def, n);   // (WORLD DAMAGE: worlddmg.js)
 }
-function dmgTallyTick(st, n) { let h = DMG_OWNER.get(st); const p = window.GAME && GAME.world && GAME.world.player; if (h && !h.netGid && p && h !== p && h.team === p.team && !h.coop2) h = p; if (h && h.tallyT > 0) h.tally += n; }
+function dmgTallyTick(st, n) { let h = DMG_OWNER.get(st); const p = window.GAME && GAME.world && GAME.world.player; if (h && !h.netGid && p && h !== p && h.team === p.team && !h.coop2) h = p; if (h && h.tallyT > 0) h.tally += n; if (h && typeof wdHit === 'function') wdHit(h, null, n); }
 // (the same pixel lettering in its own gold, not the fire: the user picked it from six colours, 2026-12-25)
 Object.assign(DMG_THIN, {"T": "######|######|..##..|..##..|..##..|..##..|..##..|..##..|..##..",
   "O": ".####.|######|##..##|##..##|##..##|##..##|##..##|######|.####.",
@@ -261,7 +261,7 @@ function dmgSayDraw(f, s, t) {
 // THE BIG TITLES (2026-12-30, the user: "also all the font like twiligt groove"): the gold headings (zone names, menu titles, VICTORY, LEVEL UP!, a
 // black hole's name) in the same letters. pixTitle gives a finished label shaped like pixText's (core.js), so drawPix draws it. It gives null, and the
 // round font is used, for small letters (a player's name), Japanese and Vietnamese, and sizes under 7.
-for (const [k, v] of Object.entries({ '(': '..##|.###|.##.|##..|##..|##..|.##.|.###|..##', ')': '##..|###.|.##.|..##|..##|..##|.##.|###.|##..', '&': '.###..|##.##.|##.##.|.###..|.###..|##.###|##..##|######|.###.#', '"': '##.##|##.##|##.##|.....|.....|.....|.....|.....|.....', ',': '...|...|...|...|...|...|.##|.##|##.', '¿': '..##..|..##..|......|..##..|..##..|.##...|##..##|######|.####.' })) if (!DMG_THIN[k]) DMG_THIN[k] = v;
+for (const [k, v] of Object.entries({ '(': '.##|###|##.|##.|##.|##.|##.|###|.##', ')': '##.|###|.##|.##|.##|.##|.##|###|##.', '&': '.###..|##.##.|##.##.|.###..|.###..|##.###|##..##|######|.###.#', '"': '##.##|##.##|##.##|.....|.....|.....|.....|.....|.....', ',': '...|...|...|...|...|...|.##|.##|##.', '¿': '..##..|..##..|......|..##..|..##..|.##...|##..##|######|.####.' })) if (!DMG_THIN[k]) DMG_THIN[k] = v;
 // accented letters: the plain letter with three rows over it for the accent and two under it for the cedilla
 const PT_MARK = { '\u0300': ['##..', '.##.'], '\u0301': ['..##', '.##.'], '\u0302': ['.##.', '#..#'], '\u0303': ['.#.#', '#.#.'], '\u0308': ['#..#', '#..#'], '\u0327': ['..##', '.##.'] };
 const PT_TALL = {}, PT_SAY = new Map(), PT_PIC = new Map();

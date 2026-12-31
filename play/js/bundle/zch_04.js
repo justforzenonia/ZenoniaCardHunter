@@ -3740,7 +3740,7 @@ function drawNameplate(a, y, now) {
   }
   // a gold tag above a boss
   const rc = rankColor(a.tier, now), rk = ally ? '' : RANKS[a.tier], fs = boss ? 6.6 : 6;
-  if (boss) text(a.guardian != null ? 'GUARDIAN' : a.alphaKey ? 'ALPHA' : a.miniBoss ? 'MINI BOSS' : 'BOSS', x + 2, top - 10.5, a.alphaKey ? ALPHA.col : '#ffd24a', 5, 'left');
+  if (boss) text(a.guardian != null ? 'GUARDIAN' : a.alphaKey ? 'ALPHA' : a.miniBoss ? 'MINI BOSS' : 'BOSS', x + 2, top - 10.5 - bigG() * 1.6, a.alphaKey ? ALPHA.col : '#ffd24a', 5, 'left');
   // the label: only the monster you hit last (and bosses, allies) shows a line above its bar, rank then name; the others keep just the bar
   const tgt = ally || boss || gold || !window.GAME || GAME.plateTarget === a, rcol = rc === 'rainbow' ? '#ffffff' : rc;
   a.plateName = null;   // (where its name is written: hud.js headIconSpot keeps your status icon off it)

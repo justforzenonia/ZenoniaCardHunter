@@ -2158,7 +2158,7 @@ function buildCrest(rank, T) {
   }
   // the letter: round and bubbly
   const rs = RANKS[rank], fs = Math.round(R * [0, 0.98, 0.74, 0.54, 0.44][rs.length]);
-  g.font = `700 ${fs}px "Fredoka", "Arial Rounded MT Bold", "Trebuchet MS", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  g.font = `700 ${fs}px "ZCH Pixel", "Fredoka", "Arial Rounded MT Bold", "Trebuchet MS", sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
   g.strokeStyle = P.line; g.lineWidth = Math.max(2, fs * 0.2); g.strokeText(rs, 0, 1);
   const lg = g.createLinearGradient(0, -fs / 2, 0, fs / 2); lg.addColorStop(0, '#ffffff'); lg.addColorStop(1, '#e0ccff');
   g.fillStyle = lg; g.fillText(rs, 0, 1);
@@ -2684,6 +2684,10 @@ function drawJourneyMenu(game, m, now) {
   // hidden until the pointer rests on (or a tap lands on) its dot, which shows the name in a tag.
   const marks = [], occ = [], tagQ = [], names = [], dots = [];
   const tagBox = (str, x, y, align) => { const w = textW(str, 7) + 6, x0 = align === 'left' ? x - 3 : align === 'right' ? x - w + 3 : x - w / 2; return [x0, y - 6, x0 + w, y + 6]; };
+  // (the title plate and the line under it hold their places first: a lane's tag went under YOU ARE IN)
+  { const a = Math.max(86, textW('From Hearthvale to the end of the world', 7) / 2 + 6); occ.push([VW / 2 - a, 0, VW / 2 + a, 38]); }
+  const inTownNow = !(here && here.zone >= 0) ? `YOU ARE IN ${String((w && w.name) || 'Hearthvale').toUpperCase()}` : null;
+  if (inTownNow) occ.push(tagBox(inTownNow, VW / 2, 45, 'center'));
   const hits = b => occ.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
   const townOf = w && !ow && w.name ? String(w.name) : null;
   const towns = pts.filter(p => p.town).map(p => {
@@ -2705,7 +2709,7 @@ function drawJourneyMenu(game, m, now) {
       dots.push({ x, y, name: seen ? areaName(R) : 'Not visited yet' });
       if (cur) { text('YOU', x, y + 12, '#ffffff', 7); occ.push([x - 9, y + 8.5, x + 9, y + 15.5]); ctx.strokeStyle = `rgba(255,255,255,${pulse})`; ctx.beginPath(); ctx.arc(x, y, 9, 0, 7); ctx.stroke(); }
       else if (seen) names.push({ nm: areaName(R), x, y, i, pri: haven || (goal && goal === R) ? 0 : 1 });
-      else { text('?', x, y + 0.5, '#8a6a44', 7); occ.push([x - 5, y - 5, x + 5, y + 5]); }
+      else { if (!hits([x - 3, y - 4, x + 3, y + 4])) text('?', x, y + 0.5, '#8a6a44', 7); occ.push([x - 5, y - 5, x + 5, y + 5]); }
       // markers go on in a second pass, over everything else
       const S = stones.find(q => q.z === zi && q.k === i);
       if (S) occ.push([x - 14, y - 18, x + 14, y - 6]);
@@ -2753,16 +2757,18 @@ function drawJourneyMenu(game, m, now) {
   });
   m.dots = dots;
   // a compact title plate, so the top lane's name and Mirage Springs stay in view
-  ctx.fillStyle = 'rgba(20,12,30,0.85)'; rrect(ctx, VW / 2 - 86, 5, 172, 33, 6); ctx.fill();
+  ctx.fillStyle = 'rgba(20,12,30,0.85)'; { const w0 = Math.max(172, textW('From Hearthvale to the end of the world', 7) + 12); rrect(ctx, VW / 2 - w0 / 2, 5, w0, 33, 6); } ctx.fill();
   goldTitle('THE JOURNEY', VW / 2, 16, 14, now);
   text('From Hearthvale to the end of the world', VW / 2, 31, '#e6d6b0', 7);
   // in a town, a house or a cave: say so under the title
-  if (!(here && here.zone >= 0)) jmapTag(`YOU ARE IN ${String((w && w.name) || 'Hearthvale').toUpperCase()}`, VW / 2, 45, '#ffffff');
-  { const B = JOURNAL_MAP_BTN; ctx.fillStyle = '#3a2a5a'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill(); text('★ Story Journal (J)', B.x + B.w / 2, B.y + 9, '#ffe9a8', 7.5); }
+  if (inTownNow) jmapTag(inTownNow, VW / 2, 45, '#ffffff');
+  { const B = JOURNAL_MAP_BTN; ctx.fillStyle = '#3a2a5a'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill(); textIn(B.w - 6, '★ Story Journal (J)', B.x + B.w / 2, B.y + 9, '#ffe9a8', 7.5); }
   if (trialsOpen(pr)) { const B = TRIAL_MAP_BTN; ctx.fillStyle = '#7a5a14'; rrect(ctx, B.x, B.y, B.w, B.h, 3); ctx.fill(); text('☀ Trials (T)', B.x + B.w / 2, B.y + 9, '#ffe9a8', 8); }
-  ctx.fillStyle = 'rgba(20,12,30,0.85)'; rrect(ctx, 40, VH - 31, VW - 80, 27, 5); ctx.fill();
-  text('◆ travel point   ✿ goddess shrine   ★ next story goal   ? not visited yet   ·   point at or tap a dot for its name', VW / 2, VH - 24, '#d8ccb0', 7);
-  textIn(VW - 48, `Playtime ${fmtPlay(pr.playMs || 0)} (today ${fmtShort(playTodayMs(pr))})   ·   Landmarks ${Object.keys(pr.landmarks || {}).length}${w && w.landmarks ? '/' + w.landmarks.length : ''}   ·   Fall in battle and you wake at home in Hearthvale   ·   M / Esc: close`, VW / 2, VH - 12, '#d8ccb0', 7);
+  // (a phone lifts the lower line, touch.js hintFloor: the plate and the line above go up with it)
+  const lift = typeof TOUCH !== 'undefined' && TOUCH.on ? clamp(VH - 6.5 - TOUCH.hintFloor, 0, 8) : 0;
+  ctx.fillStyle = 'rgba(20,12,30,0.85)'; rrect(ctx, 14, VH - 32 - lift, VW - 28, 29, 5); ctx.fill();
+  textIn(VW - 48, '◆ travel point   ✿ goddess shrine   ★ next story goal   ? not visited yet   ·   point at or tap a dot for its name', VW / 2, VH - 24 - lift, '#f0e4c8', 7);
+  textIn(VW - 48, `Playtime ${fmtPlay(pr.playMs || 0)} (today ${fmtShort(playTodayMs(pr))})   ·   Landmarks ${Object.keys(pr.landmarks || {}).length}${w && w.landmarks ? '/' + w.landmarks.length : ''}   ·   Fall in battle and you wake at home in Hearthvale   ·   M / Esc: close`, VW / 2, VH - 12, '#f0e4c8', 7);
   // the dot under the pointer (or the last one tapped) shows its name, ringed in gold
   const pick = jmapDotAt(m, mouse.x, mouse.y) || m.pick;
   if (pick) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(pick.x, pick.y, 7.5, 0, 7); ctx.stroke(); jmapTag(pick.name, pick.x, pick.y + 14, '#ffffff'); }

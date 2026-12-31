@@ -125,14 +125,14 @@ function drawLayerSkillsPage(game, m, now) {
     const locked = LAYER_UNLOCK.includes(key) && !l, sel = m.col === 1 && m.sk === i;
     ctx.fillStyle = sel ? 'rgba(120,140,180,0.28)' : locked ? 'rgba(0,0,0,0.2)' : 'rgba(255,255,255,0.05)'; rrect(ctx, R.x, R.y, R.w, R.h, 5); ctx.fill();
     if (sel) { ctx.strokeStyle = '#ffd860'; ctx.lineWidth = 1; rrect(ctx, R.x + 0.5, R.y + 0.5, R.w - 1, R.h - 1, 5); ctx.stroke(); }
-    ink(`${locked ? '🔒 ' : ''}${S.name}`, R.x + 8, R.y + 7, locked ? '#7a6a5a' : id2col(el), 8);
-    for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? L.body : 'rgba(80,60,40,0.3)'; ctx.fillRect(R.x + 8 + textW(`${locked ? '🔒 ' : ''}${S.name}`, 8) + 6 + p * 6, R.y + 4, 4, 5); }
+    ink(`${locked ? '🔒 ' : ''}${S.name}`, R.x + 8, R.y + 7 - bigG() * 0.9, locked ? '#9a8a7a' : id2col(el), 8 - bigG() * 0.7);
+    for (let p = 0; p < S.max; p++) { ctx.fillStyle = p < l ? L.body : 'rgba(80,60,40,0.3)'; ctx.fillRect(R.x + 8 + textW(`${locked ? '🔒 ' : ''}${S.name}`, 8 - bigG() * 0.7) + 6 + p * 6, R.y + 4, 4, 5); }
     // one short line: what it does now — or, on the chosen row, what the next level gives
     const line = locked ? S.desc(1, el) : sel && !max ? `next: ${S.desc(l + 1, el)}` : S.desc(l, el);
-    ink(line, R.x + 8, R.y + 16, sel && !max && !locked ? '#2a6a2a' : INK_SOFT, 7, 'left', false);
+    inkIn(B.x - R.x - 12, line, R.x + 8, R.y + 16 - bigG() * 0.3, sel && !max && !locked ? '#2a6a2a' : INK_SOFT, 7 - bigG() * 0.7, 'left', false);
     ctx.fillStyle = max ? 'rgba(200,160,40,0.5)' : can ? '#3a8a3a' : 'rgba(110,90,70,0.45)'; rrect(ctx, B.x, B.y, B.w, B.h, 4); ctx.fill();
     text(max ? 'MAX' : `${locked ? 'UNLOCK' : 'UP'} ${cost}`, B.x + B.w / 2, B.y + B.h / 2 + 0.4, max ? '#fff6d0' : can ? '#ffffff' : '#e8dcc8', 7);
   });
-  ink('Earn its XP by killing monsters while transcended in this layer.', P.x + P.w / 2, 320, INK_SOFT, 7, 'center', false);
+  inkIn(P.w - 24, 'Earn its XP by killing monsters while transcended in this layer.', P.x + P.w / 2, 320.5, INK_SOFT, 7, 'center', false);
 }
-const id2col = el => el === 'holy' ? '#8a5a00' : LAYER_ELS[el].halo;
+const id2col = el => el === 'holy' ? '#f2d27a' : LAYER_ELS[el].halo;

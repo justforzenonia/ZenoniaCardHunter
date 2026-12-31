@@ -4839,6 +4839,8 @@ function visWildTick(game, dt) {
 function wanderMenu(tab = 0) { return { type: 'wander', tab, cur: 0, scroll: 0, t: 0 }; }
 const VIS_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
 const visIcon = (n, dy = 0) => (x, y) => iconCentered('items', homeIcon(n), x, y + dy, 17);
+// (2026-12-31, the user: "i hate these icons": the pictures of the WANDER, TOGETHER and VISIT pages, tools/build_together_icons.py)
+const VIC = { planet: visIcon(66), boss: visIcon(15), hunter: visIcon(16), sword: visIcon(19), cup: visIcon(59), gifts: visIcon(60), glass: visIcon(61), open: visIcon(62), shut: visIcon(63), face: visIcon(64), block: visIcon(65), go: visIcon(57), map: visIcon(58), flower: visIcon(17), meal: visIcon(12), note: (x, y) => crLetter(x, y, 1.5) };
 const visAgo = at => { const m = (Date.now() - at) / 60000; return m < 60 ? 'just now' : m < 1440 ? `${Math.floor(m / 60)} h ago` : m < 2880 ? 'yesterday' : `${Math.floor(m / 1440)} days ago`; };
 const VIS_TITLES = [['vis5', 'Wanderer', 0, 5, ['swift']], ['vis20', 'World Walker', 2, 20, ['swift', 'regen']], ['vis50', 'Friend of Many Worlds', 3, 50, ['swift', 'regen', 'mana', 'evade']]];
 const visStamps = pr => Object.keys((pr.visit && pr.visit.stamps) || {}).length;
@@ -4846,14 +4848,14 @@ for (const [id, name, tier, need, pas] of VIS_TITLES) { const t = { id, name, ti
 const visGiftWord = b => (b.i === 'flower' ? 'left a flower' : b.i === 'meal' ? 'left a warm meal' : b.i === 'note' ? `"${VIS_NOTES[b.k] || VIS_NOTES[0]}"` : 'came by');
 function wanderRows(game, m) {
   const pr = game.profile, V = visPr(pr);
-  if (m.tab === 1) return V.book.map(b => ({ name: `${visClean(b.n)} · Lv ${b.lv}`, sub: `${visClass(b.c || 0)} · ${visGiftWord(b)}`, right: visAgo(b.at), rightCol: '#c9c1a8', draw: visIcon(b.i === 'flower' ? 17 : b.i === 'meal' ? 12 : b.i === 'note' ? 27 : 16) }));
-  if (m.tab === 2) return Object.values(V.stamps).sort((a, b) => b.at - a.at).map(s => ({ name: `${visClean(s.n)}'s world`, sub: `Lv ${s.lv} ${visClass(s.c || 0)}${s.k > 1 ? ` · ${s.k} visits` : ''}`, right: visAgo(s.at), rightCol: '#c9c1a8', draw: visIcon(16) }));
+  if (m.tab === 1) return V.book.map(b => ({ name: `${visClean(b.n)} · Lv ${b.lv}`, sub: `${visClass(b.c || 0)} · ${visGiftWord(b)}`, right: visAgo(b.at), rightCol: '#c9c1a8', draw: VIC[b.i === 'flower' || b.i === 'meal' || b.i === 'note' ? b.i : 'hunter'] }));
+  if (m.tab === 2) return Object.values(V.stamps).sort((a, b) => b.at - a.at).map(s => ({ name: `${visClean(s.n)}'s world`, sub: `Lv ${s.lv} ${visClass(s.c || 0)}${s.k > 1 ? ` · ${s.k} visits` : ''}`, right: visAgo(s.at), rightCol: '#c9c1a8', draw: VIC.go }));
   const n = m.count, B = visBlk();
   return [
     { id: 'go', name: 'VISIT A WORLD', col: '#c8f0ff', sub: n == null ? 'A random hunter near your level' : n ? `${n} world${n === 1 ? '' : 's'} open right now` : 'Nobody is open right now: you will meet an echo, a copy of a real hunter', draw: (x, y) => visArch(x, y + 9, performance.now(), 0.36) },
-    { id: 'open', name: 'OPEN MY WORLD', sub: V.open ? 'Hunters may drop in, one at a time. Your echo greets them while you are away' : 'Off: nobody can visit you', right: V.open ? 'ON' : 'OFF', rightCol: V.open ? '#8fffb0' : '#c9c1a8', draw: visIcon(22) },
-    { id: 'crowd', name: 'TOGETHER', col: '#ffe9a8', sub: 'Everyone’s goal, the weekly league, the world boss, friends and notes', draw: visIcon(15) },   // (crowd.js)
-    ...B.map(b => ({ id: 'unblk', b, name: `Blocked: ${visClean(b.n)}`, sub: 'They cannot visit you. Enter: unblock', draw: visIcon(16), dim: true })),
+    { id: 'open', name: 'OPEN MY WORLD', sub: V.open ? 'Hunters may drop in, one at a time. Your echo greets them while you are away' : 'Off: nobody can visit you', right: V.open ? 'ON' : 'OFF', rightCol: V.open ? '#8fffb0' : '#c9c1a8', draw: V.open ? VIC.open : VIC.shut },
+    { id: 'crowd', name: 'TOGETHER', col: '#ffe9a8', sub: 'World damage, the weekly league, the world boss, friends and notes', draw: VIC.hunter },   // (crowd.js)
+    ...B.map(b => ({ id: 'unblk', b, name: `Blocked: ${visClean(b.n)}`, sub: 'They cannot visit you. Enter: unblock', draw: VIC.block, dim: true })),
   ];
 }
 MAIN_MENU_UPDATE.wander = (game, m, dt) => {
@@ -5317,12 +5319,12 @@ function visMenu(who, page = '') { return { type: 'vismenu', who, page, cur: 0, 
 const visWho = (game, m) => (m.who === 'guest' ? game.visGuest : m.who === 'host' ? visHosting(game) : game.visEcho && game.visEcho.vis);
 function visRows(game, m) {
   const X = visWho(game, m) || {}, E = game.visEcho;
-  if (m.page === 'say') return [...NCHAT.map((s, i) => ({ id: 'chat', i, name: s, draw: visIcon(27) })), ...NEMOTE.list.map((s, i) => ({ id: 'chat', i: NEMOTE.base + i, name: s, col: '#c8f0ff', sub: 'Emote', draw: visIcon(15) }))];
-  if (m.page === 'gift') return [{ id: 'gift', i: 'flower', n: 0, name: 'A flower', sub: 'Left at their door', draw: visIcon(17) }, { id: 'gift', i: 'meal', n: Math.floor(Date.now() / 1000) % VIS_MEALS.length, name: 'A warm meal', sub: 'Left on their table', draw: visIcon(12) }, ...VIS_NOTES.map((s, n) => ({ id: 'gift', i: 'note', n, name: `"${s}"`, sub: 'A note in their visitor book', draw: visIcon(27) }))];
-  const gift = { id: 'pgift', name: 'LEAVE A GIFT', sub: X.gave ? 'You left one already' : 'A flower, a meal or a note. It costs you nothing', dim: !!X.gave, draw: visIcon(17) }, say = { id: 'psay', name: 'SAY SOMETHING', sub: 'Ready-made words and emotes', draw: visIcon(27) }, raid = { id: 'raid', name: 'RAID TOGETHER', sub: 'You both go to one raid room', draw: visIcon(15) };
-  if (m.who === 'guest') return [gift, say, raid, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: visIcon(16) }];
-  if (m.who === 'host') return [say, raid, { id: 'bye', name: 'SEND HOME', sub: `${X.name || 'Your visitor'} goes home, and may come again`, draw: visIcon(16) }, { id: 'block', name: 'BLOCK', col: '#ffb0a0', sub: 'Sent home, and never matched with you again', draw: visIcon(16) }, { id: 'close', name: 'CLOSE MY WORLD', sub: 'Your visitor goes home and nobody else drops in', draw: visIcon(22) }];
-  return [gift, { id: 'hunt', name: E && E.hunt ? 'HUNTING TOGETHER' : 'HUNT TOGETHER', dim: !!(E && E.done), sub: E && E.done ? 'You did it already' : 'They come along to your Wilds: 20 monsters or a mini boss', draw: visIcon(19) }, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: visIcon(16) }];
+  if (m.page === 'say') return [...NCHAT.map((s, i) => ({ id: 'chat', i, name: s, draw: VIC.note })), ...NEMOTE.list.map((s, i) => ({ id: 'chat', i: NEMOTE.base + i, name: s, col: '#c8f0ff', sub: 'Emote', draw: VIC.face }))];
+  if (m.page === 'gift') return [{ id: 'gift', i: 'flower', n: 0, name: 'A flower', sub: 'Left at their door', draw: VIC.flower }, { id: 'gift', i: 'meal', n: Math.floor(Date.now() / 1000) % VIS_MEALS.length, name: 'A warm meal', sub: 'Left on their table', draw: VIC.meal }, ...VIS_NOTES.map((s, n) => ({ id: 'gift', i: 'note', n, name: `"${s}"`, sub: 'A note in their visitor book', draw: VIC.note }))];
+  const gift = { id: 'pgift', name: 'LEAVE A GIFT', sub: X.gave ? 'You left one already' : 'A flower, a meal or a note. It costs you nothing', dim: !!X.gave, draw: VIC.gifts }, say = { id: 'psay', name: 'SAY SOMETHING', sub: 'Ready-made words and emotes', draw: VIC.note }, raid = { id: 'raid', name: 'RAID TOGETHER', sub: 'You both go to one raid room', draw: VIC.boss };
+  if (m.who === 'guest') return [gift, say, raid, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: VIC.go }];
+  if (m.who === 'host') return [say, raid, { id: 'bye', name: 'SEND HOME', sub: `${X.name || 'Your visitor'} goes home, and may come again`, draw: VIC.go }, { id: 'block', name: 'BLOCK', col: '#ffb0a0', sub: 'Sent home, and never matched with you again', draw: VIC.block }, { id: 'close', name: 'CLOSE MY WORLD', sub: 'Your visitor goes home and nobody else drops in', draw: VIC.shut }];
+  return [gift, { id: 'hunt', name: E && E.hunt ? 'HUNTING TOGETHER' : 'HUNT TOGETHER', dim: !!(E && E.done), sub: E && E.done ? 'You did it already' : 'They come along to your Wilds: 20 monsters or a mini boss', draw: VIC.sword }, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: VIC.go }];
 }
 MAIN_MENU_UPDATE.vismenu = (game, m, dt) => {
   m.t += dt; const X = visWho(game, m); if (!X) { game.closeMenu(); return; } const rows = visRows(game, m), N = panelNav(m, rows.length), E = game.visEcho;
@@ -5386,7 +5388,7 @@ for (const k of ['goHub', 'goTraining', 'goArena', 'backToTitle']) { const base 
 //   R61 GHOSTS      now and then another hunter's ghost walks by where they hunted; come close and you wave at each other
 //   R62 JOIN        somebody's world is open right now: one tap and you are there (visit.js visFind)
 //   R63 NOTES       ready-made words left on the ground for whoever comes next, with a thank-you back
-//   R64 EVERYONE    one goal a week for all hunters together, four gifts on the way
+//   R64 EVERYONE    one goal a week for all hunters together, four gifts on the way (2026-12-30: the WORLD DAMAGE bar, js/worlddmg.js)
 //   R65 WORLD BOSS  the first quarter of every hour, one boss with one health bar for everybody who fights it, each in their own world
 //   R66 LEAGUE      twenty hunters, one week. Points have a daily end, so nobody has to stay up for them
 //   R67 GIFTS       a summon coin a day for a hunter you have met
@@ -5411,11 +5413,11 @@ const crArea = (g, R = null) => { const w = g.world; if (!w || !w.overworld || w
 const crDoing = g => { const w = g.world, t = performance.now(); return g.scene !== 'world' || !w ? 'rest' : CRX.B && CRX.B.m ? 'boss' : w.cave || w.rockCave ? 'cave' : w.overworld && inTown(w.player.x) ? 'town' : t - (CRX.farmAt || -1e9) < 120000 ? 'farm' : t - (CRX.killAt || -1e9) < 90000 ? 'hunt' : 'rest'; };
 
 // ---- this week's own numbers: points for the league, kills for everyone's goal
-function crWk(g) { const C = crPr(g.profile), wk = crWeek(); if (C.wk !== wk) { if (C.wk && C.p >= 50) C.last = { wk: C.wk, p: C.p }; C.wk = wk; C.p = 0; C.k = 0; C.got = 0; } return C; }
+function crWk(g) { const C = crPr(g.profile), wk = crWeek(); if (C.wk !== wk) { if (C.wk && C.p >= 50) C.last = { wk: C.wk, p: C.p }; C.wk = wk; C.p = 0; C.k = 0; C.ek = 0; C.wme = 0; C.got = 0; } return C; }
 function crPoints(g, n) { const C = crWk(g), d = jrnDay(); if (C.day !== d) { C.day = d; C.dn = 0; } n = Math.min(n, CRW.dayMax - C.dn); if (n > 0) { C.dn += n; C.p += n; } }
 { const base = onMonsterKill; onMonsterKill = function (game, w, m, ...r) { const out = base.call(this, game, w, m, ...r); try { if (m && !m.ally && !m.pet && !m.dummy && !stayGuest(game)) {
-  const now = performance.now(), C = crWk(game); if (now - CRX.bt > 60000) { CRX.bt = now; CRX.kb = CRX.pb = 0; } CRX.killAt = now;
-  if (CRX.kb < 60) { CRX.kb++; CRX.kills++; C.k = (C.k || 0) + 1; } if (m.wboss) crBossPaid(game, m); else if (m.boss || m.miniBoss || m.eveBoss) crPoints(game, 15); else if (CRX.pb < CRW.killMin) { CRX.pb++; crPoints(game, 1); }
+  const now = performance.now(), C = crWk(game); if (now - CRX.bt > 60000) { CRX.bt = now; CRX.pb = 0; } CRX.killAt = now;
+  wdKill(game, m); if (m.wboss) crBossPaid(game, m); else if (m.boss || m.miniBoss || m.eveBoss) crPoints(game, 15); else if (CRX.pb < CRW.killMin) { CRX.pb++; crPoints(game, 1); }
 } } catch (e) { console.warn('crowd kill', e); } return out; }; }
 // (goals, the hunt chest and farm work are read off the save once a second)
 function crWatch(g) {
@@ -5425,9 +5427,9 @@ function crWatch(g) {
 
 // ---- the call a minute
 function crSync(g) {
-  const pr = g.profile, C = crWk(g), kills = CRX.kills; CRX.busy = true;
-  crPost('sync', { ...crMe(pr), area: crArea(g) || undefined, do: crDoing(g), kills, pts: C.p || 0, tier: C.tier || 0, blk: visBlkIds() }).then(r => {
-    CRX.busy = false; if (g.profile !== pr) return; CRX.kills = Math.max(0, CRX.kills - kills); CRX.d = r; CRX.off = Math.abs(r.t - Date.now()) > 20000 ? r.t - Date.now() : 0; CRX.fail = 0;
+  const pr = g.profile, C = crWk(g), kills = Math.min(2000, Math.floor(C.ek || 0)), dmg = Math.min(WDG.call, Math.floor(C.w || 0)); CRX.busy = true;
+  crPost('sync', { ...crMe(pr), area: crArea(g) || undefined, do: crDoing(g), kills, dmg, pts: C.p || 0, tier: C.tier || 0, blk: visBlkIds() }).then(r => {
+    CRX.busy = false; if (g.profile !== pr) return; wdSent(g, r, kills, dmg); CRX.d = r; CRX.off = Math.abs(r.t - Date.now()) > 20000 ? r.t - Date.now() : 0; CRX.fail = 0;
     crGoalPay(g); crLove(g, r.love); crLast(g); visPr(pr).was = 1;
   }).catch(() => { CRX.busy = false; CRX.fail = (CRX.fail || 0) + 1; CRX.t = CRW.every * Math.min(5, CRX.fail); });
 }
@@ -5435,9 +5437,9 @@ function crSync(g) {
 const CR_GIFTS = [['gold', (g, pr) => { const n = 500 + 40 * Math.min(100, pr.lv || 1); pr.gold = (pr.gold || 0) + n; return `+${crNum(n)} G`; }], ['4 summon coins', (g, pr) => { pr.coins = (pr.coins || 0) + 4; return '+4 summon coins'; }], ['80 Souls', (g, pr) => { pr.souls = (pr.souls || 0) + 80; return '+80 Souls'; }],
   ['an S card or better', g => { const c = gachaRoll(); c.tier = Math.max(6, c.tier); g.pickup({ kind: 'card', item: c, force: true }); return `${cardName(c)}, rank ${RANKS[c.tier]}`; }]];
 function crGoalPay(g) {
-  const D = CRX.d, C = crWk(g); if (!D || D.wk !== C.wk || (C.k || 0) < 20) return; const n = Math.min(4, Math.floor(4 * D.goal / D.target)), L = [];
+  const D = CRX.d, C = crWk(g); if (!D || D.wk !== C.wk || (C.k || 0) < WDG.need) return; const n = Math.min(4, Math.floor(4 * D.goal / D.target)), L = [];
   while ((C.got || 0) < n) { L.push(CR_GIFTS[C.got || 0][1](g, g.profile)); C.got = (C.got || 0) + 1; } if (!L.length) return;
-  g.toast(`Everyone’s goal is ${n * 25}% done · ${L.join(' · ')}`, '#ffe08a'); try { fgoalChime(JRN.notes); } catch (e) {} g.save();
+  g.toast(`World damage: this week’s bar is ${n * 25}% full · ${L.join(' · ')}`, '#ffe08a'); try { fgoalChime(JRN.notes); } catch (e) {} g.save();
 }
 function crLove(g, L) { if (!L || !(L.w || L.t)) return; const n = (L.w || 0) + (L.t || 0), gold = Math.min(20, n) * 50; g.profile.gold = (g.profile.gold || 0) + gold; g.toast(`♥ ${[L.t ? `${L.t} thanked your note` : '', L.w ? `${L.w} waved at your ghost` : ''].filter(Boolean).join(' · ')} · +${crNum(gold)} G`, HRT.col); g.save(); }
 // ---- R66: how last week ended comes by letter
@@ -5601,15 +5603,16 @@ function crowdMenu(tab = 0) { return { type: 'crowd', tab, cur: 0, scroll: 0, t:
 const crEnds = () => { const ms = (7 - ((crNow() / 864e5 + 3) % 7)) * 864e5, h = Math.floor(ms / 3600000); return h >= 24 ? `${Math.floor(h / 24)} day${h >= 48 ? 's' : ''}` : `${Math.max(1, h)} h`; }, crClock = ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
 function crowdRows(g, m) {
   const pr = g.profile, C = crWk(g), D = CRX.d;
-  if (m.tab === 1) return ((D && D.league && D.league.rows) || []).map((q, i) => ({ name: `${i + 1}. ${visClean(q.n)}`, col: q.me ? '#ffe08a' : i < 3 ? '#fff6dc' : undefined, sub: `Lv ${q.l} ${visClass(q.c)}${q.me ? ' · you' : ''}`, right: crNum(q.me ? Math.max(q.p, C.p || 0) : q.p), draw: visIcon(i < 3 ? 15 : 16) }));
-  if (m.tab === 2) { const S = crSent(pr); return crFriends(pr).map(F => ({ id: 'gift', F, name: `${visClean(F.n)} · Lv ${F.lv}`, sub: `${visClass(F.c || 0)} · ${S.includes(F.id) ? 'your coin is on its way' : 'send a summon coin, it costs you nothing'}`, right: S.includes(F.id) ? 'SENT' : 'SEND', rightCol: S.includes(F.id) ? '#8fffb0' : '#ffd23f', dim: S.includes(F.id), draw: visIcon(16) })); }
+  if (m.tab === 1) return ((D && D.league && D.league.rows) || []).map((q, i) => ({ name: `${i + 1}. ${visClean(q.n)}`, col: q.me ? '#ffe08a' : i < 3 ? '#fff6dc' : undefined, sub: `Lv ${q.l} ${visClass(q.c)}${q.me ? ' · you' : ''}`, right: crNum(q.me ? Math.max(q.p, C.p || 0) : q.p), draw: i < 3 ? VIC.cup : VIC.hunter }));
+  if (m.tab === 2) { const S = crSent(pr); return crFriends(pr).map(F => ({ id: 'gift', F, name: `${visClean(F.n)} · Lv ${F.lv}`, sub: `${visClass(F.c || 0)} · ${S.includes(F.id) ? 'your coin is on its way' : 'send a summon coin, it costs you nothing'}`, right: S.includes(F.id) ? 'SENT' : 'SEND', rightCol: S.includes(F.id) ? '#8fffb0' : '#ffd23f', dim: S.includes(F.id), draw: VIC.hunter })); }
   if (m.tab === 3) return CR_NOTES.map((s, t) => ({ id: 'note', t, name: `“${s}”`, draw: (x, y) => crLetter(x, y, 1.5) }));
   const n = D ? D.open || 0 : 0, left = crBossLeft(), k = D ? Math.min(1, D.goal / D.target) : 0, nx = CR_GIFTS[C.got || 0], B = crBoss();
-  return [{ id: 'goal', name: 'EVERYONE’S GOAL', col: '#ffe08a', sub: D ? `${crNum(Math.min(D.goal, D.target))} of ${crNum(D.target)} monsters · yours ${crNum(C.k)}${(C.k || 0) < 20 ? ' (20 for the gifts)' : nx ? ` · next at ${((C.got || 0) + 1) * 25}%: ${nx[0]}` : ' · all gifts are yours'}` : 'Looking for the others…', right: `${Math.floor(k * 100)}%`, draw: visIcon(19) },
-    { id: 'boss', name: 'WORLD BOSS', sub: B.over ? 'You were there this hour. Rest a while' : left > 0 ? `${CR_BOSS[B.h % CR_BOSS.length]} is awake, out in the Wilds` : 'The first 15 minutes of every hour, out in the Wilds', right: left > 0 && !B.over ? crClock(left) : `in ${Math.ceil((3600000 - crNow() % 3600000) / 60000)} min`, draw: visIcon(15) },
-    { id: 'join', name: 'JOIN A HUNTER', col: '#c8f0ff', sub: n ? `${n} world${n > 1 ? 's' : ''} open right now · one tap and you are there` : 'Nobody is open right now: you will meet an echo', draw: visIcon(16) },
-    { id: 'share', name: 'SHOW ME TO OTHERS', sub: C.on ? 'They see your ghost, your notes and your place in the league' : 'Off: you see them, they never see you', right: C.on ? 'ON' : 'OFF', rightCol: C.on ? '#8fffb0' : '#c9c1a8', draw: visIcon(22) },
-    { id: 'guide', name: 'BE A GUIDE', sub: C.guideOn ? `Your echo helps new hunters${C.taught ? ` · ${C.taught} grown up` : ''}` : (pr.lv || 1) < GDE.lv ? `From Lv ${GDE.lv}: your echo helps new hunters` : 'Your echo walks a new hunter’s first hunt with them', right: C.guideOn ? 'ON' : 'OFF', rightCol: C.guideOn ? '#8fffb0' : '#c9c1a8', dim: (pr.lv || 1) < GDE.lv && !C.guideOn, draw: visIcon(16) }];
+  return [{ id: 'wdmg', name: 'WORLD DAMAGE', col: '#ffe08a', sub: D && D.wdmg != null ? `Everyone’s damage · yours this week ${crNum(C.wme)}` : 'Looking for the others…', right: D && D.wdmg != null ? crNum(wdTotal(g)) : '', rightCol: '#ffd83f', draw: VIC.planet },
+    { id: 'goal', name: 'THIS WEEK’S BAR', col: '#ffe08a', sub: D ? `${D.helpers ? `${D.helpers} hunter${D.helpers > 1 ? 's' : ''} · ` : ''}${(C.k || 0) < WDG.need ? `defeat ${WDG.need - Math.floor(C.k || 0)} more monsters for the gifts` : nx ? `next gift at ${((C.got || 0) + 1) * 25}%: ${nx[0]}` : 'all four gifts are yours'} · ends in ${crEnds()}` : 'Looking for the others…', right: `${Math.floor(k * 100)}%`, draw: VIC.gifts },
+    { id: 'boss', name: 'WORLD BOSS', sub: B.over ? 'You were there this hour. Rest a while' : left > 0 ? `${CR_BOSS[B.h % CR_BOSS.length]} is awake, out in the Wilds` : 'The first 15 minutes of every hour, out in the Wilds', right: left > 0 && !B.over ? crClock(left) : `in ${Math.ceil((3600000 - crNow() % 3600000) / 60000)} min`, draw: VIC.boss },
+    { id: 'join', name: 'JOIN A HUNTER', col: '#c8f0ff', sub: n ? `${n} world${n > 1 ? 's' : ''} open right now · one tap and you are there` : 'Nobody is open right now: you will meet an echo', draw: VIC.go },
+    { id: 'share', name: 'SHOW ME TO OTHERS', sub: C.on ? 'They see your ghost, your notes and your place in the league' : 'Off: you see them, they never see you', right: C.on ? 'ON' : 'OFF', rightCol: C.on ? '#8fffb0' : '#c9c1a8', draw: VIC.glass },
+    { id: 'guide', name: 'BE A GUIDE', sub: C.guideOn ? `Your echo helps new hunters${C.taught ? ` · ${C.taught} grown up` : ''}` : (pr.lv || 1) < GDE.lv ? `From Lv ${GDE.lv}: your echo helps new hunters` : 'Your echo walks a new hunter’s first hunt with them', right: C.guideOn ? 'ON' : 'OFF', rightCol: C.guideOn ? '#8fffb0' : '#c9c1a8', dim: (pr.lv || 1) < GDE.lv && !C.guideOn, draw: VIC.map }];
 }
 MAIN_MENU_UPDATE.crowd = (g, m, dt) => {
   m.t += dt; if (!m.asked && crwCan(g) && !CRX.busy && CRX.t < CRW.every - 15000) { m.asked = true; CRX.t = 0; } const rows = crowdRows(g, m), N = panelNav(m, rows.length, 4), pr = g.profile, C = crPr(pr); if (N.back || btnHit(VIS_CLOSE)) { g.closeMenu(); return; }
@@ -5630,7 +5633,7 @@ TRIP.more.push(g => {
   if (crBossOpen(g) && !eveShared(g)) return tripOut(g) && w.overworld && !w.interior ? { s: `World boss ${crClock(crBossLeft())} · tap to fight`, col: '#ffd27a', p: 1, tap: () => crBossGo(g) } : { s: `World boss in the Wilds ${crClock(crBossLeft())}`, col: '#ffd27a', tap: () => g.openMenu(crowdMenu()) };
   if (CRX.d.open > 0 && !visWhyNot(g)) return { s: `${CRX.d.open} hunter${CRX.d.open > 1 ? 's' : ''} open · tap to join`, col: CRW.col, p: 1, tap: () => visFind(g) };
   const L = CRX.d.league, i = L ? L.rows.findIndex(q => q.me) : -1; if (i >= 0 && L.rows.length > 1) return { s: `${CRW.tiers[L.t]} League: place ${i + 1} of ${L.rows.length}`, col: CRW.col, p: -1, tap: () => g.openMenu(crowdMenu(1)) };
-  return { s: `Everyone’s goal ${Math.min(100, Math.floor(100 * CRX.d.goal / CRX.d.target))}%`, col: '#ffe08a', p: -1, tap: () => g.openMenu(crowdMenu()) };
+  return { s: `World damage: week ${Math.min(100, Math.floor(100 * CRX.d.goal / CRX.d.target))}%`, col: '#ffe08a', p: -1, tap: () => g.openMenu(crowdMenu()) };
 });
 { const base = drawSideShrines; drawSideShrines = (w, now, items) => {
   const r = base(w, now, items), g = window.GAME; if (!g || g.world !== w || !w.player) return r; const X = CRX.ghost, B = CRX.B, p = w.player;
@@ -5651,6 +5654,98 @@ function crSecond(g) {
   if (crBossOpen(g) && CRX.told !== crHour() && tripOut(g) && !g.banner && !eveShared(g) && crBossLeft() > 60000) { CRX.told = crHour(); g.toast(`${CR_BOSS[crHour() % CR_BOSS.length]} is awake! Tap World boss at the right`, '#ffd27a'); }
 }
 setInterval(() => { try { crSecond(window.GAME); } catch (e) { if (!crSecond.warned) { crSecond.warned = true; console.warn('crowd second', e); } } }, 1000);
+
+;
+// ==== js/worlddmg.js ====
+'use strict';
+// WORLD DAMAGE (2026-12-30, the user: "dragonball z battle of gods has a global counter i want one but for damage"; BUILD IT: A).
+// After js/crowd.js. The server's side: tools/serve.py /crowd/sync (dmg in; wdmg, helpers and took back).
+//   THE NUMBER   every hunter's damage added up since the first day. It never starts again. Shown on the hub under INVADE and on TOGETHER.
+//   THE BAR      this week's, with the four gifts (crowd.js CR_GIFTS). It took the place of the weekly monster goal and goes on from it.
+//                It does not count damage: a Lv 250 hero does 20,000 times a Lv 68 hero's and would fill it alone. It counts health taken:
+//                a whole monster is 1, a boss 10, whatever anyone's level. At most WDG.minute a minute.
+// What counts: hits, burns and helpers' blows on foes out in the world, caves, tower, rifts and raids. No dummies, no training, no arena, no duels.
+// What is not sent yet is kept in the save (pr.crowd.w damage, .ek health), so an offline day is added at the next connection.
+// pr.crowd: w, ek, wme (your damage this week), k (your health taken this week), wt (the last total seen), wv (the number last shown)
+const WDG = { call: 1e12, need: 20, boss: 10, minute: 150, first: 1800, glide: 52000, y: 342, h: 13 };
+const WDX = { left: new WeakMap(), mt: 0, mn: 0, pr: null, from: 0, to: 0, t0: 0, ms: 0, sent: false, pic: null, str: '', at: 0, g: { t: 0, n: 0 } };
+const wdBoss = m => !!(m && (m.boss || m.miniBoss || m.eveBoss || m.wboss || m.guardian != null && m.guardian !== false));
+// health taken from a foe: s, a share of one whole foe
+function wdWork(g, m, s) {
+  if (!(s > 0)) return; const C = crWk(g), now = performance.now(); if (now - WDX.mt > 60000 || now < WDX.mt) { WDX.mt = now; WDX.mn = 0; }
+  const n = Math.min(s * (wdBoss(m) ? WDG.boss : 1), WDG.minute - WDX.mn); if (n > 0) { WDX.mn += n; C.k = (C.k || 0) + n; C.ek = (C.ek || 0) + n; }
+}
+function wdAdd(g, n) { if (!(n > 0) || !isFinite(n)) return; const C = crWk(g); n = Math.min(Math.round(n), WDG.call); C.w = Math.min(9e15, (C.w || 0) + n); C.wme = Math.min(9e15, (C.wme || 0) + n); }
+// a blow landed (dmgfont.js dmgTally; def null: a burn's or poison's tick). Only this player's own: a co-op friend counts theirs on their side
+function wdHit(h, def, n) {
+  const g = window.GAME, w = g && g.world; if (!g || !g.profile || g.scene !== 'world' || !w || h !== w.player || stayGuest(g)) return;
+  if (def ? def.dummy || def.ally || def.pet || def.netGid || def.coop2 : h.tallyDummy) return;
+  if (!isFinite(n)) return; wdAdd(g, n); if (!def || def.kind !== 'monster' || !(def.maxHp > 0)) return;
+  const L = WDX.left.has(def) ? WDX.left.get(def) : 1, s = Math.min(L, n / def.maxHp); if (s > 0) { WDX.left.set(def, L - s); wdWork(g, def, s); }
+}
+// a foe is down (crowd.js onMonsterKill): what no blow took from it (a curse, a black hole) is yours too, unless friends are here to have done it
+function wdKill(g, m) { const L = WDX.left.has(m) ? WDX.left.get(m) : 1; WDX.left.set(m, 0); if (typeof netPartyGuests === 'function' && netPartyGuests()) return; wdWork(g, m, L); }
+// a guest in a friend's world: their blows land on the host's side, so they are read off their own TOTAL DAMAGE, and a kill is a foe
+{ const base = netKillHooks; netKillHooks = (game, w, K, ...a) => { const r = base(game, w, K, ...a); try { if (K && game.profile) wdWork(game, { miniBoss: K.mini, guardian: K.guardian }, 1); } catch (e) {} return r; }; }
+setInterval(() => { try {
+  const g = window.GAME, p = g && g.world && g.world.player, G = WDX.g; if (!p || !g.profile || g.scene !== 'world' || !stayGuest(g)) { G.t = G.n = 0; return; }
+  const t = p.tally || 0, n = p.tallyN || 0; if (!(p.tallyT > 0)) { G.t = G.n = 0; return; }
+  wdAdd(g, n < G.n || t < G.t ? t : t - G.t); G.t = t; G.n = n;
+} catch (e) {} }, 400);
+// the server has them (took): what was sent is no longer waiting. An older server knows no world damage: it stays with you
+function wdSent(g, r, kills, dmg) {
+  const C = crWk(g); if (r.took === false) return; C.ek = Math.max(0, (C.ek || 0) - kills); if (r.wdmg == null) return;
+  C.w = Math.max(0, (C.w || 0) - dmg); C.wt = r.wdmg; if (dmg > 0 && !WDX.sent) { WDX.sent = true; if (g.save) g.save(); }   // (a waiting day is not sent twice)
+}
+const wdTotal = g => { const C = crPr(g.profile), t = CRX.d && CRX.d.wdmg != null ? CRX.d.wdmg : C.wt; return t == null ? null : t + Math.floor(C.w || 0); };
+
+// ---- THE HUB'S STRIP, under INVADE
+const wdNews = g => { const t = g.toasts && g.toasts[0]; return t ? clamp(Math.min((TOAST_LOOK.life - t.t) / 400, t.t / 200), 0, 1) : 0; };   // (how much of a message shows)
+const wdBox = () => ({ x: HUB_L.right.x, y: WDG.y, w: HUB_L.right.w, h: WDG.h });
+// the number runs up from where you last saw it, then climbs with each minute's news
+function wdShown(g, now) {
+  const C = crPr(g.profile), T = wdTotal(g); if (T == null) return null; const still = typeof SET !== 'undefined' && SET.motion;
+  if (WDX.pr !== g.profile) { WDX.pr = g.profile; WDX.from = WDX.to = Math.min(T, C.wv || 0); WDX.t0 = now; WDX.ms = 0; }
+  const k = WDX.ms > 0 ? clamp((now - WDX.t0) / WDX.ms, 0, 1) : 1, v = WDX.from + (WDX.to - WDX.from) * (WDX.ms === WDG.first ? 1 - (1 - k) ** 3 : k);
+  if (T !== WDX.to) { const quick = WDX.ms === 0 || now - WDX.seen > 2000; WDX.from = Math.min(v, T); WDX.to = T; WDX.t0 = now; WDX.ms = still ? 1 : quick ? WDG.first : WDG.glide; }
+  WDX.seen = now; C.wv = Math.round(v); return Math.round(v);
+}
+function drawWorldDmg(g, m, now) {
+  const { x, y, w, h } = wdBox(), c = y + h / 2, hov = !!m.wdOn || (mouse.x >= x && mouse.x < x + w && mouse.y >= y - 4 && mouse.y < VH), D = CRX.d, n = wdShown(g, now);
+  const bg = ctx.createLinearGradient(0, y, 0, y + h); bg.addColorStop(0, hov ? 'rgba(74,48,24,0.96)' : 'rgba(36,24,15,0.94)'); bg.addColorStop(1, hov ? 'rgba(30,18,14,0.96)' : 'rgba(8,6,16,0.95)');
+  ctx.fillStyle = bg; rrect(ctx, x, y, w, h, 4); ctx.fill(); hubFrame(x - 4, y - 4, w + 8, h + 8, 0.4);
+  // (the hub's own messages are read here too, main.js drawToasts: the strip's words fade out while one shows)
+  const news = Math.min(1, wdNews(g) * 2); if (news >= 0.98) return; ctx.save(); ctx.globalAlpha *= 1 - news;
+  const tw = goldTextW('WORLD DAMAGE', 7.5); goldText('WORLD DAMAGE', x + 12 + tw / 2, c, 7.5, {});
+  let R = x + w - 10; const on = invServer();
+  if (D && on) {
+    const k = Math.min(1, D.goal / D.target), pw = textW('100%', 7.5), bw = 80, bx = R - pw - 7 - bw;
+    text(`${Math.floor(k * 100)}%`, R, c, '#ffe08a', 7.5, 'right');
+    ctx.fillStyle = '#0c0705'; ctx.fillRect(bx, c - 2.5, bw, 5); ctx.fillStyle = '#f0b81e'; ctx.fillRect(bx + 1, c - 1.5, (bw - 2) * k, 3); ctx.fillStyle = '#ffe98a'; ctx.fillRect(bx + 1, c - 1.5, (bw - 2) * k, 1);
+    ctx.strokeStyle = 'rgba(232,190,100,0.8)'; ctx.lineWidth = 0.7; ctx.strokeRect(bx, c - 2.5, bw, 5);
+    for (const q of [0.25, 0.5, 0.75]) { ctx.fillStyle = q <= k ? '#6a4300' : '#c9a45a'; ctx.fillRect(bx + bw * q - 0.4, c - 1.5, 0.8, 3); }
+    text('This week', bx - 6, c, '#f0e2c2', 7, 'right'); R = bx - 6 - textW('This week', 7);
+  } else { const s = on ? 'Looking for the others…' : 'Go online to add yours'; text(s, R, c, '#f0e2c2', 7, 'right'); R -= textW(s, 7); }
+  if (n != null) {
+    const s = n.toLocaleString('en-US'); if (!WDX.pic || s !== WDX.str && (now - WDX.at > 45 || now < WDX.at)) { WDX.pic = dmgMake(WDX.pic || document.createElement('canvas'), s, DMG_TOTAL, false); WDX.str = s; WDX.at = now; }
+    const t = ctx.getTransform(), L = x + 12 + tw, room = R - L - 8; let z = Math.max(1, Math.round(t.a * 0.9)); while (z > 1 && WDX.pic.width * z / t.a > room) z--;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false; dmgPut(t, WDX.pic, (L + R) / 2, c, z); ctx.restore();
+  }
+  ctx.restore();
+}
+{ const dh = drawHub; drawHub = (game, m, now) => { const c = m.cur; if (m.wdOn) m.cur = -1; let r; try { r = dh(game, m, now); } finally { m.cur = c; } try { if (game.profile) drawWorldDmg(game, m, now); } catch (e) { if (!drawWorldDmg.warned) { drawWorldDmg.warned = true; console.warn('world damage', e); } } return r; }; }
+{ const uh = updateHub; updateHub = (game, m, dt) => {
+  if (!game.profile || game.invSeek && game.invSeek.go) return uh(game, m, dt);
+  const B = wdBox(), open = () => { mouse.click = false; m.wdOn = false; game.openMenu(crowdMenu()); };
+  if ((m.t || 0) >= HUBTAP.ms && clicked(B.x, B.y - 4, B.w, VH - B.y + 4)) { open(); return; }
+  if (m.wdOn) {
+    if (hit('ArrowUp', 'KeyW')) { m.wdOn = false; m.invOn = true; return; }
+    if (hit('Enter', 'Space', 'KeyJ')) { open(); return; }
+    if (hit('ArrowDown', 'KeyS', 'ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD')) return;
+    if (mouse.click) m.wdOn = false;
+  } else if (m.invOn && hit('ArrowDown', 'KeyS')) { m.invOn = false; m.wdOn = true; return; }
+  return uh(game, m, dt);
+}; }
 
 ;
 // ==== js/early.js ====

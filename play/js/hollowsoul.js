@@ -575,7 +575,9 @@ function drawHollowMini(c, x0, y0, w0, h0, now, opt = {}) {
     const put = (r, str, col) => { if (!str) return; const [cx, cy, cw, ch] = B(r), sz = hsNameFit(str, '', cw, ch), fs = Math.max(7, sz.fs); hsNameText(str, cx + cw / 2, cy + ch / 2, fs, sz.sp, col ? { ...ink, mid: col, top: shade(col, 0.45) } : ink); };
     { const G = hsInfGeom(F, x, y, k), [bx, , bw] = B(F.lvbox || F.tag), fs = Math.max(7, G.h / 0.7), lv = ctw(`LV ${L}`, fs) <= bw - 2 ? `LV ${L}` : String(L);   // (the level: in the top-right box on the orb's row, centred on the ∞'s line, as tall as it)
       hsNameText(lv, Math.round(bx + bw / 2), G.cy, fs, 0.02, ink); }
-    if (hsTheme(c) === 'heart' && typeof heartWeb === 'function') { const W = heartWeb(c); put(F.cells[0], `◆${W.nodes}`); put(F.cells[1], `LV${W.next}`, '#8fd8ff'); put(F.cells[2], W.bestShort); put(F.cells[3], W.bestV); }
+    // (2026-12-30: a card under 30 px wide, the LEVEL SLOT's, is too narrow for four numbers of 7 px; they ran into each other: only the level)
+    if (w < 30 || opt.nums === false) {}
+    else if (hsTheme(c) === 'heart' && typeof heartWeb === 'function') { const W = heartWeb(c); put(F.cells[0], `◆${W.nodes}`); put(F.cells[1], `LV${W.next}`, '#8fd8ff'); put(F.cells[2], W.bestShort); put(F.cells[3], W.bestV); }
     else { put(F.cells[0], String(pow), '#ffd58a'); put(F.cells[1], String(sp.mp), '#8fd8ff'); put(F.cells[2], pvs); put(F.cells[3], `${(sp.cd / 1000).toFixed(1)}s`); }
   } else hsBlitLayer(hsLayerMini(c, F, P, perArt >= 1.6 ? 2 : 1, { ...opt, w: Math.round(w) }), x, y, w, h);
   if (opt.badge) dcKeyGem(opt.badge, x + F.badge[0] * k, y + F.badge[1] * k, Math.max(6, 16 * w / 215));

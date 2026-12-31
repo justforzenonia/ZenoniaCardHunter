@@ -101,6 +101,8 @@ function visWildTick(game, dt) {
 function wanderMenu(tab = 0) { return { type: 'wander', tab, cur: 0, scroll: 0, t: 0 }; }
 const VIS_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
 const visIcon = (n, dy = 0) => (x, y) => iconCentered('items', homeIcon(n), x, y + dy, 17);
+// (2026-12-31, the user: "i hate these icons": the pictures of the WANDER, TOGETHER and VISIT pages, tools/build_together_icons.py)
+const VIC = { planet: visIcon(66), boss: visIcon(15), hunter: visIcon(16), sword: visIcon(19), cup: visIcon(59), gifts: visIcon(60), glass: visIcon(61), open: visIcon(62), shut: visIcon(63), face: visIcon(64), block: visIcon(65), go: visIcon(57), map: visIcon(58), flower: visIcon(17), meal: visIcon(12), note: (x, y) => crLetter(x, y, 1.5) };
 const visAgo = at => { const m = (Date.now() - at) / 60000; return m < 60 ? 'just now' : m < 1440 ? `${Math.floor(m / 60)} h ago` : m < 2880 ? 'yesterday' : `${Math.floor(m / 1440)} days ago`; };
 const VIS_TITLES = [['vis5', 'Wanderer', 0, 5, ['swift']], ['vis20', 'World Walker', 2, 20, ['swift', 'regen']], ['vis50', 'Friend of Many Worlds', 3, 50, ['swift', 'regen', 'mana', 'evade']]];
 const visStamps = pr => Object.keys((pr.visit && pr.visit.stamps) || {}).length;
@@ -108,14 +110,14 @@ for (const [id, name, tier, need, pas] of VIS_TITLES) { const t = { id, name, ti
 const visGiftWord = b => (b.i === 'flower' ? 'left a flower' : b.i === 'meal' ? 'left a warm meal' : b.i === 'note' ? `"${VIS_NOTES[b.k] || VIS_NOTES[0]}"` : 'came by');
 function wanderRows(game, m) {
   const pr = game.profile, V = visPr(pr);
-  if (m.tab === 1) return V.book.map(b => ({ name: `${visClean(b.n)} · Lv ${b.lv}`, sub: `${visClass(b.c || 0)} · ${visGiftWord(b)}`, right: visAgo(b.at), rightCol: '#c9c1a8', draw: visIcon(b.i === 'flower' ? 17 : b.i === 'meal' ? 12 : b.i === 'note' ? 27 : 16) }));
-  if (m.tab === 2) return Object.values(V.stamps).sort((a, b) => b.at - a.at).map(s => ({ name: `${visClean(s.n)}'s world`, sub: `Lv ${s.lv} ${visClass(s.c || 0)}${s.k > 1 ? ` · ${s.k} visits` : ''}`, right: visAgo(s.at), rightCol: '#c9c1a8', draw: visIcon(16) }));
+  if (m.tab === 1) return V.book.map(b => ({ name: `${visClean(b.n)} · Lv ${b.lv}`, sub: `${visClass(b.c || 0)} · ${visGiftWord(b)}`, right: visAgo(b.at), rightCol: '#c9c1a8', draw: VIC[b.i === 'flower' || b.i === 'meal' || b.i === 'note' ? b.i : 'hunter'] }));
+  if (m.tab === 2) return Object.values(V.stamps).sort((a, b) => b.at - a.at).map(s => ({ name: `${visClean(s.n)}'s world`, sub: `Lv ${s.lv} ${visClass(s.c || 0)}${s.k > 1 ? ` · ${s.k} visits` : ''}`, right: visAgo(s.at), rightCol: '#c9c1a8', draw: VIC.go }));
   const n = m.count, B = visBlk();
   return [
     { id: 'go', name: 'VISIT A WORLD', col: '#c8f0ff', sub: n == null ? 'A random hunter near your level' : n ? `${n} world${n === 1 ? '' : 's'} open right now` : 'Nobody is open right now: you will meet an echo, a copy of a real hunter', draw: (x, y) => visArch(x, y + 9, performance.now(), 0.36) },
-    { id: 'open', name: 'OPEN MY WORLD', sub: V.open ? 'Hunters may drop in, one at a time. Your echo greets them while you are away' : 'Off: nobody can visit you', right: V.open ? 'ON' : 'OFF', rightCol: V.open ? '#8fffb0' : '#c9c1a8', draw: visIcon(22) },
-    { id: 'crowd', name: 'TOGETHER', col: '#ffe9a8', sub: 'Everyone’s goal, the weekly league, the world boss, friends and notes', draw: visIcon(15) },   // (crowd.js)
-    ...B.map(b => ({ id: 'unblk', b, name: `Blocked: ${visClean(b.n)}`, sub: 'They cannot visit you. Enter: unblock', draw: visIcon(16), dim: true })),
+    { id: 'open', name: 'OPEN MY WORLD', sub: V.open ? 'Hunters may drop in, one at a time. Your echo greets them while you are away' : 'Off: nobody can visit you', right: V.open ? 'ON' : 'OFF', rightCol: V.open ? '#8fffb0' : '#c9c1a8', draw: V.open ? VIC.open : VIC.shut },
+    { id: 'crowd', name: 'TOGETHER', col: '#ffe9a8', sub: 'World damage, the weekly league, the world boss, friends and notes', draw: VIC.hunter },   // (crowd.js)
+    ...B.map(b => ({ id: 'unblk', b, name: `Blocked: ${visClean(b.n)}`, sub: 'They cannot visit you. Enter: unblock', draw: VIC.block, dim: true })),
   ];
 }
 MAIN_MENU_UPDATE.wander = (game, m, dt) => {
@@ -579,12 +581,12 @@ function visMenu(who, page = '') { return { type: 'vismenu', who, page, cur: 0, 
 const visWho = (game, m) => (m.who === 'guest' ? game.visGuest : m.who === 'host' ? visHosting(game) : game.visEcho && game.visEcho.vis);
 function visRows(game, m) {
   const X = visWho(game, m) || {}, E = game.visEcho;
-  if (m.page === 'say') return [...NCHAT.map((s, i) => ({ id: 'chat', i, name: s, draw: visIcon(27) })), ...NEMOTE.list.map((s, i) => ({ id: 'chat', i: NEMOTE.base + i, name: s, col: '#c8f0ff', sub: 'Emote', draw: visIcon(15) }))];
-  if (m.page === 'gift') return [{ id: 'gift', i: 'flower', n: 0, name: 'A flower', sub: 'Left at their door', draw: visIcon(17) }, { id: 'gift', i: 'meal', n: Math.floor(Date.now() / 1000) % VIS_MEALS.length, name: 'A warm meal', sub: 'Left on their table', draw: visIcon(12) }, ...VIS_NOTES.map((s, n) => ({ id: 'gift', i: 'note', n, name: `"${s}"`, sub: 'A note in their visitor book', draw: visIcon(27) }))];
-  const gift = { id: 'pgift', name: 'LEAVE A GIFT', sub: X.gave ? 'You left one already' : 'A flower, a meal or a note. It costs you nothing', dim: !!X.gave, draw: visIcon(17) }, say = { id: 'psay', name: 'SAY SOMETHING', sub: 'Ready-made words and emotes', draw: visIcon(27) }, raid = { id: 'raid', name: 'RAID TOGETHER', sub: 'You both go to one raid room', draw: visIcon(15) };
-  if (m.who === 'guest') return [gift, say, raid, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: visIcon(16) }];
-  if (m.who === 'host') return [say, raid, { id: 'bye', name: 'SEND HOME', sub: `${X.name || 'Your visitor'} goes home, and may come again`, draw: visIcon(16) }, { id: 'block', name: 'BLOCK', col: '#ffb0a0', sub: 'Sent home, and never matched with you again', draw: visIcon(16) }, { id: 'close', name: 'CLOSE MY WORLD', sub: 'Your visitor goes home and nobody else drops in', draw: visIcon(22) }];
-  return [gift, { id: 'hunt', name: E && E.hunt ? 'HUNTING TOGETHER' : 'HUNT TOGETHER', dim: !!(E && E.done), sub: E && E.done ? 'You did it already' : 'They come along to your Wilds: 20 monsters or a mini boss', draw: visIcon(19) }, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: visIcon(16) }];
+  if (m.page === 'say') return [...NCHAT.map((s, i) => ({ id: 'chat', i, name: s, draw: VIC.note })), ...NEMOTE.list.map((s, i) => ({ id: 'chat', i: NEMOTE.base + i, name: s, col: '#c8f0ff', sub: 'Emote', draw: VIC.face }))];
+  if (m.page === 'gift') return [{ id: 'gift', i: 'flower', n: 0, name: 'A flower', sub: 'Left at their door', draw: VIC.flower }, { id: 'gift', i: 'meal', n: Math.floor(Date.now() / 1000) % VIS_MEALS.length, name: 'A warm meal', sub: 'Left on their table', draw: VIC.meal }, ...VIS_NOTES.map((s, n) => ({ id: 'gift', i: 'note', n, name: `"${s}"`, sub: 'A note in their visitor book', draw: VIC.note }))];
+  const gift = { id: 'pgift', name: 'LEAVE A GIFT', sub: X.gave ? 'You left one already' : 'A flower, a meal or a note. It costs you nothing', dim: !!X.gave, draw: VIC.gifts }, say = { id: 'psay', name: 'SAY SOMETHING', sub: 'Ready-made words and emotes', draw: VIC.note }, raid = { id: 'raid', name: 'RAID TOGETHER', sub: 'You both go to one raid room', draw: VIC.boss };
+  if (m.who === 'guest') return [gift, say, raid, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: VIC.go }];
+  if (m.who === 'host') return [say, raid, { id: 'bye', name: 'SEND HOME', sub: `${X.name || 'Your visitor'} goes home, and may come again`, draw: VIC.go }, { id: 'block', name: 'BLOCK', col: '#ffb0a0', sub: 'Sent home, and never matched with you again', draw: VIC.block }, { id: 'close', name: 'CLOSE MY WORLD', sub: 'Your visitor goes home and nobody else drops in', draw: VIC.shut }];
+  return [gift, { id: 'hunt', name: E && E.hunt ? 'HUNTING TOGETHER' : 'HUNT TOGETHER', dim: !!(E && E.done), sub: E && E.done ? 'You did it already' : 'They come along to your Wilds: 20 monsters or a mini boss', draw: VIC.sword }, { id: 'home', name: 'GO HOME', sub: 'Back to your own world', draw: VIC.go }];
 }
 MAIN_MENU_UPDATE.vismenu = (game, m, dt) => {
   m.t += dt; const X = visWho(game, m); if (!X) { game.closeMenu(); return; } const rows = visRows(game, m), N = panelNav(m, rows.length), E = game.visEcho;

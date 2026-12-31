@@ -174,7 +174,7 @@ function drawCasinoShrine(game, m, now) {
   casinoCardStacks(now);
   summonTokens(coins, now, false);
   const left = nextCoinsIn(pr), mm = Math.floor(left / 60000), ss = Math.floor(left / 1000) % 60; ledPlate(404, 310, 90, 22, coins, now, `+${COIN_PER_HOUR} in ${mm}:${String(ss).padStart(2, '0')}`);
-  text('1 ×10 · 2 ×100 · Esc leave', 449, 357, '#c8b8e8', 7);
+  textIn(118, '1 ×10 · 2 ×100 · Esc leave', 449, 357, '#c8b8e8', 7);
 }
 // THE SUMMON TOKENS, in place of buttons: on the console stand a single face-down card on a gold stand (summon one) and a fan
 // of ten (summon ten), each with a ribbon naming it. Point at one and it rises with a soft light round it; without the credits

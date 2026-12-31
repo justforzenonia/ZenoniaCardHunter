@@ -6,7 +6,7 @@
 // LATER hides it until an even newer one comes out. Only in the phone app: the website's game is always the newest already.
 const APPUP = { later: 'zch_update_later', css: 'position:fixed;right:max(12px, env(safe-area-inset-right));top:max(10px, env(safe-area-inset-top));z-index:9;' +
   'display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:12px;border:1.5px solid #d8a850;background:rgba(18,12,8,0.94);' +
-  'box-shadow:0 4px 18px rgba(0,0,0,0.55);font:600 14px "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;max-width:calc(100vw - 32px);' +
+  'box-shadow:0 4px 18px rgba(0,0,0,0.55);font:600 14px "ZCH Pixel","Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;max-width:calc(100vw - 32px);' +
   'transition:opacity 0.6s ease;opacity:0;' };
 const appIsNative = () => !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
 // is build tag a newer than b? Tags are VERSION-YYYYMMDDhhmmss, so the time part orders them (a version alone counts as oldest)

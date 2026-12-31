@@ -302,8 +302,12 @@ function drawLevelCards(game, m, now) {
   goldTitle(c ? (HS_NAMES[R.th] || cardName(c)) : P0 && P0.open && R ? (HS_NAMES[R.th] || 'Not found yet') : 'Not found yet', RX + RW / 2, S.y + 12, 11, now);
   const fly = LVC.fly && now - LVC.fly.t0 < LVC.flyMs ? LVC.fly : null;
   if (c) {
-    // (drawn at the size its words were laid out for, then shrunk as one picture: words never go below their readable size)
-    { const FW = 124, FH = 186; ctx.save(); ctx.translate(K.x, K.y); ctx.scale(K.w / FW, K.h / FH); drawCardFront(c, 0, 0, FW, FH, now, { detail: true }); ctx.restore(); }
+    // (2026-12-30, the user: "easy to read": the full card shrunk to this size had letters 5 px tall. It wears its small frame here, whose four
+    // numbers are big, and the next power and the passive stand in two lines of their own under the buttons. B still turns it for all its powers)
+    drawTFCard(c, K.x, K.y, K.w, K.h, now, {});
+    { const next = hsLadder(c).find(([lv]) => lv > (c.hl.lv || 1)), pv = cardPassives(c)[0], v = pv ? (PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1)).match(/[\d.]+%?/) || [''])[0] : '';
+      textIn(RW - 4, next ? `Next, LV ${next[0]}: ${next[1]}` : 'More power every level', RX + RW / 2, LVC.btnY + 26, '#f0e8d4', 7);
+      if (pv) textIn(RW - 4, `${pv.trait || PASSIVES[pv.id].name} ${v}`, RX + RW / 2, LVC.btnY + 37, '#ffd98a', 7); }
     const H = c.hl, L = H.lv || 1, slot = pr.lvSlot === c.uid, PX = LVC.plates.x, PW = LVC.plates.w;
     lvcMedal(PX + PW / 2, K.y + 21, L, ink);
     lvcPlate(PX, K.y + 46, PW, 22, 'kills', `KILLS TO LV ${L + 1}`, `${H.k || 0} / ${HSOUL.need(L)}`, '#f0e8d4');

@@ -178,10 +178,10 @@ function wikiStart() {
         <div class="acts">
           <a class="btn" href="${esc(SITE)}play/" data-click="play"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span>Play in your browser</span><small data-count="play" hidden></small></a>
           <a class="btn" href="${esc(SITE)}zenonia-card-hunters.apk" download data-click="download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4.5-4.5M12 14l4.5-4.5M4 20h16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download for Android<span id="apkMb"></span></span><small data-count="download" hidden></small></a>
+          <p class="live" id="liveNow" hidden></p>
           ${L.discord ? `<a class="btn ghost" href="${esc(L.discord)}" target="_blank" rel="noopener">Join the Discord</a>` : ''}
           <a class="btn ghost" href="${esc(SITE)}changelog.html">What's new</a>
         </div>
-        <p class="live" id="liveNow" hidden></p>
         <ol>
           <li>On your Android phone, tap <b>Download for Android</b>.</li>
           <li>Open the downloaded file. Android asks to allow installs from your browser: allow it this once.</li>
@@ -199,7 +199,7 @@ function wikiStart() {
     if (GET.ver && GET.ver.mb) mb.textContent = ` (${GET.ver.mb} MB)`;
     const C = GET.counts || {};
     [['play', 'played'], ['download', 'downloaded']].forEach(([k, w]) => { const s = $(`[data-count="${k}"]`); if (typeof C[k] === 'number' && C[k] > 0) { s.textContent = `${num(C[k])} ${w}`; s.hidden = false; } });
-    const n = $('#liveNow'); if (typeof C.now === 'number' && C.now > 0) { n.textContent = `${num(C.now)} playing now`; n.hidden = false; }
+    const n = $('#liveNow'); if (typeof C.now === 'number' && C.now > 0) { n.innerHTML = `<i></i><b>${num(C.now)}</b> ${C.now === 1 ? 'brave hunter' : 'brave hunters'} playing online`; n.hidden = false; }
   }
   function getFill() {
     getDraw();

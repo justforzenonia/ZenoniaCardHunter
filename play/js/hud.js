@@ -1054,6 +1054,12 @@ function worldTag(lines, x, y) {
     const t0 = y - lines[0][2] / 2 - 2.5, hit = WTAG.rects.find(r => x - w / 2 - 5 < r.x + r.w && x + w / 2 + 5 > r.x && t0 < r.y + r.h && t0 + h + 3 > r.y);
     if (!hit) break; y -= t0 + h + 3 - hit.y + 1;
   }
+  // (2026-12-30, "make sure no words overlap": a sign that would slide under the clock's banner waits just below it, or rests if that is too far)
+  { const W = window.GAME && GAME.scene === 'world' && GAME.world;
+    if (W && W.cam && typeof hudTopOn === 'function' && hudTopOn() && HUD_TOP.foot) {
+      const z = W.zoom || ZOOM, sx = (x - W.cam.x) * z, t0 = y - lines[0][2] / 2 - 2.5, sy = (t0 - W.cam.y) * z, half = (w / 2 + 5) * z;
+      if (sy < HUD_TOP.foot && sx + half > VW / 2 - HUD_TOP.half && sx - half < VW / 2 + HUD_TOP.half) { const d = (HUD_TOP.foot - sy) / z; if (d > 30) return; y += d; }
+    } }
   WTAG.rects.push({ x: x - w / 2 - 5, y: y - lines[0][2] / 2 - 2.5, w: w + 10, h: h + 3 });
   const top = y - lines[0][2] / 2 - 2.5; ctx.fillStyle = 'rgba(46,28,18,0.48)'; rrect(ctx, x - w / 2 - 5, top, w + 10, h + 3, Math.min(5, (h + 3) / 2)); ctx.fill();
   let ty = y; for (const [s, c, z] of lines) { text(s, x, ty, c, z); ty += z + 2; }

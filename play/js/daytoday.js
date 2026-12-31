@@ -114,7 +114,7 @@ function tdyDrawCard(pr, game, id, i, now) {
   const words = d.how.split(' '); let line = '', ys = T.y + 58; const out = [];
   for (const w of words) { const t2 = line ? line + ' ' + w : w; if (textW(t2, 7) > T.w - 16 && line) { out.push(line); line = w; } else line = t2; }
   if (line) out.push(line);
-  out.slice(0, 3).forEach((s, j) => text(s, cx, ys + j * 10, '#f0e6d2', 7));
+  out.slice(0, 3).forEach((s, j) => text(s, cx, ys + j * (10 + bigG() * 1.4), '#f0e6d2', 7));
   const p = d.prog ? tdySafe(d.prog, pr, game) : '';
   text(done ? '✔ Done today' : p ? `Today: ${p}` : 'Not yet today', cx, T.y + T.h - 10, done ? '#8fffb0' : '#ffe9a8', 7.5);
   if (done) drawLoginStamp({ x: T.x + T.w - 38, y: T.y + 4, w: 34, h: 34 });

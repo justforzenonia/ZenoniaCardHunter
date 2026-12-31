@@ -2048,7 +2048,7 @@ const ptWant = () => {   // is the game waiting for letters right now?
   // kept on screen (an off-screen box can stop some phones opening the keyboard) but invisible and tiny; 16px text stops iPhones zooming in
   box.style.cssText = 'position:fixed;left:50%;top:6px;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;background:transparent;color:transparent;caret-color:transparent;z-index:1;';
   const btn = document.createElement('div'); btn.textContent = '⌨ Keyboard';
-  btn.style.cssText = 'position:fixed;left:50%;top:max(8px, env(safe-area-inset-top));transform:translateX(-50%);display:none;z-index:8;padding:7px 14px;border-radius:10px;font:700 14px "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;background:rgba(34,22,14,0.8);border:2px solid rgba(255,216,96,0.8);touch-action:none;';
+  btn.style.cssText = 'position:fixed;left:50%;top:max(8px, env(safe-area-inset-top));transform:translateX(-50%);display:none;z-index:8;padding:7px 14px;border-radius:10px;font:700 14px "ZCH Pixel", "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;background:rgba(34,22,14,0.8);border:2px solid rgba(255,216,96,0.8);touch-action:none;';
   const add = () => { document.body.appendChild(box); document.body.appendChild(btn); };
   if (document.body) add(); else addEventListener('DOMContentLoaded', add);
   const reset = () => { box.value = PTYPE.pad; try { box.setSelectionRange(PTYPE.pad.length, PTYPE.pad.length); } catch (e) {} };
@@ -2244,8 +2244,8 @@ const CREDITS = [
   // H10: sub is filled in by creditRows (gameVersionLine)
   { name: 'Zenonia Card Hunters', sub: `Version ${GAME_VERSION}`, col: '#ffd23f', ver: true },
   { name: 'Original sprites, maps and music', sub: 'Zenonia and Zenonia 2 by Gamevil (2009). A fan project, not for sale' },
-  { name: 'Fredoka (the game font)', sub: 'The Fredoka Project Authors · SIL Open Font License 1.1' },
-  { name: 'Dela Gothic One (summon lettering)', sub: 'The Dela Gothic One Project Authors · SIL Open Font License 1.1' },
+  { name: 'Fredoka (the title screen)', sub: 'The Fredoka Project Authors · SIL Open Font License 1.1' },
+  { name: 'Dela Gothic One (the summon kanji)', sub: 'The Dela Gothic One Project Authors · SIL Open Font License 1.1' },
   { name: 'HUD art: Tiny RPG - Mana Soul GUI', sub: 'tiopalada · CC0' },
   { name: 'Window frames: Fantasy Borders', sub: 'Kenney (kenney.nl) · CC0' },
   { name: 'Glows: Particle Pack', sub: 'Kenney (kenney.nl) · CC0' },
@@ -2261,7 +2261,7 @@ const CREDITS = [
   { name: 'Rare-drop twinkles: Pixel FX Pack', sub: 'CodeManu (OpenGameArt) · CC0' },
   { name: 'Debuff icons: Status Effect Icons', sub: 'GlitchedSpirit (itch.io) · CC-BY 3.0, some recoloured' },
   { name: 'Relic icons: Ancient Artifacts, 30 Relics', sub: 'Kelano Studio (itch.io), free pack' },
-  { name: 'WANDER icons: Free Pirate Stuff Icons', sub: 'CraftPix (craftpix.net), free pack' },
+  { name: 'WANDER and TOGETHER icons: Free Pirate Stuff Icons', sub: 'CraftPix (craftpix.net), free pack' },
   { name: 'Phone button pictures', sub: '7Soul1 and ArlanTR (OpenGameArt) · CC0; the backpack by the creator, with Google Gemini' },
   { name: 'Casino hall backdrop', sub: 'Generated with Pollinations' },
   // H10: art the creator designed and painted with Google Gemini (DESIGN.md)
@@ -2306,7 +2306,7 @@ if (window.ZCH_STATIC) {
 // LATER hides it until an even newer one comes out. Only in the phone app: the website's game is always the newest already.
 const APPUP = { later: 'zch_update_later', css: 'position:fixed;right:max(12px, env(safe-area-inset-right));top:max(10px, env(safe-area-inset-top));z-index:9;' +
   'display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:12px;border:1.5px solid #d8a850;background:rgba(18,12,8,0.94);' +
-  'box-shadow:0 4px 18px rgba(0,0,0,0.55);font:600 14px "Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;max-width:calc(100vw - 32px);' +
+  'box-shadow:0 4px 18px rgba(0,0,0,0.55);font:600 14px "ZCH Pixel","Fredoka","Trebuchet MS",system-ui,sans-serif;color:#fff4d8;max-width:calc(100vw - 32px);' +
   'transition:opacity 0.6s ease;opacity:0;' };
 const appIsNative = () => !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
 // is build tag a newer than b? Tags are VERSION-YYYYMMDDhhmmss, so the time part orders them (a version alone counts as oldest)
@@ -6704,8 +6704,8 @@ function drawMail(game, m, now) {
     buttons: [{ ...B.claim, col: r ? '#ffe9a8' : '#8a8270' }, { ...B.all, col: left ? '#ffe9a8' : '#8a8270' }],
     keys: '↑↓ choose · Enter open the letter · C claim all · Esc close' }, now);
   // (a long list shows a page count at the bottom right, so the words then keep clear of it in three narrower lines)
-  const paged = rows.length > PM.rows, wrapW = paged ? PM.w - 130 : PM.w - 44, gap = paged ? 8.5 : 10;
-  if (r) mailWrap(r.M.text || '', 7, wrapW, paged ? 3 : 2).forEach((ln, i) => text(ln, VW / 2, MAIL.textY - (paged ? 1 : 0) + i * gap, '#e8e2cf', 7));
+  const paged = rows.length > PM.rows, wrapW = paged ? PM.w - 130 : PM.w - 44, gap = (paged ? 8.5 : 10) + bigG() * 1.4;
+  if (r) mailWrap(r.M.text || '', 7, wrapW, paged && bigG() < 0.5 ? 3 : 2).forEach((ln, i) => text(ln, VW / 2, MAIL.textY - (paged ? 1 : 0) + i * gap, '#e8e2cf', 7));
   text(left ? `${left} to claim` : 'All claimed', VW / 2, B.claim.y + B.claim.h / 2 + 0.4, left ? '#ffd23f' : '#9a917c', 7);
   if (m.open) drawLetter(game, m, now);
 }
@@ -8137,8 +8137,12 @@ function drawLevelCards(game, m, now) {
   goldTitle(c ? (HS_NAMES[R.th] || cardName(c)) : P0 && P0.open && R ? (HS_NAMES[R.th] || 'Not found yet') : 'Not found yet', RX + RW / 2, S.y + 12, 11, now);
   const fly = LVC.fly && now - LVC.fly.t0 < LVC.flyMs ? LVC.fly : null;
   if (c) {
-    // (drawn at the size its words were laid out for, then shrunk as one picture: words never go below their readable size)
-    { const FW = 124, FH = 186; ctx.save(); ctx.translate(K.x, K.y); ctx.scale(K.w / FW, K.h / FH); drawCardFront(c, 0, 0, FW, FH, now, { detail: true }); ctx.restore(); }
+    // (2026-12-30, the user: "easy to read": the full card shrunk to this size had letters 5 px tall. It wears its small frame here, whose four
+    // numbers are big, and the next power and the passive stand in two lines of their own under the buttons. B still turns it for all its powers)
+    drawTFCard(c, K.x, K.y, K.w, K.h, now, {});
+    { const next = hsLadder(c).find(([lv]) => lv > (c.hl.lv || 1)), pv = cardPassives(c)[0], v = pv ? (PASSIVES[pv.id].fmt(passiveValue(pv.id, pv.tier) * (pv.mul || 1)).match(/[\d.]+%?/) || [''])[0] : '';
+      textIn(RW - 4, next ? `Next, LV ${next[0]}: ${next[1]}` : 'More power every level', RX + RW / 2, LVC.btnY + 26, '#f0e8d4', 7);
+      if (pv) textIn(RW - 4, `${pv.trait || PASSIVES[pv.id].name} ${v}`, RX + RW / 2, LVC.btnY + 37, '#ffd98a', 7); }
     const H = c.hl, L = H.lv || 1, slot = pr.lvSlot === c.uid, PX = LVC.plates.x, PW = LVC.plates.w;
     lvcMedal(PX + PW / 2, K.y + 21, L, ink);
     lvcPlate(PX, K.y + 46, PW, 22, 'kills', `KILLS TO LV ${L + 1}`, `${H.k || 0} / ${HSOUL.need(L)}`, '#f0e8d4');

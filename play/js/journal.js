@@ -33,7 +33,7 @@ function pauseRowAdd(row, where) {
 // I4 (batch 5, 2026-11-27): this list is now the Journal's first tab, OVERVIEW (journalhub.js draws the tab bar over it).
 // Rows are 30 px apart and scroll past JNL_ROWS, so more rows fit (jnlAddRow below).
 const JNL_ROWS = 9, JNL_TOP = 54;
-const journalBtn = i => ({ x: VW / 2 - 140, y: JNL_TOP + i * 30, w: 280, h: 26 });
+const journalBtn = i => ({ x: VW / 2 - 172, y: JNL_TOP + i * 30, w: 344, h: 26 });
 // jnlAddRow(row): another file adds an OVERVIEW row (an explainer, a record page). row = { id, title, sub, col, open(game, m) }:
 // open runs when the row is picked (it may set m.view to its own page, or open a menu). The row goes before GUIDE, which stays
 // last; an id already there is not added twice. Returns the row's place.
@@ -79,19 +79,18 @@ function journalOpen(game, m, id) {
   drawPause = (game, m, now) => {
     dp(game, m, now);
     if (m.view !== 'journal') return;
-    const n = JOURNAL.length, vis = Math.min(n, JNL_ROWS), top = m.jtop || 0, W = 320, x = VW / 2 - W / 2, y = 24, H = JNL_TOP - y + vis * 30 + 18;
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('JOURNAL', VW / 2, y + 15, 12, { spacing: 3 });
+    const n = JOURNAL.length, vis = Math.min(n, JNL_ROWS), top = m.jtop || 0, W = 372, x = VW / 2 - W / 2, y = 24, H = JNL_TOP - y + vis * 30 + 18;
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('JOURNAL', VW / 2, y + 14, 16, now);
     for (let v = 0; v < vis; v++) {
       const i = top + v, o = JOURNAL[i]; if (!o) break;
       const B = journalBtn(v), sel = i === (m.jcur || 0);
-      ctx.save(); if (sel) { ctx.shadowColor = o.col; ctx.shadowBlur = 8 * RES; }
-      panel(B.x, B.y, B.w, B.h, sel ? o.col : 'rgba(201,168,90,0.55)', sel ? 'rgba(62,41,26,0.95)' : 'rgba(30,20,13,0.9)'); ctx.restore();
-      if (sel) { ctx.fillStyle = o.col; ctx.fillRect(B.x + 1, B.y + 1, 3, B.h - 2); }
-      text(o.title, B.x + 14, B.y + 9, sel ? o.col : '#e8e2cf', 9, 'left');
-      text(o.sub, B.x + 14, B.y + 19, '#d0c8dc', 7, 'left');
+      // (the open look, home.js panelMenu: one line a row; the picked row says what it holds)
+      if (sel) { const g = ctx.createLinearGradient(B.x, 0, B.x + B.w, 0); g.addColorStop(0, 'rgba(255,206,100,0.36)'); g.addColorStop(1, 'rgba(255,206,100,0.05)'); ctx.fillStyle = g; ctx.fillRect(B.x, B.y, B.w, B.h); ctx.fillStyle = '#ffd86a'; ctx.fillRect(B.x, B.y, 3, B.h); }
+      else if (hovered(B.x, B.y, B.w, B.h)) { ctx.fillStyle = 'rgba(255,214,120,0.08)'; ctx.fillRect(B.x, B.y, B.w, B.h); }
+      text(o.title, B.x + 14, B.y + (sel ? 9 : B.h / 2 + 0.5), sel ? '#ffffff' : '#f0e4c8', 10.5, 'left');
+      if (sel) text(pmCut(o.sub, B.w - 24, 7.5), B.x + 14, B.y + 20, '#ecdcb8', 7.5, 'left');
     }
     if (n > vis) text(`${top + 1}–${top + vis} of ${n}`, x + W - 12, y + 15, '#b8ae96', 7, 'right');
     text('↑↓ choose · Enter: open · Q / E: Journal tabs · Esc: back', VW / 2, y + H - 8, '#b8ae96', 7);

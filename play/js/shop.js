@@ -87,7 +87,7 @@ function updateShop(game, m) {
 function drawShop(game, m, now) {
   const pr = game.profile, smith = m.role in GEAR_SHOPS, town = OUTPOSTS[townHere(game)];
   const title = { shop_gear: 'SMITHY · WEAPONS & ARMOUR', shop_weapon: `WEAPONSMITH · ${town ? town.name.toUpperCase() : ''}`, shop_armor: `ARMORER · ${town ? town.name.toUpperCase() : ''}` }[m.role] || 'GENERAL STORE';
-  panelMenu(m, { title, gold: pr.gold || 0, tabs: smith ? [...SHOP_TABS, 'REPAIR'] : SHOP_TABS, rows: shopRows(game, m),
+  panelMenu(m, { title, act: ['BUY', 'SELL', 'REPAIR'][m.tab] || 'BUY', gold: pr.gold || 0, tabs: smith ? [...SHOP_TABS, 'REPAIR'] : SHOP_TABS, rows: shopRows(game, m),
     empty: m.tab === 0 ? 'Sold out — new stock arrives every hour.' : m.tab === 2 ? 'Everything you carry is in good repair.' : smith ? 'No gear in your storage to sell.' : 'Nothing in your bag to sell.',
     info: m.tab === 0 && smith ? (m.role === 'shop_gear' ? 'New stock every hour · ranks follow your level' : `New stock every hour · rank ${RANKS[TOWN_FLOOR[townHere(game)] || 0]} or better here`) : '', keys: smith ? '←→ buy / sell / repair · ↑↓ choose · Enter confirm · Esc close' : m.tab === 1 ? '←→ buy / sell · ↑↓ choose · Enter sell one · R sell the stack · Esc close' : '←→ buy / sell · ↑↓ choose · Enter confirm · Esc close' }, now);
 }

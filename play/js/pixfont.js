@@ -29,3 +29,5 @@
     pill(Math.min(room, best), y0, y1); L.forEach((s, i) => { if (s) textIn.call(this, room, s, x + 0.001, i ? y1 : y0, col, size, align, bold); });
   };
 }
+// (the saved choice of LETTERS, in case the font had loaded before the settings were read)
+lettersSet();

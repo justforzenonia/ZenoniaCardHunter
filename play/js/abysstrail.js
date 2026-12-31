@@ -35,10 +35,11 @@ const TRAIL = { W: 56, H: 172, seed: 88, cv: {}, side: 0, maps: [], pine: {}, se
 // ROOM (2026-12-28, the user: "the path needs to be a bit longer and wider so people have room to so whats going on"): the walk above is drawn small and
 // made bigger here. far: how much longer every way is; stop, glade, nook: how much rounder the places you fight in; width, sand: half the open ground and
 // half the worn road, in tiles; stairs: half a stair; bridge: all of it. The graveyard keeps its size and only moves down. tools/test/trail_map.js checks the result
-const TRAIL_BIG = { far: 1.3, stop: 1.45, glade: 1.35, nook: 1.4, width: 3.8, sand: 1.9, stairs: 2, bridge: 4 };
-const trBig = (x, y) => (y < 144 ? [x * TRAIL_BIG.far, y * TRAIL_BIG.far] : [x + 8, y + 43]);   // (a spot of the small drawing on the big map)
+// (2026-12-31, the user: "make the path longer": far 1.3 → 1.75. The places you fight in keep their size, so it is the roads between them that grew; packs wait along them now: towerroad.js)
+const TRAIL_BIG = { far: 1.75, stop: 1.45, glade: 1.35, nook: 1.4, width: 3.8, sand: 1.9, stairs: 2, bridge: 4 }, TRAIL_PAD = { x: Math.round(28 * (TRAIL_BIG.far - 1)), y: Math.round(144 * (TRAIL_BIG.far - 1)) };
+const trBig = (x, y) => (y < 144 ? [x * TRAIL_BIG.far, y * TRAIL_BIG.far] : [x + TRAIL_PAD.x, y + TRAIL_PAD.y]);   // (a spot of the small drawing on the big map)
 { const Q = TRAIL, G = TRAIL_BIG, r = Math.round, at = p => trBig(p[0], p[1]), row = p => at(p).map(r), spot = (o, k) => { const [x, y] = trBig(o.x, o.y); return Object.assign(o, { x, y }, o.rx ? { rx: o.rx * k, ry: o.ry * k } : {}); };
-  Q.W = r(Q.W * G.far); Q.H += 43; Q.yardY += 43; Q.width = G.width; Q.sand = G.sand; Q.roads = Q.roads.map(P => P.map(at)); for (const k of ['planks', 'chests', 'begin']) Q[k] = Q[k].map(at);
+  Q.W = r(Q.W * G.far); Q.H += TRAIL_PAD.y; Q.yardY += TRAIL_PAD.y; Q.width = G.width; Q.sand = G.sand; Q.roads = Q.roads.map(P => P.map(at)); Q.chests = Q.chests.map((p, i) => { const g = Q.glades[i < 2 ? 3 : 2], [x, y] = trBig(g.x, g.y); return [x + (p[0] - g.x) * 1.34, y + (p[1] - g.y) * 1.34]; }); for (const k of ['planks', 'begin']) Q[k] = Q[k].map(at);   // (a hidden chest stays at its glade's edge)
   spot(Q.camp, G.glade); spot(Q.yard, 1); spot(Q.gate); Q.glades.forEach(o => spot(o, G.glade)); Q.nook = { rx: Q.nook.rx * G.nook, ry: Q.nook.ry * G.nook };
   Q.forks.forEach(F => F && F.forEach(o => { spot(o, G.stop); o.lo = row(o.lo); o.hi = row(o.hi); })); Q.steps = Q.steps.map(s => s && row(s)); { const B = Q.bridge, [x, y] = row([B.x + B.w / 2, B.y]); B.w = G.bridge; B.x = x - B.w / 2; B.y = y; } }
 // THE LANDS. ground, road, water: [tileset, tile…]; cliff: whose terraces (0: map 088's); wood: [bank, frame, share] of its trees; sea: beyond the trees lies

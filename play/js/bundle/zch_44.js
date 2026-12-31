@@ -1092,7 +1092,7 @@ function orscStart(w, b) {
   floatText(w, b.x, b.y - (b.h || 26) * (b.scale || 1) - 8, 'SCREAM!', ORSC.col, 12);
   if (window.GAME && GAME.world === w) orSay(GAME, 'The Behemoth draws breath · dash through its scream');
 }
-function orscHit(w, a) {
+function orscHit(w, a, ms = ORSC.hush) {   // (ms: the tower's Wardens silence for less, towerroad.js)
   if (a.dead || a.hp <= 0 || a.devGod) return;
   // (a dash just before it counts: one away from the boss outruns the wave, which would catch the hunter as the dash ends)
   const dashed = a.dashCd > 0 && (a.dashCdMax || DASH.cd) - a.dashCd < ORSC.dashEase;
@@ -1101,8 +1101,9 @@ function orscHit(w, a) {
     a.blockFlash = 160; floatText(w, a.x, a.y - 44, 'PARRY!', '#ffe08a', 11); w.rings.push({ x: a.x, y: a.y, r: 22, t: 0, col: '#ffe08a' });
     if (typeof SFX !== 'undefined') SFX.parry(); return;
   }
-  a.hushT = ORSC.hush; a.status.silence = Math.max(a.status.silence || 0, ORSC.hush); a._silT = performance.now() + 900;
-  floatText(w, a.x, a.y - 50, 'SILENCED · 10 s', '#ffffff', 9);
+  if (typeof tmBell === 'function' && tmBell(w, a)) return;   // (a Quiet Bell takes it: towermarket.js)
+  a.hushT = ms; a.status.silence = Math.max(a.status.silence || 0, ms); a._silT = performance.now() + 900;
+  floatText(w, a.x, a.y - 50, `SILENCED · ${ms / 1000} s`, '#ffffff', 9);
 }
 function orscTick(w, b, dt) {
   const f = b.hp / Math.max(1, b.maxHp);
@@ -1126,11 +1127,11 @@ const orscWarning = b => !!(b.scream && b.scream.S.t < b.scream.S.warn);
 {
   const base = monsterAI;
   monsterAI = function (world, m, dt) {
-    if (m.oraidBoss && orscWarning(m)) { m.vx = m.vy = 0; setAnim(m, 'idle', true); return; }   // (rooted while it draws breath)
+    if (orscWarning(m)) { m.vx = m.vy = 0; setAnim(m, 'idle', true); return; }   // (rooted while it draws breath)
     return base.apply(this, arguments);
   };
   const kit = bossKitTick;
-  bossKitTick = function (w, a, dt) { if (a.oraidBoss && orscWarning(a)) for (const k in a.kitT) a.kitT[k] = Math.max(a.kitT[k], 900); return kit.apply(this, arguments); };   // (no new hazards over the warning)
+  bossKitTick = function (w, a, dt) { if (orscWarning(a) && a.kitT) for (const k in a.kitT) a.kitT[k] = Math.max(a.kitT[k], 900); return kit.apply(this, arguments); };   // (no new hazards over the warning)
 }
 { const won = orWon; orWon = function (game, w) { orscLift(w); return won.apply(this, arguments); }; }
 { const lost = orLost; orLost = function (game, w) { orscLift(w); return lost.apply(this, arguments); }; }
@@ -1168,7 +1169,7 @@ function orscRing(S, r, col, al, F, gap) {
   ctx.fill();
 }
 function orscDraw(S) {
-  const F = orscFloor(); ctx.save();
+  const F = S.f || orscFloor(); ctx.save();
   if (S.t < S.warn) {
     const k = S.t / S.warn, r = 30 + (1 - k) * 62;
     orscRing(S, r + 2, '#0a1a22', 0.7, F); orscRing(S, r, ORSC.col, 0.55 + 0.4 * k, F);
@@ -1345,7 +1346,7 @@ function omgProfile(pr) {
 function omgMirror(a, pr, h) {
   // (a friend lifted to the host's level, netsidekick.js, is met as they stand)
   const st = h && h.sideLv ? Object.assign({}, h, { hp: h.maxHp, mp: h.maxMp }) : profileStats(pr);
-  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: st.cdr || 0, passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
+  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: cdrOf(st.cdr), passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
 }
 function omgStart(game) {
   if (!omgCan(game)) return false;

@@ -288,7 +288,7 @@ updateTravel = (game, m) => {
 drawTravel = (game, m, now) => {
   const rows = roadRows(game); if (m.cur < 0 || m.here === undefined) roadStart(game, m, rows);
   ctx.fillStyle = 'rgba(14,8,4,0.7)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(TRAVELW.x, TRAVELW.y, TRAVELW.w, TRAVELW.h);
+  zOpen(true);
   goldText('TRAVEL', VW / 2, TRAVELW.y + 17, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   text('Open this at any waystone. Touch a new waystone once to add it.', VW / 2, TRAVELW.y + 31, '#d8cfb8', 7);   // (2026-12-21)
   const lx = TRAVELW.x + 14, lw = TRAVELW.listW - 8;
@@ -3625,7 +3625,7 @@ function drawLevelReveal(game, now) {
     const c = lvrCard(pr, F); if (!c) { game.lvrFx = null; return; }
     // (an empty level slot takes it; the slot it flies to is the one on the HUD)
     if (!lvCard(pr) && typeof lvEquip === 'function' && pr.cards.includes(c)) { const toast = game.toast; game.toast = () => {}; try { F.equipped = lvEquip(game, c.uid); } finally { game.toast = toast; } }
-    F.inSlot = lvCard(pr) === c;
+    F.heart = F.theme === 'heart' && pr.heartSlot === c.uid; F.inSlot = F.heart || lvCard(pr) === c;   // (the Goddess's Heart has a slot of its own: it flies into you)
     puzChime([784], 0, 0.04);
   }
   if (game.menu || game.scene !== 'world') { F.last0 = now; return; }   // (a menu came up: it waits, hidden, and picks up where it was)
@@ -3635,8 +3635,8 @@ function drawLevelReveal(game, now) {
   const cx = VW / 2, cy = 120, W = LVR.w, H = LVR.h;
   // where it lands: the level slot on the HUD (LV.hud, lvslot.js). In a town the spell bar is not shown, so the slot itself shows for
   // the moment, where it sits out in the world (2026-12-19, the user: "do 7"; before, it landed on the hints' Tab keycap)
-  const fresh = o => o && performance.now() - o.t < 2500, live = typeof LV === 'object' && fresh(LV.hud);
-  const hud = live ? LV.hud : lvrSlotAt();
+  const fresh = o => o && performance.now() - o.t < 2500, live = F.heart || (typeof LV === 'object' && fresh(LV.hud));
+  const hud = F.heart ? lvrHeroAt(game) : live ? LV.hud : lvrSlotAt();
   const sx0 = hud.x + hud.s / 2, sy0 = hud.y + hud.s / 2, small = hud.s / W;
   const fade = Math.min(1, t / 250, (end - t) / 400);
   ctx.save();
@@ -3681,11 +3681,16 @@ function drawLevelReveal(game, now) {
     const bw = 220, bx = cx - bw / 2, by = cy + H / 2 + 10, name = (typeof HS_NAMES === 'object' && HS_NAMES[F.theme]) || cardName(c);
     ctx.save(); ctx.globalAlpha = ca;
     ctx.fillStyle = 'rgba(16,10,6,0.92)'; rrect(ctx, bx, by, bw, 38, 7); ctx.fill(); ctx.strokeStyle = '#d8c0ff'; ctx.lineWidth = 1; rrect(ctx, bx + 0.5, by + 0.5, bw - 1, 37, 7); ctx.stroke();
-    text(F.first ? 'YOUR FIRST LEVEL CARD!' : 'A LEVEL CARD!', cx, by + 12, '#ffe9a8', 12);
-    text(F.inSlot ? `${name} · in your level slot (${LV.label})` : `${name} · on your LEVEL tab`, cx, by + 27, '#fff4d8', 8);
+    text(F.heart ? "THE GODDESS'S HEART" : F.first ? 'YOUR FIRST LEVEL CARD!' : 'A LEVEL CARD!', cx, by + 12, F.heart ? '#ffd8ec' : '#ffe9a8', 12);
+    text(F.heart ? 'Always on · see it at Menu: HEART' : F.inSlot ? `${name} · in your level slot (${LV.label})` : `${name} · on your LEVEL tab`, cx, by + 27, '#fff4d8', 8);
     ctx.restore();
   }
   ctx.restore();
+}
+// where you stand on the screen (the Heart goes to you)
+function lvrHeroAt(game) {
+  const w = game.world, p = w && w.player, C = w && w.cam, s = 26; if (!p || !C) return { x: VW / 2 - s / 2, y: VH / 2, s };
+  const k = VW / (typeof WVW === 'number' ? WVW : VW); return { x: clamp((p.x - C.x) * k, 40, VW - 40) - s / 2, y: clamp((p.y - C.y) * k - 18, 60, VH - 40) - s / 2, s };
 }
 // the level slot's place out in the world (lvslot.js's drawSpellBar wrap, with the solo bar's centre and height, main.js)
 function lvrSlotAt() {

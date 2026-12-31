@@ -43,8 +43,8 @@ function engDiff(pr, c, E) {
   finally { if (keep) c.eng = keep; else delete c.eng; }
   const inDeck = (pr.deck || []).includes(c.uid) || pr.fusion === c.uid, same = Math.abs(b - a) < 1e-6;
   const why = !same ? '' : (id === 'regen' || id === 'mana') && (X.tier || 0) < REGEN_TIER ? `${P.name} counts only from SSS+`
-    : !inDeck ? 'Counts only while in your deck' : a >= P.cap - 1e-6 ? `${P.name} is already at its cap` : 'Adds nothing right now';
-  return { id, a, b, why, s: why || `${P.name} ${engVal(id, a)} → ${engVal(id, b)}${E && b >= P.cap - 1e-6 ? ' (cap)' : ''}` };
+    : !inDeck ? 'Counts only while in your deck' : 'Adds nothing right now';
+  return { id, a, b, why, s: why || `${P.name} ${engVal(id, a)} → ${engVal(id, b)}` };
 }
 // the engraving's own strength on this card, awakening stars included (×1.16 at ★2): the longest wording that fits the width w
 function engOn(E, c, w) {

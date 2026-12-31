@@ -24,6 +24,9 @@ const towerKindKey = f => TOWER_TURNS[(f - 1 - Math.floor((f - 1) / TOWER.boss))
 const towerKind = f => { const Rf = window.GAME && GAME.world && GAME.world.rift; return (Rf && Rf.tower && Rf.floor === f && TOWER_KINDS[Rf.kd]) || TOWER_KINDS[towerKindKey(f)]; };
 const TOWER = { base: 10, perFloors: 0.75, maxMon: 24, alive: 13, alivePhone: 10, clearG: 40, elite: { hp: 2.2, atk: 1.25, scale: 1.28 }, hpStep: 0.15, atkStep: 0.08, boss: 5, bossHp: 6, bossScale: 1.8, gap: 1800, heal: 0.3, spawnMs: 260, tint: '#4a2a90', col: '#c8a0ff', seasonPts: 5, pill: { x: 6, y: VH - 94, w: 74, h: 14 } };
 const towerOf = pr => pr.tower || (pr.tower = { best: 0 });
+// (2026-12-31: no going back down, but a hero who has Regressed since their best was made is weak again: the floor their dummy test finds is
+// offered then, for shards; its PERMANENT stats were won already. rg: how many Regressions they had when the best was made)
+const towerWeak = pr => { const T2 = towerOf(pr), n = (pr.regress && pr.regress.n) || 0; if (T2.rg == null) T2.rg = n; return n > T2.rg; };
 const towerZone = f => Math.floor((f - 1) / 8) % ZONES.length;   // (past the last land the climb goes round again; the desert for ever before, 2026-12-28)
 const towerRank = f => Math.min(9, Math.floor((f - 1) / 4));
 const towerBoss = f => f % TOWER.boss === 0;
@@ -32,7 +35,7 @@ const towerTop = pr => (typeof abSeasonBest === 'function' ? abSeasonBest(pr) : 
 const towerCheckpoint = pr => Math.min(9996, Math.floor(towerTop(pr) / TOWER.boss) * TOWER.boss + 1);   // (floor 10,000 is the top: abyss.js AB.top)
 function towerMenu() { return { type: 'tower', cur: 0, scroll: 0 }; }
 function towerRows(pr) {
-  const best = towerOf(pr).best, cp = towerCheckpoint(pr), rows = [{ floor: 1, icon: ITEM2_BASE + 1026, name: 'Enter at Floor 1', sub: 'Choose your paths to the top · every fifth floor is a boss', right: 'GO', rightCol: '#8fffb0' }];
+  const best = towerOf(pr).best, cp = towerCheckpoint(pr), rows = cp > 1 ? [] : [{ floor: 1, icon: ITEM2_BASE + 1026, name: 'Enter at Floor 1', sub: 'Choose your paths to the top · every fifth floor is a boss', right: 'GO', rightCol: '#8fffb0' }];   // (2026-12-31, the user: "you cant go back in the tower: example, made to 1000 floor and start back to 1 for more stat points etc i want to prevent that")
   if (cp > 1) rows.unshift({ floor: cp, icon: ITEM2_BASE + 1042, name: `Enter at Floor ${cp}`, sub: `Your checkpoint · your best is Floor ${towerTop(pr)}`, right: 'GO', rightCol: '#ffd27a' });
   if ((abOf(pr).merch || 0) > 0) rows.push({ merch: abOf(pr).merch, icon: goldIcon('jewel'), name: 'Visit the merchant floor', sub: `Gold level cards and the Goldspark set · ${abOf(pr).jw} Abyssal Jewel${abOf(pr).jw === 1 ? '' : 's'}`, right: 'GO', rightCol: '#e0c8ff' });
   if (typeof abBoardMenu === 'function') rows.push({ board: true, icon: ITEM2_BASE + 1032, name: `Season board · ${abSeasonName()}`, sub: `Your best this season: Floor ${towerTop(pr)} · of all time: Floor ${best}`, right: 'LOOK', rightCol: '#ffd27a' });
@@ -119,7 +122,7 @@ function updateTower(game, w, dt) {
     if (Rf.gap <= 0) abOpen(game, w);   // (the gates open: abyss.js)
     return;
   }
-  const f = Rf.floor, B = towerBoss(f) && !apInRoom(w), K = apKindNow(w, towerKind(f)), alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length;
+  const f = Rf.floor, B = towerBoss(f) && !apInRoom(w), K = apKindNow(w, towerKind(f)), alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead && !rdWait(a)).length;   // (rdWait: a pack on the road that hasn't seen you, towerroad.js)
   if (Rf.total == null) { Rf.total = Rf.left; Rf.wave = 0; Rf.waveLeft = 0; Rf.waves = B ? 2 : K.waves || (f < 6 ? 2 : 3); }
   // the next wave: once two or fewer are left of the last one; a boss floor's second when the Warden is at half health
   const bosses = B ? w.actors.filter(a => a.kind === 'monster' && a.boss && !a.dead) : [], next = Rf.wave === 0 || (B ? Rf.bossOut && bosses.every(b => b.hp < b.maxHp * 0.5) : alive <= 2);
@@ -129,10 +132,10 @@ function updateTower(game, w, dt) {
   }
   const cap = (typeof TOUCH !== 'undefined' && TOUCH.on ? TOWER.alivePhone : TOWER.alive) + apSwarm(w);
   if (Rf.waveLeft > 0 && (Rf.spawnT -= dt) <= 0 && alive < cap) { Rf.spawnT = K.ms && !B ? K.ms : TOWER.spawnMs; if (towerSpawn(w)) { Rf.left--; Rf.waveLeft--; } return; }
-  if (Rf.left <= 0 && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead)) { if (apWon(game, w)) return; towerCleared(game, w); Rf.gap = TOWER.gap; }
+  if (Rf.left <= 0 && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && !rdWait(a))) { if (apWon(game, w)) return; towerCleared(game, w); Rf.gap = TOWER.gap; }
 }
 function drawTowerOverlay(w, now) {
-  const Rf = w.rift, alive = Rf.left + w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length, C = TOWER.col, ph = typeof TOUCH !== 'undefined' && TOUCH.on, H = ph ? 66 : 82;   // (narrower on a phone: its two menu buttons stand beside it)
+  const Rf = w.rift, alive = Rf.left + w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead && !rdWait(a)).length, C = TOWER.col, ph = typeof TOUCH !== 'undefined' && TOUCH.on, H = ph ? 66 : 82;   // (narrower on a phone: its two menu buttons stand beside it)
   ctx.fillStyle = 'rgba(30,20,13,0.75)'; rrect(ctx, VW / 2 - H, 8, H * 2, 34, 8); ctx.fill();
   ctx.strokeStyle = C; ctx.lineWidth = 1; rrect(ctx, VW / 2 - H + 0.5, 8.5, H * 2 - 1, 33, 8); ctx.stroke();
   { const tt = Rf.m ? 'REST' : towerBoss(Rf.floor) ? 'BOSS' : towerTitle(Rf), full = 'ABYSS TOWER · ' + tt; text(textW(full, 7) < H * 2 - 8 ? full : tt, VW / 2, 16, '#e0d0ff', 7); }

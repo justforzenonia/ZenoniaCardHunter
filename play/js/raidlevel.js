@@ -79,7 +79,7 @@ function updateRlv(game, m, dt) {
 function drawRlv(game, m, now) {
   const W = RLV.win, G = GODDESSES.raid, V = orView(game), at = rlvLevel(game), l = m.cur + 1, col = rlvCol(l), top = orState(game.profile).top || 0, host = orHost(game), ax = W.x + 76;
   ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(W.x, W.y, W.w, W.h);
+  zOpen(true);
   // her, large
   const gl = ctx.createRadialGradient(ax, W.y + 88, 6, ax, W.y + 88, 62); gl.addColorStop(0, 'rgba(255,150,140,0.26)'); gl.addColorStop(1, 'rgba(255,150,140,0)'); ctx.fillStyle = gl; ctx.fillRect(W.x + 12, W.y + 24, 128, 128);
   ctx.save(); ctx.imageSmoothingEnabled = false; rlvSprite(ax, W.y + 138 + Math.sin(now / 900) * 1.5, 3, now); ctx.restore();

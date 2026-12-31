@@ -239,7 +239,7 @@ function tHintChips(str, y, size, t1) {
 TOUCH.hintFloor = VH;
 { const t1 = text;
   text = function (str, x, y, col, size = 10, align = 'center', bold) {
-    const hint = TOUCH.on && typeof str === 'string' && size <= 9 && str.indexOf(': ') > 0 && window.GAME && (GAME.menu || GAME.scene !== 'world' || TOUCH.hintWorld);
+    const hint = TOUCH.on && !TOUCH.plain && typeof str === 'string' && size <= 9 && str.indexOf(': ') > 0 && window.GAME && (GAME.menu || GAME.scene !== 'world' || TOUCH.hintWorld);
     if (!hint) return t1.apply(this, arguments);
     { const lo = y + size / 2 + 2 - TOUCH.hintFloor; if (lo > 0) y -= Math.min(8, lo); }
     const W0 = textW(str, size, bold), xa = align === 'left' ? x : align === 'right' ? x - W0 : x - W0 / 2;

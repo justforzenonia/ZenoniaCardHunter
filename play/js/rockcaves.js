@@ -1005,27 +1005,26 @@ if (typeof JOURNAL !== 'undefined') JOURNAL.splice(2, 0, { id: 'caves', title: '
   const dp = drawPause;
   drawPause = (game, m, now) => {
     if (m.view !== 'caves') return dp(game, m, now);
-    dp(game, { ...m, view: 'journal' }, now);   // (the Journal underneath)
+    dp(game, { ...m, view: null }, now);
     const pr = game.profile || {}, L = RC_BOOK.list, lands = [];
     if (L) for (const z of [0, 1, 2, 3, 4]) { const cs = L.filter(c => c.zone === z); if (cs.length) lands.push({ z, cs, found: cs.filter(c => pr.rcFound && pr.rcFound[c.key]) }); }
     const W = RC_PAGE.W, H = 56 + Math.max(1, lands.length) * RC_PAGE.row + 18, x = VW / 2 - W / 2, y = Math.max(20, VH / 2 - H / 2);
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('CAVES', VW / 2, y + 16, 12, { spacing: 3 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('CAVES', VW / 2, y + 16, 14, now);
     const all = L ? L.length : 0, got = L ? L.filter(c => pr.rcFound && pr.rcFound[c.key]).length : 0;
-    text(L ? `${got} of ${all} found · ◆ today's chest is waiting` : 'Step outside into the Wilds to see your caves', VW / 2, y + 32, '#d8d0e8', 7.5);
+    text(L ? `${got} of ${all} found · ◆ today's chest is waiting` : 'Step outside into the Wilds to see your caves', VW / 2, y + 32, '#e0d4bc', 7.5);
     lands.forEach((Ld, i) => {
       const ry = y + 48 + i * RC_PAGE.row, hid = Ld.cs.length - Ld.found.length;
-      ctx.fillStyle = 'rgba(40,28,52,0.75)'; rrect(ctx, x + 10, ry, W - 20, RC_PAGE.row - 6, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.26)'; rrect(ctx, x + 10, ry, W - 20, RC_PAGE.row - 6, 4); ctx.fill();
       text((ZONES[Ld.z] && ZONES[Ld.z].name) || 'The Wilds', x + 18, ry + 9, '#ffe08a', 8.5, 'left');
-      text(`${Ld.found.length} / ${Ld.cs.length} found${hid ? ` · ${hid} still hidden` : ''}`, x + W - 18, ry + 9, '#c8bfd8', 7, 'right');
+      text(`${Ld.found.length} / ${Ld.cs.length} found${hid ? ` · ${hid} still hidden` : ''}`, x + W - 18, ry + 9, '#d8ccb4', 7, 'right');
       let tx = x + 18; const ty = ry + 25;
-      if (!Ld.found.length) text('None found yet: walk along the foot of the cliffs', tx, ty, '#a8a0b8', 7, 'left');
+      if (!Ld.found.length) text('None found yet: walk along the foot of the cliffs', tx, ty, '#c8bca0', 7, 'left');
       for (const C of Ld.found) {
         const taken = typeof rcToday === 'function' && rcToday(pr, C.key), label = `${taken ? '◇' : '◆'} ${C.name}`, tw = textW(label, 7) + 12;
-        if (tx + tw > x + W - 14) { text('…', tx, ty, '#c8bfd8', 7, 'left'); break; }
-        text(label, tx, ty, taken ? '#9890a8' : '#ffe9a8', 7, 'left'); tx += tw;
+        if (tx + tw > x + W - 14) { text('…', tx, ty, '#d8ccb4', 7, 'left'); break; }
+        text(label, tx, ty, taken ? '#b8ac90' : '#ffe9a8', 7, 'left'); tx += tw;
       }
     });
     text('Esc or Enter: back', VW / 2, y + H - 9, '#b8ae96', 7);

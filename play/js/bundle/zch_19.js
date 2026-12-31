@@ -281,6 +281,7 @@ function ptSay(str) {
 }
 // how big: whole screen pixels per art pixel, the capitals as tall as the round font's were, never much wider than its words
 function ptFit(str, size) {
+  if (!lettersPixel()) return null;   // (LETTERS: Bubbly in the settings: big titles in the round font too)
   str = String(str); const s = size >= 7 ? ptSay(str) : null; if (!s) return null;
   const px = typeof setTextPx === 'function' ? setTextPx(fontPx(size)) : fontPx(size), W = [...s].reduce((n, c) => n + DMG_THIN[ptPlain(c) ? c : c.normalize('NFD')[0]].indexOf('|') + 1, -1), room = textW(str, size) * 1.15 * TEXT_RES;
   let n = Math.max(1, Math.round(px * 0.72 * TEXT_RES / 9)); while (n > 1 && W * n > room) n--; return { s, n, w: W * n / TEXT_RES };

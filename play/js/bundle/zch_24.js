@@ -412,9 +412,9 @@ function updateCrier(game, m) { const rows = crierRows(game, m), nav = panelNav(
 function drawCrier(game, m, now) {
   const pr = game.profile, S = tlState(pr), L = tlLevel(pr, m.town), n = S.renown[m.town] || 0, a = L ? TL_RENOWN[L - 1] : 0, b = TL_RENOWN[L] || a, k = b > a ? (n - a) / (b - a) : 1;
   panelMenu(m, { title: `${OUTPOST_TOWNS[m.town].name.toUpperCase()} NOTICE BOARD`, rows: crierRows(game, m), gold: pr.gold || 0, keys: 'Enter / Esc: close', frame: TOWN_FRAME[m.town] }, now);
-  const x = PM.x + 44, y = PM.y + 34 + 14, w = 190;   // the Renown bar, in its row, with a pip for each level
-  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x, y, w, 5, 2); ctx.fill(); ctx.fillStyle = '#ffd27a'; rrect(ctx, x, y, Math.max(2, w * k), 5, 2); ctx.fill();
-  for (let i = 0; i < TL_RENOWN.length; i++) { ctx.fillStyle = i < L ? '#ffd23f' : 'rgba(255,255,255,0.2)'; ctx.fillRect(x + w + 8 + i * 8, y, 5, 5); }
+  const x = PM.lx + 13, y = pmRowY(0) + 22 - (m.scroll || 0) * 1e4, w = 190;   // the Renown bar, in its row, with a pip for each level
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x, y, w, 3, 1); ctx.fill(); ctx.fillStyle = '#ffd27a'; rrect(ctx, x, y, Math.max(2, w * k), 3, 1); ctx.fill();
+  for (let i = 0; i < TL_RENOWN.length; i++) { ctx.fillStyle = i < L ? '#ffd23f' : 'rgba(255,255,255,0.2)'; ctx.fillRect(x + w + 8 + i * 7, y - 1, 4, 4); }
 }
 
 // ---------------------------------------------------------------- fishing
@@ -3548,65 +3548,115 @@ function teleportHome(game) {
 
 // ================================================================ menus (one shared panel look)
 // rows: { icon (item icon id) | card | gear, name, sub, right, col, dim }
-const PM = { x: 110, y: 40, w: 420, h: 290, rowH: 24, rows: 8 };
+// THE OPEN LOOK (2026-12-31, the user: "i want the menu more modern please to look at and not a jumble mess", "frame and all", then "build c" of
+// _mockups/modern_menus/modern_menus.png). Every list menu: no frame, the game goes dark behind it (ui.js zOpen); a big title at the left, ONE line a row
+// (picture, name, price), and the picked row large at the right with all of its words and one gold button that does what Enter does.
+//   A row: { icon | card | gear | draw, name, sub or more: its words (only at the right), right: its price or state, coin, col, dim }.
+//   spec.act: the gold button's word ('' for none); left out, it is taken from the key line ("Enter buy" gives BUY). Other buttons stand at PM.bx, PM.by.
+// PMB: the smaller window the chest, the Soul Altar and the heart card's page are still laid out in.
+const PM = { x: 28, y: 16, w: 572, h: 322, rowH: 30, rows: 7, lw: 344, top: 50, tabTop: 68, purse: 534, lx: 40, bx: 40, by: 320, sx: 402, sw: 190, tabs: [], act: '', of: null }, PMB = { x: 110, y: 40, w: 420, h: 290 };
+const pmClose = { x: 572, y: 24, w: 20, h: 20 }, pmActB = { x: 410, y: 308, w: 174, h: 22 };
+const pmRowY = (k, tabs) => PM.y + (tabs ? PM.tabTop : PM.top) + k * PM.rowH, pmRight = () => PM.lx + PM.lw - 10;   // (a row's top; where a row's right-hand word ends)
 // row art for a panel that has no item icon: a building from the map art, or a character's own sprite, fitted to the row
 const objRow = (bank, fi) => (x, y) => { const r = objRec(bank, fi), im = img(D.objects.img); if (!r || !im) return; const s = Math.min(1, 20 / r[2], 20 / r[3]); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, r[0], r[1], r[2], r[3], x - r[2] * s / 2, y - r[3] * s / 2, r[2] * s, r[3] * s); };
 const npcRow = id => (x, y) => { const B = D.npcs[id], e = B && B.anims.idle[2][0], r = e && B.frames[e[0]], im = B && img(B.imgs[0]); if (!r || !im) return; const s = Math.min(1, 20 / r[3]); ctx.imageSmoothingEnabled = false; ctx.drawImage(im, r[0], r[1], r[2], r[3], x - r[2] * s / 2, y - r[3] * s / 2, r[2] * s, r[3] * s); };
 const HOUSE_ROW = objRow('013', 12);
+function pmCut(s, w, size) { if (textW(s, size) <= w) return s; let t = String(s); while (t.length > 4 && textW(t + '…', size) > w) t = t.slice(0, -1); return t.replace(/[\s·,]+$/, '') + '…'; }
+function pmArt(r, x, y, k, now) {   // (a row's picture, k times as large)
+  if (r.card) { const q = 18 * k; monsterPreview(r.card.sp, x - q / 2, y - q / 2, q, q, r.card.tier, now, 'idle', 1.5 * k); return true; }
+  if (r.draw) { ctx.save(); ctx.translate(x, y); ctx.scale(k, k); r.draw(0, 0); ctx.restore(); return true; }
+  if (r.icon != null) { iconCentered('items', r.icon, x, y, 17 * k); return true; }
+  return false;
+}
+// what the gold button says: spec.act, or the key line's word for Enter
+const PM_ACT = { select: 'CHOOSE', confirm: 'CHOOSE', 'go or set': 'GO', 'enter the raid': 'ENTER', 'cook / make': 'MAKE' };
+function pmActOf(spec) {
+  if (spec.act != null) return spec.act; const q = /Enter:? ([a-z][a-z /]*)/.exec(spec.keys == null ? 'Enter select' : spec.keys), s = q ? q[1].trim() : '';
+  return !s || /^(or|close|done|back|read)\b/.test(s) ? '' : PM_ACT[s] || (s.length > 14 ? s.split(' ')[0] : s).toUpperCase();
+}
+function pmGold(b, dim) {   // the one gold button
+  const on = !dim && hovered(b.x, b.y, b.w, b.h), g = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); g.addColorStop(0, dim ? '#5a4a34' : on ? '#ffeaa0' : '#ffd97a'); g.addColorStop(1, dim ? '#43352a' : '#cf8f2e');
+  ctx.fillStyle = dim ? '#2a2018' : '#5a3510'; rrect(ctx, b.x, b.y + 2, b.w, b.h, 4); ctx.fill(); ctx.fillStyle = g; rrect(ctx, b.x, b.y, b.w, b.h, 4); ctx.fill();
+}
+function pmBtn(b) {   // every other button: a thin line around its words
+  ctx.fillStyle = hovered(b.x, b.y, b.w, b.h) ? 'rgba(255,214,120,0.16)' : 'rgba(255,230,170,0.06)'; rrect(ctx, b.x, b.y, b.w, b.h, 4); ctx.fill(); ctx.strokeStyle = 'rgba(217,178,90,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 4); ctx.stroke();
+  textIn(b.w - 10, b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', 8.5);
+}
+// the picked row, large: its picture, its whole name, everything it says, and the button (or what it costs or counts)
+function pmSide(r, act, now, at) {
+  const c = PM.sx + PM.sw / 2, w = PM.sw - 8, B = pmActB; if (at) text(at, c, B.y + B.h + 11, '#b8a888', 7.5); if (!r) return;
+  const pic = r.card || r.draw || r.icon != null, right = r.right ? String(r.right) : ''; let y = 60;
+  ctx.save(); if (r.dim) ctx.globalAlpha = 0.8;
+  if (pic) { const cy = y + 46, g = ctx.createRadialGradient(c, cy, 4, c, cy, 74); g.addColorStop(0, 'rgba(255,214,120,0.17)'); g.addColorStop(1, 'rgba(255,214,120,0)'); ctx.fillStyle = g; ctx.fillRect(c - 76, cy - 76, 152, 152);
+    ctx.save(); ctx.beginPath(); ctx.rect(PM.sx, y - 6, PM.sw, 104); ctx.clip(); pmArt(r, c, cy, 4.2, now); ctx.restore(); y += 108; } else y += 26;
+  wrap(r.name || '', w, 13).slice(0, 3).forEach(l => { text(l, c, y, r.col || '#fff0c0', fitSize(l, w, 13, 8)); y += 16 + bigG() * 2; }); y += 5;
+  if (act && /^(OPEN|ENTER|GO|CLAIM|SET|FIGHT|READ|COOK|START)$/.test(right)) act = right;   // (the row's own word)
+  const word = String(r.more || r.sub || '').trim(), same = act && right.toUpperCase() === act, inB = act && /^(BUY|SELL|REPAIR)/.test(act) && right, tag = right && !same && !inB && !(act && r.dim), foot = B.y - (tag ? 24 : 6), room = foot - y;
+  let sz = 9, L = [], lh = 12;
+  if (word) for (; ; sz -= 0.5) { L = []; word.split(' · ').forEach(q => { if (q.trim()) L.push(...wrap(q.trim(), w, sz)); }); lh = sz + 3.4 + bigG() * 2; if (L.length * lh > room && sz <= 7.5) L = wrap(word, w, sz); if (L.length * lh <= room || sz <= 7) break; }
+  if (L.length * lh > room) { L = L.slice(0, Math.max(1, Math.floor(room / lh))); L[L.length - 1] = pmCut(L[L.length - 1] + ' …', w, sz); }
+  L.forEach(l => { text(l, c, y + 2, '#e8dcc0', sz); y += lh; });
+  const coin = (x, cy, f) => { if (r.coin != null) iconCentered('items', r.coin, x - textW(right, f) - 9, cy, 14); };
+  if (tag) { const f = fitSize(right, w - 20, 11, 7), ic = r.coin != null ? 9 : 0, ty = act ? B.y - 12 : B.y + 10; text(right, c + ic, ty, r.rightCol || '#ffd86a', f); if (ic) coin(c + ic + textW(right, f) / 2, ty, f); }
+  ctx.restore();
+  if (act) { pmGold(B, r.dim); const cy = B.y + B.h / 2 + 0.5;
+    if (r.dim) textIn(B.w - 14, inB && /\d/.test(right) ? `${act}   ${right}` : /^[A-Za-z]/.test(right) && !/\d/.test(right) ? right : act, c, cy, '#d8ccb4', 10);
+    else if (inB) { const f = 10.5, wa = textW(act, f), wr = textW(right, f), ic = r.coin != null ? 16 : 0, all = wa + 12 + ic + wr, x = c - all / 2; text(act, x, cy, '#fff8e0', f, 'left'); text(right, x + all, cy, '#fff8e0', f, 'right'); if (ic) coin(x + all, cy, f); }
+    else textIn(B.w - 14, act, c, cy, '#fff8e0', 11); }
+}
 function panelMenu(m, spec, now) {
-  ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(PM.x, PM.y, PM.w, PM.h, spec.frame);
-  goldText(spec.title, VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
-  if (spec.gold != null) { const gs = `${spec.gold} G`; text(gs, PM.x + PM.w - 16, PM.y + 16, '#ffd23f', 8, 'right'); iconCentered('items', homeIcon(21), PM.x + PM.w - 22 - textW(gs, 8), PM.y + 16, 11); }
-  if (spec.tabs) spec.tabs.forEach((t, i) => {
-    const tw = 70, tx = PM.x + 16 + i * (tw + 6), ty = PM.y + 30, on = i === m.tab;
-    ctx.fillStyle = on ? 'rgba(255,215,120,0.25)' : 'rgba(0,0,0,0.35)'; rrect(ctx, tx, ty, tw, 15, 4); ctx.fill();
-    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 0.8; rrect(ctx, tx + 0.4, ty + 0.4, tw - 0.8, 14.2, 4); ctx.stroke();
-    text(t, tx + tw / 2, ty + 7.8, on ? '#ffe9a8' : '#c9c1a8', 7.5);
-  });
-  const rows = spec.rows, y0 = PM.y + (spec.tabs ? 52 : 34), top = m.scroll || 0;
-  if (!rows.length) text(spec.empty || 'Nothing here.', VW / 2, y0 + 60, '#9a917c', 8.5);
-  for (let k = 0; k < PM.rows; k++) {
-    const i = top + k, r = rows[i]; if (!r) break;
-    const y = y0 + k * PM.rowH, sel = i === m.cur;
-    ctx.fillStyle = sel ? 'rgba(255,215,120,0.18)' : k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, PM.x + 14, y, PM.w - 28, PM.rowH - 3, 4); ctx.fill();
-    if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, PM.x + 14.5, y + 0.5, PM.w - 29, PM.rowH - 4, 4); ctx.stroke(); }
-    const ix = PM.x + 28, iy = y + (PM.rowH - 3) / 2;
-    ctx.save(); if (r.dim) ctx.globalAlpha = 0.7;   // (0.45 was too dark to read)
-    if (r.card) monsterPreview(r.card.sp, ix - 9, iy - 9, 18, 18, r.card.tier, now);
-    else if (r.draw) r.draw(ix, iy);
-    else if (r.icon != null) iconCentered('items', r.icon, ix, iy, 17);
-    textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.name, PM.x + 44, iy - (r.sub ? 4 + bigG() : 0), r.col || '#f4ecd8', 8, 'left');
-    if (r.sub) textIn(PM.w - 72 - (r.right ? textW(r.right, 8) : 0), r.sub, PM.x + 44, iy + 6 + bigG() * 0.7, '#bcae94', 6, 'left');
-    if (r.right) text(r.right, PM.x + PM.w - 22, iy, r.rightCol || '#ffd23f', 8, 'right');
+  const LX = PM.lx, rows = spec.rows, n = rows.length, act = pmActOf(spec), B = (spec.buttons || []).filter(b => b.x > -900), line = (spec.frame && spec.frame.top) || '#c9a85a';
+  zOpen(); PM.of = m; PM.act = n ? act : '';
+  const T = String(spec.title), gs = spec.gold != null ? `${fmtN(spec.gold)} G` : '', ts = fitSize(T, 400 - (gs ? 0 : 0), 19, 10); goldTitle(T, LX + 4 + textW(T, ts) / 2, PM.y + 18, ts, now);
+  ctx.fillStyle = line; ctx.globalAlpha *= 0.8; ctx.fillRect(LX, PM.y + 34, PM.lw, 1); ctx.globalAlpha /= 0.8;
+  text('✕', pmClose.x + 10, pmClose.y + 10.5, hovered(pmClose.x, pmClose.y, pmClose.w, pmClose.h) ? '#ffffff' : '#ffe9a8', 12);
+  if (gs) { text(gs, PM.x + PM.purse, PM.y + 18, '#ffd86a', 10, 'right'); iconCentered('items', homeIcon(21), PM.x + PM.purse - 10 - textW(gs, 10), PM.y + 18, 14); }
+  PM.tabs = [];
+  if (spec.tabs) { let f = 10, gap = 22; const all = () => spec.tabs.reduce((s, t) => s + textW(t, f), 0) + gap * (spec.tabs.length - 1); while (all() > PM.lw - 8 && (f > 7.5 || gap > 9)) { if (gap > 9) gap -= 2; else f -= 0.5; }
+    let x = LX + 4; const y = PM.y + 50; spec.tabs.forEach((t, i) => { const w = textW(t, f), on = i === m.tab, R = { x: x - gap / 2, y: y - 10, w: w + gap, h: 21 }; PM.tabs.push(R); text(t, x, y, on ? '#ffd86a' : hovered(R.x, R.y, R.w, R.h) ? '#ffffff' : '#c8b898', f, 'left'); if (on) { ctx.fillStyle = '#ffd86a'; ctx.fillRect(x, y + 8, w, 1.6); } x += w + gap; }); }
+  const y0 = pmRowY(0, spec.tabs), top = clamp(m.scroll || 0, 0, Math.max(0, n - 1)), listH = PM.rows * PM.rowH;
+  if (!n) { const L = wrap(spec.empty || 'Nothing here.', PM.lw - 30, 11); L.forEach((l, i) => text(l, LX + 12, y0 + 22 + i * 17, '#e0d4bc', 11, 'left')); }
+  const TH = typeof TOUCH !== 'undefined' ? TOUCH : {}; TH.plain = true;   // (a row's words name no keys: 'A gift: …' got a key's outline on a phone, touch.js)
+  try { for (let k = 0; k < PM.rows; k++) {
+    const i = top + k, r = rows[i]; if (!r) break; const y = y0 + k * PM.rowH, sel = i === m.cur, h = PM.rowH - 3, iy = y + h / 2;
+    if (sel) { const g = ctx.createLinearGradient(LX, 0, LX + PM.lw, 0); g.addColorStop(0, 'rgba(255,206,100,0.36)'); g.addColorStop(1, 'rgba(255,206,100,0.05)'); ctx.fillStyle = g; ctx.fillRect(LX, y, PM.lw, h); ctx.fillStyle = '#ffd86a'; ctx.fillRect(LX, y, 3, h); }
+    else if (hovered(LX, y, PM.lw, h)) { ctx.fillStyle = 'rgba(255,214,120,0.08)'; ctx.fillRect(LX, y, PM.lw, h); }
+    ctx.save(); if (r.dim) ctx.globalAlpha = 0.62;
+    const art = pmArt(r, LX + 22, iy, 1.35, now), tx = LX + (art ? 42 : 13), rw = r.right ? Math.min(130, textW(r.right, 10)) + (r.coin != null ? 16 : 0) + 16 : 10, rm = PM.lw - (tx - LX) - rw, f = fitSize(r.name, rm, 10.5, 8.5);
+    text(pmCut(r.name, rm, f), tx, iy + 0.5, r.col || (sel ? '#ffffff' : '#f4e8cc'), f, 'left');
+    if (r.right) textIn(130, r.right, pmRight(), iy + 0.5, r.rightCol || '#ffd86a', 10, 'right'); if (r.right && r.coin != null) iconCentered('items', r.coin, pmRight() - 10 - Math.min(130, textW(r.right, 10)), iy, 13);   // (coin: what it is paid in)
     ctx.restore();
   }
-  if (rows.length > PM.rows) text(`${top + 1}–${Math.min(rows.length, top + PM.rows)} of ${rows.length}`, PM.x + PM.w - 18, PM.y + PM.h - (spec.tabs ? 30 : 57), '#c9c1a8', 6, 'right');
-  (spec.buttons || []).forEach(b => {
-    const hov = mouse.x >= b.x && mouse.x < b.x + b.w && mouse.y >= b.y && mouse.y < b.y + b.h;
-    ctx.fillStyle = hov ? 'rgba(90,50,20,0.95)' : 'rgba(40,24,12,0.9)'; rrect(ctx, b.x, b.y, b.w, b.h, 5); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(b.y, b.h); ctx.lineWidth = 1; rrect(ctx, b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, 5); ctx.stroke();
-    text(b.label, b.x + b.w / 2, b.y + b.h / 2 + 0.4, b.col || '#ffe9a8', 7.5);
-  });
-  // (2026-12-19, tester fixes: a meal's info line, with its buff, ran past both sides of the panel; a line too wide now wraps onto two)
-  if (spec.info) { const L = textW(spec.info, 7) > PM.w - 36 ? wrap(spec.info, PM.w - 36, 7).slice(0, 2) : [spec.info]; L.forEach((ln, i) => text(ln, VW / 2, PM.y + PM.h - (L.length > 1 ? 22 + bigG() * 2.6 : 18) + i * (9 + bigG() * 2.4), '#e8e2cf', 7)); }
-  text(spec.keys || '↑↓ choose · Enter select · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
+  if (n) {
+    if (n > PM.rows) { const sx = LX + PM.lw + 4, h = Math.max(14, listH * PM.rows / n), y = y0 + (listH - h) * Math.min(1, top / Math.max(1, n - PM.rows)); ctx.fillStyle = 'rgba(255,230,170,0.12)'; ctx.fillRect(sx, y0, 2, listH); ctx.fillStyle = '#d9b25a'; ctx.fillRect(sx, y, 2, h); }
+    pmSide(rows[m.cur], act, now, n > PM.rows ? `${(m.cur || 0) + 1} of ${n}` : '');
+  } } finally { TH.plain = false; }
+  B.forEach(pmBtn);
+  // what else there is to say: under the list, at the left
+  if (spec.info) {
+    const ya = y0 + Math.min(PM.rows, Math.max(n, 3)) * PM.rowH + 7, yb = B.length ? Math.min(...B.map(b => b.y)) - 3 : PM.y + PM.h + 2; let sz = 9, L, lh;
+    for (; ; sz -= 0.5) { L = wrap(spec.info, PM.lw - 12, sz); lh = sz + 3.2 + bigG() * 2; if (L.length * lh <= yb - ya || sz <= 7) break; }
+    L.slice(0, Math.max(1, Math.floor((yb - ya) / lh))).forEach((l, i) => text(l, LX + 6, ya + lh / 2 + i * lh, '#cfc0a0', sz, 'left'));
+  }
+  const keys = spec.keys == null ? '↑↓ choose · Enter select · Esc close' : spec.keys; if (!(TH.on && keys.includes(': '))) text(keys, VW / 2, PM.y + PM.h + 14, '#cfc0a0', 7.5);   // (a phone lifts such a line, touch.js: the ✕, a tap and its round buttons do the same)
 }
 // common list navigation (keys + mouse wheel-free scrolling + clicks). Returns { ok, clickedRow }
 function panelNav(m, n, tabs) {
   const k = navInput();
   if (tabs) { if (k.l || hit('KeyQ')) { m.tab = (m.tab + tabs - 1) % tabs; m.cur = 0; m.scroll = 0; m.confirm = null; } if (k.r || hit('KeyE')) { m.tab = (m.tab + 1) % tabs; m.cur = 0; m.scroll = 0; m.confirm = null; }
-    for (let i = 0; i < tabs; i++) if (clicked(PM.x + 16 + i * 76, PM.y + 30, 70, 15)) { m.tab = i; m.cur = 0; m.scroll = 0; m.confirm = null; } }
+    for (let i = 0; i < tabs; i++) if (PM.of === m && PM.tabs[i] && btnHit(PM.tabs[i])) { m.tab = i; m.cur = 0; m.scroll = 0; m.confirm = null; } }
   if (k.u) { m.cur = Math.max(0, m.cur - 1); m.confirm = null; }
   if (k.d) { m.cur = Math.min(Math.max(0, n - 1), m.cur + 1); m.confirm = null; }
   m.cur = clamp(m.cur, 0, Math.max(0, n - 1));
   m.scroll = clamp(m.scroll || 0, Math.max(0, m.cur - PM.rows + 1), m.cur);
-  const y0 = PM.y + (tabs ? 52 : 34);
+  const y0 = pmRowY(0, tabs);
   let row = -1;
-  for (let k2 = 0; k2 < PM.rows; k2++) if (clicked(PM.x + 14, y0 + k2 * PM.rowH, PM.w - 28, PM.rowH - 3)) row = m.scroll + k2;
+  for (let k2 = 0; k2 < PM.rows; k2++) if (clicked(PM.lx, y0 + k2 * PM.rowH, PM.lw, PM.rowH - 3)) row = m.scroll + k2;
   let ok = k.ok;
   if (row >= 0 && row < n) { if (row === m.cur) ok = true; m.cur = row; }
-  return { ok, back: k.back };
+  if (PM.of === m && PM.act && n && btnHit(pmActB)) { mouse.click = false; ok = true; }   // (the gold button is Enter)
+  const shut = clicked(pmClose.x, pmClose.y, pmClose.w, pmClose.h); if (shut) mouse.click = false;
+  return { ok: ok && !shut, back: k.back || shut };
 }
 const btnHit = b => clicked(b.x, b.y, b.w, b.h);
 
@@ -3620,7 +3670,7 @@ function storageRows(pr, tab, q) {
   if (tab === 0) return S.cards.slice().sort((a, b) => b.tier - a.tier).map(c => ({ ref: c, card: c, name: `${cardName(c)}`, sub: `${rankLabel(c)} card${c.fusion ? ' · fusion' : ''}`, right: `${sellCard(c)} G`, col: rankColor(c.tier) }));
   return S.gear.slice().sort((a, b) => b.tier - a.tier || gearScore(b) - gearScore(a)).map(g => ({ ref: g, icon: g.icon, name: g.name, sub: `${SLOT_LABEL[g.slot]} · ${gearLines(g).slice(0, 2).join(' · ')}${isUpgrade(pr, g) ? ' · ▲ upgrade' : ''}`, right: `${sellGear(g)} G`, col: rankColor(g.tier) }));
 }
-const SB = { take: { x: PM.x + 18, y: PM.y + PM.h - 50, w: 110, h: 18, label: 'TAKE / EQUIP (Enter)' }, sell: { x: PM.x + 136, y: PM.y + PM.h - 50, w: 90, h: 18, label: 'SELL (X)' }, all: { x: PM.x + PM.w - 128, y: PM.y + PM.h - 50, w: 110, h: 18, label: 'SELL ALL', col: '#ff9a7a' } };
+const SB = { take: { x: -999, y: 0, w: 0, h: 0 }, sell: { x: PM.bx, y: PM.by, w: 90, h: 18, label: 'SELL (X)' }, all: { x: PM.bx + 98, y: PM.by, w: 130, h: 18, label: 'SELL ALL', col: '#ff9a7a' } };
 function updateStorage(game, m) {
   const pr = game.profile; pr.storage = pr.storage || { cards: [], gear: [] };
   // J5: the FIND bar (cardsearch.js): a click or / starts it; while typing, the letters go to it, not to the keys below
@@ -3684,10 +3734,10 @@ function drawStorage(game, m, now) {
   const all = { ...SB.all, label: m.confirm === 'all' ? `CLICK AGAIN: +${total} G` : 'SELL ALL' };
   panelMenu(m, { title: 'STORAGE', gold: pr.gold || 0, tabs: STORE_TABS.map((t, i) => `${t} (${(i ? (pr.storage || {}).gear : (pr.storage || {}).cards || []).length || 0})`), rows,
     empty: m.findQ ? `No names here have "${m.findQ}" in them.` : m.tab === 0 ? `Cards past your bag's ${CARD_BAG_MAX} wait here (up to ${HOME_STORE_CAP}).` : 'Nothing stored here.',
-    buttons: [{ ...SB.take, label: m.tab === 0 ? 'ADD TO DECK (Enter)' : 'EQUIP (Enter)' }, SB.sell, all],
+    act: m.tab === 0 ? 'ADD TO DECK' : 'EQUIP', buttons: rows.length ? [SB.sell, all] : [],
     keys: m.findOn ? 'Type a name · Backspace: undo a letter · Enter: done · Esc: clear' : '←→ tab · ↑↓ choose · PgUp/PgDn page · Enter take · X sell one · / find · P auto-sell · Esc close' }, now);
   // J5: the FIND chip, right of the tabs (a bar once a search is on)
-  if (typeof findBar === 'function') m.findRect = findBar(m, PM.x + 170, PM.y + 30, PM.w - 186, 15, now, { count: m.findQ || m.findOn ? rows.length : null, chipW: 34 });
+  if (typeof findBar === 'function') m.findRect = findBar(m, PM.lx + 196, PM.y + 41, PM.lw - 196, 16, now, { count: m.findQ || m.findOn ? rows.length : null, chipW: 34 });
 }
 
 // ---------------------------------------------------------------- relic pedestals
@@ -3866,14 +3916,14 @@ function pantryRows(pr, side) {
   const src = side === 0 ? pr.items || {} : pr.pantry || {};
   return Object.keys(ITEMS).filter(id => isFood(id) && src[id] > 0).map(id => ({ id, n: src[id] }));
 }
-const CH = { x: PM.x + 12, y: PM.y + 34, colW: 192, gap: 12, rowH: 19, rows: 8, foot: 14 };
+const CH = { x: PMB.x + 12, y: PMB.y + 34, colW: 192, gap: 12, rowH: 19, rows: 8, foot: 14 };
 const chCol = side => CH.x + side * (CH.colW + CH.gap);
 // a side's whole box (header, rows, foot), its ▲ / ▼ page arrows, and the info strip under both
 const chBox = side => ({ x: chCol(side), y: CH.y - 2, w: CH.colW, h: 16 + CH.rows * CH.rowH + CH.foot });
 const chArrow = (side, dn) => ({ x: chCol(side) + (dn ? CH.colW - 26 : 6), y: CH.y + 15 + CH.rows * CH.rowH, w: 20, h: 11 });
-const CH_INFO = { x: PM.x + 12, y: CH.y + 18 + CH.rows * CH.rowH + CH.foot, w: PM.w - 24, h: 38 };
-const PB = { one: { x: PM.x + 12, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'MOVE 1 (Enter)' }, stack: { x: PM.x + 110, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'MOVE STACK (X)' },
-  all: { x: PM.x + 216, y: PM.y + PM.h - 30, w: 92, h: 18, label: 'STORE ALL ⇢', col: '#8fffb0' }, take: { x: PM.x + 314, y: PM.y + PM.h - 30, w: 94, h: 18, label: '⇠ TAKE ALL', col: '#9fd8ff' } };
+const CH_INFO = { x: PMB.x + 12, y: CH.y + 18 + CH.rows * CH.rowH + CH.foot, w: PMB.w - 24, h: 38 };
+const PB = { one: { x: PMB.x + 12, y: PMB.y + PMB.h - 30, w: 92, h: 18, label: 'MOVE 1 (Enter)' }, stack: { x: PMB.x + 110, y: PMB.y + PMB.h - 30, w: 92, h: 18, label: 'MOVE STACK (X)' },
+  all: { x: PMB.x + 216, y: PMB.y + PMB.h - 30, w: 92, h: 18, label: 'STORE ALL ⇢', col: '#8fffb0' }, take: { x: PMB.x + 314, y: PMB.y + PMB.h - 30, w: 94, h: 18, label: '⇠ TAKE ALL', col: '#9fd8ff' } };
 function pantryMove(pr, id, n, toChest) {
   pr.pantry = pr.pantry || {};
   const from = toChest ? pr.items : pr.pantry, k = Math.min(n, from[id] || 0); if (!k) return 0;
@@ -3936,8 +3986,8 @@ function updatePantry(game, m) {
 function drawPantry(game, m, now) {
   const pr = game.profile, scr = m.scr || [0, 0];
   ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(PM.x, PM.y, PM.w, PM.h);
-  goldText('MY CHEST', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
+  zWindow(PMB.x, PMB.y, PMB.w, PMB.h);
+  goldText('MY CHEST', VW / 2, PMB.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   for (const side of [0, 1]) {
     const x = chCol(side), rows = pantryRows(pr, side), on = m.tab === side, Bx = chBox(side), top = Math.min(scr[side] || 0, Math.max(0, rows.length - CH.rows));
     ctx.fillStyle = on ? 'rgba(255,215,120,0.12)' : 'rgba(0,0,0,0.25)'; rrect(ctx, Bx.x, Bx.y, Bx.w, Bx.h, 5); ctx.fill();
@@ -3981,13 +4031,13 @@ function drawPantry(game, m, now) {
     ctx.strokeStyle = '#c89a4a'; ctx.lineWidth = 0.8; rrect(ctx, B.x + 0.4, B.y + 0.4, B.w - 0.8, B.h - 0.8, 5); ctx.stroke();
     text(B.label, B.x + B.w / 2, B.y + B.h / 2 + 0.5, B.col || '#f4ecd8', 7);
   }
-  text('←→ bag / chest · ↑↓ choose · Enter move one · X the stack · C store crops only · Esc close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
+  text('←→ bag / chest · ↑↓ choose · Enter move one · X the stack · C store crops only · Esc close', VW / 2, PMB.y + PMB.h + 10, '#9a917c', 7);
 }
 
 // ---------------------------------------------------------------- planting
 function plantMenu(i) { return { type: 'plant', plot: i, cur: 0, scroll: 0 }; }
 const seedIds = pr => Object.keys(ITEMS).filter(id => ITEMS[id].kind === 'seed' && itemCount(pr, id) > 0);
-const ROWSEED_B = { x: PM.x + 18, y: PM.y + PM.h - 60, w: PM.w - 36, h: 16 };   // (the seed list's line for the row's own Auto Seed seed)
+const ROWSEED_B = { x: PM.bx, y: PM.by, w: PM.lw, h: 18 };   // (the seed list's line for the row's own Auto Seed seed)
 function updatePlant(game, m) {
   // (2026-12-19, tester) DIG UP: this menu only carries the YES / NO ask (confirmask.js); when it is answered the menu closes
   if (m.dig) {
@@ -4005,7 +4055,7 @@ function updatePlant(game, m) {
     game.save(); return; }
   // (2026-12-20, farm bug check: fertilizer went into every planting with no say) G, or a tap on the line under the list, turns it
   // on or off; off keeps it in the bag (craft.js fertilize). Shown only while you have some, or while it is off.
-  { const Fm = farmer(pr); if (fertShown(pr) && (hit('KeyG') || clicked(PM.x + 18, PM.y + PM.h - 26, PM.w - 36, 16))) { Fm.fertOff = !Fm.fertOff; game.save(); game.toast(Fm.fertOff ? 'Fertilizer OFF: it stays in your bag' : 'Fertilizer ON: each planting uses one', '#b8ff8a'); return; } }
+  { const Fm = farmer(pr); if (fertShown(pr) && (hit('KeyG') || clicked(PM.lx, 156, PM.lw, PM.by - 160) && mouse.y > pmRowY(Math.min(PM.rows, Math.max(3, seedIds(pr).length))))) { Fm.fertOff = !Fm.fertOff; game.save(); game.toast(Fm.fertOff ? 'Fertilizer OFF: it stays in your bag' : 'Fertilizer ON: each planting uses one', '#b8ff8a'); return; } }
   if (!nav.ok || !list[m.cur]) return;
   const id = list[m.cur]; addItem(pr, id, -1);
   const fresh = farmOf(pr)[m.plot] = { tilled: true, crop: ITEMS[id].crop, grown: 0, t: Date.now(), wet: 0 }; game.closeMenu();
@@ -4397,7 +4447,7 @@ function cstInfo(pr, side, st) {
 function cstDraw(game, m, now) {
   const pr = game.profile, S = cstState(m), St = cstStore(pr), q = S.q, L = [cstStacks(pr, 0, q), cstStacks(pr, 1, q)], C = CST.cols, R = CST.rows, W = CST.win;
   ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(W.x, W.y, W.w, W.h);
+  zOpen(true);
   goldText('STORAGE', VW / 2, W.y + 15, 13, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   { const gs = `${pr.gold || 0} G`; text(gs, W.x + W.w - 16, W.y + 15, '#ffd23f', 8, 'right'); iconCentered('items', homeIcon(21), W.x + W.w - 22 - textW(gs, 8), W.y + 15, 11); }
   // the CARDS / GEAR tabs
@@ -4635,7 +4685,7 @@ function updateShop(game, m) {
 function drawShop(game, m, now) {
   const pr = game.profile, smith = m.role in GEAR_SHOPS, town = OUTPOSTS[townHere(game)];
   const title = { shop_gear: 'SMITHY · WEAPONS & ARMOUR', shop_weapon: `WEAPONSMITH · ${town ? town.name.toUpperCase() : ''}`, shop_armor: `ARMORER · ${town ? town.name.toUpperCase() : ''}` }[m.role] || 'GENERAL STORE';
-  panelMenu(m, { title, gold: pr.gold || 0, tabs: smith ? [...SHOP_TABS, 'REPAIR'] : SHOP_TABS, rows: shopRows(game, m),
+  panelMenu(m, { title, act: ['BUY', 'SELL', 'REPAIR'][m.tab] || 'BUY', gold: pr.gold || 0, tabs: smith ? [...SHOP_TABS, 'REPAIR'] : SHOP_TABS, rows: shopRows(game, m),
     empty: m.tab === 0 ? 'Sold out — new stock arrives every hour.' : m.tab === 2 ? 'Everything you carry is in good repair.' : smith ? 'No gear in your storage to sell.' : 'Nothing in your bag to sell.',
     info: m.tab === 0 && smith ? (m.role === 'shop_gear' ? 'New stock every hour · ranks follow your level' : `New stock every hour · rank ${RANKS[TOWN_FLOOR[townHere(game)] || 0]} or better here`) : '', keys: smith ? '←→ buy / sell / repair · ↑↓ choose · Enter confirm · Esc close' : m.tab === 1 ? '←→ buy / sell · ↑↓ choose · Enter sell one · R sell the stack · Esc close' : '←→ buy / sell · ↑↓ choose · Enter confirm · Esc close' }, now);
 }
@@ -4854,6 +4904,9 @@ const towerKindKey = f => TOWER_TURNS[(f - 1 - Math.floor((f - 1) / TOWER.boss))
 const towerKind = f => { const Rf = window.GAME && GAME.world && GAME.world.rift; return (Rf && Rf.tower && Rf.floor === f && TOWER_KINDS[Rf.kd]) || TOWER_KINDS[towerKindKey(f)]; };
 const TOWER = { base: 10, perFloors: 0.75, maxMon: 24, alive: 13, alivePhone: 10, clearG: 40, elite: { hp: 2.2, atk: 1.25, scale: 1.28 }, hpStep: 0.15, atkStep: 0.08, boss: 5, bossHp: 6, bossScale: 1.8, gap: 1800, heal: 0.3, spawnMs: 260, tint: '#4a2a90', col: '#c8a0ff', seasonPts: 5, pill: { x: 6, y: VH - 94, w: 74, h: 14 } };
 const towerOf = pr => pr.tower || (pr.tower = { best: 0 });
+// (2026-12-31: no going back down, but a hero who has Regressed since their best was made is weak again: the floor their dummy test finds is
+// offered then, for shards; its PERMANENT stats were won already. rg: how many Regressions they had when the best was made)
+const towerWeak = pr => { const T2 = towerOf(pr), n = (pr.regress && pr.regress.n) || 0; if (T2.rg == null) T2.rg = n; return n > T2.rg; };
 const towerZone = f => Math.floor((f - 1) / 8) % ZONES.length;   // (past the last land the climb goes round again; the desert for ever before, 2026-12-28)
 const towerRank = f => Math.min(9, Math.floor((f - 1) / 4));
 const towerBoss = f => f % TOWER.boss === 0;
@@ -4862,7 +4915,7 @@ const towerTop = pr => (typeof abSeasonBest === 'function' ? abSeasonBest(pr) : 
 const towerCheckpoint = pr => Math.min(9996, Math.floor(towerTop(pr) / TOWER.boss) * TOWER.boss + 1);   // (floor 10,000 is the top: abyss.js AB.top)
 function towerMenu() { return { type: 'tower', cur: 0, scroll: 0 }; }
 function towerRows(pr) {
-  const best = towerOf(pr).best, cp = towerCheckpoint(pr), rows = [{ floor: 1, icon: ITEM2_BASE + 1026, name: 'Enter at Floor 1', sub: 'Choose your paths to the top · every fifth floor is a boss', right: 'GO', rightCol: '#8fffb0' }];
+  const best = towerOf(pr).best, cp = towerCheckpoint(pr), rows = cp > 1 ? [] : [{ floor: 1, icon: ITEM2_BASE + 1026, name: 'Enter at Floor 1', sub: 'Choose your paths to the top · every fifth floor is a boss', right: 'GO', rightCol: '#8fffb0' }];   // (2026-12-31, the user: "you cant go back in the tower: example, made to 1000 floor and start back to 1 for more stat points etc i want to prevent that")
   if (cp > 1) rows.unshift({ floor: cp, icon: ITEM2_BASE + 1042, name: `Enter at Floor ${cp}`, sub: `Your checkpoint · your best is Floor ${towerTop(pr)}`, right: 'GO', rightCol: '#ffd27a' });
   if ((abOf(pr).merch || 0) > 0) rows.push({ merch: abOf(pr).merch, icon: goldIcon('jewel'), name: 'Visit the merchant floor', sub: `Gold level cards and the Goldspark set · ${abOf(pr).jw} Abyssal Jewel${abOf(pr).jw === 1 ? '' : 's'}`, right: 'GO', rightCol: '#e0c8ff' });
   if (typeof abBoardMenu === 'function') rows.push({ board: true, icon: ITEM2_BASE + 1032, name: `Season board · ${abSeasonName()}`, sub: `Your best this season: Floor ${towerTop(pr)} · of all time: Floor ${best}`, right: 'LOOK', rightCol: '#ffd27a' });
@@ -4949,7 +5002,7 @@ function updateTower(game, w, dt) {
     if (Rf.gap <= 0) abOpen(game, w);   // (the gates open: abyss.js)
     return;
   }
-  const f = Rf.floor, B = towerBoss(f) && !apInRoom(w), K = apKindNow(w, towerKind(f)), alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length;
+  const f = Rf.floor, B = towerBoss(f) && !apInRoom(w), K = apKindNow(w, towerKind(f)), alive = w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead && !rdWait(a)).length;   // (rdWait: a pack on the road that hasn't seen you, towerroad.js)
   if (Rf.total == null) { Rf.total = Rf.left; Rf.wave = 0; Rf.waveLeft = 0; Rf.waves = B ? 2 : K.waves || (f < 6 ? 2 : 3); }
   // the next wave: once two or fewer are left of the last one; a boss floor's second when the Warden is at half health
   const bosses = B ? w.actors.filter(a => a.kind === 'monster' && a.boss && !a.dead) : [], next = Rf.wave === 0 || (B ? Rf.bossOut && bosses.every(b => b.hp < b.maxHp * 0.5) : alive <= 2);
@@ -4959,10 +5012,10 @@ function updateTower(game, w, dt) {
   }
   const cap = (typeof TOUCH !== 'undefined' && TOUCH.on ? TOWER.alivePhone : TOWER.alive) + apSwarm(w);
   if (Rf.waveLeft > 0 && (Rf.spawnT -= dt) <= 0 && alive < cap) { Rf.spawnT = K.ms && !B ? K.ms : TOWER.spawnMs; if (towerSpawn(w)) { Rf.left--; Rf.waveLeft--; } return; }
-  if (Rf.left <= 0 && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead)) { if (apWon(game, w)) return; towerCleared(game, w); Rf.gap = TOWER.gap; }
+  if (Rf.left <= 0 && !w.actors.some(a => a.kind === 'monster' && !a.ally && !a.dead && !rdWait(a))) { if (apWon(game, w)) return; towerCleared(game, w); Rf.gap = TOWER.gap; }
 }
 function drawTowerOverlay(w, now) {
-  const Rf = w.rift, alive = Rf.left + w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead).length, C = TOWER.col, ph = typeof TOUCH !== 'undefined' && TOUCH.on, H = ph ? 66 : 82;   // (narrower on a phone: its two menu buttons stand beside it)
+  const Rf = w.rift, alive = Rf.left + w.actors.filter(a => a.kind === 'monster' && !a.ally && !a.dead && !rdWait(a)).length, C = TOWER.col, ph = typeof TOUCH !== 'undefined' && TOUCH.on, H = ph ? 66 : 82;   // (narrower on a phone: its two menu buttons stand beside it)
   ctx.fillStyle = 'rgba(30,20,13,0.75)'; rrect(ctx, VW / 2 - H, 8, H * 2, 34, 8); ctx.fill();
   ctx.strokeStyle = C; ctx.lineWidth = 1; rrect(ctx, VW / 2 - H + 0.5, 8.5, H * 2 - 1, 33, 8); ctx.stroke();
   { const tt = Rf.m ? 'REST' : towerBoss(Rf.floor) ? 'BOSS' : towerTitle(Rf), full = 'ABYSS TOWER · ' + tt; text(textW(full, 7) < H * 2 - 8 ? full : tt, VW / 2, 16, '#e0d0ff', 7); }

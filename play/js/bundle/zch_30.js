@@ -1363,12 +1363,11 @@ const diaryBtn = () => ({ x: 112 - 50, y: 303, w: 100, h: 12 });   // (under the
 // the diary page itself (pr: whose diary; opt.y: its top, opt.head: a line under the heading, opt.keys: its key line)
 function diaryDraw(game, m, D, pr, now, opt = {}) {
     const n = Math.min(D.length, DIARY.rows), head = opt.head ? 14 : 0, W = DIARY.W, H = 50 + head + Math.max(1, n) * DIARY.rowH, x = VW / 2 - W / 2, y = opt.y != null ? opt.y : VH / 2 - H / 2;
-    ctx.fillStyle = 'rgba(6,4,14,0.65)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = 'rgba(16,10,24,0.97)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText(`${((pr.look && pr.look.name) || 'HERO').toUpperCase()}'S DIARY`, VW / 2, y + 14, 10, { spacing: 2 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle(`${((pr.look && pr.look.name) || 'HERO').toUpperCase()}'S DIARY`, VW / 2, y + 12, 15, now);
     if (head) text(opt.head, VW / 2, y + 28, '#ffd0e8', 7.5);
-    if (!D.length) text('No pages yet: a page is written each time a night of play ends', VW / 2, y + 44 + head, '#d0c8dc', 7.5);
+    if (!D.length) text('No pages yet: a page is written each time a night of play ends', VW / 2, y + 44 + head, '#e0d4bc', 7.5);
     D.slice(m.dtop, m.dtop + n).forEach((e, i) => {
       const ry = y + 34 + head + i * DIARY.rowH, d = new Date(e.at), ph = diaryPhotos(m, D, m.dtop + i);
       if (ph.length && typeof albumImg === 'function') {   // (the session's first photo, small, at the row's end)
@@ -1690,7 +1689,7 @@ function pauseRowAdd(row, where) {
 // I4 (batch 5, 2026-11-27): this list is now the Journal's first tab, OVERVIEW (journalhub.js draws the tab bar over it).
 // Rows are 30 px apart and scroll past JNL_ROWS, so more rows fit (jnlAddRow below).
 const JNL_ROWS = 9, JNL_TOP = 54;
-const journalBtn = i => ({ x: VW / 2 - 140, y: JNL_TOP + i * 30, w: 280, h: 26 });
+const journalBtn = i => ({ x: VW / 2 - 172, y: JNL_TOP + i * 30, w: 344, h: 26 });
 // jnlAddRow(row): another file adds an OVERVIEW row (an explainer, a record page). row = { id, title, sub, col, open(game, m) }:
 // open runs when the row is picked (it may set m.view to its own page, or open a menu). The row goes before GUIDE, which stays
 // last; an id already there is not added twice. Returns the row's place.
@@ -1736,19 +1735,18 @@ function journalOpen(game, m, id) {
   drawPause = (game, m, now) => {
     dp(game, m, now);
     if (m.view !== 'journal') return;
-    const n = JOURNAL.length, vis = Math.min(n, JNL_ROWS), top = m.jtop || 0, W = 320, x = VW / 2 - W / 2, y = 24, H = JNL_TOP - y + vis * 30 + 18;
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('JOURNAL', VW / 2, y + 15, 12, { spacing: 3 });
+    const n = JOURNAL.length, vis = Math.min(n, JNL_ROWS), top = m.jtop || 0, W = 372, x = VW / 2 - W / 2, y = 24, H = JNL_TOP - y + vis * 30 + 18;
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('JOURNAL', VW / 2, y + 14, 16, now);
     for (let v = 0; v < vis; v++) {
       const i = top + v, o = JOURNAL[i]; if (!o) break;
       const B = journalBtn(v), sel = i === (m.jcur || 0);
-      ctx.save(); if (sel) { ctx.shadowColor = o.col; ctx.shadowBlur = 8 * RES; }
-      panel(B.x, B.y, B.w, B.h, sel ? o.col : 'rgba(201,168,90,0.55)', sel ? 'rgba(62,41,26,0.95)' : 'rgba(30,20,13,0.9)'); ctx.restore();
-      if (sel) { ctx.fillStyle = o.col; ctx.fillRect(B.x + 1, B.y + 1, 3, B.h - 2); }
-      text(o.title, B.x + 14, B.y + 9, sel ? o.col : '#e8e2cf', 9, 'left');
-      text(o.sub, B.x + 14, B.y + 19, '#d0c8dc', 7, 'left');
+      // (the open look, home.js panelMenu: one line a row; the picked row says what it holds)
+      if (sel) { const g = ctx.createLinearGradient(B.x, 0, B.x + B.w, 0); g.addColorStop(0, 'rgba(255,206,100,0.36)'); g.addColorStop(1, 'rgba(255,206,100,0.05)'); ctx.fillStyle = g; ctx.fillRect(B.x, B.y, B.w, B.h); ctx.fillStyle = '#ffd86a'; ctx.fillRect(B.x, B.y, 3, B.h); }
+      else if (hovered(B.x, B.y, B.w, B.h)) { ctx.fillStyle = 'rgba(255,214,120,0.08)'; ctx.fillRect(B.x, B.y, B.w, B.h); }
+      text(o.title, B.x + 14, B.y + (sel ? 9 : B.h / 2 + 0.5), sel ? '#ffffff' : '#f0e4c8', 10.5, 'left');
+      if (sel) text(pmCut(o.sub, B.w - 24, 7.5), B.x + 14, B.y + 20, '#ecdcb8', 7.5, 'left');
     }
     if (n > vis) text(`${top + 1}–${top + vis} of ${n}`, x + W - 12, y + 15, '#b8ae96', 7, 'right');
     text('↑↓ choose · Enter: open · Q / E: Journal tabs · Esc: back', VW / 2, y + H - 8, '#b8ae96', 7);
@@ -2090,8 +2088,8 @@ function soulAltarCard(pr, t) {
 }
 const soulAltarMenu = () => ({ type: 'soulaltar', cur: 0 });
 // (2026-12-30: thirteen cards in one row left 25 px each and their names ran into each other: two rows now, each name with its own room)
-const SALT_PER = () => Math.ceil(SALT.order.length / 2), SALT_PITCH = () => (PM.w - 20) / SALT_PER();
-const SALT_BOX = i => { const n = SALT.order.length, per = SALT_PER(), r = Math.floor(i / per), row = r ? n - per : per, p = SALT_PITCH(); return { x: VW / 2 + (i % per - (row - 1) / 2) * p - 17, y: PM.y + 38 + r * 76, w: 34, h: 53 }; };
+const SALT_PER = () => Math.ceil(SALT.order.length / 2), SALT_PITCH = () => (PMB.w - 20) / SALT_PER();
+const SALT_BOX = i => { const n = SALT.order.length, per = SALT_PER(), r = Math.floor(i / per), row = r ? n - per : per, p = SALT_PITCH(); return { x: VW / 2 + (i % per - (row - 1) / 2) * p - 17, y: PMB.y + 38 + r * 76, w: 34, h: 53 }; };
 function updateSoulAltar(game, m) {
   const k = navInput();
   // I2 (batch 5): Esc goes back where the altar was opened from: the ∞ LEVEL tab (m.back), the shrine in town (m.shrine), or the Herald
@@ -2108,9 +2106,9 @@ function updateSoulAltar(game, m) {
     game.toast('The fragments fold together into a card that has no rank: the FALLEN GODDESS', SALT.col); game.save();
   }
 }
-const SALT_FORGE = { x: VW / 2 - 60, y: PM.y + 250, w: 120, h: 20 };
+const SALT_FORGE = { x: VW / 2 - 60, y: PMB.y + 250, w: 120, h: 20 };
 // I2: the link to the ∞ LEVEL tab, where a level card that is yours is shown (its numbers, slot, sale and the Heart's web)
-const SALT_LINK = { x: VW / 2 - 80, y: PM.y + 250, w: 160, h: 20 };
+const SALT_LINK = { x: VW / 2 - 80, y: PMB.y + 250, w: 160, h: 20 };
 function saltOpenLevel(game, m, t) {
   const L = levelCardsMenu(), i = lvcRows(game.profile).findIndex(r => r.th === t && r.c); if (i >= 0) L.cur = i;
   L.zBack = { ...m }; HS_VIEW = null; game.closeMenu(); game.openMenu(L);
@@ -2118,10 +2116,10 @@ function saltOpenLevel(game, m, t) {
 function drawSoulAltar(game, m, now) {
   const pr = game.profile, P = soulAltarPaths(pr);
   ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(PM.x, PM.y, PM.w, PM.h);
-  goldText('SOUL ALTAR', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(200,170,255,0.5)' });
+  zWindow(PMB.x, PMB.y, PMB.w, PMB.h);
+  goldText('SOUL ALTAR', VW / 2, PMB.y + 16, 14, { spacing: 2, glow: 'rgba(200,170,255,0.5)' });
   const got = SALT.order.filter(t => hsOwned(pr, t)).length;
-  text(`Level cards: ${got} / ${SALT.order.length}`, VW / 2, PM.y + 29, '#d8c8ff', 7);
+  text(`Level cards: ${got} / ${SALT.order.length}`, VW / 2, PMB.y + 29, '#d8c8ff', 7);
   SALT.order.forEach((t, i) => {
     const B = SALT_BOX(i), A = soulAltarCard(pr, t), p = P[t], sel = i === m.cur;
     if (sel) { ctx.fillStyle = 'rgba(200,170,255,0.14)'; { const p = SALT_PITCH(); rrect(ctx, B.x + 17 - p / 2, B.y - 3, p, B.h + 23, 4); } ctx.fill(); ctx.strokeStyle = SALT.col; ctx.lineWidth = 1; ctx.stroke(); }
@@ -2154,14 +2152,14 @@ function drawSoulAltar(game, m, now) {
     ctx.fillStyle = A.own ? '#ffd860' : p.fill ? '#ffe9a8' : SALT.col; rrect(ctx, bx, by, Math.max(2, bw * clamp(p.f, 0, 1)), 4, 2); ctx.fill();
   });
   // the chosen card's path, under the cards
-  const t = SALT.order[m.cur], p = P[t], own = hsOwned(pr, t), y = PM.y + 222;
+  const t = SALT.order[m.cur], p = P[t], own = hsOwned(pr, t), y = PMB.y + 222;
   const how = p.open || own ? p.how : p.hint, A0 = soulAltarCard(pr, t);
   goldText(own || p.open ? hsName(A0.c) : '? ? ?', VW / 2, y - 26, 10, { spacing: 1 });
   text(own ? 'Yours: its level, slot and numbers are on the ∞ LEVEL tab' : p.line, VW / 2, y - 13, own ? '#ffe9a8' : '#d8c8ff', 7);
-  textIn(PM.w - 28, how, VW / 2, y, '#f4ecd8', 7);
+  textIn(PMB.w - 28, how, VW / 2, y, '#f4ecd8', 7);
   if (p.open || own) {
     const parts = p.steps.map(([d, s]) => `${d ? '✓' : '○'} ${s}`), str = parts.join('   ');
-    textIn(PM.w - 28, str, VW / 2, y + 14, own ? '#ffe9a8' : '#d8c8ff', 7);
+    textIn(PMB.w - 28, str, VW / 2, y + 14, own ? '#ffe9a8' : '#d8c8ff', 7);
   }
   if (typeof lvMailState === 'function' && !(t === 'dark' && p.ready)) { const ms = lvMailState(pr, t); text(`✉ ${ms.line}`, VW / 2, y + 27, ms.k === 'waiting' ? '#ffd27a' : ms.k === 'got' ? '#9ff0d0' : '#9a8fb0', 7); }   // (the level-card letter checklist, lvmail.js)
   if (t === 'dark' && p.ready) { const F = SALT_FORGE, hov = mouse.x >= F.x && mouse.x < F.x + F.w && mouse.y >= F.y && mouse.y < F.y + F.h, pulse = 0.5 + 0.5 * Math.sin(now / 400);
@@ -2172,9 +2170,9 @@ function drawSoulAltar(game, m, now) {
     ctx.fillStyle = hov ? 'rgba(90,60,140,0.95)' : 'rgba(46,30,80,0.92)'; rrect(ctx, L.x, L.y, L.w, L.h, 5); ctx.fill();
     ctx.strokeStyle = 'rgba(214,190,255,0.8)'; ctx.lineWidth = 1; rrect(ctx, L.x + 0.5, L.y + 0.5, L.w - 1, L.h - 1, 5); ctx.stroke();
     text('Open on the ∞ LEVEL tab  (Enter)', L.x + L.w / 2, L.y + L.h / 2 + 0.4, '#f0e6ff', 7.5); }
-  else if (!(t === 'dark' && p.ready)) text('Each level card is one of a kind: one of each per hunter', VW / 2, PM.y + PM.h - 18, '#e8e2cf', 7);
+  else if (!(t === 'dark' && p.ready)) text('Each level card is one of a kind: one of each per hunter', VW / 2, PMB.y + PMB.h - 18, '#e8e2cf', 7);
   const esc = m.back ? 'Esc: back to ∞ LEVEL' : m.shrine ? 'Esc: close' : 'Esc: back to the board';
-  text(t === 'dark' && p.ready ? `←→ choose · Enter: forge · ${esc}` : own ? `←→ choose · Enter: open on ∞ LEVEL · ${esc}` : `←→ choose · ${esc}`, VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
+  text(t === 'dark' && p.ready ? `←→ choose · Enter: forge · ${esc}` : own ? `←→ choose · Enter: open on ∞ LEVEL · ${esc}` : `←→ choose · ${esc}`, VW / 2, PMB.y + PMB.h + 10, '#9a917c', 7);
 }
 // the Herald's board: the altar's row, after the shop
 { const base = raidRows; raidRows = game => {

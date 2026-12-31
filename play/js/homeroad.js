@@ -156,7 +156,7 @@ updateTravel = (game, m) => {
 drawTravel = (game, m, now) => {
   const rows = roadRows(game); if (m.cur < 0 || m.here === undefined) roadStart(game, m, rows);
   ctx.fillStyle = 'rgba(14,8,4,0.7)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(TRAVELW.x, TRAVELW.y, TRAVELW.w, TRAVELW.h);
+  zOpen(true);
   goldText('TRAVEL', VW / 2, TRAVELW.y + 17, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   text('Open this at any waystone. Touch a new waystone once to add it.', VW / 2, TRAVELW.y + 31, '#d8cfb8', 7);   // (2026-12-21)
   const lx = TRAVELW.x + 14, lw = TRAVELW.listW - 8;

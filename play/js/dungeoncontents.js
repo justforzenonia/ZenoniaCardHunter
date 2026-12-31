@@ -417,28 +417,27 @@ if (DCON_TALE_ON && typeof JOURNAL !== 'undefined') JOURNAL.splice(3, 0, { id: '
   const dp = drawPause;
   drawPause = (game, m, now) => {
     if (m.view !== 'tales') return dp(game, m, now);
-    dp(game, { ...m, view: 'journal' }, now);
+    dp(game, { ...m, view: null }, now);
     const pr = game.profile || {}, got = list(pr), H = 46 + 5 * row + 80, x = VW / 2 - W / 2, y = Math.max(12, VH / 2 - H / 2);
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('CAVE TALES', VW / 2, y + 16, 12, { spacing: 3 });
-    text(`${got.length} of 15 read · the old tablets stand in the rare dungeon caves`, VW / 2, y + 32, '#d8d0e8', 7.5);
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('CAVE TALES', VW / 2, y + 16, 14, now);
+    text(`${got.length} of 15 read · the old tablets stand in the rare dungeon caves`, VW / 2, y + 32, '#e0d4bc', 7.5);
     const sel = got[Math.min(m.tsel || 0, got.length - 1)];
     let ry = y + 46;
     for (const z of [0, 1, 2, 3, 4]) {
-      ctx.fillStyle = 'rgba(40,28,52,0.75)'; rrect(ctx, x + 10, ry, W - 20, row - 4, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.26)'; rrect(ctx, x + 10, ry, W - 20, row - 4, 4); ctx.fill();
       text(ZONES[z].name, x + 18, ry + 7, '#ffe08a', 7.5, 'left');
       // (the land's three tales side by side under its name)
       DCON_TALES[z].forEach((q, k) => {
         const read = pr.dconTales && pr.dconTales[z + ':' + k], on = sel && sel.z === z && sel.k === k;
-        text(read ? `${on ? '▸ ' : ''}${q.t}` : 'an unread tablet', x + 18 + k * (W - 36) / 3, ry + 18, on ? '#ffffff' : read ? '#ffe9a8' : '#8a8298', 7, 'left');
+        text(read ? `${on ? '▸ ' : ''}${q.t}` : 'an unread tablet', x + 18 + k * (W - 36) / 3, ry + 18, on ? '#ffffff' : read ? '#ffe9a8' : '#b0a488', 7, 'left');
       });
       ry += row;
     }
-    ctx.fillStyle = 'rgba(24,16,34,0.9)'; rrect(ctx, x + 10, ry, W - 20, 56, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.26)'; rrect(ctx, x + 10, ry, W - 20, 56, 4); ctx.fill();
     if (sel) wrap(sel.q.s, W - 40, 7).slice(0, 5).forEach((l, i) => text(l, x + 20, ry + 9 + i * 10, '#f0e8d8', 7, 'left'));
-    else text('Read a tablet in a dungeon cave and its tale is kept here', VW / 2, ry + 26, '#a8a0b8', 7);
+    else text('Read a tablet in a dungeon cave and its tale is kept here', VW / 2, ry + 26, '#c8bca0', 7);
     text('Up / Down: pick a tale · Esc: back', VW / 2, y + H - 9, '#b8ae96', 7);
   };
 }

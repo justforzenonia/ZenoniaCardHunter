@@ -99,7 +99,7 @@ function visWildTick(game, dt) {
 
 // ---------------------------------------------------------------- THE WANDER SCREEN: tabs WANDER, VISITOR BOOK, STAMPS
 function wanderMenu(tab = 0) { return { type: 'wander', tab, cur: 0, scroll: 0, t: 0 }; }
-const VIS_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const VIS_CLOSE = { x: -999, y: 0, w: 0, h: 0 };
 const visIcon = (n, dy = 0) => (x, y) => iconCentered('items', homeIcon(n), x, y + dy, 17);
 // (2026-12-31, the user: "i hate these icons": the pictures of the WANDER, TOGETHER and VISIT pages, tools/build_together_icons.py)
 const VIC = { planet: visIcon(66), boss: visIcon(15), hunter: visIcon(16), sword: visIcon(19), cup: visIcon(59), gifts: visIcon(60), glass: visIcon(61), open: visIcon(62), shut: visIcon(63), face: visIcon(64), block: visIcon(65), go: visIcon(57), map: visIcon(58), flower: visIcon(17), meal: visIcon(12), note: (x, y) => crLetter(x, y, 1.5) };

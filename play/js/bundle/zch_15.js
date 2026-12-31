@@ -401,7 +401,7 @@ function updateTitlesMenu(game, m) {
 function drawTitlesMenu(game, m, now) {
   const pr = game.profile, got = pr.titles || {}, n = TITLE_LIST.length;
   ctx.fillStyle = 'rgba(6,4,14,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(TM.x, TM.y, TM.w, TM.h);
+  zOpen(true);
   goldText('TITLES', VW / 2, TM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   text(`${Object.keys(got).length} / ${n} earned  ·  the harder a title is to earn, the grander it looks`, VW / 2, TM.y + 32, '#c9c1a8', 6.5);
   for (let i = m.scroll; i < Math.min(n, m.scroll + TM.rows); i++) {
@@ -892,7 +892,7 @@ function updateBuyHome(game, m) {
 }
 function drawBuyHome(game, m, now) {
   const O = OUTPOSTS[m.town];
-  panelMenu(m, { title: `HOUSE FOR SALE · ${O.name.toUpperCase()}`, rows: buyHomeRows(game, m), info: O.sub, keys: '↑↓ choose · Enter · Esc: close' }, now);
+  panelMenu(m, { title: `HOUSE FOR SALE · ${O.name.toUpperCase()}`, rows: buyHomeRows(game, m), act: 'CHOOSE', info: O.sub, keys: '↑↓ choose · Enter · Esc: close' }, now);
 }
 
 // ---- the home point: the house you wake in and teleport to (pr.homePoint = an outpost's index; none = Hearthvale)
@@ -932,7 +932,7 @@ function updateHomePoint(game, m) {
 }
 function drawHomePoint(game, m, now) {
   // (2026-12-21: the home point explained, and the key hint on a dark pill: it sat bare under the window, over the skill bar)
-  panelMenu(m, { title: 'HOME', rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}. You wake there, and GO HOME takes you there`, keys: ' ' }, now);
+  panelMenu(m, { title: 'HOME', act: ((homeMenuRows(game)[m.cur] || {}).right === 'GO' ? 'GO' : 'CHOOSE'), rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}. You wake there, and GO HOME takes you there`, keys: ' ' }, now);
   keyHints('↑↓: choose · Enter: go or set · Esc: close', PM.y + PM.h + 10);
 }
 
@@ -1685,6 +1685,15 @@ function kDivider(cx, y, half, top, bot) {   // a pair of fading ornaments reach
 }
 // every game window: the Kenney frame, gold unless a screen asks for its own colours
 function zWindow(x, y, w, h, opt) { kFrame(x, y, w, h, opt); }
+// THE OPEN LOOK (2026-12-31, the user's pick C): no frame, the game goes dark behind the whole page. zOpen: home.js panelMenu, the tower's pages.
+// zPage: a page in the middle of the screen (settings, the journal, the diary, caves …). zCard: a small card over the game keeps the window's frame.
+function zOpen(mid) {
+  const g = ctx.createLinearGradient(0, 0, VW, 0); if (mid) { g.addColorStop(0, 'rgba(22,13,7,0.8)'); g.addColorStop(0.28, 'rgba(22,13,7,0.96)'); g.addColorStop(0.72, 'rgba(22,13,7,0.96)'); g.addColorStop(1, 'rgba(22,13,7,0.8)'); }
+  else { g.addColorStop(0, 'rgba(22,13,7,0.97)'); g.addColorStop(0.58, 'rgba(22,13,7,0.94)'); g.addColorStop(1, 'rgba(22,13,7,0.89)'); }
+  ctx.fillStyle = g; ctx.fillRect(-VW, -VH, VW * 3, VH * 3);
+}
+function zPage() { zOpen(true); }
+function zCard(x, y, w, h) { const y0 = Math.max(2, y - 6), y1 = Math.min(VH - 2, y + h + 6); zWindow(x - 8, y0, w + 16, y1 - y0); }
 // the HUD's art: 'Tiny RPG - Mana Soul GUI' by tiopalada (CC0). hudNine: a 96x96 sheet cut 3x3 at scale k; hudBar: a bar
 // frame stretched sideways, its ends kept whole.
 function hudNine(src, x, y, w, h, k) {

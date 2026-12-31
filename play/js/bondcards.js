@@ -9,7 +9,7 @@ const bondParty = (w, a) => w.actors.filter(q => !q.dead && (q === a.owner || (q
 const bondHit = (w, a, m, k, el) => dealDamage(w, a, m, { base: a.atk * k, spell: true, el: el || 'holy' });
 function bondBuff(q, id, key, val, ms, label, col) {
   if (!q.passives) return; q.sup = (q.sup || []).filter(b => { if (b.id !== id) return true; q.passives[b.k] -= b.v; return false; });
-  const add = Math.min(val, Math.max(0, PASSIVES[key].cap - (q.passives[key] || 0))); q.passives[key] = (q.passives[key] || 0) + add; q.sup.push({ id, k: key, v: add, t: ms, max: ms, label, stat: `+${Math.round(add)}%`, col });
+  const add = val; q.passives[key] = (q.passives[key] || 0) + add; q.sup.push({ id, k: key, v: add, t: ms, max: ms, label, stat: `+${Math.round(add)}%`, col });
 }
 // what a card does: when: does the fight call for it; run: do it. pow grows with the card's level and rank
 const BOND_MAIN = [

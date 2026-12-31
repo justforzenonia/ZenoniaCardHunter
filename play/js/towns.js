@@ -30,7 +30,7 @@ function updateBuyHome(game, m) {
 }
 function drawBuyHome(game, m, now) {
   const O = OUTPOSTS[m.town];
-  panelMenu(m, { title: `HOUSE FOR SALE · ${O.name.toUpperCase()}`, rows: buyHomeRows(game, m), info: O.sub, keys: '↑↓ choose · Enter · Esc: close' }, now);
+  panelMenu(m, { title: `HOUSE FOR SALE · ${O.name.toUpperCase()}`, rows: buyHomeRows(game, m), act: 'CHOOSE', info: O.sub, keys: '↑↓ choose · Enter · Esc: close' }, now);
 }
 
 // ---- the home point: the house you wake in and teleport to (pr.homePoint = an outpost's index; none = Hearthvale)
@@ -70,6 +70,6 @@ function updateHomePoint(game, m) {
 }
 function drawHomePoint(game, m, now) {
   // (2026-12-21: the home point explained, and the key hint on a dark pill: it sat bare under the window, over the skill bar)
-  panelMenu(m, { title: 'HOME', rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}. You wake there, and GO HOME takes you there`, keys: ' ' }, now);
+  panelMenu(m, { title: 'HOME', act: ((homeMenuRows(game)[m.cur] || {}).right === 'GO' ? 'GO' : 'CHOOSE'), rows: homeMenuRows(game), info: `Home point: ${homePlace(game.profile)}. You wake there, and GO HOME takes you there`, keys: ' ' }, now);
   keyHints('↑↓: choose · Enter: go or set · Esc: close', PM.y + PM.h + 10);
 }

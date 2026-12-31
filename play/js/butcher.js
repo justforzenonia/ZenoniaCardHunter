@@ -97,7 +97,7 @@ function updateButcher(game, m) {
 }
 function drawButcherMenu(game, m, now) {
   const pr = game.profile, place = butcherPlace(m.town);
-  panelMenu(m, { title: `BUTCHER · ${place.toUpperCase()}`, gold: pr.gold || 0, tabs: BUTCHER_TABS, rows: butcherRows(game, m),
+  panelMenu(m, { title: `BUTCHER · ${place.toUpperCase()}`, act: ['TRADE', 'BUY', 'SELL'][m.tab] || 'BUY', gold: pr.gold || 0, tabs: BUTCHER_TABS, rows: butcherRows(game, m),
     empty: m.tab === 0 ? 'Lead a wild animal here: Enter beside one in the Wilds' : m.tab === 2 ? 'Nothing to sell: he buys Raw Meat, eggs, milk and wool.' : 'No Raw Meat in your bag to sell.',
     info: `${butcherName(m.town)}: ${BUTCHER.lines[m.town == null ? 0 : m.town + 1] || BUTCHER.lines[0]}`,
     keys: '←→ trade in / buy / sell · ↑↓ choose · Enter confirm · Esc close' }, now);

@@ -244,7 +244,7 @@ function updateTitlesMenu(game, m) {
 function drawTitlesMenu(game, m, now) {
   const pr = game.profile, got = pr.titles || {}, n = TITLE_LIST.length;
   ctx.fillStyle = 'rgba(6,4,14,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(TM.x, TM.y, TM.w, TM.h);
+  zOpen(true);
   goldText('TITLES', VW / 2, TM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   text(`${Object.keys(got).length} / ${n} earned  ·  the harder a title is to earn, the grander it looks`, VW / 2, TM.y + 32, '#c9c1a8', 6.5);
   for (let i = m.scroll; i < Math.min(n, m.scroll + TM.rows); i++) {

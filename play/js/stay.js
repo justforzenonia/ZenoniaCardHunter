@@ -137,10 +137,10 @@ function stayTop(g) {
 const tallyUp = g => { const p = g.world && g.world.player; return !!(p && p.tallyT > 0 && p.tallyN >= 2 && SET.nums); };
 // (2026-12-26, the user: "next gift got kinda anoying": the box with its countdown is gone from the screen. A gift says one small line when
 // it comes, and the list waits in Esc, JOURNAL, TODAY'S GIFTS)
-const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: -999, y: 0, w: 0, h: 0 };
 const jrnRows = g => { const J = jrnRec(g.profile); return JRN.steps.map((s, i) => ({ id: s.m, name: `${s.m} minutes`, sub: s.name[0].toUpperCase() + s.name.slice(1), right: i < J.got ? 'YOURS' : i === J.got ? 'NEXT' : '', rightCol: i < J.got ? '#8fffb0' : '#ffe08a' })); };
-MAIN_MENU_UPDATE.jrngifts = (g, m, dt) => { m.t += dt; const N = panelNav(m, JRN.steps.length, 5); if (m.t > 120 && (N.back || btnHit(JRN_CLOSE))) g.closeMenu(); };
-MAIN_MENU_DRAW.jrngifts = (g, m, now) => panelMenu(m, { title: 'TODAY’S GIFTS', rows: jrnRows(g), buttons: [JRN_CLOSE], info: `${Math.floor(jrnRec(g.profile).ms / 60000)} minutes played today · they come by themselves` }, now);
+MAIN_MENU_UPDATE.jrngifts = (g, m, dt) => { m.t += dt; const N = panelNav(m, JRN.steps.length, 0); if (m.t > 120 && (N.back || btnHit(JRN_CLOSE))) g.closeMenu(); };
+MAIN_MENU_DRAW.jrngifts = (g, m, now) => panelMenu(m, { title: 'TODAY’S GIFTS', rows: jrnRows(g), act: '', info: `${Math.floor(jrnRec(g.profile).ms / 60000)} minutes played today · they come by themselves` }, now);
 jnlAddRow({ id: 'gifts', title: 'TODAY’S GIFTS', sub: 'Five gifts for the time you play each day', col: '#ffe9a8', open: g => g.openMenu(jrnMenu()) });
 { const uw = updateWorldScene; updateWorldScene = dt => {
   const g = window.GAME;

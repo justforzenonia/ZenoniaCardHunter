@@ -39,7 +39,7 @@ function srPool(L, cls, X) {   // (X: a season's own rival, rankseason.js: its s
   return out;
 }
 // ---------- how a fight would go. A: a fighter's worked-out numbers; ranked blows land for 5%, cooldowns run three times as long
-const srMit = (S, P) => 100 / (100 + (S.def || 0) * 4) * (1 - Math.min(70, P.hide || 0) / 100) * (1 - Math.min(45, P.evade || 0) / 100);
+const srMit = (S, P) => 100 / (100 + (S.def || 0) * 4) * (1 - hideOf(P) / 100) * (1 - evadeOf(P) / 100);
 function srSide(S, P, spells, rival) {
   const q = { ...P }; let spell = 0, heal = 0, crack = 0, more = 0; if (rival) { q.barrier = 0; S = { ...S, hp: S.hp * rival, atk: S.atk * (1 + rival) / 2 }; }
   const amp = (1 + S.atk / 40) * (1 + (S.spellAmp || 0) / 100);
@@ -48,7 +48,7 @@ function srSide(S, P, spells, rival) {
     if (s.sup) { const v = supportAt(s.sup, s.tier).v; if (s.sup.k) q[s.sup.k] = (q[s.sup.k] || 0) + v * Math.min(1, s.sup.secs / secs); else if (s.sup.now === 'hp' || s.sup.now === 'shield') { if (rival) more += v / 100 * SR.heals * 0.8; else heal += v / 100 * S.hp / Math.max(secs, 25) * 0.8; } continue; }
     const n = s.arch === 'rain' ? s.count : s.arch === 'bolt' ? Math.sqrt(s.count || 1) : 1; spell += s.power * n * amp * (SR.land[s.arch] || 0.5) / secs; if (s.el === 'earth' && s.status) crack = 1;
   }
-  const mul = (1 + (q.brutal || 0) / 100 + (q.last || 0) / 400) * (1 + Math.min(75, (S.crit || 0) + (q.crit || 0)) / 100), melee = S.atk * 0.8 * (1 + (q.frenzy || 0) / 100);
+  const mul = (1 + (q.brutal || 0) / 100 + (q.last || 0) / 400) * (1 + ((S.crit || 0) + (q.crit || 0)) / 100), melee = S.atk * 0.8 * (1 + frenzyOf(q) / 100);
   return { melee: melee * mul, spell: spell * mul, dot: melee * (q.venom || 0) / 100, crack, heal: heal + ((q.regen || 0) / 100 + (q.barrier || 0) / 100 / 8 * 0.6) * S.hp, vamp: (q.vamp || 0) / 100, thorns: (q.thorns || 0) / 100, mit: srMit(S, q), hp: S.hp * (1 + Math.min(1, more)) };
 }
 // (what Thorns can take from a hero in a second: combat.js THORN)
@@ -71,7 +71,7 @@ function srPick(sr, p2, foe, seen, not) {
   const lay = (atk, sup, tries) => { for (let n = 0; n < tries; n++) {
     const L1 = atk.slice().sort(() => Math.random() - 0.5), k = Math.random(), s = k < 0.4 ? 0 : k < 0.85 ? 1 : 2, H = srOne(sup.slice().sort(() => Math.random() - 0.5)), keys = H.slice(0, s).concat(L1.splice(0, 3 - s));
     if (not && keys.every(c => not.includes(c.uid))) continue;
-    const rest = L1.slice(0, 5), two = L1.slice(5, 7), P = sumPassives([...keys, ...rest, ...two].flatMap(cardPassives)); for (const id in S.passives) P[id] = Math.min(PASSIVES[id].cap, (P[id] || 0) + S.passives[id]);
+    const rest = L1.slice(0, 5), two = L1.slice(5, 7), P = sumPassives([...keys, ...rest, ...two].flatMap(cardPassives)); for (const id in S.passives) P[id] = (P[id] || 0) + S.passives[id];
     sets.push({ keys, rest, two, v: srScore(srSide(S, P, keys.map(cardSpell), 1 + SR.more[i]), foe, seen) + (sr.cast ? rsLean(sr.cast, keys) : 0), raw: SR.last });
   } sets.sort((a, b) => b.v - a.v); };
   lay(sr.pool.filter(c => !srSup(c)), sr.pool.filter(srSup), SR.tries[i]); sr.dog = !!sets.length && Math.max(...sets.map(s => s.raw)) < SR.under;

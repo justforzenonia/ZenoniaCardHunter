@@ -1008,27 +1008,26 @@ if (typeof JOURNAL !== 'undefined') JOURNAL.splice(2, 0, { id: 'caves', title: '
   const dp = drawPause;
   drawPause = (game, m, now) => {
     if (m.view !== 'caves') return dp(game, m, now);
-    dp(game, { ...m, view: 'journal' }, now);   // (the Journal underneath)
+    dp(game, { ...m, view: null }, now);
     const pr = game.profile || {}, L = RC_BOOK.list, lands = [];
     if (L) for (const z of [0, 1, 2, 3, 4]) { const cs = L.filter(c => c.zone === z); if (cs.length) lands.push({ z, cs, found: cs.filter(c => pr.rcFound && pr.rcFound[c.key]) }); }
     const W = RC_PAGE.W, H = 56 + Math.max(1, lands.length) * RC_PAGE.row + 18, x = VW / 2 - W / 2, y = Math.max(20, VH / 2 - H / 2);
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('CAVES', VW / 2, y + 16, 12, { spacing: 3 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('CAVES', VW / 2, y + 16, 14, now);
     const all = L ? L.length : 0, got = L ? L.filter(c => pr.rcFound && pr.rcFound[c.key]).length : 0;
-    text(L ? `${got} of ${all} found · ◆ today's chest is waiting` : 'Step outside into the Wilds to see your caves', VW / 2, y + 32, '#d8d0e8', 7.5);
+    text(L ? `${got} of ${all} found · ◆ today's chest is waiting` : 'Step outside into the Wilds to see your caves', VW / 2, y + 32, '#e0d4bc', 7.5);
     lands.forEach((Ld, i) => {
       const ry = y + 48 + i * RC_PAGE.row, hid = Ld.cs.length - Ld.found.length;
-      ctx.fillStyle = 'rgba(40,28,52,0.75)'; rrect(ctx, x + 10, ry, W - 20, RC_PAGE.row - 6, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.26)'; rrect(ctx, x + 10, ry, W - 20, RC_PAGE.row - 6, 4); ctx.fill();
       text((ZONES[Ld.z] && ZONES[Ld.z].name) || 'The Wilds', x + 18, ry + 9, '#ffe08a', 8.5, 'left');
-      text(`${Ld.found.length} / ${Ld.cs.length} found${hid ? ` · ${hid} still hidden` : ''}`, x + W - 18, ry + 9, '#c8bfd8', 7, 'right');
+      text(`${Ld.found.length} / ${Ld.cs.length} found${hid ? ` · ${hid} still hidden` : ''}`, x + W - 18, ry + 9, '#d8ccb4', 7, 'right');
       let tx = x + 18; const ty = ry + 25;
-      if (!Ld.found.length) text('None found yet: walk along the foot of the cliffs', tx, ty, '#a8a0b8', 7, 'left');
+      if (!Ld.found.length) text('None found yet: walk along the foot of the cliffs', tx, ty, '#c8bca0', 7, 'left');
       for (const C of Ld.found) {
         const taken = typeof rcToday === 'function' && rcToday(pr, C.key), label = `${taken ? '◇' : '◆'} ${C.name}`, tw = textW(label, 7) + 12;
-        if (tx + tw > x + W - 14) { text('…', tx, ty, '#c8bfd8', 7, 'left'); break; }
-        text(label, tx, ty, taken ? '#9890a8' : '#ffe9a8', 7, 'left'); tx += tw;
+        if (tx + tw > x + W - 14) { text('…', tx, ty, '#d8ccb4', 7, 'left'); break; }
+        text(label, tx, ty, taken ? '#b8ac90' : '#ffe9a8', 7, 'left'); tx += tw;
       }
     });
     text('Esc or Enter: back', VW / 2, y + H - 9, '#b8ae96', 7);
@@ -4100,7 +4099,7 @@ function updateButcher(game, m) {
 }
 function drawButcherMenu(game, m, now) {
   const pr = game.profile, place = butcherPlace(m.town);
-  panelMenu(m, { title: `BUTCHER · ${place.toUpperCase()}`, gold: pr.gold || 0, tabs: BUTCHER_TABS, rows: butcherRows(game, m),
+  panelMenu(m, { title: `BUTCHER · ${place.toUpperCase()}`, act: ['TRADE', 'BUY', 'SELL'][m.tab] || 'BUY', gold: pr.gold || 0, tabs: BUTCHER_TABS, rows: butcherRows(game, m),
     empty: m.tab === 0 ? 'Lead a wild animal here: Enter beside one in the Wilds' : m.tab === 2 ? 'Nothing to sell: he buys Raw Meat, eggs, milk and wool.' : 'No Raw Meat in your bag to sell.',
     info: `${butcherName(m.town)}: ${BUTCHER.lines[m.town == null ? 0 : m.town + 1] || BUTCHER.lines[0]}`,
     keys: '←→ trade in / buy / sell · ↑↓ choose · Enter confirm · Esc close' }, now);
@@ -6311,28 +6310,27 @@ if (DCON_TALE_ON && typeof JOURNAL !== 'undefined') JOURNAL.splice(3, 0, { id: '
   const dp = drawPause;
   drawPause = (game, m, now) => {
     if (m.view !== 'tales') return dp(game, m, now);
-    dp(game, { ...m, view: 'journal' }, now);
+    dp(game, { ...m, view: null }, now);
     const pr = game.profile || {}, got = list(pr), H = 46 + 5 * row + 80, x = VW / 2 - W / 2, y = Math.max(12, VH / 2 - H / 2);
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('CAVE TALES', VW / 2, y + 16, 12, { spacing: 3 });
-    text(`${got.length} of 15 read · the old tablets stand in the rare dungeon caves`, VW / 2, y + 32, '#d8d0e8', 7.5);
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('CAVE TALES', VW / 2, y + 16, 14, now);
+    text(`${got.length} of 15 read · the old tablets stand in the rare dungeon caves`, VW / 2, y + 32, '#e0d4bc', 7.5);
     const sel = got[Math.min(m.tsel || 0, got.length - 1)];
     let ry = y + 46;
     for (const z of [0, 1, 2, 3, 4]) {
-      ctx.fillStyle = 'rgba(40,28,52,0.75)'; rrect(ctx, x + 10, ry, W - 20, row - 4, 4); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.26)'; rrect(ctx, x + 10, ry, W - 20, row - 4, 4); ctx.fill();
       text(ZONES[z].name, x + 18, ry + 7, '#ffe08a', 7.5, 'left');
       // (the land's three tales side by side under its name)
       DCON_TALES[z].forEach((q, k) => {
         const read = pr.dconTales && pr.dconTales[z + ':' + k], on = sel && sel.z === z && sel.k === k;
-        text(read ? `${on ? '▸ ' : ''}${q.t}` : 'an unread tablet', x + 18 + k * (W - 36) / 3, ry + 18, on ? '#ffffff' : read ? '#ffe9a8' : '#8a8298', 7, 'left');
+        text(read ? `${on ? '▸ ' : ''}${q.t}` : 'an unread tablet', x + 18 + k * (W - 36) / 3, ry + 18, on ? '#ffffff' : read ? '#ffe9a8' : '#b0a488', 7, 'left');
       });
       ry += row;
     }
-    ctx.fillStyle = 'rgba(24,16,34,0.9)'; rrect(ctx, x + 10, ry, W - 20, 56, 4); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,0.26)'; rrect(ctx, x + 10, ry, W - 20, 56, 4); ctx.fill();
     if (sel) wrap(sel.q.s, W - 40, 7).slice(0, 5).forEach((l, i) => text(l, x + 20, ry + 9 + i * 10, '#f0e8d8', 7, 'left'));
-    else text('Read a tablet in a dungeon cave and its tale is kept here', VW / 2, ry + 26, '#a8a0b8', 7);
+    else text('Read a tablet in a dungeon cave and its tale is kept here', VW / 2, ry + 26, '#c8bca0', 7);
     text('Up / Down: pick a tale · Esc: back', VW / 2, y + H - 9, '#b8ae96', 7);
   };
 }
@@ -6580,7 +6578,7 @@ function visitorTalk(game, w, a) {
 // Any system can send one: sendMail(game, { title, text, gifts, key }) (key: sent only once per save).
 // Routed through it: the season's unclaimed rewards when a season ends (season.js seasonTick → seasonMail).
 const MAIL = { max: 40, seal: { x: VW - 28, y: 22, r: 12 }, hit: { x: VW - 46, y: 4, w: 42, h: 44 }, textY: PM.y + PM.h - 26 };
-MAIL.btns = { claim: { x: PM.x + 18, y: PM.y + PM.h - 54, w: 110, h: 18, label: 'OPEN (Enter)' }, all: { x: PM.x + PM.w - 128, y: PM.y + PM.h - 54, w: 110, h: 18, label: 'CLAIM ALL (C)' } };
+MAIL.btns = { claim: { x: -999, y: 0, w: 0, h: 0 }, all: { x: PM.bx, y: PM.by, w: 120, h: 18, label: 'CLAIM ALL (C)' } };
 const MAIL_WELCOME = { key: 'welcome', from: 'The Guild of Hearthvale', title: 'Welcome, Hunter!', text: 'Welcome to Hearthvale. Here is a little something to start your journey: some gold, summon coins, bread for the road and a card. Rest well, and good hunting.',
   gifts: { gold: 1000, coins: 10, items: { bread: 3 }, cards: [{ tier: 2 }] } };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -6675,7 +6673,7 @@ function hubTag(str, x, y, col, room) {
 function mailMenu() { return { type: 'mail', cur: 0, scroll: 0 }; }
 function mailRows(game) {
   return mailBox(game).map(M => { const gifts = mailHasGifts(M), done = gifts ? M.claimed : M.read, gl = mailGiftLine(M);
-    return { M, draw: (x, y) => mailSeal(x, y, 8, !done, performance.now()), name: M.title, sub: mailWrap(`${mailDate(M.at)}${gl ? ` · ${gl}` : ''}`, 6, PM.w - 130, 1)[0],
+    return { M, more: `${M.text || ''}${gl ? ` · ${gl}` : ''}`, draw: (x, y) => mailSeal(x, y, 8, !done, performance.now()), name: M.title, sub: mailWrap(`${mailDate(M.at)}${gl ? ` · ${gl}` : ''}`, 6, 999, 1)[0],
       right: gifts ? (M.claimed ? '✔ CLAIMED' : 'CLAIM') : M.read ? '✔ READ' : 'NEW', rightCol: done ? '#9a917c' : '#ffd23f', col: done ? '#bcae94' : '#f4ecd8', dim: done }; });
 }
 function updateMail(game, m) {
@@ -6701,12 +6699,9 @@ function drawMail(game, m, now) {
   const rows = mailRows(game), r = rows[m.cur], left = mailBox(game).filter(M => mailHasGifts(M) && !M.claimed).length;
   const B = MAIL.btns, canClaim = r && mailHasGifts(r.M) && !r.M.claimed;
   panelMenu(m, { title: 'MAILBOX', rows, gold: game.profile.gold || 0, empty: 'No letters yet.',
-    buttons: [{ ...B.claim, col: r ? '#ffe9a8' : '#8a8270' }, { ...B.all, col: left ? '#ffe9a8' : '#8a8270' }],
+    act: 'OPEN', buttons: left ? [B.all] : [],
     keys: '↑↓ choose · Enter open the letter · C claim all · Esc close' }, now);
-  // (a long list shows a page count at the bottom right, so the words then keep clear of it in three narrower lines)
-  const paged = rows.length > PM.rows, wrapW = paged ? PM.w - 130 : PM.w - 44, gap = (paged ? 8.5 : 10) + bigG() * 1.4;
-  if (r) mailWrap(r.M.text || '', 7, wrapW, paged && bigG() < 0.5 ? 3 : 2).forEach((ln, i) => text(ln, VW / 2, MAIL.textY - (paged ? 1 : 0) + i * gap, '#e8e2cf', 7));
-  text(left ? `${left} to claim` : 'All claimed', VW / 2, B.claim.y + B.claim.h / 2 + 0.4, left ? '#ffd23f' : '#9a917c', 7);
+  if (rows.length) text(left ? `${left} to claim` : 'All claimed', left ? B.all.x + B.all.w + 14 : PM.lx + 6, B.all.y + B.all.h / 2 + 0.4, left ? '#ffd86a' : '#cfc0a0', 9, 'left');
   if (m.open) drawLetter(game, m, now);
 }
 // ---- the season's leftovers (season.js seasonTick): every tier reached but not claimed, in one letter
@@ -7188,8 +7183,8 @@ function engDiff(pr, c, E) {
   finally { if (keep) c.eng = keep; else delete c.eng; }
   const inDeck = (pr.deck || []).includes(c.uid) || pr.fusion === c.uid, same = Math.abs(b - a) < 1e-6;
   const why = !same ? '' : (id === 'regen' || id === 'mana') && (X.tier || 0) < REGEN_TIER ? `${P.name} counts only from SSS+`
-    : !inDeck ? 'Counts only while in your deck' : a >= P.cap - 1e-6 ? `${P.name} is already at its cap` : 'Adds nothing right now';
-  return { id, a, b, why, s: why || `${P.name} ${engVal(id, a)} → ${engVal(id, b)}${E && b >= P.cap - 1e-6 ? ' (cap)' : ''}` };
+    : !inDeck ? 'Counts only while in your deck' : 'Adds nothing right now';
+  return { id, a, b, why, s: why || `${P.name} ${engVal(id, a)} → ${engVal(id, b)}` };
 }
 // the engraving's own strength on this card, awakening stars included (×1.16 at ★2): the longest wording that fits the width w
 function engOn(E, c, w) {

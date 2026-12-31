@@ -86,12 +86,11 @@ const diaryBtn = () => ({ x: 112 - 50, y: 303, w: 100, h: 12 });   // (under the
 // the diary page itself (pr: whose diary; opt.y: its top, opt.head: a line under the heading, opt.keys: its key line)
 function diaryDraw(game, m, D, pr, now, opt = {}) {
     const n = Math.min(D.length, DIARY.rows), head = opt.head ? 14 : 0, W = DIARY.W, H = 50 + head + Math.max(1, n) * DIARY.rowH, x = VW / 2 - W / 2, y = opt.y != null ? opt.y : VH / 2 - H / 2;
-    ctx.fillStyle = 'rgba(6,4,14,0.65)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = 'rgba(16,10,24,0.97)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText(`${((pr.look && pr.look.name) || 'HERO').toUpperCase()}'S DIARY`, VW / 2, y + 14, 10, { spacing: 2 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle(`${((pr.look && pr.look.name) || 'HERO').toUpperCase()}'S DIARY`, VW / 2, y + 12, 15, now);
     if (head) text(opt.head, VW / 2, y + 28, '#ffd0e8', 7.5);
-    if (!D.length) text('No pages yet: a page is written each time a night of play ends', VW / 2, y + 44 + head, '#d0c8dc', 7.5);
+    if (!D.length) text('No pages yet: a page is written each time a night of play ends', VW / 2, y + 44 + head, '#e0d4bc', 7.5);
     D.slice(m.dtop, m.dtop + n).forEach((e, i) => {
       const ry = y + 34 + head + i * DIARY.rowH, d = new Date(e.at), ph = diaryPhotos(m, D, m.dtop + i);
       if (ph.length && typeof albumImg === 'function') {   // (the session's first photo, small, at the row's end)

@@ -2183,23 +2183,8 @@ ZSCR.wallet = {
     if (nav.back || hit('KeyM')) { consume('KeyM'); zscrClose(game, m); }
   },
   draw(game, m, now) {
-    const rows = zwRows(game.profile), top = m.scroll || 0, y0 = PM.y + 34;
-    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-    zWindow(PM.x, PM.y, PM.w, PM.h);
-    goldText('WALLET', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
-    for (let k = 0; k < PM.rows; k++) {
-      const i = top + k, r = rows[i]; if (!r) break;
-      const y = y0 + k * PM.rowH, sel = i === m.cur, iy = y + (PM.rowH - 3) / 2;
-      ctx.fillStyle = sel ? 'rgba(255,215,120,0.18)' : k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(0,0,0,0.22)'; rrect(ctx, PM.x + 14, y, PM.w - 28, PM.rowH - 3, 4); ctx.fill();
-      if (sel) { ctx.strokeStyle = '#ffd23f'; ctx.lineWidth = 0.9; rrect(ctx, PM.x + 14.5, y + 0.5, PM.w - 29, PM.rowH - 4, 4); ctx.stroke(); }
-      try { r.icon(PM.x + 28, iy); } catch (e) {}
-      text(r.name, PM.x + 44, iy - 4, r.col, 8, 'left');
-      text(zwFit(r.sub, ZW_SUBW, 7), PM.x + 44, iy + 6, '#d8ccb4', 7, 'left');
-      text(r.amt, PM.x + PM.w - 22, iy, r.col, 8, 'right');
-    }
-    if (rows.length > PM.rows) text(`${top + 1}–${Math.min(rows.length, top + PM.rows)} of ${rows.length}`, PM.x + PM.w - 18, PM.y + 16, '#b8ae96', 7, 'right');
-    const R = rows[m.cur]; if (R) text(zwFit(R.where, PM.w - 30, 7), VW / 2, PM.y + PM.h - 18, '#ffe9a8', 7);
-    text(`↑↓ choose · Esc${m.back ? ' / M' : ''}: ${m.back ? 'back' : 'close'}`, VW / 2, PM.y + PM.h + 10, '#b8ae96', 7);
+    const rows = zwRows(game.profile), R = rows[m.cur];   // (the list menus' window: home.js panelMenu)
+    panelMenu(m, { title: 'WALLET', rows: rows.map(r => ({ name: r.name, sub: r.sub, right: r.amt, col: r.col, rightCol: r.col, draw: (x, y) => { try { r.icon(x, y); } catch (e) {} } })), info: R ? R.where : '', keys: `↑↓ choose · Esc${m.back ? ' / M' : ''}: ${m.back ? 'back' : 'close'}` }, now);
   },
 };
 // the HUD's coin, gold and Souls chips open it (a click or a tap while walking about)

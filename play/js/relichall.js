@@ -112,7 +112,7 @@ function riteStone(cx, cy, r) {
 }
 function drawRitePick(game, m, now) {
   const pr = game.profile, L = RITE_L, spare = riteSpare(pr), n = spare.length, chosen = riteChosen(pr, m), got = chosen.filter(Boolean), full = got.length === RITE.need;
-  ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0, 0, VW, VH); zWindow(L.x, L.y, L.w, L.h);
+  ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0, 0, VW, VH); zOpen(true);
   goldText('THE RITUAL', VW / 2, L.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   // the three steps: done ones get a tick, the one you are on is lit
   { const S = [['1', 'pick three relics', got.length < RITE.need ? 'on' : 'done'], ['2', 'see what they become', full ? 'on' : 'off'], ['3', 'begin', full ? 'on' : 'off']];

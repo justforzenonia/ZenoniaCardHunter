@@ -455,7 +455,7 @@ MAIN_MENU_UPDATE.swshop = (game, m) => {
   L.forEach((r, i) => { const Q = swRow(i); if (clicked(Q.x, Q.y, Q.w, Q.h)) m.cur = i; }); if (ok) { mouse.click = false; swBuy(game, m); }
 };
 MAIN_MENU_DRAW.swshop = (game, m, now) => {
-  const W = SW_SHOP, S = m.S, L = S.shop.L || [], pr = game.profile; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); zWindow(W.x, W.y, W.w, W.h);
+  const W = SW_SHOP, S = m.S, L = S.shop.L || [], pr = game.profile; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); zOpen(true);
   goldText(S.title || (S.kind === 'cart') ? S.title || 'GRATEFUL MERCHANT' : 'SECRET MERCHANT', W.x + W.w / 2, W.y + 20, 11, { spacing: 1 }); text(S.sub ? S.sub : S.kind === 'cart' ? 'Everything 30% off, for saving the cart' : 'One of each, and only today', W.x + 20, W.y + 38, '#e8e2cf', 7.5, 'left'); text(`You have ${fmtG(pr.gold || 0)}`, W.x + W.w - 20, W.y + 38, '#ffd23f', 8, 'right');
   L.forEach((r, i) => { const B = swRow(i), on = m.cur === i, can = (pr.gold || 0) >= r.price; ctx.fillStyle = on ? 'rgba(255,216,96,0.16)' : 'rgba(0,0,0,0.3)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.strokeStyle = on ? '#ffd860' : 'rgba(201,168,90,0.35)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
     ctx.save(); if (r.sold) ctx.globalAlpha = 0.4;

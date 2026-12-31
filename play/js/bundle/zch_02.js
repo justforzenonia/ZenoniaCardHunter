@@ -396,8 +396,15 @@ try { new FontFace('Fredoka', 'url(assets/fonts/Fredoka.ttf)', { weight: '300 70
 // "all letters/words in game"): the damage numbers' own pixel letters as a font file (assets/fonts/ZCHPixel.ttf, made by tools/build_pixel_font.py,
 // small letters and accents drawn to match). Fredoka stays behind it for rare signs, and draws the title screen (pixfont.js).
 let FONT_ROUND = FONT, FONT_PIXEL = '';
+// (2026-12-31, the user: "give the option to swap back to original boubly font": SETTINGS → LETTERS. With Bubbly the pixel font leaves the page, so
+// every place that names it falls back to Fredoka behind it; damage numbers are drawn, not written, and stay as they are)
+let FACE_PIXEL = null; const lettersPixel = () => { try { return SET.letters !== 'bubbly'; } catch (e) { return true; } };
+function lettersSet() {
+  const on = !!FACE_PIXEL && lettersPixel(); if (FACE_PIXEL) try { if (on) document.fonts.add(FACE_PIXEL); else document.fonts.delete(FACE_PIXEL); } catch (e) {}
+  FONT_PIXEL = on ? '"ZCH Pixel", ' : ''; fontReady(); try { qlLetGo(); HOLE_PIX.clear(); } catch (e) {}
+}
 function fontReady() { FONT = FONT_PIXEL ? FONT_PIXEL + FONT_ROUND : FONT_ROUND; PIX.clear(); TEXTW_MEMO.clear(); }
-try { new FontFace('ZCH Pixel', 'url(assets/fonts/ZCHPixel.ttf)', { weight: '100 900' }).load().then(f => { document.fonts.add(f); FONT_PIXEL = '"ZCH Pixel", '; fontReady(); }).catch(() => {}); } catch (e) {}
+try { new FontFace('ZCH Pixel', 'url(assets/fonts/ZCHPixel.ttf)', { weight: '100 900' }).load().then(f => { FACE_PIXEL = f; lettersSet(); }).catch(() => {}); } catch (e) {}
 function cssRgba(col) {   // any CSS colour -> [r, g, b, a]
   PIXC.fillStyle = '#000'; PIXC.fillStyle = col; const s = PIXC.fillStyle;
   if (s[0] === '#') return [parseInt(s.slice(1, 3), 16), parseInt(s.slice(3, 5), 16), parseInt(s.slice(5, 7), 16), 1];

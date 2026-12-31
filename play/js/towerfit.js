@@ -18,7 +18,7 @@ function fitFloor(f) {
   const h = 1 + f * TOWER.hpStep, k = 1 + f * TOWER.atkStep, n = Math.min(TOWER.maxMon, TOWER.base + (f - 1) * TOWER.perFloors);
   return towerBoss(f) ? { hp: F.topHp * h * TOWER.bossHp, atk: F.topAtk * k } : { hp: F.hp * h * n, atk: F.atk * k };
 }
-const fitBody = a => a.maxHp / (1 - Math.min(0.8, ((a.passives || {}).hide || 0) / 100)) * (100 + (a.def || 0) * 4) / 100;   // (health as a monster's blow finds it)
+const fitBody = a => a.maxHp / (1 - hideOf(a.passives) / 100) * (100 + (a.def || 0) * 4) / 100;   // (health as a monster's blow finds it)
 function fitOk(dps, body, f) { const F = fitFloor(f), t = F.hp / (dps * FIT.keep); return t <= (towerBoss(f) ? FIT.boss : FIT.clear) && F.atk * FIT.in * t <= body; }
 function towerFit(dps, a) {
   if (!(dps > 0) || !a) return 1; const body = fitBody(a), ok = i => { for (let f = i * TOWER.boss + 1; f <= (i + 1) * TOWER.boss; f++) if (!fitOk(dps, body, f)) return false; return true; };
@@ -42,7 +42,7 @@ function fitTick(game, w, dt) {
   const Rf = w.rift, F = Rf.fit, d = Rf.dm, p = w.player, lost = d.maxHp - d.hp; if (lost > 0) fitCount(Rf, lost);   // (a burn or a poison's tick)
   Object.assign(d, { x: d.home.x, y: d.home.y, z: 0, vx: 0, vy: 0, vz: 0, hp: d.maxHp, dead: false, dying: false, remove: false, alpha: 1, stun: 0, state: 'free', wob: Math.max(0, (d.wob || 0) - dt) }); if (!w.actors.includes(d)) w.actors.push(d);
   if (!F.on || F.done) return; F.t += dt; if (F.t < FIT.ms || p.dead) return;
-  F.done = 1; const dps = F.sum / (FIT.ms / 1000), f = towerFit(dps, p); const pr = game.profile, best = F.sum > (pr.fitBest || 0); towerOf(pr).fit = { dps: Math.round(dps) }; if (best) { pr.fitBest = Math.round(F.sum); pr.fitCards = rkCardsNow(pr); } game.save(); SFX.open && SFX.open(); game.openMenu({ type: 'towerfit', cur: 0, scroll: 0, f, dps, sum: F.sum, best });
+  F.done = 1; const dps = F.sum / (FIT.ms / 1000), f = towerFit(dps, p); const pr = game.profile, best = F.sum > (pr.fitBest || 0); towerOf(pr).fit = { dps: Math.round(dps) }; if (best) { pr.fitBest = Math.round(F.sum); pr.fitCards = rkCardsNow(pr); } game.save(); SFX.open && SFX.open(); game.openMenu({ type: 'towerfit', cur: 0, scroll: 0, f, go: towerWeak(pr) ? f : Math.max(f, towerCheckpoint(pr)), dps, sum: F.sum, best });
 }
 function fitCount(Rf, n) { const F = Rf.fit; if (!F || F.done || !(n > 0)) return; F.on = true; F.sum += n; }
 { const base = dummyHit; dummyHit = (w, def, dmg) => { const Rf = w && w.rift; if (Rf && Rf.ph === 'test') { fitCount(Rf, dmg); if (Rf.dm) Rf.dm.hp = Rf.dm.maxHp; } return base(w, def, dmg); }; }
@@ -62,18 +62,18 @@ MAIN_MENU_UPDATE.towerfit = (game, m) => {
   if (k.u) m.cur = 0; else if (k.d) m.cur = m.cur || 1; else if (m.cur && k.l) m.cur = Math.max(1, m.cur - 1); else if (m.cur && k.r) m.cur = Math.min(3, m.cur + 1); if (on >= 0) { m.cur = on; mouse.click = false; }
   // (you are still hitting when the time is up: a press counts only after half a second without one)
   if (!k.ok && !k.back && on < 0) return; const calm = now - m.last > 500; m.last = Math.max(m.last, now); if (!calm) { m.cur = 0; return; }
-  const q = k.back ? 3 : m.cur; if (q === 2) { fitBoard(game, m); return; } game.closeMenu(); if (q === 0) fitGo(game, m.f); else if (q === 1) fitStart(game, game.world); else exitRift(game);
+  const q = k.back ? 3 : m.cur; if (q === 2) { fitBoard(game, m); return; } game.closeMenu(); if (q === 0) fitGo(game, m.go || m.f); else if (q === 1) fitStart(game, game.world); else exitRift(game);
 };
 MAIN_MENU_DRAW.towerfit = (game, m, now) => {
   const pr = game.profile, { x, y, w, h } = FTP, rx = x + 230, rw = w - 248, c = rx + rw / 2, f = `FLOOR ${fmtN(m.f)}`, d = fmtN(Math.round(m.sum));
   if (!m.cards) { const by = new Map((pr.cards || []).map(q => [q.uid, q])); m.cards = (pr.spells || []).slice(0, 3).map(u => by.get(u)).filter(Boolean); }   // (as they were when the time was up)
-  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(x, y, w, h); goldTitle('YOUR FLOOR', x + w / 2, y + 20, 14, now);
+  ctx.save(); zOpen(true); goldTitle('YOUR FLOOR', x + w / 2, y + 17, 18, now);
   tmuLand(m.f, x + 18, y + 36, 200, 170, 152, 0); ctx.fillStyle = 'rgba(20,12,7,0.88)'; ctx.fillRect(x + 18, y + 172, 200, 34); goldTitle(f, x + 118, y + 189, 16, now); ctx.strokeStyle = '#c9a85a'; ctx.lineWidth = 1; ctx.strokeRect(x + 18.5, y + 36.5, 199, 169);
   tmuBox({ x: rx, y: y + 36, w: rw, h: 78 }); text('Damage in 10 seconds', c, y + 49, '#e8dcc0', 8.5); goldTitle(d, c, y + 70, d.length > 13 ? 14 : 20, now); text(`${fmtN(Math.round(m.dps))} a second`, c, y + 89, '#e0d4bc', 8);
   if (m.best) text('★ New best!', c, y + 103, '#8fffb0', 9); else text(`Your best: ${fmtN(pr.fitBest || 0)}`, c, y + 103, '#e0d4bc', 8);
   tmuBox({ x: rx, y: y + 120, w: rw, h: 86 }); text(m.cards.length ? 'Cards you used' : 'You used no cards', c, y + 131, '#e8dcc0', 8.5); { const n = m.cards.length, x0 = c - (n * 51 - 9) / 2; m.cards.forEach((q, i) => drawMiniFrameArt(q, x0 + i * 51, y + 138, 42, 64, now, {})); }
   { const b = FTB[0], on = !m.cur; ctx.fillStyle = '#7a4a14'; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.fillStyle = on || hovered(b.x, b.y, b.w, b.h) ? '#b8701f' : '#8a5218'; ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, b.h - 4); ctx.fillStyle = on ? '#d99a3a' : '#a8702a'; ctx.fillRect(b.x + 2, b.y + 2, b.w - 4, 3);
-    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); goldTitle(`CLIMB FROM ${f}`, b.x + b.w / 2, b.y + b.h / 2 + 0.5, 14, now); }
+    ctx.strokeStyle = on ? '#ffd23f' : 'rgba(201,168,90,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1); goldTitle(`CLIMB FROM FLOOR ${fmtN(m.go || m.f)}`, b.x + b.w / 2, b.y + b.h / 2 + 0.5, 14, now); }
   ['Try again', 'Dummy ranking', 'Leave'].forEach((s, i) => { const b = FTB[i + 1]; tmuBox(b, m.cur === i + 1, true); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe9a8', 9.5); });
   tmuKeys('Arrows choose · Enter pick · Esc leave'); ctx.restore();
 };
@@ -88,7 +88,7 @@ MAIN_MENU_DRAW.towerfit = (game, m, now) => {
 { const base = towerRows; towerRows = pr => {
   const rows = base(pr), g = window.GAME, a = g && g.world && g.world.player, L = towerOf(pr).fit; if (!a) return rows;
   const test = { test: true, icon: ITEM2_BASE + 1032, name: 'Find my floor', sub: 'Hit a dummy for 10 seconds and see where you fit', right: 'TEST', rightCol: '#ffd23f' };
-  if (!L) return [test, ...rows]; const f = towerFit(L.dps, a), had = rows.findIndex(r => r.floor === f), row = had >= 0 ? rows.splice(had, 1)[0] : { floor: f, icon: ITEM2_BASE + 1042 };
+  if (!L) return [test, ...rows]; const f = towerFit(L.dps, a); if (f < towerCheckpoint(pr) && !towerWeak(pr)) return [test, ...rows]; const had = rows.findIndex(r => r.floor === f), row = had >= 0 ? rows.splice(had, 1)[0] : { floor: f, icon: ITEM2_BASE + 1042 };
   Object.assign(row, { name: `Best for you: Floor ${fmtN(f)}`, sub: `From your last dummy test · ${fmtN(L.dps)} damage a second`, right: 'GO', rightCol: '#ffd23f' }); return [row, test, ...rows];
 }; }
 { const base = updateTowerMenu; updateTowerMenu = (game, m) => {

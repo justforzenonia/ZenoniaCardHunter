@@ -34,7 +34,7 @@ function tripMul(g, what) { const R = tripOf(g); return 1 + tripStreak(R) / 100 
 // the powers sit on the hero's own passives; a hero rebuilt by a level or new gear (a new passives object) gets them again
 function tripWear(p, R) {
   if (!p.passives || (p.passives === R.obj && R.worn === R.L.length)) return;
-  const from = p.passives === R.obj ? R.worn : 0; for (const P of R.L.slice(from)) for (const k in P.p || {}) p.passives[k] = Math.min(Math.max(PASSIVES[k].cap, p.passives[k] || 0), (p.passives[k] || 0) + P.p[k]);
+  const from = p.passives === R.obj ? R.worn : 0; for (const P of R.L.slice(from)) for (const k in P.p || {}) p.passives[k] = (p.passives[k] || 0) + P.p[k];
   R.obj = p.passives; R.worn = R.L.length;
 }
 function tripEnd(g) {

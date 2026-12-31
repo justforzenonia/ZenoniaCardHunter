@@ -321,7 +321,7 @@ function cstInfo(pr, side, st) {
 function cstDraw(game, m, now) {
   const pr = game.profile, S = cstState(m), St = cstStore(pr), q = S.q, L = [cstStacks(pr, 0, q), cstStacks(pr, 1, q)], C = CST.cols, R = CST.rows, W = CST.win;
   ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(W.x, W.y, W.w, W.h);
+  zOpen(true);
   goldText('STORAGE', VW / 2, W.y + 15, 13, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   { const gs = `${pr.gold || 0} G`; text(gs, W.x + W.w - 16, W.y + 15, '#ffd23f', 8, 'right'); iconCentered('items', homeIcon(21), W.x + W.w - 22 - textW(gs, 8), W.y + 15, 11); }
   // the CARDS / GEAR tabs

@@ -172,6 +172,7 @@ function abKeys(game) {
   const w = game.world; if (!abIn(w) || game.menu) return false; const k = abNearBy(w); if (!k || !hit('Enter', 'NumpadEnter')) return false; consume('Enter'); consume('NumpadEnter');
   if (k === 'shrine') { const Rf = w.rift; Rf.offer = Rf.offer || abOffer(w); game.openMenu({ type: 'abbless', cur: 0, L: Rf.offer, at: performance.now() }); }
   else if (k === 'statue') { if (typeof abBoardMenu === 'function') game.openMenu(abBoardMenu()); }
+  else if (k === 'odo') game.openMenu({ type: 'abgoods', cur: 0, scroll: 0 });   // (Odo's pack, the Grand Market: towermarket.js)
   else game.openMenu({ type: 'abshop', who: k, cur: 0, scroll: 0 });
   return true;
 }
@@ -185,7 +186,7 @@ MAIN_MENU_UPDATE.abbless = (game, m) => {
   let ok = k.ok ? m.cur : -1; m.L.forEach((b, i) => { const B = abPlateAt(i); if (clicked(B.x, B.y, B.w, B.h)) ok = i; }); if (ok >= 0) { mouse.click = false; game.menu = null; w.rift.offer = null; abBless(game, w, m.L[ok]); }
 };
 MAIN_MENU_DRAW.abbless = (game, m, now) => {
-  ctx.fillStyle = 'rgba(10,6,20,0.72)'; ctx.fillRect(0, 0, VW, VH); goldTitle('A BLESSING FOR THE CLIMB', VW / 2, 92, 14, now); text(`Choose one. It stays for ${AB.floors} floors`, VW / 2, 110, '#e8e0f8', 8);
+  ctx.fillStyle = 'rgba(10,6,20,0.72)'; ctx.fillRect(0, 0, VW, VH); goldTitle('A BLESSING FOR THE CLIMB', VW / 2, 92, 14, now); text(`Choose one. It lasts ${AB.floors} floors only`, VW / 2, 110, '#e8e0f8', 8);
   m.L.forEach((k, i) => {
     const B = abPlateAt(i), Q = BLESS[k], on = m.cur === i; ctx.fillStyle = on ? 'rgba(66,46,104,0.97)' : 'rgba(34,24,54,0.96)'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill(); ctx.strokeStyle = on ? '#ffd23f' : hexA(Q.col, 0.7); ctx.lineWidth = on ? 1.6 : 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 6); ctx.stroke();
     puSocket(B.x + B.w / 2, B.y + 28, 15, Q.ic, Q.col, true, false); text(Q.n, B.x + B.w / 2, B.y + 57, '#ffffff', 10); wrap(Q.d, B.w - 18, 8).forEach((s, j) => text(s, B.x + B.w / 2, B.y + 74 + j * 11, '#e0d8f4', 8));
@@ -212,13 +213,15 @@ function abBuy(game, r) {
   } });
 }
 MAIN_MENU_UPDATE.abshop = (game, m) => { const rows = abRows(game.profile, m.who), nav = panelNav(m, rows.length, 0); if (nav.back) { game.closeMenu(); return; } if (nav.ok && rows[m.cur]) abBuy(game, rows[m.cur]); };
+// (jewels at the right, and before them the shards on their way to the next)
+function abPurse(A) { const j = `${A.jw}`, x = PM.x + PM.purse, y = PM.y + 18, jx = x - textW(j, 10) - 10, q = `${fmtN(A.sh)} / ${fmtN(AB.jewel)}`, sx = jx - 22; text(j, x, y, '#f0e4ff', 10, 'right'); iconCentered('items', goldIcon('jewel'), jx, y - 0.5, 14); text(q, sx, y, '#d8c8f4', 8.5, 'right'); iconCentered('items', goldIcon('shard'), sx - textW(q, 8.5) - 9, y - 0.5, 12); }
 MAIN_MENU_DRAW.abshop = (game, m, now) => {
   const pr = game.profile, A = abOf(pr), rows = abRows(pr, m.who), r = rows[m.cur], N = AB.npc[m.who], W = gsWorn(pr);
   const info = m.who === 'smith' ? `Best gear of ${rsName(rsNow())} · ${W.n} of 6 worn · two: 10% more cuts · four: a golden burn · six: 4 more foes, bosses hit a third harder` : r ? (HS_POWER_SETS[r.th] || []).filter(q => q[0] === 1 && !/^Golden edge$/.test(q[1])).map(q => q[2])[0] : '';
+  for (const R of rows) if (!R.own) R.coin = goldIcon('jewel');
   panelMenu(m, { title: N.name.toUpperCase(), rows, empty: '', info, keys: '↑↓ choose · Enter buy · Esc close' }, now);
   // the purse, top right: jewels, and the shards on their way to the next
-  const s = `${A.jw}`, x = PM.x + PM.w - 18; iconCentered('items', goldIcon('jewel'), x - textW(s, 9) - 9, PM.y + 15, 13); text(s, x, PM.y + 15.5, '#f0e4ff', 9, 'right'); const q = `${fmtN(A.sh)} / ${fmtN(AB.jewel)}`; iconCentered('items', goldIcon('shard'), PM.x + 22, PM.y + 15, 12); text(q, PM.x + 31, PM.y + 15.5, '#e0d0ff', 7.5, 'left');
-  const y0 = PM.y + 34, top = m.scroll || 0; for (let k = 0; k < PM.rows; k++) { const R = rows[top + k]; if (R && !R.own) iconCentered('items', goldIcon('jewel'), PM.x + PM.w - 36, y0 + k * PM.rowH + (PM.rowH - 3) / 2, 11); }
+  abPurse(A);
 };
 
 // ---- WHAT STANDS IN THE HALL, drawn from the run's state on every screen

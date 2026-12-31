@@ -9,7 +9,7 @@
 // Any system can send one: sendMail(game, { title, text, gifts, key }) (key: sent only once per save).
 // Routed through it: the season's unclaimed rewards when a season ends (season.js seasonTick → seasonMail).
 const MAIL = { max: 40, seal: { x: VW - 28, y: 22, r: 12 }, hit: { x: VW - 46, y: 4, w: 42, h: 44 }, textY: PM.y + PM.h - 26 };
-MAIL.btns = { claim: { x: PM.x + 18, y: PM.y + PM.h - 54, w: 110, h: 18, label: 'OPEN (Enter)' }, all: { x: PM.x + PM.w - 128, y: PM.y + PM.h - 54, w: 110, h: 18, label: 'CLAIM ALL (C)' } };
+MAIL.btns = { claim: { x: -999, y: 0, w: 0, h: 0 }, all: { x: PM.bx, y: PM.by, w: 120, h: 18, label: 'CLAIM ALL (C)' } };
 const MAIL_WELCOME = { key: 'welcome', from: 'The Guild of Hearthvale', title: 'Welcome, Hunter!', text: 'Welcome to Hearthvale. Here is a little something to start your journey: some gold, summon coins, bread for the road and a card. Rest well, and good hunting.',
   gifts: { gold: 1000, coins: 10, items: { bread: 3 }, cards: [{ tier: 2 }] } };
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -104,7 +104,7 @@ function hubTag(str, x, y, col, room) {
 function mailMenu() { return { type: 'mail', cur: 0, scroll: 0 }; }
 function mailRows(game) {
   return mailBox(game).map(M => { const gifts = mailHasGifts(M), done = gifts ? M.claimed : M.read, gl = mailGiftLine(M);
-    return { M, draw: (x, y) => mailSeal(x, y, 8, !done, performance.now()), name: M.title, sub: mailWrap(`${mailDate(M.at)}${gl ? ` · ${gl}` : ''}`, 6, PM.w - 130, 1)[0],
+    return { M, more: `${M.text || ''}${gl ? ` · ${gl}` : ''}`, draw: (x, y) => mailSeal(x, y, 8, !done, performance.now()), name: M.title, sub: mailWrap(`${mailDate(M.at)}${gl ? ` · ${gl}` : ''}`, 6, 999, 1)[0],
       right: gifts ? (M.claimed ? '✔ CLAIMED' : 'CLAIM') : M.read ? '✔ READ' : 'NEW', rightCol: done ? '#9a917c' : '#ffd23f', col: done ? '#bcae94' : '#f4ecd8', dim: done }; });
 }
 function updateMail(game, m) {
@@ -130,12 +130,9 @@ function drawMail(game, m, now) {
   const rows = mailRows(game), r = rows[m.cur], left = mailBox(game).filter(M => mailHasGifts(M) && !M.claimed).length;
   const B = MAIL.btns, canClaim = r && mailHasGifts(r.M) && !r.M.claimed;
   panelMenu(m, { title: 'MAILBOX', rows, gold: game.profile.gold || 0, empty: 'No letters yet.',
-    buttons: [{ ...B.claim, col: r ? '#ffe9a8' : '#8a8270' }, { ...B.all, col: left ? '#ffe9a8' : '#8a8270' }],
+    act: 'OPEN', buttons: left ? [B.all] : [],
     keys: '↑↓ choose · Enter open the letter · C claim all · Esc close' }, now);
-  // (a long list shows a page count at the bottom right, so the words then keep clear of it in three narrower lines)
-  const paged = rows.length > PM.rows, wrapW = paged ? PM.w - 130 : PM.w - 44, gap = (paged ? 8.5 : 10) + bigG() * 1.4;
-  if (r) mailWrap(r.M.text || '', 7, wrapW, paged && bigG() < 0.5 ? 3 : 2).forEach((ln, i) => text(ln, VW / 2, MAIL.textY - (paged ? 1 : 0) + i * gap, '#e8e2cf', 7));
-  text(left ? `${left} to claim` : 'All claimed', VW / 2, B.claim.y + B.claim.h / 2 + 0.4, left ? '#ffd23f' : '#9a917c', 7);
+  if (rows.length) text(left ? `${left} to claim` : 'All claimed', left ? B.all.x + B.all.w + 14 : PM.lx + 6, B.all.y + B.all.h / 2 + 0.4, left ? '#ffd86a' : '#cfc0a0', 9, 'left');
   if (m.open) drawLetter(game, m, now);
 }
 // ---- the season's leftovers (season.js seasonTick): every tier reached but not claimed, in one letter

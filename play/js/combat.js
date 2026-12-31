@@ -27,7 +27,7 @@ function makePlayerActor(profile, team, x, y) {
   const a = baseActor('player', team, x, y);
   Object.assign(a, {
     cls: profile.cls, look: st.look, maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp,
-    atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, passives: st.passives, spellAmp: st.spellAmp || 0, cdr: st.cdr || 0,
+    atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, passives: st.passives, spellAmp: st.spellAmp || 0, cdr: cdrOf(st.cdr),
     spells: st.spells, fusion: st.fusion, cds: [0, 0, 0], fgauge: 0, h: 28, lv: st.lv,
     style: CLASSES[profile.cls].style, banks: playerBanks(profile.cls, profile.look, st.look), shine: gearShine(profile),
     familiarSpecies: profile.cls === 4 ? familiarPicks(profile) : null,
@@ -63,7 +63,7 @@ function makeMonster(sp, tier, x, y) {
   const passives = monsterPassives(sp, tier);
   const big = bank.h > 48;
   Object.assign(a, {
-    sp, tier, plist: passives, passives: sumPassives(passives),
+    sp, tier, plist: passives, passives: sumPassives(passives, true),
     maxHp: Math.round(S.hp * HP_MULT[tier] * MOB_BASE.hp), atk: S.dmg * DMG_MULT[tier] * MOB_BASE.atk, def: tier * 1.5 * MOB_BASE.def, crit: 0,
     spd: S.spd, h: bank.h, heavy: big, pal: Math.min(bank.imgs.length - 1, tier >= 8 ? 3 : tier >= 6 ? 2 : tier >= 4 ? 1 : 0),
     scale: tier >= 6 ? 1 + (tier - 5) * 0.06 : 1,
@@ -99,7 +99,7 @@ function animSeq(a, name) {
   return A[n][dir] && A[n][dir].length ? A[n][dir] : A[n].find(s => s.length);
 }
 function animSpeed(a) {
-  const fr = a.passives ? (a.passives.frenzy || 0) : 0;
+  const fr = frenzyOf(a.passives);
   if (a.state === 'dashing') return 2.5;
   if (a.running && a.anim === 'walk') return 1.7;
   const cls = a.kind === 'player' ? CLASSES[a.cls].anim : 1;
@@ -193,7 +193,7 @@ function spellSetBonus(a, el) { const S = a && a.kind === 'player' && a.spells; 
 // CRITS FOR ALL YOUR DAMAGE (2026-12-23, the user: "crit chance and damage work across the board for any damage the person does").
 // Blows, spells and casts rolled a crit already; summons, King's Legion, the dog and a partner had only their own chance (0 for most),
 // and burn, poison, thorns and chips on a raised guard never rolled. Now a helper uses its hunter's chance when that is higher, and
-// each burn or poison tick, thorn and chip rolls it too. x2 for all; CRIT_CAP holds for all. Only for people (critHero): monsters gain none.
+// each burn or poison tick, thorn and chip rolls it too. x2 for all. Only for people (critHero): monsters gain none.
 const critHero = a => {
   const own = a && a.kind === 'player', h = own ? a : a && (a.ally || a.pet) ? a.owner : null, G = window.GAME, p = G && G.world && G.world.player; if (!h || h.kind !== 'player') return null;
   if (h === p || h.netGid || (h.coop2 && !h.invader)) return h;
@@ -201,6 +201,7 @@ const critHero = a => {
 };
 const critOwn = a => (a.crit || 0) + ((a.passives && a.passives.crit) || 0) + (a.skCrit || 0);   // (skCrit: a spark chain is running, goldcards.js)
 const critPct = a => { const h = critHero(a); return Math.min(CRIT_CAP, h && h !== a ? Math.max(critOwn(a), critOwn(h)) : critOwn(a)); };
+const critOver = a => (critHero(a) ? 1 + Math.max(0, critPct(a) - 100) / 100 : 1);   // (a sure critical grows on: 130% chance = 30% more critical damage)
 const critTick = a => (critHero(a) ? critPct(a) : 0);   // (kept on the burn or poison itself, s.burn.cc: who left it may be gone by then)
 const critRoll = pct => pct > 0 && Math.random() * 100 < pct;
 // THREE KINDS OF HIT (2026-12-26, the user: "i want 3 colors": normal, critical, "double amage with critical"): 1 in DCRIT.one criticals
@@ -293,7 +294,7 @@ function dealDamage(world, att, def, opts) {
     }
   }
   const P = def.passives || {}, AP = att.passives || {};
-  if ((P.evade && Math.random() * 100 < P.evade) || (def.smokeT > 0 && Math.random() < 0.5)) { floatText(world, def.x, def.y - 34 - def.z, 'MISS', '#9fd3ff'); return true; }
+  if ((P.evade && Math.random() * 100 < evadeOf(P)) || (def.smokeT > 0 && Math.random() < 0.5)) { floatText(world, def.x, def.y - 34 - def.z, 'MISS', '#9fd3ff'); return true; }
   if (def.chance && def.chance.left > 0 && !def.driving) { oneStop(world, def, att); return false; }   // I JUST NEED 1 CHANCE!: one of its five hits takes this one (onechance.js)
   let dmg = opts.base;
   dmg *= 1 + (AP.brutal || 0) / 100;
@@ -328,10 +329,10 @@ function dealDamage(world, att, def, opts) {
   if (def.exhausted > 0) dmg *= 1 + LAYER.exhaust;     // exhausted afterwards: +100% damage taken
   if (att.hp < att.maxHp * 0.3) dmg *= 1 + (AP.last || 0) / 100;
   let crit = false, critX = 1;
-  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { critX = critMul(critHero(att)); dmg *= critX; crit = true; if (att.pet && att.pet.deep) dmg *= 1 + att.pet.deep; }   // (deep: the dog's Deep Crit)
+  if (Math.random() * 100 < critPct(att) + (sharp ? 40 : 0) + (opts.critBonus || 0) + ((att.pet && att.pet.wild) || 0)) { critX = critMul(critHero(att)); dmg *= critX * critOver(att); crit = true; if (att.pet && att.pet.deep) dmg *= 1 + att.pet.deep; }   // (deep: the dog's Deep Crit)
   if (att.heatT > 0 && !opts.spell && !def.dead) applyStatus(def, 'fire', dmg / critX, att);   // the heat is on: every cut burns
   if (def.status.crack) dmg *= 1.25;
-  dmg *= 1 - (P.hide || 0) / 100;
+  dmg *= 1 - hideOf(P) / 100;
   dmg *= 100 / (100 + (def.def || 0) * totemDef(def) * 4);
   if (def.state === 'air') dmg *= Math.max(0.35, 1 - def.juggled * 0.1);
   dmg = Math.max(1, Math.round(dmg * rand(0.92, 1.08)));
@@ -707,6 +708,7 @@ function updateActor(world, a, dt, input) {
 }
 
 function moveBy(world, a, dx, dy) {
+  { const n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 12); if (n > 1) { for (let i = 0; i < Math.min(n, 20); i++) moveBy(world, a, dx / n, dy / n); return; } }   // (a very fast hero goes in short steps, so no wall is jumped)
   if (a.kind === 'player' && world.objects && a.state !== 'air' && typeof tryPush === 'function') {
     if (dx) dx = tryPush(world, a, dx, 0);
     if (dy) dy = tryPush(world, a, 0, dy);
@@ -734,7 +736,7 @@ function dmgBonusAdd(id, fn) { (DMGBONUS[id] = DMGBONUS[id] || []).unshift(fn); 
 
 function speedOf(a) {
   const P = a.passives || {};
-  let s = a.spd * (1 + (P.swift || 0) / 100);
+  let s = a.spd * (1 + swiftOf(P) / 100);
   if (a.transcend > 0) s *= layerBoost(a);
   if (a.meal && a.meal.speed) s *= a.meal.speed;
   if (a.devSpeed) s *= a.devSpeed;   // OmegaKingX's developer speed
@@ -1676,7 +1678,7 @@ function supportCast(world, a, sp) {
   if (S.now === 'mp') a.mp = Math.min(a.maxMp, a.mp + mpOf(v));
   if (S.k) {
     a.sup = (a.sup || []).filter(b => { if (b.id !== sp.sp) return true; a.passives[b.k] -= b.v; return false; });   // cast again: it starts over
-    const add = Math.min(v, Math.max(0, PASSIVES[S.k].cap - (a.passives[S.k] || 0)));
+    const add = a.kind === 'player' ? v : Math.min(v, Math.max(0, PASSIVES[S.k].cap - (a.passives[S.k] || 0)));
     a.passives[S.k] = (a.passives[S.k] || 0) + add; a.sup.push({ id: sp.sp, k: S.k, v: add, t: S.secs * 1000, max: S.secs * 1000, label: S.label, stat: at.stat, col: ELEMENTS[sp.el].col });
   }
   if (also.shield) a.shield = Math.max(a.shield || 0, Math.round(hpOf(also.shield)));

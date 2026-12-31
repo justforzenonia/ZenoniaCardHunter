@@ -118,7 +118,7 @@ MAIN_MENU_UPDATE.abboard = (game, m) => {
 MAIN_MENU_DRAW.abboard = (game, m, now) => {
   const pr = game.profile, T2 = towerOf(pr), cur = rsNow(), B = abBoardGet(m), touch = tmuPhone(), { x, y, w, h, lx, ly, rw, row, first: P } = ABB, cream = '#e8dcc0', soft = '#e0d4bc', rx = lx + rw;
   const btn = (q, s, a = 1, size = 9) => { const b = abbBtn(q); ctx.save(); ctx.globalAlpha *= a; tmuBox(b, false, true); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe9a8', size); ctx.restore(); };
-  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(x, y, w, h); goldTitle('SEASONS OF THE ABYSS', x + w / 2, 36, 14, now); btn('x', '✕');
+  ctx.save(); zOpen(); goldTitle('SEASONS OF THE ABYSS', 46 + textW('SEASONS OF THE ABYSS', 18) / 2, 34, 18, now); btn('x', '✕');
   // the first
   tmuBox(P); const c = B.ch, mid = P.x + P.w / 2; text(m.n === cur ? 'First so far' : 'Sovereign of the Abyss', mid, P.y + 14, '#ffe9a8', 9);
   if (c) { const cv = abStatuePic(c); if (cv) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(cv, mid - 63, P.y + 20, 127, 136); ctx.restore(); } text(c.name, mid, P.y + 170, '#ffd23f', fitSize(c.name, P.w - 14, 11, 7.5)); { const s = `${CLASSES[c.cls].name} · Floor ${fmtN(c.n)}`; text(s, mid, P.y + 185, '#f4ecd8', fitSize(s, P.w - 14, 8.5, 7)); } }

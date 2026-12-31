@@ -182,7 +182,7 @@ function riteStone(cx, cy, r) {
 }
 function drawRitePick(game, m, now) {
   const pr = game.profile, L = RITE_L, spare = riteSpare(pr), n = spare.length, chosen = riteChosen(pr, m), got = chosen.filter(Boolean), full = got.length === RITE.need;
-  ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0, 0, VW, VH); zWindow(L.x, L.y, L.w, L.h);
+  ctx.fillStyle = 'rgba(14,8,4,0.8)'; ctx.fillRect(0, 0, VW, VH); zOpen(true);
   goldText('THE RITUAL', VW / 2, L.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   // the three steps: done ones get a tick, the one you are on is lit
   { const S = [['1', 'pick three relics', got.length < RITE.need ? 'on' : 'done'], ['2', 'see what they become', full ? 'on' : 'off'], ['3', 'begin', full ? 'on' : 'off']];
@@ -344,7 +344,7 @@ const bondParty = (w, a) => w.actors.filter(q => !q.dead && (q === a.owner || (q
 const bondHit = (w, a, m, k, el) => dealDamage(w, a, m, { base: a.atk * k, spell: true, el: el || 'holy' });
 function bondBuff(q, id, key, val, ms, label, col) {
   if (!q.passives) return; q.sup = (q.sup || []).filter(b => { if (b.id !== id) return true; q.passives[b.k] -= b.v; return false; });
-  const add = Math.min(val, Math.max(0, PASSIVES[key].cap - (q.passives[key] || 0))); q.passives[key] = (q.passives[key] || 0) + add; q.sup.push({ id, k: key, v: add, t: ms, max: ms, label, stat: `+${Math.round(add)}%`, col });
+  const add = val; q.passives[key] = (q.passives[key] || 0) + add; q.sup.push({ id, k: key, v: add, t: ms, max: ms, label, stat: `+${Math.round(add)}%`, col });
 }
 // what a card does: when: does the fight call for it; run: do it. pow grows with the card's level and rank
 const BOND_MAIN = [
@@ -536,10 +536,10 @@ const dcCell = i => ({ x: DC.L.x + (i % DC.L.cols) * (DC.L.cw + DC.L.gx), y: DC.
 const dcTakeBtn = () => ({ x: DC.P.x + 12, y: 284, w: 58, h: 20 }), dcAllBtn = () => ({ x: DC.P.x + 74, y: 284, w: 66, h: 20 }), dcPassBtn = () => ({ x: DC.P.x + 144, y: 284, w: 66, h: 20 }), dcCloseBtn = () => ({ x: DC.P.x + 214, y: 284, w: 44, h: 20 });
 const dcHubW = pr => Math.max(52, textW(((pr.look && pr.look.name) || 'HERO').toUpperCase(), 7.5) + 16), dcHubBtn = (pr, i) => ({ x: DC.hub.x + (i ? 1 : -1) * (dcHubW(pr) / 2 + 9) - 6, y: DC.hub.y + DC.hub.r - 7, w: 12, h: 13 });
 function dcNextScene(game, step) { const pr = game.profile, n = DC_SCENES.length; pr.heroBg = ((pr.heroBg || 0) + step + n) % n; game.toast(`Background: ${DC_SCENES[pr.heroBg].name}`, '#ffe9a8'); game.save(); }
-// the ten cards' passives added together, capped as they are in a fight, most cards first
+// the ten cards' passives added together, most cards first (no caps since 2026-12-31)
 function dcPassives(pr) {
   const count = {}, list = pr.deck.map(u => pr.cards.find(c => c.uid === u)).filter(Boolean).flatMap(cardPassives), sum = sumPassives(list); list.forEach(p => { count[p.id] = (count[p.id] || 0) + 1; });
-  return Object.keys(sum).sort((a, b) => count[b] - count[a] || sum[b] / PASSIVES[b].cap - sum[a] / PASSIVES[a].cap).map(id => ({ id, v: sum[id], n: count[id], capped: sum[id] >= PASSIVES[id].cap }));
+  return Object.keys(sum).sort((a, b) => count[b] - count[a] || sum[b] / PASSIVES[b].cap - sum[a] / PASSIVES[a].cap).map(id => ({ id, v: sum[id], n: count[id], capped: false }));
 }
 function dcChips(pr) {
   const els = [...new Set(cardStacks(pr).filter(x => !x.c.fusion).map(x => cardElement(x.c)))].sort(), out = [{ id: null, label: 'ALL', w: 22 }, ...els.map(e => ({ id: e, label: EL_GLYPH[e] || '•', w: 18, col: TF_RING[e] }))];
@@ -2771,7 +2771,7 @@ function updateDecor(game, m) {
   if (H.rooms[r.room]) { game.toast('Already built', '#c9c1a8'); return; } const R = HOME_ROOMS[r.room]; if ((pr.gold || 0) < R.gold) { game.toast('Not enough gold', '#ff8a8a'); return; }
   pr.gold -= R.gold; H.rooms[r.room] = true; game.toast(`${R.name} built! A new door stands in the back wall`, '#ffd27a'); game.save(); homeRefit(game);
 }
-function drawDecor(game, m, now) { const pr = game.profile; panelMenu(m, { title: 'HOME CATALOGUE', tabs: DECOR_TABS, rows: decorRows(pr, m), gold: pr.gold || 0, empty: 'Nothing here yet: try the BUY tab', info: `Comfort ${homeComfort(pr)} · sleep here for Well Rested +${Math.round(restPower(pr) * 100)}%`, keys: '←→ tab · ↑↓ choose · Enter · Esc close' }, now); }
+function drawDecor(game, m, now) { const pr = game.profile; panelMenu(m, { title: 'HOME CATALOGUE', act: ['BUY', 'PLACE'][m.tab] || 'CHOOSE', tabs: DECOR_TABS, rows: decorRows(pr, m), gold: pr.gold || 0, empty: 'Nothing here yet: try the BUY tab', info: `Comfort ${homeComfort(pr)} · sleep here for Well Rested +${Math.round(restPower(pr) * 100)}%`, keys: '←→ tab · ↑↓ choose · Enter · Esc close' }, now); }
 // ---------------------------------------------------------------- decorating: a ghost of the piece, moved tile by tile
 function decorOk(w, id, tx, ty) {
   const M = w.map, H = homeBits(GAME.profile), d = decorOf(id); if (!M.entry || !M.reach) return false;   // (only a home has a door to keep open: anywhere else nothing fits)

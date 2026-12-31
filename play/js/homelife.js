@@ -134,7 +134,7 @@ function updateDecor(game, m) {
   if (H.rooms[r.room]) { game.toast('Already built', '#c9c1a8'); return; } const R = HOME_ROOMS[r.room]; if ((pr.gold || 0) < R.gold) { game.toast('Not enough gold', '#ff8a8a'); return; }
   pr.gold -= R.gold; H.rooms[r.room] = true; game.toast(`${R.name} built! A new door stands in the back wall`, '#ffd27a'); game.save(); homeRefit(game);
 }
-function drawDecor(game, m, now) { const pr = game.profile; panelMenu(m, { title: 'HOME CATALOGUE', tabs: DECOR_TABS, rows: decorRows(pr, m), gold: pr.gold || 0, empty: 'Nothing here yet: try the BUY tab', info: `Comfort ${homeComfort(pr)} · sleep here for Well Rested +${Math.round(restPower(pr) * 100)}%`, keys: '←→ tab · ↑↓ choose · Enter · Esc close' }, now); }
+function drawDecor(game, m, now) { const pr = game.profile; panelMenu(m, { title: 'HOME CATALOGUE', act: ['BUY', 'PLACE'][m.tab] || 'CHOOSE', tabs: DECOR_TABS, rows: decorRows(pr, m), gold: pr.gold || 0, empty: 'Nothing here yet: try the BUY tab', info: `Comfort ${homeComfort(pr)} · sleep here for Well Rested +${Math.round(restPower(pr) * 100)}%`, keys: '←→ tab · ↑↓ choose · Enter · Esc close' }, now); }
 // ---------------------------------------------------------------- decorating: a ghost of the piece, moved tile by tile
 function decorOk(w, id, tx, ty) {
   const M = w.map, H = homeBits(GAME.profile), d = decorOf(id); if (!M.entry || !M.reach) return false;   // (only a home has a door to keep open: anywhere else nothing fits)

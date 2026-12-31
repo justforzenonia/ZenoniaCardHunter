@@ -115,7 +115,7 @@ function updateJournal(game, m, dt) {
 function drawJournal(game, m, now) {
   const pr = game.profile, S = storyState(pr);
   ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(JN.x, JN.y, JN.w, JN.h);
+  zOpen(true);
   goldText('STORY JOURNAL', VW / 2, JN.y + 16, 14, { spacing: 2, glow: 'rgba(255,200,80,0.5)' });
   CHAPTERS.forEach((C, i) => {
     const R = chapterRow(i), st = journalStatus(pr, i), sel = i === m.cur, lock = st === 'locked';

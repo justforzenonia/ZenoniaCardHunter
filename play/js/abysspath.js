@@ -10,7 +10,7 @@
 //   THE STORY  is Odo's, a monster hunter who finds that what he hunts has his own face (the user, 2026-12-28: "light lamps sounds lme", then "Old monster hunter"): a note on every floor (AP_STORY, AP_LATE past 100), kept to read again in the tower's menu.
 // Rf.pt = { leg, row: [the fork's [{ k, as }…]], pick: [taken], at: 1 once past it, fight: 'room'|'nook'|'hall'|null, tried, over, n: the floor's foes } and
 // Rf.tr = { a: which walk, plank, got, mended, chest, open, old: what you chose behind you } go to friends with the run (net.js); the map comes from w.netRecipe.abP.
-const AP = { room: 0.4, hallShare: 0.8, elites: 4, cache: 10, hidden: 20, other: 3, spring: 0.12, wrong: [0, 0, 0.35, 0.75, 0], lampTill: 20, goldFrom: 10, odds: { foes: 3, elite: 3, gold: 1, bless: 2, spring: 2, cache: 2, zomb: 2.5 }, zombFrom: 6, zombN: 14, zombCap: 5, zombPay: 60, zombHp: 2, zombAtk: 1.25 };
+const AP = { chestLeg: [3, 3, 2], room: 0.4, hallShare: 0.8, elites: 4, cache: 10, hidden: 20, other: 3, spring: 0.12, wrong: [0, 0, 0.35, 0.75, 0], lampTill: 20, goldFrom: 10, odds: { foes: 3, elite: 3, gold: 1, bless: 2, spring: 2, cache: 2, zomb: 2.5 }, zombFrom: 6, zombN: 14, zombCap: 5, zombPay: 60, zombHp: 2, zombAtk: 1.25 };
 AB.sh.other = 100;
 const AP_KIND = {
   foes:   ['FOES', 'a pack in the way', '#ffffff'],
@@ -21,6 +21,9 @@ const AP_KIND = {
   cache:  ['SHARDS', 'a chest, no guards', '#d8b8ff'],
   zomb:   ['THE GRAVEYARD', 'three waves of zombies', '#b4ec8a'],
 };
+
+// (the graveyard says what it gives here: PERMANENT stats, once a floor; Odo's map from the merchant shows a wrong way for what it is)
+const apSign = (o, Rf) => (o.k === 'wrong' && Rf.map ? ['THE WRONG WAY', 'Odo’s map says so', '#ff9a8a'] : o.k === 'zomb' ? [AP_KIND.zomb[0], zgNew(GAME.profile, Rf.floor) ? 'win PERMANENT stats' : 'shards only: no new stats', AP_KIND.zomb[2]] : AP_KIND[o.k === 'wrong' ? o.as : o.k]);
 
 // ---- ODO'S NOTES. A floor without one of its own shows none (every second floor past 50)
 const AP_STORY = {
@@ -232,17 +235,20 @@ function apWarp(game, w, x, y) {
 // in pr.zg beside the points you spend (defs.js attrAll) and the Heart's own nodes (heart.js heartGift). Each friend there rolls for themself
 const ZGIFT = { odds: [[0.92, 1, 3], [0.06, 4, 10], [0.016, 11, 30], [0.0035, 31, 99], [0.0005, 100, 100]], heart: 1 / 3 };
 function zombRoll() { let r = Math.random(); for (const [p, a, b] of ZGIFT.odds) { if ((r -= p) < 0) return randi(a, b); } return randi(1, 3); }
-function zombGift(game) {
-  const pr = game.profile, Z = pr.zg || (pr.zg = {}), p = game.world && game.world.player, K = ATTR_K, full = { foc: attrAll(pr, 'foc') * K.foc >= FOCUS_CAP, dex: attrAll(pr, 'dex') * K.dex >= CRIT_CAP };   // (never a stat that is already full)
+// (2026-12-31, the user: no going back for more: a floor gives its PERMANENT stats once. floor: the one it was won on; pr.zg.top the last that gave)
+const zgTop = pr => Math.max((towerOf(pr).best) || 0, (pr.zg && pr.zg.top) || 0), zgNew = (pr, f) => f > zgTop(pr);
+function zombGift(game, floor) {
+  const pr = game.profile, Z = pr.zg || (pr.zg = {}), f = floor || (game.world && game.world.rift && game.world.rift.floor) || 0; if (f && !zgNew(pr, f)) { game.toast('You have been past this floor before: only shards here, no more stats', '#c9c1a8'); return 0; } if (f) Z.top = f;
+  const p = game.world && game.world.player, K = ATTR_K, full = { foc: attrAll(pr, 'foc') * K.foc >= FOCUS_CAP, dex: attrAll(pr, 'dex') * K.dex >= CRIT_CAP };   // (never a stat that is already full)
   const A = pick(ATTRS.filter(q => !full[q.id])), n = zombRoll(); Z[A.id] = (Z[A.id] || 0) + n; const say = [[`${A.full.toUpperCase()} +${n}`, n >= 11 ? '#ffd23f' : '#b4ec8a', n >= 11 ? 16 : 12]];
-  game.toast(`+${n} ${A.full}, yours for good${n >= 31 ? '. That almost never happens' : ''}`, n >= 11 ? '#ffd23f' : '#b4ec8a');
-  if (heartCard(pr) && Math.random() < ZGIFT.heart) { const i = randi(0, HEART.branches.length - 1), k = randi(1, 3), B = HEART.branches[i]; Z.h = Z.h || HEART.branches.map(() => 0); Z.h[i] = (Z.h[i] || 0) + k; say.push([`${B.name.toUpperCase()} +${k}`, HEART.col, 11]); game.toast(`The Goddess’s Heart: +${k} node${k > 1 ? 's' : ''} on ${B.name}, for good`, HEART.col); }
-  if (p && game.refreshPlayer) game.refreshPlayer();
+  game.toast(`PERMANENT: +${n} ${A.full}, yours forever${n >= 31 ? '. That almost never happens' : ''}`, n >= 11 ? '#ffd23f' : '#b4ec8a');
+  if (heartCard(pr) && Math.random() < ZGIFT.heart) { const i = randi(0, HEART.branches.length - 1), k = randi(1, 3), B = HEART.branches[i]; Z.h = Z.h || HEART.branches.map(() => 0); Z.h[i] = (Z.h[i] || 0) + k; say.push([`${B.name.toUpperCase()} +${k}`, HEART.col, 11]); game.toast(`PERMANENT: the Goddess’s Heart +${k} node${k > 1 ? 's' : ''} on ${B.name}`, HEART.col); }
+  say.push(['PERMANENT', '#ffffff', 9]); if (p && game.refreshPlayer) game.refreshPlayer();
   // (shown once the way back has faded in; the name first: a +number over the hero is hidden as healing, dmgfont.js dmgHush)
   if (p) setTimeout(() => { const w = game.world, q = w && w.player; if (!q || game.profile !== pr) return; say.forEach(([t, c, z], i) => floatText(w, q.x, q.y - 60 - i * 16, t, c, z)); w.rings.push({ x: q.x, y: q.y, r: 34, t: 0, col: say[0][1] }); abChime(); }, 1000);
   game.save(); return n;
 }
-{ const base = netDungeonPaid; netDungeonPaid = (game, v) => { if (v && v.kind === 'zgift') { zombGift(game); return; } return base(game, v); }; }
+{ const base = netDungeonPaid; netDungeonPaid = (game, v) => { if (v && v.kind === 'zgift') { zombGift(game, v.f); return; } return base(game, v); }; }
 const apSwarm = w => { const pt = w.rift && w.rift.pt; return pt && pt.fight === 'yard' ? AP.zombCap : 0; };
 // a zombie climbs up out of the ground, then the game draws it like any other monster
 { const base = drawActor; drawActor = (a, now, ...r) => {
@@ -265,7 +271,7 @@ function apTake(game, w, i, hero) {
   if (o.k === 'foes') apFight(w, 'room', Math.max(4, pt.n * AP.room), 'foes');
   else if (o.k === 'elite') apFight(w, 'room', AP.elites * more, 'elite');
   else if (o.k === 'gold') { apFight(w, 'room', 3 * more, 'foes'); const m = makeMonster(pick(w.tplan.cast), towerRank(Rf.floor), cx, cy - 20), k = 1 + Rf.floor * TOWER.hpStep; m.maxHp = m.hp = Math.round(m.maxHp * k); m.atk *= 1 + Rf.floor * TOWER.atkStep; towerGild(w, m); m.home = { x: cx, y: cy - 20 }; m.aggro = true; w.actors.push(m); }
-  else if (o.k === 'zomb') { apWarp(game, w, TRAIL.yard.x * T, (TRAIL.yard.y + 1) * T); apFight(w, 'yard', AP.zombN * 3 * more, 'zomb'); Rf.spawnT = 1100; game.toast('THE GRAVEYARD · they come in three waves', '#b4ec8a'); }
+  else if (o.k === 'zomb') { apWarp(game, w, TRAIL.yard.x * T, (TRAIL.yard.y + 1) * T); apFight(w, 'yard', AP.zombN * 3 * more, 'zomb'); Rf.spawnT = 1100; game.toast(zgNew(game.profile, Rf.floor) ? 'THE GRAVEYARD · three waves, then a PERMANENT stat for you' : 'THE GRAVEYARD · three waves, for shards', '#b4ec8a'); }
   else if (o.k === 'wrong') { apFight(w, 'room', 0, 'wrong'); apOther(game, w, cx, cy - 20); }
   else { if (o.k === 'bless') { Rf.sh = 1; Rf.sa = apThing(pt.leg, i); Rf.offer = null; } pt.at = 1; apRowDone(w); }
 }
@@ -293,7 +299,7 @@ function apStep(game, w, dt) {
     return true;
   }
   if (L && pt.at === 0) { if (pt.pick[0] == null) for (const h of H) { const i = L.findIndex((o, j) => j !== pt.tried && apIn(apStop(pt.leg, j), h.x, h.y, 0.92)); if (i >= 0) { apTake(game, w, i, h); break; } } return true; }
-  const G = TRAIL.glades[pt.leg], h = H.find(a => apIn(G, a.x, a.y, 0.8)); if (h) { apPull(game, w, h, G); apFight(w, 'hall', towerBoss(Rf.floor) ? pt.n : Math.max(4, pt.n * AP.hallShare), 'hall'); apOpenSound(); }
+  const G = TRAIL.glades[pt.leg], h = H.find(a => apIn(G, a.x, a.y, 0.8)); if (h) { apPull(game, w, h, G); apFight(w, 'hall', towerBoss(Rf.floor) ? pt.n : Math.max(4, pt.n * AP.hallShare - (pt.met || 0) * RD.share), 'hall'); apOpenSound(); }
   return true;
 }
 function apChimeUp(w, x, y, s, col) { floatText(w, x, y - 30, s, col, 9); w.rings.push({ x, y, r: 26, t: 0, col }); abChime(); }
@@ -301,7 +307,7 @@ function apChimeUp(w, x, y, s, col) { floatText(w, x, y - 30, s, col, 9); w.ring
 function apWon(game, w) {
   const pt = w.rift.pt; if (!pt || !apInRoom(w)) { if (pt) { pt.fight = null; pt.over = true; } return false; } const nook = pt.fight === 'nook', yard = pt.fight === 'yard', wrong = pt.do === 'wrong';
   if (wrong) { pt.tried = pt.pick[0]; pt.pick[0] = null; pt.au = null; game.toast('It is gone. This way leads nowhere: go back and take another', '#c8a0ff'); } else if (!nook) pt.at = 1;   // (a wrong way has no way on)
-  if (yard) { const q = apStop(pt.leg, pt.pick[0]); apWarp(game, w, q.x * T, q.y * T); apShards(game, w, AP.zombPay, q.x * T, q.y * T); zombGift(game); for (const G of netDunHere(game)) G.rw.push({ n: ++G.rwSeq, k: 'dungeon', v: { kind: 'zgift' } }); }
+  if (yard) { const q = apStop(pt.leg, pt.pick[0]); apWarp(game, w, q.x * T, q.y * T); apShards(game, w, AP.zombPay, q.x * T, q.y * T); zombGift(game); for (const G of netDunHere(game)) G.rw.push({ n: ++G.rwSeq, k: 'dungeon', v: { kind: 'zgift', f: w.rift.floor } }); }
   apRowDone(w); apOpenSound(); game.save(); return true;
 }
 function apShards(game, w, n, x, y) { n = Math.round(n * abMul(w.rift.floor) * (abHas(w, 'twin') ? 2 : 1)); const Rf = w.rift; abGain(game, n); Rf.shF = (Rf.shF || 0) + n; Rf.shAll = (Rf.shAll || 0) + n; for (const G of netDunHere(game)) G.rw.push({ n: ++G.rwSeq, k: 'dungeon', v: { kind: 'absh', n } }); abFly(w, { x, y }, 7); floatText(w, x, y - 34, `+${n} SHARDS`, '#e0c8ff', 9); abChime(); }
@@ -320,16 +326,18 @@ function apRooms(game, w, dt) {
 }
 // ---- AUTO walks it too: a blessing, shards or a spring when there is one, else a fight; it reads Odo's note four times in five
 function apAutoPick(w) {
-  const pt = w.rift.pt, L = pt.row[0]; if (pt.au != null) return pt.au; const hurt = w.player.hp < w.player.maxHp * 0.6, wise = Math.random() < 0.8;
-  const v = (o, i) => { if (i === pt.tried) return -99; const k = o.k === 'wrong' ? (wise ? 'no' : o.as) : o.k; return ({ no: -9, spring: hurt ? 9 : 1, bless: 5, cache: 4, elite: hurt ? 0 : 3, foes: 2, gold: hurt ? -1 : 2.5, zomb: hurt ? -1 : 2.6 })[k] + Math.random() * 2; };
+  const pt = w.rift.pt, L = pt.row[0]; if (pt.au != null) return pt.au; const hurt = w.player.hp < w.player.maxHp * 0.6, wise = w.rift.map || Math.random() < 0.8;   // (2026-12-31, the user: "auto doesnt get chest in tower": a way with a chest is its first choice, unless it is hurt and there is a spring)
+  const v = (o, i) => { if (i === pt.tried) return -99; const k = o.k === 'wrong' ? (wise ? 'no' : o.as) : o.k; return ({ no: -9, spring: hurt ? 9 : 1, bless: 5, cache: 8, elite: hurt ? 0 : 3, foes: 2, gold: hurt ? -1 : 2.5, zomb: hurt ? -1 : 2.6 })[k] + Math.random() * 2; };
   return (pt.au = L.map((o, i) => [v(o, i), i]).sort((a, b) => b[0] - a[0])[0][1]);
 }
 { const base = autoRoam; autoRoam = (w, p, dt) => {
-  const Rf = w.rift, pt = Rf && Rf.pt, tr = Rf && Rf.tr; if (!pt || !tr || Rf.ph || pt.fight || (pt.over && pt.leg === 4) || w.abLook !== 'p') return base(w, p, dt); if (pt.over) { const q = TRAIL.begin[pt.leg + 1]; return invPathDir(w, p, { x: q[0] * T, y: q[1] * T }, AUTO.R.D); } const B = TRAIL.bridge, L = pt.row[0], at = (x, y) => ({ x: x * T, y: y * T }); let G;
+  const Rf = w.rift, pt = Rf && Rf.pt, tr = Rf && Rf.tr; if (!pt || !tr || Rf.ph || pt.fight || (pt.over && pt.leg === 4) || w.abLook !== 'p') return base(w, p, dt); if (pt.over) { const q = TRAIL.begin[pt.leg + 1]; return rdWalk(w, p, { x: q[0] * T, y: q[1] * T }, AUTO.R); } const B = TRAIL.bridge, L = pt.row[0], at = (x, y) => ({ x: x * T, y: y * T }); let G;
   if (pt.leg === 2 && !tr.mended) G = tr.got ? at(B.x + B.w / 2, B.y + B.h + 0.7) : at(...TRAIL.planks[tr.plank]);
+  // (the hidden chest is by the glade it has just won: it goes there before it climbs on)
+  if (!G && !tr.open && pt.leg === AP.chestLeg[tr.chest] + 1 && pt.pick[0] == null) { const c = TRAIL.chests[tr.chest], S = AP.auto || (AP.auto = {}); if (S.tr !== tr) { S.tr = tr; S.t = 0; } if ((S.t += dt) < 25000) G = at(...c); }
   if (!G && L && pt.pick[0] != null) { const o = L[pt.pick[0]], c = apThing(pt.leg, pt.pick[0], o.k); if ((o.k === 'cache' && !o.done) || (o.k === 'bless' && Rf.sh === 1)) G = { x: c.x, y: c.y + 20 }; else if (o.k === 'spring' && p.hp < p.maxHp * 0.95) { G = { x: c.x + (c.x < TRAIL.W * T * 0.71 ? 34 : -34), y: c.y }; if (Math.hypot(p.x - c.x, (p.y - c.y) * 1.6) < 50) return null; } }
   if (!G) { const q = L && pt.at === 0 ? apStop(pt.leg, apAutoPick(w)) : TRAIL.glades[pt.leg]; G = at(q.x, q.y); }
-  return invPathDir(w, p, G, AUTO.R.D);
+  return rdWalk(w, p, G, AUTO.R);   // (the whole road, however it winds: towerroad.js)
 }; }
 
 // ---- WHAT YOU SEE: barricades, a fire by each way, what stands at the stops, the bridge, Odo's camp and each path's sign
@@ -376,7 +384,7 @@ function apItems(w, now, items) {
   for (const { l, i, o } of apChosen(Rf)) { const q = apThing(l, i, o.k); thing(o.k, q.x, q.y, o.done || o.k === 'zomb', Rf.sa && Rf.sh && Math.hypot(Rf.sa.x - q.x, Rf.sa.y - q.y) < 2); }
   if (F && pt.pick[0] == null && !pt.fight) F.forEach((q, i) => { const o = pt.row[0][i], S = trShut(...q.lo), cx = (S.x0 + S.x1 + 1) / 2 * T, cy = (S.y + 1) * T, lit = !(o.k === 'wrong' && Rf.floor <= AP.lampTill), t = apThing(pt.leg, i, o.k === 'wrong' ? o.as : o.k); if (i === pt.tried || !near(cx, cy)) return;
     thing(o.k === 'wrong' ? o.as : o.k, t.x, t.y); const lx = q.x > TRAIL.W * 0.6 ? S.x0 * T + 10 : S.x1 * T + 6; items.push({ y: cy, draw: () => apLamp(lx, cy, lit, now) }); if (lit) swGlow(w, lx, cy - 8, 50, '#ffb860', 0.2);
-    const K = AP_KIND[o.k === 'wrong' ? o.as : o.k]; if (!(pt.leg === 2 && !tr.mended)) items.push({ y: cy + 200, draw: () => { const C = w.cam || { x: cx - WVW / 2 }, X = clamp(cx, C.x + 66, C.x + WVW - 66); worldTagLate(w, [[(X > cx ? '‹ ' : '') + K[0] + (X < cx ? ' ›' : ''), K[2], 8.5], [K[1], '#e8e0f8', 7]], X, cy - 34); } }); });   // (a way beyond the screen's edge keeps its sign at the edge, so every choice can be read from the fork)
+    const K = apSign(o, Rf); if (!(pt.leg === 2 && !tr.mended)) items.push({ y: cy + 200, draw: () => { const C = w.cam || { x: cx - WVW / 2 }, X = clamp(cx, C.x + 66, C.x + WVW - 66); worldTagLate(w, [[(X > cx ? '‹ ' : '') + K[0] + (X < cx ? ' ›' : ''), K[2], 8.5], [K[1], '#e8e0f8', 7]], X, cy - 34); } }); });   // (a way beyond the screen's edge keeps its sign at the edge, so every choice can be read from the fork)
   if (near(bx, B.y * T)) { const k = tr.mended ? (tr.mendT == null ? 1 : Math.min(1, tr.mendT / 900)) : 0; items.push({ y: -1e6, draw: () => apBridge(col, k) });
     if (pt.leg === 2 && !tr.mended && !pt.fight) items.push({ y: 1e6, draw: () => worldTagLate(w, tr.got ? [['LAY THE PLANKS HERE', '#ffd9a0', 8.5]] : [['THE BRIDGE IS OUT', '#ffffff', 8.5], ['its planks are somewhere near', '#ffd9a0', 7]], bx, (B.y + B.h) * T - 12) }); }
   if (!tr.got && pt.leg <= 2) { const q = TRAIL.planks[tr.plank], x = q[0] * T, y = q[1] * T; if (near(x, y)) { items.push({ y, draw: () => { swShade(x, y - 1, 12, 4); swObj('046', 11, x, y, 1, 1); if (pt.leg === 2) apTwinkle(x, y - 8, now); } }); } }
@@ -397,4 +405,4 @@ function apTwinkle(x, y, now) { const k = (now % 1800) / 1800; if (k > 0.35) ret
 // ---- ODO'S NOTES, to read again (the tower's menu)
 const apNotes = pr => { const top = Math.max(abOf(pr).nt || 0, towerOf(pr).best || 0); return Object.keys(AP_STORY).map(Number).filter(f => f <= top); };
 MAIN_MENU_UPDATE.abnotes = (game, m) => { const L = apNotes(game.profile), nav = panelNav(m, L.length, 0); if (nav.back) game.openMenu(towerMenu()); };
-MAIN_MENU_DRAW.abnotes = (game, m, now) => { const L = apNotes(game.profile), f = L[m.cur]; panelMenu(m, { title: 'ODO’S NOTES', rows: L.map(n => ({ icon: ITEM2_BASE + 1026, name: `Floor ${n}`, sub: AP_STORY[n].length > 74 ? AP_STORY[n].slice(0, 71).replace(/\s\S*$/, '') + '…' : AP_STORY[n], right: '', col: '#ffe0a8' })), empty: 'You have found none yet', info: f ? AP_STORY[f] : '', keys: '↑↓ read · Esc back' }, now); };
+MAIN_MENU_DRAW.abnotes = (game, m, now) => { const L = apNotes(game.profile), f = L[m.cur]; panelMenu(m, { title: 'ODO’S NOTES', rows: L.map(n => ({ icon: ITEM2_BASE + 1026, name: `Floor ${n}`, more: AP_STORY[n], sub: AP_STORY[n].length > 74 ? AP_STORY[n].slice(0, 71).replace(/\s\S*$/, '') + '…' : AP_STORY[n], right: '', col: '#ffe0a8' })), empty: 'You have found none yet', keys: '↑↓ read · Esc back' }, now); };

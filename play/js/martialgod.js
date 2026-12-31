@@ -122,7 +122,7 @@ function omgProfile(pr) {
 function omgMirror(a, pr, h) {
   // (a friend lifted to the host's level, netsidekick.js, is met as they stand)
   const st = h && h.sideLv ? Object.assign({}, h, { hp: h.maxHp, mp: h.maxMp }) : profileStats(pr);
-  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: st.cdr || 0, passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
+  Object.assign(a, { maxHp: st.hp, hp: st.hp, maxMp: st.mp, mp: st.mp, atk: st.atk, def: st.def, crit: st.crit, spd: st.spd, spellAmp: st.spellAmp || 0, cdr: cdrOf(st.cdr), passives: Object.assign({}, st.passives), lv: pr.lv || 1 });
 }
 function omgStart(game) {
   if (!omgCan(game)) return false;

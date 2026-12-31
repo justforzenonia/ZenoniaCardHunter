@@ -1041,9 +1041,8 @@ function drawEquipPage(game, m, now) {
   sectionHead(`ACTIVE PASSIVES  (${pas.length})`, 266);
   pas.slice(0, 12).forEach(([id, v], i) => {
     const cx = X0 + (i % 2) * 124, y = 277 + Math.floor(i / 2) * 8.4;
-    const capped = v >= PASSIVES[id].cap - 0.01;
     ink(PASSIVES[id].name, cx, y, '#2a5a8a', 6.6);
-    ink((v < 10 ? v.toFixed(1) : Math.round(v)) + (capped ? ' max' : ''), cx + 118, y, capped ? '#b04010' : INK, 6.6, 'right');
+    ink((v < 10 ? v.toFixed(1) : Math.round(v)), cx + 118, y, INK, 6.6, 'right');
   });
   if (!pas.length) ink('Equip cards in your deck to gain their passives', X0, 278, 'rgba(90,60,30,0.6)', 7, 'left', false);
 }
@@ -1341,7 +1340,7 @@ function drawStatsPage(game, m, now) {
     text(A.name, R.x + 12, R.y + R.h / 2 + 0.4, '#ffffff', 6.5);
     ink(A.full, R.x + 26, R.y + 8.5, INK, 8.5);
     inkIn(R.w - 66 - textW(String(v), 11), A.desc + ' per point', R.x + 26, R.y + 19, INK_SOFT, 6.6, 'left', false);
-    const won = attrGift(pr, A.id); ink(String(v), R.x + R.w - 34, R.y + (won ? 8.5 : R.h / 2 + 0.5), A.col, 11, 'right'); if (won) ink(`+${won.toLocaleString()} won`, R.x + R.w - 62, R.y + 8.5, '#2a7a3a', 7.5, 'right');   // (won for good in the graveyard)
+    const won = attrGift(pr, A.id); ink(String(v), R.x + R.w - 34, R.y + (won ? 8.5 : R.h / 2 + 0.5), A.col, 11, 'right'); if (won) ink(`+${won.toLocaleString()} PERMANENT`, R.x + R.w - 62, R.y + 8.5, '#2a7a3a', 7.5, 'right');   // (won for good in the graveyard)
     // + button
     const B = STAT_PLUS(i), ok = pts > 0;
     const bg = ctx.createLinearGradient(0, B.y, 0, B.y + B.h);
@@ -2585,13 +2584,14 @@ function csheetStats(pr) {
     atk: ['Attack', st.atk, '#ffb07a', 'Damage of your attacks and spells'],
     def: ['Defense', st.def, '#c8d0de', 'Takes damage off every hit'],
     spd: ['Speed', st.spd, '#c8f0c0', 'How quickly you attack'],
-    crit: ['Crit', crit + '%', '#ffd27a', 'Chance of a critical hit'],
+    crit: ['Crit', crit + '%', '#ffd27a', 'Chance of a critical hit (past 100%: more critical damage)'],
     patk: ['Physical attack', Math.round(st.atk * (1 + pv('brutal') / 100)), null, 'Attack with Brutal added'],
     mamp: ['Magic amp', mamp + '%', '#d8b0ff', 'How much stronger your spells hit'],
-    aspd: ['Attack speed', '+' + pc(pv('frenzy')), null, 'Faster swings (Frenzy)'],
-    move: ['Move', '+' + pc(pv('swift')), null, 'Faster walking (Swift)'],
-    guard: ['Guard', '−' + pc(pv('hide')), null, 'Less damage taken (Thick Hide)'],
-    dodge: ['Dodge', pc(pv('evade')), null, 'Chance to dodge a hit'],
+    aspd: ['Attack speed', '+' + pc(frenzyOf(st.passives)), null, 'Faster swings (Frenzy)'],
+    cdr: ['Cooldowns', '−' + pc(cdrOf(st.cdr)), null, 'Your cards are ready sooner (Focus)'],
+    move: ['Move', '+' + pc(swiftOf(st.passives)), null, 'Faster walking (Swift)'],
+    guard: ['Guard', '−' + pc(hideOf(st.passives)), null, 'Less damage taken (Thick Hide)'],
+    dodge: ['Dodge', pc(evadeOf(st.passives)), null, 'Chance to dodge a hit'],
     vamp: ['Life steal', pc(pv('vamp')), null, 'HP back from the damage you deal'],
     regen: ['HP regen', pv('regen').toFixed(2) + '%/s', null, 'HP back every second'],
     mpregen: ['MP regen', (MP_REGEN + MANA_FONT_MP * pv('mana') / 100).toFixed(2) + '/s', null, 'MP back every second'],
@@ -2603,7 +2603,7 @@ function csheetStats(pr) {
 const CSHEET_MAIN = ['hp', 'mp', 'atk', 'def', 'spd', 'crit'];
 const CSHEET_SHORT = { hp: 'HP', mp: 'MP', atk: 'ATK', def: 'DEF', spd: 'SPD', crit: 'CRIT' };   // (a stat box's name when the full one doesn't fit)
 const CSHEET_GROUPS = [
-  [['OFFENSE', ['atk', 'patk', 'mamp', 'crit', 'aspd']], ['RECOVERY', ['regen', 'mpregen', 'vamp']], ['MOVEMENT', ['spd', 'move']]],
+  [['OFFENSE', ['atk', 'patk', 'mamp', 'crit', 'aspd', 'cdr']], ['RECOVERY', ['regen', 'mpregen', 'vamp']], ['MOVEMENT', ['spd', 'move']]],
   [['DEFENSE', ['hp', 'mp', 'def', 'guard', 'dodge', 'shield', 'thorns', 'last']]],
 ];
 const csZero = v => typeof v === 'string' && /^[+−]?0(\.0+)?%/.test(v);
@@ -2677,9 +2677,9 @@ drawEquipPage = function (game, m, now) {
   // (2026-12-05: with more than ten, eight are shown and the '+N more' line takes the fifth row, inside the page; it used to sit on its edge)
   const shown = pas.slice(0, pas.length > 10 ? 8 : 10);
   shown.forEach(([id, v], i) => {
-    const cx = X0 + (i % 2) * 124, y = CSHEET.pas.y + 11 + Math.floor(i / 2) * 10, capped = v >= PASSIVES[id].cap - 0.01;
+    const cx = X0 + (i % 2) * 124, y = CSHEET.pas.y + 11 + Math.floor(i / 2) * 10;
     ink(csFit(PASSIVES[id].name, 80, 7.5), cx, y, '#9fd8ff', 7.5, 'left', false);
-    ink((v < 10 ? v.toFixed(1) : Math.round(v)) + (capped ? ' max' : ''), cx + 118, y, capped ? '#ffb070' : '#ffffff', 7.5, 'right');
+    ink((v < 10 ? v.toFixed(1) : Math.round(v)), cx + 118, y, '#ffffff', 7.5, 'right');
   });
   if (pas.length > shown.length) ink(`+${pas.length - shown.length} more in ALL STATS`, X1, CSHEET.pas.y + 51, '#b8ae96', 7, 'right', false);
   if (!pas.length) ink('Put cards in your deck to gain their passives', X0, CSHEET.pas.y + 12, '#b8ae96', 7.5, 'left', false);

@@ -22,10 +22,10 @@ const dcCell = i => ({ x: DC.L.x + (i % DC.L.cols) * (DC.L.cw + DC.L.gx), y: DC.
 const dcTakeBtn = () => ({ x: DC.P.x + 12, y: 284, w: 58, h: 20 }), dcAllBtn = () => ({ x: DC.P.x + 74, y: 284, w: 66, h: 20 }), dcPassBtn = () => ({ x: DC.P.x + 144, y: 284, w: 66, h: 20 }), dcCloseBtn = () => ({ x: DC.P.x + 214, y: 284, w: 44, h: 20 });
 const dcHubW = pr => Math.max(52, textW(((pr.look && pr.look.name) || 'HERO').toUpperCase(), 7.5) + 16), dcHubBtn = (pr, i) => ({ x: DC.hub.x + (i ? 1 : -1) * (dcHubW(pr) / 2 + 9) - 6, y: DC.hub.y + DC.hub.r - 7, w: 12, h: 13 });
 function dcNextScene(game, step) { const pr = game.profile, n = DC_SCENES.length; pr.heroBg = ((pr.heroBg || 0) + step + n) % n; game.toast(`Background: ${DC_SCENES[pr.heroBg].name}`, '#ffe9a8'); game.save(); }
-// the ten cards' passives added together, capped as they are in a fight, most cards first
+// the ten cards' passives added together, most cards first (no caps since 2026-12-31)
 function dcPassives(pr) {
   const count = {}, list = pr.deck.map(u => pr.cards.find(c => c.uid === u)).filter(Boolean).flatMap(cardPassives), sum = sumPassives(list); list.forEach(p => { count[p.id] = (count[p.id] || 0) + 1; });
-  return Object.keys(sum).sort((a, b) => count[b] - count[a] || sum[b] / PASSIVES[b].cap - sum[a] / PASSIVES[a].cap).map(id => ({ id, v: sum[id], n: count[id], capped: sum[id] >= PASSIVES[id].cap }));
+  return Object.keys(sum).sort((a, b) => count[b] - count[a] || sum[b] / PASSIVES[b].cap - sum[a] / PASSIVES[a].cap).map(id => ({ id, v: sum[id], n: count[id], capped: false }));
 }
 function dcChips(pr) {
   const els = [...new Set(cardStacks(pr).filter(x => !x.c.fusion).map(x => cardElement(x.c)))].sort(), out = [{ id: null, label: 'ALL', w: 22 }, ...els.map(e => ({ id: e, label: EL_GLYPH[e] || '•', w: 18, col: TF_RING[e] }))];

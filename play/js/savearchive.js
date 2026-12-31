@@ -43,15 +43,14 @@ function prevHeroRestore(game, row) {
     const list = game.prevHeroes || []; if (!list.length) return;
     if (!m.prev) { const PA = prevAt(game); text(`P: previous heroes (${list.length})`, PA.x, PA.y, 'rgba(240,200,112,0.92)', 7.5); return; }
     const n = Math.min(list.length, PREV.rows), W = 390, H = 46 + n * PREV.rowH, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = 'rgba(16,10,24,0.96)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('PREVIOUS HEROES', VW / 2, y + 14, 10, { spacing: 2 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('PREVIOUS HEROES', VW / 2, y + 12, 15, now);
     list.slice(0, n).forEach((r, i) => {
       const ry = y + 34 + i * PREV.rowH, on = i === m.pick, d = new Date(r.at * 1000);
       if (on) { ctx.fillStyle = 'rgba(255,224,138,0.12)'; ctx.fillRect(x + 8, ry - 8, W - 16, PREV.rowH - 2); }
       text(r.name, x + 18, ry, on ? '#ffe9a8' : '#e8e2cf', 8, 'left');
-      text(`Lv ${r.lv} · ${r.gold} G`, x + W * 0.42, ry, '#c8c0d8', 7, 'left');
+      text(`Lv ${r.lv} · ${r.gold} G`, x + W * 0.42, ry, '#e0d4bc', 7, 'left');
       text(`${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, x + W - 16, ry, '#b8ae96', 7, 'right');
     });
     text(m.confirm != null ? `Enter again to bring back ${list[m.confirm].name} (your current hero is kept in the archive)` : '↑↓ choose · Enter: bring back · Esc: back', VW / 2, y + H - 9, m.confirm != null ? '#ffd27a' : '#b8ae96', 7);

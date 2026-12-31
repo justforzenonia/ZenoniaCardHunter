@@ -66,8 +66,8 @@ function soulAltarCard(pr, t) {
 }
 const soulAltarMenu = () => ({ type: 'soulaltar', cur: 0 });
 // (2026-12-30: thirteen cards in one row left 25 px each and their names ran into each other: two rows now, each name with its own room)
-const SALT_PER = () => Math.ceil(SALT.order.length / 2), SALT_PITCH = () => (PM.w - 20) / SALT_PER();
-const SALT_BOX = i => { const n = SALT.order.length, per = SALT_PER(), r = Math.floor(i / per), row = r ? n - per : per, p = SALT_PITCH(); return { x: VW / 2 + (i % per - (row - 1) / 2) * p - 17, y: PM.y + 38 + r * 76, w: 34, h: 53 }; };
+const SALT_PER = () => Math.ceil(SALT.order.length / 2), SALT_PITCH = () => (PMB.w - 20) / SALT_PER();
+const SALT_BOX = i => { const n = SALT.order.length, per = SALT_PER(), r = Math.floor(i / per), row = r ? n - per : per, p = SALT_PITCH(); return { x: VW / 2 + (i % per - (row - 1) / 2) * p - 17, y: PMB.y + 38 + r * 76, w: 34, h: 53 }; };
 function updateSoulAltar(game, m) {
   const k = navInput();
   // I2 (batch 5): Esc goes back where the altar was opened from: the ∞ LEVEL tab (m.back), the shrine in town (m.shrine), or the Herald
@@ -84,9 +84,9 @@ function updateSoulAltar(game, m) {
     game.toast('The fragments fold together into a card that has no rank: the FALLEN GODDESS', SALT.col); game.save();
   }
 }
-const SALT_FORGE = { x: VW / 2 - 60, y: PM.y + 250, w: 120, h: 20 };
+const SALT_FORGE = { x: VW / 2 - 60, y: PMB.y + 250, w: 120, h: 20 };
 // I2: the link to the ∞ LEVEL tab, where a level card that is yours is shown (its numbers, slot, sale and the Heart's web)
-const SALT_LINK = { x: VW / 2 - 80, y: PM.y + 250, w: 160, h: 20 };
+const SALT_LINK = { x: VW / 2 - 80, y: PMB.y + 250, w: 160, h: 20 };
 function saltOpenLevel(game, m, t) {
   const L = levelCardsMenu(), i = lvcRows(game.profile).findIndex(r => r.th === t && r.c); if (i >= 0) L.cur = i;
   L.zBack = { ...m }; HS_VIEW = null; game.closeMenu(); game.openMenu(L);
@@ -94,10 +94,10 @@ function saltOpenLevel(game, m, t) {
 function drawSoulAltar(game, m, now) {
   const pr = game.profile, P = soulAltarPaths(pr);
   ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(PM.x, PM.y, PM.w, PM.h);
-  goldText('SOUL ALTAR', VW / 2, PM.y + 16, 14, { spacing: 2, glow: 'rgba(200,170,255,0.5)' });
+  zWindow(PMB.x, PMB.y, PMB.w, PMB.h);
+  goldText('SOUL ALTAR', VW / 2, PMB.y + 16, 14, { spacing: 2, glow: 'rgba(200,170,255,0.5)' });
   const got = SALT.order.filter(t => hsOwned(pr, t)).length;
-  text(`Level cards: ${got} / ${SALT.order.length}`, VW / 2, PM.y + 29, '#d8c8ff', 7);
+  text(`Level cards: ${got} / ${SALT.order.length}`, VW / 2, PMB.y + 29, '#d8c8ff', 7);
   SALT.order.forEach((t, i) => {
     const B = SALT_BOX(i), A = soulAltarCard(pr, t), p = P[t], sel = i === m.cur;
     if (sel) { ctx.fillStyle = 'rgba(200,170,255,0.14)'; { const p = SALT_PITCH(); rrect(ctx, B.x + 17 - p / 2, B.y - 3, p, B.h + 23, 4); } ctx.fill(); ctx.strokeStyle = SALT.col; ctx.lineWidth = 1; ctx.stroke(); }
@@ -130,14 +130,14 @@ function drawSoulAltar(game, m, now) {
     ctx.fillStyle = A.own ? '#ffd860' : p.fill ? '#ffe9a8' : SALT.col; rrect(ctx, bx, by, Math.max(2, bw * clamp(p.f, 0, 1)), 4, 2); ctx.fill();
   });
   // the chosen card's path, under the cards
-  const t = SALT.order[m.cur], p = P[t], own = hsOwned(pr, t), y = PM.y + 222;
+  const t = SALT.order[m.cur], p = P[t], own = hsOwned(pr, t), y = PMB.y + 222;
   const how = p.open || own ? p.how : p.hint, A0 = soulAltarCard(pr, t);
   goldText(own || p.open ? hsName(A0.c) : '? ? ?', VW / 2, y - 26, 10, { spacing: 1 });
   text(own ? 'Yours: its level, slot and numbers are on the ∞ LEVEL tab' : p.line, VW / 2, y - 13, own ? '#ffe9a8' : '#d8c8ff', 7);
-  textIn(PM.w - 28, how, VW / 2, y, '#f4ecd8', 7);
+  textIn(PMB.w - 28, how, VW / 2, y, '#f4ecd8', 7);
   if (p.open || own) {
     const parts = p.steps.map(([d, s]) => `${d ? '✓' : '○'} ${s}`), str = parts.join('   ');
-    textIn(PM.w - 28, str, VW / 2, y + 14, own ? '#ffe9a8' : '#d8c8ff', 7);
+    textIn(PMB.w - 28, str, VW / 2, y + 14, own ? '#ffe9a8' : '#d8c8ff', 7);
   }
   if (typeof lvMailState === 'function' && !(t === 'dark' && p.ready)) { const ms = lvMailState(pr, t); text(`✉ ${ms.line}`, VW / 2, y + 27, ms.k === 'waiting' ? '#ffd27a' : ms.k === 'got' ? '#9ff0d0' : '#9a8fb0', 7); }   // (the level-card letter checklist, lvmail.js)
   if (t === 'dark' && p.ready) { const F = SALT_FORGE, hov = mouse.x >= F.x && mouse.x < F.x + F.w && mouse.y >= F.y && mouse.y < F.y + F.h, pulse = 0.5 + 0.5 * Math.sin(now / 400);
@@ -148,9 +148,9 @@ function drawSoulAltar(game, m, now) {
     ctx.fillStyle = hov ? 'rgba(90,60,140,0.95)' : 'rgba(46,30,80,0.92)'; rrect(ctx, L.x, L.y, L.w, L.h, 5); ctx.fill();
     ctx.strokeStyle = 'rgba(214,190,255,0.8)'; ctx.lineWidth = 1; rrect(ctx, L.x + 0.5, L.y + 0.5, L.w - 1, L.h - 1, 5); ctx.stroke();
     text('Open on the ∞ LEVEL tab  (Enter)', L.x + L.w / 2, L.y + L.h / 2 + 0.4, '#f0e6ff', 7.5); }
-  else if (!(t === 'dark' && p.ready)) text('Each level card is one of a kind: one of each per hunter', VW / 2, PM.y + PM.h - 18, '#e8e2cf', 7);
+  else if (!(t === 'dark' && p.ready)) text('Each level card is one of a kind: one of each per hunter', VW / 2, PMB.y + PMB.h - 18, '#e8e2cf', 7);
   const esc = m.back ? 'Esc: back to ∞ LEVEL' : m.shrine ? 'Esc: close' : 'Esc: back to the board';
-  text(t === 'dark' && p.ready ? `←→ choose · Enter: forge · ${esc}` : own ? `←→ choose · Enter: open on ∞ LEVEL · ${esc}` : `←→ choose · ${esc}`, VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
+  text(t === 'dark' && p.ready ? `←→ choose · Enter: forge · ${esc}` : own ? `←→ choose · Enter: open on ∞ LEVEL · ${esc}` : `←→ choose · ${esc}`, VW / 2, PMB.y + PMB.h + 10, '#9a917c', 7);
 }
 // the Herald's board: the altar's row, after the shop
 { const base = raidRows; raidRows = game => {

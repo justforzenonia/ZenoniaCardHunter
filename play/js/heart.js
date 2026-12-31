@@ -135,9 +135,9 @@ const heartBuyBtn = () => ({ x: gdX0() + gdW() - 132, y: GD.y + GD.h - 62, w: 12
   if (pr[HEART.key] || hsOwned(pr, 'heart')) { game.toast('Her heart is already yours: there is only one', '#c9c1a8'); return; }
   if ((pr.souls || 0) < HEART.price) { game.toast(`Her heart costs ${HEART.price.toLocaleString()} Souls (you have ${(pr.souls || 0).toLocaleString()})`, '#ff8a8a'); return; }
   // H2: buying it opens the HEART row of the pause menu at once (unlocks.js), with its UNLOCKED card
-  pr.souls -= HEART.price; pr[HEART.key] = true; if (typeof unlock === 'function') unlock(game, 'heart'); if (typeof lvSend === 'function') lvSend(game, 'heart', 'bought'); else { const c = makeHollowCard('heart'); pr.cards.push(c); pr.heartSlot = c.uid; }   // (by letter, lvmail.js: it takes its slot when you take it out)
+  pr.souls -= HEART.price; pr[HEART.key] = true; if (typeof unlock === 'function') unlock(game, 'heart'); { const c = makeHollowCard('heart'), t = Date.now(); pr.cards.push(c); pr.heartSlot = c.uid; try { lvEarned(pr).heart = { at: t, by: 'bought', sent: t, claimed: t }; } catch (e) {} if (game.refreshPlayer) game.refreshPlayer(); }   // (2026-12-31, the user: "i got scared thinking i never got my heart goddess card but it was sent to mail": no letter, it is in its slot at once, and lvreveal.js shows it big as you leave her menu)
   const w = game.world, p = w && w.player; if (p) w.rings.push({ x: p.x, y: p.y, r: 46, t: 0, col: HEART.col }, { x: p.x, y: p.y, r: 28, t: -140, col: '#ffffff' });
-  game.toast("She seals her heart in a letter for you: the GODDESS'S HEART is in your mailbox", HEART.col); game.save();
+  game.toast("The GODDESS'S HEART is yours. It beats in its own slot (pause menu: HEART)", HEART.col); game.save();
 }; }
 { const base = drawGoddess; drawGoddess = (game, m, now) => {
   if ((m.tab || 0) !== 3) return base(game, m, now);
@@ -322,13 +322,13 @@ function heartTile(Br, lit, t, ink, now, b) {
 }
 function heartJunction(x, y, ink) { ctx.save(); ctx.fillStyle = hexA(ink.mid, 0.3); ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = ink.mid; ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(x) - 0.5, Math.round(y) - 0.5, 1, 1); ctx.restore(); }
 function drawHeart(game, m, now) {
-  const pr = game.profile, c = heartCard(pr), cx = VW / 2, cy = PM.y + PM.h / 2 + 2, B = { x: PM.x - 28, y: PM.y - 4, w: PM.w + 56, h: PM.h + 8 };
+  const pr = game.profile, c = heartCard(pr), cx = VW / 2, cy = PMB.y + PMB.h / 2 + 2, B = { x: PMB.x - 28, y: PMB.y - 4, w: PMB.w + 56, h: PMB.h + 8 };
   ctx.fillStyle = 'rgba(10,6,12,0.78)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(PM.x - 30, PM.y - 6, PM.w + 60, PM.h + 12, { fill: '#140c12' });
+  zWindow(PMB.x - 30, PMB.y - 6, PMB.w + 60, PMB.h + 12, { fill: '#140c12' });
   const ink = c ? hsInk(c) : HS_INK.heart, t = now - (m.t0 || -1e9), E = (a, d) => heartEase(t, a, d);
   heartDepth(B, cx, cy, ink, now, { core: E(350, 450), out: E(700, 450), orb: [0, 1, 2].map(i => E(1050 + i * 180, 420)), t });
-  ctx.save(); ctx.globalAlpha = E(0, 400); goldText("THE GODDESS'S HEART", VW / 2, PM.y + 10, 13, { spacing: 2, glow: hexA(ink.mid, 0.5) }); ctx.restore();
-  if (!c) { const warn = heartWarn(pr); if (warn) { const ww = ctw(warn, 8) + 20; ctx.fillStyle = 'rgba(20,10,6,0.9)'; rrect(ctx, VW / 2 - ww / 2, cy + 66, ww, 16, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,194,122,0.5)'; ctx.lineWidth = 1; rrect(ctx, VW / 2 - ww / 2 + 0.5, cy + 66.5, ww - 1, 15, 4); ctx.stroke(); } text(warn || `Not yours yet: the goddess sells her heart for ${HEART.price.toLocaleString()} Souls (her store, HER HEART tab)`, VW / 2, cy + 74, warn ? '#ffc27a' : '#e8dccb', 8); text('Esc: close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7); return; }
+  ctx.save(); ctx.globalAlpha = E(0, 400); goldText("THE GODDESS'S HEART", VW / 2, PMB.y + 10, 13, { spacing: 2, glow: hexA(ink.mid, 0.5) }); ctx.restore();
+  if (!c) { const warn = heartWarn(pr); if (warn) { const ww = ctw(warn, 8) + 20; ctx.fillStyle = 'rgba(20,10,6,0.9)'; rrect(ctx, VW / 2 - ww / 2, cy + 66, ww, 16, 4); ctx.fill(); ctx.strokeStyle = 'rgba(255,194,122,0.5)'; ctx.lineWidth = 1; rrect(ctx, VW / 2 - ww / 2 + 0.5, cy + 66.5, ww - 1, 15, 4); ctx.stroke(); } text(warn || `Not yours yet: the goddess sells her heart for ${HEART.price.toLocaleString()} Souls (her store, HER HEART tab)`, VW / 2, cy + 74, warn ? '#ffc27a' : '#e8dccb', 8); text('Esc: close', VW / 2, PMB.y + PMB.h + 10, '#9a917c', 7); return; }
   const L = c.hl.lv || 1, nB = HEART.branches.length;
   HEART.branches.forEach((Br, b) => {
     const Rt = heartRoute(cx, cy, b, nB), lit = heartOnLine(L, b), at = 1500 + b * 110, lp = E(at, 420), tp = E(at + 330, 280);   // (this line runs out, then its tile opens)
@@ -343,9 +343,9 @@ function drawHeart(game, m, now) {
   { const h = E(0, 450); ctx.save(); ctx.globalAlpha = h; ctx.translate(cx, cy); ctx.scale(0.6 + 0.4 * h, 0.6 + 0.4 * h); ctx.translate(-cx, -cy); heartHub(c, cx, cy, ink, now); ctx.restore(); }   // (the medallion rises first)
   ctx.save(); ctx.globalAlpha = E(2250, 400);
   // (2026-12-19) the next node in plain words (its line, before → after), then the level, the kills to go and the nodes lit
-  text(heartNextLine(L), VW / 2, PM.y + PM.h - 15, '#ffc8e0', 7.5);
-  text(`LV ${L} · ${(c.hl.k || 0).toLocaleString()} / ${HSOUL.need(L).toLocaleString()} kills to LV ${L + 1} · ${heartNodes(L)} nodes lit${heartWon() ? ` + ${heartWon()} won` : ''}`, VW / 2, PM.y + PM.h - 4, '#e8e2cf', 7);
-  ctx.restore(); text(t < HEART_ANIM.end ? 'Any key: skip' : 'Its passives always count, from its own slot · Esc: close', VW / 2, PM.y + PM.h + 10, '#9a917c', 7);
+  text(heartNextLine(L), VW / 2, PMB.y + PMB.h - 15, '#ffc8e0', 7.5);
+  text(`LV ${L} · ${(c.hl.k || 0).toLocaleString()} / ${HSOUL.need(L).toLocaleString()} kills to LV ${L + 1} · ${heartNodes(L)} nodes lit${heartWon() ? ` + ${heartWon()} won` : ''}`, VW / 2, PMB.y + PMB.h - 4, '#e8e2cf', 7);
+  ctx.restore(); text(t < HEART_ANIM.end ? 'Any key: skip' : 'Its passives always count, from its own slot · Esc: close', VW / 2, PMB.y + PMB.h + 10, '#9a917c', 7);
 }
 // the pause menu: HEART, under ASCENSION
 // (A9, 2026-11-27: placed and found by id through journal.js pauseRowAdd / pauseRowIdx; a hidden row is never pressed)

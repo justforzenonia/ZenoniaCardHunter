@@ -154,9 +154,8 @@ function drawUnlockCard(game, now) {
   const t = now - C.at, U = UNLOCK_BY[C.id]; C.shown = t; if (t > UNLOCK_FX.show || !U) { game.unlockCard = null; return; }
   const how = unlockHow(U), k = Math.min(1, t / UNLOCK_FX.slide, (UNLOCK_FX.show - t) / UNLOCK_FX.slide), W = Math.min(VW - 16, Math.max(300, Math.ceil(textW(how, 7)) + 20)), H = 44, x = VW / 2 - W / 2, y = 96 - (1 - k) * 20;
   ctx.save(); ctx.globalAlpha = Math.max(0, k);
-  ctx.fillStyle = 'rgba(16,10,24,0.92)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-  ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-  goldText(`UNLOCKED · ${U.name}`, VW / 2, y + 12, 9, { spacing: 1 });
+  zCard(x, y, W, H);
+  goldTitle(`UNLOCKED · ${U.name}`, VW / 2, y + 12, 9, now);
   text(how, VW / 2, y + 30, '#e8e2cf', 7);
   ctx.restore();
 }
@@ -192,15 +191,14 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'unlocks',
     if (m.view !== 'unlocks') return;
     // (H2: fifteen systems now, so the rows close up to fit the screen: 24 px each down to 20)
     const pr = game.profile, RH = Math.min(24, Math.floor((VH - 60) / UNLOCKS.length)), W = 380, H = 40 + UNLOCKS.length * RH, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = 'rgba(16,10,24,0.96)'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('UNLOCKS', VW / 2, y + 14, 11, { spacing: 2 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('UNLOCKS', VW / 2, y + 12, 15, now);
     [...UNLOCKS].sort((a, b) => a.lv - b.lv).forEach((u, i) => {
       const on = unlocked(pr, u.id), ry = y + 34 + i * RH;
       text(on ? '✔' : '🔒', x + 16, ry, on ? '#8fffb0' : '#8a8270', 8);
-      text(u.name, x + 30, ry - 4, on ? '#ffe08a' : '#a8a0b8', 7.5, 'left');
-      textIn(W - 40, on ? unlockHow(u) : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#d8d0e4' : '#b8ae96', 7, 'left');
+      text(u.name, x + 30, ry - 4, on ? '#ffe08a' : '#c8bca0', 7.5, 'left');
+      textIn(W - 40, on ? unlockHow(u) : u.need || `Opens at Lv ${u.lv}`, x + 30, ry + 6, on ? '#e0d4bc' : '#b8ae96', 7, 'left');
     });
     text('Enter, Esc or click: back', VW / 2, y + H - 8, '#b8ae96', 7);
   };

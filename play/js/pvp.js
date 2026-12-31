@@ -658,8 +658,9 @@ const PAUSE_OPTS = [
 // (2026-12-22, raid update item 6, the user's pick B: "pause screen words packed too tightly". One column of single-line rows
 // on the left, the chosen row's description in a box on the right with THIS WEEK under it; the footer sits clear of a phone's
 // touch key chips. PAUSE_BTN(-1) is still a box just above the first row, as other files expect.)
-const PAUSE_L = { top: 56, foot: 36, w: 220, gap: 3, box: { w: 176, h: 58 } };
-const PAUSE_BTN = i => { const L = PAUSE_L, g = Math.min(26, (VH - L.foot - L.top) / Math.max(1, PAUSE_OPTS.length)); return { x: Math.round(VW / 2 - L.w / 2 - 70), y: L.top + i * g, w: L.w, h: Math.min(22, g - L.gap) }; };   // (closer together, and starting higher, as other files add options, so the list always fits above the footer)
+// (2026-12-31, the user: "Yes, change it": the open look of home.js panelMenu: no boxes, the chosen row's words large at the right)
+const PAUSE_L = { x: 40, top: 62, foot: 26, w: 320, gap: 2, box: { x: 402, w: 190, h: 92 } };
+const PAUSE_BTN = i => { const L = PAUSE_L, g = Math.min(26, (VH - L.foot - L.top) / Math.max(1, PAUSE_OPTS.length)); return { x: L.x, y: L.top + i * g, w: L.w, h: Math.min(24, g - L.gap) }; };   // (closer together, and starting higher, as other files add options, so the list always fits above the footer)
 const MENU_CORNER = { x: VW - 72, y: VH - 20, w: 66, h: 15 };
 function pauseMenu() { return { type: 'pause', cur: 0, t: 0, confirm: null }; }
 function updatePause(game, m, dt) {
@@ -680,43 +681,24 @@ function updatePause(game, m, dt) {
 }
 const PAUSE_ICONS = { resume: '▶', inv: '❖', hub: '⌂', quit: '◀', settings: '⚙', guide: '✎', unlocks: '✧', album: '▣' };
 function drawPause(game, m, now) {
-  ctx.fillStyle = 'rgba(14,8,4,0.86)'; ctx.fillRect(0, 0, VW, VH);
-  goldText('PAUSED', VW / 2, 24, 20, { spacing: 4, glow: 'rgba(255,200,80,0.6)' });
-  const w = game.world, pr = game.profile;
-  text(`${w && w.name ? w.name : 'Adventure'}${pr ? `  ·  Played today ${fmtShort(playTodayMs(pr))}  ·  in all ${fmtPlay(pr.playMs || 0)}` : ''}`, VW / 2, 44, '#f0e6d0', 7.5);   // (played: journey.js)
+  zOpen(); const LX = PAUSE_L.x; goldTitle('PAUSED', LX + 4 + textW('PAUSED', 19) / 2, 30, 19, now); ctx.fillStyle = 'rgba(201,168,90,0.8)'; ctx.fillRect(LX, 48, PAUSE_L.w, 1);
+  const w = game.world, pr = game.profile, BX = PAUSE_L.box, c = BX.x + BX.w / 2;
+  text(w && w.name ? w.name : 'Adventure', 592, 27, '#ffe9a8', 10, 'right'); if (pr) text(`Played today ${fmtShort(playTodayMs(pr))}  ·  in all ${fmtPlay(pr.playMs || 0)}`, 592, 41, '#cfc0a0', 7.5, 'right');   // (played: journey.js)
   PAUSE_OPTS.forEach((o, i) => {
-    const B = PAUSE_BTN(i), sel = i === m.cur, hov = mouse.x >= B.x && mouse.x < B.x + B.w && mouse.y >= B.y && mouse.y < B.y + B.h, y = B.y;
-    // (dressed like the hub's tiles: dark glass, a wash of the row's colour, a glassy bevel, and an icon)
-    ctx.save(); ctx.shadowColor = sel || hov ? hexA(o.col, 0.7) : 'rgba(0,0,0,0.6)'; ctx.shadowBlur = (sel || hov ? 8 : 3) * RES;
-    const g = ctx.createLinearGradient(0, y, 0, y + B.h); g.addColorStop(0, sel ? 'rgba(70,46,24,0.97)' : 'rgba(38,25,16,0.93)'); g.addColorStop(1, sel ? 'rgba(34,22,12,0.95)' : 'rgba(18,11,7,0.92)');
-    ctx.fillStyle = g; rrect(ctx, B.x, y, B.w, B.h, 4); ctx.fill(); ctx.restore();
-    const wg = ctx.createLinearGradient(B.x, 0, B.x + B.w * 0.6, 0); wg.addColorStop(0, hexA(o.col, sel ? 0.24 : 0.07)); wg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = wg; rrect(ctx, B.x, y, B.w, B.h, 4); ctx.fill();
-    ctx.strokeStyle = sel ? hexA(o.col, 0.95) : hov ? 'rgba(255,215,120,0.6)' : 'rgba(200,170,110,0.3)'; ctx.lineWidth = sel ? 1.2 : 0.7; rrect(ctx, B.x + 0.5, y + 0.5, B.w - 1, B.h - 1, 4); ctx.stroke();
-    { const bv = ctx.createLinearGradient(0, y + 2, 0, y + 7); bv.addColorStop(0, 'rgba(255,255,255,0.08)'); bv.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = bv; ctx.fillRect(B.x + 3, y + 2, B.w - 6, 5); }
-    if (sel) {   // a slow light sweep across the chosen row
-      ctx.save(); rrect(ctx, B.x, y, B.w, B.h, 4); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
-      const k = ((now / 1800) % 1.4) - 0.2, sx = B.x + k * B.w, sg = ctx.createLinearGradient(sx - 30, 0, sx + 30, 0);
-      sg.addColorStop(0, 'rgba(255,255,255,0)'); sg.addColorStop(0.5, 'rgba(255,240,200,0.13)'); sg.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = sg; ctx.fillRect(B.x, y, B.w, B.h); ctx.restore();
-    }
-    const warn = m.confirm === o.id, cy = y + B.h / 2, ts = B.h < 16 ? 8 : 9;
-    text(PAUSE_ICONS[o.id] || '✦', B.x + 13, cy, sel ? o.col : hexA(o.col, 0.75), 10);
-    if (warn) headText('PRESS AGAIN TO LEAVE', B.x + 28, cy, '#ff9a8a', ts, 'left');
-    else if (sel) goldText(o.title, B.x + 28 + goldTextW(o.title, ts) / 2, cy, ts, { spacing: 1, glow: hexA(o.col, 0.6) });
-    else headText(o.title, B.x + 28, cy, '#f4ecd8', ts, 'left');
+    const B = PAUSE_BTN(i), sel = i === m.cur, cy = B.y + B.h / 2 + 0.5, ts = B.h < 15 ? 8.5 : B.h < 19 ? 9.5 : 10.5;
+    if (sel) { const g = ctx.createLinearGradient(B.x, 0, B.x + B.w, 0); g.addColorStop(0, 'rgba(255,206,100,0.36)'); g.addColorStop(1, 'rgba(255,206,100,0.05)'); ctx.fillStyle = g; ctx.fillRect(B.x, B.y, B.w, B.h); ctx.fillStyle = '#ffd86a'; ctx.fillRect(B.x, B.y, 3, B.h); }
+    else if (hovered(B.x, B.y, B.w, B.h)) { ctx.fillStyle = 'rgba(255,214,120,0.08)'; ctx.fillRect(B.x, B.y, B.w, B.h); }
+    text(PAUSE_ICONS[o.id] || '✦', B.x + 17, cy, o.col, ts); const warn = m.confirm === o.id;
+    text(warn ? 'PRESS AGAIN TO LEAVE' : o.title, B.x + 34, cy, warn ? '#ff9a8a' : sel ? '#ffffff' : '#f4e8cc', ts, 'left');
   });
-  // the chosen row, said in full in the box on the right; THIS WEEK under it
-  const o = PAUSE_OPTS[m.cur], B0 = PAUSE_BTN(0), bx = B0.x + B0.w + 14, by = B0.y, BX = PAUSE_L.box;
+  // the chosen row, said in full at the right; THIS WEEK under it
+  const o = PAUSE_OPTS[m.cur];
   if (o) {
-    const warn = m.confirm === o.id, col = warn ? '#ff9a8a' : o.col;
-    ctx.fillStyle = 'rgba(30,20,13,0.94)'; rrect(ctx, bx, by, BX.w, BX.h, 6); ctx.fill();
-    ctx.strokeStyle = hexA(col, 0.8); ctx.lineWidth = 0.9; rrect(ctx, bx + 0.5, by + 0.5, BX.w - 1, BX.h - 1, 6); ctx.stroke();
-    text(warn ? 'PRESS AGAIN TO LEAVE' : o.title, bx + 10, by + 13, col, 9, 'left');
-    const sub = warn ? (w && w.cave ? 'The black hole and its boss will be lost.' : 'The rift will be lost.') : o.sub;
-    wrap(sub, BX.w - 20, 7.5).slice(0, 3).forEach((ln, i) => text(ln, bx + 10, by + 29 + i * 11, '#f0e6d2', 7.5, 'left'));
+    const warn = m.confirm === o.id, t = warn ? 'PRESS AGAIN TO LEAVE' : o.title, sub = warn ? (w && w.cave ? 'The black hole and its boss will be lost.' : 'The rift will be lost.') : o.sub; let y = PAUSE_L.top + 16;
+    text(t, c, y, warn ? '#ff9a8a' : o.col, fitSize(t, BX.w, 14, 8)); y += 20; wrap(sub, BX.w - 8, 9).slice(0, 4).forEach((ln, i) => text(ln, c, y + i * 13, '#e8dcc0', 9));
   }
-  if (pr && typeof drawWeekStrip === 'function') drawWeekStrip(pr, bx + (BX.w - 150) / 2, by + BX.h + 10);   // (journey.js)
-  text('↑↓ choose · Enter select · Esc resume', VW / 2, VH - 24, '#c9c1a8', 7);
+  if (pr && typeof drawWeekStrip === 'function') drawWeekStrip(pr, BX.x + (BX.w - 150) / 2, PAUSE_L.top + BX.h + 16);   // (journey.js)
+  text('↑↓ choose · Enter select · Esc resume', VW / 2, VH - 9, '#cfc0a0', 7.5);
 }
 // the little ☰ Menu button in the corner of the adventure screen
 function drawMenuCorner(now) {

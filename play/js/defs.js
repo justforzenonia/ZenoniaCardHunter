@@ -751,16 +751,16 @@ const lvPeak = pr => (pr && pr.regress && pr.regress.n ? MAX_LV : (pr && pr.lv) 
 const killExp = tier => Math.round(6 * Math.pow(tier + 1, 1.4));
 const LV_GROWTH = { hp: 8, mp: 5, atk: 0.8 };   // per level above 1
 // Stat points: 2 per level (was 5; 2026-11-13, the user's balance pass), spent in the inventory's STATS page. Each point gives
-// a little less than it did (ATTR_K), and FOCUS (new) shortens card cooldowns, up to FOCUS_CAP percent in all.
+// a little less than it did (ATTR_K), and FOCUS (new) shortens card cooldowns, with no cap since 2026-12-31.
 const POINTS_PER_LV = 2;
-const ATTR_K = { str: 0.8, vitHp: 8, vitDef: 0.25, intMp: 5, intAmp: 1, dex: 0.35, agi: 0.4, foc: 0.5 }, FOCUS_CAP = 20;
+const ATTR_K = { str: 0.8, vitHp: 8, vitDef: 0.25, intMp: 5, intAmp: 1, dex: 0.35, agi: 0.4, foc: 0.5 }, FOCUS_CAP = Infinity;   // (no caps on your stats since 2026-12-31: see NO STAT CAPS below)
 const ATTRS = [
   { id: 'str', name: 'STR', full: 'Strength',  col: '#c8401a', desc: '+0.8 ATK' },
   { id: 'vit', name: 'VIT', full: 'Vitality',  col: '#2a8a3a', desc: '+8 HP · +0.25 DEF' },
   { id: 'int', name: 'INT', full: 'Intellect', col: '#2a5ad0', desc: '+5 MP · +1% spell power' },
   { id: 'dex', name: 'DEX', full: 'Dexterity', col: '#a8661c', desc: '+0.35% critical chance' },
   { id: 'agi', name: 'AGI', full: 'Agility',   col: '#1a8a8a', desc: '+0.4 move speed' },
-  { id: 'foc', name: 'FOC', full: 'Focus',     col: '#8a4ac8', desc: '-0.5% card cooldown (max 20%)' },
+  { id: 'foc', name: 'FOC', full: 'Focus',     col: '#8a4ac8', desc: '-0.5% card cooldown' },
 ];
 const attrOf = (pr, id) => (pr.attr && pr.attr[id]) || 0;
 // stats won for good in the Abyss's graveyard (pr.zg, abysspath.js): beside the points you spend, so no level, reset or Regression takes them
@@ -902,16 +902,24 @@ const AURAS = {
 };
 const TITLES = ['', 'the Brave', 'Card Hunter', 'Dragonheart', 'Shadowstep', 'Stormcaller', 'Iron Will', 'the Wanderer', 'Beastmaster', 'Lightbringer', 'the Unbroken', 'Moonblade'];
 
-// Sum passives from a list of {id, tier, mul} into capped values
-function sumPassives(list) {
+// NO STAT CAPS (2026-12-31, the user: "if we have a stat cap remove it"): a hero's passives, critical chance and Focus add up without end.
+// Only monsters keep the old caps (sumPassives(list, true)). PASSIVES[id].cap is now just the place where these four start to grow slower,
+// because at a true 100% nothing could hurt you or a card would never cool down: easeTo closes in on 100% and never reaches it (damage
+// taken, dodging, cooldowns), easeOn never stops (attack and walking speed, too fast to steer else). Up to the old cap nothing changed.
+const easeTo = (v, k) => (v <= k ? v : 100 - (100 - k) * (100 - k) / (100 - 2 * k + v));
+const easeOn = (v, k) => (v <= k ? v : k + k * Math.log(v / k));
+const hideOf = P => easeTo((P && P.hide) || 0, 70), evadeOf = P => easeTo((P && P.evade) || 0, 45), cdrOf = v => easeTo(v || 0, 40);   // (cooldowns: 34% was the most, Focus and two stars)
+const swiftOf = P => easeOn((P && P.swift) || 0, 60), frenzyOf = P => easeOn((P && P.frenzy) || 0, 60);
+// Sum passives from a list of {id, tier, mul}; capped: a monster's
+function sumPassives(list, capped = false) {
   const v = {};
   for (const p of list) { if ((p.id === 'regen' || p.id === 'mana') && (p.tier || 0) < REGEN_TIER) continue; v[p.id] = (v[p.id] || 0) + passiveValue(p.id, p.tier) * (p.mul || 1); }   // (regeneration: SSS+ only)
-  for (const id in v) v[id] = Math.min(v[id], PASSIVES[id].cap);
+  if (capped) for (const id in v) v[id] = Math.min(v[id], PASSIVES[id].cap);
   return v;
 }
 
 // Full stat block for a player profile (save data)
-const SPD_SOFT = 100, CRIT_CAP = 75;   // (crit: combat.js)
+const SPD_SOFT = 100, CRIT_CAP = Infinity;   // (crit: combat.js; past 100% each 1% more is 1% more critical damage, critOver)
 function profileStats(pr) {
   const base = CLASS_STATS[pr.cls], lv = pr.lv || 1, sl = statLv(pr);
   const st = { hp: base.hp + LV_GROWTH.hp * (sl - 1), mp: base.mp + LV_GROWTH.mp * (sl - 1), atk: base.atk + Math.round(LV_GROWTH.atk * (sl - 1)),

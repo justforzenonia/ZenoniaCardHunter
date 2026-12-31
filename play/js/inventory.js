@@ -1038,9 +1038,8 @@ function drawEquipPage(game, m, now) {
   sectionHead(`ACTIVE PASSIVES  (${pas.length})`, 266);
   pas.slice(0, 12).forEach(([id, v], i) => {
     const cx = X0 + (i % 2) * 124, y = 277 + Math.floor(i / 2) * 8.4;
-    const capped = v >= PASSIVES[id].cap - 0.01;
     ink(PASSIVES[id].name, cx, y, '#2a5a8a', 6.6);
-    ink((v < 10 ? v.toFixed(1) : Math.round(v)) + (capped ? ' max' : ''), cx + 118, y, capped ? '#b04010' : INK, 6.6, 'right');
+    ink((v < 10 ? v.toFixed(1) : Math.round(v)), cx + 118, y, INK, 6.6, 'right');
   });
   if (!pas.length) ink('Equip cards in your deck to gain their passives', X0, 278, 'rgba(90,60,30,0.6)', 7, 'left', false);
 }
@@ -1338,7 +1337,7 @@ function drawStatsPage(game, m, now) {
     text(A.name, R.x + 12, R.y + R.h / 2 + 0.4, '#ffffff', 6.5);
     ink(A.full, R.x + 26, R.y + 8.5, INK, 8.5);
     inkIn(R.w - 66 - textW(String(v), 11), A.desc + ' per point', R.x + 26, R.y + 19, INK_SOFT, 6.6, 'left', false);
-    const won = attrGift(pr, A.id); ink(String(v), R.x + R.w - 34, R.y + (won ? 8.5 : R.h / 2 + 0.5), A.col, 11, 'right'); if (won) ink(`+${won.toLocaleString()} won`, R.x + R.w - 62, R.y + 8.5, '#2a7a3a', 7.5, 'right');   // (won for good in the graveyard)
+    const won = attrGift(pr, A.id); ink(String(v), R.x + R.w - 34, R.y + (won ? 8.5 : R.h / 2 + 0.5), A.col, 11, 'right'); if (won) ink(`+${won.toLocaleString()} PERMANENT`, R.x + R.w - 62, R.y + 8.5, '#2a7a3a', 7.5, 'right');   // (won for good in the graveyard)
     // + button
     const B = STAT_PLUS(i), ok = pts > 0;
     const bg = ctx.createLinearGradient(0, B.y, 0, B.y + B.h);

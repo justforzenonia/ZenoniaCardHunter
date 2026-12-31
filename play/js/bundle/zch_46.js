@@ -763,7 +763,7 @@ function srPool(L, cls, X) {   // (X: a season's own rival, rankseason.js: its s
   return out;
 }
 // ---------- how a fight would go. A: a fighter's worked-out numbers; ranked blows land for 5%, cooldowns run three times as long
-const srMit = (S, P) => 100 / (100 + (S.def || 0) * 4) * (1 - Math.min(70, P.hide || 0) / 100) * (1 - Math.min(45, P.evade || 0) / 100);
+const srMit = (S, P) => 100 / (100 + (S.def || 0) * 4) * (1 - hideOf(P) / 100) * (1 - evadeOf(P) / 100);
 function srSide(S, P, spells, rival) {
   const q = { ...P }; let spell = 0, heal = 0, crack = 0, more = 0; if (rival) { q.barrier = 0; S = { ...S, hp: S.hp * rival, atk: S.atk * (1 + rival) / 2 }; }
   const amp = (1 + S.atk / 40) * (1 + (S.spellAmp || 0) / 100);
@@ -772,7 +772,7 @@ function srSide(S, P, spells, rival) {
     if (s.sup) { const v = supportAt(s.sup, s.tier).v; if (s.sup.k) q[s.sup.k] = (q[s.sup.k] || 0) + v * Math.min(1, s.sup.secs / secs); else if (s.sup.now === 'hp' || s.sup.now === 'shield') { if (rival) more += v / 100 * SR.heals * 0.8; else heal += v / 100 * S.hp / Math.max(secs, 25) * 0.8; } continue; }
     const n = s.arch === 'rain' ? s.count : s.arch === 'bolt' ? Math.sqrt(s.count || 1) : 1; spell += s.power * n * amp * (SR.land[s.arch] || 0.5) / secs; if (s.el === 'earth' && s.status) crack = 1;
   }
-  const mul = (1 + (q.brutal || 0) / 100 + (q.last || 0) / 400) * (1 + Math.min(75, (S.crit || 0) + (q.crit || 0)) / 100), melee = S.atk * 0.8 * (1 + (q.frenzy || 0) / 100);
+  const mul = (1 + (q.brutal || 0) / 100 + (q.last || 0) / 400) * (1 + ((S.crit || 0) + (q.crit || 0)) / 100), melee = S.atk * 0.8 * (1 + frenzyOf(q) / 100);
   return { melee: melee * mul, spell: spell * mul, dot: melee * (q.venom || 0) / 100, crack, heal: heal + ((q.regen || 0) / 100 + (q.barrier || 0) / 100 / 8 * 0.6) * S.hp, vamp: (q.vamp || 0) / 100, thorns: (q.thorns || 0) / 100, mit: srMit(S, q), hp: S.hp * (1 + Math.min(1, more)) };
 }
 // (what Thorns can take from a hero in a second: combat.js THORN)
@@ -795,7 +795,7 @@ function srPick(sr, p2, foe, seen, not) {
   const lay = (atk, sup, tries) => { for (let n = 0; n < tries; n++) {
     const L1 = atk.slice().sort(() => Math.random() - 0.5), k = Math.random(), s = k < 0.4 ? 0 : k < 0.85 ? 1 : 2, H = srOne(sup.slice().sort(() => Math.random() - 0.5)), keys = H.slice(0, s).concat(L1.splice(0, 3 - s));
     if (not && keys.every(c => not.includes(c.uid))) continue;
-    const rest = L1.slice(0, 5), two = L1.slice(5, 7), P = sumPassives([...keys, ...rest, ...two].flatMap(cardPassives)); for (const id in S.passives) P[id] = Math.min(PASSIVES[id].cap, (P[id] || 0) + S.passives[id]);
+    const rest = L1.slice(0, 5), two = L1.slice(5, 7), P = sumPassives([...keys, ...rest, ...two].flatMap(cardPassives)); for (const id in S.passives) P[id] = (P[id] || 0) + S.passives[id];
     sets.push({ keys, rest, two, v: srScore(srSide(S, P, keys.map(cardSpell), 1 + SR.more[i]), foe, seen) + (sr.cast ? rsLean(sr.cast, keys) : 0), raw: SR.last });
   } sets.sort((a, b) => b.v - a.v); };
   lay(sr.pool.filter(c => !srSup(c)), sr.pool.filter(srSup), SR.tries[i]); sr.dog = !!sets.length && Math.max(...sets.map(s => s.raw)) < SR.under;
@@ -2263,7 +2263,7 @@ function updateRlv(game, m, dt) {
 function drawRlv(game, m, now) {
   const W = RLV.win, G = GODDESSES.raid, V = orView(game), at = rlvLevel(game), l = m.cur + 1, col = rlvCol(l), top = orState(game.profile).top || 0, host = orHost(game), ax = W.x + 76;
   ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH);
-  zWindow(W.x, W.y, W.w, W.h);
+  zOpen(true);
   // her, large
   const gl = ctx.createRadialGradient(ax, W.y + 88, 6, ax, W.y + 88, 62); gl.addColorStop(0, 'rgba(255,150,140,0.26)'); gl.addColorStop(1, 'rgba(255,150,140,0)'); ctx.fillStyle = gl; ctx.fillRect(W.x + 12, W.y + 24, 128, 128);
   ctx.save(); ctx.imageSmoothingEnabled = false; rlvSprite(ax, W.y + 138 + Math.sin(now / 900) * 1.5, 3, now); ctx.restore();
@@ -3189,7 +3189,7 @@ MAIN_MENU_UPDATE.swshop = (game, m) => {
   L.forEach((r, i) => { const Q = swRow(i); if (clicked(Q.x, Q.y, Q.w, Q.h)) m.cur = i; }); if (ok) { mouse.click = false; swBuy(game, m); }
 };
 MAIN_MENU_DRAW.swshop = (game, m, now) => {
-  const W = SW_SHOP, S = m.S, L = S.shop.L || [], pr = game.profile; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); zWindow(W.x, W.y, W.w, W.h);
+  const W = SW_SHOP, S = m.S, L = S.shop.L || [], pr = game.profile; ctx.fillStyle = 'rgba(6,4,14,0.72)'; ctx.fillRect(0, 0, VW, VH); zOpen(true);
   goldText(S.title || (S.kind === 'cart') ? S.title || 'GRATEFUL MERCHANT' : 'SECRET MERCHANT', W.x + W.w / 2, W.y + 20, 11, { spacing: 1 }); text(S.sub ? S.sub : S.kind === 'cart' ? 'Everything 30% off, for saving the cart' : 'One of each, and only today', W.x + 20, W.y + 38, '#e8e2cf', 7.5, 'left'); text(`You have ${fmtG(pr.gold || 0)}`, W.x + W.w - 20, W.y + 38, '#ffd23f', 8, 'right');
   L.forEach((r, i) => { const B = swRow(i), on = m.cur === i, can = (pr.gold || 0) >= r.price; ctx.fillStyle = on ? 'rgba(255,216,96,0.16)' : 'rgba(0,0,0,0.3)'; rrect(ctx, B.x, B.y, B.w, B.h, 5); ctx.fill(); ctx.strokeStyle = on ? '#ffd860' : 'rgba(201,168,90,0.35)'; ctx.lineWidth = 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 5); ctx.stroke();
     ctx.save(); if (r.sold) ctx.globalAlpha = 0.4;
@@ -3642,10 +3642,10 @@ function stayTop(g) {
 const tallyUp = g => { const p = g.world && g.world.player; return !!(p && p.tallyT > 0 && p.tallyN >= 2 && SET.nums); };
 // (2026-12-26, the user: "next gift got kinda anoying": the box with its countdown is gone from the screen. A gift says one small line when
 // it comes, and the list waits in Esc, JOURNAL, TODAY'S GIFTS)
-const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const jrnMenu = () => ({ type: 'jrngifts', cur: 0, scroll: 0, t: 0 }), JRN_CLOSE = { x: -999, y: 0, w: 0, h: 0 };
 const jrnRows = g => { const J = jrnRec(g.profile); return JRN.steps.map((s, i) => ({ id: s.m, name: `${s.m} minutes`, sub: s.name[0].toUpperCase() + s.name.slice(1), right: i < J.got ? 'YOURS' : i === J.got ? 'NEXT' : '', rightCol: i < J.got ? '#8fffb0' : '#ffe08a' })); };
-MAIN_MENU_UPDATE.jrngifts = (g, m, dt) => { m.t += dt; const N = panelNav(m, JRN.steps.length, 5); if (m.t > 120 && (N.back || btnHit(JRN_CLOSE))) g.closeMenu(); };
-MAIN_MENU_DRAW.jrngifts = (g, m, now) => panelMenu(m, { title: 'TODAY’S GIFTS', rows: jrnRows(g), buttons: [JRN_CLOSE], info: `${Math.floor(jrnRec(g.profile).ms / 60000)} minutes played today · they come by themselves` }, now);
+MAIN_MENU_UPDATE.jrngifts = (g, m, dt) => { m.t += dt; const N = panelNav(m, JRN.steps.length, 0); if (m.t > 120 && (N.back || btnHit(JRN_CLOSE))) g.closeMenu(); };
+MAIN_MENU_DRAW.jrngifts = (g, m, now) => panelMenu(m, { title: 'TODAY’S GIFTS', rows: jrnRows(g), act: '', info: `${Math.floor(jrnRec(g.profile).ms / 60000)} minutes played today · they come by themselves` }, now);
 jnlAddRow({ id: 'gifts', title: 'TODAY’S GIFTS', sub: 'Five gifts for the time you play each day', col: '#ffe9a8', open: g => g.openMenu(jrnMenu()) });
 { const uw = updateWorldScene; updateWorldScene = dt => {
   const g = window.GAME;
@@ -3743,7 +3743,7 @@ function tripMul(g, what) { const R = tripOf(g); return 1 + tripStreak(R) / 100 
 // the powers sit on the hero's own passives; a hero rebuilt by a level or new gear (a new passives object) gets them again
 function tripWear(p, R) {
   if (!p.passives || (p.passives === R.obj && R.worn === R.L.length)) return;
-  const from = p.passives === R.obj ? R.worn : 0; for (const P of R.L.slice(from)) for (const k in P.p || {}) p.passives[k] = Math.min(Math.max(PASSIVES[k].cap, p.passives[k] || 0), (p.passives[k] || 0) + P.p[k]);
+  const from = p.passives === R.obj ? R.worn : 0; for (const P of R.L.slice(from)) for (const k in P.p || {}) p.passives[k] = (p.passives[k] || 0) + P.p[k];
   R.obj = p.passives; R.worn = R.L.length;
 }
 function tripEnd(g) {
@@ -4837,7 +4837,7 @@ function visWildTick(game, dt) {
 
 // ---------------------------------------------------------------- THE WANDER SCREEN: tabs WANDER, VISITOR BOOK, STAMPS
 function wanderMenu(tab = 0) { return { type: 'wander', tab, cur: 0, scroll: 0, t: 0 }; }
-const VIS_CLOSE = { x: PM.x + PM.w - 92, y: PM.y + PM.h - 26, w: 78, h: 17, label: 'CLOSE  [Esc]' };
+const VIS_CLOSE = { x: -999, y: 0, w: 0, h: 0 };
 const visIcon = (n, dy = 0) => (x, y) => iconCentered('items', homeIcon(n), x, y + dy, 17);
 // (2026-12-31, the user: "i hate these icons": the pictures of the WANDER, TOGETHER and VISIT pages, tools/build_together_icons.py)
 const VIC = { planet: visIcon(66), boss: visIcon(15), hunter: visIcon(16), sword: visIcon(19), cup: visIcon(59), gifts: visIcon(60), glass: visIcon(61), open: visIcon(62), shut: visIcon(63), face: visIcon(64), block: visIcon(65), go: visIcon(57), map: visIcon(58), flower: visIcon(17), meal: visIcon(12), note: (x, y) => crLetter(x, y, 1.5) };

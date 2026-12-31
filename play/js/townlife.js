@@ -105,9 +105,9 @@ function updateCrier(game, m) { const rows = crierRows(game, m), nav = panelNav(
 function drawCrier(game, m, now) {
   const pr = game.profile, S = tlState(pr), L = tlLevel(pr, m.town), n = S.renown[m.town] || 0, a = L ? TL_RENOWN[L - 1] : 0, b = TL_RENOWN[L] || a, k = b > a ? (n - a) / (b - a) : 1;
   panelMenu(m, { title: `${OUTPOST_TOWNS[m.town].name.toUpperCase()} NOTICE BOARD`, rows: crierRows(game, m), gold: pr.gold || 0, keys: 'Enter / Esc: close', frame: TOWN_FRAME[m.town] }, now);
-  const x = PM.x + 44, y = PM.y + 34 + 14, w = 190;   // the Renown bar, in its row, with a pip for each level
-  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x, y, w, 5, 2); ctx.fill(); ctx.fillStyle = '#ffd27a'; rrect(ctx, x, y, Math.max(2, w * k), 5, 2); ctx.fill();
-  for (let i = 0; i < TL_RENOWN.length; i++) { ctx.fillStyle = i < L ? '#ffd23f' : 'rgba(255,255,255,0.2)'; ctx.fillRect(x + w + 8 + i * 8, y, 5, 5); }
+  const x = PM.lx + 13, y = pmRowY(0) + 22 - (m.scroll || 0) * 1e4, w = 190;   // the Renown bar, in its row, with a pip for each level
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'; rrect(ctx, x, y, w, 3, 1); ctx.fill(); ctx.fillStyle = '#ffd27a'; rrect(ctx, x, y, Math.max(2, w * k), 3, 1); ctx.fill();
+  for (let i = 0; i < TL_RENOWN.length; i++) { ctx.fillStyle = i < L ? '#ffd23f' : 'rgba(255,255,255,0.2)'; ctx.fillRect(x + w + 8 + i * 7, y - 1, 4, 4); }
 }
 
 // ---------------------------------------------------------------- fishing

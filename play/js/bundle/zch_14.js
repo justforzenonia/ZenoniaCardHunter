@@ -985,7 +985,10 @@ function petSpark(pr, S) {
 const petBest = (pr, k) => petsOf(pr).reduce((n, q) => { const P = petOf(pr, q); return P && !P.dead ? Math.max(n, P.sk[k] || 0) : n; }, 0);
 function petKillOne(game, w, m, kind) {
   const pr = game.profile, P = petOf(pr, kind), d = petActor(w, kind); if (!P || !d) return;
-  P.xp += (1 + m.tier) * (w.rift && w.rift.tower ? 2 : 1); if (P.lv >= PET_TOP) P.xp = 0;   // (the Abyss Tower teaches it twice as fast)
+  petLearn(game, w, kind, P, d, (1 + m.tier) * (w.rift && w.rift.tower ? 2 : 1));   // (the Abyss Tower teaches it twice as fast)
+}
+function petLearn(game, w, kind, P, d, n) {   // (also the tower merchant's treat: towermarket.js)
+  P.xp += n; if (P.lv >= PET_TOP) P.xp = 0;
   let up = false; const evo = petEvo(P);
   while (P.xp >= petXpNeed(P.lv) && P.lv < PET_TOP) { P.xp -= petXpNeed(P.lv); P.lv++; P.pts++; up = true; }
   if (up) {

@@ -44,6 +44,7 @@ const SET_ROWS = [
   { id: 'shake', name: 'SCREEN SHAKE',   steps: [0, 0.5, 1], label: v => (SET.motion ? 'Off  (reduced motion)' : v === 0 ? 'Off' : v === 1 ? 'Full' : 'Half') },
   // E14 + J2 COMFORT rows
   { id: 'textSize', name: 'TEXT SIZE',   steps: ['normal', 'large'], label: v => (v === 'large' ? 'Large' : 'Normal') },
+  { id: 'letters', name: 'LETTERS',      steps: ['pixel', 'bubbly'], label: v => (v === 'bubbly' ? 'Bubbly  (round and soft)' : 'Pixel  (like the damage)') },
   { id: 'bright', name: 'BRIGHT HINTS',  steps: [false, true], label: v => (v ? 'On' : 'Off') },
   { id: 'motion', name: 'REDUCED MOTION', steps: [false, true], label: v => (v ? 'On  (no shake or pops)' : 'Off') },
   { id: 'noFlash', name: 'NO FLASHES',   steps: [false, true], label: v => (v ? 'On' : 'Off') },
@@ -69,7 +70,7 @@ function setCoarse() { try { return matchMedia('(pointer: coarse)').matches || (
 const SET = (() => {
   const def = { lang: 'en', vol: 1, music: 1, shake: 1, nums: true, tips: true, vibe: true, fast: false, radar: true, hints: true, calm: true, tsize: 1, night: 0, chimes: true, alerts: true, keys: {},
     // J2 / E14 defaults: effects at full, normal text, calm motion and flashes off (as before); bright hints on for touch screens
-    fxVol: 1, textSize: 'normal', motion: false, noFlash: false, bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
+    fxVol: 1, textSize: 'normal', motion: false, noFlash: false, letters: 'pixel', bright: (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })(),
     // (FRAME RATE: phones started at 30 until 2026-11-28, which halves the work and the heat; on a fast 120 Hz phone 30 felt like
     // lag in every step, so every device starts at 60 now, the user said BUILD IT; 30 stays in the row for battery)
     fps: 60 };
@@ -290,7 +291,7 @@ PAUSE_OPTS.splice(PAUSE_OPTS.findIndex(o => o.id === 'hub'), 0, { id: 'settings'
 // changes tab; up and down move inside the tab; the rows themselves work exactly as before.
 const SET_GROUPS = [
   { name: 'SOUND',    ids: ['vol', 'music', 'musicStyle', 'fxVol', 'chimes'] },
-  { name: 'DISPLAY',  ids: ['lang', 'night', 'nums', 'popups', 'tips', 'radar', 'hints', 'fast', 'fps'] },
+  { name: 'DISPLAY',  ids: ['lang', 'letters', 'night', 'nums', 'popups', 'tips', 'radar', 'hints', 'fast', 'fps'] },
   { name: 'CONTROLS', ids: ['keys', 'tsize', 'vibe'] },
   { name: 'COMFORT',  ids: ['cozy', 'textSize', 'bright', 'motion', 'noFlash', 'shake', 'alerts', 'calm'] },
   { name: 'SAVE',     ids: ['export', 'import', 'backup', 'cloud'] },
@@ -361,6 +362,7 @@ function setTabRows() {
         // (J2: EFFECTS VOLUME plays a sample too, so you hear the new level)
         if (R.id === 'vol' || R.id === 'music' || R.id === 'fxVol') guardSound && guardSound('steady');
         if (R.id === 'tsize' && typeof TOUCH !== 'undefined' && TOUCH.refit) TOUCH.refit();
+        if (R.id === 'letters') lettersSet();
         if (R.id === 'night') setApplyNight();
         if (R.id === 'noFlash') setApplyFlash();
         // (NATIVE RESOLUTION 2026-11-28: RES_FIT.fast says the game loaded on FAST; RES is no longer 1 there)
@@ -380,41 +382,39 @@ function setTabRows() {
     if (m.view === 'keys') return drawSetKeys(m);
     if (m.view !== 'settings') return;
     const L = setLayout(m), { RH, W, H, x, y, rows } = L;
-    ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-    ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();   // (solid: the menu under it does not show through)
-    ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-    goldText('SETTINGS', VW / 2, y + 14, 11, { spacing: 2 });
+    ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+    zPage(x, y, W, H);
+    goldTitle('SETTINGS', VW / 2, y + 12, 15, now);
     // I8: the tab strip
     SET_GROUPS.forEach((G, i) => {
       const tx = L.tabX(i), on = i === (m.tab || 0);
-      ctx.fillStyle = on ? 'rgba(159,216,255,0.2)' : 'rgba(255,255,255,0.05)'; rrect(ctx, tx + 1, L.tabY - L.tabH / 2, L.tw - 2, L.tabH, 4); ctx.fill();
-      if (on) { ctx.fillStyle = '#9fd8ff'; ctx.fillRect(tx + 4, L.tabY + L.tabH / 2 - 1.5, L.tw - 8, 1.5); }
-      text(G.name, tx + L.tw / 2, L.tabY, on ? '#ffffff' : '#c8c0d8', 7.5);
+      ctx.fillStyle = on ? 'rgba(255,215,120,0.2)' : 'rgba(0,0,0,0.26)'; rrect(ctx, tx + 1, L.tabY - L.tabH / 2, L.tw - 2, L.tabH, 4); ctx.fill();
+      if (on) { ctx.fillStyle = '#ffe9a8'; ctx.fillRect(tx + 4, L.tabY + L.tabH / 2 - 1.5, L.tw - 8, 1.5); }
+      text(G.name, tx + L.tw / 2, L.tabY, on ? '#ffffff' : '#e0d4bc', 7.5);
     });
-    if (L.top > 0) text(`▲ ${L.top} more`, x + W / 2, y + SET_LIST.top - 4, '#9fd8ff', 7);
-    if (L.top + L.vis < L.n) text(`▼ ${L.n - L.top - L.vis} more`, x + W / 2, y + H - 18, '#9fd8ff', 7);
+    if (L.top > 0) text(`▲ ${L.top} more`, x + W / 2, y + SET_LIST.top - 4, '#ffe9a8', 7);
+    if (L.top + L.vis < L.n) text(`▼ ${L.n - L.top - L.vis} more`, x + W / 2, y + H - 18, '#ffe9a8', 7);
     rows.forEach((R, i) => {
       if (i < L.top || i >= L.top + L.vis) return;
       const ry = L.rowY(i), sel = i === (m.row || 0);
-      if (sel) { ctx.fillStyle = 'rgba(159,216,255,0.12)'; rrect(ctx, x + 10, ry - RH / 2 + 1, W - 20, RH - 2, 4); ctx.fill(); }
-      text(R.name, x + 22, ry, sel ? '#9fd8ff' : '#e8e2cf', 8, 'left');
-      text(R.steps ? `◀  ${R.label(SET[R.id])}  ▶` : `${R.label()}  ▶`, x + W - 22, ry, sel ? '#ffffff' : '#b8b0c8', 8, 'right');
+      if (sel) { ctx.fillStyle = 'rgba(255,215,120,0.18)'; rrect(ctx, x + 10, ry - RH / 2 + 1, W - 20, RH - 2, 4); ctx.fill(); }
+      text(R.name, x + 22, ry, sel ? '#ffe9a8' : '#e8e2cf', 8, 'left');
+      text(R.steps ? `◀  ${R.label(SET[R.id])}  ▶` : `${R.label()}  ▶`, x + W - 22, ry, sel ? '#ffffff' : '#e0d4bc', 8, 'right');
     });
     text('Q/E: tab · ↑↓ choose · ←→ change · click or tap · Esc back', VW / 2, y + H - 7, '#b8b0a0', 7);
   };
 }
 // the CONTROLS page
-function drawSetKeys(m) {
+function drawSetKeys(m, now = performance.now()) {
   const W = 340, H = 64 + (SET_KEYS.length + 1) * 22, x = VW / 2 - W / 2, y = VH / 2 - H / 2;
-  ctx.fillStyle = 'rgba(6,4,14,0.6)'; ctx.fillRect(0, 0, VW, VH);
-  ctx.fillStyle = '#100a18'; rrect(ctx, x, y, W, H, 6); ctx.fill();
-  ctx.strokeStyle = goldFrameGrad(y, H); ctx.lineWidth = 1.2; rrect(ctx, x + 0.5, y + 0.5, W - 1, H - 1, 6); ctx.stroke();
-  goldText('CONTROLS', VW / 2, y + 14, 11, { spacing: 2 });
+  ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH);
+  zPage(x, y, W, H);
+  goldTitle('CONTROLS', VW / 2, y + 12, 15, now);
   [...SET_KEYS, { id: 'reset', name: 'RESET TO DEFAULTS' }].forEach((K, i) => {
     const ry = y + 36 + i * 22, sel = i === (m.krow || 0), wait = setWaitKey === K.id;
-    if (sel) { ctx.fillStyle = 'rgba(159,216,255,0.12)'; rrect(ctx, x + 10, ry - 9, W - 20, 18, 4); ctx.fill(); }
-    text(K.name, x + 22, ry, sel ? '#9fd8ff' : '#e8e2cf', 8, 'left');
-    if (K.get) text(wait ? 'Press a key…' : K.get().map(keyName).join(' / '), x + W - 22, ry, wait ? '#ffe08a' : sel ? '#ffffff' : '#b8b0c8', 8, 'right');
+    if (sel) { ctx.fillStyle = 'rgba(255,215,120,0.18)'; rrect(ctx, x + 10, ry - 9, W - 20, 18, 4); ctx.fill(); }
+    text(K.name, x + 22, ry, sel ? '#ffe9a8' : '#e8e2cf', 8, 'left');
+    if (K.get) text(wait ? 'Press a key…' : K.get().map(keyName).join(' / '), x + W - 22, ry, wait ? '#ffe08a' : sel ? '#ffffff' : '#e0d4bc', 8, 'right');
   });
   text(setWaitKey ? 'Press the new key · Esc cancels' : '↑↓ choose · Enter change · Esc back', VW / 2, y + H - 10, '#b8b0a0', 7);   // (E14: brighter and 7 px, it was a dim 6.5)
 }

@@ -732,6 +732,7 @@ function abKeys(game) {
   const w = game.world; if (!abIn(w) || game.menu) return false; const k = abNearBy(w); if (!k || !hit('Enter', 'NumpadEnter')) return false; consume('Enter'); consume('NumpadEnter');
   if (k === 'shrine') { const Rf = w.rift; Rf.offer = Rf.offer || abOffer(w); game.openMenu({ type: 'abbless', cur: 0, L: Rf.offer, at: performance.now() }); }
   else if (k === 'statue') { if (typeof abBoardMenu === 'function') game.openMenu(abBoardMenu()); }
+  else if (k === 'odo') game.openMenu({ type: 'abgoods', cur: 0, scroll: 0 });   // (Odo's pack, the Grand Market: towermarket.js)
   else game.openMenu({ type: 'abshop', who: k, cur: 0, scroll: 0 });
   return true;
 }
@@ -745,7 +746,7 @@ MAIN_MENU_UPDATE.abbless = (game, m) => {
   let ok = k.ok ? m.cur : -1; m.L.forEach((b, i) => { const B = abPlateAt(i); if (clicked(B.x, B.y, B.w, B.h)) ok = i; }); if (ok >= 0) { mouse.click = false; game.menu = null; w.rift.offer = null; abBless(game, w, m.L[ok]); }
 };
 MAIN_MENU_DRAW.abbless = (game, m, now) => {
-  ctx.fillStyle = 'rgba(10,6,20,0.72)'; ctx.fillRect(0, 0, VW, VH); goldTitle('A BLESSING FOR THE CLIMB', VW / 2, 92, 14, now); text(`Choose one. It stays for ${AB.floors} floors`, VW / 2, 110, '#e8e0f8', 8);
+  ctx.fillStyle = 'rgba(10,6,20,0.72)'; ctx.fillRect(0, 0, VW, VH); goldTitle('A BLESSING FOR THE CLIMB', VW / 2, 92, 14, now); text(`Choose one. It lasts ${AB.floors} floors only`, VW / 2, 110, '#e8e0f8', 8);
   m.L.forEach((k, i) => {
     const B = abPlateAt(i), Q = BLESS[k], on = m.cur === i; ctx.fillStyle = on ? 'rgba(66,46,104,0.97)' : 'rgba(34,24,54,0.96)'; rrect(ctx, B.x, B.y, B.w, B.h, 6); ctx.fill(); ctx.strokeStyle = on ? '#ffd23f' : hexA(Q.col, 0.7); ctx.lineWidth = on ? 1.6 : 1; rrect(ctx, B.x + 0.5, B.y + 0.5, B.w - 1, B.h - 1, 6); ctx.stroke();
     puSocket(B.x + B.w / 2, B.y + 28, 15, Q.ic, Q.col, true, false); text(Q.n, B.x + B.w / 2, B.y + 57, '#ffffff', 10); wrap(Q.d, B.w - 18, 8).forEach((s, j) => text(s, B.x + B.w / 2, B.y + 74 + j * 11, '#e0d8f4', 8));
@@ -772,13 +773,15 @@ function abBuy(game, r) {
   } });
 }
 MAIN_MENU_UPDATE.abshop = (game, m) => { const rows = abRows(game.profile, m.who), nav = panelNav(m, rows.length, 0); if (nav.back) { game.closeMenu(); return; } if (nav.ok && rows[m.cur]) abBuy(game, rows[m.cur]); };
+// (jewels at the right, and before them the shards on their way to the next)
+function abPurse(A) { const j = `${A.jw}`, x = PM.x + PM.purse, y = PM.y + 18, jx = x - textW(j, 10) - 10, q = `${fmtN(A.sh)} / ${fmtN(AB.jewel)}`, sx = jx - 22; text(j, x, y, '#f0e4ff', 10, 'right'); iconCentered('items', goldIcon('jewel'), jx, y - 0.5, 14); text(q, sx, y, '#d8c8f4', 8.5, 'right'); iconCentered('items', goldIcon('shard'), sx - textW(q, 8.5) - 9, y - 0.5, 12); }
 MAIN_MENU_DRAW.abshop = (game, m, now) => {
   const pr = game.profile, A = abOf(pr), rows = abRows(pr, m.who), r = rows[m.cur], N = AB.npc[m.who], W = gsWorn(pr);
   const info = m.who === 'smith' ? `Best gear of ${rsName(rsNow())} · ${W.n} of 6 worn · two: 10% more cuts · four: a golden burn · six: 4 more foes, bosses hit a third harder` : r ? (HS_POWER_SETS[r.th] || []).filter(q => q[0] === 1 && !/^Golden edge$/.test(q[1])).map(q => q[2])[0] : '';
+  for (const R of rows) if (!R.own) R.coin = goldIcon('jewel');
   panelMenu(m, { title: N.name.toUpperCase(), rows, empty: '', info, keys: '↑↓ choose · Enter buy · Esc close' }, now);
   // the purse, top right: jewels, and the shards on their way to the next
-  const s = `${A.jw}`, x = PM.x + PM.w - 18; iconCentered('items', goldIcon('jewel'), x - textW(s, 9) - 9, PM.y + 15, 13); text(s, x, PM.y + 15.5, '#f0e4ff', 9, 'right'); const q = `${fmtN(A.sh)} / ${fmtN(AB.jewel)}`; iconCentered('items', goldIcon('shard'), PM.x + 22, PM.y + 15, 12); text(q, PM.x + 31, PM.y + 15.5, '#e0d0ff', 7.5, 'left');
-  const y0 = PM.y + 34, top = m.scroll || 0; for (let k = 0; k < PM.rows; k++) { const R = rows[top + k]; if (R && !R.own) iconCentered('items', goldIcon('jewel'), PM.x + PM.w - 36, y0 + k * PM.rowH + (PM.rowH - 3) / 2, 11); }
+  abPurse(A);
 };
 
 // ---- WHAT STANDS IN THE HALL, drawn from the run's state on every screen
@@ -946,7 +949,7 @@ MAIN_MENU_UPDATE.abboard = (game, m) => {
 MAIN_MENU_DRAW.abboard = (game, m, now) => {
   const pr = game.profile, T2 = towerOf(pr), cur = rsNow(), B = abBoardGet(m), touch = tmuPhone(), { x, y, w, h, lx, ly, rw, row, first: P } = ABB, cream = '#e8dcc0', soft = '#e0d4bc', rx = lx + rw;
   const btn = (q, s, a = 1, size = 9) => { const b = abbBtn(q); ctx.save(); ctx.globalAlpha *= a; tmuBox(b, false, true); text(s, b.x + b.w / 2, b.y + b.h / 2 + 0.5, '#ffe9a8', size); ctx.restore(); };
-  ctx.save(); ctx.fillStyle = 'rgba(14,8,4,0.68)'; ctx.fillRect(0, 0, VW, VH); zWindow(x, y, w, h); goldTitle('SEASONS OF THE ABYSS', x + w / 2, 36, 14, now); btn('x', '✕');
+  ctx.save(); zOpen(); goldTitle('SEASONS OF THE ABYSS', 46 + textW('SEASONS OF THE ABYSS', 18) / 2, 34, 18, now); btn('x', '✕');
   // the first
   tmuBox(P); const c = B.ch, mid = P.x + P.w / 2; text(m.n === cur ? 'First so far' : 'Sovereign of the Abyss', mid, P.y + 14, '#ffe9a8', 9);
   if (c) { const cv = abStatuePic(c); if (cv) { ctx.save(); ctx.imageSmoothingEnabled = false; ctx.drawImage(cv, mid - 63, P.y + 20, 127, 136); ctx.restore(); } text(c.name, mid, P.y + 170, '#ffd23f', fitSize(c.name, P.w - 14, 11, 7.5)); { const s = `${CLASSES[c.cls].name} · Floor ${fmtN(c.n)}`; text(s, mid, P.y + 185, '#f4ecd8', fitSize(s, P.w - 14, 8.5, 7)); } }
@@ -1009,10 +1012,11 @@ const TRAIL = { W: 56, H: 172, seed: 88, cv: {}, side: 0, maps: [], pine: {}, se
 // ROOM (2026-12-28, the user: "the path needs to be a bit longer and wider so people have room to so whats going on"): the walk above is drawn small and
 // made bigger here. far: how much longer every way is; stop, glade, nook: how much rounder the places you fight in; width, sand: half the open ground and
 // half the worn road, in tiles; stairs: half a stair; bridge: all of it. The graveyard keeps its size and only moves down. tools/test/trail_map.js checks the result
-const TRAIL_BIG = { far: 1.3, stop: 1.45, glade: 1.35, nook: 1.4, width: 3.8, sand: 1.9, stairs: 2, bridge: 4 };
-const trBig = (x, y) => (y < 144 ? [x * TRAIL_BIG.far, y * TRAIL_BIG.far] : [x + 8, y + 43]);   // (a spot of the small drawing on the big map)
+// (2026-12-31, the user: "make the path longer": far 1.3 → 1.75. The places you fight in keep their size, so it is the roads between them that grew; packs wait along them now: towerroad.js)
+const TRAIL_BIG = { far: 1.75, stop: 1.45, glade: 1.35, nook: 1.4, width: 3.8, sand: 1.9, stairs: 2, bridge: 4 }, TRAIL_PAD = { x: Math.round(28 * (TRAIL_BIG.far - 1)), y: Math.round(144 * (TRAIL_BIG.far - 1)) };
+const trBig = (x, y) => (y < 144 ? [x * TRAIL_BIG.far, y * TRAIL_BIG.far] : [x + TRAIL_PAD.x, y + TRAIL_PAD.y]);   // (a spot of the small drawing on the big map)
 { const Q = TRAIL, G = TRAIL_BIG, r = Math.round, at = p => trBig(p[0], p[1]), row = p => at(p).map(r), spot = (o, k) => { const [x, y] = trBig(o.x, o.y); return Object.assign(o, { x, y }, o.rx ? { rx: o.rx * k, ry: o.ry * k } : {}); };
-  Q.W = r(Q.W * G.far); Q.H += 43; Q.yardY += 43; Q.width = G.width; Q.sand = G.sand; Q.roads = Q.roads.map(P => P.map(at)); for (const k of ['planks', 'chests', 'begin']) Q[k] = Q[k].map(at);
+  Q.W = r(Q.W * G.far); Q.H += TRAIL_PAD.y; Q.yardY += TRAIL_PAD.y; Q.width = G.width; Q.sand = G.sand; Q.roads = Q.roads.map(P => P.map(at)); Q.chests = Q.chests.map((p, i) => { const g = Q.glades[i < 2 ? 3 : 2], [x, y] = trBig(g.x, g.y); return [x + (p[0] - g.x) * 1.34, y + (p[1] - g.y) * 1.34]; }); for (const k of ['planks', 'begin']) Q[k] = Q[k].map(at);   // (a hidden chest stays at its glade's edge)
   spot(Q.camp, G.glade); spot(Q.yard, 1); spot(Q.gate); Q.glades.forEach(o => spot(o, G.glade)); Q.nook = { rx: Q.nook.rx * G.nook, ry: Q.nook.ry * G.nook };
   Q.forks.forEach(F => F && F.forEach(o => { spot(o, G.stop); o.lo = row(o.lo); o.hi = row(o.hi); })); Q.steps = Q.steps.map(s => s && row(s)); { const B = Q.bridge, [x, y] = row([B.x + B.w / 2, B.y]); B.w = G.bridge; B.x = x - B.w / 2; B.y = y; } }
 // THE LANDS. ground, road, water: [tileset, tile…]; cliff: whose terraces (0: map 088's); wood: [bank, frame, share] of its trees; sea: beyond the trees lies

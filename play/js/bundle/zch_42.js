@@ -1786,7 +1786,7 @@ function updateRtrader(game, m) {
 function drawRtrader(game, m, now) {
   const pr = game.profile;
   panelMenu(m, { title: 'RAID TRADER', rows: rtrRows(game), info: `Each raid win gives ${orPay(1)} to ${orPay(OR_LV.max)} Raid tokens (R), more at higher levels.`, keys: '↑↓ choose · Enter buy · Esc close' }, now);
-  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.w - 18, PM.y + 16, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.w - 28 - textW(s, 8.5), PM.y + 16, 14);
+  const s = `× ${rTok(pr)}`; text(s, PM.x + PM.purse, PM.y + 18, '#ffe9a8', 8.5, 'right'); drawRTok(PM.x + PM.purse - 10 - textW(s, 8.5), PM.y + 18, 14);
   rtrSayDraw(m);
 }
 MAIN_MENU_UPDATE.rtrader = (g, m, d) => updateRtrader(g, m, d);
@@ -1988,7 +1988,7 @@ function grimSpell(c) {
 // CHOOSE WHAT TO MEND (2026-12-24, the user: "dont have an option to select what to repair with the mending repair kit"): Enter on the
 // kit (bag, KEY page) lists every worn-down piece, what you wear first, the most worn at the top. Enter asks once, then mends it for
 // one use. A switches the kit's own mending at the moment something breaks on or off.
-const MEND_AUTO = () => ({ x: PM.x + 18, y: PM.y + PM.h - 26, w: 190, h: 17 });
+const MEND_AUTO = () => ({ x: PM.bx, y: PM.by, w: 220, h: 18 });
 function mendMenu(back) { return { type: 'mend', cur: 0, scroll: 0, back }; }
 function mendRows(pr) {
   const worn = new Set(GEAR_SLOTS.map(k => pr.eq && pr.eq[k]).filter(Boolean)), part = g => gearDur(g) / Math.max(1, gearDurMax(g));

@@ -1037,6 +1037,7 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
     #   /crowd/gift   {k, to, name, lv, cls}       one summon coin a day to a hunter you have met (it waits in their mail)
     #   /crowd/guide  {k, p | off}  be a guide · {k, find: 1} -> a guide's hero · {k, done: id, name, lv}  their pupil has grown up
     #   /crowd/last   {k, wk}       how last week's league ended
+    #   /crowd/dmg    {k, kills, dmg}  WORLD DAMAGE, live: the same counts as sync's, sent every few seconds in a fight, or empty to read the number
     def _crowd(self):
         import json
         n = int(self.headers.get('Content-Length') or 0)
@@ -1049,7 +1050,8 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         if not me or what not in CROWD_RATE: return out({ 'err': 'bad request' }, 400)
         now = time.time()
         with MARKET_LOCK:
-            if not market_rate('crowd_' + what, me, now, 3600, CROWD_RATE[what]) or not market_rate('crowdip_' + what, market_ip(self), now, 3600, CROWD_RATE[what] * 6): return out({ 'err': 'Slow down a little: try again later' }, 429)
+            span = 60 if what == 'dmg' else 3600
+            if not market_rate('crowd_' + what, me, now, span, CROWD_RATE[what]) or not market_rate('crowdip_' + what, market_ip(self), now, span, CROWD_RATE[what] * 6): return out({ 'err': 'Slow down a little: try again later' }, 429)
         try: r = crowd_call(self.server.server_address[1], what, me, q, now)
         except Exception as e: print('crowd', what, repr(e), flush=True); return out({ 'err': 'storage' }, 503)
         return out(r[0], r[1]) if isinstance(r, tuple) else out(r)
@@ -1505,10 +1507,11 @@ class VisStore:
 #   league  zch_clg:WEEK, a hash id -> {g, n, c, l, p}: groups of 20 by rank, in the order they came
 #   notes   zch_cnotes, a hash uid -> {i, n, a, x, y, t, at, th} · love  zch_clove, a hash id -> {w, t} (waves, thanks, not yet told)
 #   guides  zch_cguides, a hash id -> {p, at} · ghosts  zch_cghosts, one value: the last CROWD_GHOSTS hunters who share theirs
-CROWD_RATE = { 'sync': 90, 'boss': 400, 'note': 12, 'notes': 120, 'thank': 40, 'gift': 12, 'guide': 12, 'last': 12 }
+CROWD_RATE = { 'sync': 90, 'boss': 400, 'note': 12, 'notes': 120, 'thank': 40, 'gift': 12, 'guide': 12, 'last': 12, 'dmg': 40 }   # (an hour; dmg: a minute)
 CROWD_SAVE, CROWD_GHOSTS, CROWD_NOTES, CROWD_GUIDES, CROWD_GROUP, CROWD_TIERS = int(os.environ.get('ZCH_CROWD_SAVE') or 120), 160, 500, 60, 20, 6
 CROWD_LOCK, CROWD = threading.RLock(), {}
 WDMG_CALL, WDMG_TOP = 10 ** 12, 9 * 10 ** 18   # (the most one message may add, and the most the database can count to)
+WDMG_LIVE, WDMG_LIVE_KILLS, WDMG_LIVE_GAP = WDMG_CALL // 8, 250, 5   # (2026-12-31, live: a /crowd/dmg may add an eighth of a sync's, once in 5 seconds, so no more in all than 40 s of a sync)
 CROWD_DO = ('hunt', 'boss', 'farm', 'fish', 'town', 'summon', 'cave', 'rest')
 
 
@@ -1696,14 +1699,17 @@ def crowd_call(port, what, me, q, now):
             E = C['love'].setdefault(to, { 'w': 0, 't': 0 }); E['t' if N else 'w'] += 1; mark('love', to)
             if len(C['love']) > 3000: o = next(iter(C['love'])); C['love'].pop(o); mark('love', o)
             return { 'ok': 1 }
-        # sync
-        kills = crowd_int(q.get('kills'), 0, 2000)
-        with MARKET_LOCK: fresh = market_rate('crowd_kills', me, now, 40, 1)
+        # sync, and dmg: the counters alone
+        live = what == 'dmg'; kills, dmg = crowd_int(q.get('kills'), 0, WDMG_LIVE_KILLS if live else 2000), crowd_int(q.get('dmg'), 0, WDMG_LIVE if live else WDMG_CALL)
+        if live and not kills and not dmg: fresh = True   # (only reading)
+        else:
+            with MARKET_LOCK: fresh = market_rate('crowd_live', me, now, WDMG_LIVE_GAP - 0.5, 1) if live else market_rate('crowd_kills', me, now, 40, 1)
         if kills and fresh:
             C['goals'][w] = C['goals'].get(w, 0) + kills; C['add'] += kills
             if me not in C['who'].setdefault(w, {}): C['who'][w][me] = 1; mark('who', me)
-        dmg = min(crowd_int(q.get('dmg'), 0, WDMG_CALL), WDMG_TOP - C['wtot']) if fresh else 0   # (world damage: every hunter's, sharing or not; a number, no name)
+        dmg = min(dmg, WDMG_TOP - C['wtot']) if fresh else 0   # (world damage: every hunter's, sharing or not; a number, no name)
         if dmg > 0: C['wtot'] += dmg; C['wadd'] += dmg
+        if live: return { 'wk': C['wk'], 'goal': C['goals'].get(w, 0), 'target': C['targets'].get(w, 5000), 'wdmg': C['wtot'], 'helpers': len(C['who'].get(w, {})), 'took': bool(fresh) }
         G, a, blk = C['ghosts'], crowd_area(q.get('area')), set(vis_ids(q.get('blk')))
         if on and a:
             G.pop(me, None); G[me] = { 'n': name, 'c': cls, 'l': lv, 'k': crowd_look(q.get('look')), 'a': a, 'd': q.get('do') if q.get('do') in CROWD_DO else 'rest', 'at': int(now), 'blk': vis_ids(q.get('blk'))[:20] }; mark('ghosts', me)

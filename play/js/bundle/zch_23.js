@@ -134,7 +134,7 @@ function hubChoose(game, id) {
 // along the foot of the screen so they never cover the menu. Arrows move around the grid; Enter or a click chooses.
 // (2026-12-04, the user: INVADE "take same amount of size as adventure but at the bottom": the tiers were made shorter so a
 // fourth one, INVADE, as tall as ADVENTURE, fits under the bottom row (js/invasion.js INV_TILE); the news strip stays at 340)
-const HUB_L = { card: { x: 16, y: 46, w: 172, h: 284 }, right: { x: 200, w: 424 }, prim: { y: 46, h: 74 }, sec: { y: 128, h: 74 }, util: { y: 210, h: 42 }, gap: 8, news: 342 };
+const HUB_L = { card: { x: 16, y: 46, w: 172, h: 284 }, right: { x: 200, w: 424 }, prim: { y: 46, h: 74 }, sec: { y: 128, h: 74 }, util: { y: 210, h: 42 }, gap: 8, news: 350 };
 const HUB_GRID = [['adventure'], ['ranked', 'online', 'wander', 'training'], ['deck', 'summon', 'quit']];
 const HUB_BTN = i => {
   const id = HUB_OPTS[i].id, L = HUB_L, row = HUB_GRID.findIndex(r => r.includes(id)), col = HUB_GRID[row].indexOf(id), n = HUB_GRID[row].length;

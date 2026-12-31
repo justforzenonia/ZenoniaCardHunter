@@ -864,11 +864,13 @@ function toastLines(t, max) {
 }
 function drawToasts(dt) {
   const full = game.menu && ['inv', 'fusion', 'custom', 'class', 'title', 'gacha', 'layerscene', 'pause'].includes(game.menu.type);   // keep big screens clean (and the pause menu: news lines sat over RESUME; they are in the log)
-  // (2026-12-30: on the hub they are read one after another inside the WORLD DAMAGE strip, whose own words step aside: worlddmg.js)
-  if (game.scene === 'hub' && game.menu && game.menu.type === 'hub' && game.toasts.length && typeof wdBox === 'function') {
-    const t = game.toasts[0], B = wdBox(); const ls = toastLines(t, B.w - 20), str = ls[Math.min(ls.length - 1, Math.floor(t.t / TOAST_LOOK.life * ls.length))]; t.t += dt / ls.length; t.y = B.y + B.h / 2; ctx.save(); ctx.globalAlpha = Math.max(0, wdNews(game) * 2 - 1); const w = textW(str, TOAST_LOOK.size), k = Math.min(1, (B.w - 20) / w);
-    ctx.translate(B.x + B.w / 2, t.y); ctx.scale(k, k); text(str, 0, 0, t.col === 'rainbow' ? '#ffd23f' : t.col, TOAST_LOOK.size); ctx.restore();
-    game.toasts = game.toasts.filter(q => q.t < TOAST_LOOK.life); return;
+  // (2026-12-31: on the hub they are read one after another on a line of their own at the foot, under INVADE and WORLD DAMAGE)
+  if (game.scene === 'hub' && game.menu && game.menu.type === 'hub' && game.toasts.length) {
+    const t = game.toasts[0], R = HUB_L.right, S = TOAST_LOOK, ls = toastLines(t, R.w - 20), str = ls[Math.min(ls.length - 1, Math.floor(t.t / S.life * ls.length))]; t.t += dt / ls.length; t.y = HUB_L.news;
+    const w = Math.min(R.w, textW(str, S.size) + 16), cx = R.x + R.w / 2, k = Math.min(1, (R.w - 12) / textW(str, S.size)); ctx.save(); ctx.globalAlpha = clamp(Math.min((S.life - t.t) / 400, t.t / 200), 0, 1);
+    ctx.fillStyle = 'rgb(46,28,18)'; rrect(ctx, cx - w / 2, t.y - 6, w, 12, 5); ctx.fill(); ctx.strokeStyle = S.edge; ctx.lineWidth = 0.6; rrect(ctx, cx - w / 2 + 0.3, t.y - 5.7, w - 0.6, 11.4, 4.7); ctx.stroke();
+    ctx.translate(cx, t.y); ctx.scale(k, k); text(str, 0, 0, t.col === 'rainbow' ? '#ffd23f' : t.col, S.size); ctx.restore();
+    game.toasts = game.toasts.filter(q => q.t < S.life); return;
   }
   game.toasts.forEach((t, i) => {
     if (full) { t.t += dt; return; }

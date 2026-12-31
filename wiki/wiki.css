@@ -148,6 +148,8 @@ h2.sec + .lead { margin-bottom: 16px; }
   border-radius: 12px; border: 2px solid var(--mint); background: rgba(10, 40, 40, .6); color: var(--text); font-size: 23px; font-weight: 600; line-height: 1.2; }
 .getgame .live b { color: var(--mint); font-size: 36px; line-height: 1; }
 .getgame .live i { width: 14px; height: 14px; border-radius: 50%; background: var(--mint); animation: livenow 2.4s ease-in-out infinite; }
+/* (2026-12-31, the user: back under all the buttons on computers; phones keep it between Android and Discord) */
+@media (min-width: 601px) { .getgame .live { order: 1; } }
 @keyframes livenow { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .getgame .live i { animation: none; } }
 @media (max-width: 600px) { .getgame .live { font-size: 17px; gap: 4px 7px; padding: 10px 6px; } .getgame .live b { font-size: 30px; } .getgame .live i { width: 11px; height: 11px; } }

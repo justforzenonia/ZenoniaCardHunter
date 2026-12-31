@@ -2,6 +2,24 @@
  "released": [
   {
    "date": "2026-12-30",
+   "build": "1.0.0-20261230230524",
+   "items": [
+    {
+     "kind": "changed",
+     "text": "World Damage has its own big tile on the hub, beside INVADE, with a planet and a much bigger number"
+    },
+    {
+     "kind": "changed",
+     "text": "World Damage is live: the number climbs while you watch, as hunters everywhere fight"
+    },
+    {
+     "kind": "fixed",
+     "text": "Messages on the hub have a line of their own at the foot and no longer cover World Damage. Very long messages fit on the screen"
+    }
+   ]
+  },
+  {
+   "date": "2026-12-30",
    "build": "1.0.0-20261230223358",
    "items": [
     {

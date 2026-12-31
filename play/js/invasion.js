@@ -1425,7 +1425,8 @@ MAIN_MENU_DRAW.invpact = (g, m2, t) => drawInvPact(g, m2, t);
 // (invgate.js), "C, build it": the window shows that gate open, its eleven hands reaching out of the dark and two red eyes in the
 // doorway, no hero; the icon is the same door, small and open, eyes inside. It was a red sky circle, beam and ground circle with a
 // black hunter of your shape, the old arrival. Mock-ups: tools/art/invasion/hub_tile_gate_mock.js.)
-const INV_TILE = () => ({ x: HUB_L.right.x, y: HUB_L.util.y + HUB_L.util.h + HUB_L.gap, w: HUB_L.right.w, h: HUB_L.prim.h });
+// (2026-12-31, the user: "lets go with B": half as wide, the WORLD DAMAGE tile beside it, js/worlddmg.js wdBox)
+const INV_TILE = () => ({ x: HUB_L.right.x, y: HUB_L.util.y + HUB_L.util.h + HUB_L.gap, w: (HUB_L.right.w - HUB_L.gap) / 2, h: HUB_L.prim.h });
 let INV_HUB_PIC = null;
 // the tile's picture, made once (again only when the screen size or the town picture changes): the town darkened to night and
 // faded in from the left at screen resolution, a red glow where the gate stands; P.gate is the gate's own canvas (invHubGate)
@@ -1435,7 +1436,7 @@ function invHubPic(game, w, h) {
   const R = cv.width / VW, key = `${w}x${h}@${R}|${HUB_SNAP ? 1 : 0}`;
   if (INV_HUB_PIC && INV_HUB_PIC.key === key) return INV_HUB_PIC;
   const mk = (a, b) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(a)); c.height = Math.max(1, Math.round(b)); return c; };
-  const P = { key, R, w, h, bg: mk(w * R, h * R), gate: mk(w * R, h * R), cx: Math.round(w * 0.6), gy: h - 13 };
+  const P = { key, R, w, h, bg: mk(w * R, h * R), gate: mk(w * R, h * R), cx: Math.round(w * 0.64), gy: h - 13 };
   const g = P.bg.getContext('2d'), W = P.bg.width, H = P.bg.height;
   if (HUB_SNAP) {
     const SR = HUB_SNAP.width / VW, sw = Math.min(VW, w * 2), sh = Math.min(VH, h * 2), sx = VW / 2 - sw / 2, sy = Math.min(VH - sh, VH / 2 - sh / 2 + 34);
@@ -1492,7 +1493,7 @@ function drawInvTile(game, T, on, now) {
   ctx.fillStyle = g; rrect(ctx, x, y, T.w, T.h, 6); ctx.fill();
   ctx.restore();
   // the window: Hearthvale at night, the gate open in it, the hands reaching out of the dark, the eyes in the doorway
-  const vx = x + T.w * 0.48, vy = y + 4, vw = Math.round(T.w * 0.52 - 4), vh = T.h - 8, P = invHubPic(game, vw, vh);
+  const vx = x + T.w * 0.5, vy = y + 4, vw = Math.round(T.w * 0.5 - 4), vh = T.h - 8, P = invHubPic(game, vw, vh);
   ctx.save(); rrect(ctx, vx, vy, vw, vh, 6); ctx.clip(); ctx.imageSmoothingEnabled = false;
   if (!on || locked) ctx.globalAlpha = locked ? 0.5 : 0.85;
   ctx.drawImage(P.bg, vx, vy, vw, vh);
@@ -1511,7 +1512,7 @@ function drawInvTile(game, T, on, now) {
     ctx.fillStyle = sg; ctx.fillRect(x, y, T.w, T.h); ctx.restore();
   }
   // the icon: a ring with the gate in it, open, in the tile's dark reds, red eyes in its dark
-  const cx = x + 44, cy = y + T.h / 2, pulse = on ? 0.5 + 0.5 * Math.sin(now / 520) : 0;
+  const cx = x + 32, cy = y + T.h / 2, pulse = on ? 0.5 + 0.5 * Math.sin(now / 520) : 0;
   ctx.strokeStyle = hexA(col, locked ? 0.25 : 0.35 + 0.35 * pulse); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(cx, cy, 24, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = hexA(locked ? '#8a826e' : col, 0.1 + 0.08 * pulse); ctx.beginPath(); ctx.arc(cx, cy, 22, 0, Math.PI * 2); ctx.fill();
   ctx.save(); if (locked) ctx.globalAlpha = 0.5;
@@ -1528,10 +1529,10 @@ function drawInvTile(game, T, on, now) {
   }
   ctx.restore();
   // the title and its line
-  if (on && !locked) goldText('INVADE', x + 84 + goldTextW('INVADE', 17) / 2, y + T.h / 2 - 14, 17, { spacing: 2, glow: hexA(col, 0.7) });
-  else headText('INVADE', x + 84, y + T.h / 2 - 14, locked ? '#8a826e' : '#ff8a7a', 17, 'left');
-  const sub = seeking ? `Crossing worlds${'.'.repeat(1 + Math.floor(now / 500) % 3)}` : 'Cross into a hunter\'s world and claim victory';
-  hubWrap(sub, 7.5, T.w * 0.48 - 70, 3).forEach((s, i) => text(s, x + 84, y + T.h / 2 + 6 + i * 10, locked ? '#8a826e' : seeking ? '#ff8a7a' : on ? '#ffe0d8' : '#c9a8a0', 7.5, 'left', false));
+  if (on && !locked) goldText('INVADE', x + 63 + goldTextW('INVADE', 17) / 2, y + T.h / 2 - 14, 17, { spacing: 2, glow: hexA(col, 0.7) });
+  else headText('INVADE', x + 63, y + T.h / 2 - 14, locked ? '#8a826e' : '#ff8a7a', 17, 'left');
+  const sub = seeking ? `Crossing worlds${'.'.repeat(1 + Math.floor(now / 500) % 3)}` : 'Win in a hunter\'s world';
+  hubWrap(sub, 7.5, 74, locked ? 2 : 3).forEach((s, i) => text(s, x + 63, y + T.h / 2 + 4 + i * 10, locked ? '#8a826e' : seeking ? '#ff8a7a' : on ? '#ffe0d8' : '#c9a8a0', 7.5, 'left', false));
   if (on && !locked) { const ew = textW('Enter ▶', 8) + 12; ctx.fillStyle = 'rgba(10,4,8,0.75)'; rrect(ctx, x + T.w - 14 - ew, y + T.h - 22, ew, 13, 6.5); ctx.fill(); ctx.strokeStyle = hexA(col, 0.7); ctx.lineWidth = 0.7; rrect(ctx, x + T.w - 13.6 - ew, y + T.h - 21.6, ew - 0.8, 12.2, 6); ctx.stroke(); text('Enter ▶', x + T.w - 14 - ew / 2, y + T.h - 15.4, '#ff8a7a', 8); }
   // (below Lv 10: the level plate across the foot, as on the hub's other locked tiles)
   if (locked) {

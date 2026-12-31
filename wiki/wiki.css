@@ -97,6 +97,36 @@ h2.sec + .lead { margin-bottom: 16px; }
 .empty { color: var(--mute); text-align: center; padding: 40px 10px; }
 .pix { image-rendering: pixelated; }
 
+/* ---------- home: NO ONE PLAYS THE SAME (2026-12-31): the words between two hands of cards that keep turning into other decks */
+.meta { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 22px; padding: 30px 0 18px; border-bottom: 1px solid rgba(74,92,174,.45); }
+.meta .say { text-align: center; }
+.meta h2 { font: 400 clamp(36px, 4.7vw, 58px)/1.02 Dela, Fredoka, sans-serif; margin: 0; color: var(--text); text-shadow: 0 3px 0 rgba(0,0,0,.4); }
+.meta h2 span { display: block; animation: metaUp .7s cubic-bezier(.2,.9,.3,1) both; }
+.meta h2 span + span { animation-delay: .22s; }
+.meta .own { margin: 10px 0 0; font: 400 clamp(24px, 2.9vw, 36px)/1.2 Dela, Fredoka, sans-serif; color: var(--gold);
+  background: linear-gradient(100deg, var(--gold) 42%, #fffbe8 50%, var(--gold) 58%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 0 #2c3a7f); animation: metaUp .7s cubic-bezier(.2,.9,.3,1) .6s both, metaSheen 5s ease-in-out 1.4s infinite; }
+.meta .cnt { margin: 12px 0 0; color: var(--dim); font-size: 17px; }
+.meta .cnt b { display: block; font: 600 clamp(20px, 2.1vw, 26px)/1.25 Fredoka, sans-serif; color: var(--sky); font-variant-numeric: tabular-nums; }
+.meta .hand { display: flex; cursor: pointer; }
+.meta .hand.l { justify-content: flex-end; }
+.metac { --w: clamp(84px, 9.6vw, 122px); flex: none; width: var(--w); aspect-ratio: 230 / 347; perspective: 700px; transition: transform .35s ease; }
+.metac + .metac { margin-left: calc(var(--w) * -.34); }
+.hand.l .metac:nth-child(1) { transform: translateY(14px) rotate(-13deg); } .hand.l .metac:nth-child(2) { transform: rotate(-7deg); } .hand.l .metac:nth-child(3) { transform: translateY(-4px) rotate(-1deg); }
+.hand.r .metac:nth-child(1) { transform: translateY(-4px) rotate(1deg); z-index: 3; } .hand.r .metac:nth-child(2) { transform: rotate(7deg); z-index: 2; } .hand.r .metac:nth-child(3) { transform: translateY(14px) rotate(13deg); z-index: 1; }
+.metac .in { position: relative; display: block; width: 100%; height: 100%; transform-style: preserve-3d; transition: transform .38s ease; }   /* (no filter here: it flattens the turn, and the faces never show) */
+.metac img { position: absolute; inset: 0; width: 100%; height: 100%; backface-visibility: hidden; -webkit-backface-visibility: hidden; border-radius: 6px; box-shadow: 0 6px 12px rgba(0,0,0,.6); }
+.metac .fr { transform: rotateY(180deg); }
+.metac.on .in { transform: rotateY(180deg); }
+@keyframes metaUp { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+@keyframes metaSheen { 0%, 45% { background-position: 100% 0; } 85%, 100% { background-position: 0 0; } }
+@media (max-width: 1000px) {
+  .meta { grid-template-columns: 1fr 1fr; gap: 14px 0; padding: 12px 0 16px; }
+  .meta .say { grid-column: 1 / -1; order: -1; }
+  .metac { --w: clamp(66px, 20vw, 110px); } .hand.r { margin-left: calc(clamp(66px, 20vw, 110px) * -.17); } .hand.l { margin-right: calc(clamp(66px, 20vw, 110px) * -.17); }
+}
+@media (prefers-reduced-motion: reduce) { .meta h2 span, .meta .own { animation: none; } .metac .in { transition: none; } }
+
 /* ---------- home: the banner */
 .banner { position: relative; overflow-x: clip; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: center; padding: 26px 0 8px; }
 .banner h1 { font: 400 clamp(48px, 9vw, 104px)/.95 Dela, Fredoka, sans-serif; margin: 8px 0 14px; }

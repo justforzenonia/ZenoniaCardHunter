@@ -105,6 +105,45 @@ function wikiStart() {
   }
   cardRows();
 
+  // ---------------------------------------------------------------- NO ONE PLAYS THE SAME (2026-12-31, the user: "put in the wiki front
+  // page, No one plays the same, bottom of the sentence (Create your own Meta) ... look cool and retains peoples attention for 3-5 seconds")
+  // Two hands of real cards beside the words turn over one by one into another random deck every 5 seconds, while the number of
+  // different 10-card decks the card book can make counts up (n choose 10, over every card but the level pages).
+  const META = { every: 5000, step: 140, turn: 380, count: 2800 };
+  const metaDecks = () => { let a = 1n; const n = BigInt(CARDS.filter(c => c.kind !== 'levelpage').length); for (let i = 0n; i < 10n; i++) a = a * (n - i) / (i + 1n); return a; };
+  function metaBox() {
+    const c = '<span class="metac"><span class="in"><img class="bk" src="img/card_back.png" alt=""><img class="fr" alt=""></span></span>';
+    return `<section class="meta" id="meta">
+        <div class="hand l" aria-hidden="true">${c + c + c}</div>
+        <div class="say"><h2><span>No one</span> <span>plays the same</span></h2><p class="own">Create your own Meta</p>
+          <p class="cnt"><b id="metaN" aria-label="${metaDecks().toLocaleString('en-US')}">${metaDecks().toLocaleString('en-US')}</b><span>ways to win. Find your own.</span></p></div>
+        <div class="hand r" aria-hidden="true">${c + c + c}</div>
+      </section>`;
+  }
+  function metaRun() {
+    const box = $('#meta'); if (!box) return;
+    const cs = [...box.querySelectorAll('.metac')], pool = CARDS.filter(c => c.kind !== 'levelpage'); let timer = 0, last = [];
+    const deal = () => {
+      const pickd = []; while (pickd.length < cs.length) { const c = pool[Math.floor(Math.random() * pool.length)].id; if (!pickd.includes(c) && !last.includes(c)) pickd.push(c); }
+      last = pickd;
+      cs.forEach((el, i) => setTimeout(() => {
+        const im = el.querySelector('.fr'), nu = new Image(); el.classList.remove('on');
+        nu.onload = () => setTimeout(() => { im.src = nu.src; requestAnimationFrame(() => el.classList.add('on')); }, reduce ? 0 : META.turn);
+        nu.src = cardImg(pickd[i]);
+      }, reduce ? 0 : i * META.step));
+    };
+    const again = () => { clearInterval(timer); if (!reduce) timer = setInterval(() => { if (!main.contains(box)) return clearInterval(timer); if (document.hidden || box.getBoundingClientRect().bottom < 60) return; deal(); }, META.every); };
+    box.querySelectorAll('.hand').forEach(h => { h.onclick = () => { deal(); again(); }; });
+    deal(); again();
+    const el = $('#metaN'), all = metaDecks(), top = Math.log10(Number(all)); if (reduce) return;
+    const t0 = performance.now(), tick = t => {
+      if (!main.contains(el)) return; const k = Math.min(1, (t - t0) / META.count), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = k >= 1 ? all.toLocaleString('en-US') : BigInt(Math.round(Math.pow(10, top * e))).toLocaleString('en-US');
+      if (k < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
   // ---------------------------------------------------------------- HOME
   function pageHome() {
     setTitle('');
@@ -113,6 +152,7 @@ function wikiStart() {
     const sample = { monster: 'el_014', raid: 'rz057', arcana: 'sc07', support: 'sup_shield6', npc: 'n101', hero: 'h14', food: 'fc_carrot', special: 'kibomb' };
     const firstOf = k => (BYID[sample[k]] && BYID[sample[k]].kind === k ? sample[k] : (CARDS.find(c => c.kind === k) || {}).id);
     main.innerHTML = `
+      ${metaBox()}
       <section class="banner">
         <div>
           <span class="kicker">Player's wiki</span>
@@ -162,6 +202,7 @@ function wikiStart() {
     $('#hPrev').onclick = () => { show(idx - 1); auto(); }; $('#hNext').onclick = () => { show(idx + 1); auto(); };
     const stage = $('#lvStage'); stage.onmouseenter = () => clearInterval(timer); stage.onmouseleave = auto;
     show(lv0); auto();
+    metaRun();
     getFill();
   }
 

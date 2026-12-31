@@ -28,7 +28,9 @@ class NoCache(http.server.SimpleHTTPRequestHandler):
         p = (getattr(self, 'path', '') or '').split('?')[0]
         # (/health too, 2026-11-20: the website's "Server online" light on GitHub Pages asks it from another site, and without this
         # header the browser hid the answer, so the light said "Server down" while the server was up)
-        return p.startswith('/market/') or p.startswith('/visit/') or p.startswith('/net/') or p.startswith('/rank/') or p.startswith('/invboard/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
+        # (/crowd/ too, 2026-12-30: TOGETHER and World Damage. Without it the server counted a call but the browser hid the answer, so the
+        # game took it for lost and sent the same damage again)
+        return p.startswith('/market/') or p.startswith('/visit/') or p.startswith('/net/') or p.startswith('/rank/') or p.startswith('/invboard/') or p.startswith('/crowd/') or p in ('/save/share', '/health', '/cloud/save', '/stats/hello', '/stats/click', '/stats/clicks', '/stats/beat', '/stats/step', '/lag/report', '/lag/get')   # (co-op too: the app and the website's game meet in the same rooms)
 
     def _private(self):   # (public server: what belongs to one PC only)
         p = (getattr(self, 'path', '') or '').split('?')[0]
@@ -1501,8 +1503,10 @@ class VisStore:
 
 # OTHER HUNTERS (2026-12-26, js/crowd.js): what /crowd/* keeps. In memory, and every CROWD_SAVE seconds what changed goes to Upstash
 # (or saves/crowd_<port>.json on a PC). Numbers a hunter sends are running totals, so a restart loses nothing for good:
-#   goal    monsters everyone defeated this week: zch_cgoal:WEEK, only ever added to · target: what the week asks for
-#   WORLD DAMAGE (2026-12-30, js/worlddmg.js): wtot, every hunter's damage added up since the first day: zch_wdmg, never reset ·
+#   goal    monsters everyone defeated this week: zch_cgoal2:WEEK, only ever added to · target: what the week asks for
+#   WORLD DAMAGE (2026-12-30, js/worlddmg.js): wtot, every hunter's damage added up since the first day: zch_wdmg2, only ever added to ·
+#   (2026-12-30, the user: "Yes, fix and start at 0": both began again under new names, zch_wdmg2 and zch_cgoal2:WEEK, because the same
+#           damage had been sent many times over. The old zch_wdmg, 1.9 million, and zch_cgoal:WEEK stay as they were)
 #           who  the hunters who added to this week's bar: a set zch_cwho:WEEK. 'took' in a sync's answer: these numbers are counted now
 #   league  zch_clg:WEEK, a hash id -> {g, n, c, l, p}: groups of 20 by rank, in the order they came
 #   notes   zch_cnotes, a hash uid -> {i, n, a, x, y, t, at, th} · love  zch_clove, a hash id -> {w, t} (waves, thanks, not yet told)
@@ -1543,7 +1547,7 @@ def crowd_mem(port, now):   # this server's memory, read from the store the firs
     C, wk = CROWD.get(port), crowd_week(now)
     if C is None:
         C = { 'port': port, 'wk': 0, 'ghosts': {}, 'notes': {}, 'love': {}, 'guides': {}, 'lg': {}, 'goals': {}, 'targets': {}, 'add': 0, 'wtot': 0, 'wadd': 0, 'who': {}, 'dirty': {}, 'boss': {}, 'old': {} }
-        if KV_URL: C['notes'], C['love'] = crowd_hash('zch_cnotes'), crowd_hash('zch_clove'); g = kv(['GET', 'zch_cghosts']); C['ghosts'] = json.loads(g) if g else {}; C['wtot'] = int(kv(['GET', 'zch_wdmg']) or 0)
+        if KV_URL: C['notes'], C['love'] = crowd_hash('zch_cnotes'), crowd_hash('zch_clove'); g = kv(['GET', 'zch_cghosts']); C['ghosts'] = json.loads(g) if g else {}; C['wtot'] = int(kv(['GET', 'zch_wdmg2']) or 0)
         else:
             try: C.update({ k: v for k, v in json.loads(open(crowd_file(port), 'rb').read()).items() if k in ('ghosts', 'notes', 'love', 'guides', 'lg', 'goals', 'targets', 'wtot', 'who') })
             except (OSError, ValueError): pass
@@ -1552,7 +1556,7 @@ def crowd_mem(port, now):   # this server's memory, read from the store the firs
         if C['wk']: crowd_save(C)   # (the old week's last numbers first)
         w, last = str(wk), str(wk - 1)
         if KV_URL:
-            C['lg'] = { w: crowd_hash('zch_clg:' + w) }; C['goals'] = { w: int(kv(['GET', 'zch_cgoal:' + w]) or 0) }; before = int(kv(['GET', 'zch_cgoal:' + last]) or 0); C['who'] = { w: { i: 1 for i in kv(['SMEMBERS', 'zch_cwho:' + w]) or [] } }
+            C['lg'] = { w: crowd_hash('zch_clg:' + w) }; C['goals'] = { w: int(kv(['GET', 'zch_cgoal2:' + w]) or 0) }; before = int(kv(['GET', 'zch_cgoal2:' + last]) or 0); C['who'] = { w: { i: 1 for i in kv(['SMEMBERS', 'zch_cwho:' + w]) or [] } }
         else: before = C['goals'].get(last, 0); C['lg'].setdefault(w, {}); C['goals'].setdefault(w, 0); C['who'].setdefault(w, {})
         # (what the week asks for: a little more than the last one brought, so few hunters or many can reach it)
         C['targets'] = { w: max(3000, min(5000000, int(round(before * 1.1, -2)))) if before else 5000 }; C['wk'] = wk
@@ -1582,12 +1586,12 @@ def crowd_save(C):
                 else: cut.append(i)
             if put: cmds.append(['HSET', key, *put])
             if cut: cmds.append(['HDEL', key, *cut])
-        if D.get('lg') and C.get('exp') != w: C['exp'] = w; cmds.append(['EXPIRE', 'zch_clg:' + w, str(24 * 86400)]); cmds.append(['EXPIRE', 'zch_cgoal:' + w, str(24 * 86400)])
+        if D.get('lg') and C.get('exp') != w: C['exp'] = w; cmds.append(['EXPIRE', 'zch_clg:' + w, str(24 * 86400)]); cmds.append(['EXPIRE', 'zch_cgoal2:' + w, str(24 * 86400)])
         if D.get('who'): cmds.append(['SADD', 'zch_cwho:' + w, *sorted(D['who'])]); cmds.append(['EXPIRE', 'zch_cwho:' + w, str(24 * 86400)])
         if D.get('ghosts'): cmds.append(['SET', 'zch_cghosts', J(C['ghosts'])])
     try:   # (outside the lock: a slow database never holds a player up)
-        if add: kv(['INCRBY', 'zch_cgoal:' + w, str(add)]); add = 0
-        if wadd: kv(['INCRBY', 'zch_wdmg', str(wadd)]); wadd = 0
+        if add: kv(['INCRBY', 'zch_cgoal2:' + w, str(add)]); add = 0
+        if wadd: kv(['INCRBY', 'zch_wdmg2', str(wadd)]); wadd = 0
         for c in cmds: kv(c)
     except Exception as e:
         print('crowd not saved:', e, flush=True)

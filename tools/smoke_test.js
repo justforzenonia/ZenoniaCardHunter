@@ -78,7 +78,7 @@ async function main() {
       // profile is common here), and if a file really never comes the load check above fails anyway. /save, /net/, /market/
       // are the home server's extras: a plain web host answers 404 there, which the game expects.
       if (m.method === 'Network.requestWillBeSent') urls.set(m.params.requestId, m.params.request.url.split('?')[0]);
-      if (m.method === 'Network.loadingFailed' && !m.params.canceled) notes.push(`${m.params.errorText || 'failed'}: ${(urls.get(m.params.requestId) || '').replace(/^https?:\/\/[^/]+/, '')}`);
+      if (m.method === 'Network.loadingFailed' && !m.params.canceled) (flag('--live') && /\/crowd\//.test(urls.get(m.params.requestId) || '') ? errors : notes).push(`${m.params.errorText || 'failed'}: ${(urls.get(m.params.requestId) || '').replace(/^https?:\/\/[^/]+/, '')}`);
       // (2026-12-23: server.json, where the game server is, goes up with the site: before the first publish with it, it isn't there. Live it must be. 2026-12-31: the same for the crowd calls)
       if (m.method === 'Network.responseReceived' && m.params.response.status >= 400 && !/favicon|\/(save|net|market)(\/|$)/.test(m.params.response.url) && (flag('--live') || !/\/(server\.json|crowd\/\w+)(\?|$)/.test(m.params.response.url))) errors.push(`HTTP ${m.params.response.status}: ${m.params.response.url.split('?')[0]}`);
     };
